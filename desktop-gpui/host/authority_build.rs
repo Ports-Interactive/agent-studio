@@ -86,6 +86,9 @@ mod binding_tests {
         lending(text);
     } else if file.ends_with("src/live_usage.rs") {
         live_usage(text);
+        resets(text);
+    } else if file.ends_with("src/cli_queries.rs") {
+        delivery(text);
     } else if file.ends_with("src/usage.rs") {
         usage(text);
     } else if file.ends_with("src/pool.rs") {
@@ -337,6 +340,78 @@ fn live_usage(text: &mut String) {
                 app.state::<crate::usage::UsageState>().invalidate(&profile.id);
                 let _ = app.emit("studio-account-update", update);
             }"#,
+    );
+}
+
+fn resets(text: &mut String) {
+    checked(text, "    attempts: tokio::sync::Mutex<HashMap<(String, String), Option<String>>>,",
+        "    attempts: tokio::sync::Mutex<HashMap<(String, String), crate::authority::ResetAttempt>>,");
+    checked(text, "            update.account_changed = update.revision + 1;",
+        "            update.account_changed = update.revision + 1;\n            login.account_changed();");
+    checked(text, "    let connection = crate::profiles::current().id;",
+        "    let owner = crate::authority::ResetOwner::capture();\n    let connection = crate::profiles::current().id;");
+    checked(
+        text,
+        "    match action {\n        Action::WorkspaceMessages",
+        "    owner.check()?;\n    match action {\n        Action::WorkspaceMessages",
+    );
+    checked(
+        text,
+        r#"            if let Some(Some(outcome)) = attempts.get(&key) {
+                return Ok(json!({"outcome":outcome}));
+            }"#,
+        r#"            owner.check()?;
+            if let Some(prior) = attempts.get(&key) {
+                if let Some(outcome) = prior.replay(&owner)? {
+                    return Ok(json!({"outcome":outcome}));
+                }
+            }"#,
+    );
+    checked(
+        text,
+        "attempts.insert(key.clone(), None);",
+        "attempts.insert(key.clone(), crate::authority::ResetAttempt::new(owner.clone(), None));",
+    );
+    checked(
+        text,
+        "crate::cli_queries::codex_reset(&idempotency_key, retry, &sent).await",
+        "crate::cli_queries::codex_reset(&idempotency_key, retry, &sent, &owner).await",
+    );
+    checked(text,"attempts.insert(key, Some(outcome.into()));",
+        "attempts.insert(key, crate::authority::ResetAttempt::new(owner.clone(), Some(outcome.into())));\n            owner.check()?;");
+}
+
+// Keep the owner with the existing idempotency key and sent flag. The
+// original read-only preflight and consume still use a single subprocess.
+fn delivery(text: &mut String) {
+    checked(text, "pub async fn codex_reset(key: &str, retry: bool, sent: &AtomicBool)",
+        "pub async fn codex_reset(key: &str, retry: bool, sent: &AtomicBool, owner: &crate::authority::ResetOwner)");
+    checked(
+        text,
+        "Some((key, retry, sent)),",
+        "Some((key, retry, sent, owner)),",
+    );
+    checked(
+        text,
+        "reset: Option<(&str, bool, &AtomicBool)>,\n)",
+        "reset: Option<(&str, bool, &AtomicBool, &crate::authority::ResetOwner)>,\n)",
+    );
+    checked(
+        text,
+        "reset: Option<(&str, bool, &AtomicBool)>,\n    login:",
+        "reset: Option<(&str, bool, &AtomicBool, &crate::authority::ResetOwner)>,\n    login:",
+    );
+    checked(
+        text,
+        "if let Some((key, retry, sent)) = reset {",
+        "if let Some((key, retry, sent, owner)) = reset {",
+    );
+    checked(text,"                    sent.store(true, Ordering::Relaxed);",
+        "                    owner.check()?;\n                    sent.store(true, Ordering::Relaxed);");
+    checked(
+        text,
+        "Some((&key, retry, &sent)),",
+        "Some((&key, retry, &sent, &crate::authority::ResetOwner::capture())),",
     );
 }
 

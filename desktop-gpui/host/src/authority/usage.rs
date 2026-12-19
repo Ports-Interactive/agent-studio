@@ -66,6 +66,8 @@ struct Login {
     // Renew only the broker's loan after successful sign-in. The account's
     // historical meter and the login epoch are independent of this counter.
     loan: AtomicU64,
+    // A live account/updated also retires pending reset authorizations.
+    account: AtomicU64,
 }
 
 impl UsageLogin {
@@ -74,7 +76,18 @@ impl UsageLogin {
             epoch: uuid::Uuid::new_v4().to_string(),
             active: AtomicBool::new(true),
             loan: AtomicU64::new(0),
+            account: AtomicU64::new(0),
         })))
+    }
+    pub(super) fn account_revision(&self) -> u64 {
+        self.0
+            .as_ref()
+            .map_or(0, |login| login.account.load(Ordering::Acquire))
+    }
+    pub(crate) fn account_changed(&self) {
+        if let Some(login) = &self.0 {
+            login.account.fetch_add(1, Ordering::AcqRel);
+        }
     }
     pub(super) fn loan_revision(&self) -> u64 {
         self.0

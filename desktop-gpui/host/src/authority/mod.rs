@@ -18,8 +18,10 @@ use tokio::{
 const CHANGED: &str = "The connection changed. Refresh Connections and try again.";
 static DIRECTORY: OnceLock<Directory> = OnceLock::new();
 
+mod credits;
 mod lender;
 mod usage;
+pub(crate) use credits::{ResetAttempt, ResetOwner};
 pub(crate) use lender::{managed_lender, Loan};
 pub(crate) use usage::{BorrowedLogins, UsageLogin};
 

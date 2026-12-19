@@ -34,6 +34,29 @@ pub(super) struct Browser {
 struct Child {
     shell: gtk::Window,
     parent: gdk::Window,
+    outline: Option<(i32, i32, i32)>,
+}
+
+/// GTK shapes the embedded X window and its input together. Use full
+/// horizontal spans above the corner and round to the nearest pixel center
+/// for each scanline intersecting the arc. GTK applies its own scale factor.
+fn bottom_shape(width: i32, height: i32, radius: i32) -> Result<gtk::cairo::Region, String> {
+    use gtk::cairo::{RectangleInt, Region};
+    let mut rows = vec![RectangleInt::new(0, 0, width, height - radius)];
+    let r = f64::from(radius);
+    for row in 0..radius {
+        let y = f64::from(row) + 0.5;
+        let inset = (r - (r * r - y * y).sqrt()).round() as i32;
+        rows.push(RectangleInt::new(
+            inset,
+            height - radius + row,
+            width - 2 * inset,
+            1,
+        ));
+    }
+    let shape = Region::create_rectangles(&rows);
+    shape.status().map_err(|e| e.to_string())?;
+    Ok(shape)
 }
 
 impl Child {
@@ -58,6 +81,7 @@ impl Child {
         let child = Self {
             shell: gtk::Window::new(gtk::WindowType::Popup),
             parent,
+            outline: None,
         };
         child.shell.set_focus_on_map(false);
         child.shell.set_decorated(false);
@@ -71,7 +95,14 @@ impl Child {
         Ok(child)
     }
 
-    fn place(&self, x: i32, y: i32, width: i32, height: i32) -> Result<(), String> {
+    fn place(
+        &mut self,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        radius: i32,
+    ) -> Result<(), String> {
         let child = self.shell.window().ok_or(ENDED)?;
         if self.parent.is_destroyed() || child.is_destroyed() {
             return Err(ENDED.into());
@@ -85,6 +116,13 @@ impl Child {
         self.shell.resize(width, height);
         self.shell.move_(x, y);
         child.move_resize(x, y, width, height);
+        let radius = round(radius).min(width / 2).min(height / 2);
+        let outline = (radius > 0).then_some((width, height, radius));
+        if self.outline != outline {
+            let shape = outline.map(|(w, h, r)| bottom_shape(w, h, r)).transpose()?;
+            child.shape_combine_region(shape.as_ref(), 0, 0);
+            self.outline = outline;
+        }
         Ok(())
     }
 }
@@ -297,7 +335,9 @@ impl Renderer for View {
         let Some(page) = &mut self.0 else {
             return Ok(());
         };
-        let Some((full, clip)) = bounds.and_then(|b| Some((b.content, b.visible()?))) else {
+        let Some((full, clip, radius)) =
+            bounds.and_then(|b| Some((b.content, b.visible()?, b.bottom_radius())))
+        else {
             if page.visible {
                 page.child.shell.hide();
                 page.visible = false;
@@ -312,6 +352,7 @@ impl Renderer for View {
             px(clip.y),
             length(clip.x, clip.width),
             length(clip.y, clip.height),
+            px(radius),
         )?;
         page.call(
             "window.positionViewer(value)",

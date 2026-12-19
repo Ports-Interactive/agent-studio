@@ -539,44 +539,6 @@ impl Store {
         self.kept.remove(&id);
         Ok(())
     }
-    pub fn release_work(&mut self, id: &str) -> bool {
-        if self.unsaved_chat(id) || self.is_light(id) {
-            return false;
-        }
-        let Some(c) = self.chats.get_mut(id) else {
-            return false;
-        };
-        if c.running().is_some()
-            || c.messages
-                .iter()
-                .any(|m| m.get("backgroundWait").is_number() || m.get("autoContinue").is_object())
-        {
-            return false;
-        }
-        let mut kept = Vec::new();
-        let chat = Arc::make_mut(c);
-        for m in &mut chat.messages {
-            if m.role != Role::Assistant
-                || (!m.extra.contains_key("fileChanges")
-                    && m.blocks
-                        .iter()
-                        .all(|b| matches!(b.as_ref(), Block::Markdown { .. })))
-            {
-                continue;
-            }
-            kept.push(m.id.clone());
-            let m = Arc::make_mut(m);
-            m.extra.remove("fileChanges");
-            m.blocks
-                .retain(|b| matches!(b.as_ref(), Block::Markdown { .. }));
-        }
-        recorded::release_removed(chat, &mut kept);
-        if kept.is_empty() {
-            return false;
-        }
-        self.kept.insert(id.into(), Arc::new(kept));
-        true
-    }
 
     pub fn insert(&mut self, chat: Chat) -> Result<(), String> {
         self.insert_prepared(Self::prepare_insert(chat)?)
@@ -912,7 +874,9 @@ impl Fleet {
     }
 }
 
+mod projection;
 mod recorded;
+pub use projection::StoredProjection;
 
 #[cfg(test)]
 mod replace_tests {

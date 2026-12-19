@@ -33,15 +33,8 @@ pub(crate) fn focus_ring(style: StyleRefinement) -> StyleRefinement {
     }])
 }
 
-/// An unpadded surface with accessible name, keyboard activation, focus and
-/// pointer states. The caller supplies content and a click listener.
-pub fn command(
-    id: impl Into<ElementId>,
-    name: impl Into<SharedString>,
-    kind: ButtonKind,
-) -> Stateful<Div> {
-    let p = palette();
-    let common = center()
+fn button_base(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Stateful<Div> {
+    center()
         .id(id)
         .role(Role::Button)
         .aria_label(name)
@@ -52,8 +45,19 @@ pub fn command(
         .font_family(interface_font())
         .text_size(ui_px(13.))
         .line_height(ui_px(19.))
-        .text_color(rgb(p.sub))
-        .focus_visible(focus_ring);
+        .text_color(rgb(palette().sub))
+        .focus_visible(focus_ring)
+}
+
+/// An unpadded surface with accessible name, keyboard activation, focus and
+/// pointer states. The caller supplies content and a click listener.
+pub fn command(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    kind: ButtonKind,
+) -> Stateful<Div> {
+    let p = palette();
+    let common = button_base(id, name);
     match kind {
         ButtonKind::Quiet => common
             .hover(|s| s.bg(rgba(palette().hover)).text_color(rgb(palette().txt)))

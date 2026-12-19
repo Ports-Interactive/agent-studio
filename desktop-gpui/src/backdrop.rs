@@ -146,7 +146,7 @@ impl Studio {
         let t = self
             .backdrop
             .started
-            .map_or(0., |i| (i.elapsed().as_secs_f32() / 0.23).min(1.));
+            .map_or(0., |i| (i.elapsed().as_secs_f32() / 0.18).min(1.));
         if t < 1. {
             w.request_animation_frame();
         }

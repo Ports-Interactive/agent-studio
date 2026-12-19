@@ -574,29 +574,56 @@ impl Picker {
             .map(|c| c.name.clone())
             .unwrap_or_else(|| self.placeholder.clone());
         let open = self.is_open();
-        let mut trigger = command("trigger", self.label.clone(), ButtonKind::Quiet)
+        // A field keeps its input color on hover. Register only one hover
+        // refinement, as GPUI rejects a second one on the same element.
+        let base = if self.field {
+            button_base("trigger", self.label.clone())
+                .w_full()
+                .justify_start()
+                .border_1()
+                .border_color(rgba(token_rgba(if open {
+                    "accent-border"
+                } else {
+                    "border-strong"
+                })))
+                .bg(rgba(token_rgba("input-bg")))
+                .when(!self.disabled && !open, |d| {
+                    d.hover(|s| s.border_color(rgba(token_rgba("border-hover"))))
+                })
+                .when(open, |d| {
+                    d.shadow(vec![BoxShadow {
+                        color: rgba(token_rgba("focus-glow")).into(),
+                        offset: Point::default(),
+                        blur_radius: px(0.),
+                        spread_radius: zoom_px(3.),
+                        inset: false,
+                    }])
+                })
+        } else {
+            command("trigger", self.label.clone(), ButtonKind::Quiet)
+                .when(open, |d| d.bg(rgb(p.fill)))
+        };
+        let mut trigger = base
             .role(Role::ComboBox)
             .track_focus(&self.focus)
             .aria_value(name.clone())
             .aria_expanded(open)
             .tab_stop(!self.disabled)
-            .h(button_height())
-            .gap(zoom_px(6.))
-            .relative()
-            .when(self.field, |d| {
-                d.w_full()
-                    .justify_start()
-                    .border_1()
-                    .border_color(rgba(token_rgba("border-strong")))
-                    .bg(rgb(p.layer))
+            .h(if self.field && !touch_controls() {
+                control_px(36.)
+            } else {
+                button_height()
             })
-            .when(open, |d| d.bg(rgb(p.fill)))
+            .gap(zoom_px(7.))
+            .relative()
             .when(self.accent, |d| d.bg(rgba(token_rgba("accent-soft"))))
             .map(|d| {
                 if self.icon_only {
                     d.w(button_height()).justify_center()
+                } else if self.field {
+                    d.pl(zoom_px(12.)).pr(zoom_px(10.))
                 } else {
-                    d.px(zoom_px(9.))
+                    d.pl(zoom_px(9.)).pr(zoom_px(7.))
                 }
             });
         if let Some(size) = self.compact_size {
@@ -612,7 +639,7 @@ impl Picker {
                 trigger = trigger.child(
                     label(
                         name.clone(),
-                        12.,
+                        if self.field { 13. } else { 12. },
                         if self.accent { p.accent_text } else { p.txt },
                     )
                     .min_w_0()
@@ -622,13 +649,9 @@ impl Picker {
             }
             if !self.icon_only {
                 trigger = trigger.child(icon(
-                    if self.field {
-                        "chevrons-up-down"
-                    } else {
-                        "chevron-down"
-                    },
-                    13.,
-                    p.muted,
+                    if open { "chevron-up" } else { "chevron-down" },
+                    15.,
+                    p.dim,
                 ));
             }
         }

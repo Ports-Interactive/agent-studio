@@ -328,7 +328,11 @@ impl Studio {
         command(id.clone(), name, kind)
             .flex_none()
             .min_h(button_height())
-            .px(zoom_px(12.))
+            .px(zoom_px(if kind == ButtonKind::Quiet { 2. } else { 12. }))
+            .when(kind == ButtonKind::Quiet, |d| {
+                d.text_color(rgb(palette().accent_text))
+                    .font_weight(FontWeight::MEDIUM)
+            })
             .gap(zoom_px(6.))
             .when_some(self.ws().inspect.as_ref(), |d, probe| {
                 d.child(probe.bounds(id))
@@ -480,12 +484,12 @@ impl Studio {
         let ui = &self.ws().administration;
         let state = &ui.state;
         let p = palette();
-        let mut editor = col().w_full().min_w_0().gap(zoom_px(16.));
+        let mut editor = col().w_full().min_w_0().gap(zoom_px(18.));
         if let Some(name) = &ui.name {
             editor = editor.child(
                 col()
                     .w_full()
-                    .gap(zoom_px(6.))
+                    .gap(zoom_px(7.))
                     .child(label("Workspace name", 12., p.sub).font_weight(FontWeight::MEDIUM))
                     .child(
                         self.administration_input("workspace-name").child(
@@ -510,7 +514,7 @@ impl Studio {
                 .child(
                     col()
                         .w_full()
-                        .gap(zoom_px(6.))
+                        .gap(zoom_px(7.))
                         .child(label("Role", 12., p.sub).font_weight(FontWeight::MEDIUM))
                         .child(
                             div()
@@ -587,12 +591,12 @@ impl Studio {
             .min_w_0()
             .justify_center()
             .min_h(control_px(if touch_controls() { 41. } else { 37. }))
-            .px(zoom_px(10.))
+            .px(zoom_px(4.))
             .py(zoom_px(5.))
             .rounded(radius(7.))
             .border_1()
-            .border_color(rgb(p.strong))
-            .bg(rgb(p.layer))
+            .border_color(rgba(token_rgba("border-strong")))
+            .bg(rgba(token_rgba("input-bg")))
             .in_focus(move |d| d.border_color(rgb(p.accent)))
             .when_some(self.ws().inspect.as_ref(), |d, probe| {
                 d.child(probe.bounds(id.into()))
@@ -606,7 +610,7 @@ impl Studio {
         let mut panel = col()
             .w_full()
             .min_w_0()
-            .gap(zoom_px(16.))
+            .gap(zoom_px(18.))
             .p(zoom_px(4.))
             .when(!state.error.is_empty(), |d| {
                 d.child(label(state.error.clone(), 13., p.alert))

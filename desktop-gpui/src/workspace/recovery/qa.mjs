@@ -160,7 +160,10 @@ export async function journey(d) {
     await send('[hold]');
     await blocked('native_window');
     await blocked('save_workspace_patch');
+    await until(s => s.controls['reply-waiting'] && s.running===1,'Display live dots before the first message');
+    await shot('before-provider');
     await wait(()=>turns()===1, 'A stalled save must not keep a reply from starting', 20000);
+    await until(s => !s.controls['reply-waiting'] && s.running===1, 'Hide the dots after the first activity');
     await press('composer-text');
     await type(marker);
     await until(s=>s.recovery.stalled && s.controls['reload-stalled'] && s.running===1,'Visible window misses four checks',30000);

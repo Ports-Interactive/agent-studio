@@ -156,9 +156,14 @@ export async function answers(driver) {
   assert.deepEqual(second.response.answers, []);
   assert.equal(trace().filter((r) => r.method === 'question/steer').length, before);
   await send('[quiet-turn] ' + name);
+  await persisted(6, (m) => m.status === 'running' && m.blocks.length > 0);
+  await type('Keep collecting reports');
+  await until((s) => s.composition.steer, 'Wait for the original turn');
+  await press('steer');
+  await persisted(6, (m) => m.steering?.length === 1);
   await until(
     (s) => s.messages === 6 && s.outcome === 'running' && s.controls['reply-waiting'],
-    'Display live dots before the first message',
+    'Display live dots before the first message after steering',
   );
   await persisted(6, (m) => m.status === 'running');
   await shot('awaiting-first-word');

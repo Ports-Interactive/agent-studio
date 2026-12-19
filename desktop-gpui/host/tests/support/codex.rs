@@ -616,7 +616,9 @@ impl Server {
                     return;
                 }
                 answer(json!({"turnId":self.turn}));
-                self.finish();
+                if params["input"][0]["text"] != "Keep collecting reports" {
+                    self.finish();
+                }
             }
             "turn/interrupt" => {
                 assert_eq!(params["turnId"], self.turn);

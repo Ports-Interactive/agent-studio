@@ -451,6 +451,16 @@ async function paired() {
   const groups = process.argv.includes('--sidebar-groups');
   const relay = await pwaFixture(groups ? { answer: 60_000 } : undefined);
   try {
+    if (process.argv.includes('--model-snapshot') && !process.argv.includes('--web-only')) {
+      const { snapshot } = await import('./model-snapshot.mjs');
+      await snapshot({
+        name: 'desktop', press, saved, input, shot, profile,
+        type: async text => { await press('composer-text'); await type(text); },
+        state: () => frame.state,
+        until: async (...args) => { await until(...args); return frame.state; },
+      });
+      if (process.argv.includes('--native-only')) return;
+    }
     if (process.argv.includes('--persistent') && !process.argv.includes('--web-only')) {
       const { persistent } = await import('./persistent.mjs');
       await persistent({name:'desktop', profile, press, saved, input, shot, attach: async () => { await pickNativeImage(); await resizeAfterPicker(); },
@@ -1176,7 +1186,7 @@ try {
     process.argv.includes('--relay-versions') ||
     process.argv.includes('--instructions') || process.argv.includes('--compaction') ||
     process.argv.includes('--idle-compact') || process.argv.includes('--queue') || process.argv.includes('--takeover') ||
-    process.argv.includes('--persistent') ||
+    process.argv.includes('--persistent') || process.argv.includes('--model-snapshot') ||
     process.argv.includes('--viewer-handoff') ||
     process.argv.includes('--folders') ||
     process.argv.includes('--composition') ||
@@ -1364,12 +1374,13 @@ try {
         '--queue',
         '--takeover',
         '--persistent',
+        '--model-snapshot',
         '--administration',
         '--sync-recovery',
         '--relay-lifecycle',
         '--relay-jobs',
-      '--relay-versions',
-      '--viewer-handoff',
+        '--relay-versions',
+        '--viewer-handoff',
         '--portability',
         '--screens',
         '--reports',

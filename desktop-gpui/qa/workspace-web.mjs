@@ -321,6 +321,15 @@ export async function exerciseViewer(desktop) {
         assert.deepEqual(errors, []);
         continue;
       }
+      if (process.argv.includes('--model-snapshot')) {
+        const { snapshot } = await import('./model-snapshot.mjs');
+        await snapshot({
+          name, page, state, until, press: button, saved: desktop.saved, profile: desktop.profile,
+          shot: screen, type,
+        });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--persistent')) {
         const { persistent }=await import('./persistent.mjs');
         await persistent({name,page,state,until,press:button,saved:desktop.saved,profile:desktop.profile,shot:screen,

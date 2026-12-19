@@ -152,6 +152,12 @@ impl Server {
                     "history_summary":"Started the first report."
                 }),
             );
+        } else if latest.contains("[reroute-reply]") {
+            self.update(
+                "model/rerouted",
+                json!({"fromModel":"fixture","toModel":"gpt-fixture-alternative","reason":"capacity"}),
+            );
+            self.message("Checking the earlier connection.", "commentary");
         } else if latest.contains("[hold]") {
             self.message("Waiting for input", "commentary");
         } else if latest.contains("[schema-ok]") {
@@ -468,6 +474,8 @@ impl Server {
                     json!({
                         "method":method,"threadId":self.thread,"turnId":self.turn,"effort":params["effort"],
                         "speed":params["serviceTierForTurn"],"mode":params["collaborationMode"]["mode"],
+                        "model":params["collaborationMode"]["settings"]["model"],
+                        "collaborationEffort":params["collaborationMode"]["settings"]["reasoning_effort"],
                         "inputCount":input.as_array().map(Vec::len),
                         "testSchema":params["outputSchema"]["type"]=="object" && params["outputSchema"]["properties"]["answer"]["type"]=="string",
                         "chatGuidance":input.to_string().contains("Orchard rules"),

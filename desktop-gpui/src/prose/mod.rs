@@ -136,7 +136,21 @@ pub fn render(
     streaming: bool,
     console: Console,
 ) -> Div {
-    painted(id, text, compact, size, streaming, console, palette().prose)
+    painted(
+        id,
+        text,
+        compact,
+        size,
+        streaming,
+        Some(console),
+        palette().prose,
+    )
+}
+
+/// Render an untrusted transcript with local selection and copy only.
+/// No links, site lookups, external pictures or command targets.
+pub fn offline(id: String, text: String, compact: bool, size: f32) -> Div {
+    painted(id, text, compact, size, false, None, palette().prose)
 }
 
 /// Use the device's muted foreground for reasoning. Setting the parent's
@@ -148,7 +162,7 @@ pub fn muted(id: String, text: String, compact: bool, size: f32, streaming: bool
         compact,
         size,
         streaming,
-        Console::default(),
+        Some(Console::default()),
         palette().muted,
     )
 }
@@ -159,7 +173,7 @@ fn painted(
     compact: bool,
     size: f32,
     streaming: bool,
-    console: Console,
+    console: Option<Console>,
     color: u32,
 ) -> Div {
     let key = SharedString::from(id);
@@ -177,20 +191,30 @@ fn painted(
         .selectable(true)
         .scrollable(false)
         .shared_code_block_highlighter(syntax::painter())
-        .link(links::filter)
-        .on_link_click(|url, _, _, cx| links::open(url, cx))
-        .image_source(|_| ImageSource::from("icons/file-text.svg"))
-        .markdown_extensions(
-            MarkdownExtensions::default()
+        .image_source(|_| ImageSource::from("icons/file-text.svg"));
+    let extensions = MarkdownExtensions::default()
+        .images(false)
+        .soft_breaks(true);
+    let (view, extensions, console) = if let Some(console) = console {
+        (
+            view.link(links::filter)
+                .on_link_click(|url, _, _, cx| links::open(url, cx)),
+            extensions
                 .filter_tree(sanitize::filter)
-                .images(false)
-                .soft_breaks(true)
                 .plugin(links::SiteMark)
-                .link_prefix(links::SiteMark::prefix)
-                .code_surface(move |block, content, w, cx| {
-                    code::surface(&key, &source, &console, block, content, w, cx)
-                }),
-        );
+                .link_prefix(links::SiteMark::prefix),
+            console,
+        )
+    } else {
+        (
+            view.link(|_, _| None).on_link_click(|_, _, _, _| {}),
+            extensions.filter_tree(inert_tree),
+            Console::default(),
+        )
+    };
+    let view = view.markdown_extensions(extensions.code_surface(move |block, content, w, cx| {
+        code::surface(&key, &source, &console, block, content, w, cx)
+    }));
     div()
         .w_full()
         .min_w_0()
@@ -199,4 +223,81 @@ fn painted(
         .font_family(chat_font())
         .text_color(rgb(color))
         .child(view)
+}
+
+fn inert_tree(root: &mut base::markdown_ast::Node, source: &str) -> bool {
+    use base::markdown_ast::{Node, Text};
+    fn visit(node: &mut Node) {
+        match node {
+            Node::Link(_) | Node::LinkReference(_) => {
+                *node = Node::Text(Text {
+                    value: node.to_string(),
+                    position: node.position().cloned(),
+                });
+            }
+            Node::Html(html) => {
+                // The shared sanitizer canonicalizes tag names and escapes
+                // all attribute contents, including literal angle brackets.
+                static ANCHOR: std::sync::LazyLock<regex::Regex> =
+                    std::sync::LazyLock::new(|| regex::Regex::new(r"</?a(?: [^>]*)?>").unwrap());
+                html.value = ANCHOR.replace_all(&html.value, "").into_owned();
+            }
+            _ => {
+                if let Some(children) = node.children_mut() {
+                    children.retain(|child| !matches!(child, Node::Definition(_)));
+                    children.iter_mut().for_each(visit);
+                }
+            }
+        }
+    }
+    let fresh = sanitize::filter(root, source);
+    visit(root);
+    fresh
+}
+
+#[cfg(test)]
+mod offline_tests {
+    use super::{Console, Shell, inert_tree};
+    use gpui_kit::base::markdown_ast::Node;
+
+    #[test]
+    fn transcript_removes_link_destinations_and_network_sources() {
+        fn check(node: &Node) {
+            assert!(!matches!(
+                node,
+                Node::Link(_)
+                    | Node::LinkReference(_)
+                    | Node::Definition(_)
+                    | Node::Image(_)
+                    | Node::ImageReference(_)
+            ));
+            if let Node::Html(part) = node {
+                assert!(!part.value.contains("href="));
+                assert!(!part.value.contains("src="));
+            }
+            for part in node.children().into_iter().flatten() {
+                check(part);
+            }
+        }
+        let source = r##"[visible](https://example.invalid/link)
+![remote](https://example.invalid/img)
+[mark][x]
+
+[x]: https://example.invalid
+
+<a href="https://example.invalid">safe label</a>
+<img src="https://example.invalid">
+
+~~~bash
+echo 'display only'
+~~~"##;
+        let mut tree = markdown::to_mdast(source, &markdown::ParseOptions::gfm()).unwrap();
+        inert_tree(&mut tree, source);
+        check(&tree);
+        let body = tree.to_string();
+        assert!(body.contains("visible") && body.contains("mark") && body.contains("safe label"));
+        assert!(body.contains("display only"));
+        let shell = Shell::for_label("bash").unwrap();
+        assert!(Console::default().target(shell).is_none());
+    }
 }

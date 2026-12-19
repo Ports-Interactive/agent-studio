@@ -340,9 +340,15 @@ fn wsl_account_drops_cached_lender_on_replacement_even_with_the_same_connection_
     let account = |profile: &profiles::Profile| crate::lending::lent_account(profile);
     assert_eq!(account(&first).as_deref(), Some("synthetic"));
 
-    let mut edited = original.clone();
+    let mut renamed = original.clone();
+    renamed["accounts"][0]["name"] = json!("Renamed");
+    directory.publish(&original, &renamed);
+    assert!(first.permit.current());
+    assert_eq!(account(&resolve(&renamed)).as_deref(), Some("synthetic"));
+
+    let mut edited = renamed.clone();
     edited["connections"][0]["sharedContext"] = json!("computer");
-    directory.publish(&original, &edited);
+    directory.publish(&renamed, &edited);
     let current = resolve(&edited);
     assert!(!first.permit.current() && first.permit.login().current());
     assert_eq!(account(&current).as_deref(), Some("synthetic"));
@@ -397,4 +403,41 @@ async fn a_delayed_cache_fill_requires_both_original_endpoints() {
     assert_eq!(replacement.get(&cache), Some(&"new"));
     assert!(restored.get(&cache).is_none());
     assert_eq!(cache.len(), 2);
+}
+
+#[tokio::test]
+async fn a_redirected_windows_operation_requires_the_originating_wsl_connection() {
+    let directory = Directory::default();
+    let mut doc = fleet();
+    doc["connections"][0]["terminalLogin"] = json!(false);
+    let source = profiles::Profile {
+        id: "terminal".into(),
+        provider: "codex".into(),
+        isolated: true,
+        permit: directory.permit(&doc, &doc, "terminal").unwrap(),
+        ..Default::default()
+    };
+    let request = directory.permit(&doc, &doc, "linux").unwrap();
+    let borrow = || {
+        managed_lender(&doc, "linux", &request, Some("terminal"), |_| {
+            Ok(source.clone())
+        })
+    };
+    let loan = borrow().unwrap().unwrap();
+    let in_flight = profiles::scope(*loan, async { Scope::capture() }).await;
+    assert!(in_flight.current());
+    directory.retain(|key| key != "linux");
+    assert!(!in_flight.current() && source.permit.current());
+    assert!(borrow().is_err());
+    let restored = directory.permit(&doc, &doc, "linux").unwrap();
+    let bad = managed_lender(&doc, "linux", &restored, Some("terminal"), |_| {
+        Err("details stay local".into())
+    });
+    assert!(bad.err().is_some_and(
+        |error| error.contains("Connections") && !error.contains("details stay local")
+    ));
+    let mismatched = managed_lender(&doc, "linux", &restored, Some("managed"), |_| {
+        panic!("must not resolve another account")
+    });
+    assert!(mismatched.is_err());
 }

@@ -2,7 +2,7 @@
 //! process and identifies the same stream of usage updates until the login
 //! owner changes. It is independent of names, tools and context settings.
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     Arc,
 };
 
@@ -13,6 +13,9 @@ pub(crate) struct UsageLogin(Option<Arc<Login>>);
 struct Login {
     epoch: String,
     active: AtomicBool,
+    // Renew only the broker's loan after successful sign-in. The account's
+    // historical meter and the login epoch are independent of this counter.
+    loan: AtomicU64,
 }
 
 impl UsageLogin {
@@ -20,7 +23,18 @@ impl UsageLogin {
         Self(Some(Arc::new(Login {
             epoch: uuid::Uuid::new_v4().to_string(),
             active: AtomicBool::new(true),
+            loan: AtomicU64::new(0),
         })))
+    }
+    pub(super) fn loan_revision(&self) -> u64 {
+        self.0
+            .as_ref()
+            .map_or(0, |login| login.loan.load(Ordering::Acquire))
+    }
+    pub(crate) fn retire_loan(&self) {
+        if let Some(login) = &self.0 {
+            login.loan.fetch_add(1, Ordering::AcqRel);
+        }
     }
     pub(super) fn retire(&self) {
         if let Some(login) = &self.0 {

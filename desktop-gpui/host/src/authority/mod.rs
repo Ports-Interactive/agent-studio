@@ -24,16 +24,29 @@ pub(crate) use lender::{managed_lender, Loan};
 pub(crate) use usage::UsageLogin;
 
 #[derive(Clone, Default)]
-pub(crate) struct Permit(Option<Arc<AtomicBool>>, UsageLogin);
+pub(crate) struct Permit {
+    process: Option<Arc<AtomicBool>>,
+    borrower: Option<Arc<AtomicBool>>,
+    login: UsageLogin,
+}
 impl Permit {
+    #[cfg(test)]
+    pub(crate) fn test_account() -> Self {
+        Self {
+            process: Some(Arc::new(AtomicBool::new(true))),
+            borrower: None,
+            login: UsageLogin::new(),
+        }
+    }
     pub(crate) fn login(&self) -> &UsageLogin {
-        &self.1
+        &self.login
     }
 
     fn current(&self) -> bool {
-        self.0
-            .as_ref()
-            .is_none_or(|alive| alive.load(Ordering::Acquire))
+        [&self.process, &self.borrower]
+            .into_iter()
+            .flatten()
+            .all(|alive| alive.load(Ordering::Acquire))
     }
 }
 
@@ -43,7 +56,7 @@ impl Permit {
 pub(crate) struct Scope(Vec<Permit>);
 impl Scope {
     fn add(&mut self, profile: &profiles::Profile) {
-        if profile.permit.0.is_some() {
+        if profile.permit.process.is_some() || profile.permit.borrower.is_some() {
             self.0.push(profile.permit.clone());
         }
         for related in [&profile.shared_source, &profile.lender]
@@ -203,7 +216,11 @@ impl Directory {
             entry.process = Arc::downgrade(&fresh);
             fresh
         });
-        Ok(Permit(Some(token), entry.login.clone()))
+        Ok(Permit {
+            process: Some(token),
+            borrower: None,
+            login: entry.login.clone(),
+        })
     }
 
     fn retain(&self, keep: impl Fn(&str) -> bool) {

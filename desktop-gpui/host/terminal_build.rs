@@ -49,7 +49,7 @@ pub(super) fn mirror(file: &Path, text: &mut String) {
         .and_then(|lender| resolve_in(namespace, local, data, fleet, provider, &lender).ok())
         .map(Box::new);"#;
         let managed = r#"let lender = if distribution.is_some() && provider=="codex" && connection["profile"]=="isolated" && terminal.is_none(){
-        crate::authority::managed_lender(fleet,id,lender_id(fleet,local,connection,true,provider).as_deref(),
+        crate::authority::managed_lender(fleet,id,&permit,lender_id(fleet,local,connection,true,provider).as_deref(),
             |source| resolve_in(namespace,local,data,fleet,provider,source))?
     } else {None};"#;
         if text.contains("\r\n") {

@@ -1,7 +1,7 @@
 //! A separate WSL Codex account may borrow its matching local account.
 //! Keep the choice of account and the process-local lifetime here. Only the
 //! existing provider broker handles the CLI response.
-use super::{identity, profiles::Profile, Scope, UsageLogin, CHANGED};
+use super::{identity, profiles::Profile, Permit, Scope, UsageLogin, CHANGED};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -11,6 +11,7 @@ const BLOCKED: &str =
 pub(crate) fn managed_lender(
     fleet: &Value,
     id: &str,
+    requester: &Permit,
     candidate: Option<&str>,
     resolve: impl FnOnce(&str) -> Result<Profile, String>,
 ) -> Result<Option<Box<Profile>>, String> {
@@ -22,7 +23,10 @@ pub(crate) fn managed_lender(
     if candidate != Some(owner) {
         return Err(BLOCKED.into());
     }
-    let lender = resolve(owner).map_err(|_| BLOCKED.to_owned())?;
+    let mut lender = resolve(owner).map_err(|_| BLOCKED.to_owned())?;
+    // Redirected sign-in, status and title calls run in the Windows
+    // profile's scope. Keep them bound to the requesting guest as well.
+    lender.permit.borrower = requester.process.clone();
     if lender.id != owner
         || lender.provider != "codex"
         || lender.distribution.is_some()
@@ -35,6 +39,16 @@ pub(crate) fn managed_lender(
     Ok(Some(Box::new(lender)))
 }
 
+impl Scope {
+    pub(crate) fn signed_in(&self, account: &str) {
+        // The first permit is the selected profile, ahead of any shared
+        // context source. For a redirected sign-in this is the lender.
+        if let Some(owner) = self.0.first().filter(|_| self.current()) {
+            crate::lending::retire_lender(account, owner.login());
+        }
+    }
+}
+
 impl UsageLogin {
     pub(crate) fn lender_key(&self, id: &str) -> String {
         format!("{id}:{}", self.epoch(""))
@@ -45,6 +59,8 @@ impl UsageLogin {
 /// broker may temporarily switch the current task to the Windows profile.
 pub(crate) struct Loan {
     scope: Scope,
+    owner: UsageLogin,
+    revision: u64,
     key: String,
 }
 
@@ -52,15 +68,17 @@ impl Loan {
     pub(crate) fn capture(lender: &Profile) -> Self {
         let mut scope = Scope::capture();
         scope.add(lender);
+        let owner = lender.permit.login().clone();
         Self {
             scope,
-            key: lender.permit.login().lender_key(&lender.id),
+            key: owner.lender_key(&lender.id),
+            revision: owner.loan_revision(),
+            owner,
         }
     }
 
     pub(crate) fn check(&self) -> Result<(), String> {
-        self.scope
-            .current()
+        (self.scope.current() && self.owner.loan_revision() == self.revision)
             .then_some(())
             .ok_or_else(|| CHANGED.to_owned())
     }

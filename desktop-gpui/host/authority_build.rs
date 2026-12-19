@@ -143,6 +143,18 @@ fn pool(text: &mut String) {
 fn pending_sign_ins(text: &mut String) {
     replace_once(
         text,
+        "Ended::Connected => (Phase::Connected, String::new()),",
+        r#"Ended::Connected => {
+            if entry.view.provider=="codex" && !entry.cancel.is_cancelled() {
+                entry.authority.signed_in(&entry.account);
+            }
+            (Phase::Connected, String::new())
+        },"#,
+    );
+    let fixture = "    fn codex_cli(outcome: &str) -> (Executable, tempfile::TempDir) {";
+    replace_once(text, fixture, &format!("    include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/src/authority/lender_sign_in_test.rs\"));\n{fixture}"));
+    replace_once(
+        text,
         "struct Entry {",
         "struct Entry { authority: crate::authority::Scope,",
     );
@@ -374,7 +386,9 @@ fn lending(text: &mut String) {
     text.push_str(
         r#"
 pub(crate) fn retire_lender(id:&str, login:&crate::authority::UsageLogin) {
-    codex_cache().remove(&login.lender_key(id));
+    let mut cache=codex_cache();
+    login.retire_loan();
+    cache.remove(&login.lender_key(id));
 }
 #[cfg(test)]
 pub(crate) fn cached_lender(id:&str, login:&crate::authority::UsageLogin)->bool {

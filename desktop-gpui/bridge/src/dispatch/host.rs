@@ -416,8 +416,9 @@ impl Work {
     async fn sign_in(&self, args: Value) -> Result<Value, String> {
         // Subscribe before opening so a quick response cannot be lost. Filter by both
         // ids, and never send other sessions' views to the requesting device.
-        let events = self.client.events();
-        let first=call(&self.client,"sign_in",json!({"provider":args["provider"],"connectionId":args["connectionId"],"remote":self.reporter.is_some()})).await?;
+        let port = self.client.port();
+        let events = port.events();
+        let first=crate::native::call_port(&port,"sign_in",json!({"provider":args["provider"],"connectionId":args["connectionId"],"remote":self.reporter.is_some()})).await?;
         if first.is_null() && self.reporter.is_none() {
             return Ok(first);
         }

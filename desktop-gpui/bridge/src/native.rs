@@ -76,6 +76,13 @@ pub(crate) async fn call(
     name: &str,
     args: Value,
 ) -> std::result::Result<Value, String> {
+    call_port(&client.port(), name, args).await
+}
+pub(crate) async fn call_port(
+    client: &studio_host::Port,
+    name: &str,
+    args: Value,
+) -> std::result::Result<Value, String> {
     let answer = client.request(name, args);
     tokio::task::spawn_blocking(move || {
         while let Ok(reply) = answer.recv() {

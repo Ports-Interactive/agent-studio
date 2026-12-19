@@ -3,10 +3,15 @@ use studio_usage as quota;
 
 // The current conversation is a destination, not a selectable listbox
 // option. Leave aria-selected for actual tabs and options.
-fn current_page(button: Stateful<Div>) -> Stateful<Div> {
-    button.a11y_synthetic_children(|tree| {
-        tree.parent_node()
-            .set_aria_current(gpui_kit::accesskit::AriaCurrent::Page)
+fn destination(button: Stateful<Div>, current: bool, menu: bool) -> Stateful<Div> {
+    button.a11y_synthetic_children(move |tree| {
+        let node = tree.parent_node();
+        if current {
+            node.set_aria_current(gpui_kit::accesskit::AriaCurrent::Page);
+        }
+        if menu {
+            node.set_has_popup(gpui_kit::accesskit::HasPopup::Menu);
+        }
     })
 }
 
@@ -167,7 +172,7 @@ impl Studio {
                             cx,
                             move |s, w, cx| s.open_reminder(&key, w, cx),
                         )
-                        .when(current, current_page),
+                        .when(current, |b| destination(b, true, false)),
                         id,
                         Some(reset),
                     ),
@@ -475,6 +480,9 @@ impl Studio {
                     {
                         heading = heading.child(
                             label("Offline", 10., p.orange)
+                                .font_weight(FontWeight::MEDIUM)
+                                .flex_none()
+                                .line_height(ui_px(16.))
                                 .px(zoom_px(6.))
                                 .rounded_full()
                                 .bg(rgba(token_rgba("warning-soft"))),
@@ -607,14 +615,17 @@ impl Studio {
         } else {
             control_px(24.)
         };
-        let padding = width * (usize::from(archive) + usize::from(actions)) as f32 + zoom_px(8.);
+        // On touch the always-visible archive target includes its gutter.
+        // Keep the desktop inset for the two hover and keyboard targets.
+        let padding = width * (usize::from(archive) + usize::from(actions)) as f32
+            + zoom_px(if touch { 0. } else { 8. });
         let focused = nav.keyboard && index == nav.index;
         let bg = rgba(token_rgba("selected"));
         let mut button = self
             .action_base(format!("open-{id}"), aria, cx, move |s, w, cx| {
                 s.select_chat(&open, w, cx)
             })
-            .when(active, current_page)
+            .map(|b| destination(b, active, true))
             .aria_keyshortcuts(if scratch.is_some() {
                 "Shift+F10"
             } else {

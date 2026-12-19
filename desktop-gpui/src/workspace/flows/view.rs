@@ -6,6 +6,31 @@ impl Workspace {
         })
     }
 }
+// Match the visible badge with one stable live region outside the tab list.
+// Keep the tab's accessible name stable and never announce elapsed time.
+fn pending_status(count: usize) -> Stateful<Div> {
+    use gpui_kit::accesskit::{Live, Node};
+    div()
+        .id("pending-chats-status")
+        .absolute()
+        .left_0()
+        .top_0()
+        .size(px(1.))
+        .role(Role::Status)
+        .a11y_synthetic_children(move |tree| {
+            let status = tree.parent_node();
+            status.set_live(Live::Polite);
+            status.set_live_atomic();
+            status.set_label(format!("{count} pending chats"));
+            if let Some(bounds) = status.bounds() {
+                let mut label = Node::new(Role::Label);
+                label.set_bounds(bounds);
+                label.set_value(count.to_string());
+                tree.push_child(tree.synthetic_node_id("count"), label);
+            }
+        })
+}
+
 impl Studio {
     pub(in crate::workspace) fn add_current(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.ws().workflow_mode()
@@ -73,6 +98,9 @@ impl Studio {
                 .min_w_0()
                 .h_full()
                 .justify_center()
+                // Align the contents with the bottom of the phone mode strip
+                // like 1.x, without reducing the full 44 px hit area.
+                .when(touch_controls(), |d| d.pt(control_px(3.)))
                 .gap(zoom_px(if tiny {
                     4.
                 } else if small {
@@ -101,19 +129,22 @@ impl Studio {
                         .truncate(),
                 );
             if !flow && ws.alerts.pending > 0 {
-                tab = tab
-                    .aria_label(format!("Agent, {} pending chats", ws.alerts.pending))
-                    .child(
-                        title(ws.alerts.pending.to_string(), 10., token("on-solid"))
-                            .min_w(ui_px(17.))
-                            .h(ui_px(17.))
-                            .flex_none()
-                            .line_height(ui_px(17.))
-                            .text_center()
-                            .px(zoom_px(4.))
-                            .rounded_full()
-                            .bg(rgb(p.alert)),
-                    );
+                tab = tab.child(
+                    title(ws.alerts.pending.to_string(), 10., token("on-solid"))
+                        .min_w(ui_px(17.))
+                        .font_features(crate::appearance::tabular_digits())
+                        .h(ui_px(17.))
+                        .flex_none()
+                        .line_height(ui_px(17.))
+                        .text_center()
+                        .px(zoom_px(5.))
+                        .rounded_full()
+                        .bg(rgb(p.alert))
+                        .relative()
+                        .when_some(ws.inspect.as_ref(), |d, probe| {
+                            d.child(probe.bounds("pending-count".into()))
+                        }),
+                );
             }
             if flow && let Some(view) = ws.workflow_view() {
                 let (count, waiting) = view.read(cx).badge();
@@ -160,7 +191,9 @@ impl Studio {
             .border_b_1()
             .border_color(rgba(token_rgba("border")))
             .h(control_px(if touch_controls() { 45. } else { 38. }))
+            .relative()
             .child(tabs)
+            .child(pending_status(ws.alerts.pending))
             .child(
                 self.action("nav-add", name, cx, Self::add_current)
                     .when(!active, |b| b.aria_keyshortcuts("Control+N Meta+N"))

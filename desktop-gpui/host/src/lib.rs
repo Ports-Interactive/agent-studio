@@ -20,6 +20,7 @@ mod installed;
 #[cfg(test)]
 mod interruption;
 mod ipc;
+mod legacy_backup;
 mod profile;
 mod receipts;
 mod recovered;

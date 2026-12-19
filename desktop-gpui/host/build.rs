@@ -649,6 +649,30 @@ fn main() {
         lookup,
         "crate::recovered::lookup(root, id, held.opened.as_ref()).map_err(unreadable)",
     );
+    // Never unlink the old workspace until each required backup has
+    // been completely published. Retain both 1.x names and their errors.
+    let mut source = source.replace("\r\n", "\n");
+    replace_once(
+        &mut source,
+        r#"if !backup.exists() {
+                    std::fs::write(&backup, &bytes)
+                        .map_err(|_| "Cannot keep the workspace before moving its images")?;
+                }"#,
+        r#"crate::legacy_backup::snapshot(&path, &backup)
+                    .map_err(|_| "Cannot keep the workspace before moving its images")?;"#,
+    );
+    replace_once(
+        &mut source,
+        r#"if backup.exists() {
+        return Ok(());
+    }
+    std::fs::hard_link(&path, &backup)
+        .or_else(|_| std::fs::copy(&path, &backup).map(drop))
+        // It is kept from now on, whenever it was written.
+        .and_then(|()| std::fs::File::options().write(true).open(&backup))
+        .and_then(|file| file.set_modified(SystemTime::now()))"#,
+        "crate::legacy_backup::snapshot(&path, &backup)",
+    );
     syn::parse_file(&source).expect("recovered workspace adapter");
     write(&file, source);
     // Shutdown permanently rejects later MCP calls. A failed installer must

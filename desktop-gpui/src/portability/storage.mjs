@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import {
-  existsSync, lstatSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync,
+  existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { rememberSettings, restoreWorkspace, workspaceSchema } from "../../../src/lib/domain.ts";
@@ -319,7 +319,8 @@ export function prepareStorage(kind, profile, data, saved) {
     case "checkpoint": case "missing-chat": return unavailable(kind,profile,original);
     case "v1": case "v2": source = legacy(Number(kind[1]),original.chats[0]); break;
     case "v1-unlisted": source = legacy(1, original.chats[0], true); break;
-    case "inline": source = inline(original,image); break;
+    case "backup-failure": source = legacy(1, original.chats[0]); break;
+    case "inline-failure": case "inline": source = inline(original,image); break;
     case "light": case "viewer": source = large(original); break;
     case "unknown": source = {...original.meta, version:999, conversations:original.chats}; break;
     case "corrupt": case "missing-list": break;
@@ -330,6 +331,33 @@ export function prepareStorage(kind, profile, data, saved) {
   if (bytes !== undefined) writeFileSync(file,bytes,{flag:"wx"});
   const backup = source && join(profile,"workspace-v"+source.version+"-backup.json");
   if (backup) assert(!existsSync(backup));
+  // Only deliberately obstruct destinations under this disposable,
+  // marked profile. Retry in the same window after moving the obstacle.
+  const onOpen = kind === "inline-failure";
+  const blocked = onOpen ? join(profile,"workspace-before-images.json") : backup;
+  let pending = onOpen || kind === "backup-failure";
+  if (pending) mkdirSync(blocked);
+  const expected = s => pending && (onOpen
+    ? s.error && !s.ready && !s.failedSave
+    : s.failedSave && s.ready && !s.error);
+  async function startup({ activate, press, shot, until }) {
+    if (!pending) return;
+    const action = onOpen ? "startup-retry" : "save-again";
+    await until(s => expected(s) && s.controls[action], "Reject an unusable backup");
+    assert.equal(readFileSync(file,"utf8"), bytes);
+    assert(lstatSync(blocked).isDirectory());
+    if (onOpen) assert(!existsSync(backup));
+    await activate();
+    await shot("blocked-"+kind);
+    const side = join(profile, "tmp", "backup-obstacle");
+    assert(!existsSync(side));
+    renameSync(blocked, side);
+    await press(action);
+    await until(s => s.ready && !s.failedSave && !s.error && !s.saving && decoded(file).version === 4,
+      "Retry the conversion after the backup destination is usable");
+    pending = false;
+    assert(lstatSync(side).isDirectory());
+  }
   const failed = reject.has(kind);
   const stable = () => {
     if (failed) {
@@ -339,12 +367,13 @@ export function prepareStorage(kind, profile, data, saved) {
     } else {
       assert.equal(decoded(file).version,4);
       assert.equal(readFileSync(backup,"utf8"),bytes);
-      if (kind === "inline") {
+      if (kind === "inline" || onOpen) {
         assert.equal(readFileSync(join(profile,"workspace-before-images.json"),"utf8"),bytes);
       }
     }
   };
   return {
+    expected, startup,
     opened: s => failed ? s.error && !s.ready : s.ready && !s.saving && s.chats === source.conversations.length,
     async exercise(ui) {
       stable();
@@ -363,7 +392,7 @@ export function prepareStorage(kind, profile, data, saved) {
         await ui.paired();
         sameMessages(ui.saved,source);
       } else if (kind === "light") await light(ui,source);
-      else if (kind === "inline") await pictures(ui,source,image);
+      else if (kind === "inline" || onOpen) await pictures(ui,source,image);
       else await migrate(ui,source,kind === "v1-unlisted");
       stable();
     },

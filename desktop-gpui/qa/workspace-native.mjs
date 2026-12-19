@@ -210,7 +210,7 @@ async function until(predicate, description, ms = 30000) {
       frame = { window, state };
       if (frames.at(-1) !== JSON.stringify(state)) frames.push(JSON.stringify(state));
       if (predicate(state)) return;
-      if ((state.error || state.failedSave) && !(recovery && recovery.expected(state))) break;
+      if ((state.error || state.failedSave) && !(recovery && recovery.expected(state)) && !storage?.expected?.(state)) break;
     }
     try {
       process.kill(pid, 0);
@@ -250,6 +250,7 @@ async function start() {
     until: async (...args) => { await until(...args); return frame.state; },
   });
   if (storage) {
+    await storage.startup?.({ press, shot, activate: () => desktop.activate(handle), until });
     await until(storage.opened, 'Open isolated storage fixture');
     if (frame.state.error) return;
   } else {

@@ -327,6 +327,12 @@ export async function exerciseViewer(desktop) {
         assert.deepEqual(errors, []);
         continue;
       }
+      if (process.argv.includes('--legacy-images')) {
+        const { legacyImages } = await import('../src/administration/qa/photos.mjs');
+        await legacyImages({ relay, name, page, desktop, press: button, shot: screen, until, state });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--relay-versions')) {
         const { viewerVersions } = await import('../src/administration/qa/versions.mjs');
         await viewerVersions({ relay, name, page, desktop, press: button, shot: screen, until, state, type });

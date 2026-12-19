@@ -43,6 +43,7 @@ node desktop-gpui/qa/workspace-native.mjs --relay-versions
 node desktop-gpui/qa/workspace-native.mjs --viewer-handoff
 node desktop-gpui/qa/workspace-native.mjs --chat-collisions
 node desktop-gpui/qa/workspace-native.mjs --viewer-drafts
+node desktop-gpui/qa/workspace-native.mjs --legacy-images
 ```
 
 - `--relay-lifecycle` replaces the backing server at the same URL with a different instance, attempts a different private workspace, disconnects midway through a poll and reconnects. The browser changes workspace, observes key rotation in two tabs, checks disabled-member rejection, restores after a server restart and signs out offline. Each engine restarts the loopback process on the same data directory and verifies no new pairing POST. A single uninterrupted process would otherwise rate-limit the combined pairing attempts with HTTP 429.
@@ -51,6 +52,8 @@ node desktop-gpui/qa/workspace-native.mjs --viewer-drafts
 - `--viewer-handoff` opens **Connections → Sync settings → Review 1.x changes** on a verified PWA with an isolated old Viewer cache. Each browser checks cancellation during a held revision request, a stale edit from another writer, a failed IndexedDB write, explicit import, sync to Windows and recovery after reload. The test verifies that the queued message never starts and the old database and drafts stay untouched. The relay client browser test separately writes the source data with the 1.x Svelte serializer.
 - `--chat-collisions` changes chat instructions in the UI. Another authenticated fixture device commits a different edit while the first conditional write is in flight. The real relay returns HTTP 409. The test checks both edits, the distinct copy ID and all tool history and diffs on Windows and on the relay, then opens the copy in the product. Each phone also reopens midway through a download, receives an incomplete page, checks the warning and recovers without losing a row or fetching the full workspace.
 - `--viewer-drafts` minimizes the isolated Windows window, checks the saved draft on disk and on the relay, then restores and clears it. The browser test holds the normal typing timer and dispatches visibility, page hide and blur events. Each must save in IndexedDB and reach Windows. A second offline tab edits the same draft while the first simulates a quota error. Retry must merge both edits once, survive reload, sync and preserve an explicit clear. Mobile page suspension and process termination on an actual phone need a separate check.
+
+- `--legacy-images` reviews a 1.x edit with two occurrences of the same inline PNG. It verifies a single upload after approval, both names and IDs on Windows and the server, and a native preview. The browser then receives a different valid PNG in place of the original and an HTTP 404 on retry. Only the next valid response can populate the preview. Reload must retain the image references and restored draft without uploading again.
 
 These cases do not use the installed application, Windows Credential Manager, provider accounts, production infrastructure or a physical phone.
 

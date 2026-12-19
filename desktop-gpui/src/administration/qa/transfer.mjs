@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { oldViewer } from '../../../relay-client/tests/handoff.mjs';
-const prompt = (name) => 'Transfer fixture ' + name;
+export const transferPrompt = (name) => 'Transfer fixture ' + name;
 export async function beforeTransfer({ press, send, until }) {
   for (const name of ['chromium', 'webkit']) {
     if (name === 'webkit') {
       await press('nav-add');
       await until((s) => !s.messages, 'New transfer conversation');
     }
-    await send(prompt(name));
+    await send(transferPrompt(name));
     await until(
       (s) => s.messages === 2 && !s.saving && s.outcome === 'complete',
       'Save the transfer test conversation',
@@ -18,7 +18,7 @@ export async function beforeTransfer({ press, send, until }) {
 export async function transfer({ relay, name, page, desktop, press, shot, until }) {
   const { saved } = desktop;
   const find = () =>
-    saved().chats.find((c) => c.messages[0].blocks.some((b) => b.text === prompt(name)));
+    saved().chats.find((c) => c.messages[0].blocks.some((b) => b.text === transferPrompt(name)));
   const chat = find();
   assert(chat && chat.messages.length === 2);
   await until((s) => s.ready && s.chats === 2 && !s.saving, 'Receive both conversations');

@@ -616,7 +616,7 @@ async function paired() {
       const { seedPairedLimits } = await import('./limits.mjs');
       await seedPairedLimits({ profile, send, press, until, saved, shutdown, start });
     }
-    if (process.argv.includes('--viewer-handoff')) {
+    if (process.argv.includes('--viewer-handoff') || process.argv.includes('--legacy-images')) {
       const { beforeTransfer } = await import('../src/administration/qa/transfer.mjs');
       await beforeTransfer({ press, send, until });
     }
@@ -1236,6 +1236,7 @@ try {
     process.argv.includes('--persistent') || process.argv.includes('--model-snapshot') ||
     process.argv.includes('--own-turns') || process.argv.includes('--unclaimed') ||
     process.argv.includes('--viewer-handoff') ||
+    process.argv.includes('--legacy-images') ||
     process.argv.includes('--chat-collisions') ||
     process.argv.includes('--viewer-drafts') ||
     process.argv.includes('--folders') ||
@@ -1435,6 +1436,7 @@ try {
         '--relay-jobs',
         '--relay-versions',
         '--viewer-handoff',
+        '--legacy-images',
         '--chat-collisions',
         '--viewer-drafts',
         '--portability',

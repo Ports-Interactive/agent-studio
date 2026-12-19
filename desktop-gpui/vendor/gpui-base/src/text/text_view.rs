@@ -357,6 +357,19 @@ impl TextView {
         }
     }
 
+    /// Return the unformatted text that fully selected Markdown contributes.
+    /// Virtual lists use this for covered rows that never needed layout.
+    pub fn plain_markdown(
+        source: &str,
+        extensions: MarkdownExtensions,
+    ) -> Result<String, SharedString> {
+        let mut context = super::node::NodeContext {
+            markdown_extensions: Arc::new(extensions),
+            ..Default::default()
+        };
+        super::format::markdown::parse(source, &mut context).map(|document| document.text())
+    }
+
     /// Create a new markdown text view.
     pub fn markdown(id: impl Into<ElementId>, markdown: impl Into<SharedString>) -> Self {
         Self {

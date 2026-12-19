@@ -24,6 +24,8 @@ use crate::touch_selection::{
     EdgeDrag, SelectionEdge, TouchHandle, TouchSelectionSnapshot, caret_in_view, caret_line_box,
 };
 use crate::{AutoScroll, GlobalState};
+mod virtual_rows;
+pub use virtual_rows::VirtualListSelection;
 
 /// An opaque selection layer identifier.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -233,6 +235,7 @@ pub struct TextSelectionRegistration {
     self_scroll: bool,
     selection_edges: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
     rendered: Option<WeakEntity<RenderedMarker>>,
+    position: Option<virtual_rows::Position>,
 }
 
 impl TextSelectionRegistration {
@@ -250,6 +253,7 @@ impl TextSelectionRegistration {
             self_scroll: false,
             selection_edges: None,
             rendered: None,
+            position: None,
         }
     }
 
@@ -1219,6 +1223,7 @@ fn clear_departed_participants(
 struct SelectableTextState {
     fallback_copy_text: String,
     window_selection: RefCell<Option<WeakEntity<WindowSelectionState>>>,
+    virtual_owner: Option<virtual_rows::Owner>,
     /// The selected text as the participant last painted it. Painting
     /// projects it, which is not a change of the participant.
     projected_copy_text: RefCell<Option<String>>,
@@ -1239,6 +1244,7 @@ impl SelectableTextState {
         Self {
             fallback_copy_text: fallback_copy_text.into(),
             window_selection: RefCell::new(None),
+            virtual_owner: None,
             projected_copy_text: RefCell::new(None),
             runs: RefCell::new(Vec::new()),
             local_selection: false,
@@ -1859,6 +1865,7 @@ struct WindowSelectionState {
     /// reports it without changing the selection: see
     /// [`WindowSelectionState::register_quietly`].
     participants: RefCell<HashMap<EntityId, ParticipantRegistration>>,
+    virtual_rows: virtual_rows::Rows,
     active_scope: TextSelectionScopeId,
     /// A prepaint projection owned by this window and reset with its selection.
     table_cell_anchor: Cell<Option<(TextSelectionEndpoint, Bounds<Pixels>)>>,
@@ -2075,7 +2082,8 @@ impl WindowSelectionState {
                 let missed_frame = participant.generation != generation
                     && !registration.is_rendered()
                     && (full_frame || registration.rendered.is_some());
-                (missed_frame || participant.participant.upgrade().is_none())
+                let retired = missed_frame && !self.detached(*id, registration, generation);
+                (retired || participant.participant.upgrade().is_none())
                     .then(|| (*id, participant.participant.clone()))
             })
             .collect()
@@ -2140,6 +2148,7 @@ impl WindowSelectionState {
             refresh
         };
         order.last = None;
+        Self::order_rows(&mut participants);
         self.finish_frame_scheduled.set(false);
         self.layer_painted.set(false);
         self.frame_generation.set(generation.wrapping_add(1));
@@ -2167,8 +2176,12 @@ impl WindowSelectionState {
     fn register_quietly(
         &self,
         selection: &TextSelectionHandle,
-        registration: TextSelectionRegistration,
+        mut registration: TextSelectionRegistration,
     ) {
+        registration.position = self.virtual_rows.next();
+        if registration.position.is_some() {
+            registration.paint_order = false;
+        }
         let mut participants = self.participants.borrow_mut();
         let previous = participants.get(&selection.entity_id());
         if self.is_selecting
@@ -2226,7 +2239,11 @@ impl WindowSelectionState {
             order.painted.push(selection.entity_id());
             number
         } else {
-            registration.document_order
+            if registration.position.is_some() {
+                previous.map_or(registration.document_order, |p| p.document_order)
+            } else {
+                registration.document_order
+            }
         };
         participants.insert(
             selection.entity_id(),
@@ -2285,6 +2302,7 @@ impl WindowSelectionState {
 
     fn clear_state(&mut self, cx: &mut App) -> Vec<ClearHandler> {
         self.draw_changed.get_mut().clear();
+        self.virtual_rows.release();
         self.table_cell_anchor.set(None);
         self.touch_select_all = false;
         self.stop_anchor_auto_scroll(cx);
@@ -2341,6 +2359,9 @@ impl WindowSelectionState {
     }
 
     fn copy_items(&self, cx: &App) -> Vec<CopyItem> {
+        if let Some(copies) = self.row_copies(cx) {
+            return copies;
+        }
         self.participants
             .borrow()
             .values()
@@ -2395,7 +2416,21 @@ impl WindowSelectionState {
         let cursor_endpoint = self.cursor.as_ref()?;
         let anchor = anchor_endpoint.resolve(&self.participants.borrow())?;
         let cursor = cursor_endpoint.resolve(&self.participants.borrow())?;
-        (anchor != cursor).then(|| {
+        // A jump can paint two logical rows at the same physical point on
+        // different frames. Equal coordinates alone then mean very little.
+        let different_rows = || {
+            let rows = self.participants.borrow();
+            let position = |point: &SelectionEndpoint| {
+                rows.get(&point.entity_id()?)?
+                    .registration
+                    .position
+                    .as_ref()
+            };
+            position(anchor_endpoint)
+                .zip(position(cursor_endpoint))
+                .is_some_and(|(a, b)| !a.same_row(b))
+        };
+        (anchor != cursor || different_rows()).then(|| {
             TextSelectionSnapshot::new(anchor_endpoint.snapshot(), cursor_endpoint.snapshot())
                 .with_selecting(self.is_selecting)
                 .with_window_points(Some(TextSelectionWindowPoints { anchor, cursor }))
@@ -2462,10 +2497,18 @@ impl WindowSelectionState {
             let order = registration.document_order;
             let viewport = geometry.hitbox.bounds;
             if start.is_none_or(|(best, ..)| order < best) {
-                start = Some((order, edge_start, caret_in_view(edge_start, viewport)));
+                start = Some((
+                    order,
+                    edge_start,
+                    !geometry.hidden() && caret_in_view(edge_start, viewport),
+                ));
             }
             if end.is_none_or(|(best, ..)| order >= best) {
-                end = Some((order, edge_end, caret_in_view(edge_end, viewport)));
+                end = Some((
+                    order,
+                    edge_end,
+                    !geometry.hidden() && caret_in_view(edge_end, viewport),
+                ));
             }
         }
         let edges = match (start, end) {
@@ -3030,6 +3073,7 @@ impl WindowSelectionState {
 
         for registration in self.participants.borrow().values() {
             if registration.registration.scope != self.active_scope
+                || registration.registration.hidden()
                 || within.is_some_and(|within| registration.registration.containment != *within)
                 || registration.participant.upgrade().is_none()
             {
@@ -3130,6 +3174,7 @@ impl WindowSelectionState {
         .flatten()
         .map(|mut snapshot| {
             snapshot.coverage = self.coverage_for(id);
+            self.project_row(id, &mut snapshot);
             snapshot
         })
     }
@@ -3138,6 +3183,7 @@ impl WindowSelectionState {
         &self,
         cx: &App,
     ) -> Vec<(Entity<SelectableTextState>, Option<TextSelectionSnapshot>)> {
+        self.pin_rows(cx);
         self.participants
             .borrow()
             .iter()
@@ -3189,6 +3235,11 @@ impl WindowSelectionState {
         let Some(cursor_registration) = self.participants.borrow().get(&cursor).cloned() else {
             return false;
         };
+        if !registration.same_document(&anchor_registration)
+            || !registration.same_document(&cursor_registration)
+        {
+            return false;
+        }
         if registration.registration.containment != anchor_registration.registration.containment {
             return false;
         }
@@ -3254,9 +3305,16 @@ impl WindowSelectionState {
             // it has nowhere left to go; the next move of the finger asks
             // again.
             const STALLED_TICKS: u8 = 3;
-            let geometry = state
-                .anchor_registration()
-                .map(|(_, registration)| (registration.bounds, registration.scroll_offset));
+            let geometry = state.anchor_registration().map(|(_, registration)| {
+                (
+                    registration.bounds,
+                    registration
+                        .position
+                        .as_ref()
+                        .and_then(virtual_rows::Position::displacement)
+                        .unwrap_or(registration.scroll_offset),
+                )
+            });
             let (last, stalled) = &mut state.auto_scroll_stall;
             if *last == geometry {
                 *stalled = stalled.saturating_add(1);
@@ -3293,6 +3351,13 @@ impl WindowSelectionState {
     /// The edges stay where they are while the content scrolls, so a drag keeps
     /// scrolling the same region after the anchor has moved out of view.
     fn auto_scroll_viewport(&self, anchor: &TextSelectionRegistration) -> Option<Bounds<Pixels>> {
+        if let Some(view) = anchor
+            .position
+            .as_ref()
+            .and_then(virtual_rows::Position::viewport)
+        {
+            return Some(view);
+        }
         // Farther than any pointer position, for a side with no edge.
         const NO_EDGE: Pixels = px(1e7);
         let anchor_mask = anchor.hitbox.content_mask.bounds;
@@ -4100,6 +4165,10 @@ fn schedule_selection_frame(
             let Some(state) = state.upgrade() else {
                 return;
             };
+            let changes = state.read(cx).replacements();
+            if !changes.is_empty() {
+                state.update(cx, |s, cx| s.remount(&changes, cx));
+            }
             let stale = state
                 .read(cx)
                 .stale_participants(state.read(cx).layer_painted.get());

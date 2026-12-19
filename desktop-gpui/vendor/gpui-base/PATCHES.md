@@ -11,4 +11,12 @@ The upstream `MarkdownPlugin` can substitute one atomic widget for a link. This 
 
 * `src/text/style.rs`, `node.rs` and `inline.rs` add `with_link_label` (a minimum weight with underline on hover) and `with_intrinsic_table_width` (measured content with a minimum column width). Callers that omit these methods retain the upstream link and table defaults.
 
+## Virtual rows
+
+The window selection logic retires an endpoint when its renderer is unmounted. This drops a range dragged or extended past the edge of a virtual chat. A single Markdown view already supports virtual blocks. A GPUI list of separate text and Markdown views additionally needs ordering between rows and access to text for skipped rows.
+
+* `src/text_selection/virtual_rows.rs`, `src/text_selection.rs` and the re-export in `src/lib.rs` introduce an opt-in `VirtualListSelection`. Each list owns a handle. `row` associates painted participants with a stable message key and logical index. The original hit testing, containment, text projection and gestures still apply. Only the endpoints' rows retain their participants beyond a frame. Detached rows lose hit testing and touch handles. A remounted endpoint resumes by key and slot. The comparison uses both logical identity and coordinates because two pages can occupy the same pixels.
+* `src/text/selection_adapter.rs` supplies a weak Markdown renderer reference. A pinned endpoint can serialize after scrolling out of view. The list's `read_rows` callback fills skipped complete rows only on Copy, after Studio validates the chat and both bordering message keys. `src/text/text_view.rs` adds `plain_markdown`, using the same filtered document parser without allocating a UI entity. `visible_runs` exposes geometry alone to Studio's opt-in QA probe. Ordinary input controls have no document and keep the upstream behavior.
+* The Studio regression journey is `node qa/workspace-native.mjs --reading`. It uses only fixture profiles. Browser assertions inspect a synthetic clipboard sink. The hidden desktop driver never reads or writes the operating system clipboard.
+
 To review local changes, compare these files against the above package. Revert the patch once upstream provides equivalent behavior and the Studio prose tests pass against it. The two targets must both compile, render multi-line and reference links, keep the label selectable, skip image requests and preserve the expected code actions and their keyboard behavior.

@@ -177,6 +177,7 @@ impl CopyProjection {
 impl TextViewSelectionAdapter {
     pub(super) fn new(view: WeakEntity<TextViewState>, cx: &mut App) -> Self {
         let selection = TextSelectionHandle::new("", cx);
+        selection.virtual_owner(view.clone(), cx);
         let selection_id = selection.entity_id();
         let virtual_blocks = Rc::new(RefCell::new(VirtualBlockSelection::default()));
         let frame = Rc::new(RefCell::new(PaintedText::default()));

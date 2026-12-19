@@ -595,14 +595,6 @@ async function paired() {
         until:async (...args)=>{await until(...args);return frame.state;} });
       if (process.argv.includes('--native-only')) return;
     }
-    if (process.argv.includes('--compaction') && !process.argv.includes('--web-only')) {
-      const { compaction } = await import('./compaction.mjs');
-      await compaction({ relay, name: 'desktop', press, saved, input, shot, profile, send,
-        typeDraft: async text => { await press('composer-text'); await type(text); },
-        state: () => frame.state, raw: text => desktop.type(handle,text,10),
-        until: async (...args) => { await until(...args); return frame.state; } });
-      if (process.argv.includes('--native-only')) return;
-    }
     if (process.argv.includes('--appearance-product') && !process.argv.includes('--web-only')) {
       const { appearanceProduct } = await import('./appearance-product.mjs');
       const { client } = await import('./native-access.mjs');
@@ -839,6 +831,14 @@ async function paired() {
     if (process.argv.includes('--unclaimed') && !process.argv.includes('--web-only')) {
       const { detached } = await import('./unclaimed.mjs');
       await detached({ relay, press, send, until, shot, saved });
+      if (process.argv.includes('--native-only')) return;
+    }
+    if (process.argv.includes('--compaction') && !process.argv.includes('--web-only')) {
+      const { compaction } = await import('./compaction.mjs');
+      await compaction({ relay, name: 'desktop', press, saved, input, shot, profile, send,
+        typeDraft: async text => { await press('composer-text'); await type(text); },
+        state: () => frame.state, raw: text => desktop.type(handle,text,10),
+        until: async (...args) => { await until(...args); return frame.state; } });
       if (process.argv.includes('--native-only')) return;
     }
     if (process.argv.includes('--idle-compact')) {

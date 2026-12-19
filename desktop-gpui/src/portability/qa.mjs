@@ -186,7 +186,7 @@ export async function nativeData(ui) {
 }
 
 export async function viewerData(ui) {
-  const { page, press, until, saved } = ui;
+  const { page, press, until, saved, relay } = ui;
   const source = history(saved);
   const outbounds = [];
   await page.route("https://transcript.invalid/**", async route => {
@@ -205,10 +205,14 @@ export async function viewerData(ui) {
     return data;
   };
   const data = await run(0);
-  const image = "**/v1/images/" + source.messages[2].images[0].hash;
-  await page.route(image, route => route.fulfill({ status:404, body:"Missing" }));
-  await run(1);
-  await page.unroute(image);
+  // Fail only image reads on this isolated relay. Worker fetches don't
+  // consistently pass through Playwright page routing on WebKit.
+  relay.fault = "missing-image";
+  try {
+    await run(1);
+  } finally {
+    relay.fault = "";
+  }
   await readOnly(ui, data, async text => {
     const next = page.waitForEvent("filechooser");
     await press("open-transcript");

@@ -794,11 +794,14 @@ impl Studio {
             .on_click(cx.listener(move |s, e: &ClickEvent, w, cx| s.act(op, e.position(), w, cx)))
     }
     fn hit(&self, id: impl Into<ElementId>, action: Act, cx: &Context<Self>) -> Stateful<Div> {
+        self.hit_base(id, action, cx)
+            .hover(|s| s.bg(rgba(palette().hover)))
+    }
+    fn hit_base(&self, id: impl Into<ElementId>, action: Act, cx: &Context<Self>) -> Stateful<Div> {
         row()
             .id(id)
             .rounded(radius(6.))
             .cursor_pointer()
-            .hover(|s| s.bg(rgba(palette().hover)))
             .active(|s| s.bg(rgba(palette().active)))
             .on_click(
                 cx.listener(move |s, e: &ClickEvent, w, cx| s.act(action, e.position(), w, cx)),

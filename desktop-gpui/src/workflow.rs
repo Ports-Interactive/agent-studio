@@ -566,7 +566,7 @@ impl Studio {
                     ),
             )
             .child(
-                self.hit("flow-toggle", Act::Flow(Action::Toggle), cx)
+                self.hit_base("flow-toggle", Act::Flow(Action::Toggle), cx)
                     .gap(zoom_px(7.))
                     .px(zoom_px(12.))
                     .h(control_px(32.))

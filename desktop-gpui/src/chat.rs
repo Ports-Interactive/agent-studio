@@ -251,7 +251,7 @@ impl Studio {
         }
         if turn.page {
             let card = self
-                .hit(("artifact", ix), Act::ShowPage(ix), cx)
+                .hit_base(("artifact", ix), Act::ShowPage(ix), cx)
                 .mt(zoom_px(5.))
                 .w_full()
                 .max_w(px(454.))

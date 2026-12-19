@@ -448,12 +448,37 @@ fn main() {
         1,
         "Review storage crash tests"
     );
-    let source = source.replace(
+    let mut source = source.replace(
         step,
         &format!("crate::interruption::boundary();\n    {step}"),
     );
-    syn::parse_file(&source).expect("storage crash test adapter");
+    // A chat whose file returned between starts can be present in the
+    // open read but still under "missing" in the on-disk manifest. Let
+    // recovered::lookup check that exact old entry before the first save.
+    let parsed = syn::parse_file(&source).expect("storage crash test adapter");
+    let field = parsed
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Struct(item) if item.ident == "Listed" => item
+                .fields
+                .iter()
+                .find_map(|field| field.ident.as_ref().filter(|name| *name == "missing")),
+            _ => None,
+        })
+        .expect("Review recovered workspace entries");
+    source.insert_str(field.span().byte_range().start, "pub(crate) ");
     write(&files, source);
+    let file = target.join("workspace_file.rs");
+    let source = fs::read_to_string(&file).unwrap();
+    let lookup = "WORKSPACE.find(root, id).map_err(unreadable)";
+    assert_eq!(source.matches(lookup).count(), 1, "Review workspace lookup");
+    let source = source.replace(
+        lookup,
+        "crate::recovered::lookup(root, id, held.opened.as_ref()).map_err(unreadable)",
+    );
+    syn::parse_file(&source).expect("recovered workspace adapter");
+    write(&file, source);
     // Shutdown permanently rejects later MCP calls. A failed installer must
     // leave the running desktop usable, so share only the retirement body.
     let calls = target.join("screens/mcp.rs");

@@ -20,6 +20,7 @@ mod interruption;
 mod ipc;
 mod profile;
 mod receipts;
+mod recovered;
 mod runtime;
 mod services;
 mod wire;

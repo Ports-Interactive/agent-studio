@@ -202,6 +202,42 @@ fn live_and_historical_chat_charges_and_waits_match_v1() {
 }
 
 #[test]
+fn observed_credit_changes_and_billing_resets_match_the_reply_footer() {
+    let mut cases = Vec::new();
+    for code in [
+        "USD", "EUR", "BRL", "JPY", "AUD", "INR", "GBP", "CNY", "KRW", "KWD", "CLF", "XAF", "XOF",
+        "XCD", "XPF", "CHF", "MXN", "XXX", "HUF", "IQD", "ZZZ",
+    ] {
+        for (a, b) in [
+            (0., 0.),
+            (10., 12.5),
+            (11., 2.),
+            (4.85000001, 5.),
+            (24.000001, 24.),
+            (0., 0.0000001),
+            (0.0000005, 0.),
+            (0.0078125, 0.),
+            (1.2345675, 0.),
+            (19., 24125.3456789),
+        ] {
+            let mut message = Message::reply(Settings::default(), 0);
+            let point =
+                |value| json!({"balance":value,"extraUsed":value,"currency":code,"checkedAt":120});
+            message.extra.insert(
+                "accountUsage".into(),
+                json!({"before":point(a),"after":point(b)}),
+            );
+            let rows = account_changes(&message).unwrap().rows();
+            cases.push((
+                json!({"kind":"accountChanges","message":message}),
+                json!(rows),
+            ));
+        }
+    }
+    compare(cases);
+}
+
+#[test]
 fn account_observations_are_shared_and_ordered() {
     let mut message = Message::reply(Settings::default(), 0);
     let mut before = json!({"balance":5,"extraUsed":11,"currency":"USD","checkedAt":21});

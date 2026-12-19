@@ -163,6 +163,78 @@ fn currency_digits(code: &str) -> usize {
         _ => 2,
     }
 }
+// The reply footer uses en-US currency symbols, unlike the account picker
+// which labels a reading with its three-letter code. Mirror spend.ts's
+// Intl.NumberFormat defaults, including currencies with no minor units.
+fn observed_money(value: f64, code: &str) -> String {
+    let sign = if value < 0. { "−" } else { "+" };
+    let tiny = value != 0. && value.abs() < 0.000001;
+    let amount = if tiny { 0.000001 } else { value.abs() };
+    let min = match code {
+        "ADP" | "AFN" | "ALL" | "BYR" | "COP" | "ESP" | "HUF" | "IDR" | "IQD" | "IRR" | "ITL"
+        | "KPW" | "LAK" | "LBP" | "LUF" | "MGA" | "MGF" | "MMK" | "MRO" | "PKR" | "SLL" | "SOS"
+        | "STD" | "SYP" | "TMM" | "TRL" | "YER" | "ZMK" | "ZWD" => 0,
+        _ => currency_digits(code),
+    };
+    let symbol = match code {
+        "AUD" => "A$",
+        "BRL" => "R$",
+        "CAD" => "CA$",
+        "CNY" => "CN¥",
+        "EUR" => "€",
+        "GBP" => "£",
+        "HKD" => "HK$",
+        "ILS" => "₪",
+        "INR" => "₹",
+        "JPY" => "¥",
+        "KRW" => "₩",
+        "MXN" => "MX$",
+        "NZD" => "NZ$",
+        "PHP" => "₱",
+        "TWD" => "NT$",
+        "USD" => "$",
+        "VND" => "₫",
+        "XAF" => "FCFA",
+        "XCD" => "EC$",
+        "XCG" => "Cg.",
+        "XOF" => "F\u{202f}CFA",
+        "XPF" => "CFPF",
+        "XXX" => "¤",
+        _ => code,
+    };
+    let separator = if symbol == code || matches!(code, "XAF" | "XCG" | "XOF" | "XPF") {
+        "\u{a0}"
+    } else {
+        ""
+    };
+    let less = if tiny { "<" } else { "" };
+    format!(
+        "{sign}{less}{symbol}{separator}{}",
+        number(amount, min, 6, false)
+    )
+}
+
+impl crate::AccountChanges {
+    /// These are observed account changes, never per-reply charges.
+    pub fn rows(&self) -> Vec<CreditRow> {
+        let mut rows = Vec::new();
+        if let Some(amount) = self.credits {
+            let amount = if amount == 0. { 0. } else { amount };
+            rows.push(CreditRow {
+                label: "Account credit balance",
+                value: format!("{amount:+} credits"),
+            });
+        }
+        if let Some((code, change)) = &self.extra {
+            rows.push(CreditRow {
+                label: "Account extra usage",
+                value: observed_money(*change, code),
+            });
+        }
+        rows
+    }
+}
+
 pub fn credit_reading(
     provider: Provider,
     snapshot: Option<&UsageSnapshot>,

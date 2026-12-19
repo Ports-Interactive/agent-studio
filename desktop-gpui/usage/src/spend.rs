@@ -150,7 +150,17 @@ pub fn account_changes(message: &Message) -> Option<AccountChanges> {
         return None;
     }
     let delta = |key: &str| Some(b[key].as_f64()? - a[key].as_f64()?);
-    let credits = delta("balance").map(|d| (d * 1e6).round() / 1e6);
+    // Match Number(delta.toFixed(6)) in the 1.x footer. Multiplying
+    // before rounding changes 0.0000005 (stored just below half) into 0.5.
+    // An exact half at six decimal places has denominator 2^7 after
+    // cancellation, and JS rounds it away from zero rather than to even.
+    let credits = delta("balance").and_then(|d| {
+        if (d * 64.).fract().abs() == 0.5 {
+            Some(d.trunc() + (d.fract() * 1e6).round() / 1e6)
+        } else {
+            format!("{d:.6}").parse().ok()
+        }
+    });
     let extra = a["currency"]
         .as_str()
         .filter(|c| !c.is_empty() && b["currency"] == **c)

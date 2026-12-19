@@ -265,6 +265,8 @@ function oracle(test) {
     }
     case 'own':
       return claude.ownCosts(test.replies);
+    case 'accountChanges':
+      return spend.accountChanges(test.message);
     case 'spend':
       return {
         spend: spend.chatSpend(test.chat),

@@ -229,13 +229,58 @@ impl Studio {
         let chat = ws.selected().expect("non-empty conversation");
         let reader = &self.chat().reader;
         let held = reader.begin(chat);
+        let document = reader.selection.clone();
+        let owner = cx.weak_entity();
+        let scope = feed_id.clone();
+        document.read_rows(move |first, range, last, cx| {
+            let Some(root) = owner.upgrade() else {
+                return String::new();
+            };
+            let Some(ws) = root.read(cx).workspace.as_ref() else {
+                return String::new();
+            };
+            let Some(chat) = ws.selected().filter(|c| c.id == scope) else {
+                return String::new();
+            };
+            if chat
+                .messages
+                .get(range.start - 1)
+                .is_none_or(|m| m.id != first)
+                || chat.messages.get(range.end).is_none_or(|m| m.id != last)
+            {
+                return String::new();
+            }
+            let history = ws.work.history.read(cx);
+            chat.messages[range]
+                .iter()
+                .map(|m| {
+                    let shown = m.string("sentBy") == "workflow"
+                        && ws.expanded.contains(&format!("update-{}", m.id));
+                    history.copy_message(&scope, m, shown)
+                })
+                .filter(|m| !m.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
         let count = chat.messages.len();
         let items = list(state.clone(), move |ix, w, app| {
             entity.update(app, |s, cx| {
                 if s.ws().active != feed_id {
                     return div().into_any_element();
                 }
-                let row = s.chat_message(&feed_id, ix, Some(width), compact, w, cx);
+                let Some(key) = s
+                    .ws()
+                    .selected()
+                    .and_then(|c| c.messages.get(ix))
+                    .map(|m| m.id.clone())
+                else {
+                    return div().into_any_element();
+                };
+                let row = document.row(
+                    ix,
+                    key,
+                    s.chat_message(&feed_id, ix, Some(width), compact, w, cx),
+                );
                 // GPUI's scrollbar excludes list padding from the measured
                 // range. Reserve the space outside the last row's landmarks.
                 if ix + 1 == count && held > px(0.) {
@@ -285,7 +330,11 @@ impl Studio {
                 running,
                 self.motion,
             ));
-        root.child(surface).when(reader.showing_jump(), |d| {
+        root.child(gpui_kit::base::ElementExt::contain_text_selection(
+            surface,
+            "transcript-selection",
+        ))
+        .when(reader.showing_jump(), |d| {
             let column = chat_width((width - if compact { 30. } else { 48. }).max(1.));
             let face = zoom_px(32.);
             let hit = if touch_controls() {

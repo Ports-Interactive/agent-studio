@@ -167,6 +167,19 @@ pub fn muted(id: String, text: String, compact: bool, size: f32, streaming: bool
     )
 }
 
+// Virtual selection asks for unmounted Markdown only when the user copies.
+// Use the renderer's parser and HTML filter. No decorations or URL requests.
+pub(crate) fn selection_text(source: &str) -> String {
+    TextView::plain_markdown(
+        source,
+        MarkdownExtensions::default()
+            .images(false)
+            .soft_breaks(true)
+            .filter_tree(sanitize::filter),
+    )
+    .unwrap_or_else(|_| source.to_owned())
+}
+
 fn painted(
     id: String,
     text: String,

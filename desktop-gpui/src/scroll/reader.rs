@@ -13,6 +13,7 @@ use std::{
 #[derive(Clone)]
 pub(crate) struct Reader {
     pub(crate) marks: Landmarks,
+    pub(crate) selection: base::VirtualListSelection,
     list: ListState,
     provisional: Rc<Cell<bool>>,
     focus: Rc<std::cell::OnceCell<FocusHandle>>,
@@ -90,6 +91,7 @@ impl Reader {
         list.set_item_measurement_readiness(move |_, _| !measuring.get());
         Self {
             marks: Landmarks::default(),
+            selection: base::VirtualListSelection::default(),
             list,
             provisional,
             reading: Rc::default(),
@@ -367,10 +369,13 @@ impl Reader {
         repaint || was_jump != r.jump || was_gap != r.gap
     }
 
-    pub(crate) fn report(&self) -> serde_json::Value {
+    pub(crate) fn report(&self, window: &Window, cx: &App) -> serde_json::Value {
         let r = self.reading.borrow();
         let b = self.list.viewport_bounds();
         serde_json::json!({
+            "motion":!cx.reduce_motion(),
+            "selected":self.selection.has_selection(window,cx),
+            "runs":self.selection.visible_runs(window,cx).into_iter().map(|(ix,b)|(ix,f32::from(b.left()),f32::from(b.top()),f32::from(b.size.width),f32::from(b.size.height))).collect::<Vec<_>>(),
             "gap":r.gap, "jump":r.jump, "glide":r.append||r.sending.is_some(),
             "following":r.follows(&self.list), "height":f32::from(b.size.height),
             "bounds":[f32::from(b.left()),f32::from(b.top()),f32::from(b.size.width),f32::from(b.size.height)]

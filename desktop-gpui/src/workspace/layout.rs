@@ -229,6 +229,12 @@ impl Studio {
             (false, "escape") if self.drag == 3 => self.end_split(true, cx),
             (false, "escape") if self.ws().panel.is_some() => self.dismiss_panel(w, cx),
             (false, "escape") if self.drawer => self.drawer = false,
+            (false, "escape")
+                if self.ws().page == Page::Chats
+                    && self.chat().reader.selection.has_selection(w, cx) =>
+            {
+                gpui_kit::base::TextSelection::clear(w, cx)
+            }
             (false, "escape") if self.ws().page == Page::Chats && self.escape_document(w, cx) => {}
             (false, "escape") if self.ws().agent_open(cx) => {
                 self.close_agent(&self.ws().active, cx);
@@ -806,11 +812,11 @@ impl Studio {
         });
         canvas(
             |_, _, _| (),
-            move |_, _, window, _| {
+            move |_, _, window, cx| {
                 let mut report = report;
                 finish(report.as_mut());
                 if let (Some(probe), Some(mut report), Some((feed,reader))) = (probe, report, feed) {
-                    report["reader"] = reader.report();
+                    report["reader"] = reader.report(window,cx);
                     let (position, max) = scroll::limits(&feed);
                     let at = feed.logical_scroll_top();
                     report["feed"] = json!({"position":position, "max":max, "tail":feed.is_following_tail(),

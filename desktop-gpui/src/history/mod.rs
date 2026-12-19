@@ -42,6 +42,7 @@ mod panel;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod reference;
 mod results;
+mod selection;
 mod state;
 mod transcript;
 mod ui;

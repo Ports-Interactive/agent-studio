@@ -1,11 +1,22 @@
 import { appearanceHost } from './appearance.js';
 
 let installRequest;
+let installed = false;
+let viewerChanged = () => {};
 window.addEventListener('beforeinstallprompt', (event) => {
   event.preventDefault();
+  if (installed) return;
   installRequest = event;
-  window.dispatchEvent(new Event('resize'));
+  viewerChanged('available');
 });
+window.addEventListener('appinstalled', () => {
+  installed = true;
+  installRequest = undefined;
+  viewerChanged('installed');
+});
+for (const event of ['online', 'offline']) {
+  window.addEventListener(event, () => viewerChanged(event));
+}
 const boot = document.getElementById('boot');
 const preview = document.getElementById('chart');
 const inspect = ['localhost','127.0.0.1','[::1]'].includes(location.hostname) && new URLSearchParams(location.search).has('qa');
@@ -77,14 +88,20 @@ window.studioHost = {
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     }
   },
-  standalone: () => !!navigator.standalone || matchMedia('(display-mode: standalone)').matches,
+  observe_viewer(callback) {
+    viewerChanged = callback;
+  },
+  standalone: () =>
+    installed || !!navigator.standalone || matchMedia('(display-mode: standalone)').matches,
   online: () => navigator.onLine,
   mobile: () => mobile,
-  install() {
-    if (!installRequest) return Promise.resolve(false);
+  async install() {
+    if (!installRequest || installed) return false;
     const request = installRequest;
     installRequest = undefined;
-    return request.prompt().then(() => true);
+    // The prompt opening and the user's choice can resolve separately.
+    await Promise.all([request.prompt(), request.userChoice]);
+    return true;
   },
   async has_installer() {
     if (mobile) return false;

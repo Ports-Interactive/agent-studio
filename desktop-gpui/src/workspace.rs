@@ -463,6 +463,7 @@ impl Studio {
         {
             self.setup_bridge(w, cx);
             self.browser_files(w, cx);
+            self.viewer_events(w, cx);
         }
         #[cfg(not(target_family = "wasm"))]
         cx.spawn_in(w, async move |view, app| {

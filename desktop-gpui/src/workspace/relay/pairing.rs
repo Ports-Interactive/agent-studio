@@ -134,10 +134,14 @@ impl Studio {
         let handoff = panel.previous.probe();
         #[cfg(not(target_family = "wasm"))]
         let handoff = Value::Null;
+        #[cfg(target_family = "wasm")]
+        let install = self.install_probe();
+        #[cfg(not(target_family = "wasm"))]
+        let install = Value::Null;
         // Only the editor identity is exposed. A rejected attempt can return
         // to Disconnected before a probe ever observes the pairing frame.
         json!({"pairField":format!("{:?}",self.ws().key_field.entity_id()),"handoff":handoff,
-        "synced":panel.status.synced_at.is_some(),"left":panel.status.remaining,
+        "install": install, "synced":panel.status.synced_at.is_some(),"left":panel.status.remaining,
         "error":panel.status.problem.is_some()||panel.problem.is_some(),
         "fleet":panel.status.fleet_conflict,"held":panel.status.held.waiting(),
         "review":panel.review.is_some(),"backup":panel.feedback.is_some()})

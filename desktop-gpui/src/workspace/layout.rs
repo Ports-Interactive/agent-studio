@@ -613,6 +613,10 @@ impl Studio {
                     })
             };
             let mut frame = card(col().flex_1().h_full());
+            #[cfg(target_family = "wasm")]
+            {
+                frame = frame.children(self.viewer_status(width, cx));
+            }
             let mut companion = None;
             let ws = self.ws();
             #[cfg(not(target_family = "wasm"))]

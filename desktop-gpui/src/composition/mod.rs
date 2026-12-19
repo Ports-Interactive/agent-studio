@@ -159,6 +159,10 @@ impl Studio {
             "scratch":ws.selected().is_none(),"scratches":ws.unsent_scratches().count(),
             "templates":ws.store.meta.list("inputTemplates").len(),
             "level":ws.reasoning_choice(cx),"levels":ws.reasoning_stops(cx).len(),
+            "rest":ws.selected().and_then(Conversation::running).is_some_and(|m|m.get("resting")["until"].is_number()),
+            "upNext":ws.selected().and_then(Conversation::running).is_some_and(|m|m.get("resting")["upNext"].is_string()),
+            "handoff":ws.can_take_over(&ws.active),
+            "direct":send.direct,
             "stop":send.stop,"send":send.send,"steer":send.steer,"steering":send.steering
         })
     }

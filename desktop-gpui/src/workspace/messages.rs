@@ -23,6 +23,29 @@ fn notice_line(glyph: &str, text: String) -> Div {
         .child(label(text, 12., p.muted).min_w_0())
 }
 
+/// A reduced chat may carry the current rest without its activity block.
+/// The full activity already owns both the clock and the next action.
+fn rest_summary(message: &Message) -> Option<(i64, Option<&str>)> {
+    let summary = message.get("resting");
+    let until = summary["until"].as_i64()?;
+    if !message.running()
+        || message
+            .blocks
+            .iter()
+            .rev()
+            .filter_map(|b| b.tool())
+            .any(|tool| {
+                tool["operation"] == "rest"
+                    && tool["parentId"].is_null()
+                    && tool["status"] == "running"
+                    && tool["until"].as_i64() == Some(until)
+            })
+    {
+        return None;
+    }
+    Some((until, summary["upNext"].as_str().filter(|s| !s.is_empty())))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Live<'a> {
     Answer,
@@ -733,12 +756,20 @@ impl Studio {
                 controls = controls
                     .child(label("Waiting for input", 12., p.muted))
                     .children(requests);
-            } else if let Some(until) = message.get("resting")["until"]
-                .as_u64()
-                .filter(|v| *v > millis())
-            {
-                let until = self.ws().calendar.session_title(until, millis(), true);
-                controls = controls.child(notice_line("moon", format!("Resting until {until}")));
+            } else if let Some((until, next)) = rest_summary(message) {
+                let clock = crate::history::resting(Some(until), millis() as i64);
+                let mut rest = col()
+                    .min_w_0()
+                    .gap(zoom_px(4.))
+                    .child(notice_line("moon", clock));
+                if let Some(next) = next {
+                    rest = rest.child(
+                        label(next.to_string(), 12., p.sub)
+                            .min_w_0()
+                            .ml(zoom_px(19.)),
+                    );
+                }
+                controls = controls.child(rest);
             } else if message.blocks.is_empty() {
                 controls = controls.child(label("Working…", 12., p.muted));
             }
@@ -948,6 +979,43 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rest_summary_is_a_fallback_for_a_missing_top_level_activity_only() {
+        use super::{Message, rest_summary};
+        use serde_json::json;
+        use std::sync::Arc;
+        use studio_domain::{Role, Status};
+        let mut m = Message::user(String::new(), 0);
+        m.role = Role::Assistant;
+        m.status = Status::Running;
+        m.extra.insert(
+            "resting".into(),
+            json!({"revision":2, "until":30, "upNext":"Read the report."}),
+        );
+        let expected = Some((30, Some("Read the report.")));
+        assert_eq!(rest_summary(&m), expected);
+        for (until, parent) in [(30, Some("child")), (20, None), (30, None)] {
+            m.blocks.push(Arc::new(
+                serde_json::from_value(json!({
+                    "type":"activity","text":"Rest","tool":{"name":"Rest","operation":"rest",
+                    "parentId":parent,"status":"running","until":until}
+                }))
+                .unwrap(),
+            ));
+            assert_eq!(
+                rest_summary(&m),
+                if parent.is_some() || until == 20 {
+                    expected
+                } else {
+                    None
+                }
+            );
+        }
+        m.status = Status::Complete;
+        m.blocks.clear();
+        assert!(rest_summary(&m).is_none());
+    }
+
     #[test]
     fn heading_observes_latest_compaction_and_actual_waits_only() {
         use super::{Live, Message};

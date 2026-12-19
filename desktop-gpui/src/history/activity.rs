@@ -619,7 +619,9 @@ impl View<'_, '_> {
         {
             meta = meta.child(small(elapsed(ms)).flex_none());
         }
-        if !shine {
+        // Running calls reserve their space for progress and elapsed time.
+        // A rest needs no animation, even with motion enabled.
+        if !running {
             meta = meta.child(super::motion::enter(
                 status(current, self.style.motion, true, None),
                 SharedString::from(format!("mark:{current:?}")),

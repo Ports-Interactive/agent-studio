@@ -569,6 +569,8 @@ impl Studio {
             return;
         };
         let waiting = matches!(&event, RunEvent::BackgroundWait { .. });
+        let rest = matches!(&event, RunEvent::Tool{ tool }
+            if tool["operation"] == "rest" && tool["parentId"].is_null());
         let request = matches!(
             &event,
             RunEvent::Question { .. }
@@ -620,10 +622,10 @@ impl Studio {
         } else if update.persisted() && update != Update::Clock {
             self.schedule_save(w, cx);
         }
+        if (waiting || rest) && self.ws().active_run() == Some(id) {
+            self.update_hint(w, cx);
+        }
         if waiting {
-            if self.ws().active_run() == Some(id) {
-                self.update_hint(w, cx);
-            }
             self.reconcile_queues(w, cx);
         }
         if matches!(update, Update::SkillsChanged)

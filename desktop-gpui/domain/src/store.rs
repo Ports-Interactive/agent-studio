@@ -3,7 +3,7 @@
 use crate::*;
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
 
@@ -25,6 +25,9 @@ pub struct Store {
     order: Vec<String>,
     chats: HashMap<String, Arc<Chat>>,
     dirty: HashMap<String, u64>,
+    // Only explicit local deletions can cross the UI-to-replica boundary.
+    // A patch's order might predate a completed network poll.
+    removed: BTreeMap<String, u64>,
     // A desktop persists incoming changes too. Only local changes travel out again.
     incoming: HashMap<String, u64>,
     local: u64,
@@ -48,6 +51,9 @@ pub struct Patch {
     pub revision: u64,
     pub index: Arc<Meta>,
     pub order: Vec<String>,
+    /// Local deletion intents. The v1 disk writer still takes the authoritative
+    /// order. These IDs are consumed by the bridge, never serialized to disk.
+    pub removed: Vec<String>,
     pub upsert: Vec<Arc<Chat>>,
     pub restore: HashMap<String, Arc<Vec<String>>>,
 }
@@ -242,6 +248,7 @@ impl Store {
         if self.chats.contains_key(&chat.id) {
             return Err("Duplicate conversation.".into());
         }
+        self.removed.remove(&chat.id);
         if !kept.is_empty() {
             self.kept.insert(chat.id.clone(), Arc::new(kept));
         }
@@ -261,12 +268,13 @@ impl Store {
             revision: self.revision,
             index: self.meta.clone(),
             order: self.order.clone(),
+            removed: Vec::new(),
             upsert: self.order.iter().map(|id| self.chats[id].clone()).collect(),
             restore: self.kept.clone(),
         }
     }
-    /// Return only the changes which originated in this client, preserving the
-    /// authoritative order so removals need no tombstone on the wire.
+    /// Return only the changes which originated in this client. Incoming
+    /// removals affect local storage, never a subsequent outgoing deletion.
     pub fn outgoing(&self) -> Option<Patch> {
         if self.local <= self.saved {
             return None;
@@ -321,8 +329,10 @@ impl Store {
             .values()
             .map(|live| live.chat_id.clone())
             .collect::<HashSet<_>>();
-        let local =
-            |s: &Self, id: &str| s.unsaved_chat(id) && s.incoming.get(id) != s.dirty.get(id);
+        let local = |s: &Self, id: &str| {
+            s.removed.contains_key(id)
+                || (s.unsaved_chat(id) && s.incoming.get(id) != s.dirty.get(id))
+        };
         for id in remove {
             if local(self, id) || busy.contains(id) {
                 continue;
@@ -484,6 +494,7 @@ impl Store {
             revision: self.revision,
             index: self.meta.clone(),
             order: self.order.clone(),
+            removed: self.removed.keys().cloned().collect(),
             upsert: self
                 .order
                 .iter()
@@ -503,6 +514,7 @@ impl Store {
         }
         self.saved = self.saved.max(revision);
         self.dirty.retain(|_, rev| *rev > self.saved);
+        self.removed.retain(|_, rev| *rev > self.saved);
         self.incoming.retain(|_, rev| *rev > self.saved);
     }
     pub fn export(&self) -> Result<Value, String> {
@@ -615,6 +627,7 @@ impl Store {
                 entries.retain(|r| r["conversationId"] != id && r["chatId"] != id && r != id);
             }
         }
+        self.removed.insert(id.to_owned(), self.revision);
         Ok(())
     }
     pub fn queue(&self, id: &str) -> impl Iterator<Item = &Queued> {

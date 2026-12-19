@@ -277,6 +277,7 @@ mod platform {
             revision: 1,
             index: Arc::new(meta),
             order: vec![chat],
+            removed: Vec::new(),
             upsert: vec![Arc::new(row)],
             restore: Default::default(),
         };

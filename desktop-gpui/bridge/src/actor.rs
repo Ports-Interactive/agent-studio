@@ -155,8 +155,6 @@ pub(crate) fn start(
 
 #[derive(Default)]
 struct Local {
-    /// The previous *local* order. A partial server page is never evidence of a deletion.
-    known: HashSet<String>,
     #[cfg(not(target_family = "wasm"))]
     seed: Option<NativeSeed>,
 }
@@ -202,22 +200,33 @@ impl NativeSeed {
     }
 }
 impl Local {
-    fn track(&mut self, patch: &Patch, initial: bool) -> Result<Vec<String>> {
-        let ids: HashSet<_> = patch.order.iter().cloned().collect();
+    fn track<'a>(&mut self, patch: &'a Patch, initial: bool) -> Result<&'a [String]> {
+        let ids: HashSet<_> = patch.order.iter().collect();
+        let deletes: HashSet<_> = patch.removed.iter().collect();
         if ids.len() != patch.order.len()
+            || deletes.len() != patch.removed.len()
+            || !ids.is_disjoint(&deletes)
+            || patch
+                .removed
+                .iter()
+                .any(|id| studio_domain::uuid(id).is_err())
             || patch.upsert.iter().any(|c| !ids.contains(&c.id))
             || (initial
-                && ids.len()
-                    != patch
-                        .upsert
-                        .iter()
-                        .map(|c| &c.id)
-                        .collect::<HashSet<_>>()
-                        .len())
+                && (!deletes.is_empty()
+                    || ids.len()
+                        != patch
+                            .upsert
+                            .iter()
+                            .map(|c| &c.id)
+                            .collect::<HashSet<_>>()
+                            .len()))
         {
             return Err(Error::InvalidRequest);
         }
-        let removed: Vec<String> = self.known.difference(&ids).cloned().collect();
+        // While a poll is in flight the UI can queue a valid save whose
+        // order predates a new remote chat. Absence from that order is never
+        // evidence of a delete. Store tracks the local intent by revision.
+        let removed = patch.removed.as_slice();
         #[cfg(not(target_family = "wasm"))]
         {
             if initial {
@@ -228,17 +237,12 @@ impl Local {
                 });
             }
             if let Some(seed) = &mut self.seed {
-                seed.update(patch, &removed);
+                seed.update(patch, removed);
             }
         }
-        self.known = ids;
         Ok(removed)
     }
     fn imported(&mut self, meta: &Option<Arc<Value>>, upsert: &[Arc<Chat>], remove: &[String]) {
-        for id in remove {
-            self.known.remove(id);
-        }
-        self.known.extend(upsert.iter().map(|c| c.id.clone()));
         #[cfg(not(target_family = "wasm"))]
         if let Some(seed) = &mut self.seed {
             if let Some(meta) = meta {
@@ -254,7 +258,7 @@ impl Local {
             }
         }
         #[cfg(target_family = "wasm")]
-        let _ = meta;
+        let _ = (meta, upsert, remove);
     }
 }
 
@@ -826,7 +830,7 @@ impl Session {
                 self.replica.set_meta(patch.index.shared())?;
                 let mut urgent = !removed.is_empty() || self.replica.pending_meta();
                 for id in removed {
-                    self.replica.delete_chat(&id)?;
+                    self.replica.delete_chat(id)?;
                 }
                 for chat in &patch.upsert {
                     let payload = serde_json::to_value(chat).map_err(|_| Error::InvalidRequest)?;
@@ -1052,5 +1056,74 @@ impl Session {
                 job,
             )
         }
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod order_tests {
+    use super::Local;
+    use std::sync::Arc;
+    use studio_domain::{Chat, Settings, Store};
+
+    #[test]
+    fn stale_order_must_not_delete_a_chat_imported_during_a_poll() {
+        let mut store = Store::default();
+        let mut local = Local::default();
+        let held = Chat::new(Settings::default(), None, 1);
+        store.load(held.clone(), vec![]).unwrap();
+        local.track(&store.seed(), true).unwrap();
+        // A phone dismisses a reset while the ongoing poll discovers a new
+        // desktop conversation. The pending save has never seen this id.
+        store.edit(&held.id).unwrap().title = "Already dismissed".into();
+        let queued = store.outgoing().unwrap();
+        let remote = Arc::new(Chat::new(Settings::default(), None, 2));
+        local.imported(&None, std::slice::from_ref(&remote), &[]);
+        assert!(local.track(&queued, false).unwrap().is_empty());
+        assert!(local.seed.unwrap().chats.contains_key(&remote.id));
+    }
+
+    #[test]
+    fn explicit_delete_updates_the_seed_and_does_not_swallow_recreation() {
+        let mut local = Local::default();
+        let mut store = Store::default();
+        let chat = Chat::new(Settings::default(), None, 1);
+        store.load(chat.clone(), Vec::new()).unwrap();
+        local.track(&store.seed(), true).unwrap();
+        store.remove(&chat.id).unwrap();
+        let deletion = store.outgoing().unwrap();
+        assert_eq!(
+            local.track(&deletion, false).unwrap(),
+            std::slice::from_ref(&chat.id)
+        );
+        assert!(!local.seed.as_ref().unwrap().chats.contains_key(&chat.id));
+        store.insert(chat.clone()).unwrap();
+        store.saved(deletion.revision);
+        assert!(
+            local
+                .track(&store.outgoing().unwrap(), false)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(local.seed.unwrap().chats.contains_key(&chat.id));
+    }
+
+    #[test]
+    fn inconsistent_removals_reject_the_entire_patch() {
+        let mut local = Local::default();
+        let mut store = Store::default();
+        let chat = Chat::new(Settings::default(), None, 1);
+        store.load(chat.clone(), Vec::new()).unwrap();
+        local.track(&store.seed(), true).unwrap();
+        let mut patch = store.seed();
+        patch.removed.push(chat.id.clone());
+        assert!(local.track(&patch, false).is_err());
+        patch.upsert.clear();
+        patch.order.clear();
+        assert!(local.track(&patch, true).is_err());
+        patch.removed.push(chat.id.clone());
+        assert!(local.track(&patch, false).is_err());
+        patch.removed = vec!["not-an-id".into()];
+        assert!(local.track(&patch, false).is_err());
+        assert!(local.seed.unwrap().chats.contains_key(&chat.id));
     }
 }

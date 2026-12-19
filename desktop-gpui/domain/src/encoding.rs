@@ -168,6 +168,7 @@ mod tests {
             revision: 9,
             index: Default::default(),
             order: chats.iter().map(|c| c.id.clone()).collect(),
+            removed: Vec::new(),
             upsert: chats.to_vec(),
             restore: Default::default(),
         }
@@ -185,6 +186,15 @@ mod tests {
             serde_json::from_slice::<Value>(&body).unwrap(),
             patch.args()
         );
+    }
+    #[test]
+    fn bridge_removals_are_not_part_of_the_disk_patch() {
+        let mut writer = PatchWriter::default();
+        let mut patch = rows(&[chat("first")]);
+        let initial = patch.args();
+        patch.removed.push(crate::new_id());
+        assert_eq!(patch.args(), initial);
+        check(&mut writer, &patch);
     }
     #[test]
     fn stream_cache_tracks_identity_and_finalization() {

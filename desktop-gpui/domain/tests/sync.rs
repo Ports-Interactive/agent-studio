@@ -125,3 +125,80 @@ fn receipt_does_not_create_another_edit_or_override_newer_text() {
         .unwrap();
     assert!(drafts.edits_after(0).is_empty());
 }
+
+#[test]
+fn pending_local_deletion_survives_an_earlier_save_and_late_import() {
+    for persist in [true, false] {
+        let mut store = Store::default();
+        let chat = row("Old title");
+        store.load((*chat).clone(), vec![]).unwrap();
+        store.edit(&chat.id).unwrap().title = "Saved title".into();
+        let writing = store.patch().unwrap();
+        store.remove(&chat.id).unwrap();
+        store.saved(writing.revision);
+        store
+            .receive(None, vec![chat.clone()], &[], HashMap::new(), persist)
+            .unwrap();
+        assert!(store.get(&chat.id).is_none());
+        let deletion = store.outgoing().unwrap();
+        assert_eq!(deletion.removed, std::slice::from_ref(&chat.id));
+        assert!(deletion.order.is_empty() && deletion.upsert.is_empty());
+        assert!(deletion.args().get("removed").is_none());
+        assert!(store.seed().removed.is_empty());
+        store.saved(deletion.revision);
+        assert!(store.outgoing().is_none());
+        store.meta_mut();
+        assert!(store.outgoing().unwrap().removed.is_empty());
+    }
+}
+
+#[test]
+fn remove_recreate_and_remove_again_preserve_the_latest_local_operation() {
+    let mut store = Store::default();
+    let chat = (*row("old")).clone();
+    store.load(chat.clone(), vec![]).unwrap();
+    store.remove(&chat.id).unwrap();
+    let deleting = store.patch().unwrap();
+    let mut replacement = chat.clone();
+    replacement.title = "replacement".into();
+    store.insert(replacement).unwrap();
+    store.saved(deleting.revision);
+    let recreated = store.outgoing().unwrap();
+    assert!(recreated.removed.is_empty());
+    assert_eq!(recreated.order, std::slice::from_ref(&chat.id));
+    assert_eq!(recreated.upsert[0].title, "replacement");
+    assert_eq!(deleting.removed, std::slice::from_ref(&chat.id));
+    store.remove(&chat.id).unwrap();
+    store.saved(recreated.revision);
+    store.saved(deleting.revision);
+    assert_eq!(
+        store.outgoing().unwrap().removed,
+        std::slice::from_ref(&chat.id)
+    );
+}
+
+#[test]
+fn remote_deletes_update_the_disk_order_without_echoing_as_local_intent() {
+    let mut store = Store::default();
+    let a = row("local");
+    let b = row("remote");
+    store.load((*a).clone(), vec![]).unwrap();
+    store.load((*b).clone(), vec![]).unwrap();
+    store.remove(&a.id).unwrap();
+    store
+        .receive(
+            None,
+            vec![],
+            std::slice::from_ref(&b.id),
+            HashMap::new(),
+            true,
+        )
+        .unwrap();
+    let disk = store.patch().unwrap();
+    assert!(disk.order.is_empty());
+    assert_eq!(disk.args()["order"], json!([]));
+    assert_eq!(
+        store.outgoing().unwrap().removed,
+        std::slice::from_ref(&a.id)
+    );
+}

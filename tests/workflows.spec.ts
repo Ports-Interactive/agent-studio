@@ -690,6 +690,78 @@ test('a reply waits for a workflow run it started and goes on with what the run 
   await reply(page, reply2.runId, 'The quarters are in.');
 });
 
+test('an agent pauses, resumes and stops a run and pauses its workflow, as their buttons do', async ({
+  page,
+}) => {
+  // Requested 2026-12-19, after an agent told the user only the app's buttons could stop or pause
+  // a run, and asked them to.
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible();
+  const { workflowId } = await savedWorkflow(
+    page,
+    'Quarter logs',
+    (start) => [
+      start,
+      { key: 'art', type: 'agent', title: 'Art', config: { prompt: 'Make the quarters.' } },
+      { key: 'done', type: 'end', config: { output: 'made' } },
+    ],
+    (start) => [
+      { source: start, target: 'art' },
+      { source: 'art', target: 'done' },
+    ],
+  );
+  await send(page, 'Run it, then stop it.');
+  await expect.poll(async () => (await requests(page)).length).toBe(2);
+  const agent = (await requests(page))[1];
+  const started = await call(page, agent, 'workflow_run', { id: workflowId });
+  const runId = started.text.match(/Started run ([0-9a-f-]{36})/)![1];
+  await expect.poll(async () => (await requests(page)).length).toBe(3);
+  const art = (await requests(page))[2];
+  const control = (id: string, action: string) =>
+    call(page, agent, 'workflow_control', { id, action });
+  // Paused, the run shows it as its own Pause does, its agent's reply going on.
+  const paused = await control(runId, 'pause');
+  expect(paused.error).toBe(false);
+  expect(paused.text).toMatch(/^Paused run [0-9a-f-]{36} "Quarter logs": nothing more of it starts/);
+  const graph = page.locator('.workflow-main');
+  await graph.getByRole('combobox', { name: 'Runs', exact: true }).click();
+  await page.getByRole('option').filter({ hasText: 'Paused' }).click();
+  await expect(graph.locator('.run-status')).toHaveText('Paused');
+  await expect(graph.getByRole('button', { name: 'Resume', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).cancelCalls ?? [])).toEqual([]);
+  expect((await control(runId, 'pause')).text).toMatch(/is already paused\.$/);
+  // Resumed, and stopped with its agent's reply.
+  expect((await control(runId, 'resume')).text).toMatch(/^Resumed run [0-9a-f-]{36} "Quarter logs"\.$/);
+  await expect(graph.locator('.run-status')).toHaveText('Running');
+  const stopped = await control(runId, 'stop');
+  expect(stopped).toMatchObject({
+    error: false,
+    text: expect.stringMatching(/^Stopped run .*, with its running replies and commands\.$/),
+  });
+  await expect(graph.locator('.run-status')).toHaveText('Stopped');
+  expect(
+    await page.evaluate(() => (window as any).cancelCalls.map((c: { runId: string }) => c.runId)),
+  ).toContain(art.runId);
+  const historyButton = graph.getByRole('button', { name: 'History', exact: true });
+  if ((await historyButton.getAttribute('aria-pressed')) !== 'true') await historyButton.click();
+  const history = graph.getByRole('region', { name: 'History' });
+  for (const text of ['Paused', 'Resumed', 'Stopped']) await expect(history).toContainText(text);
+  const ended = await control(runId, 'resume');
+  expect(ended).toMatchObject({ error: true, text: expect.stringContaining('cannot go on') });
+  // Its workflow pauses as Automatic runs does, and goes on again.
+  await graph.getByRole('button', { name: 'Back to the workflow' }).click();
+  const pausedWorkflow = await control(workflowId, 'pause');
+  expect(pausedWorkflow.text).toBe(
+    'Paused "Quarter logs": its triggers start no run by themselves until workflow_control resumes it, while Run and workflow_run still start it.\nNo run of it is going on.',
+  );
+  await expect(graph).toContainText('Automatic runs off');
+  expect((await control(workflowId, 'resume')).text).toMatch(/^Resumed "Quarter logs"/);
+  await expect(graph).not.toContainText('Automatic runs off');
+  expect((await control(workflowId, 'stop')).text).toBe('No run of "Quarter logs" is going on.');
+  await reply(page, agent.runId, 'Stopped it.');
+});
+
 test('a run a chat starts works in the background: it alerts only for what it asks and counts nowhere', async ({
   page,
 }) => {

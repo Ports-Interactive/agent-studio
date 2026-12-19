@@ -380,6 +380,11 @@ fn workflow_tool(tool: &mut ToolActivity, name: &str, input: &Value) {
         "workflow_run" => "Run a workflow",
         "workflow_status" if waits => "Wait for a workflow run",
         "workflow_status" => "Check a workflow run",
+        "workflow_control" => match input["action"].as_str() {
+            Some("pause") => "Pause a workflow",
+            Some("resume") => "Resume a workflow",
+            _ => "Stop a workflow",
+        },
         _ => "Start a dynamic workflow",
     }
     .into();
@@ -2174,6 +2179,30 @@ mod tests {
         let started = codex.codex_server(&json!({"method":"item/started","params":{"threadId":"root","turnId":"turn","item":{"type":"dynamicToolCall","id":"call","tool":"workflow_status","arguments":{"id":run,"wait":true},"status":"inProgress"}}}), "root");
         assert_eq!(started[0].name, "Wait for a workflow run");
         assert_eq!(started[0].wait(), Some(Wait::Agents));
+    }
+    #[test]
+    fn a_workflow_paused_resumed_or_stopped_reads_as_what_was_done() {
+        let run = "3ed997f3-ff48-426c-9f80-dfc889a51b11";
+        let mut d = ToolDecoder::default();
+        for (id, action) in [("pause", "pause"), ("resume", "resume"), ("stop", "stop")] {
+            d.decode("claude", &json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":id,"name":"mcp__agent_studio__workflow_control","input":{"id":run,"action":action}}]}}));
+        }
+        let names: Vec<_> = d.tools.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Pause a workflow", "Resume a workflow", "Stop a workflow"]
+        );
+        assert!(d
+            .tools
+            .iter()
+            .all(|t| t.operation.as_deref() == Some("workflow")
+                && t.facts
+                    .iter()
+                    .any(|f| f.label == "Workflow" && f.value == run)));
+        // Codex reports the same call by its bare name.
+        let mut codex = ToolDecoder::default();
+        let started = codex.codex_server(&json!({"method":"item/started","params":{"threadId":"root","turnId":"turn","item":{"type":"dynamicToolCall","id":"call","tool":"workflow_control","arguments":{"id":run,"action":"stop"},"status":"inProgress"}}}), "root");
+        assert_eq!(started[0].name, "Stop a workflow");
     }
     #[test]
     fn a_release_shows_whether_its_measurement_ran_beside_other_work() {

@@ -1,7 +1,7 @@
 //! Workflow tools (docs/WORKFLOWS.md): SDK tools of Claude's agent_studio server and Codex
-//! dynamic tools that build, run and read workflows, and for a dynamic workflow's orchestrator,
-//! drive it. The host only checks that a call is the conversation's own (Claude's registered
-//! parent tool use, Codex's parent thread, in no namespace or Agent Studio's own
+//! dynamic tools that build, run, read, pause and stop workflows, and for a dynamic workflow's
+//! orchestrator, drive it. The host only checks that a call is the conversation's own (Claude's
+//! registered parent tool use, Codex's parent thread, in no namespace or Agent Studio's own
 //! `codex_chat::NAMESPACE`) and hands it to this computer's
 //! window, whose workflow engine answers it through `answer_workflow_call`, as an answered
 //! question reaches its run.
@@ -16,12 +16,13 @@ use tokio::sync::{mpsc, oneshot};
 /// The event a window answers calls from.
 pub const EVENT: &str = "studio-workflow-call";
 /// Tools every saved Claude and Codex chat with tools gets.
-pub const GENERAL: [&str; 6] = [
+pub const GENERAL: [&str; 7] = [
     "workflow_list",
     "workflow_read",
     "workflow_save",
     "workflow_run",
     "workflow_status",
+    "workflow_control",
     "dynamic_start",
 ];
 /// Tools only a dynamic workflow's orchestrator gets.
@@ -48,7 +49,7 @@ pub fn waits_for_end(tool: &str, input: &Value) -> bool {
     tool == "workflow_status" && input["wait"] == true
 }
 
-pub const GUIDANCE: &str = "To automate a sequence of steps across chats, agents and computers, build a workflow with workflow_save and run it with workflow_run (Claude: mcp__agent_studio__workflow_save, mcp__agent_studio__workflow_run); for a goal an agent should pursue by itself over many steps, sessions or days, start a dynamic workflow with dynamic_start. Runs return at once and nothing tells you when one ends: when you need a run's result, call workflow_status with its id and wait: true once nothing else is left to do, rather than ending your turn to wait.";
+pub const GUIDANCE: &str = "To automate a sequence of steps across chats, agents and computers, build a workflow with workflow_save and run it with workflow_run (Claude: mcp__agent_studio__workflow_save, mcp__agent_studio__workflow_run); for a goal an agent should pursue by itself over many steps, sessions or days, start a dynamic workflow with dynamic_start. Pause, resume or stop a run or a workflow yourself with workflow_control. Runs return at once and nothing tells you when one ends: when you need a run's result, call workflow_status with its id and wait: true once nothing else is left to do, rather than ending your turn to wait.";
 
 /// What a call waiting for a run's end answers when a message reaches the reply meanwhile.
 pub const WAIT_INTERRUPTED: &str = "The user wrote to you, so this wait ended early; the run goes on. Read their message, then call workflow_status with wait: true again if you still need the run's result.";
@@ -137,6 +138,10 @@ pub fn tools(enabled: bool, orchestrator: bool) -> Vec<Value> {
             "id":{"type":"string"},
             "wait":{"type":"boolean","description":"Answer once the run has ended."}
         }), &["id"]),
+        tool("workflow_control", "Pause, resume or stop a run or a saved workflow, as the user's buttons in the Workflows view do. A run (a dynamic workflow's id is its run's): pause holds it where it is, starting nothing more while replies already running end by themselves, until resume; stop ends it for good with its running replies and commands. A saved workflow: pause keeps its triggers from starting runs by themselves (Run and workflow_run still start it), resume lets them again, and stop stops every run of it still going. Returns what changed, and for a workflow the runs of it still going.", json!({
+            "id":{"type":"string","description":"A run's id or a saved workflow's."},
+            "action":{"type":"string","enum":["pause","resume","stop"]}
+        }), &["id","action"]),
         tool("dynamic_start", "Start a dynamic workflow: an orchestrator agent pursues the goal by itself, planning, starting agents on the computers and accounts it chooses, reviewing their work and asking the user when needed, until it is done, across sessions, computers and days. The user watches it live in the Workflows view. Returns its run id at once; workflow_status with wait: true waits for its end.", json!({
             "goal":{"type":"string","minLength":1,"description":"The goal, with everything the orchestrator should know."},
             "title":{"type":"string"},
@@ -804,6 +809,31 @@ mod tests {
             assert!(tool["description"].as_str().unwrap().contains("wait: true"));
         }
         assert!(GUIDANCE.contains("workflow_status with its id and wait: true"));
+    }
+
+    #[test]
+    fn an_agent_pauses_resumes_and_stops_runs_and_workflows_itself() {
+        // Requested 2026-12-19, after an agent told the user only the app's buttons could stop or
+        // pause a run, and asked them to.
+        let tools = tools(true, false);
+        let control = tools
+            .iter()
+            .find(|t| t["name"] == "workflow_control")
+            .unwrap();
+        let schema = &control["inputSchema"];
+        assert_eq!(schema["required"], json!(["id", "action"]));
+        assert_eq!(
+            schema["properties"]["action"]["enum"],
+            json!(["pause", "resume", "stop"])
+        );
+        let description = control["description"].as_str().unwrap();
+        for part in ["A run", "A saved workflow", "for good", "its triggers"] {
+            assert!(description.contains(part), "{part}");
+        }
+        // Every chat's guidance names it, so no agent asks the user to press the buttons.
+        assert!(GUIDANCE
+            .contains("Pause, resume or stop a run or a workflow yourself with workflow_control"));
+        assert!(known("workflow_control") && !DYNAMIC.contains(&"workflow_control"));
     }
 
     #[tokio::test]

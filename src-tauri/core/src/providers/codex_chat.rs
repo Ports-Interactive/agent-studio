@@ -90,6 +90,7 @@ const HELD_BACK_WORKFLOW: &[&str] = &[
     "workflow_list",
     "workflow_run",
     "workflow_status",
+    "workflow_control",
     "dynamic_start",
 ];
 /// The two a static workflow's assistant uses before every change, held back from every other

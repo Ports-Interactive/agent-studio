@@ -348,7 +348,10 @@ export class RunDriver {
       this.change();
       switch (command.kind) {
         case 'pause':
-          if (run.status === 'running') {
+          // The page that sends a pause shows it at once (`WorkflowClient.command`), on the very
+          // copy this driver holds when it drives the run, so a run paused without its detail still
+          // has its pause recorded.
+          if (run.status === 'running' || (run.status === 'paused' && run.detail !== 'Paused')) {
             run.status = 'paused';
             run.detail = 'Paused';
             this.event('command', 'Paused');

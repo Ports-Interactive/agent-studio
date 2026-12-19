@@ -39,6 +39,7 @@ import {
   runStatus,
   statusWait,
   type GeneralTool,
+  type RunControl,
   type StoreAccess,
 } from './workflow-tools';
 import {
@@ -146,6 +147,13 @@ type RunWait = {
 };
 /** How long a waited run may be missing before the wait says so. */
 const MISSING_MS = 60_000;
+/**
+ * How long an agent's pause, resume or stop of a run waits for its driver to take it before the
+ * answer says it has not yet, and how often it looks: a driver here takes it at its next tick, one
+ * elsewhere once its next look at the store shows the change.
+ */
+const CONTROL_WAIT_MS = 20_000;
+const CONTROL_LOOK_MS = 1_000;
 
 /**
  * The chats a summary says belong to its workflow or run. A store older than 2026-12-01 lists
@@ -531,6 +539,7 @@ export class WorkflowClient {
         : undefined;
     },
     put: (id, kind, expected, body) => this.put(id, kind, expected, body),
+    command: (id, kind) => this.control(id, kind),
   };
 
   async saveDefinition(
@@ -686,18 +695,47 @@ export class WorkflowClient {
     activationId?: string,
     driver?: RunDriverChoice,
   ) {
-    return this.changeRun(id, (run) => {
-      run.commands.push({
-        id: crypto.randomUUID(),
-        kind,
-        ...(activationId ? { activationId } : {}),
-        ...(driver ? { driver } : {}),
-        at: new Date(this.now).toISOString(),
-        by: this.self(),
-      });
-      // The driver takes the command; a pause shows at once.
-      if (kind === 'pause' && run.status === 'running') run.status = 'paused';
+    return this.changeRun(id, (run) =>
+      this.addCommand(run, crypto.randomUUID(), kind, activationId, driver),
+    );
+  }
+  private addCommand(
+    run: WorkflowRun,
+    commandId: string,
+    kind: RunCommand['kind'],
+    activationId?: string,
+    driver?: RunDriverChoice,
+  ) {
+    run.commands.push({
+      id: commandId,
+      kind,
+      ...(activationId ? { activationId } : {}),
+      ...(driver ? { driver } : {}),
+      at: new Date(this.now).toISOString(),
+      by: this.self(),
     });
+    // The driver takes the command; a pause shows at once.
+    if (kind === 'pause' && run.status === 'running') run.status = 'paused';
+  }
+  /**
+   * A pause, resume or stop an agent's workflow_control sends a run, as its buttons do, waiting a
+   * little for its driver to take it so that the answer says what came of it: the run as its
+   * driver left it, or nothing while it has not taken it, as when the computer driving it is away
+   * (it takes it once back, or the computer that takes the run over does).
+   */
+  private async control(id: string, kind: RunControl): Promise<WorkflowRun | undefined> {
+    const commandId = crypto.randomUUID();
+    await this.changeRun(id, (run) => this.addCommand(run, commandId, kind));
+    const until = Date.now() + CONTROL_WAIT_MS;
+    for (;;) {
+      const own = this.drivers.get(id)?.driver.run;
+      const read = own ? undefined : await this.access.read(id).catch(() => undefined);
+      const run = own ?? (read?.kind === 'run' ? readRun(read.body) : undefined);
+      if (run?.handled.includes(commandId)) return run;
+      if (Date.now() >= until) return undefined;
+      this.nudge();
+      await new Promise((resolve) => setTimeout(resolve, CONTROL_LOOK_MS));
+    }
   }
   answerQuestion(id: string, answer: QuestionAnswer) {
     return this.changeRun(id, (run) => {

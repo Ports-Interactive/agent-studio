@@ -362,6 +362,16 @@ fn mirror(from: &Path, to: &Path) {
             // An explicitly selected CLI fixture directory is exhaustive. Refuse managed
             // distributions too, since a WSL launch would bypass the native search path.
             match file.file_name().and_then(|n| n.to_str()) {
+                // The inherited Windows fixture records each input while Rust
+                // may be reading its log. PowerShell Add-Content intermittently
+                // abandons that stream (0x80070057), killing a healthy fake CLI.
+                // Append exactly one UTF-8 line with shared reads, preserving
+                // all of the upstream assertions and failure propagation.
+                Some("runner_claude_tests.rs") => replace_once(
+                    &mut text,
+                    "Add-Content -LiteralPath $settingsLog -Value $line",
+                    "[System.IO.File]::AppendAllText($settingsLog, $line + [Environment]::NewLine)",
+                ),
                 Some("server.rs") if file.ends_with("src/server.rs") => {
                     // Recheck synthetic credential paths after a key rotation.
                     replace_once(&mut text,

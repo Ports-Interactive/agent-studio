@@ -50,6 +50,10 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
     const route = req.method + ' ' + req.url.split('?')[0];
     counts.set(route, (counts.get(route) ?? 0) + 1);
     if (offline) return res.writeHead(503, { 'Content-Type': 'application/json' }).end('{}');
+    if (req.url.startsWith('/v1/workspace-admin')) {
+      if (fault === 'no-administration') return res.writeHead(404).end('{}');
+      if (fault === 'administration-unavailable') return res.writeHead(503).end('{}');
+    }
     if (fault === 'fail-workflow' && route.startsWith('PUT /v1/workflows/')) {
       fault = '';
       return res.writeHead(503).end('{}');
@@ -210,6 +214,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (line === 'online') relay.offline = false;
       if (['legacy', 'conflict', 'lose-draft', 'omit-chat'].includes(line)) relay.fault = line;
       if (line === 'lose-workflow' || line === 'fail-workflow') relay.fault = line;
+      if (['no-administration', 'administration-unavailable', 'normal'].includes(line))
+        relay.fault = line;
       if (line === 'reset') relay.counts.clear();
       write(Object.fromEntries(relay.counts));
     }

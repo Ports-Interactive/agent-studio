@@ -1,5 +1,6 @@
 //! Agent Studio's version 1 relay protocol, shared by the desktop host and WebAssembly Viewer.
 //! Only the transport and storage adapters depend on the platform. Native futures run on Tokio.
+pub mod administration;
 #[cfg(target_family = "wasm")]
 mod cache;
 mod drafts;

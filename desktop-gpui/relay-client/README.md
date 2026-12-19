@@ -128,4 +128,12 @@ try {
 
 The browser check builds a WASM adapter around the same Rust library. It uses the pinned wasm-bindgen from the GPUI build, or `WASM_BINDGEN` pointing to that version. Chromium and WebKit run in fresh emulated mobile contexts. Each tests incorrect keys, session restore over server restarts, transient startup failure, a remote job with synthetic provider events, cancellation, image upload and validation, light chat hydration, multiline Unicode storage, a concurrent tab writing while offline, private workspace isolation, stale tabs, rotation and explicit sign-out. Neither browser submits a push or replays a job.
 
-Native checks cover 20 unit tests and 11 loopback relay journeys including multi-device jobs, cancellation, incremental transfer, conflict copies, offline drafts, interrupted saves, corrupted pages and image holds. Both targets pass Clippy. These checks verify the library and its real transport against a local 1.x relay. GPUI controls, real provider delivery, physical iPhone behavior and production infrastructure remain separate checks.
+Native checks cover multi-device jobs, cancellation, incremental transfer, conflict copies, offline drafts, interrupted saves, corrupted pages and image holds. Both targets pass Clippy. These checks verify the library and its real transport against a local 1.x relay. GPUI controls, real provider delivery, physical iPhone behavior and production infrastructure remain separate checks.
+
+## Private workspace administration
+
+`Relay::administer` takes a typed `administration::Request`. Use `Read` on the current verified session. An administrator receives `Answer::List`. A member or an older relay without the endpoint yields `Answer::Hidden`. A temporary failure suspends writes until the next successful role check. Dropping the verified session invalidates a pending response.
+
+`Create` always creates an enabled member. Transfer administration in a subsequent confirmed `Update`. `Rotate` and `Disable` cannot target the owner or current administrator. A successful creation or rotation returns an `IssuedKey` for immediate display only. Keep it in the open dialog, drop it on close or access loss, and never log, cache, export or put it in a probe. The relay remains authoritative for every action. Error messages use its public operation codes.
+
+Run `cargo test --manifest-path desktop-gpui/relay-client/Cargo.toml --locked --test administration` for real loopback tests against a temporary registry, including role transfer, protected targets, duplicate names, disabled members, rotation, session revocation and restart. A loopback proxy simulates an old endpoint or temporary outage. The tests use synthetic keys and never contact a deployed relay.

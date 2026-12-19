@@ -19,11 +19,11 @@ sha2 = "0.11"
 uuid = { version = "1", features = ["v4", "js"] }
 url = "2"
 web-time = "1.1"
+zeroize = "1"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 tokio = { version = "1", features = ["time", "rt", "sync"] }
-zeroize = "1"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 wasm-bindgen = "=0.2.130"

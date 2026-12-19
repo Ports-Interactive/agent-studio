@@ -50,6 +50,9 @@ pub(super) enum Change {
 }
 
 pub(crate) struct Appearance {
+    /// Parked transcripts compare their last layout on demand. Walking every
+    /// open conversation at each typography step would pause the settings UI.
+    pub(crate) layout_generation: u64,
     #[cfg(windows)]
     chrome: device::Chrome,
     pub(super) settings: Settings,
@@ -156,6 +159,7 @@ impl Appearance {
         Self {
             #[cfg(windows)]
             chrome: device::Chrome::new(w),
+            layout_generation: 0,
             settings: saved.settings,
             mode: saved.mode,
             os: device::os(cx),
@@ -281,6 +285,8 @@ impl Studio {
     }
     pub(crate) fn refresh_appearance(&mut self, cx: &mut Context<Self>) {
         let previous = (
+            zoom(),
+            interface_font(),
             chat_font(),
             code_font(),
             chat_px(14.),
@@ -313,6 +319,8 @@ impl Studio {
         self.accent = palette().accent;
         self.chat_size = f32::from(chat_px(14.));
         let current = (
+            zoom(),
+            interface_font(),
             chat_font(),
             code_font(),
             chat_px(14.),
@@ -323,6 +331,7 @@ impl Studio {
             code_features(),
         );
         if previous != current {
+            view.layout_generation = view.layout_generation.wrapping_add(1);
             for chat in &self.chats {
                 chat.scroll.remeasure();
             }

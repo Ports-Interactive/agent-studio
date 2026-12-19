@@ -350,6 +350,56 @@ export async function reading({ fixture: f, name, page, until, input, press, sho
   await select(f.latest);
   await select(f.long);
   await steady(before, 'Returning to a previous chat keeps the same line');
+  // Park a real, paused 997-turn view. Switching fonts on another chat
+  // should invalidate its measured heights just once when it reopens.
+  const { preferences } = await import('../../qa/preferences.mjs');
+  const { tap } = preferences({ press, until, page, input });
+  const changeMetrics = async (reset) => {
+    await select(f.latest);
+    await settings();
+    await until(
+      (s) => s.page === 'Settings' && s.controls['look-Chat-2'],
+      'Adjust typography in another conversation',
+    );
+    if (reset) {
+      await tap('look-Text-0');
+      await until((s) => s.appearance.sizes[1] === 14, 'Restore chat size');
+    } else {
+      for (const size of [15, 16, 17]) {
+        await tap('look-Chat-2');
+        await until((s) => s.appearance.sizes[1] === size, 'Increase chat size');
+      }
+    }
+    await settings();
+    await until((s) => s.page === 'Chats' && s.controls[row(0)], 'Return to short reply');
+    await select(f.long);
+    await pause(340);
+  };
+  const near = row(before.feed.first + 1);
+  assert(before.controls[near], 'Another visible row');
+  await changeMetrics(false);
+  const resized = await until(
+    (s) =>
+      s.controls[near] &&
+      !s.reader.following &&
+      s.reader.jump &&
+      s.controls[near][3] > before.controls[near][3] + 1,
+    'Larger text at the same parked turn',
+  );
+  assert(Math.abs(resized.feed.first - before.feed.first) <= 1, 'Reading the original turn');
+  assert(
+    Object.keys(resized.controls).filter((k) => k.startsWith('reading-row-')).length < 40,
+    'No offscreen painting after font change',
+  );
+  await shot('reading-text');
+  await changeMetrics(true);
+  await until(
+    (s) =>
+      s.controls[near] &&
+      Math.abs(s.controls[near][3] - before.controls[near][3]) < 1 &&
+      !s.reader.following,
+    'Original row geometry and paused intent',
+  );
   await wheel(true, 24);
   await until(tail, 'Scrolling down to the end resumes following');
   await pause(360);

@@ -133,11 +133,23 @@ impl Studio {
         let count = ws.selected().map_or(0, |c| c.messages.len());
         let viewport = ws.views.remove(&id);
         if previous != id {
-            let next = viewport.unwrap_or_else(|| Chat::transcript(count));
+            let generation = self.look.layout_generation;
+            let next = match viewport {
+                Some((parked, chat)) => {
+                    // GPUI caches heights even after a view has left the tree.
+                    // Preserve the fractional anchor in the old first row when
+                    // opening it in a different font, zoom or reading width.
+                    if parked != generation {
+                        chat.scroll.remeasure();
+                    }
+                    chat
+                }
+                None => Chat::transcript(count),
+            };
             next.reader.reopen();
             let old = std::mem::replace(&mut self.chats[0], next);
             if self.ws().store.get(&previous).is_some() {
-                self.ws_mut().views.insert(previous, old);
+                self.ws_mut().views.insert(previous, (generation, old));
             }
             self.watch(0, cx);
             let scope = id.clone();

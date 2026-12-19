@@ -209,7 +209,7 @@ pub(super) struct Workspace {
     workflow_notice: Option<(String, String, String)>,
     active: String,
     fresh: Scratch,
-    views: HashMap<String, Chat>,
+    views: HashMap<String, (u64, Chat)>,
     expanded: HashSet<String>,
     attachments: HashMap<String, Vec<Value>>,
     media: media::Media,

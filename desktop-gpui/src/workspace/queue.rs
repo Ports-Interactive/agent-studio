@@ -20,11 +20,7 @@ impl Workspace {
         self.store
             .get(id)
             .and_then(|chat| chat.settings.connection_id.as_deref())
-            .is_some_and(|c| {
-                self.local(c)
-                    || self.link.connected()
-                        && self.link.status() == Some(studio_bridge::Phase::Connected)
-            })
+            .is_some_and(|c| self.local(c) || self.relay_ready())
     }
 }
 

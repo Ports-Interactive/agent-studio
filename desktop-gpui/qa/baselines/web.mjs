@@ -165,6 +165,11 @@ async function journey(engine, gpui) {
     await edit('Message');
     record.keys = await type(page, 'sample');
     await draft('sample');
+    // There is no heartbeat in this paired workspace. Both clients
+    // must retain the text without offering a send to the offline host.
+    const send = role('Send message').first();
+    await send.waitFor();
+    assert(await send.isDisabled(), id + ' offered delivery to an offline computer');
     await shot('typing');
     await open(sample.second, 'second');
     await draft('');

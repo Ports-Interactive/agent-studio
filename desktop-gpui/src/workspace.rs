@@ -369,6 +369,23 @@ impl Workspace {
                 self.store.meta.fleet.host_of(&c.environment_id) == self.environment
             })
     }
+    fn relay_ready(&self) -> bool {
+        self.link.connected() && self.link.status() == Some(studio_bridge::Phase::Connected)
+    }
+
+    // A retained status can outlive a heartbeat or a browser's connection.
+    // Validate the owner of this exact account before starting a new run.
+    fn send_route_ready(&self, id: &str) -> bool {
+        self.local(id)
+            || (self.relay_ready()
+                && self
+                    .store
+                    .meta
+                    .fleet
+                    .connection(id)
+                    .is_some_and(|connection| self.environment_online(&connection.environment_id)))
+    }
+
     fn provider(&self, id: &str) -> Option<Provider> {
         self.store.meta.fleet.owner(id).map(|a| a.provider)
     }

@@ -207,6 +207,22 @@ async function check(page, relay, host, engine, errors) {
   await until((s) => Math.abs(s.controls['location-0'][0] - x0) < 1, 'Desktop in reach again');
   if (cdp) await cdp.detach();
   await offline();
+  const draft = 'Keep while offline';
+  if (first.controls.expand) await tap('expand');
+  await tap('composer-text');
+  await page.keyboard.insertText(draft);
+  const unchanged = (s) =>
+    s.draft === draft.length && s.messages === 34 && !s.pendingSubmit && !s.running && !s.queue;
+  const send = page.getByRole('button', { name: 'Send message', exact: true }).first();
+  const disabled = async () => {
+    await until((s) => unchanged(s) && !s.composition.send, 'Preserve unsent text');
+    await send.waitFor();
+    assert(await send.isDisabled());
+    await tap('submit');
+    await pause(250);
+    assert(unchanged(await page.evaluate(() => window.studioFrame)));
+  };
+  await disabled();
   // The device is now reachable and needs login. Opening Connections
   // becomes meaningful only after the device has actually responded.
   await host.call('v1/heartbeat', {
@@ -231,9 +247,20 @@ async function check(page, relay, host, engine, errors) {
       !s.controls['offline-badge'],
     'Login required',
   );
+  await disabled();
   await shot('needs-login');
+  await host.call('v1/heartbeat', {
+    environmentId: installation.id,
+    connections: [
+      { connectionId: sample.settings.connectionId, installed: true, auth: 'ready', version: '1.2.3' },
+    ],
+    running: [],
+  });
+  await until((s) => unchanged(s) && s.auth === 'ready' && s.composition.send, 'Ready to send');
+  assert(await send.isEnabled());
   relay.advance(180000);
   await offline();
+  await disabled();
   await shot('expired');
 
   // The workspace is still paired. Hold an install prompt open in a

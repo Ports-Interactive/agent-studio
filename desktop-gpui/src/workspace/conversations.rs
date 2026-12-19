@@ -313,7 +313,13 @@ impl Studio {
         } else {
             return Err("Chat unavailable.".into());
         };
+        if location.is_none() && ws.store.get(id).is_none() {
+            return Err("Choose a folder or Standalone.".into());
+        }
         let connection = ws.store.meta.fleet.validate_selection(settings, location)?;
+        if !ws.send_route_ready(&connection.id) {
+            return Err("Computer offline.".into());
+        }
         if let Some(e) = ws.reason(&connection.id) {
             return Err(e);
         }

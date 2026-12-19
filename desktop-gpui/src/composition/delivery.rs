@@ -156,6 +156,7 @@ pub(super) struct SendState {
     pub stopping: bool,
     pub stop: bool,
     pub send: bool,
+    prepare: bool,
 }
 impl Workspace {
     pub(in crate::workspace) fn steering_pending(&self, id: &str) -> bool {
@@ -183,7 +184,7 @@ impl Workspace {
         let pending = self.writing.delivery.pending(&self.active);
         let stop = busy
             && (stopping || (!images && !uploads && (text.is_empty() || pending == Some(text))));
-        let send = !self.handoffs.active(&self.active)
+        let prepare = !self.handoffs.active(&self.active)
             && self.writing.header.pending.is_none()
             && !self.repos.locked(&self.active)
             && !self.revisions.locked(&self.active)
@@ -193,6 +194,14 @@ impl Workspace {
             && pending.is_none()
             && !self.sync.closing
             && (!text.is_empty() || images);
+        // Commands that edit local state can still run before choosing a
+        // place. A queue or a steer has its own active reply and route.
+        let send = prepare
+            && (busy && (!cfg!(target_family = "wasm") || self.relay_ready())
+                || !busy
+                    && (self.selected().is_some() || self.location().is_some())
+                    && self.available()
+                    && self.send_route_ready(self.connection()));
         let rich = reply.is_some_and(|r| r.provider == Provider::Codex);
         let persistent = rich && reply.is_some_and(|r| r.flag("persistent"));
         let switched = reply.is_some_and(|r| r.connection_id != self.settings().connection_id);
@@ -211,6 +220,7 @@ impl Workspace {
             busy,
             stop,
             stopping,
+            prepare,
             send,
             direct: persistent && may_steer && !(switched && mentions),
             steer: may_steer
@@ -480,10 +490,13 @@ impl Studio {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<(Submission, RunOptions)> {
-        if self.compose.read(cx).is_composing() || !self.ws().send_state().send || input.empty() {
-            return None;
-        }
-        if steer && !self.ws().send_state().steer {
+        let state = self.ws().send_state();
+        if self.compose.read(cx).is_composing()
+            || !state.prepare
+            || input.empty()
+            || (!state.send && !input.text.starts_with('/'))
+            || (steer && !state.steer)
+        {
             return None;
         }
         self.ws_mut().writing.error = None;
@@ -516,6 +529,7 @@ impl Studio {
                 self.app_command(name, arg, remain, w, cx);
                 return None;
             }
+            Ok(_) if !state.send => return None,
             Ok(Outcome::Waiting) => {
                 let retry = Retry {
                     session: self.session,

@@ -268,6 +268,13 @@ impl Server {
             );
             self.end("completed");
         } else if latest.contains("[credit-account]") && credits::change_login() {
+            let counts = json!({"inputTokens":1500, "cachedInputTokens":250,
+                "outputTokens":125,"reasoningOutputTokens":75,"totalTokens":1625});
+            self.update(
+                "thread/tokenUsage/updated",
+                json!({"tokenUsage":{
+                "total":counts,"last":counts,"modelContextWindow":32000}}),
+            );
             self.finish();
         } else if latest.contains("[usage-live]") {
             let mut params = limits();
@@ -416,6 +423,9 @@ impl Server {
                 "config":{"model":"fixture","model_reasoning_effort":"medium","project_doc_max_bytes":65536}
             })),
             "account/workspaceMessages/read" => answer(credits::notices()),
+            "account/usage/read" => {
+                answer(credits::thread_usage(&self.thread).unwrap_or_else(|| json!({})))
+            }
             "account/rateLimitResetCredit/consume" => answer(credits::consume(params)),
             "account/rateLimits/read" => {
                 if super::metadata::enabled() {

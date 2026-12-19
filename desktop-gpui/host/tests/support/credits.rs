@@ -21,9 +21,27 @@ fn target() -> Option<(PathBuf, String)> {
 pub(super) fn limits() -> Option<Value> {
     let (stage, _) = target()?;
     let spent = stage.with_extension("redeemed").is_file();
+    let changed = stage.with_extension("change").is_file();
+    // Use the same reset instants on both sides of a turn and across
+    // paired clients. The first period is near its end, the other spans
+    // several days. A redemption starts fresh quota windows.
+    let anchor: u64 = fs::read_to_string(stage.with_extension("anchor"))
+        .ok()?
+        .parse()
+        .ok()?;
+    let (used, week, five_reset, week_reset) = if spent {
+        (20, 5, anchor + 18_000, anchor + 604_800)
+    } else {
+        (
+            if changed { 95 } else { 91 },
+            if changed { 24 } else { 19 },
+            anchor + 2520,
+            anchor + 3 * 86_400,
+        )
+    };
     Some(json!({"rateLimits":{
-        "primary":{"windowDurationMins":300,"usedPercent":if spent{20}else{95},"resetsAt":2100000000_u64},
-        "secondary":{"windowDurationMins":10080,"usedPercent":24,"resetsAt":2100100000_u64},
+        "primary":{"windowDurationMins":300,"usedPercent":used,"resetsAt":five_reset},
+        "secondary":{"windowDurationMins":10080,"usedPercent":week,"resetsAt":week_reset},
         "credits":{"balance":"31.75","hasCredits":true,"unlimited":false},
         "planType":"enterprise"
     },"rateLimitResetCredits":{"availableCount":if spent{1}else{2}}}))
@@ -50,6 +68,12 @@ pub(super) fn change_login() -> bool {
         json!({"method":"account/updated","params":{"authMode":"chatgpt","planType":"enterprise"}}),
     );
     true
+}
+
+pub(super) fn thread_usage(thread: &str) -> Option<Value> {
+    target()?;
+    Some(json!({"threadUsage":{"threadId":thread,
+        "estimatedUsageCreditsMicros":3125150,"estimatedUsageUsdMicros":125006}}))
 }
 
 pub(super) fn notices() -> Value {

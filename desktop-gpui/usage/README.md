@@ -77,7 +77,11 @@ and repeat both commands without `--native-only`. Use disposable data only.
 
 Run `--account-credits` to check reset controls. This creates
 its own managed test profile and a loopback relay. Its synthetic Codex
-executable reports workspace notices and a 95% reading. The desktop driver
+executable reports workspace notices, an hourly budget near reset and a daily
+weekly quota guide. The five-hour and weekly readings rise from 91 to 95%
+and 19 to 24% respectively. The saved before and after observations, exact
+session token and credit amounts, and separate 4% and 5% estimates belong
+to that conversation. The desktop driver
 changes the account during confirmation. The desktop and both emulated
 mobile engines cancel one confirmation, drop the first confirmed reply,
 retry across panels with the same key, and verify a refreshed reading.

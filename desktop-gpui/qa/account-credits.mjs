@@ -27,7 +27,26 @@ export async function accountCredits(driver) {
     ),
   );
   assert(!existsSync(consumed) && !existsSync(confirmed));
+  if (!existsSync(marker + '.anchor'))
+    writeFileSync(marker + '.anchor', String(Math.floor(Date.now() / 1000)), { flag: 'wx' });
   writeFileSync(marker, id, { flag: 'wx' });
+
+  // Open the selected native conversation on each paired client. Browser
+  // isolation runs without a prior native turn still exercise the controls.
+  const prior = saved().chats.find((c) => c.title === '[credit-account]');
+  if (page && prior) {
+    assert.equal(prior.settings.connectionId, id);
+    if (!active.messages) {
+      await press('open-nav');
+      await until((s) => s.controls['open-' + prior.id], 'Paired quota conversation');
+      await press('open-' + prior.id);
+    }
+    await until(
+      (s) => !s.drawer && s.balance.selected === id && s.messages === 2,
+      'Selected account and conversation',
+    );
+  }
+  if (page && !prior) assert(process.argv.includes('--web-only'));
 
   if (!page) {
     assert(!active.draft);
@@ -46,7 +65,10 @@ export async function accountCredits(driver) {
       const current = await until((s) => s.controls[key] && s.controls[box], 'Locate ' + key);
       const [, y, , h] = current.controls[key],
         [, top, , height] = current.controls[box];
-      if (y >= top && y + h <= top + height) {
+      // GPUI reports separately rounded f32 logical edges at high DPI.
+      // Check the edges actually drawn by the renderer.
+      const pixel = (edge) => Math.round(edge * current.scale);
+      if (pixel(y) >= pixel(top) && pixel(y + h) <= pixel(top + height)) {
         await pause(130);
         const settled = (await state()).controls[key];
         if (settled && Math.abs(settled[1] - y) <= 0.5) return;
@@ -93,6 +115,55 @@ export async function accountCredits(driver) {
     assert(!existsSync(consumed));
     await visible(offer);
     await shot('login-changed');
+  }
+  if (!page || prior) {
+    const checked = await until(
+      (s) => !s.usage.checking && s.usage.chatSpend && s.usage.spendLimits === 2,
+      'Fresh reply and attribution to both measured periods',
+    );
+    assert.deepEqual(checked.usage.chatSpend, {
+      input: 1500,
+      output: 125,
+      cost: 0.125006,
+      credits: 3.12515,
+      partial: false,
+    });
+    const recorded = saved()
+      .chats.find((c) => c.title === '[credit-account]')
+      .messages.at(-1);
+    const { before, after } = recorded.accountUsage;
+    assert.deepEqual(
+      before.windows.map((w) => w.usedPercent),
+      [91, 19],
+    );
+    assert.deepEqual(
+      after.windows.map((w) => w.usedPercent),
+      [95, 24],
+    );
+    assert.deepEqual(
+      before.windows.map((w) => w.resetsAt),
+      after.windows.map((w) => w.resetsAt),
+    );
+    await visible('chat-spend');
+    await shot('quota-share');
+    if (page) {
+      const group = page.getByRole('group', { name: 'Chat usage and spend' }).first();
+      await group.waitFor();
+      const text = await group.textContent();
+      for (const item of [
+        '5-hour limit used',
+        'Weekly limit used',
+        '4%',
+        '5%',
+        '$0.125006',
+        '3.12515',
+      ])
+        assert(text.includes(item), item + ' in ' + text);
+    }
+    const wheel = scroller(driver, 'panel-scroll');
+    await wheel(-280);
+    await shot('quota-pace');
+    console.log(name, 'Five-hour and weekly usage attribution with a live reset period passed');
   }
   await press('close-panel');
   await until((s) => !s.panel && !s.usage.controls.notices, 'Close and clear notices');

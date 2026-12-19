@@ -10,6 +10,9 @@ mod support;
 use claude::claude_journey;
 #[path = "gemini/journey.rs"]
 mod gemini;
+#[cfg(windows)]
+#[path = "inventory/journey.rs"]
+mod inventory;
 #[path = "pages/journey.rs"]
 mod pages;
 #[path = "repository/journey.rs"]
@@ -28,6 +31,10 @@ use studio_host::{Client, Reply};
 use uuid::Uuid;
 
 fn main() {
+    #[cfg(windows)]
+    if inventory::fixture() {
+        return;
+    }
     if support::fixture(installed::check_launch) || studio_host::run_helper() {
         return;
     }
@@ -140,6 +147,8 @@ fn main() {
 
     support::stage(&cli);
     revisions::journey();
+    #[cfg(windows)]
+    inventory::journey();
     let host = Client::start_with_cli_dir(&profile, &cli).unwrap();
     assert_eq!(call(&host, "get_installation", json!({})), installation);
     assert_eq!(call(&host, "load_workspace", json!({})), saved);

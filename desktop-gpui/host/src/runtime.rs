@@ -50,7 +50,40 @@ fn ordered(command: &str) -> bool {
     )
 }
 
+// Only the three inventory commands may reach a staged WSL program. Provider
+// launch, folder browsing, user scripts and every unrelated task remain denied.
+tokio::task_local! { static INVENTORY: PathBuf; }
+
+pub(crate) fn inventory_fixture() -> bool {
+    INVENTORY.try_with(|_| ()).is_ok()
+}
+
+#[cfg(windows)]
+pub(crate) fn inventory_program() -> Result<PathBuf, String> {
+    if profile::cli_directory().is_some() || crate::installed::active() {
+        return INVENTORY
+            .try_with(Clone::clone)
+            .map_err(|_| "No WSL in an isolated CLI test".into());
+    }
+    Ok(PathBuf::from("wsl.exe"))
+}
+
 async fn invoke(app: AppHandle, request: Request) -> Result<Payload, String> {
+    if matches!(
+        request.command.as_str(),
+        "discover_wsl" | "inspect_environment_clis" | "install_cli"
+    ) {
+        if let Some(program) = profile::inventory_fixture() {
+            return INVENTORY.scope(program, dispatch(app, request)).await;
+        }
+        if profile::cli_directory().is_some() && request.command != "inspect_environment_clis" {
+            return Err("Unavailable in an isolated CLI test".into());
+        }
+    }
+    dispatch(app, request).await
+}
+
+async fn dispatch(app: AppHandle, request: Request) -> Result<Payload, String> {
     let Request { command, id, args } = request;
     if crate::installed::active() && !crate::installed::allows(&command) {
         return Err("Unavailable in an installed CLI test".into());
@@ -64,7 +97,6 @@ async fn invoke(app: AppHandle, request: Request) -> Result<Payload, String> {
                 | "shut_down_computer"
                 | "set_shutdown_watch"
                 | "check_cli_updates"
-                | "install_cli"
                 | "set_cli_auto_update"
                 | "relay_connect"
                 | "relay_resume"
@@ -72,7 +104,6 @@ async fn invoke(app: AppHandle, request: Request) -> Result<Payload, String> {
                 | "relay_request"
                 | "upload_chat_images"
                 | "site_icon"
-                | "discover_wsl"
                 | "share_claude_files"
                 | "run_in_console"
         )

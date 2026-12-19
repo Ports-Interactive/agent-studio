@@ -193,6 +193,29 @@ fn guard(text: &mut String, name: &str, check: &str) {
     text.insert_str(at, check);
 }
 
+// A QA inventory can only invoke an explicit, absolute test executable. Check
+// the start site inside each function and stop the build on upstream changes.
+fn inventory_boundary(text: &mut String, name: &str) {
+    let parsed = syn::parse_file(text).unwrap();
+    let scopes = parsed
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Fn(f) if f.sig.ident == name => Some(f.block.span().byte_range()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(scopes.len(), 1, "Review WSL boundary {name}");
+    let span = scopes[0].clone();
+    let mut body = text[span.clone()].to_owned();
+    replace_once(
+        &mut body,
+        r#"tokio::process::Command::new("wsl.exe")"#,
+        "tokio::process::Command::new(crate::runtime::inventory_program()?)",
+    );
+    text.replace_range(span, &body);
+}
+
 /// Protect the installed-account verification boundary in the projection. Fail closed
 /// if an upstream provider changes the command or permission decisions being guarded.
 fn replace_once(text: &mut String, from: &str, to: &str) {
@@ -283,6 +306,11 @@ fn mirror(from: &Path, to: &Path) {
             // distributions too, since a WSL launch would bypass the native search path.
             match file.file_name().and_then(|n| n.to_str()) {
                 Some("worktrees.rs") => repository(&mut text, false),
+                Some("wsl.rs") if file.ends_with("src/wsl.rs") => {
+                    inventory_boundary(&mut text,"list");
+                    inventory_boundary(&mut text,"installations");
+                }
+                Some("cli_updates.rs") => inventory_boundary(&mut text,"install_in"),
                 Some("chats.rs") if from.ends_with("worktrees") => repository(&mut text, true),
                 Some("imports.rs") => import_history(&mut text),
                 Some("claude.rs") if from.ends_with("imports") => {
@@ -356,7 +384,7 @@ fn mirror(from: &Path, to: &Path) {
                     text=text.replace(check,"if current.pid == app || crate::profile::owns_window(current.pid) {");
                 },
                 Some("folders.rs") => {
-                    guard(&mut text, "environment_distribution", " if (crate::profile::cli_directory().is_some() || crate::installed::active()) && environment_id != crate::profiles::installation(app)?.id { return Err(\"No WSL in an isolated CLI test\".into()); }");
+                    guard(&mut text, "environment_distribution", " if (crate::profile::cli_directory().is_some() || crate::installed::active()) && !crate::runtime::inventory_fixture() && environment_id != crate::profiles::installation(app)?.id { return Err(\"No WSL in an isolated CLI test\".into()); }");
                     guard(&mut text, "native_listing", " crate::profile::check_listing(&path)?;");
                     replace_once(&mut text,
                         r#"std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)"#,
@@ -477,6 +505,18 @@ fn main() {
         write(&build.join(name), fs::read(root.join(name)).unwrap());
     }
     mirror(&src, &target);
+    for (file, boundary, expected) in [
+        ("wsl.rs", "crate::runtime::inventory_program()?", 2),
+        ("cli_updates.rs", "crate::runtime::inventory_program()?", 1),
+        ("folders.rs", "crate::runtime::inventory_fixture()", 1),
+    ] {
+        let code = fs::read_to_string(target.join(file)).unwrap();
+        assert_eq!(
+            code.matches(boundary).count(),
+            expected,
+            "Review WSL boundary in {file}"
+        );
+    }
     // Exercise the original storage implementation at its existing test-only
     // failure points. The production step() and original crate stay untouched.
     let files = target.join("chat_files.rs");

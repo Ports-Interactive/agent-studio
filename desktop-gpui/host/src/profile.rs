@@ -121,6 +121,15 @@ pub(super) fn cli_directory() -> Option<&'static Path> {
     FIXTURES.get().map(PathBuf::as_path)
 }
 
+/// An explicitly staged test program. Its distinct name is intentional. Never
+/// find an installed WSL executable on PATH when a fixture disappears.
+pub(super) fn inventory_fixture() -> Option<PathBuf> {
+    let directory = cli_directory()?;
+    let binary = directory.join("wsl-fixture.exe");
+    (cfg!(windows) && directory.is_absolute() && plain(directory, true) && plain(&binary, false))
+        .then_some(binary)
+}
+
 fn plain(path: &Path, directory: bool) -> bool {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return false;

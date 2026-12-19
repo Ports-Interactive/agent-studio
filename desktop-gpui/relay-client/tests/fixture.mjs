@@ -29,10 +29,12 @@ async function close(server) {
 export async function fixture({ serve, answer = 1, initiallyOffline = false, webServer } = {}) {
   mkdirSync(scratch, { recursive: true });
   const directory = mkdtempSync(join(scratch, 'isolated-'));
+  let active = directory;
+  let other;
   const key = randomBytes(32).toString('hex');
   const api = () =>
     createRelay({
-      directory,
+      directory: active,
       token: key,
       pushSender: async () => {
         throw new Error('This test must never notify a real device.');
@@ -178,17 +180,23 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
       backend = api();
       port = await listen(backend);
     },
+    // Keep the public origin and synthetic key fixed. A new relay directory
+    // must produce a distinct server identity, even for the owner workspace.
+    async replacement(enabled) {
+      if (enabled) other ??= mkdtempSync(join(scratch, 'isolated-'));
+      active = enabled ? other : directory;
+      await this.restart();
+    },
     async close() {
       pauseMeta?.release();
       await close(gateway);
       await close(backend);
-      if (
-        dirname(resolve(directory)) !== resolve(scratch) ||
-        !basename(directory).startsWith('isolated-')
-      ) {
-        throw new Error('Unexpected relay fixture directory');
+      for (const dir of [directory, other].filter(Boolean)) {
+        if (dirname(resolve(dir)) !== resolve(scratch) || !basename(dir).startsWith('isolated-')) {
+          throw new Error('Unexpected relay fixture directory');
+        }
+        rmSync(dir, { recursive: true, force: true });
       }
-      rmSync(directory, { recursive: true, force: true });
     },
   };
 }
@@ -245,6 +253,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     for await (const line of input) {
       if (line === 'close') break;
       if (line === 'restart') await relay.restart();
+      if (line === 'replace') await relay.replacement(true);
+      if (line === 'original') await relay.replacement(false);
       if (line === 'offline') relay.offline = true;
       if (line === 'online') relay.offline = false;
       if (['legacy', 'legacy-settings', 'conflict', 'lose-draft', 'omit-chat'].includes(line))

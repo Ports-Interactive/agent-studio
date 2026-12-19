@@ -323,6 +323,14 @@ export async function exerciseViewer(desktop) {
         assert.deepEqual(errors, []);
         continue;
       }
+      if (process.argv.includes('--relay-lifecycle')) {
+        const { viewerLifecycle } = await import('../src/administration/qa/lifecycle.mjs');
+        await viewerLifecycle({
+          relay, page, name, press: button, shot: screen, until, login, type, saved: desktop.saved,
+        });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--instructions')) {
         const { instructions } = await import('./instructions.mjs');
         await instructions({ name, page, state, until, press:button, saved:desktop.saved, shot:screen,

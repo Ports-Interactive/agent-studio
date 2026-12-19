@@ -555,7 +555,7 @@ async function paired() {
       const { nativeNavigation }=await import('./navigation.mjs');
       navigation=await nativeNavigation({send,press,until,input,shot,saved,state:()=>frame.state});
     }
-    if (process.argv.includes('--sync-recovery')) {
+    if (process.argv.includes('--sync-recovery') || process.argv.includes('--relay-lifecycle')) {
       await send('Conversation before settings changes');
       await until(s => s.outcome === 'complete' && !s.saving, 'Synthetic chat for backup');
     }
@@ -571,6 +571,14 @@ async function paired() {
         raw: text => desktop.type(handle,text,10),
         until: async (...args) => { await until(...args); return frame.state; } });
       return;
+    }
+    if (process.argv.includes('--relay-lifecycle') && !process.argv.includes('--web-only')) {
+      const { desktopLifecycle } = await import('../src/administration/qa/lifecycle.mjs');
+      await desktopLifecycle({
+        relay, press, saved, shot, raw: text => desktop.type(handle, text, 12),
+        until: async (...args) => { await until(...args); return frame.state; },
+      });
+      if (process.argv.includes('--native-only')) return;
     }
     if (process.argv.includes('--sync-recovery') && !process.argv.includes('--web-only')) {
       const { recoverSettings } = await import('../src/administration/qa/recovery.mjs');
@@ -1113,6 +1121,7 @@ try {
     await attachments();
   } else if (
     balance || viewerRevisions || process.argv.includes('--administration') || process.argv.includes('--sync-recovery') ||
+    process.argv.includes('--relay-lifecycle') ||
     process.argv.includes('--instructions') || process.argv.includes('--compaction') ||
     process.argv.includes('--idle-compact') || process.argv.includes('--queue') || process.argv.includes('--takeover') ||
     process.argv.includes('--folders') ||
@@ -1299,6 +1308,7 @@ try {
         '--takeover',
         '--administration',
         '--sync-recovery',
+        '--relay-lifecycle',
         '--portability',
         '--screens',
         '--reports',

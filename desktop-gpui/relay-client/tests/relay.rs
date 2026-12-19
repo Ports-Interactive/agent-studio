@@ -245,6 +245,28 @@ async fn pairing_binding_restart_and_revocation_of_local_handles() {
 }
 
 #[tokio::test]
+async fn a_new_server_on_the_same_origin_cannot_receive_the_old_installation() {
+    let mut server = Fixture::start();
+    let installation = id();
+    let (origin, key) = (server.origin.clone(), server.key.clone());
+    let pair = |expected| Relay::pair(&origin, &installation, &key, expected);
+    let connection = pair(None).await.unwrap();
+    let expected = connection.binding().clone();
+    server.command("replace");
+    assert_eq!(connection.revision().await.unwrap_err(), Error::Replaced);
+    assert!(!connection.is_connected());
+    assert_eq!(pair(Some(&expected)).await.err(), Some(Error::Replaced));
+    let separate = pair(None).await.unwrap();
+    assert_ne!(separate.binding().instance_id, expected.instance_id);
+    assert_eq!(separate.binding().workspace_id, expected.workspace_id);
+    server.command("original");
+    let restored = pair(Some(&expected)).await.unwrap();
+    assert_eq!(restored.binding(), &expected);
+    assert_eq!(separate.revision().await.unwrap_err(), Error::Replaced);
+    assert_eq!(connection.revision().await.unwrap_err(), Error::SignedOut);
+}
+
+#[tokio::test]
 async fn two_devices_route_one_remote_turn_and_cancel_only_the_target_job() {
     let mut server = Fixture::start();
     let (actor, environment, connection, run, other) = (id(), id(), id(), id(), id());

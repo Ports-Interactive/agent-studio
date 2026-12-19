@@ -1,0 +1,64 @@
+# Conversation sidebar
+
+Desktop and paired Viewer share these GPUI controls. The sidebar mounts once the application has a verified workspace. The offline preview uses its own fixture.
+
+## Scope and references
+
+| Area                        | 1.x reference                                                                                             | GPUI path                                                                                                                                                                             |
+| --------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| C01, C02                    | `+page.svelte`, `SidebarEmpty.svelte`, `app-sessions.ts`, `locations.ts`                                  | `../sidebar.rs`, `groups.rs`, `search.rs` and `input.rs`. Agent and Workflow modes, Active and History tabs, search, Screens, workspaces, drafts, session and folder disclosure.      |
+| C03–C05                     | `ConversationContextMenu.svelte`, `snoozes.ts`, `pins.ts`, `sidebar-order.ts` and `reorder.ts`            | `movement.rs`, `menu.rs`, `drag.rs`, `rows.rs`. Adjacent conversation selection, archive guards, due reminders, keyboard focus, per-scope ranks, touch and pointer controls.          |
+| C06                         | `ChatUses.svelte`, `chat-uses.ts`, `finished-chats.ts`, `row-icon.ts`                                     | `activity.rs` and `../../appearance/marks.rs`. Running account, selected next account, reported model, fallback glyph, unread dot, plan count and conversation status.                |
+| C07, sidebar portion of H04 | `sidebar-motion.ts`, `CompactingMark.svelte`, `MonitorMark.svelte`, `MessageFlights.svelte`, `styles.css` | `motion.rs`, `../../capacity/flight.rs`, `../../capacity/meters.rs`. Live marks, animation scheduling, mail and user preferences.                                                     |
+| Live headings               | `MessageView.svelte`, `ToolActivity.svelte`, `compaction.ts`                                              | `../messages.rs`, `../../history/activity.rs`, `../../capacity/cards.rs`. Blocking questions, reservations, train waits, rest, background waits, compaction history and token counts. |
+
+## Behavior
+
+- `navigation_rows` caches a projection by navigation revision, draft revision and tab. The uniform list renders rows in view. Search uses the title, computer, account, provider, model, folder and Markdown blocks. A new search or workspace invalidates pending results. Visible queries refresh when a conversation or its metadata changes. Unchanged transcripts reuse matches through weak references. A browser search gives the event loop turns while walking a large list.
+- Arrow, Home and End keys focus rows. Alt plus an arrow moves a peer, and Shift+F10 opens the menu for a focused row. The root key handler routes menu keys through `nav_menu_key` before the composer. The touch layout keeps archive actions on the row and supports ordering by context menu. Running replies retain their place.
+- A due usage reset on a due snooze yields one Limit reset card. Open leaves it in place. Continue resumes the held conversation. Dismiss disables the held continuation and clears the due snooze. An ordinary reminder still offers Snooze again.
+- The row reads message indices cached by navigation revision. An in-place stream update reads the current reply through that index. A pending question takes precedence over other activity marks. A plan count stays beside the clock. The heading distinguishes blocking questions from asynchronous requests the provider continues past.
+- A paint checks the visible window and list clipping before requesting the next mark frame. The question and monitor traces sleep during the still part of their cycles. Removing the animation preference or selecting reduced motion preserves a stationary status. A delivery wire joins the model mark or active bar, clamps at the list boundary and preserves each sender and recipient when several chats share a comparison row.
+- A manual compaction has its own small status rows. Automatic compactions remain in Work history. An interrupted compaction whose last marker is still running is explicitly unconfirmed.
+
+## Deletion and concurrent sync
+
+The paired reset journey exposed a race. A phone changed a previous conversation while the desktop created a new one. A poll announced the new chat to the bridge before the previous edit reached it. Inferring deletions from the old order briefly removed the new chat from the desktop, losing its selection.
+
+`studio_domain::Store` retains explicit local deletion intents by revision, then discards them on an appropriate save acknowledgement or recreation. The bridge consumes only those IDs. The v1 disk patch still uses the complete order and does not serialize those intents. Desktop `workspace/relay/publication.rs` closes the interval between disk acknowledgement and ordered receipt from the relay actor. Earlier polls cannot restore a removed row. A recreation gets its own receipt, and later remote changes apply normally. A poll that contained only stale rows still receives its checkpoint acknowledgement.
+
+## Isolated checks
+
+Run in `desktop-gpui` after the documented native and browser builds. Workspace journeys start their own disposable profiles, local transport, hidden Windows GPUI app and scripted CLI. Paired cases use Chromium and WebKit phone emulation. Both platforms need the fresh release binary and compiled WASM.
+
+```powershell
+cargo test --release --locked -p studio-gpui --bin studio-gpui
+cargo test --release --locked -p studio-domain
+cargo test --locked --manifest-path bridge/Cargo.toml --lib
+node qa/workspace-native.mjs --sidebar
+node qa/workspace-native.mjs --sidebar-groups
+node qa/workspace-native.mjs --navigation
+node qa/workspace-native.mjs --limits
+node qa/workspace-native.mjs --paired-limits
+node qa/workspace-native.mjs --alerts
+```
+
+The sidebar journey uses real control bounds. Its browser check compares decoded device pixels of the compacting mark. It requires a painted icon and a moving frame, then identical pixels with reduced motion. A timer changing width can move a stationary icon, so the test uses matching bounds. The keyboard driver clicks the search field directly because the workspace shortcut is Ctrl+K and the hidden desktop helper's `search` sends Ctrl+F. Stop intentionally waits half a second after replacing another action.
+
+The grouped journey seeds 112 conversations in an isolated loopback workspace. It includes the 1.x heavy workspace with all its replies and changes, Windows and Linux-shaped locations, pins, overlapping project names and a long group. It verifies keyboard and pointer ordering, holding a folder on Chromium, dragging past the visible rows, grouping two computers by an app session, and the exact two 17-turn message matches on desktop and both emulated phones. A second synthetic client renames the matches under the active filter. The first attempt pressed a second header using its pre-collapse position and opened a conversation. The driver now verifies the folded geometry before pressing the relocated header and targets the scrolling pane inside its bottom edge.
+
+The reset journey starts with two archived, held resets with due snoozes. It checks distinct 44-pixel touch regions and dismissal of both kinds of reminder, cancellation of a different chat after the phone dismissed one, history, a phone-confirmed deletion, desktop cancel and confirmation, and preservation of the other chat on disk and on both replicas. The original stale-upsert failure appeared in the disposable product-W9pGT7 run. Targeted regressions include deleting during a save, re-creating the same ID, acknowledging an older revision, replaying an earlier poll and permitting a later update.
+
+## Evidence in the isolated QA lab
+
+| Journey                    | Result                                                                                                      |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `--sidebar`                | product-HAJZDb passed on Windows, Chromium and WebKit, including decoded moving and stationary mark pixels. |
+| `--sidebar-groups`         | product-stbrHg passed on all three.                                                                         |
+| `--navigation`             | product-GR1Sum passed on all three.                                                                         |
+| `--limits`                 | product-IvyRWK passed with two app restarts.                                                                |
+| `--paired-limits`          | product-7VR81p and product-HT2ySH passed on all three.                                                      |
+| `--alerts`                 | product-vt701V passed with a question, deep link and per-device unread changes.                             |
+| `--composition --web-only` | product-s6rVpo passed in both browser engines.                                                              |
+
+The 1.x comparison used a synthetic local desktop transport at desktop and phone dimensions. An earlier private Windows QA build also exercised the mail overlay with a synthetic broker snapshot and a stale revision. The visible envelope progressed from moving to stationary, cleared on read, and stayed clear after the stale snapshot. The temporary injection was removed. These journeys establish neither live broker or provider behavior nor physical iPhone acceptance. No installed workspaces, provider sessions or credentials were used.

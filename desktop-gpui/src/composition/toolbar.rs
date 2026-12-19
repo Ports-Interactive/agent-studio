@@ -447,6 +447,7 @@ impl Studio {
             );
         }
         area = area
+            .children(self.undone_notice(cx))
             .children(self.goal_strip(narrow, cx))
             .children(hooks::repository_rows(ws, cx));
         let mut queued = ws.store.queue(&ws.active).peekable();

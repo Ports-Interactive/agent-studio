@@ -38,6 +38,7 @@ mod probe;
 mod prose;
 mod relay;
 mod repositories;
+mod revisions;
 mod settings;
 mod sidebar;
 mod sources;
@@ -189,6 +190,7 @@ pub(super) struct Workspace {
     media: media::Media,
     work: work::Work,
     repos: repositories::Bridge,
+    revisions: revisions::Bridge,
     sources: Option<sources::Sources>,
     uploads: HashMap<String, usize>,
     nav_index: sidebar::Index,
@@ -248,6 +250,7 @@ impl Workspace {
             logins: Default::default(),
             names: Default::default(),
             capacity: capacity::Binding::new(inspect.clone(), w, cx),
+            revisions: revisions::Bridge::new(w, cx, inspect.clone()),
             accounts: Default::default(),
             connection_focus: String::new(),
             page: Page::Chats,

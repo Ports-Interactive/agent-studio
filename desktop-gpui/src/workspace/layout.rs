@@ -127,6 +127,14 @@ impl Studio {
         cx.notify();
     }
     pub(crate) fn workspace_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
+        if self.ws().revisions.view.read(cx).visible() {
+            if k.key == "escape" {
+                self.ws().revisions.view.update(cx, |v, cx| v.dismiss(cx));
+                w.prevent_default();
+                cx.stop_propagation();
+            }
+            return;
+        }
         if self.capacity_open(cx) {
             return;
         }
@@ -368,6 +376,7 @@ impl Studio {
             self.capacity_appearance(w, cx);
         }
         self.sync_repository(cx);
+        self.sync_revisions(w, cx);
         self.sync_context(w, cx);
         self.maintain_images(w, cx);
         self.setup_composer(w, cx);
@@ -529,7 +538,8 @@ impl Studio {
             }
             root = root
                 .children(screen_layer)
-                .child(self.ws().repos.view.clone());
+                .child(self.ws().repos.view.clone())
+                .child(self.ws().revisions.view.clone());
             if let Some(panel) = &self.ws().panel {
                 root = root.child(self.workspace_panel(panel, width, height, cx));
             }
@@ -669,6 +679,12 @@ impl Studio {
                 .as_ref()
                 .map(|v| v.report(cx))
                 .unwrap_or_default();
+            report["revision"]=ws.revisions.view.read(cx).report(cx);
+            report["busyHistory"]=json!(ws.revisions.locked(&ws.active));
+            let active=ws.selected();
+            report["historyRevision"]=json!(active.and_then(|c|c.get("historyRevision").as_u64()));
+            report["rewound"]=json!(active.is_some_and(|c|c.get("rewind").is_object()));
+            report["filesUndone"]=json!(active.is_some_and(|c|c.messages.last().is_some_and(|m|m.flag("filesUndone"))));
             report["naming"] = json!(ws.pending_names());
             report["pc"] = ws.capacity.view.read(cx).report();
             report["repository"] = json!(ws.repos.view.read(cx).overlay_visible());

@@ -129,6 +129,7 @@ impl Workspace {
             && (stopping || (!images && !uploads && (text.is_empty() || pending == Some(text))));
         let send = self.writing.header.pending.is_none()
             && !self.repos.locked(&self.active)
+            && !self.revisions.locked(&self.active)
             && !uploads
             && !waiting
             && !stopping

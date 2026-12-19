@@ -33,6 +33,7 @@ pub mod reports;
 pub mod repositories;
 #[cfg(not(target_family = "wasm"))]
 mod resources;
+pub mod revisions;
 mod scroll;
 mod shell;
 mod state;

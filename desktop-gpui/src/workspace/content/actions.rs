@@ -5,7 +5,7 @@ impl Viewers {
     pub(super) fn document(&self, key: &Key) -> Option<Rc<Document>> {
         self.grid.borrow().slots.get(key)?.doc.clone()
     }
-    fn leave(&mut self, key: &Key) {
+    pub(super) fn leave(&mut self, key: &Key) {
         if self.modal.as_ref().is_some_and(|pane| pane.doc.key == *key)
             || self
                 .panes

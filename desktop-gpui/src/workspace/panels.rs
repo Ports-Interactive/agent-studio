@@ -84,6 +84,10 @@ impl Studio {
             Some(Panel::SignIn(id)) => return self.sign_in_code(id, w, cx),
             Some(Panel::Discard(id, stamp)) => self.discard_draft(&id, stamp, w, cx),
             Some(Panel::Remove(id, runs)) => {
+                if self.ws().revisions.locked(&id) {
+                    self.dismiss_panel(w, cx);
+                    return self.warn("Wait for the history change to finish.", cx);
+                }
                 self.ws_mut().update_comparisons();
                 if self.ws().removal_runs(&id) != runs || self.ws().store.get(&id).is_none() {
                     self.dismiss_panel(w, cx);
@@ -204,6 +208,27 @@ impl Studio {
             ));
         }
         if let Some(c) = ws.store.get(id) {
+            if !ws.revisions.locked(id)
+                && !ws.owned_by_flow(id, cx)
+                && (ws.store.is_light(id)
+                    || c.messages
+                        .iter()
+                        .rev()
+                        .any(|m| m.role == domain::Role::Assistant && !m.running()))
+            {
+                let target = id.to_owned();
+                list = list.child(self.line_button(
+                    "fork-conversation".into(),
+                    "Fork conversation",
+                    "git-fork",
+                    false,
+                    cx,
+                    move |s, w, cx| {
+                        s.dismiss_panel(w, cx);
+                        s.fork_conversation(&target, None, w, cx)
+                    },
+                ));
+            }
             let rename = id.to_owned();
             list = list.child(self.line_button(
                 "rename".into(),

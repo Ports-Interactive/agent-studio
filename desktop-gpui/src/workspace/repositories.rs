@@ -861,7 +861,10 @@ impl Studio {
 
     fn delete_comparison(&mut self, cmp: Comparison, w: &mut Window, cx: &mut Context<Self>) {
         let ws = self.ws_mut();
-        if cmp.ids().any(|id| ws.repos.locked(id)) {
+        if cmp
+            .ids()
+            .any(|id| ws.repos.locked(id) || ws.revisions.locked(id))
+        {
             self.warn("A comparison run is busy.", cx);
             return;
         }
@@ -975,7 +978,11 @@ impl Studio {
             error: None,
         };
         let result = release.check(&ws.store, &ws.repos.index).and_then(|_| {
-            if release.chats.iter().any(|id| ws.repos.locked(id)) {
+            if release
+                .chats
+                .iter()
+                .any(|id| ws.repos.locked(id) || ws.revisions.locked(id))
+            {
                 Err("A worktree is in use.".into())
             } else {
                 Ok(())

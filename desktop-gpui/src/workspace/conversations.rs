@@ -213,6 +213,9 @@ impl Studio {
     ) {
         let ws = self.ws_mut();
         let id = ws.active.clone();
+        if ws.revisions.locked(&id) {
+            return self.warn("Wait for the history change to finish.", cx);
+        }
         let changed = ws.settings().connection_id != settings.connection_id;
         let changed_model = ws.settings().model != settings.model;
         if ws.workflow_mode()
@@ -278,6 +281,9 @@ impl Studio {
         }
         if let Some(e) = &ws.sync.fault {
             return Err(e.clone());
+        }
+        if ws.revisions.locked(id) {
+            return Err("Wait for the history change to finish.".into());
         }
         if ws.repos.locked(id) {
             return Err("Waiting for the repository.".into());

@@ -92,6 +92,16 @@ impl Bridge {
 }
 
 impl Workspace {
+    pub(super) fn can_revise(&self, chat: &Conversation) -> bool {
+        self.ready
+            && !self.sync.closing
+            && self.active == chat.id
+            && chat.running().is_none()
+            && !self.revisions.locked(&chat.id)
+            && !self.repos.locked(&chat.id)
+            && !self.uploads.contains_key(&self.key())
+            && self.store.queue(&chat.id).next().is_none()
+    }
     fn revision_snapshot(&self, id: &str) -> Result<Arc<Conversation>, String> {
         if !self.ready || self.sync.closing || self.active != id || self.store.is_light(id) {
             return Err(STALE.into());
@@ -119,6 +129,97 @@ impl Workspace {
     }
 }
 impl Studio {
+    pub(super) fn undone_notice(&self, cx: &Context<Self>) -> Option<Div> {
+        let ws = self.ws();
+        let chat = ws.selected().filter(|c| c.get("rewind").is_object())?;
+        let p = palette();
+        Some(
+            row()
+                .w_full()
+                .gap(zoom_px(6.))
+                .flex_wrap()
+                .child(icon("rewind", 15., p.sub))
+                .child(label("Conversation rewound. Files unchanged.", 12., p.sub))
+                .child(self.history_action(
+                    "undo-rewind".into(),
+                    "Undo rewind",
+                    "undo-2",
+                    !ws.can_revise(chat),
+                    cx,
+                    Self::undo_rewind,
+                )),
+        )
+    }
+    pub(super) fn history_action(
+        &self,
+        id: String,
+        name: &'static str,
+        glyph: &'static str,
+        disabled: bool,
+        cx: &Context<Self>,
+        action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
+        let p = palette();
+        let button = if disabled {
+            row().id(SharedString::from(id)).opacity(0.5).flex_none()
+        } else {
+            self.action(id, name, cx, action)
+        };
+        button
+            .h(control_px(25.))
+            .px(zoom_px(4.))
+            .gap(zoom_px(4.))
+            .child(icon(glyph, 13., p.muted))
+            .child(label(name, 11.5, p.muted))
+    }
+    pub(super) fn reply_actions(
+        &self,
+        chat: &Conversation,
+        m: &domain::Message,
+        cx: &Context<Self>,
+    ) -> Div {
+        let ws = self.ws();
+        let mut actions = row().w_full().flex_wrap().gap(zoom_px(6.));
+        if m.flag("filesUndone") {
+            actions = actions.child(label("File edits undone", 12., palette().muted));
+        } else if let Some(run) = m.run_id.clone()
+            && m.get("fileChanges")["edits"]
+                .as_array()
+                .is_some_and(|edits| !edits.is_empty())
+        {
+            actions = actions.child(self.history_action(
+                format!("undo-edits-{}", m.id),
+                "Undo edits",
+                "undo-2",
+                !ws.can_revise(chat),
+                cx,
+                move |s, w, cx| s.undo_files_for(&run, w, cx),
+            ));
+        }
+        let reply = m.id.clone();
+        let disabled = ws.revisions.locked(&chat.id)
+            || ws.repos.locked(&chat.id)
+            || ws.uploads.contains_key(&ws.key());
+        actions = actions.child(self.history_action(
+            format!("fork-{}", m.id),
+            "Fork from here",
+            "git-fork",
+            disabled,
+            cx,
+            move |s, w, cx| s.fork_chat(Some(&reply), w, cx),
+        ));
+        if self.can_retry_reply(&m.id, cx) && m.get("workflowDefinition").is_null() {
+            actions = actions.child(self.history_action(
+                "retry-reply".into(),
+                "Retry",
+                "rotate-ccw",
+                false,
+                cx,
+                Self::retry_reply,
+            ));
+        }
+        actions
+    }
     fn revision_work<T: Send + 'static>(
         &mut self,
         w: &mut Window,

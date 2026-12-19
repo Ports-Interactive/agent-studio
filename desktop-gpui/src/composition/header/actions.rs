@@ -60,7 +60,7 @@ impl Studio {
     fn conversation_actions(&self, cx: &Context<Self>) -> Vec<Stateful<Div>> {
         let ws = self.ws();
         let mut buttons = vec![];
-        let busy = ws.active_run().is_some() || ws.starting();
+        let busy = ws.active_run().is_some() || ws.starting() || ws.revisions.locked(&ws.active);
         let read_only = ws.worker(cx);
         if let Some(chat) = ws.selected() {
             if !read_only && !ws.workflow_mode() && !ws.owned_by_flow(&chat.id, cx) {
@@ -134,6 +134,24 @@ impl Studio {
             {
                 buttons.push(convert);
             }
+            if !read_only {
+                buttons.push(
+                    if !self.can_fork(None)
+                        || ws.revisions.locked(&ws.active)
+                        || ws.uploads.contains_key(&ws.key())
+                    {
+                        disabled("chat-fork", "Fork conversation", "git-fork")
+                    } else {
+                        self.symbol(
+                            "chat-fork",
+                            "Fork conversation",
+                            "git-fork",
+                            cx,
+                            |s, w, cx| s.fork_chat(None, w, cx),
+                        )
+                    },
+                );
+            }
             if chat
                 .messages
                 .iter()
@@ -165,7 +183,7 @@ impl Studio {
                     && ws.location().is_none()
                     && ws.selected().is_none())
             {
-                disabled("model-context", "Model context", "layers")
+                disabled("model-context", "Model context", "book-open")
             } else {
                 self.context_button(cx)
             },

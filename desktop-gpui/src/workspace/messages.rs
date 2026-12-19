@@ -315,7 +315,20 @@ impl Studio {
         let workflow = m.string("sentBy") == "workflow";
         let sender = m.get("fromChat");
         if !sender.is_object() && !workflow {
-            return self.bubble(&m.id, turn.index, text, m.list("images"), cx);
+            let mut bubble = self.bubble(&m.id, turn.index, text, m.list("images"), cx);
+            if ws.active == turn.chat.id && studio_revisions::human(m) && !ws.worker(cx) {
+                let id = m.id.clone();
+                let disabled = !ws.can_revise(turn.chat);
+                bubble = bubble.child(row().w_full().justify_end().child(self.history_action(
+                    format!("rewind-{}", m.id),
+                    "Rewind here",
+                    "rewind",
+                    disabled,
+                    cx,
+                    move |s, w, cx| s.rewind_here(&id, w, cx),
+                )));
+            }
+            return bubble;
         }
         let sent = ws.calendar.time(&m.created_at);
         let mut head = row().w_full().gap(zoom_px(9.)).min_w_0();
@@ -567,14 +580,8 @@ impl Studio {
                     }
                 }
                 details = details.children(self.limit_controls(chat, message, cx));
-                if chat.id == ws.active && self.can_retry_reply(&message.id, cx) {
-                    details = details.child(row().child(self.pill(
-                        "retry-reply",
-                        "Retry",
-                        false,
-                        cx,
-                        |s, w, cx| s.retry_reply(w, cx),
-                    )));
+                if !message.running() && chat.id == ws.active && !ws.worker(cx) {
+                    details = details.child(self.reply_actions(chat, message, cx));
                 }
                 if message.running() {
                     details = details.children(self.reservation_tail(

@@ -102,6 +102,7 @@ impl Studio {
             && !self.drawer
             && ws.media.preview.is_none()
             && !ws.repos.locked(&ws.active)
+            && !ws.revisions.locked(&ws.active)
             && !ws.sync.closing
     }
     pub(super) fn maintain_images(&mut self, w: &Window, cx: &mut Context<Self>) {
@@ -447,6 +448,7 @@ impl Studio {
             let mut card = div().relative().flex_none().child(thumb);
             if let Some(owner) = owner
                 && !self.ws().repos.locked(&self.ws().active)
+                && !self.ws().revisions.locked(&self.ws().active)
             {
                 let id = id.to_owned();
                 let owner = owner.to_owned();

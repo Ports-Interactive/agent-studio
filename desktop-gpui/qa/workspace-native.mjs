@@ -544,6 +544,10 @@ async function paired() {
       await send('Conversation before settings changes');
       await until(s => s.outcome === 'complete' && !s.saving, 'Synthetic chat for backup');
     }
+    if (process.argv.includes('--paired-limits')) {
+      const { seedPairedLimits } = await import('./limits.mjs');
+      await seedPairedLimits({ profile, send, press, until, saved, shutdown, start });
+    }
     await pairDesktop(relay);
     if (process.argv.includes('--sync-recovery') && !process.argv.includes('--web-only')) {
       const { recoverSettings } = await import('../src/administration/qa/recovery.mjs');

@@ -5,7 +5,6 @@ use super::{Arguments, Client, Frame, Incoming, Outgoing, Reply, Shared, CLOSED}
 use crate::{profile, wire::Request, AppHandle, Manager};
 use serde_json::{json, Value};
 use std::{
-    env,
     path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -14,7 +13,7 @@ use std::{
     },
     time::Duration,
 };
-use studio_updates::{Action, Mode, Owner, Status, Updates, EVENT};
+use studio_updates::{Action, Owner, Status, Updates, EVENT};
 use tokio::sync::{RwLock, RwLockReadGuard};
 
 pub(crate) const PREPARE: &str = "_prepare_verified_app_update";
@@ -83,23 +82,7 @@ pub(super) fn start(
         requests: Arc::downgrade(requests),
         incoming: Arc::downgrade(incoming),
     });
-    let mode = if mode != profile::Mode::Private
-        || cfg!(test)
-        || [
-            "STUDIO_GPUI_PROFILE",
-            "STUDIO_GPUI_TEST_CLI_DIR",
-            "STUDIO_GPUI_VERIFY_INSTALLED",
-        ]
-        .iter()
-        .any(|key| env::var_os(key).is_some())
-    {
-        Mode::Verification
-    } else if env::var("AGENT_STUDIO_SERVER").is_ok_and(|enabled| enabled.trim() == "1") {
-        Mode::Server
-    } else {
-        Mode::Native
-    };
-    Arc::new(Updates::start(root, mode, owner))
+    Arc::new(Updates::start(root, profile::update_mode(mode), owner))
 }
 
 fn action(command: &str, args: Arguments) -> Result<Action, String> {

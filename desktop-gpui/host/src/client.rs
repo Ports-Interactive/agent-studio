@@ -96,7 +96,8 @@ type Outgoing = Arc<Mutex<Option<Sender<Request<Arguments>>>>>;
 pub struct Client(Arc<Connection>);
 
 impl Client {
-    /// Open a dedicated profile. This does not detect, update or launch any provider.
+    /// Open a dedicated profile. An eligible installed desktop also starts the
+    /// ordinary update schedule. Verification builds never check providers here.
     pub fn start(root: &Path) -> Result<Self, String> {
         Self::spawn(root, profile::Mode::Private, None)
     }

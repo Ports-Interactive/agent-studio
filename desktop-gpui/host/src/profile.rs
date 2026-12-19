@@ -26,6 +26,8 @@ const CANNOT_OPEN: &str = "Cannot open the Agent Studio 2.0 profile.";
 static FIXTURES: OnceLock<PathBuf> = OnceLock::new();
 static ROOT: OnceLock<PathBuf> = OnceLock::new();
 static WINDOW: OnceLock<u32> = OnceLock::new();
+const ENABLE_UPDATES: &str = "STUDIO_GPUI_PACKAGED_DESKTOP";
+static LIVE_UPDATES: OnceLock<bool> = OnceLock::new();
 #[cfg(unix)]
 pub(super) static FOLDER_HOME: OnceLock<PathBuf> = OnceLock::new();
 
@@ -128,6 +130,41 @@ pub(super) fn inventory_fixture() -> Option<PathBuf> {
     let binary = directory.join("wsl-fixture.exe");
     (cfg!(windows) && directory.is_absolute() && plain(directory, true) && plain(&binary, false))
         .then_some(binary)
+}
+
+pub(super) fn update_mode(mode: Mode) -> studio_updates::Mode {
+    if mode != Mode::Private
+        || cfg!(test)
+        || [
+            "STUDIO_GPUI_PROFILE",
+            "STUDIO_GPUI_TEST_CLI_DIR",
+            "STUDIO_GPUI_VERIFY_INSTALLED",
+        ]
+        .iter()
+        .any(|key| env::var_os(key).is_some())
+    {
+        studio_updates::Mode::Verification
+    } else if env::var("AGENT_STUDIO_SERVER").is_ok_and(|enabled| enabled.trim() == "1") {
+        studio_updates::Mode::Server
+    } else {
+        studio_updates::Mode::Native
+    }
+}
+
+pub(crate) fn live_cli_updates() -> bool {
+    LIVE_UPDATES.get().copied().unwrap_or(false)
+}
+
+/// The test worker reads only its own scenario selector. A missing or
+/// malformed selector never falls through to the installed update code.
+pub(crate) fn cli_update_fixture() -> Option<PathBuf> {
+    let dir = cli_directory()?;
+    let path = dir.join(".studio-cli-updates");
+    (mode(ROOT.get()?) == Some(Mode::Fixtures)
+        && dir.is_absolute()
+        && plain(dir, true)
+        && plain(&path, false))
+    .then_some(path)
 }
 
 fn plain(path: &Path, directory: bool) -> bool {
@@ -448,8 +485,15 @@ pub(super) fn configure(
         .arg(std::process::id().to_string())
         .envs(environment(root))
         .env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")
-        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
-        .env("DISABLE_AUTOUPDATER", "1");
+        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+    if studio_updates::Updates::packaged(update_mode(mode)) {
+        command.env(ENABLE_UPDATES, "1");
+        if let Some(value) = env::var_os("DISABLE_AUTOUPDATER") {
+            command.env("DISABLE_AUTOUPDATER", value);
+        }
+    } else {
+        command.env("DISABLE_AUTOUPDATER", "1");
+    }
     if mode == Mode::Installed {
         crate::installed::select(command, root)?;
     }
@@ -530,6 +574,12 @@ pub(super) fn enter(root: &Path, window: u32, cli_dir: Option<PathBuf>) -> Resul
     })?;
     validate_top_level(&root)?;
     bind_mode(&root, mode)?;
+    let live = mode == Mode::Private
+        && env::var_os(ENABLE_UPDATES).is_some_and(|value| value == "1")
+        && studio_updates::Updates::eligible(&root, update_mode(mode));
+    LIVE_UPDATES
+        .set(live)
+        .map_err(|_| "A profile is already open")?;
     WINDOW.set(window).map_err(|_| "A window is already open")?;
     ROOT.set(root).map_err(|_| "A profile is already open")?;
     Ok(lock)

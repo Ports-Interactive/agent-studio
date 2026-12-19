@@ -96,7 +96,7 @@ pub(crate) struct Config {
 }
 
 impl Config {
-    pub fn installed(root: &Path, mode: Mode) -> Result<Self, &'static str> {
+    fn package(mode: Mode) -> Result<Bundle, &'static str> {
         let bundle = eligibility(
             mode,
             cfg!(debug_assertions),
@@ -104,7 +104,17 @@ impl Config {
             std::env::consts::OS,
             option_env!("STUDIO_GPUI_BUNDLE"),
         )?;
-        if !private(root) || cfg!(test) {
+        if cfg!(test) {
+            return Err(PROFILE);
+        }
+        Ok(bundle)
+    }
+    pub fn packaged(mode: Mode) -> bool {
+        Self::package(mode).is_ok()
+    }
+    pub fn installed(root: &Path, mode: Mode) -> Result<Self, &'static str> {
+        let bundle = Self::package(mode)?;
+        if !private(root) {
             return Err(PROFILE);
         }
         Self::new(bundle, release::version(VERSION)?, std::env::consts::ARCH)

@@ -310,7 +310,11 @@ fn mirror(from: &Path, to: &Path) {
                     inventory_boundary(&mut text,"list");
                     inventory_boundary(&mut text,"installations");
                 }
-                Some("cli_updates.rs") => inventory_boundary(&mut text,"install_in"),
+                Some("cli_updates.rs") => {
+                    inventory_boundary(&mut text,"install_in");
+                    guard(&mut text, "check", " if !crate::profile::live_cli_updates() || crate::server::active() { return fixture_updates::check(app, forced).await; }");
+                    text.push_str("\nmod fixture_updates { include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/src/profile/update_fixture.rs\")); }\n");
+                }
                 Some("chats.rs") if from.ends_with("worktrees") => repository(&mut text, true),
                 Some("imports.rs") => import_history(&mut text),
                 Some("claude.rs") if from.ends_with("imports") => {
@@ -508,6 +512,7 @@ fn main() {
     for (file, boundary, expected) in [
         ("wsl.rs", "crate::runtime::inventory_program()?", 2),
         ("cli_updates.rs", "crate::runtime::inventory_program()?", 1),
+        ("cli_updates.rs", "crate::profile::live_cli_updates()", 1),
         ("folders.rs", "crate::runtime::inventory_fixture()", 1),
     ] {
         let code = fs::read_to_string(target.join(file)).unwrap();

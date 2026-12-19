@@ -89,6 +89,19 @@ async fn dispatch(app: AppHandle, request: Request) -> Result<Payload, String> {
         return Err("Unavailable in an installed CLI test".into());
     }
     let isolated = profile::cli_directory().is_some();
+    if matches!(
+        command.as_str(),
+        "cli_update_status" | "check_cli_updates" | "set_cli_auto_update"
+    ) && !profile::live_cli_updates()
+        && profile::cli_update_fixture().is_none()
+    {
+        return Err(if isolated {
+            "CLI updates are off in isolated profiles."
+        } else {
+            "CLI updates require an installed release."
+        }
+        .into());
+    }
     if isolated
         && matches!(
             command.as_str(),
@@ -96,8 +109,6 @@ async fn dispatch(app: AppHandle, request: Request) -> Result<Payload, String> {
                 | "set_desktop_notifications"
                 | "shut_down_computer"
                 | "set_shutdown_watch"
-                | "check_cli_updates"
-                | "set_cli_auto_update"
                 | "relay_connect"
                 | "relay_resume"
                 | "relay_disconnect"
@@ -177,18 +188,7 @@ async fn dispatch(app: AppHandle, request: Request) -> Result<Payload, String> {
             }
             Ok(Payload::Json(Value::Null))
         }
-        _ => {
-            let start_updates = command == "set_cli_auto_update" && args["automatic"] == true;
-            let result =
-                crate::dispatch(ipc::Invocation::new(app.clone(), id, command, args)?).await?;
-            if start_updates {
-                // An explicit request to enable scheduled checks. Opening a profile alone
-                // never starts a CLI, probes for releases, or upgrades an installation.
-                static SCHEDULE: std::sync::Once = std::sync::Once::new();
-                SCHEDULE.call_once(|| crate::cli_updates::start(&app));
-            }
-            Ok(result)
-        }
+        _ => crate::dispatch(ipc::Invocation::new(app, id, command, args)?).await,
     }
 }
 
@@ -261,6 +261,9 @@ pub(super) fn serve(
         .spawn(move || write_frames(rx))
         .map_err(|_| "Could not start the host stream")?;
     let app = AppHandle::new(&root, tx.clone(), downloads);
+    if profile::live_cli_updates() && !crate::server::active() {
+        crate::cli_updates::start(&app);
+    }
     let (queue, mut serial) = tokio::sync::mpsc::unbounded_channel();
     let mut dispatch = JoinSet::new();
     let storage = {

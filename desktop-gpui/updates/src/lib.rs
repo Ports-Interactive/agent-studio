@@ -113,6 +113,18 @@ pub trait Owner: Send + Sync + 'static {
 pub type Reply = Result<Option<Status>, String>;
 
 impl Updates {
+    /// A process launching a CLI worker can check the build and execution mode
+    /// before passing any environment variables. The worker must still own and
+    /// validate the profile before it opens an updater.
+    pub fn packaged(mode: Mode) -> bool {
+        config::Config::packaged(mode)
+    }
+    /// Check all profile markers and release metadata without starting a worker,
+    /// reading preferences or making network requests.
+    pub fn eligible(root: &Path, mode: Mode) -> bool {
+        config::Config::installed(root, mode).is_ok()
+    }
+
     /// Start only after the native child has locked and marked its profile. The
     /// host's startup worker may call this. Never call it from a window callback.
     pub fn start(root: &Path, mode: Mode, owner: Arc<dyn Owner>) -> Self {

@@ -7,6 +7,8 @@ mod installed;
 #[path = "support/profile.rs"]
 mod profile;
 mod support;
+#[path = "updates/journey.rs"]
+mod update_settings;
 use claude::claude_journey;
 #[path = "gemini/journey.rs"]
 mod gemini;
@@ -146,6 +148,7 @@ fn main() {
         .contains("separate profile"));
 
     support::stage(&cli);
+    update_settings::journey();
     revisions::journey();
     #[cfg(windows)]
     inventory::journey();

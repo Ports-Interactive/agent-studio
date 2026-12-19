@@ -14,6 +14,7 @@ pub use content::{line, markdown_text};
 pub use delivery::{Desktop, DesktopSettings, HostRequest};
 pub use notice::{Kind, Notice};
 pub use routing::{HEARTBEAT_MS, Lease, Read, Router, Target, View};
+pub use tracker::monitor::{Completion, Heartbeat, MonitorWatch};
 pub use tracker::{
     Batch, MonitorReports, ReportState, Signals, Tracker, awaiting_answer, listed_pending,
     requests_attention,

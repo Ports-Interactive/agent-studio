@@ -10,6 +10,8 @@ use std::collections::{HashMap, HashSet};
 use studio_domain::{ABANDONED, COPIED, Chat, INTERRUPTED, Message, Properties, Role, Status};
 use studio_usage::at_limit;
 
+pub mod monitor;
+
 const QUESTION_GRACE: u64 = 5_000;
 const NEWS: u64 = 10 * 60_000;
 const SKEW: u64 = 60_000;
@@ -25,6 +27,10 @@ pub struct Signals<'a> {
     pub mute: bool,
     pub comparisons: &'a [Value],
     pub hidden: HashSet<&'a str>,
+    /// Authoring assistants are unlisted but their direct questions can alert.
+    pub assistants: HashSet<&'a str>,
+    /// A comparison's lead can also be read by itself outside the grid.
+    pub single: bool,
     pub monitored: HashSet<&'a str>,
     /// A just-completed reply can precede the computer's next Monitor report.
     pub checking: HashSet<&'a str>,
@@ -217,9 +223,9 @@ impl<'a> Rows<'a> {
             };
             let mut active = Vec::new();
             let shown = signals.foreground
-                && signals
-                    .open
-                    .is_some_and(|open| members(runs).any(|id| id == open));
+                && !signals.single
+                && signals.open.is_some()
+                && members(runs).next() == signals.open;
             for id in members(runs) {
                 rows.comparisons.insert(id, runs);
                 if shown {
@@ -228,7 +234,7 @@ impl<'a> Rows<'a> {
                 if let Some(chat) = rows.all.get(id)
                     && (chat.messages.iter().any(|m| m.status == Status::Running)
                         || !chat.messages.iter().any(|m| m.role == Role::Assistant)
-                        || (signals.monitored.contains(id)
+                        || ((signals.monitored.contains(id) || signals.checking.contains(id))
                             && !latest(chat).is_some_and(|m| m.status == Status::Error)))
                 {
                     active.push(id);
@@ -243,8 +249,11 @@ impl<'a> Rows<'a> {
     }
 
     fn pending(&self, chats: &[&Chat], signals: &Signals<'_>, now: u64) -> usize {
-        let held =
-            |chat: &Chat| signals.monitored.contains(chat.id.as_str()) && !failed(chat, signals);
+        let held = |chat: &Chat| {
+            (signals.monitored.contains(chat.id.as_str())
+                || signals.checking.contains(chat.id.as_str()))
+                && !failed(chat, signals)
+        };
         chats
             .iter()
             .filter(|chat| {
@@ -348,14 +357,17 @@ impl Tracker {
         });
         for chat in &chats {
             let id = chat.id.as_str();
-            if signals.checking.contains(id) {
-                continue;
-            }
             let Some((reply, run)) = latest(chat).and_then(|m| Some((m, m.run_id.as_deref()?)))
             else {
                 self.mark_read(id);
                 continue;
             };
+            if signals.checking.contains(id) {
+                if let Some(previous) = self.runs.get_mut(run) {
+                    previous.seen = self.snapshot;
+                }
+                continue;
+            }
             if self.unread.get(id).is_some_and(|shown| shown != run) {
                 self.mark_read(id);
             }
@@ -385,9 +397,9 @@ impl Tracker {
             let eligible = ready && (old || fresh);
             let audible = eligible
                 && !signals.mute
-                && !signals.hidden.contains(id)
+                && (!signals.hidden.contains(id) || signals.assistants.contains(id))
                 && !rows.observed.contains(id);
-            let announce = audible && !rows.quiet.contains(id);
+            let announce = audible && !signals.hidden.contains(id) && !rows.quiet.contains(id);
             if finishes && announce {
                 batch
                     .notices

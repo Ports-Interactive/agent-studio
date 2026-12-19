@@ -77,17 +77,17 @@ impl Studio {
             "end" => count - 1,
             "down" if current < 2 => {
                 let entries = self.ws().navigation_rows(self.history, cx);
-                if let Some(index) = entries
+                let index = entries
                     .rows
                     .iter()
-                    .position(|e| !matches!(e, Entry::Heading(_)))
-                {
-                    self.nav_cursor(index, true);
-                    self.ws().nav.focus.focus(w, cx);
-                    cx.stop_propagation();
-                    w.prevent_default();
-                    cx.notify();
-                }
+                    .position(|e| !matches!(e, Entry::Heading(_)));
+                // Keep the panel reachable during search and with no rows.
+                // Its status announces which section needs attention.
+                self.nav_cursor(index.unwrap_or_default(), index.is_some());
+                self.ws().nav.focus.focus(w, cx);
+                cx.stop_propagation();
+                w.prevent_default();
+                cx.notify();
                 return;
             }
             _ => return,

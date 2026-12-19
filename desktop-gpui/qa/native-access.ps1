@@ -104,7 +104,8 @@ public static class NativeAccess {
                 x=rectangle.IsEmpty?0:rectangle.X,y=rectangle.IsEmpty?0:rectangle.Y,
                 width=rectangle.IsEmpty?0:rectangle.Width,height=rectangle.IsEmpty?0:rectangle.Height,
             });
-            if(action!="read" && name==target && c.ControlType==ControlType.Button) {
+            if(action!="read" && name==target && (c.ControlType==ControlType.Button ||
+                    action=="focus" && c.ControlType==ControlType.TabItem)) {
                 if(found!=null || !c.IsEnabled || c.IsOffscreen || rectangle.IsEmpty)
                     throw new InvalidOperationException("Ambiguous or unavailable action.");
                 found=node;

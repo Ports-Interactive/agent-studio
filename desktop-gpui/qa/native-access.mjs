@@ -12,6 +12,10 @@ const labels = [
   'Search conversations',
   'Active',
   'History',
+  'Active conversations',
+  'Conversation history',
+  'No active conversations',
+  'No conversations in History',
   'Screens',
   'Settings',
   'Connections',
@@ -190,6 +194,26 @@ export async function nativeAccess(driver) {
   for (const key of ['Minimize window', 'Maximize window', 'Close window'])
     assert(named(ready, key).invoke);
   await shot('accessible-home');
+  assert(named(ready, 'Active', 'TabItem').focusable);
+  assert(named(ready, 'Active conversations', 'Pane').focusable);
+  assert(named(ready, 'No active conversations', 'StatusBar').visible);
+  run('focus', 'Active');
+  input('right');
+  await until((s) => s.navigation.history && s.controls['nav-empty'], 'Arrow to empty History');
+  const history = await observe('Empty History');
+  assert(named(history, 'History', 'TabItem').focused);
+  assert(named(history, 'No conversations in History', 'StatusBar').visible);
+  input('down');
+  await until((s) => s.navigation.focused, 'Arrow down to empty panel');
+  assert(named(await observe('History panel'), 'Conversation history', 'Pane').focused);
+  input('backtab');
+  await until((s) => !s.navigation.focused, 'Shift+Tab returns to History');
+  assert(named(await observe('History tab'), 'History', 'TabItem').focused);
+  input('home');
+  await until((s) => !s.navigation.history && s.controls['nav-empty'], 'Home selects Active');
+  input('tab');
+  await until((s) => s.navigation.focused, 'Tab reaches empty Active panel');
+  assert(named(await observe('Active panel'), 'Active conversations', 'Pane').focused);
   run('invoke', 'Settings');
   await until((s) => s.page === 'Settings', 'Use Windows InvokePattern');
   await shot('accessible-settings');

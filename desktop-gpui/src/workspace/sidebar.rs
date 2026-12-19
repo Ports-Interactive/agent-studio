@@ -168,6 +168,11 @@ impl Studio {
             );
         } else {
             let library = ws.shelf_tab();
+            let panel_name = if self.history {
+                "Conversation history"
+            } else {
+                "Active conversations"
+            };
             let search = library
                 .map(|v| v.read(cx).search_input().clone())
                 .unwrap_or_else(|| self.search.clone());
@@ -366,6 +371,9 @@ impl Studio {
             if let Some(view) = library {
                 sidebox = sidebox.child(
                     col()
+                        .id("screens-panel")
+                        .role(Role::TabPanel)
+                        .aria_label("Screens")
                         .w_full()
                         .flex_1()
                         .min_h_0()
@@ -392,6 +400,11 @@ impl Studio {
                             .items_center()
                             .opacity(alpha)
                             .id("empty-navigation")
+                            .role(Role::TabPanel)
+                            .aria_label(panel_name)
+                            .track_focus(&ws.nav.focus)
+                            .tab_index(0)
+                            .focus_visible(crate::controls::focus_ring)
                             .overflow_y_scroll()
                             .pt(zoom_px(44.))
                             .px(zoom_px(12.))
@@ -413,6 +426,9 @@ impl Studio {
                             )
                             .child(
                                 label(line, 12., p.sub)
+                                    .id("empty-navigation-message")
+                                    .role(Role::Status)
+                                    .aria_label(line)
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_center()
                                     .flex_none(),
@@ -446,11 +462,10 @@ impl Studio {
                         sidebox.child(
                             div()
                                 .id("conversation-list")
-                                .role(Role::Group)
-                                .aria_label(if self.history {
-                                    "Conversation history"
-                                } else {
-                                    "Active conversations"
+                                .role(Role::TabPanel)
+                                .aria_label(panel_name)
+                                .when(!ws.nav.keyboard, |list| {
+                                    list.focus_visible(crate::controls::focus_ring)
                                 })
                                 .opacity(alpha)
                                 .relative()

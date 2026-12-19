@@ -195,6 +195,35 @@ async function journey(engine) {
     assert.equal(await call(a, 'get_pref', ':session'), undefined);
     await call(a, 'set_pref', ':index', long);
     await call(a, 'poll');
+    const cleared = 'scratch:' + randomUUID();
+    await call(a, 'edit', cleared, 'Send from this device');
+    await call(a, 'edit', draft, 'Before replacing this text');
+    await call(a, 'poll');
+    server.snapshotDrafts();
+    await call(a, 'edit', cleared, '');
+    await call(a, 'edit', draft, long);
+    await call(a, 'poll');
+    const readDrafts = async () => (await host.call('v1/drafts/read', { since: 0 })).drafts;
+    const held = await readDrafts();
+    assert(held.find((item) => item.key === cleared)?.cleared);
+    assert(held.find((item) => item.key === draft)?.text === long);
+    for (const reset of ['backup', 'empty']) {
+      const writes = () => server.counts.get('POST /v1/drafts/write');
+      const before = writes();
+      await server.resetDrafts(reset);
+      if (reset === 'empty') {
+        server.fault = 'lose-draft';
+        await assert.rejects(call(a, 'poll'), /503/);
+      }
+      await call(a, 'poll');
+      assert.deepEqual(await readDrafts(), held);
+      assert.equal(await call(a, 'draft', cleared), undefined);
+      assert.ok((await call(a, 'draft', draft)) === long);
+      const reads = server.counts.get('POST /v1/drafts/read');
+      for (let i = 0; i < 3; i++) await call(a, 'poll');
+      assert.equal(writes(), before + 1);
+      assert.equal(server.counts.get('POST /v1/drafts/read'), reads);
+    }
     await server.restart();
     server.offline = true;
     const b = await open(ctx, server);

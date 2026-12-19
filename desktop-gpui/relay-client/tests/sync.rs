@@ -381,6 +381,58 @@ async fn disconnected_drafts_converge_and_a_lost_write_receipt_does_not_duplicat
 }
 
 #[tokio::test]
+async fn restore_acknowledged_drafts_and_clears_once_even_after_losing_the_receipt() {
+    let mut server = Fixture::start();
+    let (desktop, mut local) = device(&server).await;
+    let edit = format!("chat:{}", id());
+    let clear = format!("scratch:{}", id());
+    local
+        .put_draft(&edit, "Before editing", &Value::Null)
+        .unwrap();
+    local
+        .put_draft(&clear, "Before sending", &Value::Null)
+        .unwrap();
+    local.flush_drafts(&desktop).await.unwrap();
+    server.command("backup-drafts");
+    local
+        .put_draft(&edit, "After editing", &Value::Null)
+        .unwrap();
+    local.put_draft(&clear, "", &Value::Null).unwrap();
+    local.flush_drafts(&desktop).await.unwrap();
+    let expected = local.draft_file();
+    assert_eq!(expected["drafts"][0]["text"], "After editing");
+    assert_eq!(expected["cleared"][0]["key"], clear);
+    for restore in ["rollback-drafts", "replace-drafts"] {
+        server.command(restore);
+        server.command("reset");
+        if restore == "replace-drafts" {
+            server.command("lose-draft");
+            assert!(local.flush_drafts(&desktop).await.unwrap_err().transient());
+        }
+        local.flush_drafts(&desktop).await.unwrap();
+        let (phone, mut viewer) = device(&server).await;
+        viewer.flush_drafts(&phone).await.unwrap();
+        assert_eq!(viewer.draft_file(), expected);
+        assert_eq!(local.draft_file(), expected);
+        assert_eq!(server.command("counts")["POST /v1/drafts/write"], 1);
+        server.command("reset");
+        for _ in 0..3 {
+            local.flush_drafts(&desktop).await.unwrap();
+            viewer.flush_drafts(&phone).await.unwrap();
+        }
+        let idle = server.command("counts");
+        assert!(
+            idle.get("POST /v1/drafts/read").is_none(),
+            "{restore}: reread at idle"
+        );
+        assert!(
+            idle.get("POST /v1/drafts/write").is_none(),
+            "{restore}: repeated write at idle"
+        );
+    }
+}
+
+#[tokio::test]
 async fn draft_and_image_storage_can_be_added_or_removed_on_a_bound_relay() {
     let mut server = Fixture::start();
     server.command("old-storage");

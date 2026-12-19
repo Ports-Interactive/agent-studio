@@ -439,6 +439,14 @@ impl Drafts {
         let stamp = at(&item);
         let old = self.agreed.get(&key);
         if old.is_some_and(|v| v.at >= stamp) {
+            // A rollback or new store can require publishing a version
+            // already acknowledged by the previous store. Retire that
+            // exact echo even after a lost response. A new local edit,
+            // a conflicting timestamp, or an older value stays pending.
+            if old.is_some_and(|v| v.at == stamp) && self.entries.get(&key) == Some(&item) {
+                self.changed.remove(&key);
+                self.sent.remove(&key);
+            }
             return Ok(());
         }
         let theirs = text(&item);
@@ -685,6 +693,22 @@ fn legacy_scratch(raw: &Value) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_republished_echo_cannot_retire_a_different_pending_edit() {
+        let key = format!("chat:{}", Uuid::new_v4());
+        let mut drafts = Drafts::default();
+        let known = entry(&key, "Sent", now(), &Value::Null);
+        drafts.take_entry(known.clone()).unwrap();
+        drafts.committed();
+        drafts.changed.insert(key.clone());
+        let other = entry(&key, "Concurrent", at(&known), &Value::Null);
+        drafts.take_entry(other).unwrap();
+        assert!(drafts.changed.contains(&key));
+        drafts.put(&key, "Replacement", &Value::Null).unwrap();
+        drafts.take_entry(known).unwrap();
+        assert!(drafts.changed.contains(&key));
+        assert_eq!(drafts.entries[&key]["text"], "Replacement");
+    }
     #[test]
     fn an_untouched_pending_draft_follows_a_saved_clear() {
         let key = format!("chat:{}", Uuid::new_v4());

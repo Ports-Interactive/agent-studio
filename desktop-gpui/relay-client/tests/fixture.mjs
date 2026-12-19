@@ -1,7 +1,7 @@
 // Real relay, entirely transient. No data folder, token, user profile or push service is inherited.
 import { createRelay } from '../../../relay/server.ts';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, mkdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -43,6 +43,7 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
   let active = directory;
   let clockOffset = 0;
   let other;
+  let savedDrafts;
   const key = randomBytes(32).toString('hex');
   const api = () =>
     createRelay({
@@ -331,6 +332,27 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
       backend = api();
       port = await listen(backend);
     },
+    // Exercise the 1.x store's own on-disk recovery path. Only a fresh
+    // fixture owner's draft file can be selected, never an input path.
+    snapshotDrafts() {
+      if (active !== directory) throw Error('Unexpected test workspace');
+      savedDrafts = readFileSync(join(directory, 'drafts.json'));
+    },
+    async resetDrafts(mode) {
+      if (
+        active !== directory ||
+        dirname(resolve(directory)) !== resolve(scratch) ||
+        !(mode === 'empty' || (mode === 'backup' && savedDrafts))
+      ) {
+        throw Error('Expected a synthetic draft snapshot');
+      }
+      await close(backend);
+      const file = join(directory, 'drafts.json');
+      renameSync(file, join(directory, 'drafts-' + randomUUID() + '.json'));
+      if (mode === 'backup') writeFileSync(file, savedDrafts, { flag: 'wx', mode: 0o600 });
+      backend = api();
+      port = await listen(backend);
+    },
     // Keep the public origin and synthetic key fixed. A new relay directory
     // must produce a distinct server identity, even for the owner workspace.
     async replacement(enabled) {
@@ -419,6 +441,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         restoring = undefined;
       }
       if (line === 'restart') await relay.restart();
+      if (line === 'backup-drafts') relay.snapshotDrafts();
+      if (line === 'rollback-drafts') await relay.resetDrafts('backup');
+      if (line === 'replace-drafts') await relay.resetDrafts('empty');
       if (line === 'replace') await relay.replacement(true);
       if (line === 'original') await relay.replacement(false);
       if (line === 'offline') relay.offline = true;

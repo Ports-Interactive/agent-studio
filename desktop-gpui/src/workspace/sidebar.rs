@@ -1,7 +1,11 @@
 use super::*;
 use studio_domain::Block;
 
+mod activity;
+mod menu;
+mod motion;
 mod movement;
+mod search;
 
 mod drag;
 mod groups;
@@ -36,70 +40,24 @@ impl Studio {
         Some(crate::capacity::MailLane::new(
             &ws.nav.scroll[self.history as usize],
             rows::row_height(),
-            &ws.active,
+            if ws.page == Page::Chats {
+                ws.repos.index.lead(&ws.active)
+            } else {
+                ""
+            },
             rows,
         ))
     }
-    pub(crate) fn search_workspace(
-        &mut self,
-        event: &InputEvent,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.ws().ready {
-            return;
-        }
-        if matches!(event, InputEvent::PressEnter { .. }) {
-            if let Some(id) = self.ws().search_results.first().cloned() {
-                self.select_chat(&id, w, cx);
-            }
-            return;
-        }
-        if !matches!(event, InputEvent::Change) {
-            return;
-        }
-        let q = self.search.read(cx).value().trim().to_lowercase();
-        let ws = self.ws_mut();
-        ws.nav_index.clear();
-        ws.query = q.clone();
-        ws.search_results.clear();
-        if !q.is_empty() {
-            let items = ws
-                .store
-                .order()
-                .iter()
-                .filter_map(|id| ws.store.snapshot(id))
-                .collect::<Vec<_>>();
-            let meta = ws.store.meta.clone();
-            cx.spawn(async move|weak,app|{
-                let query=q.clone();
-                let results=app.background_executor().spawn(async move{
-                    let mut out=items.into_iter().filter(|c|{
-                        let location=c.location.as_ref();
-                        let computer=location.and_then(|l|meta.fleet.computers.iter().find(|v|v.id==l.computer_id));
-                        let environment=location.and_then(|l|meta.fleet.environment(l.target()));
-                        [c.title.as_str(),c.settings.provider.name(),location.map_or("",|l|l.path.as_str()),c.get("worktree")["folder"].as_str().unwrap_or_default(),computer.map_or("",|c|&c.name),environment.map_or("",|e|&e.name)].iter().any(|s|s.to_lowercase().contains(&query))||
-                        c.messages.iter().any(|m|m.blocks.iter().any(|b|matches!(b.as_ref(),Block::Markdown{text,..} if text.to_lowercase().contains(&query))))
-                    }).collect::<Vec<_>>();
-                    out.sort_by(|a,b|b.updated_at.cmp(&a.updated_at));
-                    out.into_iter().map(|c|c.id.clone()).collect()
-                }).await;
-                let _=weak.update(app,|s,cx|if s.ws().query==q{
-                    s.ws_mut().search_results=results;
-                    s.ws().nav_index.clear();
-                    cx.notify();
-                });
-            }).detach();
-        }
-        cx.notify();
-    }
+
     pub(super) fn navigation(&self, side: f32, _w: &Window, cx: &Context<Self>) -> Div {
         let p = palette();
         let ws = self.ws();
         let entries = ws.navigation_rows(self.history, cx);
         let [active, archived] = entries.count;
-        let mut header = row().h(zoom_px(54.)).flex_none().pl(zoom_px(8.)).child(
-            self.action("home", "Agent Studio", cx, |s, w, cx| {
+        let padding = zoom_px(if touch_controls() { 12. } else { 10. });
+        let available = px(side) - padding * 2.;
+        let mut header = row().h(zoom_px(54.)).flex_none().pl(zoom_px(10.)).child(
+            self.action_base("home", "Agent Studio", cx, |s, w, cx| {
                 s.visit(Page::Chats, w, cx)
             })
             .window_control_area(WindowControlArea::Drag)
@@ -134,9 +92,9 @@ impl Studio {
             .w(px(side))
             .flex_none()
             .bg(rgb(p.nav))
-            .px(zoom_px(10.))
+            .px(padding)
             .child(header)
-            .child(self.flow_tabs(cx));
+            .child(self.flow_tabs(available, cx));
         if let Some(view) = ws.workflow_view().filter(|_| ws.workflow_mode()) {
             sidebox = sidebox.child(crate::workflows::sidebar(view, cx));
         } else {
@@ -150,12 +108,15 @@ impl Studio {
                     .h(control_px(if touch_controls() { 44. } else { 32. }))
                     .mt(zoom_px(12.))
                     .mb(zoom_px(10.))
-                    .gap(zoom_px(7.))
+                    .gap(zoom_px(6.))
                     .px(zoom_px(9.))
                     .rounded(radius(8.))
                     .bg(rgb(p.sheet))
                     .border_1()
                     .border_color(rgb(p.line))
+                    .when_some(ws.inspect.as_ref(), |d, probe| {
+                        d.relative().child(probe.bounds("nav-search".into()))
+                    })
                     .child(icon("search", 14., p.dim))
                     .child(
                         div().flex_1().min_w_0().child(
@@ -168,16 +129,31 @@ impl Studio {
                                     "Search conversations"
                                 }),
                         ),
+                    )
+                    .when(
+                        library.is_none() && !search.read(cx).value().is_empty(),
+                        |d| {
+                            d.child(
+                                self.action("clear-search", "Clear search", cx, Self::clear_search)
+                                    .size(control_px(if touch_controls() { 32. } else { 20. }))
+                                    .justify_center()
+                                    .child(icon("x", 13., p.sub)),
+                            )
+                        },
                     ),
             );
             let mut tabs = row()
+                .id("nav-tabs")
+                .role(Role::TabList)
+                .aria_label("Conversations and screens")
+                .on_key_down(cx.listener(Self::navigation_tab))
                 .w_full()
                 .flex_none()
                 .rounded(radius(8.))
                 .border_1()
                 .border_color(rgb(p.line))
-                .bg(rgb(p.sheet))
-                .h(control_px(if touch_controls() { 44. } else { 32. }))
+                .bg(rgba(p.hover))
+                .h(control_px(if touch_controls() { 46. } else { 32. }))
                 .p(zoom_px(2.));
             for (mode, name, count) in [(false, "Active", active), (true, "History", archived)] {
                 let current = library.is_none() && self.history == mode;
@@ -188,25 +164,38 @@ impl Studio {
                         s.nav_cursor(0, false);
                         s.ws().nav.focus.focus(w, cx);
                     })
+                    .role(Role::Tab)
+                    .aria_selected(current)
+                    .when(current, |b| b.track_focus(&ws.nav.tab))
+                    .tab_stop(current)
                     .h_full()
                     .min_w_0()
                     .flex_1()
                     .justify_center()
-                    .gap(zoom_px(7.))
+                    .gap(zoom_px(6.))
                     .rounded(radius(6.))
                     .when(current, |d| {
-                        d.bg(rgb(p.fill)).border_1().border_color(rgb(p.strong))
+                        d.bg(rgb(p.fill)).border_1().border_color(rgb(p.line))
                     })
-                    .child(title(name, 12., if current { p.txt } else { p.muted }))
+                    .child(
+                        label(name, 12., if current { p.txt } else { p.muted })
+                            .font_weight(FontWeight::MEDIUM)
+                            .min_w_0()
+                            .truncate(),
+                    )
                     .child(label(count.to_string(), 11., p.dim)),
                 );
             }
             if let Some(view) = ws.shelf_view() {
                 let current = library.is_some();
                 let count = view.read(cx).count();
-                let wide = side >= f32::from(ui_px(303.));
+                let wide = available > ui_px(340.2);
                 tabs = tabs.child(
                     self.action("Screens", "Screens", cx, Self::open_shelf)
+                        .role(Role::Tab)
+                        .aria_selected(current)
+                        .when(current, |b| b.track_focus(&ws.nav.tab))
+                        .tab_stop(current)
                         .h_full()
                         .w(if wide {
                             ui_px(89.)
@@ -220,15 +209,22 @@ impl Studio {
                         .gap(zoom_px(5.))
                         .rounded(radius(6.))
                         .when(current, |d| {
-                            d.bg(rgb(p.fill)).border_1().border_color(rgb(p.strong))
+                            d.bg(rgb(p.fill)).border_1().border_color(rgb(p.line))
                         })
-                        .child(icon(
-                            "layout-dashboard",
-                            14.,
-                            if current { p.txt } else { p.muted },
-                        ))
+                        .when(!wide, |d| {
+                            d.child(icon(
+                                "layout-dashboard",
+                                14.,
+                                if current { p.txt } else { p.muted },
+                            ))
+                        })
                         .when(wide, |d| {
-                            d.child(title("Screens", 12., if current { p.txt } else { p.muted }))
+                            d.child(
+                                label("Screens", 12., if current { p.txt } else { p.muted })
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .min_w_0()
+                                    .truncate(),
+                            )
                         })
                         .when_some(count, |d, n| {
                             d.child(label(n.to_string(), 11., p.dim).truncate())
@@ -246,45 +242,13 @@ impl Studio {
                         .child(view.clone()),
                 );
             } else {
-                let mut active_runs = false;
-                if let Some(view) = ws.workflow_view()
-                    && !self.history
-                    && ws.query.is_empty()
-                {
-                    for summary in view.read(cx).active_runs() {
-                        let id = summary.id.clone();
-                        let name = summary.title.clone();
-                        active_runs = true;
-                        sidebox = sidebox.child(
-                            self.action(
-                                format!("active-flow-{id}"),
-                                name.clone(),
-                                cx,
-                                move |s, w, cx| {
-                                    if let Some(v) = s.ws().workflow_view() {
-                                        v.update(cx, |v, cx| v.open(&id, w, cx))
-                                    }
-                                },
-                            )
-                            .w_full()
-                            .h(control_px(35.))
-                            .px(zoom_px(7.))
-                            .gap(zoom_px(8.))
-                            .child(icon("workflow", 15., p.sub))
-                            .child(label(name, 13., p.txt).truncate().flex_1().min_w_0())
-                            .child(crate::workflows::run_mark(summary, millis())),
-                        );
-                    }
-                }
-                if entries.rows.is_empty() && active_runs {
-                    sidebox = sidebox.child(div().flex_1())
-                } else if entries.rows.is_empty() {
-                    let line = if !ws.query.is_empty() {
-                        "No matches"
+                if entries.rows.is_empty() {
+                    let (glyph, line) = if !ws.query.is_empty() {
+                        ("search", "No matches")
                     } else if self.history {
-                        "No history"
+                        ("clock", "No conversations in History")
                     } else {
-                        "No active conversations"
+                        ("message-square", "No active conversations")
                     };
                     sidebox = sidebox.child(
                         col()
@@ -301,7 +265,7 @@ impl Studio {
                                     .bg(rgb(p.sheet))
                                     .border_1()
                                     .border_color(rgb(p.line))
-                                    .child(icon("message-square", 16., p.muted)),
+                                    .child(icon(glyph, 16., p.muted)),
                             )
                             .child(label(line, 12., p.sub)),
                     );
@@ -333,13 +297,13 @@ impl Studio {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .mt(zoom_px(7.)),
+                        .mt(zoom_px(11.)),
                     );
                 }
             }
         }
         let foot = row()
-            .h(control_px(52.))
+            .h(control_px(if touch_controls() { 63. } else { 53. }))
             .w_full()
             .border_t_1()
             .border_color(rgb(p.line))

@@ -29,7 +29,7 @@ mod resources;
 mod ui;
 pub use cards::{reservation_card, reservation_tail};
 pub use flight::{MailLane, mail_overlay};
-pub use meters::{footer, meters, settings, shutdown, sidebar};
+pub use meters::{Standing, footer, meters, row_standing, settings, shutdown};
 use ui::*;
 
 #[derive(Clone, Debug)]

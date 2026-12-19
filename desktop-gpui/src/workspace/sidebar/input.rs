@@ -2,28 +2,38 @@ use super::*;
 
 pub(in crate::workspace) struct Navigator {
     pub(super) focus: FocusHandle,
+    pub(in crate::workspace) mode: FocusHandle,
+    pub(super) tab: FocusHandle,
     pub(super) scroll: [UniformListScrollHandle; 2],
     pub(super) index: usize,
     pub(super) keyboard: bool,
     pub(super) clock: std::cell::Cell<Option<u64>>,
     pub(super) drag: Option<drag::Drag>,
+    pub(super) menu: menu::Menu,
+    pub(super) search: search::Search,
+    pub(super) replies: activity::Replies,
 }
 impl Navigator {
     pub(in crate::workspace) fn new(cx: &App) -> Self {
         Self {
             focus: cx.focus_handle(),
+            mode: cx.focus_handle(),
+            tab: cx.focus_handle(),
             scroll: std::array::from_fn(|_| UniformListScrollHandle::new()),
             index: 0,
             keyboard: false,
             clock: Default::default(),
             drag: None,
+            menu: Default::default(),
+            search: Default::default(),
+            replies: Default::default(),
         }
     }
 }
 impl Studio {
     pub(in crate::workspace) fn nav_report(&self, w: &Window) -> Value {
         let nav = &self.ws().nav;
-        json!({"focused":nav.focus.is_focused(w),"index":nav.index,"keyboard":nav.keyboard,"pressed":nav.drag.is_some(),"history":self.history})
+        json!({"focused":nav.focus.is_focused(w),"index":nav.index,"keyboard":nav.keyboard,"pressed":nav.drag.is_some(),"history":self.history,"searching":nav.search.pending(),"motion":self.look.sidebar_motion()})
     }
     pub(super) fn toggle_section(&mut self, key: &str, cx: &mut Context<Self>) {
         let ws = self.ws_mut();
@@ -33,6 +43,79 @@ impl Studio {
         ws.nav_index.clear();
         cx.notify();
     }
+    pub(super) fn navigation_tab(
+        &mut self,
+        e: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if e.keystroke.modifiers.modified() || self.ws().panel.is_some() {
+            return;
+        }
+        let count = if self.ws().shelf_view().is_some() {
+            3
+        } else {
+            2
+        };
+        let current = if self.ws().shelf_tab().is_some() {
+            2
+        } else {
+            self.history as usize
+        };
+        let next = match e.keystroke.key.as_str() {
+            "left" => (current + count - 1) % count,
+            "right" => (current + 1) % count,
+            "home" => 0,
+            "end" => count - 1,
+            "down" if current < 2 => {
+                let entries = self.ws().navigation_rows(self.history, cx);
+                if let Some(index) = entries
+                    .rows
+                    .iter()
+                    .position(|e| !matches!(e, Entry::Heading(_)))
+                {
+                    self.nav_cursor(index, true);
+                    self.ws().nav.focus.focus(w, cx);
+                    cx.stop_propagation();
+                    w.prevent_default();
+                    cx.notify();
+                }
+                return;
+            }
+            _ => return,
+        };
+        if next == 2 {
+            self.open_shelf(w, cx)
+        } else {
+            self.leave_shelf(cx);
+            self.history = next == 1;
+            self.nav_cursor(0, false);
+        }
+        self.ws().nav.tab.focus(w, cx);
+        w.prevent_default();
+        cx.stop_propagation();
+        cx.notify();
+    }
+    pub(super) fn row_key(
+        &mut self,
+        index: usize,
+        e: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let k = &e.keystroke;
+        if !k.modifiers.platform
+            && !k.modifiers.control
+            && matches!(
+                k.key.as_str(),
+                "up" | "down" | "left" | "right" | "home" | "end" | "contextmenu" | "f10"
+            )
+        {
+            self.ws().nav.focus.focus(w, cx);
+            self.nav_cursor(index, true);
+            self.navigation_key(e, w, cx)
+        }
+    }
     pub(super) fn navigation_key(
         &mut self,
         e: &KeyDownEvent,
@@ -40,7 +123,11 @@ impl Studio {
         cx: &mut Context<Self>,
     ) {
         let k = &e.keystroke;
-        if k.modifiers.platform || k.modifiers.control || self.ws().panel.is_some() {
+        if !self.ws().nav.focus.is_focused(w)
+            || k.modifiers.platform
+            || k.modifiers.control
+            || self.ws().panel.is_some()
+        {
             return;
         }
         let list = self.ws().navigation_rows(self.history, cx);
@@ -66,27 +153,33 @@ impl Studio {
                     self.toggle_section(row.id(), cx)
                 }
             }
-            "enter" | "space" => {
-                if matches!(row, Entry::Group { .. }) {
-                    self.toggle_section(row.id(), cx)
-                } else {
-                    self.select_chat(row.id(), w, cx)
-                }
-            }
+            "enter" | "space" => match row {
+                Entry::Group { .. } => self.toggle_section(row.id(), cx),
+                Entry::Workflow(id) => self.open_run_row(id, w, cx),
+                Entry::Heading(_) => {}
+                _ => self.select_chat(row.id(), w, cx),
+            },
             "f10" | "contextmenu"
                 if (k.key != "f10" || k.modifiers.shift)
                     && matches!(row, Entry::Group { .. })
                     && self.nav_moves(row.id(), cx).is_some() =>
             {
-                self.show_panel(Panel::Order(row.id().into()), w, cx)
+                self.open_nav_menu(Panel::Order(row.id().into()), current, None, w, cx)
             }
             "f10" | "contextmenu"
                 if (k.key != "f10" || k.modifiers.shift)
                     && matches!(row, Entry::Conversation { .. } | Entry::Scratch(_)) =>
             {
-                self.show_panel(Panel::Chat(row.id().into()), w, cx)
+                self.open_nav_menu(Panel::Chat(row.id().into()), current, None, w, cx)
             }
             _ => return,
+        }
+        if matches!(list.rows.get(next), Some(Entry::Heading(_))) {
+            next = if next < current && next > 0 {
+                next - 1
+            } else {
+                (next + 1).min(list.rows.len() - 1)
+            };
         }
         self.nav_cursor(next, true);
         w.prevent_default();

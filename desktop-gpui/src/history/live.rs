@@ -87,7 +87,7 @@ pub(super) struct Label {
     pub next: Option<String>,
 }
 
-fn resting(until: Option<i64>, now: i64) -> String {
+pub(crate) fn resting(until: Option<i64>, now: i64) -> String {
     let Some(until) = until.filter(|end| *end > now) else {
         return "Resting".into();
     };

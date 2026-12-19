@@ -155,6 +155,9 @@ impl Studio {
     ) -> Stateful<Div> {
         let p = palette();
         let text = text.into();
+        if matches!(&self.ws().panel, Some(Panel::Chat(_) | Panel::Order(_))) {
+            return self.nav_menu_item(id, text, glyph, cx, run);
+        }
         self.action(id, text.clone(), cx, run)
             .w_full()
             .min_h(control_px(35.))
@@ -355,6 +358,9 @@ impl Studio {
                 .child(self.input_box(&ws.field, name))
                 .child(save())
         };
+        if matches!(panel, Panel::Chat(_) | Panel::Order(_)) {
+            self.nav_menu_actions();
+        }
         let (heading, content, wide) = match panel {
             Panel::Account(id) => ("Manage account", self.account_details(id, cx), 448.),
             Panel::Add(provider, env) => (
@@ -434,6 +440,9 @@ impl Studio {
             Panel::Folder => return self.folder_dialog(width, height, cx),
             Panel::Question(id) => ("Questions", self.expanded_form(id), 620.),
         };
+        if matches!(panel, Panel::Chat(_) | Panel::Order(_)) {
+            return self.nav_menu(heading, content, width, height, cx);
+        }
         let card = col()
             .relative()
             .occlude()

@@ -72,21 +72,37 @@ impl Workspace {
             |c| &c.id,
             |_| false,
         );
-        let find = |filtered: bool| {
-            let list = chats
-                .iter()
-                .filter(|c| !filtered || self.search_results.contains(&c.id))
-                .collect::<Vec<_>>();
-            let i = list.iter().position(|c| c.id == id)?;
-            list.get(i + 1)
-                .or_else(|| i.checked_sub(1).and_then(|i| list.get(i)))
-                .map(|c| c.id.clone())
+        let find = |matched: Option<&HashSet<&str>>| {
+            let mut previous = None;
+            let mut seen = false;
+            for c in &chats {
+                if matched.is_some_and(|shown| !shown.contains(c.id.as_str())) {
+                    continue;
+                }
+                if seen {
+                    return Some(c.id.clone());
+                }
+                if c.id == id {
+                    seen = true;
+                } else {
+                    previous = Some(c.id.as_str());
+                }
+            }
+            if seen {
+                previous.map(String::from)
+            } else {
+                None
+            }
         };
         if self.query.is_empty() {
-            find(false)
-        } else {
-            find(true).or_else(|| find(false))
+            return find(None);
         }
+        let matched = self
+            .search_results
+            .iter()
+            .map(|id| self.repos.index.lead(id))
+            .collect::<HashSet<_>>();
+        find(Some(&matched)).or_else(|| find(None))
     }
 }
 impl Studio {
@@ -97,31 +113,10 @@ impl Studio {
         cx: &mut Context<Self>,
     ) {
         let ws = self.ws();
-        let mut settings = ws.store.meta.settings();
-        let fleet = &ws.store.meta.fleet;
-        if fleet
-            .validate_selection(&settings, Some(&location))
-            .is_err()
-        {
-            let candidate = fleet
-                .connections
-                .iter()
-                .filter(|c| c.environment_id == location.target() && ws.provider(&c.id).is_some())
-                .min_by_key(|c| {
-                    (
-                        !ws.authenticated(&c.id),
-                        ws.provider(&c.id) != Some(settings.provider),
-                    )
-                });
-            if let Some(c) = candidate
-                && let Some(provider) = ws.provider(&c.id)
-            {
-                settings = ws.store.meta.defaults_for(provider);
-                settings.connection_id = Some(c.id.clone())
-            } else {
-                settings.connection_id = None
-            }
-        }
+        let meta = &ws.store.meta;
+        let settings = meta.at_location(&meta.settings(), &location, |id| {
+            ws.status(id)["installed"] == true
+        });
         let fresh = Scratch {
             computer_id: location.computer_id.clone(),
             location: Some(location),
@@ -165,7 +160,19 @@ impl Studio {
             meta.remove_rank(domain::OrderSpace::Pinned, id);
             meta.extra.insert("pins".into(), Value::Array(items));
         }
+        let follow = key == "pins" && ws.nav.keyboard;
         self.dismiss_panel(w, cx);
+        if follow {
+            let rows = self.ws().navigation_rows(self.history, cx);
+            if let Some(index) = rows
+                .rows
+                .iter()
+                .position(|e| matches!(e,Entry::Conversation{id:stored,..} if stored==id))
+            {
+                self.nav_cursor(index, true);
+                self.ws().nav.focus.focus(w, cx);
+            }
+        }
         self.flush(w, cx);
     }
     pub(in crate::workspace) fn archive_chat(

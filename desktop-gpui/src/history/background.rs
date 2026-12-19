@@ -148,7 +148,7 @@ fn launch(call: &Value, elapsed: Option<u64>, live: bool) -> Background<'_> {
     }
 }
 
-pub(super) fn elapsed(ms: u64) -> String {
+pub(crate) fn elapsed(ms: u64) -> String {
     let seconds = ms / 1000;
     let minutes = seconds / 60;
     if minutes >= 60 {

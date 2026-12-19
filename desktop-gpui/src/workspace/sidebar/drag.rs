@@ -250,8 +250,7 @@ impl Studio {
                             }
                             _ => return,
                         };
-                        s.nav_cursor(index, false);
-                        s.show_panel(panel, w, cx);
+                        s.open_nav_menu(panel, index, Some(e.start_position), w, cx);
                         w.capture_long_press(&cx.entity());
                         w.prevent_default();
                         cx.stop_propagation();

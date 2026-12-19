@@ -17,16 +17,20 @@ impl Studio {
             self.new_chat(None, w, cx);
         }
     }
-    pub(in crate::workspace) fn flow_tabs(&self, cx: &Context<Self>) -> Div {
+    pub(in crate::workspace) fn flow_tabs(&self, available: Pixels, cx: &Context<Self>) -> Div {
         let p = palette();
         let ws = self.ws();
         let active = ws.workflow_mode();
+        let small = available <= ui_px(250.6);
         let mut tabs = row()
-            .w_full()
-            .h(control_px(37.))
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .id("nav-modes")
+            .role(Role::TabList)
+            .aria_label("Mode")
             .border_b_1()
-            .border_color(rgb(p.line))
-            .flex_none();
+            .border_color(rgb(p.line));
         for (flow, id, name) in [
             (false, "nav-agent", "Agent"),
             (true, "nav-workflow", "Workflow"),
@@ -43,55 +47,114 @@ impl Studio {
                         s.visit(Page::Chats, w, cx)
                     }
                 })
+                .role(Role::Tab)
+                .aria_selected(selected)
+                .when(selected, |b| b.track_focus(&ws.nav.mode))
+                .tab_stop(selected)
+                .on_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
+                    if s.ws().flows.is_none() || e.keystroke.modifiers.modified() {
+                        return;
+                    }
+                    let next = match e.keystroke.key.as_str() {
+                        "left" | "right" => !flow,
+                        "home" => false,
+                        "end" => true,
+                        _ => return,
+                    };
+                    cx.stop_propagation();
+                    w.prevent_default();
+                    s.switch_workflows(next, w, cx);
+                    s.ws().nav.mode.focus(w, cx);
+                    cx.notify();
+                }))
                 .flex_1()
+                .min_w_0()
                 .h_full()
                 .justify_center()
-                .gap(zoom_px(5.))
-                .when(touch_controls(), |d| {
+                .gap(zoom_px(if small { 3. } else { 5. }))
+                .when(!small, |d| {
                     d.child(icon(
                         if flow { "workflow" } else { "bot" },
-                        14.,
+                        15.,
                         if selected { p.txt } else { p.muted },
                     ))
                 })
                 .rounded_none()
-                .when(selected, |d| d.border_b_2().border_color(rgb(p.accent)))
-                .child(title(name, 12., if selected { p.txt } else { p.sub }));
-            if !flow && ws.alerts.pending > 0 {
-                tab = tab.child(
-                    title(ws.alerts.pending.to_string(), 10., p.bg)
-                        .min_w(control_px(17.))
-                        .h(control_px(17.))
-                        .line_height(control_px(17.))
-                        .text_center()
-                        .px(zoom_px(4.))
-                        .rounded_full()
-                        .bg(rgb(p.alert)),
+                .when(selected, |d| {
+                    d.border_b_2().border_color(rgb(p.accent_strong))
+                })
+                .child(
+                    label(name, 12., if selected { p.txt } else { p.muted })
+                        .font_weight(FontWeight::MEDIUM)
+                        .min_w_0()
+                        .truncate(),
                 );
+            if !flow && ws.alerts.pending > 0 {
+                tab = tab
+                    .aria_label(format!("Agent, {} pending chats", ws.alerts.pending))
+                    .child(
+                        title(ws.alerts.pending.to_string(), 10., token("on-solid"))
+                            .min_w(ui_px(17.))
+                            .h(ui_px(17.))
+                            .flex_none()
+                            .line_height(ui_px(17.))
+                            .text_center()
+                            .px(zoom_px(4.))
+                            .rounded_full()
+                            .bg(rgb(p.alert)),
+                    );
             }
             if flow && let Some(view) = ws.workflow_view() {
                 let (count, waiting) = view.read(cx).badge();
                 if count > 0 {
-                    tab = tab.child(title(
-                        count.to_string(),
-                        11.,
-                        if waiting { p.orange } else { p.accent },
-                    ))
+                    let state = if waiting {
+                        "Waiting for you"
+                    } else {
+                        "In progress"
+                    };
+                    tab = tab
+                        .aria_label(format!("Workflow, {count} in progress"))
+                        .tooltip(move |w, cx| Tooltip::new(state).build(w, cx))
+                        .child(
+                            title(
+                                count.to_string(),
+                                11.,
+                                if waiting { p.orange } else { p.accent },
+                            )
+                            .min_w(ui_px(18.))
+                            .line_height(ui_px(18.))
+                            .text_center()
+                            .flex_none()
+                            .px(zoom_px(6.))
+                            .rounded_full()
+                            .bg(rgba(token_rgba(if waiting {
+                                "warning-soft"
+                            } else {
+                                "accent-soft"
+                            }))),
+                        );
                 }
             }
             tabs = tabs.child(tab);
         }
-        tabs.child(self.symbol(
-            "nav-add",
-            if active {
-                "New workflow"
-            } else {
-                "New conversation"
-            },
-            "plus",
-            cx,
-            Self::add_current,
-        ))
+        let (name, hint) = if active {
+            ("New workflow", "New workflow")
+        } else {
+            ("New conversation", "New conversation (Ctrl+N)")
+        };
+        row()
+            .w_full()
+            .flex_none()
+            .gap(zoom_px(if small { 2. } else { 4. }))
+            .h(control_px(if touch_controls() { 45. } else { 38. }))
+            .child(tabs)
+            .child(
+                self.action("nav-add", name, cx, Self::add_current)
+                    .size(control_px(if touch_controls() { 44. } else { 28. }))
+                    .justify_center()
+                    .child(icon("plus", 15., p.muted))
+                    .tooltip(move |w, cx| Tooltip::new(hint).build(w, cx)),
+            )
     }
     pub(in crate::workspace) fn flow_close(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
         let ws = self.ws();

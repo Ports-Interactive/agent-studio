@@ -8,6 +8,8 @@ mod grammar;
 mod groups;
 mod live;
 mod timeline;
+pub(crate) use background::elapsed;
+pub(crate) use live::resting;
 pub use timeline::{Sent, Steer};
 
 use serde_json::Value;

@@ -23,18 +23,18 @@ impl MailLane {
         let mut ends = HashMap::new();
         if bounds.size.width > px(0.) && bounds.size.height > px(0.) {
             for (index, id, pinned) in rows {
-                let left = bounds.left() + if pinned { px(0.) } else { zoom_px(15.) };
+                let left = bounds.left() + if pinned { px(0.) } else { zoom_px(16.) };
                 let x = if active == id {
                     left
                 } else {
-                    left + zoom_px(6.)
+                    left + control_px(7.) - zoom_px(1.)
                 };
                 let top = bounds.top() + scroll.offset().y + height * index as f32;
                 let end = End::row(
                     pos(x),
                     pos(left),
                     pos(top),
-                    pos(height),
+                    pos(height - zoom_px(1.)),
                     pos(bounds.top()),
                     pos(bounds.bottom()),
                 );

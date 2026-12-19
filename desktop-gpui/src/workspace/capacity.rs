@@ -284,34 +284,11 @@ impl Studio {
                 .child(self.ws().capacity.view.clone())
         })
     }
-    pub(super) fn capacity_status(
-        &self,
-        chat: &Conversation,
-        ids: &[&str],
-        ordinary: Option<(Div, String)>,
-        cx: &App,
-    ) -> Option<(Div, String)> {
+    pub(super) fn capacity_status(&self, ids: &[&str], state: RowState, cx: &App) -> pc::Standing {
         if !self.has_reservations(cx) {
-            return ordinary;
+            return pc::Standing::default();
         }
-        let live = chat.running();
-        let now = millis();
-        let state = RowState {
-            asking: live.is_some_and(studio_alerts::requests_attention),
-            compacting: live.is_some_and(|m| {
-                m.flag("compact")
-                    || m.get("compaction")["status"] == "running"
-                    || m.list("compactions")
-                        .iter()
-                        .any(|c| c["status"] == "running")
-            }),
-            snoozed: live.is_none() && self.ws().store.snooze(&chat.id, 0).is_some(),
-            limited: live.is_none() && quota::at_limit(chat, now),
-            monitored: self.ws().work.monitored.contains(&chat.id)
-                || self.ws().alerts.reports.keeper(&chat.id, now).is_some(),
-            resting: live.is_some_and(|m| m.get("resting")["until"].is_number()),
-        };
-        pc::sidebar(&self.ws().capacity.view, ids, state, ordinary, cx)
+        pc::row_standing(&self.ws().capacity.view, ids, state, cx)
     }
     pub(crate) fn reservation_wait(&self, chat_id: &str, cx: &App) -> bool {
         self.ws().capacity.view.read(cx).waiting(chat_id)

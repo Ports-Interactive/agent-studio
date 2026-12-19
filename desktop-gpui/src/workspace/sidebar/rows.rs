@@ -2,7 +2,7 @@ use super::*;
 use studio_usage as quota;
 
 pub(super) fn row_height() -> Pixels {
-    control_px(if touch_controls() { 45. } else { 32. })
+    control_px(if touch_controls() { 45. } else { 31. })
 }
 pub(in crate::workspace) fn limit_mark(left: u8, size: f32) -> Div {
     let p = palette();
@@ -33,20 +33,9 @@ pub(in crate::workspace) fn limit_mark(left: u8, size: f32) -> Div {
     }
     container
 }
-fn timer(s: u64) -> String {
-    match s {
-        0..=59 => format!("{s}s"),
-        60..=3599 => format!("{}m {}s", s / 60, s % 60),
-        _ => format!("{}h {}m", s / 3600, s / 60 % 60),
-    }
-}
 impl Workspace {
-    pub(super) fn mark_color(&self, settings: &Settings) -> Option<&str> {
-        let owner = self
-            .store
-            .meta
-            .fleet
-            .owner(settings.connection_id.as_deref()?)?;
+    pub(super) fn row_color(&self, id: &str) -> Option<&str> {
+        let owner = self.store.meta.fleet.owner(id)?;
         self.store
             .meta
             .list("accountColors")
@@ -55,69 +44,10 @@ impl Workspace {
             .get("color")?
             .as_str()
     }
-    fn nav_status(&self, c: &Conversation, now: u64) -> Option<(Div, String)> {
-        let p = palette();
-        let live = c.running();
-        let glyph = |key: &str, color, text: &str| {
-            Some((
-                center().size(control_px(15.)).child(icon(key, 14., color)),
-                text.to_string(),
-            ))
-        };
-        if live.is_some_and(studio_alerts::requests_attention) {
-            return glyph(
-                "message-circle-question-mark",
-                p.orange,
-                "Waiting for an answer",
-            );
-        }
-        if live.is_some_and(|m| m.flag("compact") || m.get("compaction")["status"] == "running") {
-            return glyph("fold-vertical", p.accent, "Compacting context");
-        }
-        if live.is_none() && self.store.snooze(&c.id, 0).is_some() {
-            return glyph("alarm-clock", p.muted, "Snoozed");
-        }
-        if live.is_none() && quota::at_limit(c, now) {
-            let wait = c
-                .messages
-                .last()
-                .and_then(|m| quota::limit_wait(m, Some(c.settings.provider)));
-            let left = wait.as_ref().map_or(100, |w| quota::limit_left(w, now));
-            return Some((
-                limit_mark(left, 14.),
-                quota::limit_notes(c, now).join(" · "),
-            ));
-        }
-        if self.work.monitored.contains(&c.id) || self.alerts.reports.keeper(&c.id, now).is_some() {
-            return glyph("radar", p.accent, "Monitoring");
-        }
-        let message = live?;
-        if message.get("resting")["until"].is_number() {
-            return glyph("moon", p.sub, "Resting");
-        }
-        let mut right = row().gap(zoom_px(5.));
-        if let Some(steps) = message.get("plan")["steps"]
-            .as_array()
-            .filter(|s| !s.is_empty())
-        {
-            let done = steps.iter().filter(|s| s["status"] == "completed").count();
-            right = right.child(label(format!("{done}/{}", steps.len()), 11., p.muted))
-        }
-        if let Some(t) = domain::timestamp(&message.created_at) {
-            let time = timer(now.saturating_sub(t) / 1000);
-            return Some((
-                right.child(label(time.clone(), 11., p.sub)),
-                format!("Running · {time}"),
-            ));
-        }
-        glyph("activity", p.accent, "Running")
-    }
 }
 
 impl Studio {
-    fn tick_navigation(&self, ms: u64, cx: &Context<Self>) {
-        let now = millis();
-        let due = now + ms - now % ms;
+    pub(super) fn tick_navigation(&self, due: u64, cx: &Context<Self>) {
         let ws = self.ws();
         if ws.nav.clock.get().is_some_and(|at| at <= due) {
             return;
@@ -137,101 +67,244 @@ impl Studio {
         })
         .detach();
     }
-    fn reminder_row(&self, id: &str, reset: bool, actions: bool, cx: &Context<Self>) -> Div {
+
+    fn reminder_row(&self, id: &str, reset: bool, index: usize, cx: &Context<Self>) -> Div {
         let p = palette();
-        let Some(c) = self.ws().store.get(id) else {
+        let ws = self.ws();
+        let Some(c) = ws.store.get(id) else {
             return div();
         };
         let Some(reply) = c.messages.last() else {
             return div();
         };
+        let current = ws.active == id && ws.page == Page::Chats;
         let key = id.to_owned();
-        let title = if reset { "Limit reset" } else { "Snoozed" };
-        let mut root = row()
+        let location = ws.chat_place(c);
+        let open = key.clone();
+        let reply_id = reply.id.clone();
+        let again = key.clone();
+        let dismiss = key.clone();
+        let last = reply_id.clone();
+        let side = control_px(if touch_controls() { 44. } else { 24. });
+        let button = |b: Stateful<Div>| b.size(side).justify_center().rounded(radius(6.));
+        let title = c.title.clone();
+        let card = row()
             .size_full()
-            .px(zoom_px(6.))
-            .gap(zoom_px(6.))
-            .bg(rgb(p.sheet));
-        if !actions {
-            return root
-                .rounded_t(radius(8.))
-                .child(icon(
-                    if reset { "clock" } else { "alarm-clock" },
+            .relative()
+            .border_1()
+            .border_color(rgb(if current { p.strong } else { p.line }))
+            .rounded(radius(8.))
+            .bg(rgb(p.sheet))
+            .pl(zoom_px(9.))
+            .pr(zoom_px(3.))
+            .gap(zoom_px(2.))
+            .when(current, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(radius(8.))
+                        .bg(rgba(token_rgba("selected")))
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top((rows::row_height() - zoom_px(18.)) / 2.)
+                                .w(zoom_px(3.))
+                                .h(zoom_px(16.))
+                                .bg(rgb(p.accent_strong))
+                                .rounded_full(),
+                        ),
+                )
+            })
+            .child(
+                self.action(
+                    format!("reminder-{}-{id}", if reset { "limit" } else { "chat" }),
+                    c.title.clone(),
+                    cx,
+                    move |s, w, cx| s.select_chat(&open, w, cx),
+                )
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .gap(zoom_px(7.))
+                .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx))
+                .child(ws.folder_icon(
+                    location.as_ref(),
                     13.,
-                    p.accent,
+                    if current { p.sub } else { p.muted },
                 ))
-                .child(label(title, 11., p.muted))
                 .child(
-                    self.action(
-                        format!("reminder-{}-{id}", if reset { "limit" } else { "chat" }),
-                        c.title.clone(),
-                        cx,
-                        move |s, w, cx| s.select_chat(&key, w, cx),
-                    )
+                    label(c.title.clone(), 13., if current { p.txt } else { p.sub })
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .when(current, |d| d.font_weight(FontWeight::MEDIUM)),
+                ),
+            )
+            .child(
+                button(self.action(
+                    format!("reminder-open-{id}"),
+                    "Open",
+                    cx,
+                    move |s, w, cx| s.select_chat(&key, w, cx),
+                ))
+                .tooltip(|w, cx| Tooltip::new("Open").build(w, cx))
+                .child(icon(
+                    "message-square",
+                    14.,
+                    if reset { p.muted } else { p.accent_text },
+                )),
+            );
+        let card = if reset {
+            card.child(
+                button(self.action(
+                    format!("reminder-resume-{id}"),
+                    "Continue",
+                    cx,
+                    move |s, w, cx| s.continue_limited(&again, &reply_id, true, w, cx),
+                ))
+                .tooltip(|w, cx| Tooltip::new("Continue").build(w, cx))
+                .child(icon("play", 14., p.accent_text)),
+            )
+        } else {
+            card.child(button(self.symbol(
+                format!("again-{id}"),
+                "Snooze again",
+                "alarm-clock",
+                cx,
+                move |s, w, cx| {
+                    s.archive_chat(&again, true, w, cx);
+                    s.after_reminder(index, w, cx)
+                },
+            )))
+        };
+        card.child(button(self.symbol(
+            format!("dismiss-{}-{id}", if reset { "limit" } else { "chat" }),
+            if reset { "Dismiss" } else { "Close" },
+            "x",
+            cx,
+            move |s, w, cx| {
+                let due = s
+                    .ws()
+                    .store
+                    .snooze(&dismiss, domain::Timeline::new(&s.ws().store.meta).latest())
+                    == Some(domain::Snooze::Due);
+                if reset {
+                    s.cancel_limited(&dismiss, &last, w, cx);
+                    if s.ws()
+                        .store
+                        .get(&dismiss)
+                        .and_then(quota::held_until)
+                        .is_some()
+                    {
+                        return;
+                    }
+                }
+                if due {
+                    s.toggle_mark("snoozes", &dismiss, w, cx);
+                }
+                s.after_reminder(index, w, cx)
+            },
+        )))
+    }
+
+    fn after_reminder(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.ws().nav.keyboard {
+            return;
+        }
+        let rows = self.ws().navigation_rows(false, cx);
+        let target = rows
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| matches!(r, Entry::Reminder { .. }))
+            .min_by_key(|(n, _)| n.abs_diff(index))
+            .map(|(n, _)| n)
+            .or_else(|| {
+                rows.rows
+                    .iter()
+                    .position(|r| matches!(r, Entry::Conversation { .. } | Entry::Scratch(_)))
+            });
+        self.nav_cursor(target.unwrap_or(0), true);
+        self.ws().nav.focus.focus(w, cx);
+    }
+
+    pub(super) fn open_run_row(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(v) = self.ws().workflow_view().cloned() {
+            self.drawer = false;
+            v.update(cx, |v, cx| v.open(id, w, cx));
+        }
+    }
+    fn run_row(&self, id: &str, cx: &Context<Self>) -> Div {
+        let p = palette();
+        let Some(view) = self.ws().workflow_view().map(|v| v.read(cx)) else {
+            return div();
+        };
+        let Some(summary) = view.summary(id) else {
+            return div();
+        };
+        let waiting = summary.questions > 0;
+        let paused = summary.status.as_deref() == Some("paused");
+        let state = if waiting {
+            "Waiting for you"
+        } else if paused {
+            "Paused"
+        } else {
+            if summary.detail.is_empty() {
+                "Running"
+            } else {
+                &summary.detail
+            }
+        };
+        let hint = format!("{} · {state}", summary.title);
+        let key = id.to_owned();
+        let mut button = self
+            .action(
+                format!("active-flow-{id}"),
+                hint.clone(),
+                cx,
+                move |s, w, cx| s.open_run_row(&key, w, cx),
+            )
+            .size_full()
+            .gap(zoom_px(7.))
+            .px(zoom_px(8.))
+            .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+            .child(icon(
+                if summary.mode.as_deref() == Some("dynamic") {
+                    "target"
+                } else {
+                    "workflow"
+                },
+                13.,
+                p.dim,
+            ))
+            .child(
+                label(summary.title.clone(), 13., p.sub)
                     .flex_1()
                     .min_w_0()
-                    .h_full()
-                    .px(zoom_px(3.))
-                    .when(self.ws().active == id, |el| el.bg(rgba(p.active)))
-                    .child(label(c.title.clone(), 12., p.txt).truncate().min_w_0()),
-                );
-        }
-        let name = if reset { "Continue" } else { "Open" };
-        let reply_id = reply.id.clone();
-        let last = reply_id.clone();
-        root = root.rounded_b(radius(8.)).justify_end().child(
-            self.action(
-                format!("reminder-{}-{}", if reset { "resume" } else { "open" }, id),
-                name,
-                cx,
-                move |s, w, cx| {
-                    if reset {
-                        s.continue_limited(&key, &last, true, w, cx)
-                    } else {
-                        s.select_chat(&key, w, cx)
-                    }
-                },
-            )
-            .h_full()
-            .px(zoom_px(5.))
-            .child(label(name, 12., p.accent)),
-        );
-        if !reset {
-            let key = id.to_owned();
-            root = root.child(
-                self.symbol(
-                    format!("again-{id}"),
-                    "Snooze again",
-                    "alarm-clock",
-                    cx,
-                    move |s, w, cx| s.archive_chat(&key, true, w, cx),
-                )
-                .h_full(),
+                    .truncate(),
             );
+        if waiting {
+            button = button.child(motion::Mark::Question.draw(self, id, cx));
+        } else if paused {
+            button = button.child(icon("pause", 14., p.muted));
+        } else if let Some(start) = summary.created_at.as_deref().and_then(domain::timestamp) {
+            button = button.relative().child(motion::clock(1000, cx));
+            button = button.child(
+                label(
+                    crate::history::elapsed(millis().saturating_sub(start)),
+                    11.,
+                    p.accent_text,
+                )
+                .flex_none(),
+            );
+        } else {
+            button = button.child(motion::Mark::Spinner.draw(self, id, cx));
         }
-        let key = id.to_owned();
-        root.child(
-            self.symbol(
-                format!("dismiss-{}-{id}", if reset { "limit" } else { "chat" }),
-                "Dismiss",
-                "x",
-                cx,
-                move |s, w, cx| {
-                    if reset {
-                        s.cancel_limited(&key, &reply_id, w, cx)
-                    } else if s
-                        .ws()
-                        .store
-                        .snooze(&key, domain::Timeline::new(&s.ws().store.meta).latest())
-                        == Some(domain::Snooze::Due)
-                    {
-                        s.toggle_mark("snoozes", &key, w, cx)
-                    }
-                },
-            )
-            .h_full(),
-        )
+        row().size_full().child(button)
     }
+
     pub(super) fn row_entry(&self, entry: &Entry, index: usize, cx: &Context<Self>) -> Div {
         let p = palette();
         let ws = self.ws();
@@ -260,8 +333,26 @@ impl Studio {
             )
         }
         let (id, pinned) = match entry {
-            Entry::Reminder { id, reset, actions } => {
-                return base.child(self.reminder_row(id, *reset, *actions, cx));
+            Entry::Heading(name) => {
+                let glyph = match *name {
+                    "Snoozed" => "alarm-clock",
+                    "Limit reset" => "timer-reset",
+                    _ => "workflow",
+                };
+                return base.child(
+                    row()
+                        .size_full()
+                        .px(zoom_px(8.))
+                        .gap(zoom_px(7.))
+                        .child(icon(glyph, 13., p.dim))
+                        .child(label(*name, 11., p.dim).font_weight(FontWeight::MEDIUM)),
+                );
+            }
+            Entry::Workflow(id) => return base.pb(zoom_px(1.)).child(self.run_row(id, cx)),
+            Entry::Reminder { id, reset } => {
+                return base
+                    .pb(zoom_px(2.))
+                    .child(self.reminder_row(id, *reset, index, cx));
             }
             Entry::Group {
                 kind,
@@ -271,27 +362,53 @@ impl Studio {
                 ..
             } => {
                 let folder = *kind == Header::Folder;
-                let first = matches!(kind, Header::Session | Header::Computer);
                 let glyph = match kind {
                     Header::Pinned => "pin",
                     Header::Session => "calendar-days",
                     Header::Computer => "laptop",
-                    Header::Folder if place.as_ref().is_none_or(|l| l.path.is_empty()) => {
-                        "message-circle"
-                    }
                     Header::Folder => "folder",
                 };
                 let group = key.clone();
                 let options = key.clone();
                 let closed = ws.closed_groups.contains(key) && ws.query.is_empty();
+                let reveal = touch_controls() || closed || (nav.keyboard && nav.index == index);
                 let mut bar = row()
                     .size_full()
+                    .group("sidebar-heading")
                     .gap(zoom_px(2.))
-                    .when(folder, |r| r.pl(zoom_px(15.)));
+                    .when(folder, |d| d.pl(zoom_px(16.)));
+                let tooltip = if folder {
+                    let env = place
+                        .as_ref()
+                        .and_then(|l| {
+                            ws.store
+                                .meta
+                                .fleet
+                                .environment(&l.environment_id)
+                                .filter(|e| e.computer_id == l.computer_id)
+                        })
+                        .map_or("Unavailable environment", |e| e.name.as_str());
+                    let path = place
+                        .as_ref()
+                        .map(|l| l.path.as_str())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Standalone chats without a project folder");
+                    format!("{env} · {path}")
+                } else {
+                    name.clone()
+                };
                 let mut heading = self
                     .action(format!("group-{key}"), name.clone(), cx, move |s, _, cx| {
                         s.toggle_section(&group, cx)
                     })
+                    .aria_expanded(!closed)
+                    .when(nav.keyboard && nav.index == index, |b| {
+                        b.aria_active_descendant()
+                    })
+                    .when(!matches!(kind, Header::Pinned | Header::Session), |b| {
+                        b.aria_keyshortcuts("Alt+ArrowUp Alt+ArrowDown Shift+F10")
+                    })
+                    .on_key_down(cx.listener(move |s, e, w, cx| s.row_key(index, e, w, cx)))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |s, e: &MouseDownEvent, _, cx| {
@@ -300,59 +417,76 @@ impl Studio {
                     )
                     .on_mouse_down(
                         MouseButton::Right,
-                        cx.listener(move |s, _, w, cx| {
+                        cx.listener(move |s, e: &MouseDownEvent, w, cx| {
                             if s.nav_moves(&options, cx).is_some() {
-                                s.show_panel(Panel::Order(options.clone()), w, cx);
-                                cx.stop_propagation()
+                                s.open_nav_menu(
+                                    Panel::Order(options.clone()),
+                                    index,
+                                    Some(e.position),
+                                    w,
+                                    cx,
+                                );
+                                cx.stop_propagation();
                             }
                         }),
                     )
+                    .tooltip(move |w, cx| Tooltip::new(tooltip.clone()).build(w, cx))
                     .min_w_0()
                     .flex_1()
                     .h_full()
                     .gap(zoom_px(7.))
-                    .pl(zoom_px(8.))
-                    .pr(zoom_px(4.))
-                    .child(icon(
-                        glyph,
-                        if first { 12. } else { 14. },
-                        if first { p.dim } else { p.muted },
-                    ))
+                    .px(zoom_px(8.))
+                    .rounded(radius(6.))
+                    .child(if folder {
+                        ws.folder_icon(place.as_deref(), 14., p.muted)
+                    } else {
+                        icon(glyph, 13., p.dim).into_any_element()
+                    })
                     .child(
                         label(
                             name.clone(),
-                            if first { 11. } else { 12.5 },
-                            if first { p.muted } else { p.txt },
+                            if folder { 13. } else { 11. },
+                            if folder { p.sub } else { p.dim },
                         )
+                        .font_weight(FontWeight::MEDIUM)
                         .flex_1()
                         .min_w_0()
                         .truncate(),
                     );
                 if *kind == Header::Computer
-                    && let Some(l) = place
+                    && let Some(location) = place
                 {
-                    let host = ws.store.meta.fleet.host_of(l.target());
+                    let host = ws.store.meta.fleet.host_of(location.target());
                     if (cfg!(target_family = "wasm") || host != ws.environment)
                         && !ws.link.computers.get(host).is_some_and(|r| r.online)
                     {
                         heading = heading.child(
                             label("Offline", 10., p.orange)
-                                .px(zoom_px(5.))
+                                .px(zoom_px(6.))
                                 .rounded_full()
-                                .bg(rgb(p.fill)),
+                                .bg(rgba(token_rgba("warning-soft"))),
                         );
                     }
                 }
-                if *kind != Header::Session {
-                    heading = heading.child(icon(
-                        if closed {
-                            "chevron-right"
-                        } else {
-                            "chevron-down"
-                        },
-                        11.,
-                        p.dim,
-                    ));
+                if *kind != Header::Pinned || closed {
+                    heading = heading.child(
+                        center()
+                            .size(control_px(12.))
+                            .flex_none()
+                            .when(!reveal, |d| {
+                                d.opacity(0.)
+                                    .group_hover("sidebar-heading", |d| d.opacity(1.))
+                            })
+                            .child(icon(
+                                if closed {
+                                    "chevron-right"
+                                } else {
+                                    "chevron-down"
+                                },
+                                12.,
+                                p.dim,
+                            )),
+                    );
                 }
                 bar = bar.child(heading);
                 if !self.history
@@ -364,178 +498,243 @@ impl Studio {
                         .environment(l.target())
                         .is_some_and(|e| e.computer_id == l.computer_id)
                 {
-                    let loc = l.clone();
+                    let location = l.clone();
+                    let label = format!("New conversation in {name}");
+                    let tooltip = label.clone();
                     bar = bar.child(
-                        self.symbol(
-                            format!("add-{key}"),
-                            "New conversation",
-                            "plus",
-                            cx,
-                            move |s, w, cx| s.new_at(loc.clone(), w, cx),
-                        )
-                        .h_full(),
+                        self.action_base(format!("add-{key}"), label, cx, move |s, w, cx| {
+                            s.new_at(location.clone(), w, cx)
+                        })
+                        .size(control_px(if touch_controls() { 44. } else { 26. }))
+                        .justify_center()
+                        .rounded(radius(6.))
+                        .hover(move |d| d.bg(rgba(p.active)))
+                        .child(icon("plus", 14., p.dim))
+                        .tooltip(move |w, cx| Tooltip::new(tooltip.clone()).build(w, cx))
+                        .when(!reveal, |d| {
+                            d.opacity(0.)
+                                .focus_visible(|d| crate::controls::focus_ring(d.opacity(1.)))
+                                .group_hover("sidebar-heading", |d| d.opacity(1.))
+                        }),
                     );
                 }
-                return base.py(zoom_px(1.)).child(bar);
+                return base.pb(zoom_px(1.)).child(bar);
             }
             Entry::Conversation { id, pinned, .. } => (id, pinned.as_deref()),
             Entry::Scratch(id) => (id, None),
         };
+
         let chat = ws.store.get(id);
-        let scratch = ws.scratch_draft(&format!("scratch:{id}"));
+        let scratch = if chat.is_none() {
+            ws.scratch_draft(&format!("scratch:{id}"))
+        } else {
+            None
+        };
         let name = chat
             .map(|c| c.title.clone())
             .or_else(|| scratch.map(|draft| ws.scratch_title(draft)))
             .unwrap_or_default();
         let active = ws.repos.index.lead(&ws.active) == id && ws.page == Page::Chats;
         let comparison = ws.repos.index.of(id);
+        let now = millis();
         let face = comparison
-            .and_then(|cmp| {
-                cmp.face(
-                    |member| ws.store.get(member),
-                    |c| quota::at_limit(c, millis()),
-                )
-            })
+            .and_then(|cmp| cmp.face(|member| ws.store.get(member), |c| quota::at_limit(c, now)))
             .or(chat);
+        let mut full = name.clone();
+        let mut aria = name.clone();
+        let summary = face.map(|chat| nav.replies.read(ws.store.navigation_revision(), chat));
+        let status = summary
+            .as_ref()
+            .map_or_else(activity::Activity::default, |c| {
+                if let Some(cmp) = comparison {
+                    let ids = cmp.ids().collect::<Vec<_>>();
+                    full.push_str(&format!(" · {} runs", ids.len()));
+                    aria.push_str(&format!(", comparison of {} runs", ids.len()));
+                    activity::Activity::read(self, c, &ids, active, cx)
+                } else {
+                    activity::Activity::read(self, c, &[&c.chat.id], active, cx)
+                }
+            });
+
+        for note in &status.notes {
+            full.push_str(" · ");
+            full.push_str(note);
+            aria.push_str(", ");
+            aria.push_str(&note.to_lowercase());
+        }
+        let uses = summary.as_ref().map(|c| {
+            let usage = activity::Uses::of(c);
+            let label = usage.describe(ws);
+            (usage.draw(ws, label.clone()), label)
+        });
+
         let open = id.clone();
         let menu = id.clone();
-        let more = id.clone();
-        if let Some(c) = face {
-            if c.running().is_some() {
-                self.tick_navigation(1_000, cx)
-            } else if quota::at_limit(c, millis()) {
-                self.tick_navigation(60_000, cx)
-            }
-        }
-        let status = face.and_then(|c| {
-            let ordinary = ws.nav_status(c, millis());
-            if let Some(cmp) = comparison {
-                let ids = cmp.ids().collect::<Vec<_>>();
-                self.capacity_status(c, &ids, ordinary, cx)
-            } else {
-                self.capacity_status(c, &[&c.id], ordinary, cx)
-            }
-        });
-        let full = status
-            .as_ref()
-            .map_or_else(|| name.clone(), |(_, note)| format!("{name} · {note}"));
-        let tooltip = full.clone();
+        let touch = touch_controls();
+        let archive =
+            scratch.is_some() || summary.is_some_and(|c| !c.chat.archived() && c.live.is_none());
+        let actions = !touch;
+        let width = if touch {
+            control_px(44.)
+        } else {
+            control_px(24.)
+        };
+        let padding = width * (usize::from(archive) + usize::from(actions)) as f32 + zoom_px(8.);
+        let focused = nav.keyboard && index == nav.index;
+        let bg = rgba(token_rgba("selected"));
         let mut button = self
-            .action(format!("open-{id}"), full, cx, move |s, w, cx| {
+            .action_base(format!("open-{id}"), aria, cx, move |s, w, cx| {
                 s.select_chat(&open, w, cx)
             })
+            .aria_selected(active)
+            .aria_keyshortcuts(if scratch.is_some() {
+                "Shift+F10"
+            } else {
+                "Alt+ArrowUp Alt+ArrowDown Shift+F10"
+            })
+            .when(focused, |b| b.aria_active_descendant())
+            .on_key_down(cx.listener(move |s, e, w, cx| s.row_key(index, e, w, cx)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, e: &MouseDownEvent, _, cx| {
                     s.start_nav_press(index, e.position, cx)
                 }),
             )
-            .h_full()
-            .flex_1()
-            .min_w_0()
-            .relative()
-            .gap(zoom_px(6.))
-            .px(zoom_px(6.))
-            .tooltip(move |w, cx| Tooltip::new(tooltip.clone()).build(w, cx))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |s, _, w, cx| {
-                    s.show_panel(Panel::Chat(menu.clone()), w, cx);
+                cx.listener(move |s, e: &MouseDownEvent, w, cx| {
+                    s.open_nav_menu(Panel::Chat(menu.clone()), index, Some(e.position), w, cx);
                     cx.stop_propagation()
                 }),
-            );
-        if active {
-            button = button.bg(rgba(p.active)).child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .w(zoom_px(3.))
-                    .h(control_px(16.))
-                    .rounded_full()
-                    .bg(rgb(p.accent)),
-            );
-        }
-        if let Some(c) = chat {
-            let settings = c
-                .running()
-                .and_then(|r| r.settings.as_ref())
-                .unwrap_or(&c.settings);
-            button = button.child(model_mark(
-                &settings.model,
-                settings.provider.id(),
-                ws.mark_color(settings),
-                MarkShape::Sidebar,
-            ));
-            if let Some(folder) = pinned {
-                button = button.child(icon(
-                    if folder == "Standalone" {
-                        "message-circle"
-                    } else {
-                        "folder"
-                    },
-                    13.,
-                    p.muted,
-                ));
+            )
+            .tooltip(move |w, cx| Tooltip::new(full.clone()).build(w, cx))
+            .size_full()
+            .min_w_0()
+            .relative()
+            .rounded(radius(6.))
+            .gap(zoom_px(8.))
+            .pl(zoom_px(15.) + control_px(14.))
+            .pr(zoom_px(10.))
+            .when(archive || actions, |b| {
+                if touch || focused {
+                    b.pr(padding)
+                } else {
+                    b.group_hover("sidebar-chat", move |b| b.pr(padding))
+                }
+            })
+            .hover(move |d| d.bg(if active { bg } else { rgba(p.hover) }))
+            .when(active, |b| {
+                b.bg(bg).child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .w(zoom_px(3.))
+                        .h(zoom_px(16.))
+                        .rounded_full()
+                        .bg(rgb(p.accent_strong)),
+                )
+            });
+        if let Some((mark, label)) = uses {
+            button = button.aria_description(label).child(mark);
+            let tint = if active { p.sub } else { p.dim };
+            if comparison.is_some() {
+                button = button.child(
+                    svg()
+                        .size(control_px(13.))
+                        .flex_none()
+                        .data(include_bytes!("../../repositories/icons/columns-3.svg").as_slice())
+                        .text_color(rgb(tint)),
+                );
+            } else if pinned.is_some() {
+                let loc = chat.and_then(|c| ws.chat_place(c));
+                button = button.child(ws.folder_icon(loc.as_ref(), 13., tint));
             }
         } else {
-            button = button.child(icon("pencil", 14., p.dim))
+            button = button.child(div().absolute().left(zoom_px(10.)).child(icon(
+                "pencil",
+                13.,
+                if active { p.sub } else { p.dim },
+            )));
         }
+        let color = if active {
+            p.txt
+        } else if scratch.is_some() {
+            p.muted
+        } else {
+            p.sub
+        };
         button = button.child(
-            label(
-                name,
-                if touch_controls() { 13.5 } else { 12.5 },
-                if scratch.is_some() { p.muted } else { p.txt },
-            )
-            .min_w_0()
-            .flex_1()
-            .truncate()
-            .when(active, |d| d.font_weight(FontWeight::SEMIBOLD)),
+            label(name.clone(), 13., color)
+                .min_w_0()
+                .flex_1()
+                .truncate()
+                .when(active, |d| d.font_weight(FontWeight::MEDIUM))
+                .group_hover("sidebar-chat", move |d| d.text_color(rgb(p.txt))),
         );
-        if let Some((mark, _)) = status {
-            button = button.child(mark)
-        }
-        let unseen = comparison.map_or_else(
-            || ws.alerts.tracker.unseen(id),
-            |cmp| cmp.ids().any(|member| ws.alerts.tracker.unseen(member)),
-        );
-        if unseen && !face.is_some_and(|c| quota::at_limit(c, millis())) {
-            button = button.child(div().size(control_px(6.)).rounded_full().bg(rgb(p.accent)))
-        }
+        let button = button.when_some(status.tick, |d, ms| d.child(motion::clock(ms, cx)));
+        let button = status.attach(button);
         let mut line = row()
+            .group("sidebar-chat")
+            .relative()
             .size_full()
-            .pl(zoom_px(if pinned.is_some() { 0. } else { 15. }))
             .child(button);
-        if active || scratch.is_some() {
+        let reveal = |button: Stateful<Div>| {
+            button
+                .absolute()
+                .size(width)
+                .rounded(radius(6.))
+                .when(!touch && !focused, |d| {
+                    d.opacity(0.)
+                        .group_hover("sidebar-chat", |d| d.opacity(1.))
+                        .focus_visible(|d| crate::controls::focus_ring(d.opacity(1.)))
+                })
+        };
+        let edge = if touch { px(0.) } else { zoom_px(3.) };
+        if actions {
+            let key = id.clone();
             line = line.child(
-                self.symbol(
+                reveal(self.symbol(
                     format!("actions-{id}"),
                     "Conversation actions",
                     "ellipsis",
                     cx,
-                    move |s, w, cx| s.show_panel(Panel::Chat(more.clone()), w, cx),
-                )
-                .w(control_px(if touch_controls() { 36. } else { 24. }))
-                .h_full(),
+                    move |s, w, cx| s.open_nav_menu(Panel::Chat(key.clone()), index, None, w, cx),
+                ))
+                .right(edge + if archive { width } else { px(0.) }),
             );
         }
-        if face.is_some_and(|c| !c.archived() && c.running().is_none()) {
-            let close = id.clone();
-            let tool = self
-                .symbol(
-                    format!("archive-{id}"),
-                    "Move to history",
-                    "archive",
-                    cx,
-                    move |s, w, cx| s.archive_chat(&close, false, w, cx),
+        if archive {
+            let key = id.clone();
+            let draft = scratch.map(|d| d.updated_at);
+            let hint = if draft.is_some() {
+                "Discard draft"
+            } else {
+                "Move to history"
+            };
+            let aria = if draft.is_some() {
+                format!("Discard draft: {name}")
+            } else {
+                format!("Move {name} to history")
+            };
+            line = line.child(
+                reveal(
+                    self.action_base(format!("archive-{id}"), aria, cx, move |s, w, cx| {
+                        if let Some(stamp) = draft {
+                            s.discard_draft(&key, stamp, w, cx)
+                        } else {
+                            s.archive_chat(&key, false, w, cx)
+                        }
+                    })
+                    .justify_center()
+                    .hover(move |d| d.bg(rgba(p.active)))
+                    .tooltip(move |w, cx| Tooltip::new(hint).build(w, cx))
+                    .child(icon("archive", 14., p.dim)),
                 )
-                .h_full()
-                .w(control_px(if touch_controls() { 42. } else { 25. }));
-            line = line
-                .group("sidebar-chat")
-                .child(tool.when(!touch_controls(), |b| {
-                    b.opacity(0.).group_hover("sidebar-chat", |v| v.opacity(1.))
-                }));
+                .right(edge),
+            );
         }
-        base.py(zoom_px(1.)).child(line)
+        base.when(pinned.is_none(), |d| d.pl(zoom_px(16.)))
+            .pb(zoom_px(1.))
+            .child(line)
     }
 }

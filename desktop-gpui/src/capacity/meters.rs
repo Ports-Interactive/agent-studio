@@ -248,46 +248,41 @@ fn inline_mark(mark: &Mark, motion: bool) -> AnyElement {
         motion,
     )
 }
-/// PC marks can coexist with tool status, compacting, plan progress and mail.
-pub fn sidebar(
+/// The envelope and the one winning broker mark are independent from a
+/// chat's plan count, elapsed time and other activity. Expose all notes even
+/// when a higher-priority state hides the broker mark (row-icon.ts).
+#[derive(Default)]
+pub struct Standing {
+    pub mail: Option<AnyElement>,
+    pub mark: Option<AnyElement>,
+    pub notes: Vec<String>,
+}
+
+pub fn row_standing(
     view: &Entity<Capacity>,
     ids: &[&str],
     state: pc::RowState,
-    ordinary: Option<(Div, String)>,
     cx: &App,
-) -> Option<(Div, String)> {
+) -> Standing {
     let s = view.read(cx);
     if !s.available() {
-        return ordinary;
+        return Standing::default();
     }
     let marks = match ids {
-        [] => return ordinary,
+        [] => return Standing::default(),
         [id] => std::borrow::Cow::Borrowed(s.marks(id)),
         _ => std::borrow::Cow::Owned(s.comparison(ids)),
     };
-    let unread = ids
+    let mut notes = ids
         .iter()
-        .filter_map(|id| s.cards.chats.get(*id)?.unread.as_ref())
+        .filter_map(|id| s.cards.chats.get(*id)?.unread.clone())
         .collect::<Vec<_>>();
-    let mail = s
-        .mail
-        .envelope(!unread.is_empty(), ids, s.motion && !cx.reduce_motion());
-    if marks.is_empty() && mail.is_none() {
-        return ordinary;
+    let moves = s.motion && !cx.reduce_motion();
+    let mail = s.mail.envelope(!notes.is_empty(), ids, moves);
+    notes.extend(marks.iter().map(|m| m.title.clone()));
+    Standing {
+        mail,
+        mark: state.broker_mark(&marks).map(|m| inline_mark(m, moves)),
+        notes,
     }
-    let text = ordinary
-        .iter()
-        .map(|(_, note)| note.as_str())
-        .chain(unread.iter().map(|u| u.as_str()))
-        .chain(marks.iter().map(|m| m.title.as_str()))
-        .collect::<Vec<_>>()
-        .join(" · ");
-    let glyph = state.broker_mark(&marks);
-    let replace = glyph.is_some() && (state.monitored || state.resting);
-    let d = row()
-        .gap(control_px(4.))
-        .children(mail)
-        .children(glyph.map(|m| inline_mark(m, s.motion && !cx.reduce_motion())))
-        .children(ordinary.filter(|_| !replace).map(|(icon, _)| icon));
-    Some((d, text))
 }

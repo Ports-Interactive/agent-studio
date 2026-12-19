@@ -25,17 +25,22 @@ pub(super) enum Entry {
         pinned: Option<String>,
     },
     Scratch(String),
+    Heading(&'static str),
+    Workflow(String),
     Reminder {
         id: String,
         reset: bool,
-        actions: bool,
     },
 }
 impl Entry {
     pub(super) fn id(&self) -> &str {
         match self {
             Self::Group { key, .. } => key,
-            Self::Conversation { id, .. } | Self::Scratch(id) | Self::Reminder { id, .. } => id,
+            Self::Heading(title) => title,
+            Self::Conversation { id, .. }
+            | Self::Scratch(id)
+            | Self::Workflow(id)
+            | Self::Reminder { id, .. } => id,
         }
     }
     pub(super) fn movement(&self) -> Option<(OrderSpace, &str, &str)> {
@@ -161,36 +166,68 @@ impl Workspace {
         (id, name)
     }
 
-    fn reminders(&self, rows: &mut Vec<Entry>, latest: u64, now: u64, expires: &mut u64, cx: &App) {
-        let mut push = |id: &str, reset| {
-            for actions in [false, true] {
-                rows.push(Entry::Reminder {
-                    id: id.to_string(),
-                    reset,
-                    actions,
-                })
-            }
+    fn reminders(
+        &self,
+        rows: &mut Vec<Entry>,
+        latest: u64,
+        now: u64,
+        expires: &mut u64,
+        matched: &HashSet<&str>,
+        cx: &App,
+    ) {
+        let listed = |id: &str| {
+            self.repos.index.listed(id)
+                && !self.owned_by_flow(id, cx)
+                && (self.query.is_empty() || matched.contains(id))
         };
-        for id in self.store.due_snoozes(latest) {
-            if self.repos.index.listed(id) && !self.owned_by_flow(id, cx) {
-                push(id, false)
-            }
-        }
         let mut limits = Vec::new();
         for chat in self.planned_chats() {
-            if let Some(at) = studio_usage::held_until(chat).and_then(domain::timestamp)
-                && !self.owned_by_flow(&chat.id, cx)
+            if chat.archived()
+                && listed(&chat.id)
+                && self.store.snooze(&chat.id, latest) != Some(domain::Snooze::Waiting)
+                && let Some(at) = studio_usage::held_until(chat).and_then(domain::timestamp)
             {
                 if at <= now {
-                    limits.push((at, &chat.id))
+                    limits.push((at, chat.id.as_str()))
                 } else {
                     *expires = (*expires).min(at)
                 }
             }
         }
-        limits.sort_unstable_by(|a, b| b.cmp(a));
-        for (_, id) in limits {
-            push(id, true)
+        let reset = limits.iter().map(|(_, id)| *id).collect::<HashSet<_>>();
+        let mut first = true;
+        for id in self.store.due_snoozes(latest) {
+            if listed(id) && !reset.contains(id) {
+                if first {
+                    rows.push(Entry::Heading("Snoozed"));
+                    first = false;
+                }
+                rows.push(Entry::Reminder {
+                    id: id.to_owned(),
+                    reset: false,
+                });
+            }
+        }
+        if !limits.is_empty() {
+            rows.push(Entry::Heading("Limit reset"));
+            limits.sort_unstable_by(|a, b| b.cmp(a));
+            rows.extend(limits.into_iter().map(|(_, id)| Entry::Reminder {
+                id: id.to_owned(),
+                reset: true,
+            }));
+        }
+        if let Some(view) = self.workflow_view() {
+            let mut runs = view
+                .read(cx)
+                .active_runs()
+                .filter(|run| {
+                    self.query.is_empty() || run.title.to_lowercase().contains(&self.query)
+                })
+                .peekable();
+            if runs.peek().is_some() {
+                rows.push(Entry::Heading("Workflows"));
+                rows.extend(runs.map(|run| Entry::Workflow(run.id.clone())));
+            }
         }
     }
 
@@ -228,14 +265,22 @@ impl Workspace {
                 .map_or(u64::MAX, |d| d.timestamp().as_millisecond() as u64),
         };
         let rows = &mut output.rows;
-        if !history && !search {
-            self.reminders(rows, timeline.latest(), now, &mut output.expires, cx)
-        }
+
         let matched = self
             .search_results
             .iter()
             .map(|id| self.repos.index.lead(id))
             .collect::<HashSet<_>>();
+        if !history {
+            self.reminders(
+                rows,
+                timeline.latest(),
+                now,
+                &mut output.expires,
+                &matched,
+                cx,
+            )
+        }
         let visible = |key: &str| search || !self.closed_groups.contains(key);
         let mut chats = Vec::new();
         for c in self
@@ -426,7 +471,7 @@ impl Workspace {
                 && section
                     .folders
                     .iter()
-                    .map(|f| &f.machine)
+                    .map(|f| self.machine(f.place.as_ref()).0)
                     .collect::<HashSet<_>>()
                     .len()
                     > 1;

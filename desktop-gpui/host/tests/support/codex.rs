@@ -402,7 +402,18 @@ impl Server {
             "config/read" => answer(json!({
                 "config":{"model":"fixture","model_reasoning_effort":"medium","project_doc_max_bytes":65536}
             })),
-            "account/rateLimits/read" => answer(limits()),
+            "account/rateLimits/read" => {
+                if super::metadata::enabled() {
+                    record(
+                        "CODEX_HOME",
+                        json!({"method":method,
+                            "guidance":super::metadata::private_guidance(&params.to_string()),
+                            "schema":params.to_string().contains("additionalProperties")
+                        }),
+                    );
+                }
+                answer(limits());
+            }
             "account/login/start" => {
                 let login = id();
                 match params["type"].as_str().unwrap() {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { preferences } from './preferences.mjs';
@@ -14,11 +14,13 @@ export async function instructions(driver) {
   const { press, until, state, saved, shot, send, page, name, profile } = driver;
   const shared = 'Shared orchard guidance for ' + name;
   const local = 'Orchard rules for ' + name;
-  const records = (provider, id) =>
-    readFileSync(join(profile, 'profiles', provider, id, 'fixture.jsonl'), 'utf8')
-      .trim()
-      .split('\n')
+  const records = (provider, id) => {
+    const path = join(profile, 'profiles', provider, id, 'fixture.jsonl');
+    if (!existsSync(path)) return [];
+    return readFileSync(path, 'utf8')
+      .trim().split('\n').filter(Boolean)
       .map((line) => JSON.parse(line));
+  };
   const poll = async (get, description) => {
     const deadline = Date.now() + 25000;
     for (;;) {
@@ -105,6 +107,7 @@ export async function instructions(driver) {
   await shot('instructions-schema');
   await save();
   const prompt = '[schema-ok] ' + name;
+  const from = records('codex', codex).length;
   const good = await turn(prompt);
   assert.equal(good.settings.outputSchema, schema);
   assert.equal(good.settings.instructions, local);
@@ -118,7 +121,28 @@ export async function instructions(driver) {
   assert(!final.controls['run-code'] && !final.viewer.visible);
   await shot('instructions-answer');
   if (profile) {
-    const calls = records('codex', codex);
+    const title = await poll(
+      () => find(prompt)?.titleStatus === 'generated' && find(prompt),
+      'Name the chat without its guidance',
+    );
+    assert.equal(title.title, 'Orchard notes');
+    const current = () => records('codex', codex).slice(from);
+    const readUsage = () => current().filter((c) => c.method === 'account/rateLimits/read');
+    await until((s) => s.controls['usage-strip'] && !s.usage.checking, 'Account usage');
+    await press('usage-strip');
+    await until((s) => s.panel && s.controls['refresh-usage'] && !s.usage.checking, 'Usage panel');
+    const count = readUsage().length;
+    await press('refresh-usage');
+    await poll(() => readUsage().length > count, 'A new usage request reached the selected CLI');
+    await until((s) => !s.usage.checking && !s.usage.error && s.usage.available, 'Usage response');
+    await press('close-panel');
+    await until((s) => !s.panel, 'Back from usage');
+    const calls = current();
+    assert.equal(calls.filter((c) => c.method === 'title').length, 1);
+    for (const c of calls.filter((c) => ['title', 'account/rateLimits/read'].includes(c.method))) {
+      assert.equal(c.guidance, false, c.method + ' must not receive guidance');
+      assert.equal(c.schema, false, c.method + ' must not receive structured output settings');
+    }
     assert(
       calls.some((c) => c.method === 'thread/start' && c.workspaceGuidance),
       'Codex receives shared instructions',
@@ -166,12 +190,13 @@ export async function instructions(driver) {
   await change('thinking-tokens', '0', true);
   await validate(2, false);
   await save();
+  const claudeFrom = records('claude', claude).length;
   const chat = await turn('Claude orchard ' + name);
   assert.equal(chat.messages[1].settings.fallbackModel, 'sonnet,haiku');
   assert.equal(chat.messages[1].settings.maxThinkingTokens, 0);
   assert(!chat.settings.outputSchema);
   if (profile) {
-    const calls = records('claude', claude);
+    const calls = records('claude', claude).slice(claudeFrom);
     assert(
       calls.some((c) => c.method === 'user' && c.orchardFallback),
       'Claude receives fallback list',

@@ -3,9 +3,28 @@ use super::{home, record, send};
 use serde_json::json;
 use std::io::Read;
 
+pub(super) fn enabled() -> bool {
+    home().parent().unwrap().join(".fixture-metadata").is_file()
+}
+
+// Only booleans reach the synthetic trace. Include command options as
+// well as stdin so an accidental --config override cannot go unnoticed.
+pub(super) fn private_guidance(text: &str) -> bool {
+    let marked = |s: &str| {
+        [
+            "Shared orchard guidance",
+            "Orchard rules",
+            "QA CHAT INSTRUCTIONS",
+        ]
+        .iter()
+        .any(|marker| s.contains(marker))
+    };
+    marked(text) || std::env::args().any(|s| marked(&s))
+}
+
 pub(super) fn run(args: &[String]) {
     let root = home();
-    if !root.parent().unwrap().join(".fixture-metadata").is_file() {
+    if !enabled() {
         std::process::exit(2);
     }
     for expected in [
@@ -35,7 +54,13 @@ pub(super) fn run(args: &[String]) {
     } else {
         panic!("Unexpected background request")
     };
-    record("CODEX_HOME", json!({"method":method}));
+    record(
+        "CODEX_HOME",
+        json!({"method":method,
+            "guidance":private_guidance(&prompt),
+            "schema":prompt.contains("additionalProperties")
+        }),
+    );
     if prompt.contains("[interrupted-title]") {
         // Let the driver interrupt exactly this private process after the
         // concurrent answer is durable. No dependence on CLI startup time.

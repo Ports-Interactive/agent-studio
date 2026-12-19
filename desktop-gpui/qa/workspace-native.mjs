@@ -104,7 +104,7 @@ if (storageCase) {
   const { prepareStorage } = await import('../src/portability/storage.mjs');
   storage = prepareStorage(storageCase, profile, historyData, saved);
 }
-if (process.argv.includes('--titles')) {
+if (process.argv.includes('--titles') || process.argv.includes('--instructions')) {
   assert(!fixture, 'Requires a fresh isolated profile');
   writeFileSync(join(profile, '.fixture-metadata'), '1', {flag:'wx'});
 }

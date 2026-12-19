@@ -436,7 +436,7 @@ export async function exerciseViewer(desktop) {
       }
       if (process.argv.includes('--instructions')) {
         const { instructions } = await import('./instructions.mjs');
-        await instructions({ name, page, state, until, press:button, saved:desktop.saved, shot:screen,
+        await instructions({ name, page, state, until, press:button, saved:desktop.saved, shot:screen, profile:desktop.profile,
           raw:text=>page.keyboard.insertText(text), send:async prompt=>{ await type(prompt); await button('submit'); } });
         assert.deepEqual(errors, []);
         continue;

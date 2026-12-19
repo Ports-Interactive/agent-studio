@@ -84,6 +84,34 @@ Chromium and WebKit profiles without QA hooks. Chromium also checks the
 browser accessibility tree via CDP. These checks provide no direct evidence
 of VoiceOver on a physical iPhone or Narrator on a real desktop.
 
+## Explicit browser families
+
+The 1.x PWA always offers System and System serif. WebKit can render
+these through CSS but does not supply the font files to GPUI. The app
+can now request a particular CSS stack using the internal prefix in
+`src/css_family.rs`. The first component selects sans, serif or mono.
+A loaded metrics face and an optional family name follow. The selector
+is generated in memory, never saved in place of a user preference.
+
+`src/text_system.rs` detects these requests separately from missing
+glyph fallback. The browser aliases keep distinct font IDs for style
+and weight, use the loaded face for line spacing and reuse the existing
+Canvas measurement and raster paths. Ordinary loaded faces never enter
+the additional layout pass. `src/css_clusters.rs` maps a proxy shape in
+visual order to UTF-8 source ranges. It groups extended graphemes, keeps
+ligature bytes together and leaves tabs and ambiguous splits unchanged.
+`src/css_layout.rs` positions the replacements using measured advances
+and adjacent pair adjustments. Its bounded cache stores glyph IDs and
+numbers only. No browser font file enters this path.
+
+Verify with `cargo test --test web_text`, the appearance tests in the
+app binary, `node qa/browser-fonts.mjs` and the paired
+`--appearance-product` journey. The selected stack uses browser CSS
+glyphs on the GPUI surface. Canvas does not supply an OpenType glyph
+stream, so joins or contextual substitutions across clusters may
+differ from a line entirely shaped in HTML. Check the intended fonts
+and languages on a device before adopting the PWA.
+
 ## Mixed color fonts
 
 The default Cosmic backend marks all glyphs as color emoji if a typeface

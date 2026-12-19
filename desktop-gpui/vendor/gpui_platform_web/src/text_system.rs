@@ -1,3 +1,11 @@
+// Agent Studio: opt-in CSS stacks for explicit browser font selections.
+#[path = "css_clusters.rs"]
+mod css_clusters;
+#[path = "css_family.rs"]
+mod css_family;
+#[path = "css_layout.rs"]
+mod css_layout;
+
 use crate::canvas_fallback::{CanvasFontFallback, classify_canvas_fallback};
 use crate::canvas_text::{self, CanvasTextMetrics};
 use crate::glyph_cache::{CanvasGlyph, GlyphCache};
@@ -31,6 +39,8 @@ struct State {
     color_faces: Vec<ColorFace>,
     canvas_fonts: Vec<Arc<CanvasFont>>,
     canvas_font_ids: FxHashMap<FontId, FontId>,
+    browser_fonts: FxHashMap<Font, FontId>,
+    pair_shifts: FxHashMap<(FontId, GlyphId, GlyphId, Pixels), f32>,
     glyphs: GlyphCache,
     measurements: FxHashMap<(FontId, GlyphId, Pixels), CanvasTextMetrics>,
 }
@@ -39,6 +49,7 @@ struct CanvasFont {
     native_id: FontId,
     descriptor: Font,
     monospace: bool,
+    css_stack: Option<String>,
 }
 
 impl State {
@@ -119,6 +130,7 @@ impl WebTextSystem {
             native_id,
             descriptor,
             monospace,
+            css_stack: None,
         }));
         state.canvas_font_ids.insert(native_id, font_id);
         Ok(font_id)
@@ -274,6 +286,7 @@ impl PlatformTextSystem for WebTextSystem {
         let mut state = self.state.write();
         state.color_faces.extend(color_faces);
         state.measurements.clear();
+        state.pair_shifts.clear();
         Ok(())
     }
 
@@ -282,6 +295,9 @@ impl PlatformTextSystem for WebTextSystem {
     }
 
     fn font_id(&self, font: &Font) -> Result<FontId> {
+        if let Some(face) = css_family::CssFace::parse(&font.family) {
+            return self.browser_font_id(font, face);
+        }
         let font_id = self.native.font_id(font)?;
         ensure!(
             font_id.0 & CANVAS_FONT_BIT == 0,
@@ -458,6 +474,9 @@ impl PlatformTextSystem for WebTextSystem {
             run.glyphs = gpui::ShapedGlyphs::from_vec(glyphs);
         }
         self.apply_fallback(text, &native_runs, &mut layout);
+        if matches!(native_runs, Cow::Owned(_)) {
+            self.apply_browser_fonts(text, runs, &mut layout);
+        }
         let sink = self.state.read().missing_glyph_sink.clone();
         if let Some(sink) = sink {
             let missing_indices = layout
@@ -500,6 +519,12 @@ impl CanvasFont {
             FontStyle::Italic => "italic",
             FontStyle::Oblique => "oblique",
         };
+        if !color && let Some(stack) = &self.css_stack {
+            return Ok(format!(
+                "{style} {} {font_size}px {stack}",
+                self.descriptor.weight.0
+            ));
+        }
         let mut families = Vec::new();
         if !color && !self.descriptor.family.starts_with('.') {
             families.push(quote_family(&self.descriptor.family));

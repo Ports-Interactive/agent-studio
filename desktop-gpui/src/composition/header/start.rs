@@ -17,7 +17,7 @@ fn place(fleet: &Fleet, recent: &[Location], start: Start<'_>) -> (String, Optio
     let recent = recent
         .iter()
         .cloned()
-        .map(|l| location::inside(fleet, l))
+        .map(|l| location::for_new_chat(fleet, l))
         .find(|l| {
             location::target(fleet, l).is_some_and(|env| match start {
                 Start::Account(id) => env.id == id,

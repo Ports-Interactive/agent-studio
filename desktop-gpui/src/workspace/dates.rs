@@ -101,6 +101,22 @@ impl Calendar {
             day
         }
     }
+    pub(super) fn session_detail(&self, ms: u64, session: bool, computer: Option<&str>) -> String {
+        let Some(date) = self.local(ms).filter(|_| ms != 0) else {
+            return "Chats without a recorded time".to_string();
+        };
+        let full = self.dates.zoned(&date, DateStyle::FullDate);
+        if !session {
+            return format!("Last used {full}, before app sessions were recorded");
+        }
+        let time = self.dates.zoned(&date, DateStyle::Time);
+        let mut title = format!("App session started {full}, {time}");
+        if let Some(computer) = computer {
+            title.push_str(" on ");
+            title.push_str(computer);
+        }
+        title
+    }
     fn new_day(&self, chat: &Conversation, index: usize, now: u64) -> Option<(String, String)> {
         let current = self.local(domain::timestamp(&chat.messages.get(index)?.created_at)?)?;
         let previous = chat.messages[..index]

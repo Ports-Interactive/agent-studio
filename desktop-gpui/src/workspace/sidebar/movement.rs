@@ -112,18 +112,7 @@ impl Studio {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ws = self.ws();
-        let meta = &ws.store.meta;
-        let settings = meta.at_location(&meta.settings(), &location, |id| {
-            ws.status(id)["installed"] == true
-        });
-        let fresh = Scratch {
-            computer_id: location.computer_id.clone(),
-            location: Some(location),
-            settings: Some(settings),
-            created_at: millis(),
-            ..Default::default()
-        };
+        let fresh = self.ws().scratch_at(location);
         self.leave_flows(cx);
         self.history = false;
         self.activate_selection(new_id(), Some(fresh), w, cx);

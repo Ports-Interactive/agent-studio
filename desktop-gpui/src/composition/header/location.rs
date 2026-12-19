@@ -114,6 +114,16 @@ impl Computer<'_> {
         })
     }
 }
+/// Validate the source binding before following any share into WSL.
+/// `inside` is the pure 1.x path transform, which accepts stale paths.
+/// Applying it before checking ownership could turn a stale computer ID
+/// into a valid destination on another computer.
+pub(super) fn for_new_chat(fleet: &Fleet, location: Location) -> Location {
+    if target(fleet, &location).is_none() {
+        return location;
+    }
+    inside(fleet, location)
+}
 pub(super) fn inside(fleet: &Fleet, mut location: Location) -> Location {
     let Some(env) = fleet.environment(&location.environment_id) else {
         return location;

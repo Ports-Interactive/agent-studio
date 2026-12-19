@@ -179,10 +179,48 @@ async function seed(service) {
     second: button(twin.id),
     queue: queue.map((c) => button(c.id)),
     session: group(session.id),
+    addComputer: 'add-section-' + a.computerId,
+    addHistoryProject:
+      'add-section-' +
+      session.id +
+      '-' +
+      [a.computerId, a.environmentId, a.environmentId, north].join('/'),
     west: button(west.id),
     east: button(east.id),
     long: large.slice(0, 2).map((c) => button(c.id)),
     current: () => button(glass.id),
+    async checkDraft(project, write, erase) {
+      // The session was recorded by B. A and B both have a project
+      // called North, so checking just the visible folder is insufficient.
+      const text = project ? 'North placement' : 'Computer placement';
+      const waitFor = async (test, message) => {
+        const deadline = Date.now() + 24000;
+        do {
+          const { drafts } = await peer.call('v1/drafts/read', { since: 0 });
+          const row = drafts.find(test);
+          if (row) return row;
+          await pause(110);
+        } while (Date.now() < deadline);
+        throw Error(message);
+      };
+      await write(text);
+      const row = await waitFor(
+        (d) => d.key.startsWith('scratch:') && d.text === text,
+        'Persist a placed scratch from the sidebar action',
+      );
+      const { computerId, environmentId, connectionId } = a;
+      const scratch = row.scratch;
+      assert.equal(scratch.computerId, computerId);
+      assert.equal(scratch.location.computerId, computerId);
+      assert.equal(scratch.location.environmentId, environmentId);
+      assert.equal(scratch.location.path, project ? north : '');
+      if (scratch.settings?.connectionId) assert.equal(scratch.settings.connectionId, connectionId);
+      await erase();
+      await waitFor(
+        (d) => d.key === row.key && d.cleared,
+        'Discard the synthetic scratch before switching contexts',
+      );
+    },
     async placed(key) {
       const deadline = Date.now() + 16000;
       do {
@@ -207,7 +245,23 @@ async function seed(service) {
   };
 }
 
-async function filters({ fixture: f, press, until, shot, type }) {
+async function filters({ fixture: f, press, until, shot, type, erase }) {
+  const verifyPlace = (project) =>
+    f.checkDraft(
+      project,
+      async (text) => {
+        await press('composer-text');
+        await type(text);
+        await until(
+          (s) => s.draft === text.length && s.composition.scratches === 1 && !s.composition.send,
+          'Draft reaches the offline computer without enabling Send',
+        );
+      },
+      async () => {
+        await erase();
+        await until((s) => !s.draft && !s.composition.scratches, 'Remove the temporary row');
+      },
+    );
   const check = async (phrase, yes, no = []) => {
     await press('nav-search');
     await type(phrase);
@@ -260,6 +314,41 @@ async function filters({ fixture: f, press, until, shot, type }) {
     'Group two computers by app start',
   );
   await shot('groups-session');
+  // History is grouped by recorder. Start in the folder's own computer
+  // even though a different computer recorded the session.
+  const session = await until((s) => s.controls[f.addHistoryProject], 'History folder action');
+  await press(f.addHistoryProject);
+  const project = await until(
+    (s) =>
+      !s.drawer &&
+      s.session !== session.session &&
+      s.composition.scratch &&
+      s.composition.project &&
+      s.composition.placed &&
+      !s.navigation.history,
+    'Start a fresh draft in the History folder',
+  );
+  await shot('groups-from-history');
+  await verifyPlace(true);
+  if (session.drawer) await press('open-nav');
+  await until((s) => s.controls[f.addComputer] && s.controls[f.north], 'New chat on computer');
+  await press(f.addComputer);
+  await until(
+    (s) =>
+      !s.drawer &&
+      s.session !== project.session &&
+      s.composition.scratch &&
+      !s.composition.project &&
+      s.composition.placed,
+    'Computer action starts on Standalone, separate from the last folder',
+  );
+  await verifyPlace(false);
+  if (session.drawer) await press('open-nav');
+  await press('History');
+  await until(
+    (s) => s.navigation.history && ordered(s, f.session, f.west) && ordered(s, f.session, f.east),
+    'History still contains both original chats after creating two scratch drafts',
+  );
   const long = await check('update module 16.', f.long, [f.west, f.east]);
   assert.equal(
     Object.keys(long.controls).filter((key) => /^open-[a-f0-9-]{36}$/.test(key)).length,
@@ -389,7 +478,17 @@ export async function nativeGroups({
     'Remember the pin order',
   );
   await shot('groups-moved');
-  await filters({ fixture: f, press, until, shot, type });
+  await filters({
+    fixture: f,
+    press,
+    until,
+    shot,
+    type,
+    erase: () => {
+      input('selectall');
+      input('backspace');
+    },
+  });
   await press('clear-search');
   await press('Active');
   await until(
@@ -510,6 +609,10 @@ export async function viewerGroups({ desktop, page, button: press, until, screen
     until,
     shot: screen,
     type: (query) => page.keyboard.insertText(query),
+    erase: async () => {
+      await page.keyboard.press('Control+a');
+      await page.keyboard.press('Backspace');
+    },
   });
   console.log(name, 'paired large history, reactive query, group gestures and edge drag passed');
 }

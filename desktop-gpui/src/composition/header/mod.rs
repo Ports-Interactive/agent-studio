@@ -9,6 +9,7 @@ mod icons;
 mod location;
 mod menus;
 mod paths;
+mod places;
 mod preferences;
 #[cfg(test)]
 mod reference;

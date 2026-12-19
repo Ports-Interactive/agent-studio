@@ -347,19 +347,28 @@ impl Studio {
             }
             Entry::Workflow(id) => return base.child(self.run_row(id, cx)),
             Entry::Reminder { id, reset } => {
-                return base.child(self.reminder_row(id, *reset, index, height, cx));
+                let card = self.reminder_row(id, *reset, index, height, cx);
+                return base.child(
+                    card.id(format!("reminder-card-{id}"))
+                        .role(Role::Group)
+                        .when_some(ws.store.get(id), |d, c| d.aria_label(c.title.clone())),
+                );
             }
             Entry::Group {
                 kind,
                 key,
                 name,
+                detail,
+                machine,
+                show_machine,
                 place,
                 ..
             } => {
                 let folder = *kind == Header::Folder;
                 let glyph = match kind {
                     Header::Pinned => "pin",
-                    Header::Session => "calendar-days",
+                    Header::Session => "rotate-ccw-clock",
+                    Header::Day => "calendar-days",
                     Header::Computer => "laptop",
                     Header::Folder => "folder",
                 };
@@ -390,17 +399,20 @@ impl Studio {
                         .unwrap_or("Standalone chats without a project folder");
                     format!("{env} · {path}")
                 } else {
-                    name.clone()
+                    detail.as_deref().unwrap_or(name.as_str()).to_owned()
                 };
                 let mut heading = self
                     .action(format!("group-{key}"), name.clone(), cx, move |s, _, cx| {
                         s.toggle_section(&group, cx)
                     })
                     .aria_expanded(!closed)
+                    .when(folder || detail.is_some(), |d| {
+                        d.aria_description(tooltip.clone())
+                    })
                     .when(nav.keyboard && nav.index == index, |b| {
                         b.aria_active_descendant()
                     })
-                    .when(!matches!(kind, Header::Pinned | Header::Session), |b| {
+                    .when(matches!(kind, Header::Computer | Header::Folder), |b| {
                         b.aria_keyshortcuts("Alt+ArrowUp Alt+ArrowDown Shift+F10")
                     })
                     .on_key_down(cx.listener(move |s, e, w, cx| s.row_key(index, e, w, cx)))
@@ -448,6 +460,14 @@ impl Studio {
                         .min_w_0()
                         .truncate(),
                     );
+                if *show_machine && let Some(host) = machine.as_deref() {
+                    heading = heading.child(
+                        label(host.to_owned(), 11., p.dim)
+                            .max_w(relative(0.42))
+                            .min_w_0()
+                            .truncate(),
+                    );
+                }
                 if *kind == Header::Computer
                     && let Some(location) = place
                 {
@@ -484,22 +504,31 @@ impl Studio {
                     );
                 }
                 bar = bar.child(heading);
-                if !self.history
-                    && let Some(l) = place.as_deref()
-                    && ws
-                        .store
-                        .meta
-                        .fleet
-                        .environment(l.target())
-                        .is_some_and(|e| e.computer_id == l.computer_id)
-                {
-                    let location = l.clone();
-                    let label = format!("New conversation in {name}");
-                    let tooltip = label.clone();
+                if matches!(kind, Header::Computer | Header::Folder) {
+                    let location = place.as_deref().cloned();
+                    let enabled = location.as_ref().is_some_and(|l| ws.can_start_in(l));
+                    let standalone = location.as_ref().is_none_or(|l| l.path.is_empty());
+                    let tooltip = if !folder {
+                        format!("New conversation on {name}")
+                    } else if standalone {
+                        "New standalone conversation".into()
+                    } else {
+                        format!("New conversation in {name}")
+                    };
+                    let label = machine
+                        .as_deref()
+                        .map_or_else(|| tooltip.clone(), |host| format!("{tooltip} on {host}"));
                     bar = bar.child(
                         self.action_base(format!("add-{key}"), label, cx, move |s, w, cx| {
-                            s.new_at(location.clone(), w, cx)
+                            if let Some(l) = &location
+                                && s.ws().can_start_in(l)
+                            {
+                                s.new_at(l.clone(), w, cx)
+                            }
                         })
+                        .aria_disabled(!enabled)
+                        .tab_stop(enabled)
+                        .when(!enabled, |d| d.cursor_default())
                         .size(control_px(if touch_controls() { 44. } else { 26. }))
                         .justify_center()
                         .rounded(radius(6.))
@@ -535,8 +564,14 @@ impl Studio {
         let face = comparison
             .and_then(|cmp| cmp.face(|member| ws.store.get(member), |c| quota::at_limit(c, now)))
             .or(chat);
-        let mut full = name.clone();
-        let mut aria = name.clone();
+        let (mut full, mut aria) = if scratch.is_some() {
+            (
+                format!("Unsent draft · {name}"),
+                format!("Unsent draft: {name}"),
+            )
+        } else {
+            (name.clone(), name.clone())
+        };
         let summary = face.map(|chat| nav.replies.read(ws.store.navigation_revision(), chat));
         let status = summary
             .as_ref()
@@ -644,7 +679,7 @@ impl Studio {
             }
         } else {
             button = button.child(div().absolute().left(zoom_px(10.)).child(icon(
-                "pencil",
+                "pen-line",
                 13.,
                 if active { p.sub } else { p.dim },
             )));

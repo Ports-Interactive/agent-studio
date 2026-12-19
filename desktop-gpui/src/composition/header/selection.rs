@@ -169,7 +169,7 @@ impl Studio {
         if !ws.location_enabled() {
             return;
         }
-        let mut project = location::inside(&ws.store.meta.fleet, project);
+        let mut project = location::for_new_chat(&ws.store.meta.fleet, project);
         if ws
             .location()
             .is_some_and(|p| location::key(p) == location::key(&project))

@@ -8,6 +8,7 @@ pub(super) enum Header {
     Pinned,
     Computer,
     Session,
+    Day,
     Folder,
 }
 pub(super) enum Entry {
@@ -15,6 +16,9 @@ pub(super) enum Entry {
         kind: Header,
         key: String,
         name: String,
+        detail: Option<Box<str>>,
+        machine: Option<Box<str>>,
+        show_machine: bool,
         place: Option<Box<Location>>,
         source: String,
         scope: String,
@@ -91,6 +95,8 @@ struct Bucket {
     key: String,
     name: String,
     time: u64,
+    session: bool,
+    detail: Option<Box<str>>,
     computer: Option<Location>,
     folders: Vec<Folder>,
     index: HashMap<String, usize>,
@@ -140,26 +146,6 @@ fn folder_name(location: Option<&Location>) -> String {
 }
 
 impl Workspace {
-    fn machine<'a>(&'a self, place: Option<&'a Location>) -> (&'a str, &'a str) {
-        let fleet = &self.store.meta.fleet;
-        if let Some(l) = place
-            && let Some(exe) = fleet
-                .environment(l.target())
-                .filter(|e| e.computer_id == l.computer_id)
-            && exe.platform == "wsl"
-            && exe.get("discoveredOn").as_str().is_some()
-        {
-            return (&exe.id, &exe.name);
-        }
-        let id = place.map_or("unassigned", |l| l.computer_id.as_str());
-        let name = fleet
-            .computers
-            .iter()
-            .find(|c| c.id == id)
-            .map_or("Unavailable computer", |c| c.name.as_str());
-        (id, name)
-    }
-
     fn reminders(
         &self,
         rows: &mut Vec<Entry>,
@@ -244,6 +230,7 @@ impl Workspace {
         let search = !self.query.is_empty();
         let meta = &self.store.meta;
         let fleet = &meta.fleet;
+        let places = self.sidebar_places();
         let timeline = Timeline::new(meta);
         let sessions = meta
             .list("appSessions")
@@ -300,7 +287,8 @@ impl Workspace {
         let mut sections = Vec::<Bucket>::new();
         let mut indices = HashMap::new();
         let mut insert = |id: &str, location: Option<Location>, used: Option<u64>| {
-            let (computer, name) = self.machine(location.as_ref());
+            let computer = places.computer(location.as_ref());
+            let name = places.name(computer);
             let computer_id = computer.to_owned();
             let machine = name.to_owned();
             let session = used.and_then(|ms| timeline.at(ms));
@@ -322,11 +310,7 @@ impl Workspace {
                 };
                 if !history {
                     bucket.name = machine.clone();
-                    bucket.computer = location.as_ref().map(|l| Location {
-                        computer_id: l.computer_id.clone(),
-                        environment_id: l.target().to_owned(),
-                        ..Default::default()
-                    });
+                    bucket.computer = places.scratch(&bucket.key, None);
                 } else {
                     bucket.time = session.map(|s| s.start).or(used).unwrap_or_default();
                     bucket.name = if bucket.time == 0 {
@@ -335,20 +319,20 @@ impl Workspace {
                         self.calendar
                             .session_title(bucket.time, now, session.is_some())
                     };
-                    if multi
-                        && let Some(e) = session
-                            .and_then(|s| sessions.get(s.id))
-                            .and_then(|id| fleet.environment(id))
-                    {
-                        let place = Location {
-                            environment_id: e.id.clone(),
-                            computer_id: e.computer_id.clone(),
-                            ..Default::default()
-                        };
-                        bucket
-                            .name
-                            .push_str(&format!(" · {}", self.machine(Some(&place)).1));
+                    bucket.session = session.is_some();
+                    let recording_computer = session
+                        .and_then(|s| sessions.get(s.id))
+                        .and_then(|id| fleet.environment(id))
+                        .map(|e| places.recorder(e));
+                    if multi && let Some(name) = recording_computer {
+                        bucket.name.push_str(" · ");
+                        bucket.name.push_str(name);
                     }
+                    bucket.detail = Some(
+                        self.calendar
+                            .session_detail(bucket.time, bucket.session, recording_computer)
+                            .into(),
+                    );
                 }
                 sections.push(bucket);
                 i
@@ -374,15 +358,9 @@ impl Workspace {
                         if !search {
                             return true;
                         }
-                        let path = s.location.as_ref().map(|l| l.path.as_str()).unwrap_or("");
-                        let computer = self
-                            .store
-                            .meta
-                            .fleet
-                            .computers
-                            .iter()
-                            .find(|c| c.id == s.computer_id)
-                            .map_or("", |c| c.name.as_str());
+                        let place = places.scratch(&s.computer_id, s.location.as_ref());
+                        let path = place.as_ref().map_or("", |p| p.path.as_str());
+                        let computer = places.name(places.computer(place.as_ref()));
                         [self.scratch_title(d).as_str(), path, computer]
                             .join(" ")
                             .to_lowercase()
@@ -400,17 +378,7 @@ impl Workspace {
                 let Some(s) = d.scratch.as_ref() else {
                     continue;
                 };
-                let place = s.location.clone().or_else(|| {
-                    fleet
-                        .environments
-                        .iter()
-                        .find(|e| e.computer_id == s.computer_id)
-                        .map(|e| Location {
-                            computer_id: e.computer_id.clone(),
-                            environment_id: e.id.clone(),
-                            ..Default::default()
-                        })
-                });
+                let place = places.scratch(&s.computer_id, s.location.as_ref());
                 insert(d.id(), place, None);
             }
         }
@@ -422,6 +390,9 @@ impl Workspace {
                 kind: Header::Pinned,
                 key: key.clone(),
                 name: "Pinned".into(),
+                detail: None,
+                machine: None,
+                show_machine: false,
                 place: None,
                 source: String::new(),
                 scope: String::new(),
@@ -452,13 +423,18 @@ impl Workspace {
         for mut section in sections {
             let scope = format!("section-{}", section.key);
             rows.push(Entry::Group {
-                kind: if history {
+                kind: if !history {
+                    Header::Computer
+                } else if section.session {
                     Header::Session
                 } else {
-                    Header::Computer
+                    Header::Day
                 },
                 key: scope.clone(),
                 name: section.name,
+                detail: section.detail,
+                machine: None,
+                show_machine: false,
                 place: section.computer.map(Box::new),
                 source: section.key,
                 scope: String::new(),
@@ -470,7 +446,7 @@ impl Workspace {
                 && section
                     .folders
                     .iter()
-                    .map(|f| self.machine(f.place.as_ref()).0)
+                    .map(|f| places.computer(f.place.as_ref()))
                     .collect::<HashSet<_>>()
                     .len()
                     > 1;
@@ -481,15 +457,15 @@ impl Workspace {
             );
             for mut folder in section.folders {
                 let key = format!("{}-{}", scope, folder.key);
-                if several {
-                    folder.title.push_str(&format!(" · {}", folder.machine))
-                }
                 rows.push(Entry::Group {
                     kind: Header::Folder,
                     key: key.clone(),
                     source: folder.key,
                     scope: scope.clone(),
                     name: folder.title,
+                    detail: None,
+                    machine: Some(folder.machine.into()),
+                    show_machine: several,
                     place: folder.place.map(Box::new),
                 });
                 if !visible(&key) {

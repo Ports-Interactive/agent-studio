@@ -150,5 +150,59 @@ pub fn journey() {
     assert_eq!(call(&restarted, "load_drafts", json!({})), drafts);
     assert_eq!(invocations(), 1);
     restarted.shutdown();
+    rapid_relaunch(&root, &bin, connection);
     println!("Verified native host crash, manual reconnect and single delivery.");
+}
+
+fn rapid_relaunch(root: &std::path::Path, bin: &std::path::Path, connection: &str) {
+    let start = || Client::start_with_cli_dir(root, bin);
+    // An independent writer that has no window lease remains protected.
+    let foreign = fs::File::options()
+        .read(true)
+        .write(true)
+        .open(root.join("host.lock"))
+        .unwrap();
+    foreign.try_lock().unwrap();
+    assert!(start().err().unwrap().contains("already open"));
+    drop(foreign);
+
+    let old = start().unwrap();
+    call(&old, "open_workspace", json!({}));
+    let turn = old.request("run_agent", request("codex", &id(), connection, "[hold]"));
+    assert_eq!(crate::until(&turn, "progress")["text"], "Waiting for input");
+    let drafts = json!({"version":1,"drafts":[{"key":"new","text":"last write before exit","updatedAt":20}]});
+    fs::File::create_new(bin.join("hold-save_drafts")).unwrap();
+    let busy = old.request("save_drafts", json!({"drafts":drafts}));
+    let started = Instant::now();
+    while !bin.join("held-save_drafts").exists() {
+        assert!(started.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // This read uses no storage. A hung disk must not prevent the reload
+    // command from restoring a live editor and its one existing stream.
+    call(&old, "native_reload", json!({"preserveFeeds":true}));
+    assert_eq!(call(&old, "app_session", json!({}))["reloaded"], true);
+    drop(old); // abrupt window loss, no graceful Client::shutdown
+    std::thread::scope(|scope| {
+        let (send, receive) = std::sync::mpsc::channel();
+        scope.spawn(move || send.send(start()).unwrap());
+        let at = Instant::now();
+        let waiting = bin.join("waiting-for-retirement");
+        while !waiting.exists() && at.elapsed() < Duration::from_secs(15) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let pending = receive.try_recv();
+        fs::remove_file(bin.join("hold-save_drafts")).unwrap();
+        assert!(waiting.exists(), "new helper skipped the retiring writer");
+        assert!(matches!(pending, Err(std::sync::mpsc::TryRecvError::Empty)));
+        let fresh = receive
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap()
+            .unwrap();
+        assert_eq!(done(&busy), Ok(Value::Null));
+        assert_eq!(call(&fresh, "load_drafts", json!({})), drafts);
+        assert_eq!(call(&fresh, "live_runs", json!({})), json!([]));
+        assert!(start().err().unwrap().contains("already open"));
+        fresh.shutdown();
+    });
 }

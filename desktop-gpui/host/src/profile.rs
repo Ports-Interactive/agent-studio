@@ -575,9 +575,44 @@ pub(super) fn configure(
     Ok(())
 }
 
+/// The window lease refuses a second running app. This separate handover
+/// serializes service processes when the *previous window* died before its
+/// child could drain the persistence queue and release owned processes.
+/// Rust drops fields in declaration order, releasing host.lock first.
+pub(super) struct Writer {
+    _profile: File,
+    _handover: File,
+}
+
+fn handover(root: &Path) -> Result<File, String> {
+    let path = root.join("tmp").join("retiring.lock");
+    if path.try_exists().map_err(|_| CANNOT_OPEN)? && !plain(&path, false) {
+        return Err(WRONG.into());
+    }
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(3);
+    }
+    let lock = options.open(path).map_err(|_| CANNOT_OPEN)?;
+    // Only this child, never the UI thread, may wait on the retiring owner.
+    // A writer without this protocol must still fail the try_lock below.
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => {
+            recovery::handover_wait();
+            lock.lock().map_err(|_| CANNOT_OPEN)?;
+        }
+        Err(_) => return Err(CANNOT_OPEN.into()),
+    }
+    Ok(lock)
+}
+
 /// Called before any workspace or CLI service starts. A manual invocation outside the
 /// isolated child context cannot produce a host.
-pub(super) fn enter(root: &Path, window: u32, cli_dir: Option<PathBuf>) -> Result<File, String> {
+pub(super) fn enter(root: &Path, window: u32, cli_dir: Option<PathBuf>) -> Result<Writer, String> {
     if !root.is_absolute()
         || window == 0
         || window == std::process::id()
@@ -602,6 +637,7 @@ pub(super) fn enter(root: &Path, window: u32, cli_dir: Option<PathBuf>) -> Resul
         Mode::Private
     };
     let root = prepare(root)?;
+    let handover = handover(&root)?;
     let path = root.join("host.lock");
     if path.exists() && !plain(&path, false) {
         return Err(WRONG.into());
@@ -627,7 +663,10 @@ pub(super) fn enter(root: &Path, window: u32, cli_dir: Option<PathBuf>) -> Resul
         .map_err(|_| "A profile is already open")?;
     WINDOW.set(window).map_err(|_| "A window is already open")?;
     ROOT.set(root).map_err(|_| "A profile is already open")?;
-    Ok(lock)
+    Ok(Writer {
+        _profile: lock,
+        _handover: handover,
+    })
 }
 
 #[cfg(test)]

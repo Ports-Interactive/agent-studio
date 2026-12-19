@@ -19,6 +19,8 @@ use tokio::task::JoinSet;
 fn ordered(command: &str) -> bool {
     // These calls hold the storage lock, but crossing a lock is not FIFO across worker
     // tasks. Preserve submit order, including a read the next message depends on.
+    // app_session reads an in-memory OnceLock and the open chat only. Keep
+    // window recovery responsive even when an in-flight save has stalled.
     matches!(
         command,
         "open_workspace"
@@ -41,7 +43,6 @@ fn ordered(command: &str) -> bool {
             | "load_drafts"
             | "save_drafts"
             | "get_installation"
-            | "app_session"
             | "export_workspace"
             | "workflow_file_read"
             | "workflow_file_write"

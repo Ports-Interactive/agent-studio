@@ -4,6 +4,14 @@
 use super::{cli_directory, mode, plain, Mode, ROOT};
 use std::{fs, path::Path, sync::OnceLock, time::Duration};
 
+pub(super) fn handover_wait() {
+    if let Some(dir) = cli_directory()
+        .filter(|d| d.is_absolute() && plain(d, true) && plain(&d.join(".studio-recovery"), false))
+    {
+        let _ = fs::File::create_new(dir.join("waiting-for-retirement"));
+    }
+}
+
 pub(crate) struct Fault {
     dir: &'static Path,
     command: &'static str,

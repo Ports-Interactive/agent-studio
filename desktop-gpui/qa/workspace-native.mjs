@@ -461,7 +461,8 @@ async function paired() {
   const { pwaFixture } = await import('../relay-client/tests/fixture.mjs');
   const { exerciseViewer } = await import('./workspace-web.mjs');
   const groups = process.argv.includes('--sidebar-groups');
-  const relay = await pwaFixture(groups ? { answer: 60_000 } : undefined);
+  const reader = process.argv.includes('--reading');
+  const relay = await pwaFixture(groups || reader ? { answer: 60_000 } : undefined);
   try {
     if (replyJourney && !process.argv.includes('--web-only')) {
       await replyJourney({
@@ -697,7 +698,19 @@ async function paired() {
         until: async (...args) => { await until(...args); return frame.state; } });
       if (process.argv.includes('--native-only')) return;
     }
-    if (groups) {
+    if (reader) {
+      const { seedReading, reading } = await import('../src/scroll/journey.mjs');
+      const fixture = await seedReading(relay);
+      if (!process.argv.includes('--web-only')) {
+        await reading({
+          fixture, name: 'desktop', press, input, shot, send,
+          until: async (...args) => { await until(...args); return frame.state; },
+        });
+      }
+      if (!process.argv.includes('--native-only')) {
+        await exerciseViewer({ relay, out, until, press, send, saved, shot, reading: fixture });
+      }
+    } else if (groups) {
       const { nativeGroups } = await import('../src/workspace/sidebar/groups.mjs');
       const fixture = await nativeGroups({
         service: relay, press, input, shot, saved,
@@ -1266,6 +1279,7 @@ try {
     process.argv.includes('--paired-limits') ||
     process.argv.includes('--sidebar') ||
     process.argv.includes('--sidebar-groups') ||
+    process.argv.includes('--reading') ||
     process.argv.includes('--navigation') ||
     process.argv.includes('--usage') ||
     process.argv.includes('--paired') ||
@@ -1458,6 +1472,7 @@ try {
         '--paired-limits',
         '--sidebar',
         '--sidebar-groups',
+        '--reading',
         '--navigation',
         '--usage',
         '--paired',

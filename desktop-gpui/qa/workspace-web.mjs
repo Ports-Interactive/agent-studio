@@ -541,6 +541,15 @@ export async function exerciseViewer(desktop) {
         console.log(name, 'persisted Markdown, Unicode code copy and console exclusion passed');
         continue;
       }
+      if (desktop.reading) {
+        const { reading } = await import('../src/scroll/journey.mjs');
+        await reading({
+          fixture: desktop.reading, page, name, until, press: button, shot: screen,
+          send: async (prompt) => { await type(prompt); await button('submit'); },
+        });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--sidebar-groups')) {
         const { viewerGroups } = await import('../src/workspace/sidebar/groups.mjs');
         await viewerGroups({ desktop, page, button, until, screen, name });

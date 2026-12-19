@@ -35,7 +35,7 @@ export async function handoff(driver) {
   };
   await send(first);
   await until(
-    (s) => s.messages === 2 && s.outcome === 'running' && !s.saving,
+    (s) => s.messages === 2 && s.outcome === 'running' && s.composition.handoff && !s.saving,
     'Start a background workflow',
   );
   const before = await disk(

@@ -44,6 +44,8 @@ struct Server {
     turn: String,
     catalog: bool,
     goal: Value,
+    sleeping: Option<String>,
+    rejected: bool,
 }
 
 impl Server {
@@ -123,6 +125,15 @@ impl Server {
         self.end("completed");
     }
 
+    fn sleep(&mut self) {
+        let rest = id();
+        self.update(
+            "item/started",
+            json!({"item":{"id":rest,"type":"sleep","durationMs":43200000}}),
+        );
+        self.sleeping = Some(rest);
+    }
+
     fn scenario(&self, input: &Value, planning: bool) {
         let latest = input
             .as_array()
@@ -131,7 +142,17 @@ impl Server {
             .rev()
             .find_map(|v| v["text"].as_str())
             .unwrap_or_default();
-        if latest.contains("[hold]") {
+        if latest.contains("[persistent-wake]") {
+            self.message("The report has started.", "commentary");
+            self.dynamic(
+                "next",
+                "update_up_next",
+                json!({
+                    "status":"I will check the next report.",
+                    "history_summary":"Started the first report."
+                }),
+            );
+        } else if latest.contains("[hold]") {
             self.message("Waiting for input", "commentary");
         } else if latest.contains("[schema-ok]") {
             self.message(
@@ -459,6 +480,54 @@ impl Server {
             }
             "turn/steer" => {
                 assert_eq!(params["expectedTurnId"], self.turn);
+                if let Some(rest) = self.sleeping.as_ref() {
+                    assert_eq!(params["threadId"], self.thread);
+                    let images = params["input"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|v| {
+                            v["type"] == "image"
+                                && v["url"]
+                                    .as_str()
+                                    .is_some_and(|url| url.starts_with("data:image/png;base64,"))
+                        })
+                        .count();
+                    record(
+                        "CODEX_HOME",
+                        json!({"method":method,"threadId":self.thread,
+                        "turnId":self.turn,"images":images,"accepted":self.rejected}),
+                    );
+                    if !self.rejected {
+                        self.rejected = true;
+                        send(
+                            json!({"id":rpc,"error":{"code":-32600,"message":"The turn takes no input now"}}),
+                        );
+                        return;
+                    }
+                    answer(json!({"turnId":self.turn}));
+                    self.update(
+                        "item/completed",
+                        json!({"item":{"id":rest,"type":"sleep",
+                        "durationMs":43200000,"startedAtMs":1000,"completedAtMs":4000}}),
+                    );
+                    self.sleeping = None;
+                    // A steer becomes a userMessage in Codex. That event
+                    // invalidates the preceding action for the next sleep.
+                    self.update(
+                        "item/completed",
+                        json!({"item":{
+                            "id":id(),"type":"userMessage","content":params["input"]
+                        }}),
+                    );
+                    if images > 0 {
+                        self.message("Received the image.", "commentary");
+                        self.sleep();
+                    } else {
+                        self.finish();
+                    }
+                    return;
+                }
                 answer(json!({"turnId":self.turn}));
                 self.finish();
             }
@@ -470,6 +539,16 @@ impl Server {
             "" => {
                 let result = &message["result"];
                 match rpc.as_str().unwrap() {
+                    "next" => {
+                        assert_eq!(result["success"], true);
+                        self.rejected = false;
+                        self.update("item/completed",json!({"item":{"type":"dynamicToolCall",
+                            "id":"next","tool":"update_up_next","status":"completed","success":true,
+                            "arguments":{"status":"I will check the next report.","history_summary":"Started the first report."}
+                        }}));
+                        self.sleep();
+                        return;
+                    }
                     "question" => {
                         assert_eq!(result["answers"]["paint"]["answers"], json!(["Blue"]))
                     }
@@ -587,6 +666,8 @@ pub fn run() {
             .join(".fixture-catalog")
             .is_file(),
         goal: Value::Null,
+        sleeping: None,
+        rejected: false,
     };
     for line in io::stdin().lock().lines() {
         server.respond(serde_json::from_str(&line.unwrap()).unwrap());

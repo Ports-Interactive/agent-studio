@@ -446,6 +446,13 @@ async function paired() {
   const groups = process.argv.includes('--sidebar-groups');
   const relay = await pwaFixture(groups ? { answer: 60_000 } : undefined);
   try {
+    if (process.argv.includes('--persistent') && !process.argv.includes('--web-only')) {
+      const { persistent } = await import('./persistent.mjs');
+      await persistent({name:'desktop', profile, press, saved, input, shot, attach: async () => { await pickNativeImage(); await resizeAfterPicker(); },
+        send: async text => { await press('composer-text'); await type(text); await press('submit'); },
+        state:()=>frame.state, until:async (...args)=>{await until(...args);return frame.state;} });
+      if (process.argv.includes('--native-only')) return;
+    }
     if (process.argv.includes('--takeover') && !process.argv.includes('--web-only')) {
       const { handoff } = await import('./handoff.mjs');
       await handoff({name:'desktop', profile, press, saved, input, shot, send, state:()=>frame.state,
@@ -973,7 +980,7 @@ async function forms() {
   assert(!/Horizon|Enter a project|requestedSchema/.test(JSON.stringify(result)));
 }
 
-async function attachments() {
+async function pickNativeImage() {
   // Drive only this synthetic GPUI process and its own Windows common dialog.
   // No keys, clipboard, screenshots or listings from other windows.
   const data = readFileSync(resolve(top, '../static/icons/icon-192.png'));
@@ -1032,19 +1039,10 @@ async function attachments() {
   // BM_CLICK does not reactivate the owner like a foreground mouse click.
   await desktop.activate(handle);
   assert(!(await desktop.windows(pid)).some((w) => w.visible && w.window === dialog.window));
-  const hash = createHash('sha256').update(data).digest('hex');
-  assert(!existsSync(join(profile, 'images', hash)), 'An unsent image must stay in memory');
-  await shot('attached');
-  if (process.argv.includes('--composition')) {
-    const { nativeImageDraft } = await import('../src/composition/journey.mjs');
-    await nativeImageDraft({ until, state: () => frame.state, press, type, input, shot });
-    assert(!existsSync(join(profile, 'images', hash)), 'Draft switch must keep images in memory');
-  }
-  await press('preview-0');
-  await until((s) => s.preview, 'Preview attachment');
-  await shot('preview');
-  await press('close-picture');
-  await until((s) => !s.preview, 'Dismiss native preview');
+  return data;
+}
+
+async function resizeAfterPicker() {
   const {
     window: win,
     state: { scale, width },
@@ -1058,6 +1056,24 @@ async function attachments() {
     (s) => Math.abs(s.width - 920) < 1 && s.controls.submit?.[0] < 920,
     'Resize before sending',
   );
+}
+
+async function attachments() {
+  const data = await pickNativeImage();
+  const hash = createHash('sha256').update(data).digest('hex');
+  assert(!existsSync(join(profile, 'images', hash)), 'An unsent image must stay in memory');
+  await shot('attached');
+  if (process.argv.includes('--composition')) {
+    const { nativeImageDraft } = await import('../src/composition/journey.mjs');
+    await nativeImageDraft({ until, state: () => frame.state, press, type, input, shot });
+    assert(!existsSync(join(profile, 'images', hash)), 'Draft switch must keep images in memory');
+  }
+  await press('preview-0');
+  await until((s) => s.preview, 'Preview attachment');
+  await shot('preview');
+  await press('close-picture');
+  await until((s) => !s.preview, 'Dismiss native preview');
+  await resizeAfterPicker();
   await press('submit');
   await until(
     (s) => !s.draft && !s.attachments && !s.saving && s.outcome === 'complete',
@@ -1137,6 +1153,7 @@ try {
     process.argv.includes('--relay-lifecycle') ||
     process.argv.includes('--instructions') || process.argv.includes('--compaction') ||
     process.argv.includes('--idle-compact') || process.argv.includes('--queue') || process.argv.includes('--takeover') ||
+    process.argv.includes('--persistent') ||
     process.argv.includes('--folders') ||
     process.argv.includes('--composition') ||
     process.argv.includes('--contexts') ||
@@ -1321,6 +1338,7 @@ try {
         '--idle-compact',
         '--queue',
         '--takeover',
+        '--persistent',
         '--administration',
         '--sync-recovery',
         '--relay-lifecycle',

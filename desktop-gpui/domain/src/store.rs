@@ -893,10 +893,16 @@ impl Store {
         let Some(chat) = self.chats.get_mut(&live.chat_id) else {
             return Update::Ignored;
         };
-        let Some(message) = Arc::make_mut(chat).messages.get_mut(live.index) else {
+        if !chat
+            .messages
+            .get(live.index)
+            .is_some_and(|m| live.activity.owns(m))
+        {
             return Update::Ignored;
-        };
-        let result = live.activity.apply(Arc::make_mut(message), event);
+        }
+        let result = live.activity.apply_current(event, || {
+            Arc::make_mut(&mut Arc::make_mut(chat).messages[live.index])
+        });
         if result.persisted() {
             self.revision += 1;
             self.local = self.revision;

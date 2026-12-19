@@ -282,6 +282,50 @@ fn send(s: &mut Store, id: &str) -> Run {
         .unwrap()
 }
 #[test]
+fn writing_a_question_does_not_detach_an_in_flight_snapshot() {
+    let (mut s, _, id) = fixture();
+    let run = send(&mut s, &id).run_id;
+    let initial = s.snapshot(&id).unwrap();
+    let revision = s.revision();
+    s.saved(revision);
+    let draft = |n| {
+        serde_json::from_value::<Event>(json!({
+            "kind":"questiondraft",
+            "questionDraft":{"id":"tool","revision":n,"questions":[{"question":"Writing"}]}
+        }))
+        .unwrap()
+    };
+    for n in 1..=20 {
+        assert!(matches!(s.apply(&run, draft(n)), Update::QuestionDraft {
+            details: Some(item), ..
+        } if item["revision"] == n));
+        assert!(Arc::ptr_eq(&initial, &s.snapshot(&id).unwrap()));
+    }
+    for signal in [Event::SkillsChanged, Event::Takeover] {
+        let update = s.apply(&run, signal);
+        assert!(!update.persisted() && update != Update::Ignored);
+    }
+    assert!(!s.unsaved());
+    assert_eq!(s.revision(), revision);
+    assert!(Arc::ptr_eq(&initial, &s.snapshot(&id).unwrap()));
+    assert_eq!(s.apply(&new_id(), draft(21)), Update::Ignored);
+
+    let receipt = json!({"id":new_id(),"revision":1,"status":"pending","questions":[]});
+    let event = Event::Question {
+        question: receipt,
+        draft: Some("tool".into()),
+    };
+    assert_eq!(s.apply(&run, event), Update::Changed);
+    assert!(s.unsaved_chat(&id));
+    assert!(!Arc::ptr_eq(&initial, &s.snapshot(&id).unwrap()));
+    let saved = s.get(&id).unwrap().running().unwrap();
+    assert_eq!(saved.list("questions").len(), 1);
+    assert!(!serde_json::to_string(saved).unwrap().contains("Writing"));
+    s.finish(&run, Status::Cancelled, None, None, 10).unwrap();
+    assert_eq!(s.apply(&run, draft(22)), Update::Ignored);
+}
+
+#[test]
 fn snoozes_wait_for_a_new_start_and_are_invalidated_by_the_last_message() {
     let (mut s, id, other) = fixture();
     assert!(!s.set_snooze(&id, Some(1)));

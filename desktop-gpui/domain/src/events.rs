@@ -321,11 +321,38 @@ impl Activity {
         }
     }
     pub fn apply(&mut self, message: &mut Message, event: Event) -> Update {
-        if !message.running() || message.run_id.as_deref() != Some(self.run.as_str()) {
+        if !self.owns(message) {
             return Update::Ignored;
         }
-        let m = message;
+        self.apply_current(event, || message)
+    }
+
+    pub(crate) fn owns(&self, message: &Message) -> bool {
+        message.running() && message.run_id.as_deref() == Some(self.run.as_str())
+    }
+
+    /// Only a durable event needs the writable message. A draft or signal
+    /// must preserve a concurrent save's shared conversation and block list.
+    pub(crate) fn apply_current<'a>(
+        &mut self,
+        event: Event,
+        edit: impl FnOnce() -> &'a mut Message,
+    ) -> Update {
         use Event::*;
+        let m = match event {
+            SkillsChanged => return Update::SkillsChanged,
+            QuestionDraft {
+                draft,
+                question_draft,
+            } => {
+                return Update::QuestionDraft {
+                    draft,
+                    details: question_draft,
+                };
+            }
+            Takeover => return Update::Takeover,
+            _ => edit(),
+        };
         match event {
             Text { text } => {
                 if let Some(at) = self.answer {
@@ -611,15 +638,7 @@ impl Activity {
                 }
                 Update::Changed
             }
-            SkillsChanged => Update::SkillsChanged,
-            QuestionDraft {
-                draft,
-                question_draft,
-            } => Update::QuestionDraft {
-                draft,
-                details: question_draft,
-            },
-            Takeover => Update::Takeover,
+            SkillsChanged | QuestionDraft { .. } | Takeover => unreachable!("transient event"),
         }
     }
 

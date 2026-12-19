@@ -140,7 +140,79 @@ function desktopFooter(s) {
   }
 }
 
-async function desktopZoom({ press, input, until, raw, saved, resize }, screen, first) {
+// The Codex fixture advertises the unknown “Fixture” model. Its CPU
+// fallback must not replace the print + version on a known product.
+async function versionedModel(driver, screen) {
+  const { until, press, page, input } = driver;
+  const select = (provider) => preferences({
+    ...driver,
+    async press(id) {
+      await press(id);
+      if (page || id !== 'location-2') return;
+      // The measured agent popup can show fewer than two rows at 300%.
+      // Reveal the target in the virtual list before looking for its bounds.
+      await until((s) => s.composition.agentOpen, 'Open the zoomed account picker');
+      input(provider === 'claude' ? 'end' : 'home');
+    },
+  }).select(provider);
+  const first = await until((s) => s.controls.model && s.models > 0, 'Model catalog');
+  if (first.provider !== 'claude') await select('claude');
+  // Use the explicit Opus entry in the synthetic CLI's discovered
+  // catalog. A bare "CLI default" keeps the generic icon.
+  await press('model');
+  await until((s) => s.controls['model-item-1'], 'Opus in the model picker');
+  await screen('models');
+  await press('model-item-1');
+  await until((s) => !s.composition.picker && s.composition.modelIndex === 1,
+    'Explicit model picked');
+  const s = await until(
+    // The offline fallback can supply a family before the CLI supplies
+    // its version. Wait for the actual versioned mark in both cases.
+    (s) => s.provider === 'claude' && s.controls.model &&
+      s.controls['model-art']?.[2] > s.controls['model-art']?.[3],
+    'Resolved Opus 5 badge',
+  );
+  const row = [
+    'plan-mode', 'fast-mode', 'attach-image', 'templates', 'model', 'effort', 'submit',
+  ];
+  inside(s, row, s.controls['chat-card']);
+  const [, top, , side] = s.controls.submit;
+  let right = 0;
+  for (const key of row) {
+    const [x, y, w, h] = s.controls[key];
+    assert(Math.abs(y + h / 2 - top - side / 2) <= 1, key + ' stays on the send row');
+    assert(x >= right - 1, key + ' must not overlap another tool');
+    right = x + w;
+  }
+  inside(s, ['model-art'], s.controls.model);
+  const [, , width, height] = s.controls['model-art'];
+  const scale = s.appearance.zoom;
+  assert(height >= 31 * scale && width >= height + 12 * scale,
+    'Space for the full print and version at ' + scale + '×: ' + [width, height]);
+  await screen('model-opus-5');
+  await select('codex');
+  const fallback = await until(
+    (s) => s.provider === 'codex' && s.controls.model && !s.controls['model-art'],
+    'Generic icon for the unknown Codex fixture model',
+  );
+  inside(fallback, ['model', 'submit'], fallback.controls['chat-card']);
+}
+
+function replyFooter(s, id) {
+  const time = 'time-' + id;
+  const center = (key) => s.controls[key][1] + s.controls[key][3] / 2;
+  const file = Object.keys(s.controls).find((key) =>
+    key.startsWith('work-Files-') && Math.abs(center(time) - center(key)) <= 2,
+  );
+  assert(file, 'Files stays beside reply time');
+  const keys = [time, file, 'time-report-' + id, 'fork-' + id];
+  inside(s, keys, s.reader.bounds);
+  for (const key of keys)
+    assert(Math.abs(center(time) - center(key)) <= 2, key + ' stays on one line');
+  return s.controls[time][1] - s.reader.bounds[1];
+}
+
+async function desktopZoom({ press, input, until, raw, saved, resize, automation }, screen, first) {
   const menu = async () => {
     await press('open-nav');
     const open = await until(
@@ -196,6 +268,38 @@ async function desktopZoom({ press, input, until, raw, saved, resize }, screen, 
   await ask('Zoomed desktop', false);
   const answer = await ask('[prose] Read a long answer', true);
   await screen('zoom-300-reply');
+  const id = saved().chats[0].messages.at(-1).id;
+  const tail = await until(
+    (s) => s.feed.tail && s.controls['fork-' + id] && s.controls['time-' + id],
+    'Footer reached the bottom of the transcript',
+  );
+  assert(replyFooter(tail, id) >= 21 * zoom, 'Room for an answer line above the footer');
+  const inspect = automation();
+  inspect('activate');
+  const tree = inspect();
+  for (const label of ['Reply time, usage and cost', 'Time report', 'Files edited 0', 'Fork from here']) {
+    const disclosure = label === 'Reply time, usage and cost' || label === 'Files edited 0';
+    assert(
+      tree.controls.some((c) =>
+        c.name === label && c.visible && c.enabled && c.role === 'ControlType.Button' &&
+        (disclosure ? c.expandable && !c.expanded && !c.invoke : c.invoke)),
+      'Accessible at 300%: ' + label,
+    );
+  }
+  await press('time-' + id);
+  await until((s) => s.controls['work-Receipt-' + id], 'Show the reply receipt');
+  await press('time-' + id);
+  await until((s) => !s.controls['work-Receipt-' + id], 'Dismiss the receipt');
+  // Opening a disclosure deliberately parks the reader. At the bottom
+  // it has no jump button and is no longer following. The visible anchor
+  // must remain where it was before the receipt opened.
+  const restored = await until(
+    (s) => s.reader?.height > 0 && !s.reader.glide &&
+      Math.abs(s.feed.position - s.feed.max) < 1 && s.controls['time-' + id],
+    'Reader settled on the last line after folding the receipt',
+  );
+  assert(Math.abs(restored.controls['time-' + id][1] - tail.controls['time-' + id][1]) < 1,
+    'Receipt disclosure keeps the reading position');
   const [x, y, w, h] = answer.reader.bounds;
   input('wheel', x + w * 0.65, y + h * 0.58, 600);
   const earlier = await until(
@@ -216,6 +320,7 @@ async function desktopZoom({ press, input, until, raw, saved, resize }, screen, 
     'Minimum window preserves a reading area',
   );
   await screen('zoom-300-minimum');
+  replyFooter(mini, id);
   inside(mini, ['open-nav', 'Minimize', 'Maximize', 'Close', 'editor-scroll']);
   const drawer = await menu();
   const [left, top] = drawer.controls['phone-nav'];
@@ -626,6 +731,7 @@ export async function appearanceProduct(driver) {
   await persisted((s, d) => !s && d.mode === 'dark', 'Sparse appearance after reset');
   await visit('Chats');
   if (page) {
+    await versionedModel(driver, screen);
     assert.equal(
       await page.evaluate(() => window.fontRequests),
       0,
@@ -649,7 +755,10 @@ export async function appearanceProduct(driver) {
           inside(s, ids);
           assert(s.controls['chat-card']);
           inside(s, ids, s.controls['chat-card']);
-          if (expected === 3) await desktopZoom(driver, screen, s);
+          if (expected === 3) {
+            await versionedModel(driver, screen);
+            await desktopZoom(driver, screen, s);
+          }
         }
       }
       input('zoomreset');

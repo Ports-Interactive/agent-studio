@@ -58,6 +58,8 @@ use studio_domain::{Chat, Message, Status};
 #[derive(Clone, Copy)]
 pub struct Style {
     pub compact: bool,
+    /// A short zoomed desktop keeps reply actions on the status line.
+    pub short_footer: bool,
     /// Already scaled in the surrounding chat.
     pub size: f32,
     pub motion: bool,

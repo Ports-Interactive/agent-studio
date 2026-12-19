@@ -204,6 +204,7 @@ impl Studio {
         let chat = ws.selected()?;
         let style = Style {
             compact,
+            short_footer: Self::short_desktop(w),
             size: self.chat_size,
             motion: self.motion,
         };

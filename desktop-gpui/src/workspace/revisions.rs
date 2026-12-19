@@ -178,12 +178,36 @@ impl Studio {
         cx: &Context<Self>,
         action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
+        self.history_button((id, name, glyph), disabled, false, cx, action)
+    }
+    fn history_button(
+        &self,
+        item: (String, &'static str, &'static str),
+        disabled: bool,
+        short: bool,
+        cx: &Context<Self>,
+        action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
+        let (id, name, glyph) = item;
         let p = palette();
         let button = if disabled {
-            row().id(SharedString::from(id)).opacity(0.5).flex_none()
+            row()
+                .id(SharedString::from(id))
+                .role(gpui_kit::Role::Button)
+                .aria_label(name)
+                .aria_disabled(true)
+                .opacity(0.5)
+                .flex_none()
         } else {
             self.action(id, name, cx, action)
         };
+        if short {
+            return button
+                .justify_center()
+                .size(control_px(26.))
+                .tooltip(move |w, cx| Tooltip::new(name).build(w, cx))
+                .child(icon(glyph, 14., p.muted));
+        }
         button
             .min_h(control_px(25.))
             .px(zoom_px(2.))
@@ -195,14 +219,20 @@ impl Studio {
         &self,
         chat: &Conversation,
         m: &domain::Message,
+        footer: Option<Div>,
         cx: &Context<Self>,
     ) -> Div {
         let ws = self.ws();
-        let mut actions = row()
-            .w_full()
-            .flex_wrap()
-            .gap_x(zoom_px(14.))
-            .gap_y(zoom_px(4.));
+        // Reuse the wrapping status row on a short desktop so each
+        // operation keeps its keyboard position and its full hit area.
+        let short = footer.is_some();
+        let mut actions = footer.unwrap_or_else(|| {
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap_x(zoom_px(14.))
+                .gap_y(zoom_px(4.))
+        });
         if m.flag("filesUndone") {
             actions = actions.child(label("File edits undone", 12., palette().muted));
         } else if let Some(run) = m.run_id.clone()
@@ -210,11 +240,10 @@ impl Studio {
                 .as_array()
                 .is_some_and(|edits| !edits.is_empty())
         {
-            actions = actions.child(self.history_action(
-                format!("undo-edits-{}", m.id),
-                "Undo edits",
-                "undo-2",
+            actions = actions.child(self.history_button(
+                (format!("undo-edits-{}", m.id), "Undo edits", "undo-2"),
                 !ws.can_revise(chat),
+                short,
                 cx,
                 move |s, w, cx| s.undo_files_for(&run, w, cx),
             ));
@@ -223,20 +252,18 @@ impl Studio {
         let disabled = ws.revisions.locked(&chat.id)
             || ws.repos.locked(&chat.id)
             || ws.uploads.contains_key(&ws.key());
-        actions = actions.child(self.history_action(
-            format!("fork-{}", m.id),
-            "Fork from here",
-            "git-fork",
+        actions = actions.child(self.history_button(
+            (format!("fork-{}", m.id), "Fork from here", "git-fork"),
             disabled,
+            short,
             cx,
             move |s, w, cx| s.fork_chat(Some(&reply), w, cx),
         ));
         if self.can_retry_reply(&m.id, cx) && m.get("workflowDefinition").is_null() {
-            actions = actions.child(self.history_action(
-                "retry-reply".into(),
-                "Retry",
-                "rotate-ccw",
+            actions = actions.child(self.history_button(
+                ("retry-reply".into(), "Retry", "rotate-ccw"),
                 false,
+                short,
                 cx,
                 Self::retry_reply,
             ));

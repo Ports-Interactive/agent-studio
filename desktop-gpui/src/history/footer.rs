@@ -335,35 +335,40 @@ impl View<'_, '_> {
         let p = palette();
         let scope = self.scope.clone();
         let open = self.selected() == Some(&key);
-        let head = button(
-            SharedString::from(scope.id(&format!("tab:{key:?}"))),
-            format!("{title} {count}"),
-        )
-        .aria_expanded(open)
-        .children(self.history.mark(&scope, &key))
-        .max_w_full()
-        .justify_start()
-        .pl(zoom_px(6.))
-        .pr(zoom_px(8.))
-        .py(zoom_px(3.))
-        .min_h(control_px(if touch_controls() { 30. } else { 26. }))
-        .gap(zoom_px(6.))
-        .rounded(radius(6.))
-        .text_size(ui_px(11.))
-        .line_height(ui_px(16.))
-        .text_color(rgb(if open { p.txt } else { p.muted }))
-        .when(open, |d| d.bg(rgba(p.hover)))
-        .child(disclosure(open))
-        .child(icon(glyph, 13., p.muted))
-        .child(line(title.to_owned()))
-        .child(line(count).text_color(rgb(p.sub)).flex_none())
-        .when_some(current.filter(|_| !self.style.compact), |d, text| {
-            d.child(small(text.to_owned()).max_w(ui_px(220.)))
-        })
-        .on_click(self.cx.listener(move |state, _, _, cx| {
-            cx.stop_propagation();
-            state.tab(&scope, key.clone(), cx);
-        }));
+        let name = format!("{title} {count}");
+        let short = self.style.short_footer;
+        let tip = if short {
+            Some(tip.map_or_else(|| name.clone(), |tip| format!("{name}\n{tip}")))
+        } else {
+            tip
+        };
+        let head = button(SharedString::from(scope.id(&format!("tab:{key:?}"))), name)
+            .aria_expanded(open)
+            .children(self.history.mark(&scope, &key))
+            .max_w_full()
+            .justify_start()
+            .pl(zoom_px(6.))
+            .pr(zoom_px(8.))
+            .py(zoom_px(3.))
+            .min_h(control_px(if touch_controls() { 30. } else { 26. }))
+            .gap(zoom_px(6.))
+            .rounded(radius(6.))
+            .text_size(ui_px(11.))
+            .line_height(ui_px(16.))
+            .text_color(rgb(if open { p.txt } else { p.muted }))
+            .when(open, |d| d.bg(rgba(p.hover)))
+            .when(!short, |d| d.child(disclosure(open)))
+            .child(icon(glyph, 13., p.muted))
+            .when(!short, |d| d.child(line(title.to_owned())))
+            .child(line(count).text_color(rgb(p.sub)).flex_none())
+            .when_some(
+                current.filter(|_| !self.style.compact && !short),
+                |d, text| d.child(small(text.to_owned()).max_w(ui_px(220.))),
+            )
+            .on_click(self.cx.listener(move |state, _, _, cx| {
+                cx.stop_propagation();
+                state.tab(&scope, key.clone(), cx);
+            }));
         show_hint(head, tip).into_any_element()
     }
     fn plan_panel(&self) -> Div {

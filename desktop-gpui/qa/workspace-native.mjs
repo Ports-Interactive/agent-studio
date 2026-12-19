@@ -587,7 +587,9 @@ async function paired() {
     }
     if (process.argv.includes('--appearance-product') && !process.argv.includes('--web-only')) {
       const { appearanceProduct } = await import('./appearance-product.mjs');
+      const { client } = await import('./native-access.mjs');
       await appearanceProduct({
+        automation: () => client({ env, profile, out, pid, handle }),
         name: 'desktop', profile, input, press, shot, saved, start, shutdown,
         resize: async (targetWidth, targetHeight) => {
           const { window, state: { width, height, scale } } = frame;

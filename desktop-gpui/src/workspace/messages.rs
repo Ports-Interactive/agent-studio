@@ -559,7 +559,11 @@ impl Studio {
             top += column.map_or(4., |c| c.top);
         }
         if index + 1 == chat.messages.len() {
-            bottom += if compact { 4. } else { 8. };
+            if !user && !message.running() && Self::short_desktop(w) {
+                bottom = 3.;
+            } else {
+                bottom += if compact { 4. } else { 8. };
+            }
         }
         let mut body = col()
             .when_some(column, |d, column| d.w(px(column.width)))
@@ -798,8 +802,10 @@ impl Studio {
         let ws = self.ws();
         let p = palette();
         let settings = message.settings.as_ref().unwrap_or(&chat.settings);
+        let short_footer = Self::short_desktop(w) && !message.running();
         let style = crate::history::Style {
             compact,
+            short_footer,
             size: self.chat_size,
             motion: self.motion,
         };
@@ -979,15 +985,16 @@ impl Studio {
                     ));
                 }
                 details = details.child(
-                    self.reply_footer(turn, &mut reply, cx)
-                        .mt(zoom_px(4.))
+                    self.reply_footer(turn, &mut reply, short_footer, w, cx)
+                        .mt(zoom_px(if short_footer { -5. } else { 4. }))
                         .when(chat.id == ws.active, |d| {
                             d.relative()
                                 .child(self.chat().reader.marks.part(format!("footer-{key}")))
                         }),
                 );
-                if !message.running() && chat.id == ws.active && !ws.worker(cx) {
-                    details = details.child(self.reply_actions(chat, message, cx).mt(-zoom_px(2.)));
+                if !short_footer && !message.running() && chat.id == ws.active && !ws.worker(cx) {
+                    details =
+                        details.child(self.reply_actions(chat, message, None, cx).mt(-zoom_px(2.)));
                 }
             }
             let marked = row()
@@ -1013,6 +1020,8 @@ impl Studio {
         &self,
         turn: Turn<'_>,
         reply: &mut crate::history::Reply,
+        short: bool,
+        w: &Window,
         cx: &Context<Self>,
     ) -> Div {
         let Turn { chat, message, .. } = turn;
@@ -1022,7 +1031,7 @@ impl Studio {
             .w_full()
             .flex_wrap()
             .group("reply-controls")
-            .gap_x(zoom_px(6.))
+            .gap_x(zoom_px(if short { 3. } else { 6. }))
             .gap_y(zoom_px(2.));
         let mut shortcut = None;
         let requests = self.expand_interviews(&chat.id, message, cx);
@@ -1066,17 +1075,23 @@ impl Studio {
                 .map(|(r, id)| studio_usage::limit_totals(r.estimates.run(id)))
                 .unwrap_or_default();
             let mut description = format!("{elapsed}, {total}");
+            let icon_only = short && w.fully_visible_bounds().size.width < ui_px(315.);
             let mut summary = row()
                 .flex_wrap()
                 .min_w_0()
                 .gap_x(zoom_px(10.))
                 .gap_y(zoom_px(4.))
-                .child(label(elapsed, 11., if expanded { p.txt } else { p.muted }))
-                .child(label(total, 11., p.dim));
+                .when(!icon_only, |d| {
+                    d.child(label(elapsed, 11., if expanded { p.txt } else { p.muted }))
+                })
+                .when(!short, |d| d.child(label(total, 11., p.dim)));
             for limit in limits {
                 let text = format!("{} {}", limit.label, limit.value());
                 description.push_str(", ");
                 description.push_str(&text);
+                if short {
+                    continue;
+                }
                 let title = limit.title().map_or_else(
                     || limit.name(true),
                     |extra| format!("{} · {extra}", limit.name(true)),
@@ -1089,6 +1104,7 @@ impl Studio {
             }
             let id = chat.id.clone();
             let msg = message.id.clone();
+            let tip = short.then(|| format!("Reply time, usage and cost\n{description}"));
             controls = controls.child(
                 self.action(
                     format!("time-{msg}"),
@@ -1103,15 +1119,23 @@ impl Studio {
                 )
                 .aria_description(description)
                 .aria_expanded(expanded)
+                .when_some(tip, |d, tip| {
+                    d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                })
                 .min_h(control_px(26.))
                 .gap(zoom_px(6.))
-                .ml(-zoom_px(6.))
-                .pl(zoom_px(6.))
-                .pr(zoom_px(8.))
-                .py(zoom_px(3.))
+                .when(!icon_only, |d| {
+                    d.ml(-zoom_px(6.))
+                        .pl(zoom_px(6.))
+                        .pr(zoom_px(8.))
+                        .py(zoom_px(3.))
+                })
+                .when(icon_only, |d| d.w(control_px(26.)).justify_center())
                 .when(expanded, |d| d.bg(rgba(p.hover)))
                 .child(icon(
-                    if expanded {
+                    if short {
+                        "clock"
+                    } else if expanded {
                         "chevron-up"
                     } else {
                         "chevron-down"
@@ -1120,7 +1144,7 @@ impl Studio {
                     p.dim,
                 ))
                 .max_w_full()
-                .child(summary),
+                .when(!icon_only, |d| d.child(summary)),
             );
             let id = chat.id.clone();
             let msg = message.id.clone();
@@ -1133,7 +1157,7 @@ impl Studio {
                     move |s, w, cx| s.show_times(&id, Some(msg.clone()), w, cx),
                 )
                 .size(control_px(26.))
-                .when(!touch_controls(), |d| {
+                .when(!short && !touch_controls(), |d| {
                     d.opacity(0.)
                         .group_hover("reply-controls", |d| d.opacity(1.))
                         .focus_visible(|d| crate::controls::focus_ring(d.opacity(1.)))
@@ -1143,6 +1167,9 @@ impl Studio {
         controls = controls
             .children(std::mem::take(&mut reply.toggles))
             .children(shortcut);
+        if short && chat.id == self.ws().active && !self.ws().worker(cx) {
+            controls = self.reply_actions(chat, message, Some(controls), cx);
+        }
         let mut result = col()
             .w_full()
             .min_w_0()

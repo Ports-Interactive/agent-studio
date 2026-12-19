@@ -817,6 +817,7 @@ async function paired() {
       if (!process.argv.includes('--web-only')) {
         const { nativeKeys } = await import('../src/workspace/sidebar/keys.mjs');
         await nativeKeys({ env, profile, out, pid, handle, relay, press, type, input, shot,
+          raw: (text) => desktop.type(handle, text, 12),
           state: () => frame.state,
           focused: async () => (await desktop.focused(handle)).some(w => w.window === handle),
           until: async (...args) => { await until(...args); return frame.state; } });

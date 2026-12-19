@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as pause } from 'node:timers/promises';
 import { client } from '../../../qa/native-access.mjs';
+import { searchFields } from './search-fields.mjs';
 import { testDevice } from '../../../relay-client/tests/fixture.mjs';
 
 const row = (c) => 'open-' + c.id;
@@ -204,6 +205,7 @@ async function exercise({ relay, page, until, state, shot, press, type, focus, f
   );
   assert.equal((await state()).messages, 1);
   await shot('sidebar-keys-reopened');
+  return { one: row(one), two: row(two), title: two.title, draft: draft.length };
 }
 
 export async function nativeKeys(driver) {
@@ -219,7 +221,7 @@ export async function nativeKeys(driver) {
     );
     assert(matches[0].enabled && matches[0].visible, 'Focused item remains actionable');
   };
-  await exercise({
+  const fixture = await exercise({
     ...driver,
     focus: async (name) => {
       run('focus', name);
@@ -239,6 +241,7 @@ export async function nativeKeys(driver) {
       driver.input(action);
     },
   });
+  await searchFields({ ...driver, focused, fixture });
   console.log('Windows sidebar archive, reminder and draft keyboard journey passed');
 }
 
@@ -256,7 +259,7 @@ export async function viewerKeys(driver) {
       throw Error(name + ' expected focus ' + label + ', got ' + target, { cause: error });
     }
   };
-  await exercise({
+  const fixture = await exercise({
     ...driver,
     focus: async (label) => {
       await page.getByRole('button', { name: label, exact: true }).focus();
@@ -268,5 +271,6 @@ export async function viewerKeys(driver) {
     focused,
     key: (key) => page.keyboard.press(key),
   });
+  await searchFields({ ...driver, focused, fixture });
   console.log(name, 'sidebar archive, reminder and draft keyboard journey passed');
 }

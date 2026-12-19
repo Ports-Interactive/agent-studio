@@ -17,6 +17,8 @@ mod navigation;
 mod order;
 pub use navigation::*;
 pub use order::*;
+mod queue;
+pub use queue::*;
 mod parked;
 pub use parked::*;
 mod store;

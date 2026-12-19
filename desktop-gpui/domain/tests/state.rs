@@ -422,6 +422,163 @@ fn old_patch_never_acknowledges_new_data_and_light_restores_only_matching_work()
     assert!(!next.request().unwrap().to_string().contains("Private"));
 }
 #[test]
+fn only_the_execution_computer_dispatches_unless_the_peer_predates_shared_queues() {
+    let (mut s, id, _) = fixture();
+    let desktop = s.meta.fleet.environments[0].id.clone();
+    let phone = new_id();
+    let peer = new_id();
+    let first = send(&mut s, &id);
+    let one = s.queue_input(&id, " one ".into(), &phone, 28).unwrap();
+    let two = s.queue_input(&id, "two".into(), &desktop, 28).unwrap();
+    let three = s.queue_input(&id, "three".into(), &peer, 12).unwrap();
+    let items = s.queue(&id).collect::<Vec<_>>();
+    assert_eq!(
+        items.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+        ["one", "two", "three"]
+    );
+    assert_eq!(items[1].at, iso(29));
+    assert_eq!(items[2].at, iso(30));
+    let chat = s.get(&id).unwrap();
+    let owner = |device, native, queues| {
+        QueueOwner::for_chat(&s.meta.fleet, chat, device, native, |host| {
+            assert_eq!(host, desktop);
+            queues
+        })
+    };
+    for support in [None, Some(false), Some(true)] {
+        assert_eq!(owner(&desktop, true, support), QueueOwner::All);
+    }
+    for device in [&peer, &phone] {
+        for native in [false, true] {
+            assert_eq!(owner(device, native, None), QueueOwner::None);
+            assert_eq!(owner(device, native, Some(true)), QueueOwner::None);
+            let legacy = owner(device, native, Some(false));
+            assert!(
+                items
+                    .iter()
+                    .all(|item| legacy.sends(item) == (item.from == *device))
+            );
+        }
+    }
+    assert_eq!(
+        s.queue_actions(|_| QueueOwner::All),
+        QueueActions::default()
+    );
+    s.finish_message(&first.run_id, Status::Complete, None, None, 42)
+        .unwrap();
+    // A stored list can arrive out of order after syncing.
+    s.meta_mut().queued_messages.as_mut().unwrap().reverse();
+    assert_eq!(
+        s.queue_actions(|_| QueueOwner::None),
+        QueueActions::default()
+    );
+    assert_eq!(
+        s.queue_actions(|_| QueueOwner::Origin(&peer)).send,
+        [(id.clone(), three)]
+    );
+    assert_eq!(
+        s.queue_actions(|_| QueueOwner::All).send,
+        [(id.clone(), one.clone())]
+    );
+    let next = s.start_queued(&one, 48).unwrap();
+    assert_eq!(
+        s.queue_actions(|_| QueueOwner::All),
+        QueueActions::default()
+    );
+    assert!(s.start_queued(&one, 55).is_err());
+    s.finish_message(&next.run_id, Status::Complete, None, None, 56)
+        .unwrap();
+    assert_eq!(s.queue_actions(|_| QueueOwner::All).send, [(id, two)]);
+}
+
+#[test]
+fn a_rejected_account_mention_holds_only_that_message_and_returns_to_its_device() {
+    let (mut s, id, other) = fixture();
+    let origin = new_id();
+    let from = new_id();
+    let account = s.get(&id).unwrap().settings.connection_id.clone();
+    let mention = json!({"token":"@file","kind":"file","name":"file","path":"/project/file"});
+    let image = json!({"id": new_id(),"name":"project.png","hash":"ab".repeat(32),"mediaType":"image/png","bytes":51});
+    let first = send(&mut s, &id);
+    let one = s
+        .queue_input(
+            &id,
+            Input {
+                text: "Check @file".into(),
+                mentions: vec![mention.clone()],
+                mention_connection_id: account.clone(),
+                images: vec![image.clone()],
+                ..Default::default()
+            },
+            &origin,
+            101,
+        )
+        .unwrap();
+    let two = s.queue_input(&id, "then".into(), &from, 102).unwrap();
+    let next_settings = s.get(&other).unwrap().settings.clone();
+    s.edit(&id).unwrap().settings = next_settings;
+    s.finish_message(&first.run_id, Status::Complete, None, None, 200)
+        .unwrap();
+    let actions = s.queue_actions(|_| QueueOwner::All);
+    assert_eq!(actions.send, [(id.clone(), two.clone())]);
+    assert_eq!(actions.hold, [one.clone()].into());
+    s.hold_items(&actions.hold);
+    let next = s.start_queued(&two, 210).unwrap();
+    assert_eq!(next.chat.messages[2].text(), "then");
+    let rev = s.revision();
+    assert!(s.take_held(&id, &from).is_empty());
+    assert!(s.take_held(&other, &origin).is_empty());
+    assert_eq!(rev, s.revision());
+    let held = s.take_held(&id, &origin);
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].id, one);
+    let input = Input::from(&held[0]);
+    assert_eq!(input.mention_connection_id, account);
+    assert_eq!(input.mentions, [mention]);
+    assert_eq!(input.images, [image]);
+    assert!(s.take_held(&id, &origin).is_empty());
+}
+
+#[test]
+fn an_interrupted_remote_reply_holds_even_late_messages_on_the_host_and_never_resends_them() {
+    for status in [Status::Cancelled, Status::Error] {
+        let (mut s, id, _) = fixture();
+        let origin = new_id();
+        let peer = new_id();
+        let run = send(&mut s, &id);
+        s.queue_input(&id, "first".into(), &origin, 10).unwrap();
+        s.finish_message(&run.run_id, status, None, None, 100)
+            .unwrap();
+        s.queue_input(&id, "other".into(), &peer, 11).unwrap();
+        s.queue_input(&id, "second".into(), &origin, 12).unwrap();
+        assert_eq!(
+            s.queue_actions(|_| QueueOwner::None),
+            QueueActions::default()
+        );
+        let required = s.queue_actions(|_| QueueOwner::All);
+        assert_eq!(required.hold.len(), 3);
+        assert!(required.send.is_empty());
+        s.hold_items(&required.hold);
+        let run = send(&mut s, &id);
+        s.finish_message(&run.run_id, Status::Complete, None, None, 180)
+            .unwrap();
+        assert_eq!(
+            s.queue_actions(|_| QueueOwner::All),
+            QueueActions::default()
+        );
+        s.meta_mut().queued_messages.as_mut().unwrap().reverse();
+        let messages = s.take_held(&id, &origin);
+        assert_eq!(
+            messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+            ["first", "second"]
+        );
+        assert!(s.take_held(&id, &origin).is_empty());
+        assert_eq!(s.queue(&id).count(), 1);
+        assert_eq!(s.take_held(&id, &peer)[0].text, "other");
+    }
+}
+
+#[test]
 fn queue_never_disappears_after_errors_and_remains_per_chat() {
     let (mut s, a, b) = fixture();
     let from = new_id();

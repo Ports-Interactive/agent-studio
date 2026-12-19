@@ -868,6 +868,23 @@ impl Store {
         duration: Option<u64>,
         at: u64,
     ) -> Option<String> {
+        let id = self.finish_message(run_id, status, error, duration, at)?;
+        if status != Status::Complete {
+            self.hold(&id);
+        }
+        Some(id)
+    }
+
+    /// In a replicated workspace queue ownership must be checked separately
+    /// after the reply. Observers cannot hold messages for a remote computer.
+    pub fn finish_message(
+        &mut self,
+        run_id: &str,
+        status: Status,
+        error: Option<&str>,
+        duration: Option<u64>,
+        at: u64,
+    ) -> Option<String> {
         if status == Status::Running {
             return None;
         }
@@ -881,9 +898,6 @@ impl Store {
         Arc::make_mut(message).finish(status, error, duration);
         if !message.flag("idleCompact") {
             chat.updated_at = iso(at);
-        }
-        if status != Status::Complete {
-            self.hold(&id);
         }
         Some(id)
     }

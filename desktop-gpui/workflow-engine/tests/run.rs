@@ -118,6 +118,7 @@ fn closures_match_v1_merge_of_two_writers() {
     assert_eq!(merged, decode(v["definition"].clone()).unwrap());
     assert_eq!(output, decode(v["run"].clone()).unwrap());
     assert_eq!(preset, decode(v["body"].clone()).unwrap());
+    assert_eq!(preset, decode(v["original"].clone()).unwrap());
 }
 
 #[test]

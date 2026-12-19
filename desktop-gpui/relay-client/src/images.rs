@@ -2,7 +2,6 @@
 use crate::{Error, Relay, Result, transport::Body};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
@@ -19,13 +18,7 @@ pub fn image_type(bytes: &[u8]) -> Option<&'static str> {
 }
 
 pub fn image_hash(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    Sha256::digest(bytes)
-        .iter()
-        .fold(String::with_capacity(64), |mut text, byte| {
-            write!(text, "{byte:02x}").expect("String write");
-            text
-        })
+    crate::content_hash(bytes)
 }
 
 pub fn image_reference(name: &str, bytes: &[u8]) -> Result<Value> {

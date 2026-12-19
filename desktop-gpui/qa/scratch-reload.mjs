@@ -82,46 +82,51 @@ async function check(engine) {
     await loaded();
     if (worker) await wait(() => !!navigator.serviceWorker?.controller);
     else assert.equal(await page.evaluate(() => !!navigator.serviceWorker?.controller), false);
-    await textEntry('Message');
-    await page.keyboard.insertText(phrase);
-    await selection(phrase);
-
     const clusters = ['A', 'e\u0301', '👩🏽‍💻', '東', '京'];
     const joined = clusters.join('');
-    await replace(joined);
-    for (let i = clusters.length - 1; i >= 0; i--) {
-      await page.keyboard.press('Shift+ArrowLeft');
-      await selection(joined, clusters.slice(0, i).join('').length, joined.length);
-    }
-    await page.keyboard.press('ArrowLeft');
-    await selection(joined, 0);
-    for (let i = 1; i <= clusters.length; i++) {
-      await page.keyboard.press('Shift+ArrowRight');
-      await selection(joined, 0, clusters.slice(0, i).join('').length);
-    }
 
-    await published((d) => d?.text === joined, 'First draft');
-    const lines = (joined + ' AVATAR ').repeat(6);
-    await page.keyboard.insertText(lines);
-    await selection(lines);
+    // Let each cycle replace its page immediately on the clear, while either
+    // the old value or the wrapped replacement can still be in IndexedDB.
+    for (let cycle = 1; cycle <= 3; cycle++) {
+      await textEntry('Message');
+      await page.keyboard.insertText(phrase);
+      await selection(phrase);
 
-    await wait((bytes) => window.studioFrame.draft === bytes, Buffer.byteLength(lines));
-    console.log(name, 'wrapping replacement', Buffer.byteLength(lines));
-    await page.keyboard.press('Control+a');
-    await page.keyboard.press('Backspace');
-    await selection('');
-    await wait(() => !window.studioFrame.draft);
-    await page.reload();
-    await loaded();
-    assert.equal(
-      await page.evaluate(() => window.studioFrame.draft),
-      0,
-      'Clearing survives immediate reload',
-    );
-    await textEntry('Message');
-    await selection('');
-    await published((d) => d?.cleared, 'Publish the recovered clear');
-    await selection('');
+      await replace(joined);
+      for (let i = clusters.length - 1; i >= 0; i--) {
+        await page.keyboard.press('Shift+ArrowLeft');
+        await selection(joined, clusters.slice(0, i).join('').length, joined.length);
+      }
+      await page.keyboard.press('ArrowLeft');
+      await selection(joined, 0);
+      for (let i = 1; i <= clusters.length; i++) {
+        await page.keyboard.press('Shift+ArrowRight');
+        await selection(joined, 0, clusters.slice(0, i).join('').length);
+      }
+
+      await published((d) => d?.text === joined, 'First draft');
+      const lines = (joined + ' AVATAR ').repeat(6);
+      await page.keyboard.insertText(lines);
+      await selection(lines);
+
+      await wait((bytes) => window.studioFrame.draft === bytes, Buffer.byteLength(lines));
+      console.log(name, cycle, 'wrapping replacement', Buffer.byteLength(lines));
+      await page.keyboard.press('Control+a');
+      await page.keyboard.press('Backspace');
+      await selection('');
+      await wait(() => !window.studioFrame.draft);
+      await page.reload();
+      await loaded();
+      assert.equal(
+        await page.evaluate(() => window.studioFrame.draft),
+        0,
+        'Clearing survives immediate reload',
+      );
+      await textEntry('Message');
+      await selection('');
+      await published((d) => d?.cleared, 'Publish the recovered clear');
+      await selection('');
+    }
 
     const newer = 'Another draft ' + joined;
     await page.keyboard.insertText(newer);

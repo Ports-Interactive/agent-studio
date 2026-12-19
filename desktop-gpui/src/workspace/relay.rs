@@ -68,7 +68,10 @@ impl Link {
         for draft in changes {
             let details = draft.details();
             #[cfg(target_family = "wasm")]
-            let key = draft.key.clone();
+            let (key, version) = (
+                draft.key.clone(),
+                studio_relay::DraftReceipts::version(draft.updated_at, &draft.text),
+            );
             self.send(Command::Draft {
                 key: draft.key,
                 text: draft.text,
@@ -77,8 +80,7 @@ impl Link {
                 revision,
             })?;
             #[cfg(target_family = "wasm")]
-            self.draft_receipts
-                .submitted(revision, key, draft.updated_at);
+            self.draft_receipts.submitted(revision, key, version);
         }
         self.sent_drafts = revision;
         Ok(changed)

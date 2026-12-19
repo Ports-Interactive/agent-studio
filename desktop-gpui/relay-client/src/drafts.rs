@@ -241,6 +241,15 @@ pub(crate) fn pending(raw: &Value) -> Option<Value> {
             row[field] = stamp.into();
         }
     }
+    for (field, digest) in [("before", "beforeHash"), ("submitted", "submittedHash")] {
+        if row.get(field).is_some()
+            && let Some(hash) = raw[digest].as_str()
+            && hash.len() == 64
+            && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            row[digest] = hash.into();
+        }
+    }
     Some(row)
 }
 
@@ -607,10 +616,20 @@ impl Drafts {
             if prior > at(&row) || *previous == row {
                 return Ok(());
             }
-            if ["before", "submitted", "shared"]
-                .iter()
-                .any(|field| raw[*field] == prior)
-            {
+            // Equal millisecond clocks in two tabs do not imply equal edits.
+            // Old journals and server bases have only a timestamp. Prefer
+            // an exact local receipt over that fallback whenever available.
+            let digest = [("before", "beforeHash"), ("submitted", "submittedHash")]
+                .into_iter()
+                .filter(|(field, _)| raw[*field] == prior)
+                .find_map(|(_, hash)| raw[hash].as_str());
+            let known = match digest {
+                Some(hash) => hash == crate::content_hash(text(previous).as_bytes()),
+                None => ["before", "submitted", "shared"]
+                    .iter()
+                    .any(|field| raw[*field] == prior),
+            };
+            if known {
                 // A local save may have reached the relay as the old page
                 // exited. Its exact echo is not an independent remote edit.
                 if self.changed.contains(key) {

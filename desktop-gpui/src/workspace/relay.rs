@@ -258,6 +258,8 @@ impl Studio {
         #[cfg(not(target_family = "wasm"))]
         if let Err(e) = ws.link.send(Command::Seed(ws.store.seed())) {
             ws.warning = Some(e);
+        } else {
+            ws.store.mark_published(ws.store.revision());
         }
         if let Err(e) = ws.link.send(Command::Restore) {
             ws.error = Some(e);
@@ -368,6 +370,7 @@ impl Studio {
                 #[cfg(not(target_family = "wasm"))]
                 let (upsert, remove) = ws.link.pending.current(upsert, remove);
                 let first = !ws.ready;
+                let meta = meta.filter(|_| first || ws.store.accepts_shared_meta());
                 let selected = ws.active.clone();
                 let changed = upsert.iter().any(|c| c.id == selected);
                 for chat in &upsert {
@@ -519,11 +522,15 @@ impl Studio {
                     self.signal(Signal::DraftsSaved(revision, Err(error)), w, cx);
                 }
             }
-            Event::Saved(rev) => self.signal(Signal::Saved(rev, Ok(())), w, cx),
+            Event::Saved(rev) => {
+                self.ws_mut().store.mark_published(rev);
+                self.signal(Signal::Saved(rev, Ok(())), w, cx);
+            }
             Event::DraftsSaved(rev) => self.signal(Signal::DraftsSaved(rev, Ok(())), w, cx),
             #[cfg(not(target_family = "wasm"))]
             Event::Published(rev) => {
                 let ws = self.ws_mut();
+                ws.store.mark_published(rev);
                 ws.link.pending.published(rev, &ws.store);
                 return Ok(());
             }

@@ -167,6 +167,7 @@ mod tests {
         Patch {
             revision: 9,
             index: Default::default(),
+            observed: None,
             order: chats.iter().map(|c| c.id.clone()).collect(),
             removed: Vec::new(),
             upsert: chats.to_vec(),

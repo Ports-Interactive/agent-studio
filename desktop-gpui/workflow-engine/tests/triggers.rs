@@ -276,6 +276,7 @@ mod platform {
         let patch = Patch {
             revision: 1,
             index: Arc::new(meta),
+            observed: None,
             order: vec![chat],
             removed: Vec::new(),
             upsert: vec![Arc::new(row)],

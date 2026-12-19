@@ -22,6 +22,11 @@ impl std::ops::Deref for PreparedChat {
 #[derive(Default, Debug)]
 pub struct Store {
     pub meta: Arc<Meta>,
+    // A poll can finish while a local save is in flight. Tag subsequent edits
+    // with the exact shared state the editor had already applied.
+    observed: Option<Arc<Meta>>,
+    meta_revision: u64,
+    published: u64,
     order: Vec<String>,
     chats: HashMap<String, Arc<Chat>>,
     dirty: HashMap<String, u64>,
@@ -50,6 +55,8 @@ struct Active {
 pub struct Patch {
     pub revision: u64,
     pub index: Arc<Meta>,
+    /// Last replica metadata applied by this editor. In-memory only.
+    pub observed: Option<Arc<Meta>>,
     pub order: Vec<String>,
     /// Local deletion intents. The v1 disk writer still takes the authoritative
     /// order. These IDs are consumed by the bridge, never serialized to disk.
@@ -267,6 +274,7 @@ impl Store {
         Patch {
             revision: self.revision,
             index: self.meta.clone(),
+            observed: self.observed.clone(),
             order: self.order.clone(),
             removed: Vec::new(),
             upsert: self.order.iter().map(|id| self.chats[id].clone()).collect(),
@@ -323,6 +331,7 @@ impl Store {
         }
         if let Some(next) = next {
             self.meta = Arc::new(next);
+            self.observed = Some(self.meta.clone());
         }
         let busy = self
             .live
@@ -487,12 +496,26 @@ impl Store {
         self.navigation += 1;
         self.revision += 1;
         self.local = self.revision;
+        self.meta_revision = self.revision;
         Arc::make_mut(&mut self.meta)
+    }
+    /// A local file write alone does not establish ordering with a relay poll.
+    /// Use the bridge's published receipt, or a viewer's durable save receipt.
+    pub fn mark_published(&mut self, revision: u64) {
+        if revision <= self.revision {
+            self.published = self.published.max(revision);
+        }
+    }
+    /// The bridge merges any poll which crossed a local edit and echoes the
+    /// result after its receipt. Ignore only the earlier metadata projection.
+    pub fn accepts_shared_meta(&self) -> bool {
+        self.meta_revision <= self.published
     }
     pub fn patch(&self) -> Option<Patch> {
         self.unsaved().then(|| Patch {
             revision: self.revision,
             index: self.meta.clone(),
+            observed: self.observed.clone(),
             order: self.order.clone(),
             removed: self.removed.keys().cloned().collect(),
             upsert: self

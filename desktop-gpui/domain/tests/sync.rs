@@ -8,6 +8,54 @@ fn row(name: &str) -> Arc<Chat> {
     Arc::new(c)
 }
 #[test]
+fn metadata_edits_retain_their_observed_state_until_an_ordered_receipt() {
+    for persist in [true, false] {
+        let mut store = Store::default();
+        let mut initial = store.meta.shared();
+        initial["claudeInstructions"] = json!("Original");
+        store
+            .receive(Some(&initial), vec![], &[], HashMap::new(), persist)
+            .unwrap();
+        store.saved(store.revision());
+        let observed = store.seed().observed.unwrap();
+        assert!(Arc::ptr_eq(&observed, &store.meta));
+        assert!(store.accepts_shared_meta());
+        store
+            .meta_mut()
+            .extra
+            .insert("claudeInstructions".into(), json!("First"));
+        let first = store.outgoing().unwrap();
+        assert!(Arc::ptr_eq(first.observed.as_ref().unwrap(), &observed));
+        assert!(first.args().get("observed").is_none());
+        assert!(!store.accepts_shared_meta());
+        store.saved(first.revision);
+        assert!(!store.accepts_shared_meta());
+        store
+            .meta_mut()
+            .extra
+            .insert("claudeInstructions".into(), json!("Second"));
+        let second = store.outgoing().unwrap();
+        store.mark_published(first.revision);
+        store.mark_published(second.revision + 1);
+        assert!(!store.accepts_shared_meta());
+        assert!(Arc::ptr_eq(second.observed.as_ref().unwrap(), &observed));
+        store.mark_published(second.revision);
+        store.mark_published(first.revision);
+        assert!(store.accepts_shared_meta());
+        let mut joined = second.index.shared();
+        joined["codexInstructions"] = json!("Remote");
+        store
+            .receive(Some(&joined), vec![], &[], HashMap::new(), persist)
+            .unwrap();
+        let after = store.seed().observed.unwrap();
+        assert!(Arc::ptr_eq(&after, &store.meta));
+        assert!(!Arc::ptr_eq(&after, &observed));
+        assert_eq!(observed.shared()["claudeInstructions"], "Original");
+        assert_eq!(after.shared()["claudeInstructions"], "Second");
+        assert_eq!(after.shared()["codexInstructions"], "Remote");
+    }
+}
+#[test]
 fn imported_saves_do_not_echo_and_an_interleaved_edit_stays_dirty() {
     let mut desktop = Store::default();
     let a = row("a");

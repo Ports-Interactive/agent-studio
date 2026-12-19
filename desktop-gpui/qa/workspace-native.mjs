@@ -60,6 +60,12 @@ assert.equal(profile, join(dir, 'profile'));
 assert.equal(cli, join(dir, 'cli'));
 const inventory = process.argv.includes('--inventory');
 const cliUpdates = process.argv.includes('--cli-updates') && await import('../src/workspace/providers/updates/qa.mjs');
+const about = process.argv.includes('--about');
+const appUpdates = process.argv.includes('--app-updates') && await import('../src/workspace/app_updates/qa.mjs');
+if (appUpdates) {
+  assert(!fixture && !storageCase && !cliUpdates && !inventory && !about, 'App updates require a fresh QA profile');
+  appUpdates.stage(profile);
+}
 if (cliUpdates) {
   assert(!fixture && !inventory && !storageCase, 'CLI checks require a new dedicated QA profile');
   cliUpdates.stage(profile, cli);
@@ -160,6 +166,7 @@ const desktop = hiddenDesktop({
   STUDIO_GPUI_PROFILE: profile,
   STUDIO_GPUI_TEST_CLI_DIR: selectedCli,
   ...(inventory ? { STUDIO_GPUI_TEST_INVENTORY: '1' } : {}),
+  ...(appUpdates ? { STUDIO_GPUI_TEST_APP_UPDATES: '1' } : {}),
   STUDIO_GPUI_PROBE: '1',
   ...(portability ? { STUDIO_GPUI_TRANSCRIPT_FIXTURE: '1' } : {}),
   STUDIO_PREVIEW_LOG: panic,
@@ -254,6 +261,9 @@ async function start() {
 }
 async function shutdown() {
   await click(frame.state.width - 21, 22);
+  await waitClosed();
+}
+async function waitClosed() {
   const end = Date.now() + 10000;
   while (Date.now() < end) {
     if (await closed()) {
@@ -348,7 +358,8 @@ async function windowJourney() {
   await press('settings');
   await until((s) => s.page === 'Settings' && !s.window.activeChat, 'Open settings');
   await shot('settings');
-  input('wheel', 555, 418, -12000);
+  const { reveal } = await import('../src/workspace/providers/updates/qa.mjs');
+  await reveal({ input, until: async (...args) => { await until(...args); return frame.state; } }, 'reload-window');
   await until(
     (s) => s.controls['reload-window']?.[1] > 50 && s.controls['reload-window'][1] < 710,
     'Background settings',
@@ -542,6 +553,11 @@ async function paired() {
       await runBalance({ fixture: balance, press, shot, saved, type, input,
         state: () => frame.state,
         until: async (...args) => { await until(...args); return frame.state; } });
+      if (process.argv.includes('--native-only')) return;
+    }
+    if (about && !process.argv.includes('--web-only')) {
+      const { changelog } = await import('../src/workspace/app_updates/qa.mjs');
+      await changelog({ press, shot, input, until: async (...args) => { await until(...args); return frame.state; } });
       if (process.argv.includes('--native-only')) return;
     }
     if (inventory) {
@@ -1129,6 +1145,10 @@ try {
     await storage.exercise({ profile, press, until, saved, shot, input, type, start, shutdown, paired,
       raw: text => desktop.type(handle, text, 18),
       state: () => frame.state });
+  } else if (appUpdates) {
+    await appUpdates.journey({ profile, press, shot, input, start, shutdown, waitClosed, saved, send, type,
+      raw: text => desktop.type(handle, text, 18),
+      until: async (...args) => { await until(...args); return frame.state; } });
   } else if (cliUpdates) {
     await cliUpdates.journey({ cli, profile, press, shot, input, start, shutdown,
       until: async (...args) => { await until(...args); return frame.state; } });
@@ -1196,7 +1216,7 @@ try {
     process.argv.includes('--contexts') ||
     process.argv.includes('--titles') ||
     process.argv.includes('--accounts') ||
-    inventory ||
+    inventory || about ||
     portability ||
     process.argv.includes('--history') ||
     process.argv.includes('--screens') ||
@@ -1370,6 +1390,8 @@ try {
         '--accounts',
         '--inventory',
         '--cli-updates',
+        '--about',
+        '--app-updates',
         '--history',
         '--instructions',
         '--compaction',

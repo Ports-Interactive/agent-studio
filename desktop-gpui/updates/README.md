@@ -28,7 +28,23 @@ A package must match the configured GitHub repository, release tag, target-speci
 | SetChannel | set_app_update_channel | `{"channel":"stable"}` or `{"channel":"beta"}` |
 | Install | install_app_update | `{"relaunch":true}` for Restart, `{"relaunch":false}` for idle quit |
 
-The UI saves and publishes pending workspace changes before requesting installation. The native host refuses active local replies and screen jobs, closes admission, releases background services and rechecks before starting the installer. A failed restart restores the package and resumes admission. Success returns a null response and the app should exit. Ordinary `stop()` cancels checks and waits for the worker, with no implicit installation. Keeping the app in the tray never installs an update.
+Settings and the sidebar present the same native package. The restart action records that package, captures the active draft and waits for workspace, draft and workflow save acknowledgments. A failed save keeps the editor open. A replacement package invalidates the pending restart. Local replies, workflows, sign-ins, unsent attachments, unsaved instruction edits and in-flight operations can block the action. The native host checks local replies and screen jobs again, excludes new work during installation and protects both scheduled and manual CLI updates from interruption. A failed restart restores the package and resumes admission. Success returns a null response and completes the normal host shutdown. Ordinary `stop()` cancels checks and waits for the worker, with no implicit installation. Hiding the window in the tray never installs an update.
+
+Settings ends with About on both targets. It shows the running version and parses the bundled changelog when first opened. Notes and inline code stay inert. The first five releases are shown initially. Show all releases expands the complete list. Only a verified local desktop has update actions.
+
+## Isolated UI checks
+
+After a debug application build run the following from `desktop-gpui` on Windows. For the paired checks build the PWA first.
+
+```powershell
+node qa/workspace-native.mjs --debug --app-updates
+node qa/workspace-native.mjs --debug --cli-updates
+node qa/workspace-native.mjs --debug --window
+node web/build.mjs
+node qa/workspace-native.mjs --debug --about
+```
+
+The app update journey requires a new marked QA profile, an isolated CLI directory, the probe and an explicit test flag. It supplies scripted command replies and update events under the profile's temporary directory. It verifies exact request arguments and installer intent by exclusive receipt creation. No installer, channel file, credentials or outside endpoint is used. The exercise covers late channel replies, a failed check, progress, release notes, a refused restart, unsaved edits, an active synthetic reply and a withheld draft file. It then restores the draft file, restarts the isolated desktop, opens the same chat in History and checks an idle quit without relaunch. The separate About check uses the regular unavailable path and checks the release and item counts, disclosure controls and the absence of update controls on the paired Viewer. Chromium and WebKit use phone emulation.
 
 Windows uses passive NSIS or MSI parameters, a random temporary path, and a read lease across byte comparison and ShellExecute. Linux replaces a running AppImage by rename on its own volume. macOS stages the signed app archive beside the old bundle before replacement. The Unix restart helper waits for the desktop process to release its profile.
 

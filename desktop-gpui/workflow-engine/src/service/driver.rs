@@ -44,6 +44,7 @@ enum StepOp {
     Switch(AccountSwitch),
     StartJob {
         environment: String,
+        sent: bool,
     },
     Job {
         peek: bool,
@@ -210,6 +211,28 @@ impl Driver {
         let id = self.register(index, operation);
         self.effects.push(Effect::Call { id, method, args });
     }
+    /// A pending effect can still be held by a failed write or a pause. Only
+    /// commands actually emitted to the host can have a late job receipt.
+    pub fn sent(&mut self, id: &str) {
+        if let Some(Pending {
+            operation: StepOp::StartJob { sent, .. },
+            ..
+        }) = self.pending.get_mut(id)
+        {
+            *sent = true;
+        }
+    }
+    pub fn unconfirmed_jobs(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.pending
+            .iter()
+            .filter_map(|(id, p)| match &p.operation {
+                StepOp::StartJob {
+                    environment,
+                    sent: true,
+                } => Some((id.as_str(), environment.as_str())),
+                _ => None,
+            })
+    }
     pub fn answer(&mut self, id: &str, result: Result<Value, String>) {
         if self.owns_request(id) {
             self.answers.push((id.into(), result));
@@ -254,9 +277,9 @@ impl Driver {
                 continue;
             };
             if self.run.activations[index].status != "running" {
-                if let StepOp::StartJob { environment } = pending.operation
+                if let StepOp::StartJob { environment, .. } = pending.operation
                     && let Ok(reply) = result
-                    && let Some(job) = string(&reply["id"])
+                    && let Some(job) = screens::receipt(&reply)
                 {
                     self.stop_job(&CommandJob {
                         environment_id: environment,
@@ -290,10 +313,9 @@ impl Driver {
                 self.finish(host, index, input, if holds { "true" } else { "false" });
             }
             StepOp::Job { peek } => self.accept_output(host, index, peek, result)?,
-            StepOp::StartJob { environment } => {
-                let id = string(&result?["id"])
-                    .filter(|id| crate::validation::uuid(id))
-                    .ok_or("The command did not return a job id.")?;
+            StepOp::StartJob { environment, .. } => {
+                let id =
+                    screens::receipt(&result?).ok_or("The command did not return a job id.")?;
                 let step = self.update(index);
                 step.job = Some(CommandJob {
                     environment_id: environment,

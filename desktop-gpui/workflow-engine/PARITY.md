@@ -224,3 +224,22 @@ and anchors fall back to Rust's iterative parser. Combining very deep
 nesting with more specialized JavaScript syntax still depends on the
 native library. No full equivalence with every JavaScript engine or
 locale is claimed.
+
+## Command start and stop order
+
+A host can start a command before the supervisor learns its job ID.
+After Stop commits, the driver releases its lease. The session keeps
+only the dispatched request ID, workflow owner and execution environment
+until the host answers. A valid job receipt results in one targeted Stop.
+Duplicate, malformed or post-rebind replies cannot choose another job.
+An unsent effect behind a pause or failed save creates no such obligation.
+
+`cargo test --offline --locked --manifest-path workflow-engine/Cargo.toml
+--test runtime` exercises two clients on one temporary 1.x relay. The test
+holds five command receipts until four stops have committed. A fifth,
+unrelated command receives its normal peek, full output and completion.
+A rejected late Stop is visible to the user.
+The test substitutes the screen job host and launches no user command.
+There is no durable recovery of an unresolved job ID across a process
+crash. A host failure while stopping the late job needs separate host
+or operator intervention.

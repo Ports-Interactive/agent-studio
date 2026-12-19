@@ -177,6 +177,7 @@ mod platform {
             self.service.send(A::Refresh).unwrap();
         }
     }
+    mod late_commands;
     pub(super) async fn exercise() {
         let mut relay = Fixture::start();
         let temp = tempfile::Builder::new()
@@ -404,6 +405,7 @@ mod platform {
             1
         );
         assert!(remote.lease(&run, 60_000, false).await.unwrap().granted);
+        late_commands::exercise(&mut desktop, &mut remote, &local, &other, &tx).await;
         desktop.service.send(A::Shutdown).unwrap();
         while let Ok(update) = tokio::time::timeout(WAIT, desktop.events.recv())
             .await

@@ -30,6 +30,13 @@ pub(in crate::service) fn job_output(owner: &str, job: &CommandJob, peek: bool) 
     )
 }
 
+pub(in crate::service) fn receipt(reply: &Value) -> Option<String> {
+    string(&reply["id"]).filter(|id| crate::validation::uuid(id))
+}
+pub(in crate::service) fn stop(owner: &str, environment: &str, job: &str) -> Value {
+    screen_args(environment, json!({"op":"stop","id":owner,"job":job}))
+}
+
 pub(in crate::service) fn wait_text(waiting: &str) -> String {
     match waiting {
         "build" => "Waiting for a build slot",
@@ -140,6 +147,7 @@ impl Driver {
                     command_request(&self.id, env, c, args())?,
                     StepOp::StartJob {
                         environment: env.into(),
+                        sent: false,
                     },
                 )
             }
@@ -187,13 +195,7 @@ impl Driver {
     }
 
     pub(super) fn stop_job(&mut self, job: &CommandJob) {
-        self.notify(
-            "screens",
-            screen_args(
-                &job.environment_id,
-                json!({"op":"stop","id":self.id,"job":job.id}),
-            ),
-        );
+        self.notify("screens", stop(&self.id, &job.environment_id, &job.id));
     }
     pub(super) fn poll_job(&mut self, index: usize, peek: bool) {
         let Some(job) = self.run.activations[index].job.as_ref() else {

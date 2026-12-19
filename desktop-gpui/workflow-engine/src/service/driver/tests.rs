@@ -1,6 +1,7 @@
 use super::*;
 use studio_domain::{Account, Block, Connection, Environment};
 use studio_relay::ConnectionStatus;
+mod commands;
 mod mission;
 mod reviews;
 

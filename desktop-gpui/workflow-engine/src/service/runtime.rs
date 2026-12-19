@@ -14,6 +14,11 @@ pub(super) struct Runtime {
     pub tools: tools::Tools,
     automatic: triggers::Automatic,
     owned: BTreeMap<String, Owned>,
+    /// A committed Stop can precede the reply to a dispatched command. Only
+    /// its request, owner and environment are needed once the run retires.
+    /// Rebinding drops this whole map with the rest of this session.
+    retired_starts: HashMap<String, (String, String)>,
+    retired_stops: HashSet<String>,
     catalogue: Catalogue,
 }
 
@@ -85,9 +90,42 @@ impl Runtime {
     pub fn nudge(&mut self) {
         self.wake = self.wake.min(millis().saturating_add(NUDGE));
     }
-    pub fn answer(&mut self, id: &str, result: Result<Value, String>) {
+    pub fn answer(
+        &mut self,
+        id: &str,
+        result: Result<Value, String>,
+        context: &Context,
+        service: &Documents,
+    ) {
         if let Some(entry) = self.owned.values_mut().find(|e| e.driver.owns_request(id)) {
             entry.driver.answer(id, result);
+        } else if let Some((owner, environment)) = self.retired_starts.remove(id) {
+            // Never infer the job from the newest run, current computer or
+            // command text. Stop precisely what this one receipt identifies.
+            if let Ok(reply) = result
+                && let Some(job) = driver::screens::receipt(&reply)
+                && service
+                    .store
+                    .as_ref()
+                    .is_some_and(WorkflowStore::is_current)
+            {
+                let id = studio_domain::new_id();
+                self.retired_stops.insert(id.clone());
+                context.emit(WorkflowUpdate::Host {
+                    id,
+                    method: "screens".into(),
+                    args: driver::screens::stop(&owner, &environment, &job),
+                });
+            }
+        } else if self.retired_stops.remove(id) {
+            if result.is_err()
+                && service
+                    .store
+                    .as_ref()
+                    .is_some_and(WorkflowStore::is_current)
+            {
+                context.error("The host could not confirm stopping the command.".into());
+            }
         } else {
             self.automatic.answer(id, result);
         }
@@ -298,6 +336,10 @@ impl Runtime {
                 }
             }
             if !entry.driver.run.active() {
+                for (request, env) in entry.driver.unconfirmed_jobs() {
+                    self.retired_starts
+                        .insert(request.into(), (id.clone(), env.into()));
+                }
                 retired.push(id.clone());
                 let _ = store.lease(id, TTL, true).await;
                 changed = true;
@@ -432,11 +474,14 @@ impl Owned {
                         }
                     });
                 }
-                Effect::Call { id, method, args } => context.emit(WorkflowUpdate::Host {
-                    id,
-                    method: method.into(),
-                    args,
-                }),
+                Effect::Call { id, method, args } => {
+                    driver.sent(&id);
+                    context.emit(WorkflowUpdate::Host {
+                        id,
+                        method: method.into(),
+                        args,
+                    });
+                }
                 Effect::Create { id, child_id, run } => {
                     match store.create_run(&child_id, &run).await {
                         Ok(PutResult::Written { .. }) => driver.answer(&id, Ok(Value::Null)),

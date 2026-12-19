@@ -346,7 +346,7 @@ async fn serve_session(context: &mut Context, selected: Option<Relay>) {
                 }
                 #[cfg(not(target_family = "wasm"))]
                 WorkflowAction::HostResult { id, result } => {
-                    runtime.answer(&id, result);
+                    runtime.answer(&id, result, context, &service);
                     Ok(())
                 }
                 #[cfg(not(target_family = "wasm"))]

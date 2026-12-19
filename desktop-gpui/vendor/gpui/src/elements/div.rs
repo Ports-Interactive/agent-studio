@@ -3134,6 +3134,10 @@ impl Interactivity {
                             && (event.button == MouseButton::Left || has_aux_click_listeners)
                             && hitbox.is_hovered(window)
                         {
+                            window
+                                .pointer_presses
+                                .pending
+                                .push(pending_mouse_down.clone());
                             *pending_mouse_down.borrow_mut() = Some(event.clone());
                             window.refresh();
                         }
@@ -3271,6 +3275,8 @@ impl Interactivity {
                         // so that it happens even if another event handler stops
                         // propagation.
                         DispatchPhase::Capture => {
+                            // A previous up may have stopped during capture.
+                            captured_mouse_down = None;
                             let mut pending_mouse_down = pending_mouse_down.borrow_mut();
                             if pending_mouse_down.is_some() && hitbox.is_hovered(window) {
                                 captured_mouse_down = pending_mouse_down.take();
@@ -3443,6 +3449,7 @@ impl Interactivity {
                             .is_some_and(|group_hitbox_id| group_hitbox_id.is_hovered(window));
                         let element_hovered = hitbox.is_hovered(window);
                         if group_hovered || element_hovered {
+                            window.pointer_presses.active.push(active_state.clone());
                             *active_state.borrow_mut() = ElementClickedState {
                                 group: group_hovered,
                                 element: element_hovered,
@@ -3791,6 +3798,31 @@ impl Interactivity {
         for (action, _) in &self.a11y_action_listeners {
             node.add_action(*action);
         }
+    }
+}
+
+// Only the hit controls register cells. No extra cancellation listeners
+// or scans of the rendered frame are needed when the OS takes a pointer.
+#[derive(Default)]
+pub(crate) struct PointerPresses {
+    pending: Vec<Rc<RefCell<Option<MouseDownEvent>>>>,
+    active: Vec<Rc<RefCell<ElementClickedState>>>,
+}
+
+impl PointerPresses {
+    pub(crate) fn started(&self) -> bool {
+        !self.pending.is_empty() || !self.active.is_empty()
+    }
+
+    pub(crate) fn clear(&mut self) -> bool {
+        let mut dirty = false;
+        for pending in self.pending.drain(..) {
+            dirty |= pending.borrow_mut().take().is_some();
+        }
+        for active in self.active.drain(..) {
+            dirty |= active.take().is_clicked();
+        }
+        dirty
     }
 }
 

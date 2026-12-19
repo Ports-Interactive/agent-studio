@@ -1604,6 +1604,7 @@ pub struct Window {
     /// The hitbox that has captured the pointer, if any.
     /// While captured, mouse events route to this hitbox regardless of hit testing.
     captured_hitbox: Option<HitboxId>,
+    pub(crate) pointer_presses: crate::PointerPresses,
     #[cfg(any(feature = "inspector", debug_assertions))]
     inspector: Option<Entity<Inspector>>,
     #[cfg(feature = "profiler")]
@@ -2523,6 +2524,24 @@ impl Window {
                 handle
                     .update(&mut cx, |_, window, cx| {
                         window.active.set(active);
+                        if !active && window.focus.is_some() {
+                            // Preserve focus across deactivation, but an
+                            // interrupted Space or Enter is not a click.
+                            window.focus_generation = window.focus_generation.wrapping_add(1);
+                        }
+                        if !active
+                            && (window.pointer_presses.started()
+                                || window.captured_hitbox.is_some())
+                        {
+                            let _ = window.dispatch_event(
+                                PlatformInput::MouseExited(crate::MouseExitEvent {
+                                    position: window.mouse_position(),
+                                    modifiers: window.modifiers,
+                                    pressed_button: None,
+                                }),
+                                cx,
+                            );
+                        }
                         if active && let Some(tabs) = window.platform_window.tabbed_windows() {
                             SystemWindowTabController::sync_tab_group(cx, tabs);
                         }
@@ -2806,6 +2825,7 @@ impl Window {
             client_inset: None,
             image_cache_stack: Vec::new(),
             captured_hitbox: None,
+            pointer_presses: Default::default(),
             #[cfg(any(feature = "inspector", debug_assertions))]
             inspector: None,
             #[cfg(feature = "profiler")]
@@ -6641,6 +6661,23 @@ impl Window {
             PlatformInput::MouseMove(mouse_move) => {
                 self.mouse_position = mouse_move.position;
                 self.modifiers = mouse_move.modifiers;
+                // Lost native capture need not produce an up or an exit.
+                // Abort the stale gesture before the next unheld move can
+                // cross a drag threshold on behalf of the old press.
+                if mouse_move.pressed_button.is_none()
+                    && (self.pointer_presses.started() || self.captured_hitbox.is_some())
+                {
+                    self.dispatch_mouse_event(
+                        &crate::MouseExitEvent {
+                            position: mouse_move.position,
+                            modifiers: mouse_move.modifiers,
+                            pressed_button: None,
+                        },
+                        cx,
+                    );
+                    cx.propagate_event = true;
+                    self.default_prevented = false;
+                }
                 PlatformInput::MouseMove(mouse_move)
             }
             PlatformInput::MouseDown(mouse_down) => {
@@ -6994,6 +7031,19 @@ impl Window {
         }
 
         self.rendered_frame.mouse_listeners = mouse_listeners;
+
+        let abandoned = event
+            .downcast_ref::<crate::MouseExitEvent>()
+            .is_some_and(|exit| exit.pressed_button.is_none())
+            && (self.pointer_presses.started() || self.captured_hitbox.is_some());
+        if abandoned {
+            self.pointer_presses.clear();
+            cx.active_drag = None;
+            self.captured_hitbox = None;
+            self.refresh();
+        } else if event.is::<MouseUpEvent>() && self.pointer_presses.clear() {
+            self.refresh();
+        }
 
         if cx.has_active_drag() {
             if event.is::<MouseMoveEvent>() {

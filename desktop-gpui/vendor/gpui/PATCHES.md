@@ -34,6 +34,25 @@ name and state. It marks disabled controls unavailable in AccessKit and omits
 their actions. Pointer and key listeners are unchanged, including the
 caller's own guard. Run `cargo test --test web_accessibility` from the app.
 
+## Cancelled pointer presses
+
+Div previously cleared its active and pending click states only on
+mouse-up. GPUI's application may consume the release in capture. The OS
+may also cancel a press without sending that release. Window now keeps
+references to the state cells of pressed controls, clears them on an
+unheld exit, deactivation or consumed release and drops abandoned drags.
+When native capture is lost without any exit, a button-free move first
+cancels the outstanding press. This prevents replay at the next release.
+No idle traversal or extra listeners on every element are needed.
+Exiting with a real button still held preserves the grab. Losing the
+window invalidates pending Enter and Space activations without blurring
+the previously focused element.
+
+Run `node qa/tooltip.mjs` to exercise the actual GPUI test window. The
+pointer checks use the same isolated test-support manifest as the tooltip
+checks. They cover cancellation without a click, an up consumed before
+repaint, deactivation, a held exit, button-free re-entry and the next click.
+
 ## Text button press
 
 `active_text_scale` is a Div opt-in for compact text controls. It reuses the

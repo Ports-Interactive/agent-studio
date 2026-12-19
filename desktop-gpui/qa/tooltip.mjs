@@ -19,11 +19,15 @@ publish = false
 name = "tooltip"
 path = "../../qa/tooltip.rs"
 
+[[test]]
+name = "pointer-cancel"
+path = "../../qa/pointer-cancel.rs"
+
 [dependencies]
 gpui = { path = "../../vendor/gpui", default-features = false, features = ["test-support"] }
 `);
 
-execFileSync("cargo", ["test", "--manifest-path", dir + "/Cargo.toml", "--test", "tooltip"], {
+execFileSync("cargo", ["test", "--manifest-path", dir + "/Cargo.toml", "--test", "tooltip", "--test", "pointer-cancel"], {
   stdio: "inherit",
   windowsHide: true,
 });

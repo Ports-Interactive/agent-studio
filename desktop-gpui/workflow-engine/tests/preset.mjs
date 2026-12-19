@@ -17,6 +17,7 @@ export function originalReviews(
   timezone = 'America/Sao_Paulo',
 ) {
   const def = presetDefinition('reviews', { kind: 'user' }, timestamp, timezone);
+  if (!candidate) return def;
   // Normalize only the random ids. Check the complete graph including the order, coordinates,
   // prompts, script, defaults, clock, connections and the selected ports of the branches.
   const byKey = new Map(candidate.graph.nodes.map((node) => [node.key, node.id]));

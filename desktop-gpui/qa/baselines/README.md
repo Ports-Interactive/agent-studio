@@ -1,0 +1,56 @@
+# Matched Windows and phone comparisons
+
+These scripts exercise the actual GPUI windows, the original Tauri window and both release PWAs on Windows x64. See [results](../../BASELINES.md). Run each preparation command to completion before reserving the PC. Use a clean checkout with the locked Node dependencies, Playwright Chromium and WebKit, the Windows build tools and the locked Tauri dependencies in the Cargo cache.
+
+## Prepare
+
+From the repository root, build Svelte first. This builds the normal static site locally.
+
+```powershell
+npm.cmd run build
+node desktop-gpui/verify.mjs
+Set-Location desktop-gpui
+node web/build.mjs
+node qa/baselines/build-reference.mjs
+```
+
+The last line prints a fresh `tauri-build-…` directory. Use only the final directory name. The reference compiles a copy of tracked 1.x sources under ignored artifacts with the same dependency set and a separate application ID. Windows known folders are redirected to a marked test root. Startup validates the path and identifier. No credential store, WSL enumeration, notification registration or unrestricted provider discovery takes part. The CLI and local directories are synthetic on both sides. The comparison measures these isolated builds. No release configuration or normal app data is edited.
+
+```powershell
+$reference = Read-Host 'Reference directory name'
+node qa/baselines/native.mjs $reference --exercise
+node qa/baselines/web.mjs --long
+```
+
+Confirm the journeys pass. Keep the printed `native-pair-…` directory name for the staged executable. The native input check captures only a window whose process ID, HWND and private desktop match this test. The browser runs use a separate instance, login, cache and loopback relay per client. Rerun preparation when either build changes.
+
+## Measure
+
+Set the name from the Windows journey in that same console.
+
+```powershell
+$prepared = Read-Host 'Native pair directory name'
+```
+
+In Agent Studio, inspect `pc_status`, then hold a computer reservation with `pc_reserve` for the series. Wait for the window to open. Start the following command immediately. Release with `pc_release` when it exits, including on failure.
+
+```powershell
+node qa/baselines/series.mjs $reference $prepared --measure
+```
+
+The three rounds alternate execution order and exercise each size in each client. Never add `--measure` outside the reservation. Without the flag the driver exercises functionality only. Shorter diagnostic runs may use `--rounds=1`. Each launch gets a new profile followed by an in-place warm restart. A fresh profile does not clear operating system file caches.
+
+## Review
+
+After release, read the interference report. The report command expects the name `series-…` from the completed run. Output goes to that folder in `artifacts/gpui`. Incomplete or duplicate pairs fail validation.
+
+```powershell
+$series = Read-Host 'Series directory name'
+node qa/baselines/report.mjs $series
+```
+
+- `series.json` identifies the paired window and browser directories, their order and which generated workspace they used. Look at each pair's log for its corpus folder. Both clients within a pair receive the same serialized data.
+- `windows.json` and `browsers.json` keep the individual observations. `summary.json` and `measurements.csv` give median, nearest-rank p95, range and sample count. Keys, frame intervals and capture costs pool all observations. Inspect individual runs for outliers.
+- Window launch runs from process creation request to the native window, then the first capture that shows the welcome screen. Chat changes run from return of the click helper through pixels with the new title and chat body. The driver captures settled screens separately. The Windows typing probe posts two bursts of three characters and waits for new text pixels. Scrolling uses 24 wheel steps and records changed captures. Capture costs and wheel delivery intervals are included to interpret the observed gaps.
+- Browser navigation ends two animation callbacks after the password field or restored editor appears. The switch probe observes the requested last message after touch release. The typing probe observes two animation callbacks after each input. Only Chromium supports the mobile swipe used here. The test also checks visible feed changes. These browser callbacks and Windows captures are proxies for presentation. Physical input latency and iPhone frame delivery need separate device checks.
+- Private bytes and working sets sum the process tree, including child renderers and workers. Working sets can count shared pages more than once. CPU is shown as a percentage of a single logical core and of the whole machine. GPU is the busiest matching PDH engine averaged over the interval. Missing GPU samples stay blank. The browser totals include the browser itself and exclude the relay. Chromium uses the QA suite’s SwiftShader settings. Compare clients within an engine.

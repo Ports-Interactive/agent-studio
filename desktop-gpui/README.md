@@ -85,7 +85,9 @@ The tests use fresh origins, a 390 × 844 touch viewport and a 340 px narrow lay
 
 Both browsers test live width changes, a reduced height with the editor focused and offline rotation on the same canvas. Windows Playwright WebKit 26.6 can present a blank screen after resizing a bare WebGL 2 surface. The [Windows WebKit patch](vendor/gpui_platform_web/PATCHES.md) addresses that port. Keep rotation on the physical device checklist.
 
-For a dedicated measurement run, reserve the computer in Agent Studio first, run `node qa/measure-web.mjs` from this directory, then release it. The script reports medians from three fresh contexts per browser on loopback. Launch time ends when the first GPUI frame clears the splash. The second load uses the offline cache. List timing starts on touch and ends at the next animation frame with the long chat laid out. Memory covers WebAssembly linear memory only, excluding browser and graphics allocations. Both scripts use `?qa=1` for frame state and memory size. They never read chat text through that interface.
+For comparable desktop and mobile journeys, use the [matched comparison guide](qa/baselines/README.md) and [measurement results](BASELINES.md).
+
+For a dedicated measurement run of the demo, reserve the computer in Agent Studio first, run `node qa/measure-web.mjs` from this directory, then release it. The script reports medians from three fresh contexts per browser on loopback. Launch time ends when the first GPUI frame clears the splash. The second load uses the offline cache. List timing starts on touch and ends at the next animation frame with the long chat laid out. Memory covers WebAssembly linear memory only, excluding browser and graphics allocations. Both scripts use `?qa=1` for frame state and memory size. They never read chat text through that interface.
 
 ## Verify the Windows app
 

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { screenCard } from './visible-file.mjs';
 import { expect } from '@playwright/test';
 
 export async function screens({ name, page, press, until, shot, state, send, hide }) {
@@ -29,7 +30,7 @@ export async function screens({ name, page, press, until, shot, state, send, hid
       (s) => !s.saving && !s.running && s.outcome === 'complete',
       'Save on the test host',
     );
-    await press(/^screen-/);
+    await press(screenCard);
     await loaded();
     await press('document-close');
     await hide();

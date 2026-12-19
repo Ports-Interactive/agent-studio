@@ -1,7 +1,7 @@
 // Drive the actual GPUI window on an isolated Windows desktop. The helper gets a synthetic
 // home, test CLI directory and private profile. No access to the user's active window.
 import { guardFixture } from './fixture-guard.mjs';
-import { checkTinyImage, reachFile } from './visible-file.mjs';
+import { checkTinyImage, reachFile, screenCard } from './visible-file.mjs';
 import { replyJourney } from './reply-journeys.mjs';
 import { hiddenDesktop } from '../../scripts/hidden-desktop.mjs';
 import { execFileSync } from 'node:child_process';
@@ -1068,7 +1068,7 @@ async function content() {
     const file = target => reachFile({
       input, until: async (...args) => { await until(...args); return frame.state; },
     }, target);
-    if (name === 'screen') await press(/^screen-/);
+    if (name === 'screen') await press(screenCard);
     else if (name === 'files') {
       const control = await file(/^open-files-.*-0$/);
       await shot('sent-files');

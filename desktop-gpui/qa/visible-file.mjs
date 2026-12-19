@@ -29,6 +29,10 @@ export function checkTinyImage(png, s, id, scale = 1) {
   assert(count >= 3, 'Expected the tiny picture to be in view');
 }
 
+// Cards include the owning reply id. The navigation badge, empty state,
+// library rows, jobs and editor buttons can all share the same prefix.
+export const screenCard = /^screen-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}-.+/i;
+
 export async function reachFile(driver, target) {
   const { until, page, input } = driver;
   const find = (s) =>

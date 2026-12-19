@@ -1,6 +1,7 @@
 // Run after the paired viewer has signed in to the isolated relay fixture.
 // Reuse its synthetic visual and screen. This test never reads device fonts.
 import assert from 'node:assert/strict';
+import { screenCard } from './visible-file.mjs';
 import { expect } from '@playwright/test';
 
 export async function frameFonts({ page, state, screen, until, button, type }) {
@@ -94,7 +95,7 @@ export async function frameFonts({ page, state, screen, until, button, type }) {
       45000,
     );
     if (kind === 'screen') {
-      const find = (s) => Object.keys(s.controls).find((id) => /^screen-/.test(id));
+      const find = (s) => Object.keys(s.controls).find((id) => screenCard.test(id));
       await button(find(await until(find, 'Saved screen')));
     }
     const f = await until((s) => s.viewer?.loaded || s.viewer?.errors, 'Mounted ' + kind, 25000);

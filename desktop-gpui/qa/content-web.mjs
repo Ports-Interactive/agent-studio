@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { expect } from '@playwright/test';
-import { checkTinyImage, reachFile } from './visible-file.mjs';
+import { checkTinyImage, reachFile, screenCard } from './visible-file.mjs';
 
 export async function content({ page, state, screen, until, button, type }) {
   const frame = () => page.frameLocator('[data-studio-surface]:visible > iframe');
@@ -157,7 +157,7 @@ export async function content({ page, state, screen, until, button, type }) {
   await close();
 
   await send('screen');
-  await matching(/^screen-/);
+  await matching(screenCard);
   await loaded();
   await inner().getByRole('button', { name: 'Read count' }).tap({ timeout: 18000 });
   await expect(inner().locator('output')).toHaveText('3', { timeout: 25000 });

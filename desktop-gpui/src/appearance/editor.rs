@@ -207,6 +207,7 @@ impl Appearance {
         serde_json::json!({
             "systemLight":self.os.0, "reduced":self.os.1,
             "mode":self.mode.name(), "display":self.current().name(),
+            "transition":tokens::theme_progress(), "background":palette().bg,
             "preset":preset, "own":s.own.len(),
             "sizes":s.sizes, "leading":s.leading, "ligatures":s.ligatures,
             "chatWidth":s.chat_width, "corners":s.corners, "zoom":s.zoom,
@@ -469,6 +470,9 @@ impl Studio {
         cx: &mut Context<Self>,
     ) {
         let mode = self.look.current();
+        let previous = (self.motion
+            && matches!(&change, Change::Preference(_) | Change::Theme(..)))
+        .then(tokens::current_theme);
         match change {
             Change::Close => {
                 self.close_editor(w, cx);
@@ -552,6 +556,11 @@ impl Studio {
             Change::ResetLayout => self.look.settings.reset_layout(),
         }
         self.commit_appearance(cx);
+        if self.motion
+            && let Some(theme) = previous
+        {
+            tokens::crossfade(theme);
+        }
     }
     /// Return true for any keystroke owned by settings, including typed input
     /// which still needs to reach its GPUI text field.

@@ -97,6 +97,7 @@ impl Metrics {
 }
 
 struct Sheet {
+    transition: Option<ThemeTransition>,
     look: Look,
     palette: Palette,
     touch: bool,
@@ -108,6 +109,7 @@ struct Sheet {
 impl Sheet {
     fn new(look: Look, s: &Settings, fonts: [SharedString; 3]) -> Self {
         Self {
+            transition: None,
             palette: Palette::new(&look),
             touch: device::touch_controls(),
             look,
@@ -131,6 +133,104 @@ thread_local! {
         let s = Settings::default();
         RefCell::new(Sheet::new(Look::new(s.theme(Mode::Dark)), &s, [SANS.into(), SANS.into(), MONO.into()]))
     };
+}
+
+// View transitions change only the rendered theme. CSS sent to an isolated
+// document, persisted device settings and platform chrome always describe
+// the selected theme. Never remeasure text or persist intermediate colors.
+struct ThemeTransition {
+    from: Look,
+    visible: Look,
+    palette: Palette,
+    start: Option<Instant>,
+    progress: f32,
+}
+
+impl ThemeTransition {
+    fn new(from: Look, to: &Look) -> Self {
+        let mut palette = Palette::new(&from);
+        palette.dark = to.base == Mode::Dark;
+        Self {
+            from,
+            visible: to.clone(),
+            palette,
+            start: None,
+            progress: 0.,
+        }
+    }
+
+    fn advance(&mut self, target: &Look, now: Instant) -> bool {
+        let t = now
+            .duration_since(*self.start.get_or_insert(now))
+            .as_secs_f32()
+            / 0.26;
+        if t >= 1. {
+            return false;
+        }
+        self.progress = css_ease(t);
+        // Mutate already allocated color slots. Theme changes do not require
+        // a fresh copy of the style sheet or settings on each frame.
+        for (name, color) in &mut self.visible.tokens {
+            let end = target.tokens[name];
+            let start = self.from.tokens.get(name).copied().unwrap_or(end);
+            if start != end {
+                *color = mix_rgba(start, end, self.progress);
+            }
+        }
+        self.palette = Palette::new(&self.visible);
+        true
+    }
+}
+
+// Interpolate in premultiplied sRGB. A transparent border fades out without
+// darkening and a translucent accent keeps the correct hue.
+fn mix_rgba(from: u32, to: u32, t: f32) -> u32 {
+    let a = (from & 0xff) as f32 * (1. - t);
+    let b = (to & 0xff) as f32 * t;
+    let total = a + b;
+    if total == 0. {
+        return 0;
+    }
+    let channel = |shift: u32| {
+        let x = ((from >> shift) & 0xff) as f32;
+        let y = ((to >> shift) & 0xff) as f32;
+        (((x * a + y * b) / total).round() as u32) << shift
+    };
+    channel(24) | channel(16) | channel(8) | total.round() as u32
+}
+
+impl Sheet {
+    fn rendered(&self) -> &Look {
+        self.transition.as_ref().map_or(&self.look, |s| &s.visible)
+    }
+}
+
+pub(super) fn current_theme() -> Look {
+    DEVICE.with_borrow(|s| s.rendered().clone())
+}
+
+pub(super) fn crossfade(from: Look) {
+    DEVICE.with_borrow_mut(|s| {
+        if from.tokens != s.look.tokens {
+            s.transition = Some(ThemeTransition::new(from, &s.look));
+        }
+    });
+}
+
+pub(super) fn theme_progress() -> f32 {
+    DEVICE.with_borrow(|s| s.transition.as_ref().map_or(1., |a| a.progress))
+}
+
+pub(crate) fn advance_theme(w: &Window) {
+    DEVICE.with_borrow_mut(|s| {
+        if let Some(animation) = &mut s.transition {
+            if animation.advance(&s.look, Instant::now()) {
+                w.request_animation_frame();
+            } else {
+                s.transition = None;
+            }
+        }
+    });
 }
 
 pub(super) fn apply(
@@ -190,7 +290,7 @@ pub(super) fn apply(
 
 /// All opaque fields are RGB. Hover and active are RGBA overlays.
 pub fn palette() -> Palette {
-    DEVICE.with_borrow(|s| s.palette)
+    DEVICE.with_borrow(|s| s.transition.as_ref().map_or(s.palette, |t| t.palette))
 }
 /// A coarse pointer or a small PWA viewport calls for larger hit targets.
 pub fn touch_controls() -> bool {
@@ -198,11 +298,11 @@ pub fn touch_controls() -> bool {
 }
 /// Name of a semantic color without its CSS prefix, for opaque text and surfaces.
 pub fn token(name: &str) -> u32 {
-    DEVICE.with_borrow(|s| s.look.color(name))
+    DEVICE.with_borrow(|s| s.rendered().color(name))
 }
 /// Use this on a border or backdrop to preserve its source alpha.
 pub fn token_rgba(name: &str) -> u32 {
-    DEVICE.with_borrow(|s| s.look.tokens[name])
+    DEVICE.with_borrow(|s| s.rendered().tokens[name])
 }
 /// The two layers of --shadow-xl in theme.css. Use device zoom for geometry
 /// and keep the shadow independent of the selected text sizes.
@@ -312,6 +412,32 @@ mod tests {
             [1.5, 1.5, 1., 0.5, 820.]
         );
         assert!((desktop.control - 2.6).abs() < 1e-6);
+    }
+
+    #[test]
+    fn crossfades_keep_alpha_and_resume_from_the_last_visible_color() {
+        use super::{Instant, ThemeTransition, mix_rgba};
+        use std::time::Duration;
+
+        assert_eq!(mix_rgba(0x00ff00ff, 0xff000000, 0.5), 0x00ff0080);
+        assert_eq!(mix_rgba(0x0000ff00, 0x00000000, 0.5), 0);
+        assert_eq!(mix_rgba(0x000000ff, 0xffffffff, 0.5), 0x808080ff);
+        let s = Settings::default();
+        let light = Look::new(s.theme(Mode::Light));
+        let dark = Look::new(s.theme(Mode::Dark));
+        let start = Instant::now();
+        let mut tween = ThemeTransition::new(dark.clone(), &light);
+        assert!(tween.advance(&light, start));
+        assert_eq!(tween.palette.bg, dark.color("bg"));
+        assert!(!tween.palette.dark);
+        assert!(tween.advance(&light, start + Duration::from_millis(130)));
+        let mid = tween.palette.bg;
+        assert_ne!(mid, dark.color("bg"));
+        assert_ne!(mid, light.color("bg"));
+        let mut reverse = ThemeTransition::new(tween.visible, &dark);
+        assert!(reverse.advance(&dark, start));
+        assert_eq!(reverse.palette.bg, mid);
+        assert!(!reverse.advance(&dark, start + Duration::from_millis(260)));
     }
 
     #[test]

@@ -779,6 +779,7 @@ impl Studio {
 impl Render for Studio {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         w.set_rem_size(ui_px(16.));
+        advance_theme(w);
         if self.workspace.is_some() {
             return self.render_workspace(w, cx);
         }

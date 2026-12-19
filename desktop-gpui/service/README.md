@@ -62,4 +62,12 @@ A disposable Rust 1.100.1 toolchain on Windows cross-built the standalone execut
 - The normal `.studio-service` path used a fresh synthetic key file, an explicit `STUDIO_GPUI_PROFILE` and a loopback relay. The probe, missing service switch (exit 2), invalid settings, refusal of a populated unmarked directory (exit 1), computer registration, second-writer refusal, SIGTERM and two restarts passed. The fixture checked the profile JSON and captured output for leakage of its synthetic key.
 - The separate `.studio-qa` path used Node 24.19.0 and the Linux build of the synthetic CLI. The same verification body as `node service/verify.mjs` ran against the repository relay, substituting prebuilt executables for the build step. It covered key rotation, a typed remote Codex job, wrong-account and stale-job rejection, queue retry, an outage followed by cancellation, static workflows, the disabled-renderer error, loss of the host after commit, duplicate prevention, quota resumption, negative controls for held, stopped and archived conversations, opt-in idle compaction and sequential comparisons across computers. A first run exposed a short remote reply finishing before sibling chats arrived. The full journey passed after correcting that ordering race. The Rust tests also force out-of-order arrivals, changed prompts, deleted rows, account reassignment and conflicts.
 
-This was emulated Linux execution. The Windows renderer passed separately. Linux Chromium, systemd integration, deployment, installed providers and production services remain unverified.
+- The isolated model renderer subsequently passed `isolated_browser_accepts_complete_models_and_refuses_external_io` in a Debian QEMU guest as an unprivileged test user with the Chromium sandbox enabled. Chromium Headless Shell used the private debugging pipe without a display server. The test refused an HTTP fetch on loopback, observed no connection, read a data URL, rendered a multi-frame synthetic OBJ and checked the eight distinct encoded images. This was a renderer integration check. The full relay and cache round trip with a renderer was exercised on Windows.
+
+To repeat the direct renderer check as a non-root user on x64 Linux with Debian's Chromium Headless Shell, run from `desktop-gpui` with the locked repository dependencies installed.
+
+```bash
+STUDIO_RENDER_TEST=/usr/lib/chromium/chromium-headless-shell cargo test --manifest-path service/Cargo.toml --locked --release --lib isolated_browser_accepts -- --ignored
+```
+
+These were emulated Linux checks. Systemd integration, live deployment, installed service providers and production services remain unverified.

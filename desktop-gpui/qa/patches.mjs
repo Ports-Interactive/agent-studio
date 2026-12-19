@@ -73,9 +73,16 @@ export async function patches(driver) {
     (s) => !has(s, 'DiffFirst') && has(s, 'DiffLast'),
     'End reaches the last line of the inner diff',
   );
+  const exposed = (s, end) => {
+    const [, top, , h] = s.reader.bounds;
+    const [, y, , height] = s.controls[ids(s, 'DiffPage')[0]];
+    return end ? y + height <= top + h + 1 : y >= top - 1;
+  };
+  await until((s) => exposed(s, true), 'Show the final line above the composer');
   await shot('large-diff-end');
   await key('Home');
   await until((s) => has(s, 'DiffFirst') && !has(s, 'DiffLast'), 'Home returns to the first line');
+  await until((s) => exposed(s, false), 'Show the first line below the toolbar');
   if (page) {
     // Only substitute the OS clipboard. The real selection must span thousands
     // of offscreen lines in both directions, without headers or line numbers.

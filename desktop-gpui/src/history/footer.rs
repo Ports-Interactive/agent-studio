@@ -169,7 +169,10 @@ impl View<'_, '_> {
             }
             if files && valid {
                 reply.panel = Some(
-                    panel().child(self.file_panel(details, selected == Some(Section::Memory))),
+                    panel()
+                        .p_0()
+                        .overflow_hidden()
+                        .child(self.file_panel(details, selected == Some(Section::Memory))),
                 );
             }
         }
@@ -340,11 +343,16 @@ impl View<'_, '_> {
         .children(self.history.mark(&scope, &key))
         .max_w_full()
         .justify_start()
-        .px(zoom_px(4.))
-        .gap(zoom_px(4.))
+        .pl(zoom_px(6.))
+        .pr(zoom_px(8.))
+        .py(zoom_px(3.))
+        .min_h(control_px(if touch_controls() { 30. } else { 26. }))
+        .gap(zoom_px(6.))
+        .rounded(radius(6.))
         .text_size(ui_px(11.))
         .line_height(ui_px(16.))
-        .text_color(rgb(if open { p.sub } else { p.muted }))
+        .text_color(rgb(if open { p.txt } else { p.muted }))
+        .when(open, |d| d.bg(rgba(p.hover)))
         .child(disclosure(open))
         .child(icon(glyph, 13., p.muted))
         .child(line(title.to_owned()))

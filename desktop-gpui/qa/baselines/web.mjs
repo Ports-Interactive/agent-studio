@@ -11,6 +11,7 @@ import { phone, phoneOptions } from '../phone.mjs';
 import { stream } from './web-delivery.mjs';
 import { idleDetail } from './idle.mjs';
 import { watchPaint } from './watch-paint.mjs';
+import { changedFeed } from './paint.mjs';
 import { measure, meter } from './sample.mjs';
 import { choose, navigation, onDocument, swipe, type } from './presentation.mjs';
 import { workload } from './workload.mjs';
@@ -46,6 +47,10 @@ function network() {
 console.log('Screens', out);
 console.log('Corpus', basename(sample.folder), sample.size, sample.target.messages.length);
 
+const inspectEdits = switches.includes('--edits');
+if (inspectEdits)
+  assert(!measure && !switches.includes('--stream') && !switches.includes('--long'),
+    'Use the 34-message history for the separate visual inspection');
 const controller = await meter();
 const records = [];
 async function journey(engine, gpui) {
@@ -177,6 +182,53 @@ async function journey(engine, gpui) {
     record.warm = await navigation(page, 'warm');
     await open(sample.target, 'open');
     await shot('chat');
+    if (inspectEdits) {
+      // The same final assistant message on both clients has 13 changes.
+      // Drive only the released controls, including the scrollable region.
+      const atEnd = role(/^Files edited\s*13$/).last();
+      await atEnd.waitFor({ timeout: 12000 });
+      await tap(atEnd);
+      const jump = gpui
+        ? role('Jump to latest').first()
+        : page.locator('button[aria-label="Jump to latest"]');
+      await jump.waitFor({ timeout: 12000 });
+      if (gpui) await tap(jump);
+      else await jump.tap({ timeout: 12000 });
+      await jump.waitFor({ state: 'hidden', timeout: 12000 });
+      const file = gpui
+        ? role(/module-0\.ts/).first()
+        : page.locator('summary[title$="module-0.ts"]').first();
+      await file.waitFor({ timeout: 12000 });
+      await shot('edits');
+      await tap(file);
+      const region = page.getByRole('region', { name: /Diff for .*module-0\.ts/ });
+      await region.waitFor({ timeout: 12000 });
+      const checkEdge = async (end) => {
+        if (!gpui) return;
+        const box = await region.boundingBox();
+        const feed = await page.getByRole('log').boundingBox();
+        assert(box && feed, 'The chat and the diff have visible bounds');
+        // The browser's accessibility projection clips rectangles to
+        // the chat. A cropped hunk can have its bottom on the expected
+        // boundary even with the last rows still behind the composer.
+        assert(box.height >= 418, 'Expose the entire 420 px patch at the phone viewport');
+        if (end) assert(box.y + box.height <= feed.y + feed.height + 1, 'End above composer');
+        else assert(box.y >= feed.y - 1, 'Home below toolbar');
+      };
+      const first = await shot('edit-start');
+      await tap(region);
+      await page.keyboard.press('End');
+      const last = await shot('edit-end');
+      await checkEdge(true);
+      assert(changedFeed(first, last) > 1500, 'End must render a different part of the patch');
+      await page.keyboard.press('Home');
+      const back = await shot('edit-return');
+      await checkEdge(false);
+      assert(changedFeed(last, back) > 1500, 'Home must repaint the initial rows');
+      assert.deepEqual(errors, []);
+      console.log(id, 'opened the last reply and navigated the first recorded hunk');
+      return;
+    }
     if (testRest) {
       await pause(1800);
       const rest = await page.evaluate(() => window.waitForRest());

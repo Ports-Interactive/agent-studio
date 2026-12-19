@@ -121,12 +121,13 @@ pub(super) fn scroll(
     label: &'static str,
     content: Div,
     height: Option<Pixels>,
+    reader: Option<&crate::scroll::Reader>,
     w: &mut Window,
     cx: &mut App,
 ) -> Div {
     let state = w.use_keyed_state(id.clone(), cx, |_, _| ScrollHandle::default());
     let scroll = state.read(cx).clone();
-    scroll_area(id, label, content, height, scroll, Role::Group)
+    scroll_area(id, label, content, height, scroll, Role::Group, reader)
 }
 pub(super) fn scroll_area(
     id: SharedString,
@@ -135,7 +136,9 @@ pub(super) fn scroll_area(
     height: Option<Pixels>,
     scroll: ScrollHandle,
     role: Role,
+    reader: Option<&crate::scroll::Reader>,
 ) -> Div {
+    let reader = reader.cloned();
     let mut area = div()
         .id(id)
         .role(role)
@@ -169,7 +172,17 @@ pub(super) fn scroll_area(
         }
         pos.x = pos.x.clamp(-end.x, px(0.));
         pos.y = pos.y.clamp(-end.y, px(0.));
-        if keys.offset() != pos {
+        let exposed = match event.keystroke.key.as_str() {
+            "down" | "pagedown" | "end" => Some(true),
+            "up" | "pageup" | "home" => Some(false),
+            _ => None,
+        }
+        .is_some_and(|end| {
+            reader
+                .as_ref()
+                .is_some_and(|r| r.expose_child(keys.bounds(), end))
+        });
+        if keys.offset() != pos || exposed {
             keys.set_offset(pos);
             cx.stop_propagation();
             cx.refresh_windows();

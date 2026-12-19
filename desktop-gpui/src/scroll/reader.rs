@@ -185,6 +185,26 @@ impl Reader {
         r.hand = None;
         r.jump = false;
     }
+    // When a keyboard command moves a child scroller, expose that edge
+    // in the chat as well. Treat it as a deliberate reading gesture so
+    // the next landmark correction cannot undo the scroll.
+    pub(crate) fn expose_child(&self, bounds: Bounds<Pixels>, end: bool) -> bool {
+        let view = self.list.viewport_bounds();
+        if view.size.height <= px(0.) || bounds.size.height <= px(0.) {
+            return false;
+        }
+        let delta = if end {
+            (bounds.bottom() - view.bottom()).max(px(0.))
+        } else {
+            (bounds.top() - view.top()).min(px(0.))
+        };
+        if delta.abs() < px(0.5) {
+            return false;
+        }
+        self.intent(end, f32::from(self.list.max_offset_for_scrollbar().y));
+        self.list.scroll_by(delta);
+        true
+    }
     pub(crate) fn interrupt(&self) {
         let mut r = self.reading.borrow_mut();
         r.interrupted = true;

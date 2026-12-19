@@ -354,6 +354,7 @@ impl View<'_, '_> {
                 "Command text",
                 content,
                 Some(code_px(200.)),
+                self.history.reading(&self.scope),
                 self.w,
                 self.cx,
             ));
@@ -385,6 +386,7 @@ impl View<'_, '_> {
                 "Input text",
                 content,
                 clip,
+                self.history.reading(&self.scope),
                 self.w,
                 self.cx,
             ));
@@ -478,6 +480,7 @@ impl View<'_, '_> {
                         },
                         source().child(block),
                         height,
+                        self.history.reading(&self.scope),
                         self.w,
                         self.cx,
                     ));
@@ -515,6 +518,7 @@ impl View<'_, '_> {
                                 None,
                             )),
                             height,
+                            self.history.reading(&self.scope),
                             self.w,
                             self.cx,
                         ));

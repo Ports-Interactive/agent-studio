@@ -190,13 +190,17 @@ impl View<'_, '_> {
             .or_else(|| self.folder().map(str::to_owned));
         let changes = if all { combined } else { response };
         let chosen = changes.as_ref().map(|changes| changes.for_scope(memory));
-        let mut panel = body().gap(zoom_px(9.));
+        let mut panel = body();
         let mut toolbar = row()
             .w_full()
+            .justify_between()
             .flex_wrap()
-            .gap(zoom_px(7.))
-            .child(self.scope_tabs(memory, all))
-            .child(fill_space());
+            .gap(zoom_px(8.))
+            .p(zoom_px(6.))
+            .pr(zoom_px(8.))
+            .border_b_1()
+            .border_color(rgb(palette().line))
+            .child(self.scope_tabs(memory, all));
         if let Some(files) = chosen {
             let n = files.files.len();
             let totals = files.totals();
@@ -205,15 +209,22 @@ impl View<'_, '_> {
             } else {
                 format!("{n} {}", if n == 1 { "file" } else { "files" })
             };
-            toolbar = toolbar.child(small(count));
+            let mut numbers = row()
+                .max_w_full()
+                .flex_wrap()
+                .gap(zoom_px(8.))
+                .child(small(count));
             if totals != (0, 0) {
-                toolbar = toolbar.child(counts(totals.0, totals.1));
+                numbers = numbers.children(counts(totals.0, totals.1));
             }
+            toolbar = toolbar.child(numbers);
             panel = panel
                 .child(toolbar)
                 .child(self.file_list(files, all, memory, base.as_deref()));
         } else {
-            panel = panel.child(toolbar).child(note("Loading changes…"));
+            panel = panel
+                .child(toolbar)
+                .child(note("Loading changes…").p(zoom_px(10.)));
         }
         panel
     }
@@ -237,7 +248,7 @@ impl View<'_, '_> {
             .flex_wrap()
             .p(zoom_px(2.))
             .gap(zoom_px(2.))
-            .bg(rgb(p.sunken))
+            .bg(rgba(p.hover))
             .rounded(radius(8.))
             .on_key_down(self.cx.listener(move |state, event: &KeyDownEvent, _, cx| {
                 let target = match event.keystroke.key.as_str() {
@@ -256,6 +267,11 @@ impl View<'_, '_> {
             tabs = tabs.child(
                 button(title, title)
                     .role(Role::Tab)
+                    .px(zoom_px(9.))
+                    .py(zoom_px(4.))
+                    .min_h(control_px(if touch_controls() { 28. } else { 22. }))
+                    .line_height(ui_px(14.))
+                    .rounded(radius(6.))
                     .aria_selected(target == all)
                     .relative()
                     .children(
@@ -265,6 +281,7 @@ impl View<'_, '_> {
                     .when(target == all, |d| {
                         d.track_focus(&handle)
                             .bg(rgb(p.fill))
+                            .shadow_sm()
                             .text_color(rgb(p.txt))
                     })
                     .when(target != all, |d| {
@@ -303,7 +320,8 @@ impl View<'_, '_> {
                 "This response"
             })
             .tab_index(0)
-            .gap(zoom_px(5.));
+            .p(zoom_px(8.))
+            .gap(zoom_px(6.));
         let n = summary.files.len();
         if n == 0 {
             let text = if summary.recorded {
@@ -328,7 +346,24 @@ impl View<'_, '_> {
             } else {
                 format!("Show all {n} files")
             };
-            rows = rows.child(row().child(self.action(key, title.clone(), expanded).child(title)));
+            rows = rows.child(
+                row().child(
+                    self.action(key, title.clone(), expanded)
+                        .mt(zoom_px(2.))
+                        .px(zoom_px(10.))
+                        .py(zoom_px(5.))
+                        .min_h(control_px(if touch_controls() { 30. } else { 24. }))
+                        .text_size(ui_px(11.))
+                        .line_height(ui_px(14.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .rounded(radius(6.))
+                        .border_1()
+                        .border_color(rgba(token_rgba("border-strong")))
+                        .bg(rgb(palette().layer))
+                        .hover(|s| s.border_color(rgba(token_rgba("border-hover"))))
+                        .child(title),
+                ),
+            );
         }
         if summary.limited {
             rows = rows.child(note(
@@ -343,37 +378,80 @@ impl View<'_, '_> {
         let key = Flag::File(memory, identity.clone());
         let open = self.opened(&key);
         let title = changes::label(&file.path, base);
-        let title = if let Some(previous) = &file.previous_path {
-            format!("{} to {title}", changes::label(previous, base))
-        } else {
-            title
-        };
+        let previous = file
+            .previous_path
+            .as_ref()
+            .map(|path| format!("{} → ", changes::label(path, base)))
+            .unwrap_or_default();
+        let muted = (!previous.is_empty()).then(|| {
+            (
+                0..previous.len(),
+                HighlightStyle {
+                    color: Some(rgb(p.muted).into()),
+                    ..Default::default()
+                },
+            )
+        });
+        let title = previous + &title;
+        let added = file.kind == Kind::Added;
         let mut head = self
             .action(key, format!("{} {title}", file.kind.label()), open)
             .justify_start()
             .w_full()
+            .flex_wrap()
             .gap(zoom_px(7.))
-            .px(zoom_px(9.))
+            .px(zoom_px(10.))
             .py(zoom_px(7.))
-            .child(disclosure(open))
+            .child(icon(
+                if open {
+                    "chevron-down"
+                } else {
+                    "chevron-right"
+                },
+                13.,
+                p.dim,
+            ))
             .child(tool_icon(file_type_icon(&file.path), 14., p.muted))
-            .child(line(title).min_w_0().flex_1().text_color(rgb(p.txt)))
             .child(
-                small(file.kind.label())
+                div()
+                    .flex_basis(ui_px(160.))
+                    .flex_grow(1.)
+                    .min_w_0()
+                    .font_family(code_font())
+                    .font_features(code_features())
+                    .text_size(ui_px(11.))
+                    .line_height(ui_px(16.))
+                    .text_color(rgb(p.txt))
+                    .child(StyledText::new(title).with_highlights(muted)),
+            )
+            .child(
+                div()
                     .flex_none()
-                    .when(file.kind == Kind::Added, |d| d.text_color(rgb(p.green))),
+                    .px(zoom_px(6.))
+                    .rounded_full()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(ui_px(10.))
+                    .line_height(ui_px(17.))
+                    .text_color(rgb(if added { p.green } else { p.muted }))
+                    .bg(rgba(if added {
+                        token_rgba("success-soft")
+                    } else {
+                        p.hover
+                    }))
+                    .child(file.kind.label()),
             );
         if let Some(added) = file.added {
             if file.kind != Kind::Added {
-                head = head.child(counts(added, file.removed.unwrap_or_default()));
+                head = head.children(counts(added, file.removed.unwrap_or_default()));
             }
         } else {
             head = head.child(small("Diff unavailable"));
         }
         let mut view = body()
+            .bg(rgb(p.bg))
             .border_1()
             .border_color(rgb(p.line))
-            .rounded(radius(7.))
+            .rounded(radius(8.))
             .overflow_hidden()
             .child(show_hint(head, Some(file.path.clone())));
         if open {
@@ -418,12 +496,15 @@ impl View<'_, '_> {
     }
 }
 
-fn counts(added: u64, removed: u64) -> Div {
-    row()
-        .gap(zoom_px(5.))
-        .flex_none()
-        .child(small(format!("+{added}")).text_color(rgb(palette().green)))
-        .child(small(format!("−{removed}")).text_color(rgb(token("danger"))))
+fn counts(added: u64, removed: u64) -> [Div; 2] {
+    [
+        line(format!("+{added}"))
+            .flex_none()
+            .text_color(rgb(palette().green)),
+        line(format!("−{removed}"))
+            .flex_none()
+            .text_color(rgb(token("danger"))),
+    ]
 }
 fn valid(h: &Hunk) -> bool {
     let (mut old, mut new, mut may_mark) = (0u64, 0u64, false);

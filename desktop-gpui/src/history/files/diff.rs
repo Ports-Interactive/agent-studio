@@ -198,6 +198,7 @@ impl View<'_, '_> {
             Some(panel_height),
             scroll,
             Role::Region,
+            self.history.reading(&self.scope),
         )
         .relative()
         .children(self.history.mark(&self.scope, "DiffPage"))

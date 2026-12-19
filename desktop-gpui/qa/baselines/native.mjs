@@ -77,6 +77,9 @@ async function journey(driver, warm) {
     await pause(1800);
     record.idle = await controller.observe(pid);
     if (kind === 'tauri') assert(record.idle.live > 1, 'Include the WebView2 renderers');
+    await pause(3500);
+    record.settled = await controller.observe(pid);
+    if (kind === 'tauri') assert(record.settled.live > 1, 'Keep the WebView2 renderers');
   }
   await click(470, 591);
   await pause(180);

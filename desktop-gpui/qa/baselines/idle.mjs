@@ -59,7 +59,9 @@ export async function idleDetail({ browser, cdp, controller, pid, page }) {
       return { processes: processInfo, stats };
     };
     const records = [];
-    for (const wait of [0, 3500, 6400]) {
+    // Include both standard intervals and two later independent samples.
+    // In particular, identify renderer work on the first quiet interval.
+    for (const wait of [0, 3500, 3500, 6400]) {
       await pause(wait);
       const start = await page.evaluate(() => window.paintActivity());
       const before = await snapshot();

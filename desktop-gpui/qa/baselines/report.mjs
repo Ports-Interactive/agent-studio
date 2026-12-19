@@ -117,8 +117,18 @@ for (const messages of [34, 1994]) {
           assert(!fresh.warm && warm.warm && fresh.scale === warm.scale && fresh.scale === 1.5);
         const idle = warm.idle;
         assert(idle.live > 0 && idle.wallMs >= 3900);
+        const settled = warm.settled;
+        if (settled) assert(settled.live > 0 && settled.wallMs >= 3900);
         const sample = {
           ...record,
+          ...(settled ? {
+            settledPrivateMiB: settled.privateMiB,
+            settledWorkingMiB: settled.workingMiB,
+            settledCpuOneCorePercent: settled.cpuOneCorePercent,
+            settledCpuSystemPercent: settled.cpuSystemPercent,
+            settledGpuPercent: settled.gpuPercent,
+            settledProcesses: settled.live,
+          } : {}),
           ...(streaming ? deliveries(native ? delivery[name] : warm.delivery, native) : {}),
           privateMiB: idle.privateMiB,
           workingMiB: idle.workingMiB,
@@ -248,6 +258,18 @@ const idle = table(
     mm(m.gpuPercent, 2),
   ],
 );
+const settled = table(
+  ['Processes', 'Private MiB', 'Working set MiB', 'CPU, one core %', 'CPU, system %', 'GPU %'],
+  every,
+  (m) => [
+    mm(m.settledProcesses, 0),
+    mm(m.settledPrivateMiB),
+    mm(m.settledWorkingMiB),
+    mm(m.settledCpuOneCorePercent, 2),
+    mm(m.settledCpuSystemPercent, 3),
+    mm(m.settledGpuPercent, 2),
+  ],
+);
 const hidden = table(
   ['Private MiB', 'Working set MiB', 'CPU, one core %', 'CPU, system %', 'GPU %'],
   windows,
@@ -310,8 +332,10 @@ const content = [
   web,
   '## Public response bodies',
   bytes,
-  '## Visible, idle process trees',
+  '## Visible process trees, first four seconds after a 1.8 s pause',
   idle,
+  '## Same visible process trees, four seconds after a further 3.5 s pause',
+  settled,
   '## Minimized Windows process trees',
   hidden,
   ...responses,

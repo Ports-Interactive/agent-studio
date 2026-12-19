@@ -241,12 +241,18 @@ async function journey(engine, gpui) {
     }
     if (measure) {
       await pause(1800);
-      record.idle = await controller.observe(server.process().pid);
-      assert(record.idle.live > 1, 'Include the renderer processes');
-      if (cdp) record.v8 = await cdp.send('Runtime.getHeapUsage');
+      const pid = server.process().pid;
       if (cdp && detail) {
-        record.detail = await idleDetail({ browser, cdp, controller, page, pid: server.process().pid });
+        record.detail = await idleDetail({ browser, cdp, controller, page, pid });
+        record.idle = record.detail[0].tree;
+        record.settled = record.detail[1].tree;
+      } else {
+        record.idle = await controller.observe(pid);
+        if (cdp) record.v8 = await cdp.send('Runtime.getHeapUsage');
+        await pause(3500);
+        record.settled = await controller.observe(pid);
       }
+      assert(record.idle.live > 1 && record.settled.live > 1, 'Include the renderer processes');
     }
     await edit('Message');
     record.keys = await type(page, 'sample');

@@ -219,18 +219,7 @@ impl Replica {
         let (Some(base), Some(local)) = (&row.base, &row.local) else {
             return Vec::new();
         };
-        let held: HashSet<_> = wire::array(&base["messages"])
-            .iter()
-            .chain(wire::array(&base["rewind"]["removed"]))
-            .filter_map(|m| m["id"].as_str())
-            .collect();
-        wire::array(&local["messages"])
-            .iter()
-            .filter(|m| m["role"] == "assistant")
-            .filter_map(|m| m["id"].as_str())
-            .filter(|id| held.contains(id))
-            .map(str::to_owned)
-            .collect()
+        light::kept_messages(base, local)
     }
     pub fn is_light(&self) -> bool {
         self.light

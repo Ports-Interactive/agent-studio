@@ -12,6 +12,16 @@ fn messages(v: &Value) -> impl Iterator<Item = &Value> {
         .iter()
         .chain(array(&v["rewind"]["removed"]))
 }
+
+pub(crate) fn kept_messages(base: &Value, local: &Value) -> Vec<String> {
+    let held: HashSet<_> = messages(base).filter_map(|m| m["id"].as_str()).collect();
+    messages(local)
+        .filter(|m| m["role"] == "assistant")
+        .filter_map(|m| m["id"].as_str())
+        .filter(|id| held.contains(id))
+        .map(str::to_owned)
+        .collect()
+}
 fn each(chat: &mut Value, mut f: impl FnMut(&mut Value)) {
     for m in chat["messages"].as_array_mut().into_iter().flatten() {
         f(m);
@@ -92,6 +102,17 @@ pub fn restore(chat: &mut Value, source: &Value) {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn kept_ids_follow_rewound_and_restored_replies_only_if_the_host_has_them() {
+        let current = json!({"id":"current","role":"assistant"});
+        let prior = json!({"id":"prior","role":"assistant"});
+        let prompt = json!({"id":"prompt","role":"user"});
+        let fresh = json!({"id":"fresh","role":"assistant"});
+        let before = json!({"messages":[prompt, current],"rewind":{"removed":[prior]}});
+        let after = json!({"messages":[prompt,prior,fresh],"rewind":{"removed":[current]}});
+        assert_eq!(kept_messages(&before, &after), ["prior", "current"]);
+        assert_eq!(kept_messages(&after, &before), ["current", "prior"]);
+    }
     #[test]
     fn light_chat_keeps_unpublished_work_and_rehydrates_across_rewind() {
         let base = json!({"messages":[{"id":"old","blocks":[{"type":"reasoning","id":"r"},{"type":"markdown","text":"Answer"}],"artifacts":[{"id":"a"}],"fileChanges":{}}]});

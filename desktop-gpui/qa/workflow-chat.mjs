@@ -189,6 +189,10 @@ export async function dynamic({ relay, out, until, press, send, saved, shot }) {
 }
 
 export async function chats({ until, press, send, saved, shot, restart, input }) {
+  if (process.argv.includes('--convert')) {
+    const { convert } = await import('./workflow-convert.mjs');
+    return convert({ until, press, send, saved, shot, restart, input });
+  }
   await press('nav-workflow');
   await until(
     (s) =>

@@ -9,41 +9,12 @@ import { chromium, webkit } from 'playwright';
 import { largeWorkspace, installation } from '../../tests/large-workspace.ts';
 import { pwaFixture, testDevice } from '../relay-client/tests/fixture.mjs';
 import { launch, phone } from './phone.mjs';
+import { sample } from './press-sample.mjs';
 
 const root = fileURLToPath(new URL('../../artifacts/gpui/', import.meta.url));
 mkdirSync(root, { recursive: true });
 const dir = mkdtempSync(join(root, 'motion-'));
 console.log(dir);
-
-async function sample(page, clip, path) {
-  const png = await page.screenshot({ path, scale: 'device', clip });
-  return page.evaluate(async (data) => {
-    const img = new Image();
-    img.src = 'data:image/png;base64,' + data;
-    await img.decode();
-    const canvas = document.createElement('canvas');
-    canvas.width = img.width;
-    canvas.height = img.height;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(img, 0, 0);
-    const { width, height } = canvas;
-    const pixels = ctx.getImageData(0, 0, width, height).data;
-    // The button has a leading icon. Sample only its lime text, away from
-    // the outline and icon. A change to the button fill cannot pass.
-    const columns = [];
-    for (let x = 40; x < width; x++) {
-      for (let y = 0; y < height; y++) {
-        const i = (width * y + x) * 4;
-        const green = pixels[i + 1];
-        if (green > 135 && green - pixels[i + 2] > 28) {
-          columns.push(x);
-          break;
-        }
-      }
-    }
-    return { width, height, ink: columns.at(-1) - columns[0] + 1 };
-  }, png.toString('base64'));
-}
 
 async function exerciseTransitions(page, server, name) {
   const { fleet, conversations } = largeWorkspace();
@@ -209,7 +180,28 @@ async function test(engine) {
         font.resolved
       );
     });
+    await page.evaluate(() => {
+      window.pressEvents = [];
+      for (const event of [
+        'pointerdown',
+        'pointermove',
+        'pointerup',
+        'pointercancel',
+        'lostpointercapture',
+      ]) {
+        window.addEventListener(
+          event,
+          (e) => {
+            window.pressEvents.push([e.type, e.pointerType, e.pointerId, e.buttons]);
+          },
+          true,
+        );
+      }
+    });
     for (const reduced of [false, true]) {
+      await page.evaluate(() => {
+        window.pressEvents.length = 0;
+      });
       await page.emulateMedia({ reducedMotion: reduced ? 'reduce' : 'no-preference' });
       await page.waitForFunction(
         (reduce) => window.studioFrame?.appearance?.reduced === reduce,
@@ -250,6 +242,9 @@ async function test(engine) {
         'scale',
         ratio.toFixed(3),
       );
+      if (released.ink !== normal.ink) {
+        console.error('Press sequence', await page.evaluate(() => window.pressEvents));
+      }
       assert.equal(released.ink, normal.ink, 'Press must release');
       if (reduced) assert.equal(held.ink, normal.ink, 'Reduced motion');
       else assert(Math.abs(ratio - 0.97) < 0.018, 'Text glyphs shrink to 97% while held');

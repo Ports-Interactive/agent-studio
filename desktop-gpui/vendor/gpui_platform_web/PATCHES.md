@@ -2,6 +2,26 @@
 
 This directory contains the Rust sources, published Cargo manifest and Apache 2.0 license of gpui_platform_web 0.3.0. The upstream package records [revision 531fd5d](https://github.com/zed-industries/gpui/tree/531fd5df2f7fb9c6f8406f885c5254dfa5755ba9) and its registry checksum is `2d7d976cfb355527f06b3b5733649b0f0403dbf4187b8fb4c28bd2ce835cf5fa`. Cargo uses this copy via the application manifest’s patch section. The desktop platform is unchanged.
 
+## Mouse and pen cancellation
+
+`src/events.rs` and `src/window.rs` track the active button's pointer
+ID. A matching cancel, premature loss of pointer capture or re-entry
+without held buttons sends a GPUI exit with no button. A late release
+cannot complete a click. A normal up still precedes implicit capture
+loss. A fresh mouse or pen down can supersede a lost pointer. A hover
+from a second device leaves the active drag alone. An interrupted
+touch reaches the recognizer's cancelled phase even if capture loss
+is its only indication.
+
+Run `node qa/pointer-cancel.mjs` and `node qa/motion.mjs` from
+`desktop-gpui`. These use unsigned, isolated loopback sessions and Inter
+at 18px and 2× pixel density. No installer runs. Both Chromium and
+Windows WebKit exercise held and resting text, cancellation, loss of
+capture, re-entry, a different pointer, the next tap and reduced motion.
+Capture loss and cancellation on mouse, touch and pen use injected
+PointerEvents. Chromium also uses CDP touch cancellation. WebKit's
+touch cancellation is synthetic.
+
 ## Browser accessibility
 
 `src/accessibility.rs` translates GPUI's AccessKit frame to browser roles,

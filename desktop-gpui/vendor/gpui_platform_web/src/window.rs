@@ -67,7 +67,7 @@ pub(crate) struct WebWindowInner {
     pub(crate) callbacks: RefCell<WebWindowCallbacks>,
     pub(crate) click_state: RefCell<ClickState>,
     pub(crate) touch_ids: RefCell<TouchIds>,
-    pub(crate) pressed_button: Cell<Option<MouseButton>>,
+    pub(crate) pressed_button: Cell<Option<(i32, MouseButton)>>,
     pub(crate) last_physical_size: Cell<(u32, u32)>,
     pub(crate) notify_scale: Cell<bool>,
     pub(crate) is_composing: Cell<bool>,
@@ -463,6 +463,9 @@ impl WebWindowInner {
     pub(crate) fn refresh_active_status(&self) {
         let active = document_is_active(&self.browser_window);
         if std::mem::replace(&mut self.state.borrow_mut().is_active, active) != active {
+            if !active && self.pressed_button.take().is_some() {
+                self.click_state.replace(Default::default());
+            }
             self.with_callback(
                 |callbacks| &mut callbacks.active_status_change,
                 |callback| callback(active),

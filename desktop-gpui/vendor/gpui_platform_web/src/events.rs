@@ -150,7 +150,8 @@ impl WebWindowInner {
         let mut handles = vec![
             self.register_pointer_down(),
             self.register_pointer_up(),
-            self.register_pointer_cancel(),
+            self.register_pointer_cancel("pointercancel"),
+            self.register_pointer_cancel("lostpointercapture"),
             self.register_touch_end(),
             self.register_pointer_move(),
             self.register_pointer_leave(),
@@ -289,7 +290,10 @@ impl WebWindowInner {
             let modifiers = modifiers_from_mouse_event(&event, this.is_mac);
             let time = js_sys::Date::now();
 
-            this.pressed_button.set(Some(button));
+            // A second press may be the first event to reach the canvas
+            // after losing the previous release outside the window.
+            this.cancel_mouse_press(&event);
+            this.pressed_button.set(Some((event.pointer_id(), button)));
             let click_count = this.click_state.borrow_mut().register_click(position, time);
 
             {
@@ -383,6 +387,13 @@ impl WebWindowInner {
             let button = dom_mouse_button_to_gpui(event.button());
             let modifiers = modifiers_from_mouse_event(&event, this.is_mac);
 
+            if this
+                .pressed_button
+                .get()
+                .is_none_or(|(id, _)| id != event.pointer_id())
+            {
+                return;
+            }
             this.pressed_button.set(None);
             let click_count = this.click_state.borrow().current_count;
 
@@ -455,9 +466,11 @@ impl WebWindowInner {
     /// The browser or OS took over the pointer (native scrolling, a system
     /// gesture, the pointer being removed): no pointerup will follow, so the
     /// gesture must unwind rather than complete.
-    fn register_pointer_cancel(self: &Rc<Self>) -> EventListenerHandle {
+    /// A normal up consumes the pointer before implicit capture loss.
+    /// Premature loss of capture must cancel both held taps and clicks.
+    fn register_pointer_cancel(self: &Rc<Self>, name: &'static str) -> EventListenerHandle {
         let this = Rc::clone(self);
-        self.listen("pointercancel", move |event: JsValue| {
+        self.listen(name, move |event: JsValue| {
             let event: web_sys::PointerEvent = event.unchecked_into();
             if event.pointer_type() == "touch" {
                 let Some(touch_id) = this.touch_ids.borrow_mut().end(event.pointer_id()) else {
@@ -475,10 +488,33 @@ impl WebWindowInner {
                     predicted_position: None,
                     force: None,
                 }));
-            } else {
-                this.pressed_button.set(None);
+            } else if !this.other_pointer(&event) {
+                this.cancel_mouse_press(&event);
             }
         })
+    }
+
+    // GPUI has one mouse cursor. A hovering pen must not drag or release
+    // a control already held by a mouse, or vice versa. A fresh down is
+    // the only event that may transfer ownership.
+    fn other_pointer(&self, event: &web_sys::PointerEvent) -> bool {
+        self.pressed_button
+            .get()
+            .is_some_and(|(id, _)| id != event.pointer_id())
+    }
+
+    fn cancel_mouse_press(&self, event: &web_sys::PointerEvent) {
+        if self.pressed_button.take().is_some() {
+            // A cancelled down cannot turn the next click into a double click.
+            self.click_state.replace(ClickState::default());
+            // Release held visuals and abort drags without issuing an
+            // up, which can activate the control under the cursor.
+            self.dispatch_input(PlatformInput::MouseExited(MouseExitEvent {
+                position: pointer_position_in_element(event),
+                modifiers: modifiers_from_mouse_event(event, self.is_mac),
+                pressed_button: None,
+            }));
+        }
     }
 
     /// Cancels touch default handling separately because iOS does not consistently
@@ -613,7 +649,16 @@ impl WebWindowInner {
             }
 
             let modifiers = modifiers_from_mouse_event(&event, this.is_mac);
-            let current_pressed = this.pressed_button.get();
+            if this.other_pointer(&event) {
+                return;
+            }
+            // Pointer capture can be unavailable. On re-entry the
+            // device's button mask is authoritative even if the canvas
+            // never saw the up outside the browser.
+            if event.buttons() == 0 {
+                this.cancel_mouse_press(&event);
+            }
+            let current_pressed = this.pressed_button.get().map(|(_, button)| button);
 
             {
                 let mut current_state = this.state.borrow_mut();
@@ -633,10 +678,13 @@ impl WebWindowInner {
         let this = Rc::clone(self);
         self.listen("pointerleave", move |event: JsValue| {
             let event: web_sys::PointerEvent = event.unchecked_into();
+            if this.other_pointer(&event) {
+                return;
+            }
 
             let position = pointer_position_in_element(&event);
             let modifiers = modifiers_from_mouse_event(&event, this.is_mac);
-            let current_pressed = this.pressed_button.get();
+            let current_pressed = this.pressed_button.get().map(|(_, button)| button);
 
             {
                 let mut current_state = this.state.borrow_mut();

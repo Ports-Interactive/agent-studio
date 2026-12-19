@@ -58,7 +58,7 @@ fn desktop(home: &Path, project: &Path, org: &str, title: &str, large: bool) -> 
     path
 }
 
-fn fixture(host: &Client, root: &Path, large: bool) -> Value {
+fn fixture(host: &Client, root: &Path) -> Value {
     assert!(root.join(".studio-qa").is_file());
     let mut workspace = call(host, "load_workspace", json!({}));
     let fleet = &mut workspace["fleet"];
@@ -82,7 +82,7 @@ fn fixture(host: &Client, root: &Path, large: bool) -> Value {
     let project = root.join("projects/Revise");
     let home = root.join("fixture-history");
     let matching = desktop(&home, &project, ORG, "Orchard on this computer", false);
-    let unknown = desktop(&home, &project, &id(), "Different organization", large);
+    let unknown = desktop(&home, &project, &id(), "Different organization", true);
     let codex = home.join(".codex");
     let thread = id();
     let file = codex
@@ -104,7 +104,7 @@ fn fixture(host: &Client, root: &Path, large: bool) -> Value {
 pub(super) fn stage(area: &Path) {
     let root = area.join("profile");
     let host = Client::start_with_cli_dir(&root, &area.join("cli")).unwrap();
-    let fixture = fixture(&host, &root, false);
+    let fixture = fixture(&host, &root);
     write(&area.join("device.json"), fixture.to_string());
     host.shutdown();
 }
@@ -203,7 +203,7 @@ pub(super) fn journey(area: &Path) {
     }
     drop(empty);
     assert!(!root.join("fixture-history").exists());
-    let device = fixture(&host, &root, true);
+    let device = fixture(&host, &root);
     let mut workspace = call(&host, "load_workspace", json!({}));
     let meta: Meta = serde_json::from_value(workspace.clone()).unwrap();
     for source in Source::parse(call(&host, "list_import_sources", json!({}))).unwrap() {
@@ -214,6 +214,7 @@ pub(super) fn journey(area: &Path) {
     let (reader, mut catalog) = scan(&host, &meta, &device);
     let mut next = catalog.start();
     let mut resume = None;
+    let mut resume_codex = None;
     let mut count = 0;
     while let Some(job) = next {
         let mut wrong = job.args();
@@ -270,6 +271,7 @@ pub(super) fn journey(area: &Path) {
                 assert!(imported.notes.iter().any(|s| s.contains("2 images")));
                 assert!(!kept.join("auth.json").exists());
                 assert_eq!(fs::read_dir(kept.join("sessions")).unwrap().count(), 1);
+                resume_codex = Some(chat.clone());
             }
             _ => panic!("unexpected device title"),
         }
@@ -295,6 +297,10 @@ pub(super) fn journey(area: &Path) {
     let original = fs::read(file).unwrap();
     let moved = file.with_extension("moved");
     fs::rename(file, &moved).unwrap();
+    let codex_file = Path::new(device["file"].as_str().unwrap());
+    let rollout = fs::read(codex_file).unwrap();
+    let codex_moved = codex_file.with_extension("moved");
+    fs::rename(codex_file, &codex_moved).unwrap();
     let host = Client::start_with_cli_dir(&root, &cli).unwrap();
     let (chat, session) = resume.unwrap();
     let saved = call(&host, "load_workspace", json!({}));
@@ -317,6 +323,32 @@ pub(super) fn journey(area: &Path) {
     assert_ne!(continued["session"], session);
     assert!(!file.exists());
     assert_eq!(fs::read(moved).unwrap(), original);
+
+    let chat = resume_codex.unwrap();
+    let connection = chat.settings.connection_id.as_deref().unwrap();
+    let mut run = request("codex", &chat.id, connection, "Which pear variety?");
+    run["request"]["agent"]["model"] = json!("fixture");
+    run["request"]["location"] = json!(chat.location);
+    run["request"]["messages"] = json!([
+        {"role":"user","text":chat.messages[0].text()},
+        {"role":"assistant","text":chat.messages[1].text()},
+        {"role":"user","text":chat.messages[2].text()},
+        {"role":"assistant","text":chat.messages[3].text()},
+        {"role":"user","text":"Which pear variety?"}
+    ]);
+    run["request"]["lastReply"] = json!({"runId":chat.messages[3].run_id});
+    complete(host.request("run_agent", run));
+    let forks =
+        crate::profile::records(&root.join("profiles/codex").join(connection), "thread/fork");
+    assert_eq!(
+        forks.len(),
+        1,
+        "use the captured Codex history, not a fresh thread"
+    );
+    assert_eq!(forks[0]["from"], device["session"]);
+    assert_ne!(forks[0]["threadId"], device["session"]);
+    assert!(!codex_file.exists());
+    assert_eq!(fs::read(codex_moved).unwrap(), rollout);
     host.shutdown();
     println!("Passed opt-in device history, organization boundaries, private continuation and large transcript.");
 }

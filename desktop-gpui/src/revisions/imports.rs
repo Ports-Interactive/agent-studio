@@ -24,6 +24,23 @@ impl Revisions {
         });
     }
 
+    fn toggle_device(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(Dialog::Imports(d)) = &mut self.dialog else {
+            return;
+        };
+        if !d.can_device || d.catalog.busy() || d.catalog.loading() {
+            return;
+        }
+        // A selection, search or account filter from the private profile
+        // cannot leak across the source boundary in either direction.
+        d.device = !d.device;
+        d.catalog = Catalog::default();
+        self.account.update(cx, |p, cx| p.dismiss(cx));
+        self.search
+            .update(cx, |s, cx| s.set_value(String::new(), w, cx));
+        self.reload(cx);
+    }
+
     fn toggle_studio(&mut self, cx: &mut Context<Self>) {
         let Some(Dialog::Imports(d)) = &mut self.dialog else {
             return;
@@ -78,23 +95,41 @@ impl Revisions {
         let reload = glyph_button("read-history", "Read the chats again", "refresh-cw")
             .relative()
             .children(self.marks.at("refresh"));
+        let inactive = d.catalog.busy() || d.catalog.loading();
+        let mut options = row().min_w_0().gap(zoom_px(8.)).flex_wrap().child(
+            check(
+                "studio-chats",
+                "Show chats Agent Studio started",
+                d.catalog.studio(),
+                false,
+            )
+            .relative()
+            .min_w_0()
+            .children(self.marks.at("studio"))
+            .on_click(cx.listener(|s, _, _, cx| s.toggle_studio(cx))),
+        );
+        if d.can_device {
+            let device = check(
+                "device-history",
+                "Read terminal and Claude Desktop history",
+                d.device,
+                false,
+            )
+            .relative()
+            .min_w_0()
+            .children(self.marks.at("device"));
+            options = options.child(if inactive {
+                disabled(device)
+            } else {
+                device.on_click(cx.listener(|s, _, w, cx| s.toggle_device(w, cx)))
+            });
+        }
         let status = row()
             .min_w_0()
             .justify_between()
             .gap(zoom_px(6.))
-            .child(
-                check(
-                    "studio-chats",
-                    "Show chats Agent Studio started",
-                    d.catalog.studio(),
-                    false,
-                )
-                .relative()
-                .min_w_0()
-                .children(self.marks.at("studio"))
-                .on_click(cx.listener(|s, _, _, cx| s.toggle_studio(cx))),
-            )
-            .child(if d.catalog.busy() || d.catalog.loading() {
+            .child(options)
+            .child(if inactive {
                 disabled(reload)
             } else {
                 reload.on_click(cx.listener(|s, _, _, cx| s.reload(cx)))
@@ -113,7 +148,7 @@ impl Revisions {
                 .child(search)
                 .child(account)
         };
-        if width < ui_px(808.) {
+        if d.can_device || width < ui_px(808.) {
             col()
                 .w_full()
                 .gap(zoom_px(6.))
@@ -462,7 +497,7 @@ impl Revisions {
         };
         let minimum = if width < ui_px(430.) {
             420.
-        } else if width < ui_px(808.) {
+        } else if d.can_device || width < ui_px(808.) {
             355.
         } else {
             300.

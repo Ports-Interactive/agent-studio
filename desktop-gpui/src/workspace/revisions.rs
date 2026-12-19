@@ -8,6 +8,9 @@ use studio_revisions::{
     self as history, Composer, FileAction, FileTarget, Job, Listing, Placement, Source,
 };
 
+#[cfg(not(target_family = "wasm"))]
+mod device;
+
 const STALE: &str = "The conversation changed. Try again.";
 const BUSY: &str = "Wait for the current operation to finish.";
 
@@ -40,6 +43,8 @@ struct Rollback {
 
 pub(super) struct Bridge {
     pub(super) view: Entity<Revisions>,
+    #[cfg(not(target_family = "wasm"))]
+    device: Option<Arc<studio_host::DeviceHistory>>,
     pending: Option<Pending>,
     waiting: Option<Prepared>,
     rewind_source: std::sync::Weak<Conversation>,
@@ -80,12 +85,18 @@ impl Bridge {
         .detach();
         cx.observe(&view, move |s, _, cx| {
             if s.ws().revisions.view.entity_id() == instance {
+                #[cfg(not(target_family = "wasm"))]
+                if !s.ws().revisions.view.read(cx).device() {
+                    s.ws_mut().revisions.device = None;
+                }
                 cx.notify()
             }
         })
         .detach();
         Self {
             view,
+            #[cfg(not(target_family = "wasm"))]
+            device: None,
             pending: None,
             waiting: None,
             rewind_source: Default::default(),
@@ -787,6 +798,13 @@ impl Studio {
         {
             return self.warn(BUSY, cx);
         }
+        #[cfg(not(target_family = "wasm"))]
+        let can_device = ws
+            .native
+            .as_ref()
+            .is_some_and(|host| !host.server && host.client.device_history_available());
+        #[cfg(target_family = "wasm")]
+        let can_device = false;
         let day = dates::Calendar::default();
         let fleet = ws.store.meta.fleet.clone();
         let view = ws.revisions.view.clone();
@@ -795,6 +813,7 @@ impl Studio {
         view.update(cx, |v, cx| {
             v.imports(
                 fleet,
+                can_device,
                 move |ms| day.session_title(ms, millis(), false),
                 w,
                 cx,
@@ -804,6 +823,13 @@ impl Studio {
     }
     fn read_histories(&mut self, epoch: u64, w: &mut Window, cx: &mut Context<Self>) {
         let view = self.ws().revisions.view.clone();
+        if !view.read(cx).accepts(epoch) {
+            return;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.ws_mut().revisions.device = None;
+        }
         if self.ws().sync.fault.is_some() {
             self.retry_save(w, cx)
         }
@@ -816,6 +842,10 @@ impl Studio {
                 }
                 if let Err(error) = result {
                     return view.update(cx, |v, cx| v.sources(epoch, Err(error), cx));
+                }
+                #[cfg(not(target_family = "wasm"))]
+                if view.read(cx).device() {
+                    return s.read_device(epoch, w, cx);
                 }
                 s.request(
                     "list_import_sources",
@@ -835,6 +865,10 @@ impl Studio {
         let view = self.ws().revisions.view.clone();
         if !view.read(cx).accepts(epoch) {
             return;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if view.read(cx).device() {
+            return self.list_device(epoch, source, w, cx);
         }
         self.request(
             "list_importable_chats",
@@ -865,48 +899,59 @@ impl Studio {
         if let Some(error) = self.ws().sync.fault.clone() {
             return view.update(cx, |v, cx| v.imported(epoch, &job, Err(error), cx));
         }
+        #[cfg(not(target_family = "wasm"))]
+        if view.read(cx).device() {
+            return self.import_device(epoch, job, w, cx);
+        }
         self.request("import_chat", job.args(), w, cx, move |s, result, w, cx| {
-            if !view.read(cx).accepts(epoch) {
-                return;
-            }
-            let copy = job.clone();
-            let meta = s.ws().store.meta.clone();
-            s.revision_work(
-                w,
-                cx,
-                move || {
-                    let output = copy.convert(result?, &meta, millis())?;
-                    Ok((Store::prepare_insert(output.chat)?, output.notes.len()))
-                },
-                move |s, result, w, cx| {
-                    if !view.read(cx).accepts(epoch) {
-                        return;
-                    }
-                    let ready = result.and_then(|(chat, notes): (domain::PreparedChat, usize)| {
-                        if chat.settings.connection_id.is_some() {
-                            s.ws()
-                                .store
-                                .meta
-                                .fleet
-                                .validate_selection(&chat.settings, chat.location.as_ref())?;
-                        }
-                        Ok((chat, notes))
-                    });
-                    match ready {
-                        Ok((chat, notes)) => {
-                            s.insert_history(chat, w, cx, move |_, saved, _, cx| {
-                                view.update(cx, |v, cx| {
-                                    v.imported(epoch, &job, saved.map(|_| notes), cx)
-                                });
-                            })
-                        }
-                        Err(error) => {
-                            view.update(cx, |v, cx| v.imported(epoch, &job, Err(error), cx))
-                        }
-                    }
-                },
-            )
+            s.convert_import(epoch, job, result, w, cx)
         })
+    }
+    fn convert_import(
+        &mut self,
+        epoch: u64,
+        job: Job,
+        result: Result<Value, String>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = self.ws().revisions.view.clone();
+        if !view.read(cx).accepts(epoch) {
+            return;
+        }
+        let copy = job.clone();
+        let meta = self.ws().store.meta.clone();
+        self.revision_work(
+            w,
+            cx,
+            move || {
+                let output = copy.convert(result?, &meta, millis())?;
+                Ok((Store::prepare_insert(output.chat)?, output.notes.len()))
+            },
+            move |s, result, w, cx| {
+                if !view.read(cx).accepts(epoch) {
+                    return;
+                }
+                let ready = result.and_then(|(chat, notes): (domain::PreparedChat, usize)| {
+                    if chat.settings.connection_id.is_some() {
+                        s.ws()
+                            .store
+                            .meta
+                            .fleet
+                            .validate_selection(&chat.settings, chat.location.as_ref())?;
+                    }
+                    Ok((chat, notes))
+                });
+                match ready {
+                    Ok((chat, notes)) => s.insert_history(chat, w, cx, move |_, saved, _, cx| {
+                        view.update(cx, |v, cx| {
+                            v.imported(epoch, &job, saved.map(|_| notes), cx)
+                        });
+                    }),
+                    Err(error) => view.update(cx, |v, cx| v.imported(epoch, &job, Err(error), cx)),
+                }
+            },
+        )
     }
     fn insert_history(
         &mut self,

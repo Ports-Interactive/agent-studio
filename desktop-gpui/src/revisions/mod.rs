@@ -35,6 +35,8 @@ pub enum RevisionEvent {
 
 struct Import {
     fleet: Fleet,
+    can_device: bool,
+    device: bool,
     catalog: Catalog,
     scroll: ListState,
     day: Rc<dyn Fn(u64) -> String>,
@@ -304,9 +306,15 @@ impl Revisions {
         }
         cx.notify();
     }
+    #[cfg(not(target_family = "wasm"))]
+    pub fn device(&self) -> bool {
+        matches!(&self.dialog,Some(Dialog::Imports(d)) if d.device && d.can_device)
+    }
+
     pub fn imports(
         &mut self,
         fleet: Fleet,
+        can_device: bool,
         day: impl Fn(u64) -> String + 'static,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -319,6 +327,8 @@ impl Revisions {
         self.show(
             Dialog::Imports(Box::new(Import {
                 fleet,
+                can_device,
+                device: false,
                 catalog: Default::default(),
                 scroll: ListState::new(0, ListAlignment::Top, px(200.)),
                 day: Rc::new(day),

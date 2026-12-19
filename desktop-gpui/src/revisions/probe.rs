@@ -38,7 +38,7 @@ impl Revisions {
             Some(Dialog::Imports(d)) => {
                 let c = &d.catalog;
                 let progress = c.progress();
-                json!({"dialog":"import","busy":c.busy(),"loading":c.loading(),"error":c.failures().next().is_some(),
+                json!({"dialog":"import","device":d.device,"busy":c.busy(),"loading":c.loading(),"error":c.failures().next().is_some(),
                     "count":c.visible().len(),"studio":c.studio(),"selected":c.selected(),"saved":progress.saved,
                     "done":progress.done,"total":progress.total,"stopping":progress.stopping,
                     "picker":self.account.read(cx).is_open()})

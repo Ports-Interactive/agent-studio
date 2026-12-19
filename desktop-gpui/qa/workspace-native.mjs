@@ -40,7 +40,7 @@ const fixture = process.argv.find((a) => /^--fixture=desktop-\d+$/.test(a));
 const dir = fixture
   ? resolve(top, '../artifacts/qa', fixture.split('=')[1])
   : join(out, 'workspace');
-const revision = process.argv.find(a=>/^--revision=(fork|imports|files|rewind)$/.test(a))?.split('=')[1];
+const revision = process.argv.find(a=>/^--revision=(fork|imports|device|files|rewind)$/.test(a))?.split('=')[1];
 const viewerRevisions = process.argv.includes('--viewer-revisions');
 const portability = process.argv.includes('--portability');
 const storageCase = process.argv.find(a => a.startsWith('--storage='))?.split('=')[1];
@@ -48,7 +48,7 @@ let historyData;
 if (revision || viewerRevisions || portability || storageCase) {
   assert(!fixture, 'History tests require a new isolated profile');
   const {createHistory} = await import('../host/history.mjs');
-  historyData = await createHistory(dir);
+  historyData = await createHistory(dir, undefined, {device:revision==='device'});
 } else if (!fixture)
   execFileSync(process.execPath, ['host/fixture.mjs', dir], {
     cwd: top,
@@ -255,7 +255,9 @@ async function start() {
     await until(storage.opened, 'Open isolated storage fixture');
     if (frame.state.error) return;
   } else {
-    await until((s) => s.ready && s.available === 4 && s.models > 0, 'Detect the isolated accounts');
+    // Device history adds a fifth account from a different Claude organization.
+    const expectedAccounts = revision === 'device' ? 5 : 4;
+    await until((s) => s.ready && s.available === expectedAccounts && s.models > 0, 'Detect the isolated accounts');
   }
   await desktop.activate(handle);
   const {
@@ -1273,7 +1275,14 @@ try {
     await capacity({ profile, state: () => frame.state, press, until, type, input, shot });
   } else if (revision) {
     const {revision: exercise} = await import('./revisions.mjs');
-    await exercise(revision,historyData,{profile, state:()=>frame.state, saved, press, until, shot, type, input});
+    const narrow = process.argv.includes('--narrow') ? async () => {
+      const {window, state:{width,height,scale}} = frame;
+      assert(await desktop.place(handle, 0, 0,
+        Math.round(window.width + (690 - width) * scale),
+        Math.round(window.height + (530 - height) * scale)));
+      await until(s => Math.abs(s.width - 690) < 1 && Math.abs(s.height - 530) < 1, 'Minimum desktop');
+    } : undefined;
+    await exercise(revision,historyData,{profile, state:()=>frame.state, saved, press, until, shot, type, input, narrow});
   } else if (process.argv.includes('--window')) {
     await windowJourney();
   } else if (process.argv.includes('--workflow-chat')) {

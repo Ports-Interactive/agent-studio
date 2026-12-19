@@ -36,6 +36,7 @@ mod legacy;
 mod viewer;
 mod visible;
 pub use checkpoint::Checkpoint;
+pub use visible::DisplaySource;
 
 /// Updated records from a poll. Affected ids appear once, with their latest value.
 /// A nonempty missing_images is a sync notice. The computer can still handle other work.
@@ -44,6 +45,8 @@ pub struct Changes {
     pub upsert: Vec<Arc<Value>>,
     /// Transient work for the displayed row, absent on all other rows.
     pub display: Option<Arc<Value>>,
+    /// Sent only with a full body or its editor correction.
+    pub display_source: Option<DisplaySource>,
     pub remove: Vec<String>,
     /// Prior rows for an asynchronous editor. These are in-memory pointers,
     /// never checkpointed or sent to the server.
@@ -80,6 +83,7 @@ impl Dirty {
 #[derive(Default)]
 struct Notices {
     work: Option<visible::Work>,
+    correction: Option<String>,
     changed: BTreeSet<String>,
     previous: BTreeMap<String, EditorRow>,
     meta: bool,
@@ -605,10 +609,13 @@ impl Replica {
         let mut work = notifications.work;
         for id in notifications.changed {
             if let Some(chat) = self.chat_handle(&id) {
-                if self.visible.as_ref() == Some(&id)
-                    && let Some(held) = work.take_if(|w| w.for_row(&chat))
-                {
-                    result.display = Some(held.body());
+                if self.visible.as_ref() == Some(&id) {
+                    if let Some(held) = work.take_if(|w| w.for_row(&chat)) {
+                        result.display = Some(held.body());
+                        result.display_source = self.display_source(&id);
+                    } else if notifications.correction.as_ref() == Some(&id) {
+                        result.display_source = self.display_source(&id);
+                    }
                 }
                 result.upsert.push(chat);
             } else {

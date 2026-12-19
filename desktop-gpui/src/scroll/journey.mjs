@@ -545,6 +545,7 @@ export async function reading({ fixture: f, name, page, until, input, press, sho
       if (trace) console.log(name, 'Reader transitions', JSON.stringify(positions), 'requests', requests);
       assert(positions.length, 'Observe at least one frame while sending');
       assert(positions.every(([,light]) => !light), 'No temporary work placeholder on the open reply');
+      assert(requests.length > 0, 'Observe the remote update for the selected chat');
       assert(requests.every(([page,full]) => page && full), 'An open chat must not need a second read');
     }
   }

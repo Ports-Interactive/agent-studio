@@ -453,6 +453,8 @@ impl Studio {
                 kept,
                 #[cfg(target_family = "wasm")]
                 display,
+                #[cfg(target_family = "wasm")]
+                display_source,
             } => {
                 let ws = self.ws_mut();
                 if !ws.link.connected() {
@@ -508,19 +510,37 @@ impl Studio {
                     !cfg!(target_family = "wasm"),
                 )?;
                 receipt.applied(&ws.store);
-                // The sync receipt identifies the exact projected row accepted
-                // by Store. Apply the matching work before the next paint, and
-                // only if a concurrent local edit, live run or navigation did
-                // not take ownership. Otherwise the normal full read applies.
+                // A live reducer can skip a poll just before its final save.
+                // Keep the downloaded body outside Store until that exact
+                // editor correction arrives. A new base, navigation or delete
+                // invalidates the handoff even if the Markdown is identical.
                 #[cfg(target_family = "wasm")]
-                if let Some(body) = display
-                    && body.id == selected
-                    && ws.store.is_light(&selected)
-                    && !ws.loading.contains(&selected)
-                    && let Some(current) = ws.store.get(&selected)
-                    && charts.iter().any(|row| std::ptr::eq(current, row.as_ref()))
-                {
-                    let _ = ws.restore_recorded(&selected, Arc::unwrap_or_clone(body));
+                if let Some(incoming) = charts.iter().find(|row| row.id == selected) {
+                    let previous = ws.hydrated.deferred.take();
+                    let body = display.or_else(|| {
+                        let (old, body) = previous?;
+                        old.matches(&selected, display_source.as_ref()?)
+                            .then_some(body)
+                    });
+                    if let Some(body) = body.filter(|c| c.id == selected)
+                        && !ws.loading.contains(&selected)
+                    {
+                        if ws
+                            .store
+                            .get(&selected)
+                            .is_some_and(|current| std::ptr::eq(current, incoming.as_ref()))
+                        {
+                            if ws.store.is_light(&selected) {
+                                // Store independently checks the message and run
+                                // ids, authors, text and rewind before mutation.
+                                let _ = ws.restore_recorded(&selected, Arc::unwrap_or_clone(body));
+                            }
+                        } else if let Some(source) = display_source {
+                            ws.hydrated.deferred = Some((source, body));
+                        }
+                    }
+                } else if remove.contains(&selected) {
+                    ws.hydrated.deferred = None;
                 }
                 let mut close_login = false;
                 #[cfg(not(target_family = "wasm"))]

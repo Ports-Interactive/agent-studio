@@ -122,6 +122,45 @@ fn a_visible_body_is_transient_and_only_for_the_current_projected_snapshot() {
     }
 }
 
+#[test]
+fn a_rejected_delivery_can_only_cross_the_same_editor_correction() {
+    let initial = row("Inbox");
+    let id = wire::id(&initial).unwrap().to_owned();
+    let mut v = viewer(std::slice::from_ref(&initial));
+    v.viewing(id.clone());
+    let prior = v.chat_handle(&id);
+    let mut incoming = initial.clone();
+    incoming["messages"][0]["artifacts"] = json!([{"source":"remote"}]);
+    let short = v.project_received(&id, Arc::new(incoming));
+    let stored = v.rows.get_mut(&id).unwrap();
+    stored.base = Some(short.clone());
+    stored.local = Some(short.clone());
+    v.notices.project(&v.editor, &id, prior);
+    let mut delivery = v.drain_changes();
+    assert!(delivery.display.is_some());
+    let mark = delivery.display_source.unwrap();
+
+    let mut edit = initial;
+    edit["title"] = json!("Changed on phone");
+    v.publish_editor(edit, delivery.previous.remove(&id), false)
+        .unwrap();
+    let correction = v.drain_changes();
+    assert!(correction.display.is_none());
+    let retry = correction.display_source.unwrap();
+    assert!(mark.matches(&id, &retry));
+    assert!(!mark.matches("another", &retry));
+    assert!(v.drain_changes().display_source.is_none());
+    // The relay can replace work without changing even one byte of Markdown.
+    v.rows.get_mut(&id).unwrap().base = Some(Arc::new(short.as_ref().clone()));
+    let next = v.display_source(&id).unwrap();
+    assert!(!mark.matches(&id, &next));
+    assert!(
+        v.chat(&id).unwrap()["messages"][0]
+            .get("artifacts")
+            .is_none()
+    );
+}
+
 fn previous(v: &Replica, base: &[Value]) -> String {
     json!({
         "url":v.binding.origin,"instanceId":v.binding.instance_id,

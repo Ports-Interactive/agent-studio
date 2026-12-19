@@ -116,6 +116,12 @@ impl Replica {
             self.remove_draft(id)?;
         }
         self.edit(id, merged.original)?;
+        // This publication used an outstanding editor receipt. If it was
+        // skipped while a run owned the UI row, the next delivery can reuse
+        // that work only against the same immutable downloaded base.
+        if self.visible.as_deref() == Some(id) {
+            self.notices.correction = Some(id.to_owned());
+        }
         self.copy_conflict(merged.copy)
     }
 

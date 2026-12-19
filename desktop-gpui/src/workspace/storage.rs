@@ -11,6 +11,8 @@ const GRACE: Duration = Duration::from_secs(30);
 #[derive(Default)]
 pub(super) struct Hydrated {
     recent: VecDeque<String>,
+    #[cfg(target_family = "wasm")]
+    pub(super) deferred: Option<(studio_relay::DisplaySource, Arc<Conversation>)>,
     ready: HashMap<String, StoredProjection>,
     #[cfg(not(target_family = "wasm"))]
     writes: Writes,
@@ -46,12 +48,28 @@ impl Writes {
 
 impl Hydrated {
     pub(super) fn selected(&mut self, id: &str) {
+        #[cfg(target_family = "wasm")]
+        if self
+            .deferred
+            .as_ref()
+            .is_some_and(|(_, body)| body.id != id)
+        {
+            self.deferred = None;
+        }
         self.recent.retain(|s| s != id);
         self.recent.push_front(id.to_owned());
         self.recent
             .truncate(if cfg!(target_family = "wasm") { 1 } else { 5 });
     }
     pub(super) fn forget(&mut self, id: &str) {
+        #[cfg(target_family = "wasm")]
+        if self
+            .deferred
+            .as_ref()
+            .is_some_and(|(_, body)| body.id == id)
+        {
+            self.deferred = None;
+        }
         self.recent.retain(|s| s != id);
         self.ready.remove(id);
         #[cfg(not(target_family = "wasm"))]

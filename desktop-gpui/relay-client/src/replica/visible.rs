@@ -4,6 +4,20 @@
 use super::*;
 use std::sync::Weak;
 
+/// An opaque in-memory identity for the downloaded base. Two downloads at
+/// the same version, different viewers and replacement rows never compare
+/// equal. Keeping a stamp cannot retain a conversation or any of its work.
+pub struct DisplaySource {
+    id: String,
+    base: Weak<Value>,
+}
+
+impl DisplaySource {
+    pub fn matches(&self, id: &str, other: &Self) -> bool {
+        self.id == id && other.id == id && self.base.ptr_eq(&other.base)
+    }
+}
+
 pub(super) struct Work {
     projection: Weak<Value>,
     full: Chat,
@@ -22,6 +36,14 @@ impl Replica {
     /// An in-memory hint, never persisted, published or used to edit a row.
     pub fn viewing(&mut self, id: String) {
         self.visible = (self.light && verify_id(&id).is_ok()).then_some(id);
+    }
+
+    pub(super) fn display_source(&self, id: &str) -> Option<DisplaySource> {
+        let base = self.rows.get(id)?.base.as_ref()?;
+        Some(DisplaySource {
+            id: id.to_owned(),
+            base: Arc::downgrade(base),
+        })
     }
 
     pub(super) fn page_request(&self, ids: &[String]) -> Value {

@@ -842,6 +842,8 @@ impl Session {
             drafts,
             #[cfg(target_family = "wasm")]
             display,
+            #[cfg(target_family = "wasm")]
+            display_source,
             ..
         } = delta;
         let changed = meta.is_some() || !upsert.is_empty() || !remove.is_empty();
@@ -890,6 +892,8 @@ impl Session {
             // rest of the page. The ordinary hydration path reports failures.
             #[cfg(target_family = "wasm")]
             display: display.and_then(|v| chat(v).ok()),
+            #[cfg(target_family = "wasm")]
+            display_source,
         });
         Ok(())
     }

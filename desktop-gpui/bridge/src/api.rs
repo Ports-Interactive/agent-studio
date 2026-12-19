@@ -123,6 +123,8 @@ pub enum BridgeEvent {
         kept: HashMap<String, Vec<String>>,
         #[cfg(target_family = "wasm")]
         display: Option<Arc<Chat>>,
+        #[cfg(target_family = "wasm")]
+        display_source: Option<studio_relay::DisplaySource>,
     },
     /// Native only. The actor consumed this publication after emitting all
     /// earlier Changes. This receipt doesn't confirm upload to the server.

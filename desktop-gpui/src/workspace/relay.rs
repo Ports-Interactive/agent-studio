@@ -7,6 +7,8 @@ use studio_domain::Patch;
 mod pairing;
 #[cfg(not(target_family = "wasm"))]
 mod publication;
+#[cfg(not(target_family = "wasm"))]
+mod replies;
 #[cfg(target_family = "wasm")]
 mod signed_out;
 #[cfg(target_family = "wasm")]
@@ -18,6 +20,9 @@ pub(super) struct Link {
     install: signed_out::Install,
     pub(super) bridge: Option<Bridge>,
     sync: pairing::SyncPanel,
+    #[cfg(not(target_family = "wasm"))]
+    unclaimed: domain::UnclaimedReplies,
+    pub(super) stopping: HashMap<String, String>,
     phase: Option<Phase>,
     detail: String,
     pub(super) binding: Option<Binding>,
@@ -298,6 +303,7 @@ impl Studio {
                     ws.link.sync = Default::default();
                     ws.link.binding = None;
                     ws.link.computers.clear();
+                    ws.link.stopping.clear();
                     ws.balance.changed();
                     #[cfg(target_family = "wasm")]
                     if ws.ready || phase == Phase::SigningOut {
@@ -305,6 +311,7 @@ impl Studio {
                     }
                     #[cfg(not(target_family = "wasm"))]
                     {
+                        ws.link.unclaimed = Default::default();
                         let here = ws.environment.clone();
                         let fleet = &ws.store.meta.fleet;
                         ws.statuses.retain(|id, _| {
@@ -341,6 +348,14 @@ impl Studio {
                 ws.reset_administration();
                 ws.link.sync = Default::default();
                 ws.link.binding = Some(binding);
+                ws.link.stopping.clear();
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    ws.link.unclaimed = Default::default();
+                    for chat in ws.store.chats() {
+                        ws.link.unclaimed.observe(chat);
+                    }
+                }
                 ws.link.detail.clear();
                 self.read_alerts(true, w, cx);
                 #[cfg(not(target_family = "wasm"))]
@@ -379,6 +394,8 @@ impl Studio {
                 let selected = ws.active.clone();
                 let changed = upsert.iter().any(|c| c.id == selected);
                 for chat in &upsert {
+                    #[cfg(not(target_family = "wasm"))]
+                    ws.link.unclaimed.observe(chat);
                     ws.work.history.update(cx, |h, _| h.invalidate(&chat.id));
                 }
                 let alerts = meta.is_some()
@@ -418,6 +435,9 @@ impl Studio {
                     kept,
                     !cfg!(target_family = "wasm"),
                 )?;
+                ws.link.stopping.retain(|run, id| {
+                    ws.store.get(id).and_then(Conversation::active_run) == Some(run.as_str())
+                });
                 for id in &remove {
                     if ws.store.get(id).is_none() {
                         ws.clear_work(id, cx);
@@ -542,7 +562,14 @@ impl Studio {
                 ws.settle_work(cx);
                 return Ok(());
             }
+            #[cfg(not(target_family = "wasm"))]
+            Event::ReplyChecked { check, absent } => {
+                self.checked_reply(check, absent, w, cx);
+                return Ok(());
+            }
             Event::Presence(items) => {
+                #[cfg(not(target_family = "wasm"))]
+                self.ws_mut().check_unclaimed(None);
                 for peer in &items {
                     if peer.online && peer.environment_id != self.ws().environment {
                         for event in &peer.account_updates {
@@ -656,6 +683,7 @@ impl Studio {
             Event::Follow { chat_id, run_id } => {
                 let ws = self.ws_mut();
                 ws.store.follow(&chat_id, &run_id)?;
+                ws.link.stopping.remove(&run_id);
                 let message = ws
                     .store
                     .get(&chat_id)
@@ -686,7 +714,10 @@ impl Studio {
             Event::Finished { run_id, result } => {
                 self.signal(Signal::Finished(run_id, result), w, cx)
             }
-            Event::CancelFailed { id, error } => self.remote_cancel_failed(&id, error, cx),
+            Event::CancelFailed { id, error } => {
+                self.ws_mut().link.stopping.remove(&id);
+                self.remote_cancel_failed(&id, error, cx);
+            }
             Event::RequestEvent { id, event } => {
                 if event["phase"].is_string() {
                     self.remote_login_event(&id, event, w, cx);

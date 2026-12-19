@@ -625,6 +625,11 @@ async function paired() {
       await prepareVersions({ relay, press, send, attachments, until });
     }
     await pairDesktop(relay);
+    if (process.argv.includes('--unclaimed') && !process.argv.includes('--web-only')) {
+      const { detached } = await import('./unclaimed.mjs');
+      await detached({ relay, press, send, until, shot, saved });
+      if (process.argv.includes('--native-only')) return;
+    }
     if (process.argv.includes('--idle-compact')) {
       assert(!fixture, 'Requires an isolated workspace');
       const { idleCompaction } = await import('./compaction.mjs');
@@ -1209,7 +1214,7 @@ try {
     process.argv.includes('--instructions') || process.argv.includes('--compaction') ||
     process.argv.includes('--idle-compact') || process.argv.includes('--queue') || process.argv.includes('--takeover') ||
     process.argv.includes('--persistent') || process.argv.includes('--model-snapshot') ||
-    process.argv.includes('--own-turns') ||
+    process.argv.includes('--own-turns') || process.argv.includes('--unclaimed') ||
     process.argv.includes('--viewer-handoff') ||
     process.argv.includes('--folders') ||
     process.argv.includes('--composition') ||
@@ -1401,6 +1406,7 @@ try {
         '--persistent',
         '--model-snapshot',
         '--own-turns',
+        '--unclaimed',
         '--administration',
         '--sync-recovery',
         '--relay-lifecycle',

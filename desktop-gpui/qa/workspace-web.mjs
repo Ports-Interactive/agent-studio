@@ -315,6 +315,12 @@ export async function exerciseViewer(desktop) {
         assert.deepEqual(errors, []);
         continue;
       }
+      if (process.argv.includes('--unclaimed')) {
+        const { observer } = await import('./unclaimed.mjs');
+        await observer({ relay, name, browser, desktop, press: button, shot: screen, until, type });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--relay-jobs')) {
         const { remoteJobs } = await import('../src/administration/qa/jobs.mjs');
         await remoteJobs({ relay, name, desktop, press: button, shot: screen, until, type });

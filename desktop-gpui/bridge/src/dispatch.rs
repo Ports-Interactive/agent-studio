@@ -363,6 +363,53 @@ async fn stop_job(gate: &Gate, relay: &Relay, id: &str) -> studio_relay::Result<
     }
 }
 
+/// A relay read can finish after the worker claimed the job or a parked
+/// process woke up. Check both sources again before confirming an absence.
+/// The UI also revalidates its current chat and message before changing them.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn check_reply(
+    client: studio_host::Client,
+    running: Running,
+    gate: Gate,
+    relay: Relay,
+    check: studio_domain::ReplyCheck,
+) {
+    spawn(async move {
+        let id = &check.key.run;
+        let held = || running.0.lock().unwrap().contains_key(id);
+        let missing = !held()
+            && gate.active()
+            && match relay.job(id).await {
+                Ok(job) => {
+                    job.method == "run"
+                        && job.target == relay.environment()
+                        && job.status.terminal()
+                }
+                Err(Error::Http(404)) => true,
+                Err(error) => {
+                    if error.session_ended() {
+                        gate.post(Action::Failed(error));
+                    }
+                    false
+                }
+            };
+        let absent = missing
+            && gate.active()
+            && crate::native::call(&client, "live_runs", serde_json::json!({}))
+                .await
+                .is_ok_and(|runs| {
+                    runs.as_array().is_some_and(|list| {
+                        list.iter().all(|item| {
+                            item["runId"].as_str().is_some_and(|run| run != id)
+                                || item["ended"] == true
+                        })
+                    })
+                })
+            && !held();
+        gate.emit(BridgeEvent::ReplyChecked { check, absent });
+    })
+}
+
 pub(crate) fn cancel(
     platform: &Platform,
     running: &Running,

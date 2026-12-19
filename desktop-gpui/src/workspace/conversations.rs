@@ -508,6 +508,36 @@ impl Studio {
         let Some(id) = self.ws().active_run().map(str::to_owned) else {
             return;
         };
+        let observed = !self.ws().running.contains_key(&id);
+        if observed {
+            let ws = self.ws_mut();
+            if ws.link.stopping.contains_key(&id) {
+                return;
+            }
+            let connection = ws
+                .selected()
+                .and_then(Conversation::running)
+                .and_then(|m| m.settings.as_ref())
+                .and_then(|s| s.connection_id.as_deref());
+            let here = connection.map_or_else(
+                || {
+                    !cfg!(target_family = "wasm")
+                        && ws.location().is_some_and(|location| {
+                            ws.store.meta.fleet.host_of(location.target()) == ws.environment
+                        })
+                },
+                |connection| ws.local(connection),
+            );
+            if !here {
+                if let Err(error) = ws.link.send(studio_bridge::Command::Cancel(id.clone())) {
+                    self.warn(error, cx);
+                } else {
+                    ws.link.stopping.insert(id, ws.active.clone());
+                    cx.notify();
+                }
+                return;
+            }
+        }
         if let Some(task) = self.ws_mut().running.get_mut(&id) {
             if task.stopping {
                 return;
@@ -527,16 +557,25 @@ impl Studio {
                 return;
             }
         }
+        #[cfg(not(target_family = "wasm"))]
+        let chat = self.ws().active.clone();
         self.request(
             "cancel_run",
             json!({"runId":id}),
             w,
             cx,
             move |s, result, _, cx| {
-                if let Err(e) = result
-                    && let Some(task) = s.ws_mut().running.get_mut(&id)
-                {
-                    task.stopping = false;
+                #[cfg(not(target_family = "wasm"))]
+                if observed && result.is_ok() {
+                    let ws = s.ws_mut();
+                    if ws.store.get(&chat).and_then(Conversation::active_run) == Some(&id) {
+                        ws.check_unclaimed(Some(&chat));
+                    }
+                }
+                if let Err(e) = result {
+                    if let Some(task) = s.ws_mut().running.get_mut(&id) {
+                        task.stopping = false;
+                    }
                     s.warn(e, cx);
                 }
             },

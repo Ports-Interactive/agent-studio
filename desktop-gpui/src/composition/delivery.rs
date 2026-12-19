@@ -126,9 +126,9 @@ impl Workspace {
         let run = self.active_run();
         let busy = run.is_some();
         let reply = self.responding();
-        let stopping = run
-            .and_then(|id| self.running.get(id))
-            .is_some_and(|t| t.stopping);
+        let stopping = run.is_some_and(|id| {
+            self.running.get(id).is_some_and(|t| t.stopping) || self.link.stopping.contains_key(id)
+        });
         let pending = run
             .and_then(|id| self.writing.delivery.attempts.get(id))
             .and_then(|a| a.pending.as_deref());

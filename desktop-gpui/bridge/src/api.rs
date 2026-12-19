@@ -82,6 +82,9 @@ pub enum Command {
     },
     Run(Run),
     Cancel(String),
+    /// Query an observed reply on its execution host. No submission or replay.
+    #[cfg(not(target_family = "wasm"))]
+    CheckReply(studio_domain::ReplyCheck),
     /// A UUID unique to this operation, v1 RelayJob method (camelCase), and the fields of
     /// src/lib/transport.ts routed(...). Never pass a native command name as a relay method.
     Request {
@@ -156,6 +159,11 @@ pub enum BridgeEvent {
     Finished {
         run_id: String,
         result: Result<Value, String>,
+    },
+    #[cfg(not(target_family = "wasm"))]
+    ReplyChecked {
+        check: studio_domain::ReplyCheck,
+        absent: bool,
     },
     /// The stop request failed and the original operation is still active.
     /// Retain the same run and allow another explicit cancellation.

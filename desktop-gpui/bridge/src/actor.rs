@@ -600,6 +600,11 @@ impl Actor {
 fn unavailable(gate: &Gate, command: Command) {
     let message = Error::SignedOut.to_string();
     gate.emit(match command {
+        #[cfg(not(target_family = "wasm"))]
+        Command::CheckReply(check) => BridgeEvent::ReplyChecked {
+            check,
+            absent: false,
+        },
         Command::Hydrate(id) => BridgeEvent::HydrationFailed { id, error: message },
         Command::Run(run) => BridgeEvent::Finished {
             run_id: run.run_id,
@@ -1233,6 +1238,14 @@ impl Session {
                     });
                 }
             }
+            #[cfg(not(target_family = "wasm"))]
+            Command::CheckReply(check) => dispatch::check_reply(
+                self.platform.client.clone(),
+                self.running.clone(),
+                self.gate.clone(),
+                self.relay.clone(),
+                check,
+            ),
             Command::Cancel(id) => dispatch::cancel(
                 &self.platform,
                 &self.running,

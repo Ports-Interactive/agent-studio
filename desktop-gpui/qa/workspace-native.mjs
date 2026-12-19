@@ -439,6 +439,14 @@ async function paired() {
   const groups = process.argv.includes('--sidebar-groups');
   const relay = await pwaFixture(groups ? { answer: 60_000 } : undefined);
   try {
+    if (process.argv.includes('--compaction') && !process.argv.includes('--web-only')) {
+      const { compaction } = await import('./compaction.mjs');
+      await compaction({ name: 'desktop', press, saved, input, shot, profile, send,
+        typeDraft: async text => { await press('composer-text'); await type(text); },
+        state: () => frame.state, raw: text => desktop.type(handle,text,10),
+        until: async (...args) => { await until(...args); return frame.state; } });
+      if (process.argv.includes('--native-only')) return;
+    }
     if (process.argv.includes('--instructions') && !process.argv.includes('--web-only')) {
       const { instructions } = await import('./instructions.mjs');
       await instructions({ name: 'desktop', press, saved, input, shot, profile, send,
@@ -550,6 +558,14 @@ async function paired() {
       await seedPairedLimits({ profile, send, press, until, saved, shutdown, start });
     }
     await pairDesktop(relay);
+    if (process.argv.includes('--idle-compact')) {
+      assert(!fixture, 'Requires an isolated workspace');
+      const { idleCompaction } = await import('./compaction.mjs');
+      await idleCompaction({ relay, press, saved, input, shot, profile, send, state: () => frame.state,
+        raw: text => desktop.type(handle,text,10),
+        until: async (...args) => { await until(...args); return frame.state; } });
+      return;
+    }
     if (process.argv.includes('--sync-recovery') && !process.argv.includes('--web-only')) {
       const { recoverSettings } = await import('../src/administration/qa/recovery.mjs');
       await recoverSettings({ relay, press, shot, input, profile, saved, state: () => frame.state,
@@ -1090,7 +1106,8 @@ try {
     await attachments();
   } else if (
     balance || viewerRevisions || process.argv.includes('--administration') || process.argv.includes('--sync-recovery') ||
-    process.argv.includes('--instructions') ||
+    process.argv.includes('--instructions') || process.argv.includes('--compaction') ||
+    process.argv.includes('--idle-compact') ||
     process.argv.includes('--folders') ||
     process.argv.includes('--composition') ||
     process.argv.includes('--contexts') ||
@@ -1269,6 +1286,8 @@ try {
         '--accounts',
         '--history',
         '--instructions',
+        '--compaction',
+        '--idle-compact',
         '--administration',
         '--sync-recovery',
         '--portability',

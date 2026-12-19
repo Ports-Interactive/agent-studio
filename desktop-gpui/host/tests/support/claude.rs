@@ -49,6 +49,7 @@ struct Session {
     model: String,
     resumed: bool,
     orchard_fallback: bool,
+    compact_tokens: Option<u64>,
     waiting: bool,
     approval: Option<String>,
 }
@@ -70,6 +71,7 @@ impl Session {
             model,
             resumed: resume.is_some(),
             orchard_fallback: option(args, "--fallback-model") == Some("sonnet,haiku"),
+            compact_tokens: option(args, "--autocompact").and_then(|v| v.parse().ok()),
             waiting: false,
             approval: None,
         }
@@ -193,6 +195,7 @@ impl Session {
             CONFIG,
             json!({"method":"user","session":self.session,"resumed":self.resumed,
             "orchardFallback":self.orchard_fallback,
+            "compact":text.starts_with("/compact"),"compactTokens":self.compact_tokens,
             "model":self.model,"mode":self.mode,"receivedInitial":text.contains("CLI TEST MESSAGE 1"),
             "human":value["origin"]["kind"]=="human","steer":self.waiting}),
         );

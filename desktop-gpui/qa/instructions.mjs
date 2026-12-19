@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
-import { scroller } from './scroll.mjs';
+import { preferences } from './preferences.mjs';
 
 const schema =
   '{ "type": "object", "properties":{"answer":{"type":"string"},"count":{"type":"integer"}},"required":["answer","count"],"additionalProperties":false }';
@@ -11,7 +11,7 @@ const output = { answer: '[a](https://example.invalid) <!-- files:test -->', cou
 // The same controls on Windows and each paired viewer. No mutation of the
 // workspace, shortcuts around the transport, or direct calls into GPUI.
 export async function instructions(driver) {
-  const { press, until, state, saved, shot, raw, input, send, page, name, profile } = driver;
+  const { press, until, state, saved, shot, send, page, name, profile } = driver;
   const shared = 'Shared orchard guidance for ' + name;
   const local = 'Orchard rules for ' + name;
   const records = (provider, id) =>
@@ -29,45 +29,7 @@ export async function instructions(driver) {
     }
   };
   const savedText = (key, expected) => poll(() => saved().meta[key] === expected, 'Sync ' + key);
-  const visit = async (target) => {
-    if (page) {
-      await press('open-nav');
-      await until((s) => s.drawer && s.controls.settings, 'Open sidebar');
-    }
-    await press('settings');
-    await until((s) => s.page === target && !s.drawer, 'Visit ' + target);
-  };
-  const show = async (id, panel = false) => {
-    const read = () =>
-      until((s) => s.controls[id] && (!panel || s.controls['panel-scroll']), 'Find ' + id);
-    const start = Date.now();
-    for (;;) {
-      const s = await read();
-      const [x, y, , height] = s.controls[id];
-      const [, top, , span] = panel ? s.controls['panel-scroll'] : [0, 62, 0, s.height - 75];
-      const center = y + height / 2;
-      if (center > top + 9 && center < top + span - 9) return;
-      assert(Date.now() - start < 19000, 'Reach ' + id + ' at ' + center);
-      // Use the field margin so a long multi-line editor keeps its own position.
-      const outside = panel ? s.controls['panel-scroll'][0] + 2 : Math.max(9, x - 8);
-      const geom = () => ({ controls: { gutter: [outside, top + 6, 2, span - 12] } });
-      await scroller({ state: geom, page, input }, 'gutter')(center - top - span / 2);
-    }
-  };
-  const tap = async (id, panel = false) => {
-    await show(id, panel);
-    await press(id);
-  };
-  const key = async (k) =>
-    page ? page.keyboard.press(k === 'selectall' ? 'Control+a' : 'Backspace') : input(k);
-  const change = async (id, value, panel = false) => {
-    await tap(id, panel);
-    await pause(140);
-    await key('selectall');
-    if (value) await raw(value);
-    else await key('backspace');
-    await pause(175);
-  };
+  const { visit, tap, change, select, newChat } = preferences(driver);
   const write = async (provider, value) => {
     await change(provider + '-text', value);
     await until((s) => s.instructions[provider].dirty, 'Dirty ' + provider);
@@ -82,21 +44,6 @@ export async function instructions(driver) {
     await tap(provider + '-reset');
     await until((s) => !s.saving && !s.instructions[provider].busy, 'Reset ' + provider);
     await savedText(provider + 'Instructions', undefined);
-  };
-  const select = async (provider) => {
-    const fleet = saved().meta.fleet;
-    const account = fleet.accounts.find(
-      (a) => a.provider === provider && (provider !== 'codex' || a.name === 'Codex QA'),
-    );
-    const id = fleet.connections.find((c) => c.accountId === account.id).id;
-    await press('location-2');
-    await until((s) => s.composition.agentOpen && s.controls['agent-' + id], 'Find ' + provider);
-    await press('agent-' + id);
-    await until(
-      (s) => !s.composition.agentOpen && s.provider === provider && s.models > 0 && !s.saving,
-      'Use ' + provider,
-    );
-    return id;
   };
   const edit = async (provider) => {
     if (page) await press('conversation-actions');
@@ -119,10 +66,6 @@ export async function instructions(driver) {
     await until((s) => s.instructions.dialog?.valid, 'Save enabled');
     await tap('save-panel', true);
     await until((s) => !s.panel && !s.saving && !s.instructions.dialog, 'Save chat settings');
-  };
-  const newChat = async () => {
-    await press(page ? 'mobile-new' : 'nav-add');
-    await until((s) => !s.messages && !s.draft && s.models > 0, 'New draft');
   };
   const find = (prompt) => saved().chats.find((c) => c.messages[0]?.blocks[0]?.text === prompt);
   const turn = async (prompt, result = 'complete') => {

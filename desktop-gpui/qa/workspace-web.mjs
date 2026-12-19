@@ -302,6 +302,14 @@ export async function exerciseViewer(desktop) {
         'Receive fleet',
       );
       await screen('welcome');
+      if (process.argv.includes('--compaction')) {
+        const { compaction } = await import('./compaction.mjs');
+        await compaction({ name, page, state, until, press:button, saved:desktop.saved, shot:screen,
+          raw:text=>page.keyboard.insertText(text), typeDraft:type,
+          send:async prompt=>{ await type(prompt); await button('submit'); } });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--instructions')) {
         const { instructions } = await import('./instructions.mjs');
         await instructions({ name, page, state, until, press:button, saved:desktop.saved, shot:screen,

@@ -373,6 +373,7 @@ impl Server {
                     "CODEX_HOME",
                     json!({
                         "method":method,"threadId":self.thread,"from":params["threadId"],"lastTurnId":params["lastTurnId"],
+                        "compactTokens":std::env::args().find_map(|arg| arg.strip_prefix("model_auto_compact_token_limit=").and_then(|n|n.parse::<u64>().ok())),
                         "workspaceGuidance":params["developerInstructions"].as_str().is_some_and(|s|s.contains("Shared orchard guidance"))
                     }),
                 );
@@ -423,6 +424,10 @@ impl Server {
                 self.end("completed");
             }
             "thread/compact/start" => {
+                record(
+                    "CODEX_HOME",
+                    json!({"method":method,"threadId":self.thread}),
+                );
                 assert_eq!(params["threadId"], self.thread);
                 self.turn = id();
                 answer(json!({}));

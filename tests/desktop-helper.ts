@@ -38,9 +38,104 @@ export async function mockAppCalls(page: Page, { verify = true } = {}) {
         });
       w.studioCallArguments = (command: string, args: unknown) =>
         args instanceof Uint8Array &&
-        ['relay_request', 'save_workspace_patch', 'save_sync_state'].includes(command)
+        [
+          'relay_request',
+          'change_workspace',
+          'stage_workspace_changes',
+          'save_sync_state',
+        ].includes(command)
           ? JSON.parse(new TextDecoder().decode(args))
           : args;
+      // The app keeps the chats and applies the changes the window asks for
+      // (src-tauri/core/src/chats.rs). `studioStage` keeps the changes sent ahead of the call that
+      // asks for them, and `studioChange` gives the conversations in order once the changes `args`
+      // asks for are applied to `chats`, with the ids of those that changed, or fails as the app
+      // does. `restore` gives a message sent light the work its saved copy holds, or nothing where
+      // the two do not belong together; a mock without it keeps no work apart.
+      const staged = new Map<string, any[]>();
+      w.studioStage = (args: any) => {
+        staged.set(args.save, [...(staged.get(args.save) ?? []), ...args.changes]);
+      };
+      const wholeWorkspace = 'The whole workspace is needed to save this change.';
+      w.studioChange = (
+        chats: Map<string, any>,
+        args: any,
+        restore?: (sent: any, saved: any) => any,
+      ) => {
+        const ahead = args.staged ? staged.get(args.staged) : [];
+        staged.clear();
+        if (!ahead) throw wholeWorkspace;
+        const changes = new Map<string, any>(
+          [...ahead, ...(args.changes ?? [])].map((c: any) => [c.id, c]),
+        );
+        const order: string[] = args.order;
+        if (
+          new Set(order).size !== order.length ||
+          [...changes.keys()].some((id) => !order.includes(id))
+        )
+          throw wholeWorkspace;
+        const whole: string[] = [];
+        const work: string[] = [];
+        const changed: string[] = [];
+        const next = new Map<string, any>();
+        for (const [id, change] of changes) {
+          const before = chats.get(id);
+          const saved = new Map<string, any>(
+            [...(before?.messages ?? []), ...(before?.rewind?.removed ?? [])].map((m: any) => [
+              m.id,
+              m,
+            ]),
+          );
+          const kept = new Set<string>(change.kept ?? []);
+          let refused = false;
+          const withWork = (message: any) => {
+            if (!kept.has(message.id) || !restore) return message;
+            const found = saved.get(message.id);
+            const restored = found && restore(message, found);
+            if (!restored) refused = true;
+            return restored ?? message;
+          };
+          const rewound = (head: any) =>
+            head.rewind && kept.size
+              ? { rewind: { ...head.rewind, removed: head.rewind.removed.map(withWork) } }
+              : {};
+          let chat: any;
+          if (change.whole)
+            chat = {
+              ...change.whole,
+              messages: change.whole.messages.map(withWork),
+              ...rewound(change.whole),
+            };
+          else if (!before) {
+            whole.push(id);
+            continue;
+          } else {
+            const put = new Map<string, any>((change.put ?? []).map((m: any) => [m.id, m]));
+            const messages: any[] = [];
+            let missing = false;
+            for (const messageId of change.messages ?? before.messages.map((m: any) => m.id)) {
+              const message = put.get(messageId);
+              if (!message && !saved.has(messageId)) missing = true;
+              messages.push(message ? withWork(message) : saved.get(messageId));
+              put.delete(messageId);
+            }
+            if (missing || put.size) {
+              whole.push(id);
+              continue;
+            }
+            const head = change.head ?? before;
+            chat = { ...head, messages, ...(change.head ? rewound(change.head) : {}) };
+          }
+          if (refused) work.push(id);
+          next.set(id, chat);
+          if (JSON.stringify(chat) !== JSON.stringify(before)) changed.push(id);
+        }
+        if (whole.length) throw `These chats must be sent whole: ${whole.join(' ')}`;
+        if (work.length) throw `These chats must be saved whole: ${work.join(' ')}`;
+        const conversations = order.map((id) => next.get(id) ?? chats.get(id));
+        if (conversations.some((c) => !c)) throw wholeWorkspace;
+        return { conversations, changed };
+      };
       const needsWhole = 'The whole sync checkpoint is needed to save this change.';
       w.studioCheckpoint = (before: any, args: any) => {
         if (!args.order) return args.value;
@@ -782,29 +877,19 @@ export async function mockDesktop(page: Page, mode = 'success') {
             if (list.includes(undefined)) throw 'The saved file changed while it was read.';
             return new TextEncoder().encode(JSON.stringify(list)).buffer;
           }
-          if (command === 'save_workspace') {
-            localStorage.setItem('test-workspace', JSON.stringify(args.workspace));
-            return;
-          }
-          // The host assembles a patch from the conversations it was sent and its last write,
-          // and asks for the whole workspace when it cannot. Mirror both so a partial save is
-          // as visible to these tests as a whole one.
-          if (command === 'save_workspace_patch') {
+          // The app keeps the chats: the window never saves one itself (docs/RUST-MIGRATION.md).
+          if (command === 'save_workspace' || command === 'save_workspace_patch')
+            throw 'The window saved its chats itself.';
+          // The app applies the changes the window asks for to the chats it saved, and asks for
+          // chats whole when it cannot (src-tauri/core/src/chats.rs). Mirror both so a change is
+          // as visible to these tests as a whole save.
+          if (command === 'stage_workspace_changes') return (window as any).studioStage(args);
+          if (command === 'change_workspace') {
             const saved = JSON.parse(localStorage.getItem('test-workspace') ?? 'null');
-            const kept = new Map<string, unknown>(
-              (saved?.conversations ?? []).map((c: { id: string }) => [c.id, c]),
+            const { conversations } = (window as any).studioChange(
+              new Map((saved?.conversations ?? []).map((c: { id: string }) => [c.id, c])),
+              args,
             );
-            const sent = new Map<string, unknown>(
-              args.upsert.map((c: { id: string }) => [c.id, c]),
-            );
-            const conversations = (args.order as string[]).map((id) => {
-              const conversation = sent.get(id) ?? kept.get(id);
-              if (!conversation)
-                throw new Error('The whole workspace is needed to save this change.');
-              sent.delete(id);
-              return conversation;
-            });
-            if (sent.size) throw new Error('The whole workspace is needed to save this change.');
             localStorage.setItem(
               'test-workspace',
               JSON.stringify({ ...args.index, conversations }),

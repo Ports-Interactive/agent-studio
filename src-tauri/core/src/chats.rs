@@ -1,0 +1,634 @@
+//! The chats of this computer, which the app keeps and changes (docs/RUST-MIGRATION.md, ticket 2).
+//!
+//! The window used to save them itself: it held every chat, changed it, and sent the chats that
+//! changed whole, to be written as it sent them. Now the app is the only one that changes what is
+//! saved, so that it can change a chat itself and serve an interface that is no page. The window
+//! reads the chats from the app (workspace_file.rs) and asks for changes. Of each chat it changed it
+//! sends what changed since the app last took a change of that chat from it: its fields beside its
+//! messages (`head`), the order of its messages when that moved, and the messages that changed or
+//! came (`put`). A chat the window has no earlier change of, as one it just made, one a sync brought
+//! or one this page never sent, goes whole. The app applies each change to the chat as it saved it,
+//! so a message the window did not name stays as the app holds it, and writes what changed as
+//! chat_files.rs does: a change cut short anywhere changed nothing.
+//!
+//! The window holds most messages light (light.rs) and names those it sends so in `kept`: the app
+//! gives each the work its file holds. Where the app cannot apply a change it saves nothing, and
+//! says which chats the window is to send whole (`SEND_WHOLE`), or whole with their work
+//! (`light::NEEDS_WORK`).
+use crate::{
+    light, parts,
+    workspace_file::{self, Held, INVALID, NEEDS_WHOLE},
+};
+use serde::Deserialize;
+use serde_json::{value::RawValue, Value};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+    path::Path,
+};
+
+/// Told when a change builds on what the app does not hold of a chat, so the window sends those
+/// chats whole.
+pub const SEND_WHOLE: &str = "These chats must be sent whole:";
+
+/// The changes a window asks for in one call: the workspace without its conversations, the ids of
+/// every conversation in order, which adds, removes and moves them, and a change of each
+/// conversation that changed, beside those sent ahead under the name `staged` gives.
+#[derive(Deserialize)]
+pub struct Asked {
+    pub index: Value,
+    pub order: Vec<String>,
+    #[serde(default)]
+    pub changes: Vec<Box<RawValue>>,
+    #[serde(default)]
+    pub staged: Option<String>,
+}
+
+/// Changes a window sends ahead of the call that asks for them, under that call's name, when one
+/// call cannot carry them all (parts.rs).
+#[derive(Deserialize)]
+pub struct Ahead {
+    pub save: String,
+    pub changes: Vec<Box<RawValue>>,
+}
+
+impl From<Ahead> for parts::Ahead {
+    fn from(ahead: Ahead) -> Self {
+        Self {
+            save: ahead.save,
+            upsert: ahead.changes,
+        }
+    }
+}
+
+/// What a window asks of one conversation: all of it, or what changed in it.
+#[derive(Deserialize)]
+struct Change<'a> {
+    id: String,
+    /// The whole conversation, as the window holds it.
+    #[serde(borrow, default)]
+    whole: Option<&'a RawValue>,
+    /// Its fields beside its messages, which take the place of those saved; `messages` among them
+    /// marks where its messages go.
+    #[serde(borrow, default)]
+    head: Option<&'a RawValue>,
+    /// The ids of its messages in order, when messages came, went or moved.
+    #[serde(default)]
+    messages: Option<Vec<String>>,
+    /// The messages that changed or came.
+    #[serde(borrow, default)]
+    put: Vec<&'a RawValue>,
+    /// The messages it sends light, in `whole`, `put` or the rewind of `head`, whose work the app
+    /// keeps (light.rs).
+    #[serde(default)]
+    kept: Vec<String>,
+}
+
+/// Why a change cannot be applied to a conversation as the app saved it.
+#[derive(Debug, PartialEq)]
+enum Refused {
+    /// It builds on what the app does not hold: the window sends the conversation whole.
+    Whole,
+    /// A message sent light is not saved as the change expects (light.rs).
+    Work,
+    /// It is no change of a conversation.
+    Invalid,
+}
+
+/// Applies the changes a window asks for to the conversations as they are saved, and saves those
+/// that changed with everything else the workspace holds. Returns how many bytes of conversations
+/// it wrote. Nothing is saved when a change cannot be applied: it fails with `SEND_WHOLE` or
+/// `light::NEEDS_WORK` and the ids of the conversations the window is to send otherwise, or with
+/// `NEEDS_WHOLE` when the changes sent ahead of it are gone or `order` does not name each one sent.
+pub fn change(root: &Path, held: &mut Held, asked: Asked) -> Result<u64, String> {
+    let Asked {
+        index,
+        order,
+        changes,
+        staged,
+    } = asked;
+    // Sent ahead by this call, or by one that never finished and is forgotten here.
+    let mut sent = held.staged.take(staged.as_deref()).ok_or(NEEDS_WHOLE)?;
+    let index = workspace_file::index_of(index)?;
+    for change in changes {
+        let id = parts::id(&change).ok_or(INVALID)?;
+        sent.insert(id, change);
+    }
+    // One named twice would be saved twice, and one sent but not named would be silently dropped.
+    let named: HashSet<&str> = order.iter().map(String::as_str).collect();
+    if named.len() != order.len() || sent.keys().any(|id| !named.contains(id.as_str())) {
+        return Err(NEEDS_WHOLE.into());
+    }
+    let asked: Vec<(&str, &RawValue)> = order
+        .iter()
+        .filter_map(|id| sent.get(id).map(|change| (id.as_str(), &**change)))
+        .collect();
+    let (applied, listed) = {
+        let saved = workspace_file::saved(root, held)?;
+        let applied = light::each(&asked, |(id, change)| {
+            let change: Change = serde_json::from_str(change.get()).map_err(|_| INVALID)?;
+            Ok::<_, String>(match (change.whole, change.kept.is_empty()) {
+                // A whole chat that names no work to keep is written as it came, unless it is
+                // saved so already.
+                (Some(whole), true) if parts::id(whole).as_deref() == Some(*id) => {
+                    Ok((!saved.holds(id, whole.get())?).then(|| whole.get().to_owned()))
+                }
+                _ => apply(saved.text(id)?.as_deref(), &change),
+            })
+        });
+        (applied, saved.lists(&index, &order))
+    };
+    let mut texts: HashMap<&str, Box<RawValue>> = HashMap::new();
+    let (mut whole, mut work) = (Vec::new(), Vec::new());
+    for ((id, _), applied) in asked.iter().zip(applied) {
+        match applied? {
+            Ok(Some(text)) => {
+                let text = RawValue::from_string(text).map_err(|_| INVALID)?;
+                texts.insert(id, text);
+            }
+            Ok(None) => {}
+            Err(Refused::Whole) => whole.push(*id),
+            Err(Refused::Work) => work.push(*id),
+            Err(Refused::Invalid) => return Err(INVALID.into()),
+        }
+    }
+    if !whole.is_empty() {
+        return Err(format!("{SEND_WHOLE} {}", whole.join(" ")));
+    }
+    if !work.is_empty() {
+        return Err(format!("{} {}", light::NEEDS_WORK, work.join(" ")));
+    }
+    // A change that changes nothing writes nothing.
+    if texts.is_empty() && listed {
+        return Ok(0);
+    }
+    let bytes = texts.values().map(|text| text.get().len() as u64).sum();
+    let chats: Vec<(&str, Option<&RawValue>)> = order
+        .iter()
+        .map(|id| (id.as_str(), texts.get(id.as_str()).map(|text| &**text)))
+        .collect();
+    workspace_file::save(root, held, &index, &chats)?;
+    Ok(bytes)
+}
+
+/// The conversation `saved` with `change` applied: its text, or `None` when that is what is saved.
+fn apply(saved: Option<&str>, change: &Change) -> Result<Option<String>, Refused> {
+    let kept: HashSet<&str> = change.kept.iter().map(String::as_str).collect();
+    let text = match change.whole {
+        Some(whole) => {
+            if parts::id(whole).as_deref() != Some(change.id.as_str()) {
+                return Err(Refused::Invalid);
+            }
+            if kept.is_empty() {
+                whole.get().to_owned()
+            } else {
+                let saved = saved.ok_or(Refused::Work)?;
+                let text = light::restore(whole.get(), saved, &kept).ok_or(Refused::Work)?;
+                // Sent as it is saved, as by a save that names every conversation.
+                if text.len() == saved.len() && light::same(&text, saved) {
+                    return Ok(None);
+                }
+                text
+            }
+        }
+        None => patched(saved.ok_or(Refused::Whole)?, change, &kept)?,
+    };
+    Ok((saved != Some(text.as_str())).then_some(text))
+}
+
+/// A saved conversation with what changed in it since the window last sent a change of it.
+fn patched(saved: &str, change: &Change, kept: &HashSet<&str>) -> Result<String, Refused> {
+    let before = light::fields(saved).ok_or(Refused::Whole)?;
+    // Every message saved, those a rewind removed included, which a change can bring back.
+    let held = light::messages(&before).ok_or(Refused::Whole)?;
+    let mut put = HashMap::with_capacity(change.put.len());
+    for message in &change.put {
+        let id = light::fields(message.get())
+            .and_then(|fields| light::id(&fields))
+            .ok_or(Refused::Invalid)?;
+        if put.insert(id, *message).is_some() {
+            return Err(Refused::Invalid);
+        }
+    }
+    let listed;
+    let order: Vec<&str> = match &change.messages {
+        Some(order) => order.iter().map(String::as_str).collect(),
+        None => {
+            listed = ids(light::field(&before, "messages").ok_or(Refused::Whole)?)?;
+            listed.iter().map(String::as_str).collect()
+        }
+    };
+    if order.iter().collect::<HashSet<_>>().len() != order.len() {
+        return Err(Refused::Invalid);
+    }
+    let mut messages = Vec::with_capacity(order.len());
+    for id in &order {
+        messages.push(match put.remove(*id) {
+            Some(message) if kept.contains(id) => {
+                let saved = held.get(*id).ok_or(Refused::Work)?;
+                Cow::Owned(light::restored(message.get(), saved.get()).ok_or(Refused::Work)?)
+            }
+            Some(message) => Cow::Borrowed(message.get()),
+            None => Cow::Borrowed(held.get(*id).ok_or(Refused::Whole)?.get()),
+        });
+    }
+    // A message sent that takes no place among the messages.
+    if !put.is_empty() {
+        return Err(Refused::Whole);
+    }
+    let mut list = String::new();
+    light::array(&mut list, messages.iter().map(|message| &**message));
+    let sent;
+    let head = match change.head {
+        Some(head) => {
+            sent = light::fields(head.get()).ok_or(Refused::Invalid)?;
+            &sent
+        }
+        None => &before,
+    };
+    if light::id(head).as_deref() != Some(change.id.as_str()) {
+        return Err(Refused::Invalid);
+    }
+    // The messages a rewind removed, in a head sent: those sent light get their work back.
+    let rewind = match change.head.and_then(|_| light::field(head, "rewind")) {
+        Some(rewind) => rewound(rewind.get(), &held, kept)?,
+        None => None,
+    };
+    let placed = head.iter().any(|(name, _)| name == "messages");
+    let mut out = String::with_capacity(saved.len() + list.len() / 2);
+    light::object(
+        &mut out,
+        head.iter()
+            .map(|(name, value)| match (name.as_str(), &rewind) {
+                ("messages", _) => (name.as_str(), list.as_str()),
+                ("rewind", Some(rewind)) => (name.as_str(), rewind.as_str()),
+                _ => (name.as_str(), value.get()),
+            })
+            .chain((!placed).then_some(("messages", list.as_str()))),
+    );
+    Ok(out)
+}
+
+/// A rewind sent with messages light, with the work `held` keeps for those `kept` names. `None`
+/// when it names none of them.
+fn rewound(
+    rewind: &str,
+    held: &HashMap<String, &RawValue>,
+    kept: &HashSet<&str>,
+) -> Result<Option<String>, Refused> {
+    let fields = light::fields(rewind).ok_or(Refused::Invalid)?;
+    let Some(removed) = light::field(&fields, "removed").filter(|_| !kept.is_empty()) else {
+        return Ok(None);
+    };
+    let removed = light::restored_list(removed.get(), held, kept).ok_or(Refused::Work)?;
+    let mut out = String::with_capacity(rewind.len() + removed.len());
+    light::object(
+        &mut out,
+        fields.iter().map(|(name, value)| match name.as_str() {
+            "removed" => (name.as_str(), removed.as_str()),
+            _ => (name.as_str(), value.get()),
+        }),
+    );
+    Ok(Some(out))
+}
+
+/// The ids of a list of messages, in order.
+fn ids(messages: &RawValue) -> Result<Vec<String>, Refused> {
+    light::list(messages.get())
+        .ok_or(Refused::Whole)?
+        .iter()
+        .map(|message| light::fields(message.get()).and_then(|fields| light::id(&fields)))
+        .collect::<Option<_>>()
+        .ok_or(Refused::Whole)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        chat_files::{Found, WORKSPACE},
+        parts::Opened,
+    };
+    use serde_json::json;
+
+    const A: &str = "a0000000-0000-4000-8000-000000000000";
+    const B: &str = "b0000000-0000-4000-8000-000000000000";
+    const C: &str = "c0000000-0000-4000-8000-000000000000";
+
+    fn index() -> Value {
+        json!({"version": 3, "preferences": {"x": 1}})
+    }
+    fn whole(chats: &[Value]) -> Value {
+        json!({"version": 3, "preferences": {"x": 1}, "conversations": chats})
+    }
+    fn raw(value: &Value) -> Box<RawValue> {
+        serde_json::value::to_raw_value(value).unwrap()
+    }
+    fn ids(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| id.to_string()).collect()
+    }
+    fn message(id: &str, text: &str) -> Value {
+        json!({"id": id, "role": "user", "blocks": [{"type": "markdown", "text": text}]})
+    }
+    /// A reply that recorded work.
+    fn reply(id: &str, text: &str) -> Value {
+        json!({
+            "id": id,
+            "role": "assistant",
+            "blocks": [
+                {"type": "activity", "tool": {"id": format!("{id}-t"), "revision": 1}},
+                {"type": "markdown", "text": text}
+            ],
+            "fileChanges": {"revision": 1},
+            "status": "complete"
+        })
+    }
+    /// The same reply as a window holds it light.
+    fn light(id: &str, text: &str) -> Value {
+        json!({
+            "id": id,
+            "role": "assistant",
+            "blocks": [{"type": "markdown", "text": text}],
+            "status": "complete"
+        })
+    }
+    fn chat(id: &str, title: &str, messages: Vec<Value>) -> Value {
+        json!({"id": id, "title": title, "messages": messages, "updatedAt": "1"})
+    }
+    /// A conversation's fields beside its messages, as a window sends them.
+    fn head(chat: &Value) -> Value {
+        let mut head = chat.clone();
+        head["messages"] = json!([]);
+        head
+    }
+    fn ask(root: &Path, held: &mut Held, order: &[&str], changes: &[Value]) -> Result<u64, String> {
+        change(
+            root,
+            held,
+            Asked {
+                index: index(),
+                order: ids(order),
+                changes: changes.iter().map(raw).collect(),
+                staged: None,
+            },
+        )
+    }
+    fn saved(root: &Path) -> Value {
+        workspace_file::read_whole(root, &mut Held::default())
+            .unwrap()
+            .unwrap()
+    }
+    fn list(root: &Path) -> String {
+        std::fs::read_to_string(root.join("workspace.json")).unwrap()
+    }
+    /// A workspace saved with these conversations, and opened by a window.
+    fn workspace(chats: &[Value]) -> (tempfile::TempDir, Held) {
+        let folder = tempfile::tempdir().unwrap();
+        let mut held = Held::default();
+        workspace_file::save_whole(folder.path(), &mut held, whole(chats)).unwrap();
+        assert!(matches!(
+            workspace_file::open(folder.path(), &mut held).unwrap(),
+            Some(Opened::Parts { .. })
+        ));
+        (folder, held)
+    }
+
+    #[test]
+    fn a_change_names_what_changed_and_the_rest_stays_as_saved() {
+        let first = chat(A, "One", vec![message("u1", "Do it"), reply("r1", "Done")]);
+        let (folder, mut held) = workspace(&[first.clone(), chat(B, "Two", vec![])]);
+        let root = folder.path();
+        // A new title and a message added, while the reply the window holds light is not named.
+        let mut now = first.clone();
+        now["title"] = "Renamed".into();
+        let added = message("u2", "Again");
+        now["messages"].as_array_mut().unwrap().push(added.clone());
+        let asked = json!({
+            "id": A,
+            "head": head(&now),
+            "messages": ["u1", "r1", "u2"],
+            "put": [added],
+        });
+        let bytes = ask(root, &mut held, &[A, B], &[asked]).unwrap();
+        assert_eq!(bytes, raw(&now).get().len() as u64);
+        assert_eq!(saved(root)["conversations"][0], now);
+        // A message changed in place, with no head and no order.
+        let mut answered = reply("r1", "Done");
+        answered["usage"] = json!({"input": 3});
+        let asked = json!({"id": A, "put": [answered.clone()]});
+        ask(root, &mut held, &[A, B], &[asked]).unwrap();
+        now["messages"][1] = answered;
+        assert_eq!(saved(root)["conversations"][0], now);
+        assert_eq!(saved(root)["conversations"][1], chat(B, "Two", vec![]));
+    }
+
+    #[test]
+    fn messages_sent_light_keep_the_work_their_file_holds() {
+        let first = chat(A, "One", vec![message("u1", "Do it"), reply("r1", "Done")]);
+        let (folder, mut held) = workspace(std::slice::from_ref(&first));
+        let root = folder.path();
+        let mut sent = light("r1", "Done");
+        sent["usage"] = json!({"input": 4});
+        let asked = json!({"id": A, "put": [sent], "kept": ["r1"]});
+        ask(root, &mut held, &[A], &[asked]).unwrap();
+        let mut now = first.clone();
+        now["messages"][1]["usage"] = json!({"input": 4});
+        assert_eq!(saved(root)["conversations"][0], now);
+        // Whole, as a chat this page never sent goes, it keeps its work the same way.
+        let mut sent = now.clone();
+        sent["title"] = "Whole".into();
+        sent["messages"][1] = light("r1", "Done");
+        sent["messages"][1]["usage"] = json!({"input": 4});
+        let asked = json!({"id": A, "whole": sent, "kept": ["r1"]});
+        ask(root, &mut held, &[A], &[asked]).unwrap();
+        now["title"] = "Whole".into();
+        assert_eq!(saved(root)["conversations"][0], now);
+    }
+
+    #[test]
+    fn a_change_the_files_cannot_take_saves_nothing_and_says_which_chats_go_whole() {
+        let first = chat(A, "One", vec![message("u1", "Do it"), reply("r1", "Done")]);
+        let (folder, mut held) = workspace(&[first, chat(B, "Two", vec![])]);
+        let root = folder.path();
+        let before = list(root);
+        // Light text that moved on since it was saved.
+        let moved = json!({"id": A, "put": [light("r1", "Other")], "kept": ["r1"]});
+        // A message the change keeps that the app does not hold.
+        let unknown = json!({"id": B, "messages": ["gone"]});
+        assert_eq!(
+            ask(root, &mut held, &[A, B], &[moved.clone(), unknown]).unwrap_err(),
+            format!("{SEND_WHOLE} {B}")
+        );
+        assert_eq!(
+            ask(root, &mut held, &[A, B], &[moved]).unwrap_err(),
+            format!("{} {A}", light::NEEDS_WORK)
+        );
+        // A message sent that the order leaves out, and a chat the app never had.
+        let stray = json!({"id": B, "messages": [], "put": [message("u9", "x")]});
+        let new = json!({"id": C, "put": [message("u9", "x")]});
+        assert_eq!(
+            ask(root, &mut held, &[A, B, C], &[stray, new]).unwrap_err(),
+            format!("{SEND_WHOLE} {B} {C}")
+        );
+        assert_eq!(list(root), before);
+        // A change that is none of its chat's.
+        let other = json!({"id": B, "head": head(&chat(A, "Mixed", vec![]))});
+        assert_eq!(
+            ask(root, &mut held, &[A, B], &[other]).unwrap_err(),
+            INVALID
+        );
+        let mixed = json!({"id": B, "whole": chat(A, "Mixed", vec![])});
+        assert_eq!(
+            ask(root, &mut held, &[A, B], &[mixed]).unwrap_err(),
+            INVALID
+        );
+        assert_eq!(list(root), before);
+    }
+
+    #[test]
+    fn a_rewind_moves_messages_with_their_work() {
+        let first = chat(
+            A,
+            "One",
+            vec![
+                message("u1", "Do it"),
+                reply("r1", "Done"),
+                message("u2", "More"),
+            ],
+        );
+        let (folder, mut held) = workspace(&[first]);
+        let root = folder.path();
+        // The window rewinds to the first message: the reply goes into the rewind as it holds it.
+        let mut now = chat(A, "One", vec![message("u1", "Do it")]);
+        now["rewind"] = json!({
+            "removed": [light("r1", "Done"), message("u2", "More")],
+            "createdAt": "2"
+        });
+        let asked = json!({
+            "id": A, "head": head(&now), "messages": ["u1"], "kept": ["r1"]
+        });
+        ask(root, &mut held, &[A], &[asked]).unwrap();
+        now["rewind"]["removed"][0] = reply("r1", "Done");
+        assert_eq!(saved(root)["conversations"][0], now);
+        // And it comes back the same way, from the rewind's own copy.
+        let mut back = chat(
+            A,
+            "One",
+            vec![
+                message("u1", "Do it"),
+                reply("r1", "Done"),
+                message("u2", "More"),
+            ],
+        );
+        let asked = json!({"id": A, "head": head(&back), "messages": ["u1", "r1", "u2"]});
+        ask(root, &mut held, &[A], &[asked]).unwrap();
+        back["messages"][1] = reply("r1", "Done");
+        assert_eq!(saved(root)["conversations"][0], back);
+    }
+
+    #[test]
+    fn a_change_that_changes_nothing_writes_nothing() {
+        let first = chat(A, "One", vec![message("u1", "Do it"), reply("r1", "Done")]);
+        let (folder, mut held) = workspace(std::slice::from_ref(&first));
+        let root = folder.path();
+        let before = list(root);
+        let modified = || {
+            std::fs::metadata(root.join("workspace.json"))
+                .unwrap()
+                .modified()
+                .unwrap()
+        };
+        let written = modified();
+        let asked = [
+            json!({"id": A, "put": [message("u1", "Do it")]}),
+            json!({"id": A, "head": head(&first)}),
+            json!({"id": A, "put": [light("r1", "Done")], "kept": ["r1"]}),
+            json!({"id": A, "whole": first}),
+        ];
+        for asked in asked {
+            assert_eq!(ask(root, &mut held, &[A], &[asked]).unwrap(), 0);
+        }
+        assert_eq!(list(root), before);
+        assert_eq!(modified(), written);
+        // So a window that read the chats is not sent back to the start.
+        assert!(workspace_file::read_chats(root, &held, 1, &ids(&[A])).is_ok());
+        // Another order is a change.
+        let second = chat(B, "Two", vec![]);
+        ask(
+            root,
+            &mut held,
+            &[B, A],
+            &[json!({"id": B, "whole": second})],
+        )
+        .unwrap();
+        assert_eq!(saved(root)["conversations"][0]["title"], "Two");
+    }
+
+    #[test]
+    fn what_the_app_changed_itself_stays_when_the_window_names_other_messages() {
+        let first = chat(A, "One", vec![message("u1", "Do it"), reply("r1", "Done")]);
+        let (folder, mut held) = workspace(std::slice::from_ref(&first));
+        let root = folder.path();
+        // As Undo marks a reply whose file edits it undid.
+        workspace_file::change(root, &mut held, A, |chat| {
+            chat["messages"][1]["filesUndone"] = true.into()
+        })
+        .unwrap();
+        let mut now = first;
+        let added = message("u2", "Next");
+        now["messages"].as_array_mut().unwrap().push(added.clone());
+        now["updatedAt"] = "2".into();
+        let asked = json!({
+            "id": A, "head": head(&now), "messages": ["u1", "r1", "u2"], "put": [added]
+        });
+        ask(root, &mut held, &[A], &[asked]).unwrap();
+        now["messages"][1]["filesUndone"] = true.into();
+        assert_eq!(saved(root)["conversations"][0], now);
+    }
+
+    #[test]
+    fn changes_sent_ahead_join_the_call_that_names_them() {
+        let (folder, mut held) = workspace(&[chat(A, "One", vec![])]);
+        let root = folder.path();
+        let ahead = |save: &str, chats: &[Value]| -> parts::Ahead {
+            Ahead {
+                save: save.into(),
+                changes: chats
+                    .iter()
+                    .map(|chat| raw(&json!({"id": chat["id"], "whole": chat})))
+                    .collect(),
+            }
+            .into()
+        };
+        held.staged
+            .add(ahead("one", &[chat(B, "Two", vec![])]))
+            .unwrap();
+        let asked = Asked {
+            index: index(),
+            order: ids(&[C, B, A]),
+            changes: vec![raw(&json!({"id": C, "whole": chat(C, "Three", vec![])}))],
+            staged: Some("one".into()),
+        };
+        change(root, &mut held, asked).unwrap();
+        let titles: Vec<Value> = saved(root)["conversations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|chat| chat["title"].clone())
+            .collect();
+        assert_eq!(titles, [json!("Three"), json!("Two"), json!("One")]);
+        // What was sent ahead of a call that never came is gone: the window sends all again.
+        held.staged
+            .add(ahead("two", &[chat(B, "Lost", vec![])]))
+            .unwrap();
+        let asked = Asked {
+            index: index(),
+            order: ids(&[C, B, A]),
+            changes: vec![],
+            staged: Some("three".into()),
+        };
+        assert_eq!(change(root, &mut held, asked).unwrap_err(), NEEDS_WHOLE);
+        assert!(matches!(WORKSPACE.read(root).unwrap(), Found::Listed(_)));
+        assert_eq!(saved(root)["conversations"][1]["title"], "Two");
+    }
+}

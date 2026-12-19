@@ -3711,7 +3711,7 @@ it('uses typed private administration requests without persisting newly issued k
   });
   expect(
     native.invoke.mock.calls.some(([command]) =>
-      ['save_workspace', 'save_sync_state'].includes(command),
+      ['change_workspace', 'save_sync_state'].includes(command),
     ),
   ).toBe(false);
   native.invoke.mockResolvedValueOnce({

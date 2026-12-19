@@ -109,7 +109,7 @@ try {
       noticedAt: Date.now(),
       unansweredMs: 20_000,
       answeredAfterMs: 31_000,
-      calls: [{ command: 'save_workspace_patch', waitedMs: 7_200_000 }],
+      calls: [{ command: 'change_workspace', waitedMs: 7_200_000 }],
     },
   });
   const [calls] = await reports();
@@ -117,7 +117,7 @@ try {
   const recorded = JSON.parse(await readFile(join(diagnostics, calls), 'utf8'));
   assert.equal(recorded.kind, 'windowCalls');
   assert.equal(recorded.recoveredAfterMs, 31_000);
-  assert.deepEqual(recorded.calls, [{ command: 'save_workspace_patch', waitedMs: 7_200_000 }]);
+  assert.deepEqual(recorded.calls, [{ command: 'change_workspace', waitedMs: 7_200_000 }]);
   await assert.rejects(
     page.invoke('record_window_stall', {
       stall: {

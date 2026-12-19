@@ -118,10 +118,14 @@ export function keepChatBytes(all: boolean) {
 
 /** A conversation's JSON, as parts to join into a body. */
 export function chatParts(conversation: Conversation): JsonPart[] {
-  const { messages } = conversation;
+  return jsonWith(conversation, [['messages', messageList(conversation.messages)]]);
+}
+
+/** The JSON list of a conversation's messages, or of some of them, as parts to join into a body. */
+export function messageList(messages: Message[]): JsonPart[] {
   const keeps = keepsAll || messages.some((m) => m.status === 'running' || kept.has(m));
   const bytes = keeps ? messageBytes : (message: Message) => encode(JSON.stringify(message));
-  return jsonWith(conversation, [['messages', listed(messages.map((m) => [bytes(m)]))]]);
+  return listed(messages.map((m) => [bytes(m)]));
 }
 
 /** How many bytes a conversation's JSON takes. */

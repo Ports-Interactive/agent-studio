@@ -157,51 +157,42 @@ async function desktop(page: Page) {
               w.asked.whole.push(...args.ids);
               return bytes(args.ids.map((id: string) => store.chats.get(id) ?? null));
             case 'save_workspace':
-              throw 'A window that holds its chats light saved them whole.';
-            case 'save_workspace_patch': {
-              const sent = new Map<string, any>(args.upsert.map((c: any) => [c.id, c]));
-              // Each chat sent light gets the work its file keeps, as light.rs puts it back.
-              const refused: string[] = [];
-              for (const [id, ids] of Object.entries(
-                (args.restore ?? {}) as Record<string, string[]>,
-              )) {
-                const chat = sent.get(id);
-                if (!chat) continue;
-                const saved = new Map<string, any>(
-                  (store.chats.get(id)?.messages ?? []).map((m: any) => [m.id, m]),
-                );
-                const messages = chat.messages.map((message: any) => {
-                  if (!ids.includes(message.id)) return message;
-                  const kept = saved.get(message.id);
-                  if (!kept || holdsWork(message) || text(kept) !== text(message)) return undefined;
-                  return {
-                    ...message,
-                    blocks: kept.blocks,
-                    ...(kept.fileChanges ? { fileChanges: kept.fileChanges } : {}),
-                  };
-                });
-                if (messages.includes(undefined)) refused.push(id);
-                else {
-                  sent.set(id, { ...chat, messages });
-                  w.saves.restored++;
-                }
+            case 'save_workspace_patch':
+              throw 'The window saved its chats itself.';
+            case 'stage_workspace_changes':
+              return w.studioStage(args);
+            case 'change_workspace': {
+              const changes: any[] = args.changes;
+              // Each message sent light gets the work its file keeps, as light.rs puts it back.
+              const restored = new Set<string>();
+              let conversations: any[];
+              try {
+                ({ conversations } = w.studioChange(
+                  store.chats,
+                  args,
+                  (message: any, kept: any) => {
+                    if (holdsWork(message) || text(kept) !== text(message)) return undefined;
+                    return {
+                      ...message,
+                      blocks: kept.blocks,
+                      ...(kept.fileChanges ? { fileChanges: kept.fileChanges } : {}),
+                    };
+                  },
+                ));
+              } catch (error) {
+                if (String(error).startsWith('These chats must be saved whole:'))
+                  w.saves.refused++;
+                throw error;
               }
-              if (refused.length) {
-                w.saves.refused++;
-                throw `These chats must be saved whole: ${refused.join(' ')}`;
-              }
-              for (const id of args.order)
-                if (!sent.has(id) && !store.chats.has(id))
-                  throw 'The whole workspace is needed to save this change.';
-              store.chats = new Map(
-                args.order.map((id: string) => [id, sent.get(id) ?? store.chats.get(id)]),
-              );
+              for (const change of changes) if (change.kept?.length) restored.add(change.id);
+              w.saves.restored += restored.size;
+              store.chats = new Map(conversations.map((c: any) => [c.id, c]));
               store.index = args.index;
               store.order = args.order;
               w.saves.workspace++;
-              w.saves.sent.push(args.upsert.map((c: any) => c.id));
+              w.saves.sent.push(changes.map((c: any) => c.id));
               await keep();
-              return JSON.stringify(args.upsert).length;
+              return JSON.stringify(changes).length;
             }
             case 'open_sync_state': {
               await open();

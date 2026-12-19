@@ -241,6 +241,8 @@
     readWholeChats,
     relayHolds,
     storeKeepsWork,
+    forgetChatCopies,
+    keepChatCopies,
     readChatImage,
     storeChatImages,
     listScreens,
@@ -1030,7 +1032,10 @@
         else if (savesUnderWay) continue;
         else if (marks.unsavedChat(id)) unsaved = true;
         else {
-          if (keptWork.release(conversation)) snapshots.drop(id);
+          if (keptWork.release(conversation)) {
+            snapshots.drop(id);
+            forgetChatCopies([id]);
+          }
           chatsWithWork.delete(id);
           workTouched.delete(id);
         }
@@ -4818,6 +4823,7 @@
               const previousView = view;
               workspace = value;
               snapshots.clear();
+              forgetChatCopies();
               chatsWithWork.clear();
               workShown.clear();
               shownWork.clear();
@@ -4993,6 +4999,7 @@
               const ids = workspace.conversations.map((c) => c.id);
               // Copies of conversations this device no longer holds have no further use.
               snapshots.keep(ids);
+              keepChatCopies(ids);
               return ids;
             },
             meta: () => sharedMeta(workspace),

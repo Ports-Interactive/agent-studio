@@ -229,3 +229,67 @@ fn local_exclusions_and_account_activity_do_not_mix_hosts() {
     assert_eq!(selected[0].connection_id, "wsl-a");
     assert_eq!(selected[0].running, 1);
 }
+
+#[test]
+fn an_in_place_login_replacement_forgets_only_the_affected_aggregate() {
+    let settings = |id: &str| Settings {
+        provider: Provider::Codex,
+        connection_id: Some(id.into()),
+        ..Default::default()
+    };
+    let reading = |all: &UsageReadings, id: &str, pending: bool| PoolReading {
+        connection_id: Some(id.into()),
+        snapshot: all.get(&settings(id)),
+        pending,
+        loading: pending,
+        ..Default::default()
+    };
+    let mut all = UsageReadings::default();
+    for (id, amount) in [("a", 90.), ("b", 30.), ("c", 10.)] {
+        assert!(all.insert(&settings(id), sample(id, Some(amount), None, 5)));
+    }
+    let mut local = PoolHold::default();
+    let mut remote = PoolHold::default();
+    let readings =
+        |all: &UsageReadings, id, pending| [reading(all, id, pending), reading(all, "b", false)];
+    let initial = local
+        .update(Provider::Codex, &readings(&all, "a", false), NOW)
+        .to_vec();
+    let other = remote
+        .update(Provider::Codex, &readings(&all, "c", false), NOW)
+        .to_vec();
+    assert_eq!(initial[0].used_percent, Some(60.));
+    assert_eq!(other[0].used_percent, Some(20.));
+    // No account change. Preserve the old averages while each group waits.
+    assert!(all.insert(&settings("b"), sample("b", Some(40.), None, 5)));
+    assert_eq!(
+        local.update(Provider::Codex, &readings(&all, "a", true), NOW),
+        initial
+    );
+    assert_eq!(
+        remote.update(Provider::Codex, &readings(&all, "c", true), NOW),
+        other
+    );
+
+    // The UI still knows the connection id while the replacement login
+    // is being checked. Only the surviving account should contribute.
+    all.forget_connection("a");
+    local.forget_connection("a");
+    remote.forget_connection("a");
+    assert!(local.limits().is_empty());
+    assert_eq!(remote.limits(), other);
+    let next = local.update(Provider::Codex, &readings(&all, "a", true), NOW);
+    assert_eq!(
+        next[0].used_percent,
+        Some(40.),
+        "A revoked login remained in the average"
+    );
+    assert_eq!((next[0].counted, next[0].unread), (1, 1));
+    assert_eq!(
+        remote.update(Provider::Codex, &readings(&all, "c", true), NOW),
+        other
+    );
+    assert!(all.insert(&settings("a"), sample("a", Some(4.), None, 5)));
+    let next = local.update(Provider::Codex, &readings(&all, "a", false), NOW);
+    assert_eq!((next[0].used_percent, next[0].counted), (Some(22.), 2));
+}

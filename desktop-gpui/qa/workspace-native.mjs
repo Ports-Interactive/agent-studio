@@ -112,6 +112,13 @@ if (process.argv.includes('--titles') || process.argv.includes('--instructions')
   assert(!fixture, 'Requires a fresh isolated profile');
   writeFileSync(join(profile, '.fixture-metadata'), '1', {flag:'wx'});
 }
+if (process.argv.includes('--aggregate-ownership')) {
+  assert(!fixture && process.argv.includes('--account-credits') &&
+    process.argv.includes('--native-only') && !process.argv.includes('--web-only'),
+    'Aggregate ownership requires a fresh native-only account fixture');
+  const { delayMeter } = await import('./usage.mjs');
+  delayMeter(profile);
+}
 if (process.argv.includes('--delayed-meter')) {
   assert(!fixture && process.argv.includes('--usage'), 'Delayed usage requires a fresh QA profile');
   const { delayMeter } = await import('./usage.mjs');

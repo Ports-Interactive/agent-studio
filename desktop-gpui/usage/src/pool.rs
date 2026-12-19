@@ -137,6 +137,18 @@ impl PoolHold {
         &self.limits
     }
 
+    /// A pending refresh normally keeps the current group's average stable.
+    /// A reused connection id with a different login must start a fresh round.
+    pub fn forget_connection(&mut self, id: &str) {
+        if self
+            .accounts
+            .iter()
+            .any(|member| member.as_deref() == Some(id))
+        {
+            *self = Self::default();
+        }
+    }
+
     pub fn update(
         &mut self,
         provider: Provider,

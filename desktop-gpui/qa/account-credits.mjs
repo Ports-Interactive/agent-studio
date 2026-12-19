@@ -84,6 +84,10 @@ export async function accountCredits(driver) {
     'Reset offer and a single unarchived notice',
   );
   await visible(offer);
+  if (process.argv.includes('--aggregate-ownership')) {
+    const { replaceLogin } = await import('../src/workspace/balancing/qa/replacement.mjs');
+    return replaceLogin(driver, id, marker);
+  }
   await shot('offer');
   if (page) {
     await visible('notice-' + id + '-0');

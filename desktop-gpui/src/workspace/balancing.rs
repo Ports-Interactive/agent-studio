@@ -61,6 +61,12 @@ impl Balance {
     pub(super) fn changed(&mut self) {
         self.stamp = None;
     }
+    pub(super) fn retire_login(&mut self, id: &str) {
+        for pool in self.pools.get_mut().values_mut() {
+            pool.forget_connection(id);
+        }
+        self.changed();
+    }
     fn pin(&mut self, id: &str) {
         self.following.remove(id);
         self.candidates = 0;

@@ -353,6 +353,7 @@ impl Studio {
         if changed {
             #[cfg(not(target_family = "wasm"))]
             ws.usage.retire_limit_reads(&id);
+            ws.balance.retire_login(&id);
             ws.usage.accounts.remove(&id);
             ws.store.models.remove(&id);
             if local {

@@ -13,37 +13,16 @@ fn region(b: Bounds<Pixels>) -> Region {
         (f32::from(b.bottom()).round() as i32).saturating_sub(y),
     )
 }
-fn font(name: SharedString) -> String {
-    let mut css = String::from("\"");
-    for c in name.chars() {
-        if c.is_control() || matches!(c, '"' | '\\' | '<' | '>') {
-            css.push_str(&format!("\\{:x} ", c as u32));
-        } else {
-            css.push(c);
-        }
-    }
-    css.push('"');
-    css
-}
-
 fn style(visual: bool) -> Look {
     let mut look = if palette().dark {
         Look::dark()
     } else {
         Look::light()
     };
-    let text = font(if visual {
-        chat_font()
-    } else {
-        interface_font()
-    });
-    let code = font(code_font());
     let family = if visual { chat_px(1.) } else { ui_px(1.) };
     let corners = f32::from(radius(8.)) / zoom();
     let card = f32::from(radius(10.)) / zoom();
-    let mut rules = format!(
-        "body{{font-family:{text},system-ui,sans-serif}}code,pre,kbd,samp{{font-family:{code},monospace}}"
-    );
+    let mut rules = crate::appearance::frame_font_rules(visual);
     if !code_features().0.is_empty() {
         rules.push_str("code,pre,kbd,samp{font-variant-ligatures:none}");
     }
@@ -117,7 +96,14 @@ impl Grid {
         if visual || matches!(doc.data, Content::Screen { .. } | Content::Files { .. }) {
             let look = style(visual);
             if changed || slot.look.as_ref() != Some(&look) {
-                if let Err(e) = engine.set_look(key, look.clone()) {
+                // Compare the lightweight rules on each layout. Encode and attach
+                // the selected faces only when a surface actually needs an update.
+                let mut payload = look.clone();
+                crate::appearance::append_frame_fonts(
+                    visual,
+                    payload.rules.get_or_insert_with(String::new),
+                );
+                if let Err(e) = engine.set_look(key, payload) {
                     slot.error = Some(e);
                     return;
                 }
@@ -291,7 +277,7 @@ impl Studio {
 }
 #[cfg(test)]
 mod tests {
-    use super::{font, region};
+    use super::region;
     use gpui_kit::{Bounds, point, px, size};
     #[test]
     fn clip_does_not_change_document_width() {
@@ -305,11 +291,5 @@ mod tests {
             Some((15, 10, 113, 50))
         );
         assert_eq!(full.visible_rect(), Some((15, -30, 120, 300)));
-    }
-    #[test]
-    fn font_names_never_end_the_css_string() {
-        let css = font("A\"</style>\n\\B".into());
-        assert_eq!(css.matches('"').count(), 2);
-        assert!(!css.contains(['<', '\n']));
     }
 }

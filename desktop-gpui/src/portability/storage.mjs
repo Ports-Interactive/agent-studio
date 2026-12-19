@@ -79,8 +79,9 @@ async function select(ui, id, count) {
   if (!ui.state().controls[key]) await ui.press("History");
   await ui.until(s => s.controls[key] && s.controls[key][1] > 65 && s.controls[key][1] < s.height - 50,
     "Find chat in previous session");
+  const before = ui.state().session;
   await ui.press(key);
-  await ui.until(s => s.messages === count && s.loadingChat === false && !s.saving,
+  await ui.until(s => s.session !== before && s.messages === count && s.loadingChat === false && !s.saving,
     "Load saved work for the active chat");
 }
 
@@ -205,6 +206,45 @@ async function light(ui, source) {
   await ui.until(s=>s.draft === draft.length && s.lightChats === size - 1,"Restore one draft after restart");
   await ui.shot("large-reopened");
   sameMessages(ui.saved, source);
+  const other = source.conversations.slice(1,6);
+  const rotate = async () => {
+    for (const c of other) await select(ui,c.id,c.messages.length);
+    await ui.until(s=>s.lightChats === size - 5, "Retain the five recent conversations", 50000);
+  };
+  ui.input("wheel",690,413,480);
+  await ui.until(s=>!s.feed.tail && s.feed.position < s.feed.max - 20, "Move away from the latest message");
+  let observed, changedAt;
+  await ui.until(s=>{
+    const current = json([s.feed.first,s.feed.offset]);
+    if (current !== observed) {
+      observed = current;
+      changedAt = Date.now();
+    }
+    return !s.feed.tail && Date.now() - changedAt >= 300;
+  }, "Settle wheel motion and visible row heights");
+  await ui.shot("reading-before");
+  const place = ui.state().feed;
+  await rotate();
+  await select(ui,first.id,first.messages.length);
+  await ui.until(s=>s.draft === draft.length && !s.feed.tail && s.feed.first === place.first
+    && Math.abs(s.feed.offset-place.offset)<2, "Restore reading position and draft after eviction");
+  await ui.shot("reading-after");
+  await ui.press("actions-" + first.id);
+  await ui.press("rename");
+  ui.input("selectall");
+  const title = "Revised harvest";
+  assert(await ui.raw(title));
+  ui.input("enter");
+  await ui.until(s=>!s.panel && !s.saving && ui.saved().chats[0].title === title, "Store a local history edit");
+  first.titleStatus = "generated";
+  await rotate();
+  await select(ui,first.id,first.messages.length);
+  assert.equal(ui.saved().chats[0].title,title);
+  assert.equal(ui.state().draft,draft.length);
+  sameMessages(ui.saved,source);
+  await reopen(ui,size);
+  assert.equal(ui.saved().chats[0].title,title);
+  sameMessages(ui.saved,source);
 }
 
 function unavailable(kind, profile, original) {
@@ -280,7 +320,7 @@ export function prepareStorage(kind, profile, data, saved) {
     case "v1": case "v2": source = legacy(Number(kind[1]),original.chats[0]); break;
     case "v1-unlisted": source = legacy(1, original.chats[0], true); break;
     case "inline": source = inline(original,image); break;
-    case "light": source = large(original); break;
+    case "light": case "viewer": source = large(original); break;
     case "unknown": source = {...original.meta, version:999, conversations:original.chats}; break;
     case "corrupt": case "missing-list": break;
     default: throw Error("Unexpected storage journey");
@@ -311,6 +351,11 @@ export function prepareStorage(kind, profile, data, saved) {
       if (failed) {
         assert(!ui.state().failedSave && !ui.state().saving);
         await ui.shot("rejected-"+kind);
+      } else if (kind === "viewer") {
+        sameMessages(ui.saved,source);
+        await ui.until(s => s.available === 4 && s.models > 0, "Detect isolated accounts");
+        await ui.paired();
+        sameMessages(ui.saved,source);
       } else if (kind === "light") await light(ui,source);
       else if (kind === "inline") await pictures(ui,source,image);
       else await migrate(ui,source,kind === "v1-unlisted");
@@ -321,4 +366,40 @@ export function prepareStorage(kind, profile, data, saved) {
       console.log("Native storage journey",kind,"passed through close");
     },
   };
+}
+
+export async function viewerStorage({ name, relay, press, until, state, shot, saved }) {
+  const source = workspaceSchema.parse({...saved().meta, conversations:saved().chats});
+  const size = source.conversations.length;
+  const [first,second] = source.conversations;
+  assert(size > 5 && first.rewind?.removed.length === 2);
+  const reads = () => relay.counts.get("POST /v1/state/chats") ?? 0;
+  const ready = s => s.ready && s.chats === size && s.relay === "Connected" && !s.saving;
+  await until(s => ready(s) && s.lightChats === size, "Begin with projected viewer records");
+  async function open(chat,missing=false) {
+    const current = await state();
+    if (!current.drawer) await press("open-nav");
+    const menu = await until(s => s.drawer && s.controls.History, "Viewer history");
+    if (!menu.navigation.history) await press("History");
+    const before = reads();
+    if (missing) relay.fault = "omit-chat";
+    try {
+      await press("open-" + chat.id);
+      await until(s => ready(s) && !s.drawer && s.session !== current.session && s.messages === chat.messages.length
+        && (missing ? s.warning && s.loadingChat && s.lightChats === size :
+          !s.loadingChat && s.lightChats === size - 1),
+        missing ? "Unavailable viewer work stays projected" : "Hydrate only one visible viewer chat", 32000);
+    } finally {
+      if (missing) relay.fault = "";
+    }
+    assert(reads() > before,"An evicted conversation must read its full relay history");
+  }
+  await open(first);
+  await shot("viewer-work");
+  await open(second);
+  await open(first,true);
+  await open(second);
+  await open(first);
+  await shot("viewer-restored");
+  console.log(name, "released inactive viewer work, rejected an omitted relay row and reopened both chats");
 }

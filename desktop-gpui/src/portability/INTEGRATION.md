@@ -28,7 +28,7 @@ Add `--native-only` to run just Windows, or `--web-only` for the paired viewer t
 
 ## Storage regression journeys
 
-Enable `lightChats` (the number of projected chats) and `loadingChat` (the active chat is loading) in the isolated workspace report. Build the desktop and run the real hidden-window driver on a new profile for each case.
+Enable `lightChats` (the number of projected chats) and `loadingChat` (the active chat still has a projection) in the isolated workspace report. Build the desktop and run the real hidden-window driver on a new profile for each case.
 
 ```powershell
 foreach ($case in "v1", "v1-unlisted", "v2", "inline", "light", "checkpoint", "missing-chat", "unknown", "corrupt", "missing-list") {
@@ -38,6 +38,17 @@ foreach ($case in "v1", "v1-unlisted", "v2", "inline", "light", "checkpoint", "m
 ```
 
 The legacy cases compare migrated chats and preferences to 1.x and keep byte-exact backups. Inline images become content-addressed files. The large workspace includes rewound work and a photo, exports complete records while the chats stay projected, checks on-demand reads and reopens a draft without rewriting conversation files. The two recovery cases hide a single file in the fixture directory, either recovering through its checkpoint or restoring the missing file during shutdown. Invalid versions, corrupt manifests and orphaned chats must leave the only source unchanged. These synthetic checks avoid installed profiles and provider processes.
+
+The `light` case also rotates through more than five desktop records, checks the restored logical reading offset, saves a title edit, waits for its thirty-second write grace period and checks the title, draft, tool output, diffs and rewound messages after a second rotation and restart.
+
+Use the same fixture with the disposable loopback relay and Chromium and WebKit phone emulation.
+
+```powershell
+node web/build.mjs
+node qa/workspace-native.mjs --debug --storage=viewer
+```
+
+The desktop pairs with all 24 chats still projected. Each viewer requests full work for the selected conversation and releases the previous one. The relay deliberately omits one requested record. The viewer must keep its existing projection, display a warning and successfully reload both chats on subsequent selections. These browser checks leave physical Safari behavior unverified.
 
 ## Boundaries
 

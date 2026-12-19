@@ -43,7 +43,7 @@ pub(super) fn prepare(area: &Path) {
     support::stage(&cli);
     let host = Client::start_with_cli_dir(&root, &cli).unwrap();
     let install = call(&host, "get_installation", json!({}));
-    let mut workspace = support::workspace(&install);
+    let mut workspace = crate::profile::workspace(&install);
     let connections = workspace["preferences"]["connectionByProvider"].clone();
     let codex = connections["codex"].as_str().unwrap();
     let claude = connections["claude"].as_str().unwrap();
@@ -216,7 +216,7 @@ fn imports(host: &Client, root: &Path, fixture: &Value) {
     ]);
     run["request"]["lastReply"] = json!({"runId":imported.messages[1].run_id});
     complete(host.request("run_agent", run));
-    let continued = support::records(&profile, "user").pop().unwrap();
+    let continued = crate::profile::records(&profile, "user").pop().unwrap();
     assert_eq!(continued["resumed"], true);
     assert_ne!(continued["session"], fixture["session"]);
     assert_eq!(fs::read(source).unwrap(), original);

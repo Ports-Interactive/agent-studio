@@ -237,6 +237,89 @@ function editor(driver, out) {
   return { settings, front, look, color, edit, revert, remove, prefs, tap };
 }
 
+// Reach theme and typography controls with large interface text on a phone.
+// Run after data persistence assertions so this interaction can't mask drift.
+async function scaledPreferences(second) {
+  const { driver, tap, look, color } = second;
+  const { page, until, shot, name } = driver;
+  const { show } = preferences(driver);
+  for (let size = 15; size <= 20; size++) {
+    await tap('look-Interface-2');
+    await look((a) => a.sizes[0] === size, 'Increase text to ' + size);
+  }
+  const boxes = async (width, height, tag) => {
+    await page.setViewportSize({ width, height });
+    await until(
+      (s) => s.width === width && s.height === height && s.controls['look-scroll'],
+      'Settings at ' + width + '×' + height,
+    );
+    await color(secondColor, tag);
+    const verify = async (anchor, ids) => {
+      await show('look-' + anchor);
+      const { controls } = await until(
+        (s) => s.controls['look-' + anchor] && !s.appearance.editor,
+        anchor,
+      );
+      const [left, top, span, high] = controls['look-scroll'];
+      const rect = (id) => controls['look-' + id];
+      for (const id of ids) {
+        const box = rect(id);
+        assert(
+          box &&
+            box[0] >= left - 1 &&
+            box[0] + box[2] <= left + span + 1 &&
+            box[2] > 0 &&
+            box[3] > 0,
+          name + ' ' + tag + ' ' + id + ' fits horizontally ' + JSON.stringify(box),
+        );
+      }
+      const [, y, , h] = rect(anchor);
+      assert(y + h / 2 > top && y + h / 2 < top + high, name + ' ' + tag + ' reach ' + anchor);
+      return rect;
+    };
+    const heading = await verify('theme-name', [
+      'theme-name',
+      'duplicate',
+      'copy-theme',
+      'delete-theme',
+      'accent',
+      'background',
+      'text',
+      'sidebar',
+    ]);
+    assert(
+      heading('theme-name')[2] >= 80,
+      tag + ' keep theme title readable ' + heading('theme-name')[2],
+    );
+    await tap('look-theme-name');
+    await look((a) => a.editor === 'name', 'Activate theme title ' + tag);
+    await page.keyboard.press('Escape');
+    await look((a) => !a.editor, 'Dismiss theme title ' + tag);
+    await tap('look-accent');
+    await look((a) => a.editor === 'color', 'Activate swatch ' + tag);
+    await shot('device-' + name + '-editor-' + tag);
+    await page.keyboard.press('Escape');
+    await look((a) => !a.editor, 'Dismiss swatch ' + tag);
+    const font = await verify('Interface-1', ['Interface-0', 'Interface-1', 'font-0']);
+    await shot('device-' + name + '-type-' + tag);
+    assert(font('font-0')[2] >= 128, tag + ' readable font picker ' + font('font-0')[2]);
+    const increase = page.getByRole('button', { name: 'Increase Interface', exact: true });
+    await increase.waitFor();
+    assert.equal(await increase.getAttribute('aria-disabled'), 'true', tag + ' size upper bound');
+    console.log(name, tag, 'max text size, theme editing, type controls, upper bound');
+  };
+  await boxes(320, 844, 'large-portrait');
+  await boxes(640, 320, 'large-short');
+  await boxes(844, 390, 'large-landscape');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await until((s) => s.width === 390 && s.height === 844, 'Restore portrait');
+  for (let size = 19; size >= 14; size--) {
+    await tap('look-Interface-0');
+    await look((a) => a.sizes[0] === size, 'Restore text to ' + size);
+  }
+  await second.prefs((s) => s?.sizes?.interface === 14, 'Restore text size after rotation');
+}
+
 async function staleEditor(tab) {
   const { page } = tab.driver;
   await tab.front();
@@ -364,6 +447,8 @@ async function viewers(engine, host, chat, shared) {
     );
     await second.color(secondColor, 'restored');
     assert.deepEqual(await device(second.driver), paper);
+    await scaledPreferences(second);
+    assert.deepEqual(await device(second.driver), paper);
     for (const driver of pages) {
       assert.equal(await driver.page.evaluate(() => window.fontRequests), 0);
       assert.deepEqual(driver.errors, []);
@@ -459,6 +544,7 @@ export async function devicePreferences(host) {
     'background',
     'sidebar',
     'text',
+    'theme-name',
     'duplicate',
     'copy-theme',
     'delete-theme',

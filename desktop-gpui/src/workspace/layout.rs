@@ -775,7 +775,9 @@ impl Studio {
                     }
                 }
                 Page::Settings => {
-                    frame = frame.child(self.appearance_panel(available - 2., high - 2., cx))
+                    let border = if framed { 2. } else { 0. };
+                    frame =
+                        frame.child(self.appearance_panel(available - border, high - border, cx));
                 }
                 Page::Cost => frame = frame.child(self.cost_view(cx)),
                 Page::Connections => frame = frame.child(self.accounts(available, w, cx)),

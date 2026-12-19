@@ -478,12 +478,17 @@ fn stepper(name: &'static str, n: Number, studio: &Studio, cx: &Context<Studio>)
             .child(body)
             .into_any_element()
         } else {
-            center()
-                .w(height() - zoom_px(4.))
-                .h_full()
-                .opacity(0.35)
-                .child(body)
-                .into_any_element()
+            crate::controls::unavailable(
+                center()
+                    .id((name, if direction == 1 { 2usize } else { 0 }))
+                    .role(Role::Button)
+                    .aria_label(format!("{hint} {name}")),
+            )
+            .w(height() - zoom_px(4.))
+            .h_full()
+            .opacity(0.35)
+            .child(body)
+            .into_any_element()
         }
     };
     row()
@@ -715,6 +720,15 @@ impl Studio {
         let theme = view.theme();
         let own = themes::preset(&theme.id).is_none();
         let p = palette();
+        // Let touch hit targets extend into the 16px card padding, like
+        // the wells. Wrap the controls instead of squeezing out the name.
+        let edge = if touch_controls() {
+            zoom_px(12.)
+        } else {
+            px(0.)
+        };
+        let count = if own { 3. } else { 2. };
+        let room = px(width) + edge - (height() + zoom_px(2.)) * count;
         let mut header = row()
             .min_h(control_px(32.))
             .gap(zoom_px(2.))
@@ -732,12 +746,9 @@ impl Studio {
                 .flex_1()
                 .justify_start()
                 .aria_description(theme.name.clone())
-                .px(zoom_px(if width < f32::from(ui_px(280.)) {
-                    5.
-                } else {
-                    10.
-                }))
-                .child(label(theme.name.clone(), 12., p.sub).line_clamp(2)),
+                .px(zoom_px(if room < ui_px(140.) { 1. } else { 8. }))
+                .ml(zoom_px(if room < ui_px(140.) { 0. } else { 4. }))
+                .child(label(theme.name.clone(), 12., p.muted).line_clamp(2)),
             );
         } else {
             header = header.child(
@@ -747,7 +758,10 @@ impl Studio {
                     .flex_1(),
             );
         }
-        header = header
+        let actions = row()
+            .flex_none()
+            .gap(zoom_px(2.))
+            .mr(-edge)
             .child(glyph(
                 self,
                 "duplicate",
@@ -774,6 +788,11 @@ impl Studio {
                     cx,
                 ))
             });
+        let header = if room < ui_px(119.) {
+            col().min_w_0().child(header).child(actions.justify_end())
+        } else {
+            header.child(actions)
+        };
         let value = theme.contrast;
         let mut boxx = group()
             .id("appearance-colors")
@@ -831,21 +850,29 @@ impl Studio {
             let heading = role.label();
             let choice = div()
                 .min_w_0()
-                .flex_1()
                 .relative()
                 .children(self.appearance_marker(ElementId::from(("font", role as usize))))
                 .child(self.look.font_pickers[role as usize].clone());
-            let mut line = row().w_full().gap(zoom_px(9.));
             let narrow = width < f32::from(ui_px(295.)) || touch_controls();
-            if !narrow {
-                line = line.child(label(heading, 12., p.sub).w(ui_px(58.)));
+            let selector = stepper(heading, Number::Size(role), self, cx);
+            // A compressed field can lose both its value and chevron.
+            // The stepper needs space for the value and two touch buttons.
+            let step_width = ui_px(45.) + (height() - zoom_px(4.)) * 2. + px(2.);
+            let available = px(width) - step_width - zoom_px(9.);
+            if available < ui_px(111.) {
+                body = body
+                    .child(label(heading, 12., p.sub))
+                    .child(choice.w_full())
+                    .child(row().justify_end().child(selector));
             } else {
-                body = body.child(label(heading, 12., p.sub));
+                let mut line = row().w_full().gap(zoom_px(9.));
+                if narrow {
+                    body = body.child(label(heading, 12., p.sub));
+                } else {
+                    line = line.child(label(heading, 12., p.sub).w(ui_px(58.)));
+                }
+                body = body.child(line.child(choice.flex_1()).child(selector));
             }
-            line = line
-                .child(choice)
-                .child(stepper(heading, Number::Size(role), self, cx));
-            body = body.child(line);
             if let Some(status) = self.look.fonts.status(key, role) {
                 body = body.child(label(
                     status,

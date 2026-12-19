@@ -7431,6 +7431,7 @@ dependencies = [
  "studio-domain",
  "studio-host",
  "studio-platform",
+ "studio-portability",
  "studio-relay",
  "studio-repositories",
  "studio-revisions",
@@ -7438,6 +7439,7 @@ dependencies = [
  "studio-surfaces",
  "studio-usage",
  "studio-workflow",
+ "tokio",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -7499,6 +7501,16 @@ dependencies = [
  "uuid",
  "windows 0.61.3",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "studio-portability"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

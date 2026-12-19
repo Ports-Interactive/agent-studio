@@ -11,7 +11,7 @@ verify-installed = []
 [workspace]
 members = ["domain"]
 default-members = [".", "domain"]
-exclude = ["host", "relay-client", "bridge", "platform", "workflow-engine", "surfaces", "usage", "alerts", "updates", "screens", "repositories", "capacity", "revisions"]
+exclude = ["host", "relay-client", "bridge", "platform", "workflow-engine", "surfaces", "usage", "alerts", "updates", "screens", "repositories", "capacity", "revisions", "portability"]
 
 # Keep selected prefixes and suffixes intact. See vendor/gpui_platform_web/PATCHES.md.
 [patch.crates-io]
@@ -19,6 +19,7 @@ gpui_platform_web = { path = "vendor/gpui_platform_web" }
 gpui-base = { path = "vendor/gpui-base" }
 
 [dependencies]
+studio-portability = { path = "portability" }
 studio-revisions = { path = "revisions" }
 studio-repositories = { path = "repositories" }
 studio-capacity = { path = "capacity" }
@@ -48,11 +49,15 @@ web-time = "1.1"
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Window"] }
+web-sys = { version = "0.3", features = [
+    "Window", "Blob", "BlobPropertyBag", "Document", "Element", "HtmlAnchorElement",
+    "HtmlElement", "Node", "Url",
+] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 studio-host = { path = "host" }
 studio-platform = { path = "platform" }
+tokio = { version = "1", features = ["rt", "time", "net"] }
 sha2 = "0.10"
 gpui-kit = "=1.0.0"
 wry = "0.58"

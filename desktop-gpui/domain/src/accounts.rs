@@ -278,6 +278,7 @@ pub struct Change {
     color: Option<(String, Option<Value>, Value)>,
     added: Option<Connection>,
     removed: Option<(usize, Connection)>,
+    forgotten_default: Option<Provider>,
     label: Option<Box<labels::Removal>>,
 }
 
@@ -288,7 +289,22 @@ impl Change {
             return Err("This connection changed.".into());
         };
         let removed = f.connections.remove(index);
+        // A remembered new-chat default is a device preference. Forget
+        // only the exact connection, never its account, drafts or replies.
+        let forgotten_default = f.account(&removed.account_id).and_then(|account| {
+            let defaults = meta
+                .preferences
+                .get_mut("connectionByProvider")?
+                .as_object_mut()?;
+            let name = account.provider.id();
+            if defaults.get(name)?.as_str()? != removed.id {
+                return None;
+            }
+            defaults.remove(name);
+            Some(account.provider)
+        });
         Ok(Self {
+            forgotten_default,
             removed: Some((index, removed)),
             ..Default::default()
         })
@@ -420,6 +436,17 @@ impl Change {
                 current.environment_id == c.environment_id && current.account_id == c.account_id
             })
         {
+            if let Some(provider) = self.forgotten_default
+                && f.account(&c.account_id)
+                    .is_some_and(|a| a.provider == provider)
+                && let Some(defaults) = meta
+                    .preferences
+                    .get_mut("connectionByProvider")
+                    .and_then(Value::as_object_mut)
+            {
+                // A different selection may have been saved in the meantime.
+                defaults.entry(provider.id()).or_insert_with(|| json!(c.id));
+            }
             f.connections.insert(index.min(f.connections.len()), c);
         }
         if let Some((id, before, after)) = self.renamed
@@ -579,6 +606,74 @@ mod tests {
         meta.fleet.connections[2].profile = "existing".into();
         assert!(edit.apply(&mut meta, "Changed", "gray", true, "").is_err());
         assert_eq!(meta.fleet.account("shared").unwrap().name, "Day");
+    }
+
+    #[test]
+    fn disconnect_forgets_only_the_selected_default_and_preserves_newer_edits() {
+        let mut meta = fixture();
+        let prefs = json!({"codex":"a","claude":"other"});
+        meta.preferences["connectionByProvider"] = prefs.clone();
+        let [desktop, distribution] = [
+            meta.fleet.connections[0].clone(),
+            meta.fleet.connections[1].clone(),
+        ];
+        let different = Change::disconnect(&mut meta, &distribution).unwrap();
+        assert_eq!(meta.preferences["connectionByProvider"], prefs);
+        different.rollback(&mut meta);
+        let failed = Change::disconnect(&mut meta, &desktop).unwrap();
+        assert_eq!(
+            meta.preferences["connectionByProvider"],
+            json!({"claude":"other"})
+        );
+        failed.rollback(&mut meta);
+        assert_eq!(meta.preferences["connectionByProvider"], prefs);
+        let failed = Change::disconnect(&mut meta, &desktop).unwrap();
+        meta.preferences["connectionByProvider"]["codex"] = json!("b");
+        failed.rollback(&mut meta);
+        assert_eq!(
+            meta.preferences["connectionByProvider"],
+            json!({"codex":"b","claude":"other"})
+        );
+    }
+
+    #[test]
+    fn a_shared_label_on_another_computer_never_rebinds_a_saved_draft() {
+        let mut meta = fixture();
+        meta.preferences["connectionByProvider"] = json!({"codex":"a"});
+        let desktop = meta.fleet.connections[0].clone();
+        let here = crate::Location {
+            computer_id: "here".into(),
+            environment_id: "win".into(),
+            ..Default::default()
+        };
+        let draft = crate::Scratch {
+            computer_id: "here".into(),
+            settings: Some(meta.defaults_for(Provider::Codex)),
+            location: Some(here.clone()),
+            ..Default::default()
+        };
+        let key = format!("scratch:{}", new_id());
+        let mut drafts = crate::Drafts::default();
+        assert!(drafts.set(&key, "Unsent".into(), Some(draft.clone()), 1));
+        Change::disconnect(&mut meta, &desktop).unwrap();
+        // Another remote connection with the same name remains valid,
+        // and reconnecting the local label creates a new identity.
+        assert_eq!(meta.fleet.owner("c").unwrap().name, "Day");
+        let fresh = meta.at_location(&meta.defaults_for(Provider::Codex), &here, |_| true);
+        assert!(fresh.connection_id.is_none());
+        let (_, replacement) =
+            Change::connect(&mut meta, "win", Some("shared"), "", Provider::Codex, false).unwrap();
+        assert_ne!(replacement, desktop.id);
+        let fresh = meta.at_location(&meta.defaults_for(Provider::Codex), &here, |_| true);
+        assert_eq!(fresh.connection_id.as_deref(), Some(replacement.as_str()));
+        let restored = crate::Drafts::open(drafts.saved(2), 3).unwrap();
+        let pinned = restored.get(&key).unwrap().scratch.as_ref().unwrap();
+        assert_eq!(pinned, &draft);
+        assert!(
+            meta.fleet
+                .validate_selection(pinned.settings.as_ref().unwrap(), pinned.location.as_ref())
+                .is_err()
+        );
     }
 
     #[test]

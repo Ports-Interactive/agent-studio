@@ -394,6 +394,17 @@ impl Studio {
             s.ws_mut().forget_connection(&c.id);
             s.ws().workflow_catalog(cx);
             if s.ws().selected().is_none() && s.ws().connection() == c.id {
+                // An unsent draft is pinned to its original login. Even a
+                // newly connected profile under the same name is different.
+                let key = s.ws().key();
+                if s.ws().scratch_draft(&key).is_some()
+                    || s.ws().uploads.get(&key).is_some_and(|n| *n > 0)
+                    || !s.compose.read(cx).value().is_empty()
+                    || s.compose.read(cx).is_composing()
+                {
+                    s.ws_mut().pin_balance();
+                    return;
+                }
                 if let Some(location) = s.ws().location() {
                     let settings = s.ws().settings_at_location(location);
                     s.update_settings(settings, false, w, cx);

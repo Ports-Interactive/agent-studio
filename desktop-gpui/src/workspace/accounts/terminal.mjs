@@ -153,6 +153,9 @@ export async function exercise(driver) {
   assert.deepEqual(permissions(profile), {});
   assert.deepEqual(saved().meta.fleet.connections, first.connections);
   assert.equal(readFileSync(placeholder(profile), 'utf8'), original);
+  if (process.argv.includes('--disconnected-drafts')) {
+    await (await import('./disconnected.mjs')).exercise(driver, choose);
+  }
   console.log(
     'Windows private defaults, permission grant, restart, turn, revocation, reconnect and disconnect passed',
   );

@@ -190,6 +190,27 @@ impl Client {
             connection: connection.into(),
             account: account.into(),
             provider: provider.into(),
+            distribution: None,
+            permissions,
+        })
+        .map(|_| ())
+    }
+
+    /// A grant for a locally managed distribution must name both the stable
+    /// environment ID and the distribution displayed to the user.
+    pub fn set_distribution_permissions(
+        &self,
+        connection: &str,
+        account: &str,
+        provider: &str,
+        distribution: (String, String),
+        permissions: Option<crate::TerminalPermissions>,
+    ) -> Result<(), String> {
+        self.terminal_request(crate::terminal::Action::Set {
+            connection: connection.into(),
+            account: account.into(),
+            provider: provider.into(),
+            distribution: Some(distribution),
             permissions,
         })
         .map(|_| ())

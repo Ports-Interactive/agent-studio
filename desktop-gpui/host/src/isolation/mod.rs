@@ -1,6 +1,7 @@
 //! Moving a managed connection off the computer context must stop the
 //! old directory links before another CLI or context reader uses it.
 //! Keep both the save and the file transition recoverable independently.
+mod linux;
 mod sessions;
 #[cfg(test)]
 mod tests;
@@ -233,6 +234,38 @@ impl Active {
     }
 }
 
+/// A managed Linux installation is bound to exactly the distribution found
+/// by this Windows host. A name or UUID from a synchronized edit is not enough.
+pub(crate) fn distribution_owner(
+    fleet: &Value,
+    environment: &str,
+    connection: &Value,
+    provider: &str,
+    distribution: Option<&str>,
+) -> Result<Option<String>> {
+    let Some(distribution) = distribution else {
+        return Ok(None);
+    };
+    let host = unique(&fleet["environments"], environment)?;
+    let selected = connection["environmentId"].as_str().ok_or(CHANGED)?;
+    let place = unique(&fleet["environments"], selected)?;
+    if crate::terminal::verified_distribution(host, place, provider)? != distribution {
+        return Err(CHANGED.into());
+    }
+    if connection["profile"] != "isolated" || connection["terminalLogin"] == true {
+        return Ok(None);
+    }
+    let account = connection["accountId"].as_str().ok_or(CHANGED)?;
+    let id = connection["id"].as_str().ok_or(CHANGED)?;
+    if ![id, selected, account].into_iter().all(canonical)
+        || unique(&fleet["connections"], id)? != connection
+        || unique(&fleet["accounts"], account)?["provider"] != provider
+    {
+        return Err(CHANGED.into());
+    }
+    Ok(Some(format!("{id}:{selected}:{account}")))
+}
+
 fn shares(row: &Value) -> bool {
     row["sharedContext"] != "none" && row["sharedContextConnectionId"].is_null()
 }
@@ -245,7 +278,6 @@ pub(crate) fn activate(
 ) -> Result<()> {
     if !selected.isolated
         || selected.terminal.is_some()
-        || selected.distribution.is_some()
         || !matches!(selected.provider.as_str(), "codex" | "claude")
         || !matches!(
             profile::mode(data),
@@ -253,6 +285,13 @@ pub(crate) fn activate(
         )
     {
         return Ok(());
+    }
+    if selected.distribution.is_some() {
+        return if selected.provider == "claude" {
+            linux::change(data, selected, connection, environment, None)
+        } else {
+            Ok(())
+        };
     }
     let scope = Scope::new(data, selected, connection, environment)?;
     let mode = selected.links_directory().is_some();
@@ -303,30 +342,47 @@ pub(crate) fn preview(app: AppHandle, args: Value) -> Result<Value> {
     Ok(json!({"checked":true}))
 }
 
+fn unique<'a>(rows: &'a Value, id: &str) -> Result<&'a Value> {
+    let mut matches = rows
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["id"] == id);
+    let row = matches.next().ok_or(CHANGED)?;
+    if matches.next().is_some() {
+        return Err(CHANGED.into());
+    }
+    Ok(row)
+}
+
 /// Resolve only the account identity. Calling profiles::resolve here would
 /// activate pending transitions and create missing profile directories before
 /// the user knows whether the requested change is possible.
 fn inspect_fleet(data: &Path, environment: &str, fleet: &Value, check: &Check) -> Result<()> {
-    fn unique<'a>(rows: &'a Value, id: &str) -> Result<&'a Value> {
-        let mut matches = rows
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|row| row["id"] == id);
-        let row = matches.next().ok_or(CHANGED)?;
-        if matches.next().is_some() {
-            return Err(CHANGED.into());
-        }
-        Ok(row)
-    }
     let row = unique(&fleet["connections"], &check.connection_id)?;
     let account = unique(&fleet["accounts"], &check.account_id)?;
     if account["provider"] != check.provider
         || row["accountId"] != check.account_id
-        || row["environmentId"] != environment
         || check.attach == shares(row)
     {
         return Err(CHANGED.into());
+    }
+    if row["environmentId"] != environment {
+        let host = unique(&fleet["environments"], environment)?;
+        let selected = unique(
+            &fleet["environments"],
+            row["environmentId"].as_str().ok_or(CHANGED)?,
+        )?;
+        let distribution = crate::terminal::verified_distribution(host, selected, &check.provider)?;
+        let profile = profiles::Profile {
+            id: check.connection_id.clone(),
+            provider: check.provider.clone(),
+            isolated: true,
+            namespace: crate::services::namespace(data),
+            distribution: Some(distribution),
+            ..Default::default()
+        };
+        return linux::change(data, &profile, row, environment, Some(check.attach));
     }
     let profile = profiles::Profile {
         id: check.connection_id.clone(),

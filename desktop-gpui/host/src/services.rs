@@ -150,6 +150,17 @@ impl OpenerExt for AppHandle {
     }
 }
 
+pub(crate) fn namespace(root: &Path) -> String {
+    format!(
+        "com.ports-interactive.agent-studio.gpui.{}",
+        uuid::Uuid::new_v5(
+            &uuid::Uuid::NAMESPACE_URL,
+            root.as_os_str().as_encoded_bytes()
+        )
+        .simple()
+    )
+}
+
 impl AppHandle {
     pub fn config(&self) -> &Config {
         &self.0.config
@@ -225,14 +236,7 @@ impl AppHandle {
 
         let app = Self(Arc::new(Services {
             config: Config {
-                identifier: format!(
-                    "com.ports-interactive.agent-studio.gpui.{}",
-                    uuid::Uuid::new_v5(
-                        &uuid::Uuid::NAMESPACE_URL,
-                        root.as_os_str().as_encoded_bytes()
-                    )
-                    .simple()
-                ),
+                identifier: namespace(root),
                 product_name: Some("Agent Studio 2.0".to_owned()),
             },
             paths: Paths {

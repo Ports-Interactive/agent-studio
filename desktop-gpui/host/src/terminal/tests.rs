@@ -152,3 +152,54 @@ fn managed_accounts_keep_their_commands_and_terminal_changes_require_distinct_ch
         }
     }
 }
+
+#[test]
+fn explicit_wsl_approval_is_bound_to_one_registered_distribution_and_login() {
+    let (mut data, host, id) = fleet();
+    data["environments"][0]["computerId"] = json!(host);
+    let name = "Example Linux";
+    let env = crate::wsl::distribution_id(Uuid::parse_str(&host).unwrap(), name);
+    data["environments"].as_array_mut().unwrap().push(json!({
+        "platform":"wsl","distribution":name,"id":env,"computerId":host,"discoveredOn":host,
+    }));
+    let local = Approval::current(&data, &host, &id).unwrap();
+    let nested = Uuid::new_v4().to_string();
+    let mut connection = data["connections"][0].clone();
+    connection["id"] = json!(nested);
+    connection["environmentId"] = json!(env);
+    data["connections"]
+        .as_array_mut()
+        .unwrap()
+        .push(connection.clone());
+    let allowed = Approval::current(&data, &host, &nested).unwrap();
+    assert!(!local.matches(&allowed));
+    assert!(!local.valid(&connection, &host, "codex", &nested));
+    assert_eq!(allowed.distribution, Some((env.clone(), name.to_owned())));
+    assert!(allowed.valid(&connection, &host, "codex", &nested));
+    assert!(!allowed.valid(&connection, &env, "codex", &nested));
+    let dir = tempfile::tempdir().unwrap();
+    let registry = Registry::open(dir.path());
+    registry.set(id.clone(), Some(local.clone())).unwrap();
+    registry.set(nested.clone(), Some(allowed.clone())).unwrap();
+    let replacement = Uuid::new_v4().to_string();
+    assert!(registry.set(replacement, Some(allowed.clone())).is_err());
+    for (key, wrong) in [
+        ("discoveredOn", json!(env)),
+        ("computerId", json!(env)),
+        ("distribution", json!("Replacement")),
+        ("distribution", json!("../Other")),
+        ("platform", json!("linux")),
+        ("id", json!(host)),
+    ] {
+        let mut moved = data.clone();
+        moved["environments"][1][key] = wrong;
+        assert!(Approval::current(&moved, &host, &nested).is_err(), "{key}");
+    }
+    registry.reconcile(Some(&data));
+    let reopened = Registry::open(dir.path());
+    assert_eq!(reopened.get(&nested).unwrap(), Some(allowed));
+    data["environments"][1]["distribution"] = json!("Another Linux");
+    reopened.reconcile(Some(&data));
+    assert_eq!(reopened.get(&nested).unwrap(), None);
+    assert_eq!(reopened.get(&id).unwrap(), Some(local));
+}

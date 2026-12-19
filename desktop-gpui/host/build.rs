@@ -229,6 +229,8 @@ fn replace_once(text: &mut String, from: &str, to: &str) {
 
 #[path = "isolation_build.rs"]
 mod isolation;
+#[path = "linux_build.rs"]
+mod linux;
 #[path = "sharing_build.rs"]
 mod sharing;
 #[path = "terminal_build.rs"]
@@ -368,6 +370,7 @@ fn mirror(from: &Path, to: &Path) {
             }
             terminal::mirror(&file, &mut text);
             isolation::mirror(&file, &mut text);
+            linux::mirror(&file, &mut text);
             if file.ends_with("src/linking.rs") {
                 sharing::mirror(&mut text);
             }
@@ -507,6 +510,8 @@ fn mirror(from: &Path, to: &Path) {
             }
             persist_paths(&mut text);
             write(&output, text);
+        } else if file.ends_with("src/wsl-launch.sh") {
+            linux::scripts(&file, &output);
         } else if file.extension().is_some_and(|s| s == "sh") {
             write(&output, fs::read(&file).unwrap());
         }

@@ -8,6 +8,10 @@ use uuid::Uuid;
 #[serde(deny_unknown_fields)]
 pub(super) struct Approval {
     environment: String,
+    /// The Windows host and the concrete WSL environment are both part of
+    /// an approval. An ordinary local grant can never be reused in Linux.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distribution: Option<(String, String)>,
     pub account: String,
     pub provider: String,
     pub permissions: TerminalPermissions,
@@ -29,6 +33,39 @@ fn unique<'a>(items: &'a Value, id: &str) -> Result<&'a Value> {
     Ok(row)
 }
 
+pub(crate) fn verified_distribution(host: &Value, place: &Value, provider: &str) -> Result<String> {
+    #[cfg(any(windows, test))]
+    {
+        let anchor = host["id"]
+            .as_str()
+            .and_then(|s| Uuid::parse_str(s).ok())
+            .ok_or(INVALID)?;
+        let name = place["distribution"].as_str().ok_or(INVALID)?;
+        if host["platform"] != "windows"
+            || !host["discoveredOn"].is_null()
+            || !host["computerId"].is_string()
+            || host["computerId"] != place["computerId"]
+            || place["platform"] != "wsl"
+            || place["discoveredOn"] != host["id"]
+            || !matches!(provider, "codex" | "claude")
+            || name.trim().is_empty()
+            || name.starts_with('-')
+            || name
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '/' | '\\'))
+            || place["id"] != crate::wsl::distribution_id(anchor, name)
+        {
+            return Err(INVALID.into());
+        }
+        Ok(name.to_owned())
+    }
+    #[cfg(not(any(windows, test)))]
+    {
+        let _ = (host, place, provider);
+        Err(INVALID.into())
+    }
+}
+
 impl Approval {
     pub(super) fn current(fleet: &Value, environment: &str, id: &str) -> Result<Self> {
         let row = unique(&fleet["connections"], id)?;
@@ -36,8 +73,17 @@ impl Approval {
         let owner = unique(&fleet["accounts"], account)?;
         let provider = owner["provider"].as_str().ok_or(INVALID)?;
         let host = unique(&fleet["environments"], environment)?;
+        let selected = row["environmentId"].as_str().ok_or(INVALID)?;
+        let distribution = if selected == environment {
+            None
+        } else {
+            let place = unique(&fleet["environments"], selected)?;
+            let name = verified_distribution(host, place, provider)?;
+            Some((selected.to_owned(), name))
+        };
         let record = Self {
             environment: environment.to_owned(),
+            distribution,
             account: account.to_owned(),
             provider: provider.to_owned(),
             permissions: TerminalPermissions::default(),
@@ -58,6 +104,7 @@ impl Approval {
     pub(super) fn matches(&self, expected: &Self) -> bool {
         self.account == expected.account
             && self.environment == expected.environment
+            && self.distribution == expected.distribution
             && self.provider == expected.provider
     }
 
@@ -67,7 +114,12 @@ impl Approval {
             && matches!(provider, "codex" | "claude" | "gemini")
             && row["id"] == id
             && row["accountId"] == self.account
-            && row["environmentId"] == self.environment
+            && row["environmentId"]
+                == self
+                    .distribution
+                    .as_ref()
+                    .map(|(id, _)| id.as_str())
+                    .unwrap_or(&self.environment)
             && row["profile"] == "isolated"
             && row["terminalLogin"] == true
             && row["sharedContext"] == "none"
@@ -99,10 +151,11 @@ impl Registry {
         let original = lock.as_mut().map_err(|_| UNAVAILABLE)?;
         let mut next = original.clone();
         if let Some(permission) = permission {
-            if next
-                .iter()
-                .any(|(other, p)| p.provider == permission.provider && *other != id)
-            {
+            if next.iter().any(|(other, p)| {
+                p.provider == permission.provider
+                    && p.distribution == permission.distribution
+                    && *other != id
+            }) {
                 return Err("This agent already uses the terminal login.".into());
             }
             next.insert(id, permission);

@@ -12,21 +12,21 @@ use std::{
 
 const UNBOUND: &str =
     "Cannot confirm which account owns a Claude session. Check the local bindings first.";
-const PARTIAL: &str =
+pub(super) const PARTIAL: &str =
     "A Claude transcript is still changing or incomplete. Finish the session and retry.";
-const AMBIGUOUS: &str =
+pub(super) const AMBIGUOUS: &str =
     "A Claude session appears in more than one project or account. Resolve the duplicate first.";
-const MISSING: &str =
+pub(super) const MISSING: &str =
     "A bound Claude transcript is missing. Restore it before changing shared context.";
-const COLLISION: &str =
+pub(super) const COLLISION: &str =
     "A private Claude transcript already exists with different contents. Both copies were kept.";
 
 #[derive(Default)]
-struct Claims {
+pub(super) struct Claims {
     // The current session is required once its first message was received.
-    own: BTreeMap<String, bool>,
+    pub(super) own: BTreeMap<String, bool>,
     others: HashSet<String>,
-    legacy: HashSet<String>,
+    pub(super) legacy: HashSet<String>,
 }
 
 fn entries(path: &Path) -> Result<impl Iterator<Item = Result<fs::DirEntry>>> {
@@ -39,7 +39,7 @@ fn entries(path: &Path) -> Result<impl Iterator<Item = Result<fs::DirEntry>>> {
 }
 
 impl Claims {
-    fn load(data: &Path, profile: &profiles::Profile) -> Result<Self> {
+    pub(super) fn load(data: &Path, profile: &profiles::Profile) -> Result<Self> {
         let mut claims = Self::default();
         let path = data.join("native-sessions");
         if absent(&path) {
@@ -105,6 +105,20 @@ struct Row {
     kind: Option<String>,
 }
 
+pub(super) fn observed(line: &[u8], id: &str) -> Result<bool> {
+    if line.iter().all(u8::is_ascii_whitespace) {
+        return Ok(false);
+    }
+    let row: Row = serde_json::from_slice(line).map_err(|_| PARTIAL)?;
+    if let Some(session) = row.session {
+        if session != id {
+            return Err(AMBIGUOUS.into());
+        }
+        return Ok(matches!(row.kind.as_deref(), Some("assistant" | "user")));
+    }
+    Ok(false)
+}
+
 fn examine(path: &Path, id: &str, mut output: impl Write) -> Result<([u8; 32], u64)> {
     let mut input = BufReader::new(history::open(path).map_err(|_| UNSAFE)?);
     let before = input.get_ref().metadata().map_err(|_| PARTIAL)?;
@@ -122,15 +136,7 @@ fn examine(path: &Path, id: &str, mut output: impl Write) -> Result<([u8; 32], u
         if line.last() != Some(&b'\n') {
             return Err(PARTIAL.into());
         }
-        if !line.iter().all(u8::is_ascii_whitespace) {
-            let row: Row = serde_json::from_slice(&line).map_err(|_| PARTIAL)?;
-            if let Some(session) = row.session {
-                if session != id {
-                    return Err(AMBIGUOUS.into());
-                }
-                matched |= matches!(row.kind.as_deref(), Some("assistant" | "user"));
-            }
-        }
+        matched |= observed(&line, id)?;
         hash.update(&line);
         output.write_all(&line).map_err(|_| WRITE)?;
     }

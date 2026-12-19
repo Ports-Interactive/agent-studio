@@ -13,6 +13,7 @@ mod tests;
 
 use crate::{history, profile, profiles, AppHandle};
 pub(crate) use policy::{account_change, mcp_action, plugin_action};
+pub(crate) use registry::verified_distribution;
 use registry::{Approval, Registry};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -46,6 +47,7 @@ pub(super) enum Action {
         connection: String,
         account: String,
         provider: String,
+        distribution: Option<(String, String)>,
         permissions: Option<TerminalPermissions>,
     },
 }
@@ -102,14 +104,20 @@ pub(super) fn dispatch(app: &AppHandle, value: Value) -> Result<Value> {
             connection,
             account,
             provider,
+            distribution,
             permissions,
         } => {
             let mut expected = Approval::current(&fleet, &installation.id, &connection)?;
-            if expected.account != account || expected.provider != provider {
+            if expected.account != account
+                || expected.provider != provider
+                || expected.distribution != distribution
+            {
                 return Err(INVALID.into());
             }
             if let Some(permissions) = permissions {
-                home(&registry.root)?;
+                if distribution.is_none() {
+                    home(&registry.root)?;
+                }
                 expected.permissions = permissions;
                 registry.set(connection, Some(expected))?;
             } else {
@@ -148,6 +156,23 @@ pub(crate) fn resolve(
     Ok(Some(Login(approval)))
 }
 
+pub(crate) fn scoped_login(
+    environment: &str,
+    connection: &Value,
+    provider: &str,
+    id: &str,
+    distribution: Option<&str>,
+) -> Result<Option<Login>> {
+    let login = resolve(environment, connection, provider, id)?;
+    if login
+        .as_ref()
+        .is_some_and(|s| s.0.distribution.as_ref().map(|(_, name)| name.as_str()) != distribution)
+    {
+        return Err(INVALID.into());
+    }
+    Ok(login)
+}
+
 pub(crate) fn context_source(source: profiles::Profile) -> Result<profiles::Profile> {
     if source.terminal.is_some() {
         return Err(DENIED.into());
@@ -175,8 +200,20 @@ fn target(profile: &profiles::Profile, provider: &str) -> Result<PathBuf> {
 
 pub(crate) fn check(provider: &str) -> Result<()> {
     let profile = profiles::current();
-    if profile.terminal.is_some() {
-        target(&profile, provider)?;
+    if let Some(login) = profile.terminal.as_ref() {
+        if let Some(name) = profile.distribution.as_deref() {
+            if profile.provider != provider
+                || profile.lender.is_some()
+                || profile.shared_source.is_some()
+                || profile.shared_error.is_some()
+                || login.0.distribution.as_ref().map(|(_, v)| v.as_str()) != Some(name)
+                || local()?.get(&profile.id)?.as_ref() != Some(&login.0)
+            {
+                return Err(APPROVE.into());
+            }
+        } else {
+            target(&profile, provider)?;
+        }
     }
     Ok(())
 }

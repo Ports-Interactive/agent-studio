@@ -38,7 +38,7 @@ pub(super) fn mirror(file: &Path, text: &mut String) {
             text,
             root,
             &format!(
-                "let terminal=crate::terminal::resolve(&local.id,connection,provider,id)?; {root}"
+                "let terminal=crate::terminal::scoped_login(&local.id,connection,provider,id,distribution.as_deref())?; {root}"
             ),
         );
         let isolated = r#"isolated: connection["profile"] == "isolated","#;
@@ -49,6 +49,7 @@ pub(super) fn mirror(file: &Path, text: &mut String) {
             source,
             &format!("{source}.and_then(crate::terminal::context_source)"),
         );
+        replace_once(text,"lender_id(fleet, local, connection, distribution.is_some(), provider)","lender_id(fleet, local, connection, distribution.is_some() && terminal.is_none(), provider)");
         let lender = "resolve_in(namespace, local, data, fleet, provider, &lender).ok()";
         replace_once(
             text,

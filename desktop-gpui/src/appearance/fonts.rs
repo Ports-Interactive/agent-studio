@@ -9,13 +9,14 @@ use std::{
 #[cfg(target_family = "wasm")]
 use wasm_bindgen::prelude::*;
 
+pub(crate) mod frame;
+
 struct Family {
     key: &'static str,
     display: &'static str,
     internal: &'static str,
     mono: bool,
-    #[cfg(target_family = "wasm")]
-    files: &'static [&'static str],
+    names: &'static [&'static str],
     #[cfg(not(target_family = "wasm"))]
     files: &'static [&'static [u8]],
 }
@@ -26,8 +27,7 @@ macro_rules! family {
             display:$name,
             internal:$internal,
             mono:$mono,
-            #[cfg(target_family="wasm")]
-            files:&[$($file),+],
+            names:&[$($file),+],
             #[cfg(not(target_family="wasm"))]
             files:&[$(include_bytes!(concat!("../../assets/fonts/",$file))),+],
         }
@@ -392,13 +392,17 @@ extern "C" {
 async fn bytes(source: &str) -> Result<Vec<Cow<'static, [u8]>>, JsValue> {
     let mut result = Vec::new();
     if let Some(f) = family(source) {
-        for file in f.files {
-            result.push(Cow::Owned(font_bytes(&load_face(file, false).await?)));
+        let mut frames = Vec::with_capacity(f.names.len());
+        for file in f.names {
+            let bytes = load_face(file, false).await?;
+            result.push(Cow::Owned(font_bytes(&bytes)));
+            frames.push(bytes);
         }
-        if let Some(stem) = f.files[0].strip_suffix(".ttf") {
+        if let Some(stem) = f.names[0].strip_suffix(".ttf") {
             let file = format!("{stem}-latin-600-normal.ttf");
             result.push(Cow::Owned(font_bytes(&load_face(&file, false).await?)));
         }
+        frame::remember(f, frames);
     } else {
         result.push(Cow::Owned(font_bytes(&load_face(source, true).await?)));
     }

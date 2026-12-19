@@ -14,6 +14,7 @@ pub use colors::mix_oklab;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use device::prepare_device;
 pub(crate) use editor::Appearance;
+pub(crate) use fonts::frame::{append_frame_fonts, frame_font_rules};
 pub(crate) use marks::badge_width;
 pub use marks::{MarkShape, account_color, has_model_print, model_mark, provider_mark};
 pub(crate) use settings::MeterStyle;

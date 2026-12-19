@@ -145,6 +145,9 @@ impl Studio {
     }
     pub(in crate::workspace) fn prune_usage(&mut self, cx: &mut Context<Self>) {
         let ws = self.ws_mut();
+        for id in ws.usage.retired_logins() {
+            let _ = ws.workflow_action(studio_workflow::WorkflowAction::ForgetUsage(id.clone()));
+        }
         let (readings, slots) = ws.usage.prune(ws.known(), millis());
         ws.balance.changed();
         if readings {

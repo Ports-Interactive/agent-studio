@@ -11,7 +11,7 @@ pub(super) struct Ownership {
     active: HashMap<String, String>,
     invalidated: HashSet<String>,
     cold: HashSet<String>,
-    previous: HashMap<String, AccountRevision>,
+    previous: HashMap<String, Vec<AccountRevision>>,
 }
 
 impl Usage {
@@ -48,7 +48,9 @@ impl Usage {
                 .is_some_and(|poll| poll.connection != id)
         });
         if let Some(old) = self.readings.revision(id) {
-            self.ownership.previous.insert(id.to_owned(), old.clone());
+            let previous = self.ownership.previous.entry(id.to_owned()).or_default();
+            previous.retain(|v| v.epoch != old.epoch);
+            previous.push(old.clone());
         }
         if self.cache.is_none() {
             self.ownership.cold.insert(id.to_owned());
@@ -58,23 +60,40 @@ impl Usage {
         self.updates.remove(id);
     }
 
+    pub(super) fn retired_logins(&self) -> impl Iterator<Item = &String> {
+        self.ownership.invalidated.iter()
+    }
+
     /// The same presence snapshot can be repeated until its next heartbeat.
     /// An older peer can also continue the same epoch at a higher revision.
     pub(super) fn current_update(&self, id: &str, data: &Value) -> bool {
-        let Some(old) = self.ownership.previous.get(id) else {
+        let Some(recent) = self.ownership.previous.get(id) else {
+            return true;
+        };
+        let Some(old) = recent.last() else {
             return true;
         };
         let at = data["snapshot"]["checkedAt"].as_u64().unwrap_or(0);
-        at >= old.checked_at
-            && (data["epoch"] != old.epoch
-                || data["revision"].as_u64().is_some_and(|v| v > old.revision))
+        if at < old.checked_at {
+            return false;
+        }
+        if data["epoch"] != old.epoch {
+            return !recent.iter().any(|v| data["epoch"] == v.epoch);
+        }
+        // Older hosts can change a login without rotating the epoch. Only
+        // allow that continuation until the first different epoch appears.
+        self.readings
+            .revision(id)
+            .is_none_or(|active| active.epoch == old.epoch)
+            && data["revision"].as_u64().is_some_and(|v| v > old.revision)
     }
 
     pub(super) fn prune(&mut self, mut known: HashMap<String, Provider>, now: u64) -> (bool, bool) {
         // Keep the retired revision only while the relay can replay it.
-        self.ownership
-            .previous
-            .retain(|_, old| now.saturating_sub(old.checked_at.saturating_mul(1000)) <= 180_000);
+        self.ownership.previous.retain(|_, recent| {
+            recent.retain(|old| now.saturating_sub(old.checked_at.saturating_mul(1000)) <= 180_000);
+            !recent.is_empty()
+        });
         for id in self.ownership.invalidated.drain() {
             known.remove(&id);
         }
@@ -222,10 +241,23 @@ mod tests {
         fresh["revision"] = json!(1);
         fresh["snapshot"]["checkedAt"] = json!(46);
         assert!(usage.current_update(CHANGED, &fresh));
-        assert!(usage.readings.update(fresh).unwrap());
-        assert!(!usage.current_update(CHANGED, &live(CHANGED)));
+        // A legacy peer can continue the same process with a new revision.
         let mut legacy = live(CHANGED);
         legacy["revision"] = json!(4);
         assert!(usage.current_update(CHANGED, &legacy));
+        assert!(usage.readings.update(fresh.clone()).unwrap());
+        assert!(!usage.current_update(CHANGED, &live(CHANGED)));
+        legacy["snapshot"]["checkedAt"] = json!(46);
+        assert!(!usage.current_update(CHANGED, &legacy));
+
+        // The relay can replay A even after A -> B -> C within one heartbeat.
+        usage.retire_login(CHANGED);
+        assert_eq!(usage.prune(known(), 47_000), (true, false));
+        assert!(!usage.current_update(CHANGED, &legacy));
+        assert!(!usage.current_update(CHANGED, &fresh));
+        let mut latest = fresh;
+        latest["epoch"] = json!("dddddddd-dddd-4ddd-8ddd-dddddddddddd");
+        assert!(usage.current_update(CHANGED, &latest));
+        assert!(usage.current_update(STABLE, &live(STABLE)));
     }
 }

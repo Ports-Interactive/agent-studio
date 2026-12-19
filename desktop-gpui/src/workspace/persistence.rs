@@ -1,6 +1,17 @@
 use super::*;
 
 impl Studio {
+    pub(super) fn flush_on_leave(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.ws().ready || self.ws().sync.closing {
+            return;
+        }
+        self.capture_draft(cx);
+        #[cfg(not(target_family = "wasm"))]
+        if let Err(error) = self.ws_mut().expedite_drafts() {
+            self.warn(error, cx);
+        }
+        self.flush(w, cx);
+    }
     pub(super) fn capture_draft(&mut self, cx: &mut Context<Self>) {
         let ws = self.ws();
         if !ws.ready || ws.sync.closing || ws.active.is_empty() {

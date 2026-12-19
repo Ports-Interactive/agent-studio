@@ -425,6 +425,7 @@ impl Studio {
             }
             s.read_alerts(true, w, cx);
             if !w.is_window_active() {
+                s.flush_on_leave(w, cx);
                 s.cancel_nav_press(cx);
                 s.end_split(true, cx);
                 s.end_document_resize(true, cx);
@@ -557,7 +558,9 @@ impl Studio {
             Signal::DraftsSaved(rev, result) => {
                 #[cfg(not(target_family = "wasm"))]
                 if result.is_ok()
-                    && let Err(e) = self.ws_mut().saved_drafts()
+                    && let Err(e) = self
+                        .ws_mut()
+                        .saved_drafts(!w.is_window_active() || !w.is_visible())
                 {
                     self.warn(e, cx);
                 }

@@ -35,6 +35,8 @@ pub(super) struct Link {
     ack: Option<(u64, u64)>,
     #[cfg(not(target_family = "wasm"))]
     pending_drafts: Option<Drafts>,
+    #[cfg(not(target_family = "wasm"))]
+    urgent_drafts: Option<u64>,
     sent_drafts: u64,
 }
 impl Link {
@@ -174,11 +176,35 @@ impl Workspace {
         self.link.pending_drafts = Some(self.drafts.clone());
     }
     #[cfg(not(target_family = "wasm"))]
-    pub(super) fn saved_drafts(&mut self) -> Result<(), String> {
+    pub(super) fn expedite_drafts(&mut self) -> Result<(), String> {
+        if self.link.connected() {
+            let revision = self.drafts.revision();
+            if self.sync.drafted != revision {
+                // Windows must first save this revision to the local profile.
+                self.link.urgent_drafts = Some(revision);
+            } else if self.link.sent_drafts != 0 {
+                // The disk acknowledgement may already have reached us while
+                // the exchange is still waiting on its usual typing timer.
+                self.link.send(Command::Flush)?;
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn saved_drafts(&mut self, hidden: bool) -> Result<(), String> {
         if let Some(snapshot) = self.link.pending_drafts.take()
             && self.link.connected()
         {
-            self.link.send_drafts(&snapshot)?;
+            let urgent = self
+                .link
+                .urgent_drafts
+                .is_some_and(|v| snapshot.revision() >= v);
+            if urgent {
+                self.link.urgent_drafts = None;
+            }
+            if self.link.send_drafts(&snapshot)? && (urgent || hidden) {
+                self.link.send(Command::Flush)?;
+            }
         }
         Ok(())
     }
@@ -312,6 +338,7 @@ impl Studio {
                     #[cfg(not(target_family = "wasm"))]
                     {
                         ws.link.unclaimed = Default::default();
+                        ws.link.urgent_drafts = None;
                         let here = ws.environment.clone();
                         let fleet = &ws.store.meta.fleet;
                         ws.statuses.retain(|id, _| {

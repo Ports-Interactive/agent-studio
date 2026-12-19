@@ -308,6 +308,12 @@ export async function exerciseViewer(desktop) {
         'Receive fleet',
       );
       await screen('welcome');
+      if (process.argv.includes('--viewer-drafts')) {
+        const { viewerDrafts } = await import('../src/administration/qa/draft-journey.mjs');
+        await viewerDrafts({ relay, name, page, desktop, press: button, shot: screen, state, type, until });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (nextPage) {
         const { collision } = await import('../src/administration/qa/collisions.mjs');
         await collision({ relay, name, page, desktop, saved: desktop.saved, press: button,

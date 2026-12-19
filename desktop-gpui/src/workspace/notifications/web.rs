@@ -64,6 +64,11 @@ impl Studio {
                     match ev {
                         Event::Foreground(shown) => {
                             s.ws_mut().alerts.platform.blurred = !shown;
+                            // Blur, visibilitychange and pagehide can precede a
+                            // suspended timer without blurring the composer.
+                            if !shown {
+                                s.flush_on_leave(w, cx);
+                            }
                             s.read_alerts(true, w, cx);
                             if shown && s.ws().page == Page::Settings {
                                 s.refresh_alert_settings(true, w, cx);

@@ -624,6 +624,10 @@ async function paired() {
       const { prepareCollisions } = await import('../src/administration/qa/collisions.mjs');
       await prepareCollisions({ press, send, until, saved });
     }
+    if (process.argv.includes('--viewer-drafts')) {
+      await send('Recover these drafts');
+      await until(s => s.outcome === 'complete' && !s.saving, 'Start a chat for draft recovery');
+    }
     if (process.argv.includes('--relay-versions')) {
       const { prepareVersions } = await import('../src/administration/qa/versions.mjs');
       await prepareVersions({ relay, press, send, attachments, until });
@@ -641,6 +645,12 @@ async function paired() {
         raw: text => desktop.type(handle,text,10),
         until: async (...args) => { await until(...args); return frame.state; } });
       return;
+    }
+    if (process.argv.includes('--viewer-drafts') && !process.argv.includes('--web-only')) {
+      const { nativeDrafts } = await import('../src/administration/qa/draft-journey.mjs');
+      await nativeDrafts({ relay, press, saved, input, type, profile, until,
+        show: command => desktop.show(handle, command), focus: () => desktop.activate(handle) });
+      if (process.argv.includes('--native-only')) return;
     }
     if (process.argv.includes('--chat-collisions') && !process.argv.includes('--web-only')) {
       const { collision } = await import('../src/administration/qa/collisions.mjs');
@@ -1227,6 +1237,7 @@ try {
     process.argv.includes('--own-turns') || process.argv.includes('--unclaimed') ||
     process.argv.includes('--viewer-handoff') ||
     process.argv.includes('--chat-collisions') ||
+    process.argv.includes('--viewer-drafts') ||
     process.argv.includes('--folders') ||
     process.argv.includes('--composition') ||
     process.argv.includes('--contexts') ||
@@ -1425,6 +1436,7 @@ try {
         '--relay-versions',
         '--viewer-handoff',
         '--chat-collisions',
+        '--viewer-drafts',
         '--portability',
         '--screens',
         '--reports',

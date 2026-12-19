@@ -36,9 +36,19 @@ const labels = [
   'Agent',
   'Workflow',
   'Open conversations',
+  'Due two',
+  'Due two, snoozed',
+  'Keys one',
+  'Keys two',
+  'Keys three',
+  'Move Keys one to history',
+  'Move Keys two to history',
+  'Move Keys three to history',
+  'Open',
+  'Snooze again',
 ];
 
-function client({ env, profile, out, pid, handle }) {
+export function client({ env, profile, out, pid, handle }) {
   const sys = join(env.SystemRoot, 'System32');
   const home = join(profile, 'home');
   return (action = 'read', target = '', points = []) => {

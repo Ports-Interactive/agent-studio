@@ -301,6 +301,7 @@ impl Studio {
                     d.child(probe.bounds("pair".into()))
                 })
                 .role(Role::Button)
+                .aria_disabled(true)
                 .aria_label("Sign in")
                 .flex_none()
         };
@@ -526,7 +527,12 @@ impl Studio {
                 .when_some(self.ws().inspect.as_ref(), |d, probe| {
                     d.child(probe.bounds(id.into()))
                 })
-                .when(blocked, |d| d.cursor_default().tab_index(-1).opacity(0.62))
+                .when(blocked, |d| {
+                    d.cursor_default()
+                        .tab_index(-1)
+                        .aria_disabled(true)
+                        .opacity(0.62)
+                })
                 .child(icon("download", 16., tint))
                 .child(
                     div()
@@ -645,7 +651,10 @@ impl Studio {
                             .track_focus(&self.ws().installer_focus.close)
                             .mr(zoom_px(-6.))
                             .when(install.prompting, |d| {
-                                d.cursor_default().tab_index(-1).opacity(0.48)
+                                d.cursor_default()
+                                    .tab_index(-1)
+                                    .aria_disabled(true)
+                                    .opacity(0.48)
                             }),
                     ),
             )

@@ -1382,6 +1382,13 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Describe an unavailable control to assistive technology without
+    /// changing its visual style. The owner still guards its handlers.
+    fn aria_disabled(mut self, disabled: bool) -> Self {
+        self.interactivity().aria.disabled = disabled;
+        self
+    }
+
     /// Set the accessible label for this element.
     fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.interactivity().aria.label = Some(label.into());
@@ -2208,6 +2215,7 @@ impl Element for Div {
 #[derive(Default)]
 pub(crate) struct AriaProperties {
     pub(crate) hidden: bool,
+    pub(crate) disabled: bool,
     pub(crate) author_id: Option<SharedString>,
     pub(crate) label: Option<SharedString>,
     pub(crate) description: Option<SharedString>,
@@ -3729,6 +3737,10 @@ impl Interactivity {
         }
         if let Some(count) = self.aria.column_count {
             node.set_column_count(count);
+        }
+        if self.aria.disabled {
+            node.set_disabled();
+            return;
         }
         if !self.click_listeners.is_empty() {
             node.add_action(accesskit::Action::Click);

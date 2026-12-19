@@ -27,6 +27,13 @@ takes Group so the flag applies to the subtree. The phone workflow graph
 stays mounted under an opaque chat for navigation. Its hidden controls
 are excluded from the browser accessibility tree until it is uncovered.
 
+## Disabled controls
+
+The opt-in `aria_disabled(bool)` property on Div preserves the supplied role,
+name and state. It marks disabled controls unavailable in AccessKit and omits
+their actions. Pointer and key listeners are unchanged, including the
+caller's own guard. Run `cargo test --test web_accessibility` from the app.
+
 ## Scope
 
 The import preserves `src/`, `build.rs`, `resources/`, `README.md`, `tests/`, `test_fonts/`

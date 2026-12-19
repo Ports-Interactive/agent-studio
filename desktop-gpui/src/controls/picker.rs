@@ -609,6 +609,7 @@ impl Picker {
             .aria_value(name.clone())
             .aria_expanded(open)
             .tab_stop(!self.disabled)
+            .aria_disabled(self.disabled)
             .h(if self.field && !touch_controls() {
                 control_px(36.)
             } else {
@@ -766,7 +767,7 @@ impl Picker {
             item = item.tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx));
         }
         if c.disabled {
-            return item.opacity(0.45);
+            return item.aria_disabled(true).opacity(0.45);
         }
         let expected = c.id.clone();
         item.cursor_pointer()

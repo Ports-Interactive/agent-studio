@@ -214,9 +214,13 @@ async function test(engine) {
     await page.waitForFunction(() =>
       document.querySelector('#gpui-accessibility')?.textContent.includes('saved history'),
     );
+    const send = button('Send message');
+    await wait(send);
+    assert.equal(await send.getAttribute('aria-disabled'), 'true', 'No message to submit');
     const transcript = await inspect();
     if (transcript) {
       assert(transcript.some((n) => n.role === 'log' && n.name === 'Conversation'));
+      assert(transcript.some((n) => n.name === 'Send message' && n.disabled));
       assert(transcript.some((n) => n.role === 'StaticText' && n.name.includes('saved history')));
       assert(!transcript.some((n) => n.name.includes('Please update module 0.')));
     }

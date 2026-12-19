@@ -45,7 +45,12 @@ fn queued_preview(item: &domain::Queued) -> String {
 }
 
 fn dim(button: Stateful<Div>, enabled: bool) -> Stateful<Div> {
-    button.when(!enabled, |d| d.opacity(0.48).cursor_default().tab_index(-1))
+    button.when(!enabled, |d| {
+        d.opacity(0.48)
+            .cursor_default()
+            .tab_index(-1)
+            .aria_disabled(true)
+    })
 }
 fn fast_tip(ws: &Workspace) -> String {
     let Some(model) = ws.model() else {
@@ -156,6 +161,7 @@ impl Studio {
         .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx));
         if !enabled {
             button = button
+                .aria_disabled(true)
                 .tab_index(-1)
                 .cursor_default()
                 .when(!stop, |d| d.bg(rgba(p.active)));

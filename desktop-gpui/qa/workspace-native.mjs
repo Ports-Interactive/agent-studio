@@ -1053,7 +1053,8 @@ try {
   await shot('welcome');
   if (process.argv.includes('--start') || process.argv.includes('--window')) await secondInstance();
   if (storage) {
-    await storage.exercise({ profile, press, until, saved, shot, input, type, start, shutdown,
+    await storage.exercise({ profile, press, until, saved, shot, input, type, start, shutdown, paired,
+      raw: text => desktop.type(handle, text, 18),
       state: () => frame.state });
   } else if (repositoryCase) {
     const tests = await import('./repositories.mjs');

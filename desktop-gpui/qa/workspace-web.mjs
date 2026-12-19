@@ -329,6 +329,12 @@ export async function exerciseViewer(desktop) {
         assert.deepEqual(errors, []);
         continue;
       }
+      if (process.argv.includes('--storage=viewer')) {
+        const { viewerStorage } = await import('../src/portability/storage.mjs');
+        await viewerStorage({ name, relay, press: button, until, state, shot:screen, saved: desktop.saved });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--portability')) {
         const { viewerData } = await import('../src/portability/qa.mjs');
         await viewerData({ page, name, relay, press: button, until, state, shot: screen, saved: desktop.saved });

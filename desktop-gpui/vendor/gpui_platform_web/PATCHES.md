@@ -24,6 +24,11 @@ touch cancellation is synthetic.
 
 ## Browser accessibility
 
+`src/accessibility.rs` maps all seven AccessKit `AriaCurrent` values
+and removes the attribute when no longer current. Sidebar destinations
+use this state for the active conversation. Tab selection is separate.
+`--sidebar-keys` checks activation and replacement focus in both engines.
+
 `src/accessibility.rs` translates GPUI's AccessKit frame to browser roles,
 names, descriptions, states, clipped geometry and visible text. The
 `src/window.rs` adapter registers on window creation, including the login

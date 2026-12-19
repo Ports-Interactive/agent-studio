@@ -10,7 +10,8 @@ use crate::{events::EventListenerHandle, window::WebWindowInner};
 use gpui::{
     A11yCallbacks,
     accesskit::{
-        Action, ActionRequest, Node, NodeId, Orientation, Rect, Role, Toggled, TreeId, TreeUpdate,
+        Action, ActionRequest, AriaCurrent, Node, NodeId, Orientation, Rect, Role, Toggled, TreeId,
+        TreeUpdate,
     },
 };
 use gpui_util::collections::FxHashMap;
@@ -134,6 +135,19 @@ fn write_semantics(el: &Element, node: &Node) {
     attribute(el, "aria-placeholder", node.placeholder());
     attribute(el, "aria-expanded", node.is_expanded().map(boolean));
     attribute(el, "aria-selected", node.is_selected().map(boolean));
+    attribute(
+        el,
+        "aria-current",
+        node.aria_current().map(|v| match v {
+            AriaCurrent::False => "false",
+            AriaCurrent::True => "true",
+            AriaCurrent::Page => "page",
+            AriaCurrent::Step => "step",
+            AriaCurrent::Location => "location",
+            AriaCurrent::Date => "date",
+            AriaCurrent::Time => "time",
+        }),
+    );
     attribute(
         el,
         "aria-multiline",

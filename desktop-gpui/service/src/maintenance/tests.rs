@@ -202,3 +202,103 @@ fn changed_account_cannot_continue_via_an_old_probe_but_its_peer_can() {
     assert_eq!(m.step(&chat, "account", now), quota::ContinueStep::Read);
     assert_eq!(m.step(&peer, "peer", now), quota::ContinueStep::Send);
 }
+
+fn queue_probe(m: &mut Maintenance, chat: &Chat, key: &str, now: u64) {
+    let conn = chat.settings.connection_id.as_deref().unwrap();
+    m.pending.insert(
+        key.into(),
+        Poll {
+            scope: scope(&chat.settings),
+            revision: m.readings.revision(conn).cloned(),
+            requested_at: now,
+        },
+    );
+    m.attempted.insert(conn.into(), now);
+    m.requests
+        .insert(chat.id.clone(), quota::ResetTarget::capture(chat).unwrap());
+}
+
+fn ready(conn: &str, now: u64) -> Answer {
+    Ok(json!(quota::UsageSnapshot {
+        provider: Provider::Codex,
+        connection_id: Some(conn.into()),
+        checked_at: now / 1000,
+        detail: "checked".into(),
+        ..Default::default()
+    }))
+}
+
+#[test]
+fn consecutive_account_changes_and_reconnect_do_not_reuse_service_attempts() {
+    let now = millis();
+    let mut chat = limited(now);
+    let id = chat.id.clone();
+    let a = new_id();
+    let b = new_id();
+    chat.settings.connection_id = Some(a.clone());
+    let mut store = studio_domain::Store::default();
+    store.load(chat, Vec::new()).unwrap();
+    let mut m = Maintenance::default();
+    for (key, next) in [("a1", &b), ("b1", &a), ("a2", &b), ("b2", &a)] {
+        let before = store.get(&id).unwrap();
+        let conn = before.settings.connection_id.clone().unwrap();
+        queue_probe(&mut m, before, key, now);
+        m.reconcile_reads(&store);
+        assert!(m.pending.contains_key(key));
+        store.edit(&id).unwrap().settings.connection_id = Some(next.clone());
+        m.reconcile_reads(&store);
+        assert!(!m.attempted.contains_key(&conn));
+    }
+    let chat = store.get(&id).unwrap();
+    queue_probe(&mut m, chat, "disconnected", now);
+    m.reset();
+    queue_probe(&mut m, chat, "current", now);
+    for key in ["a1", "a2", "b1", "b2", "disconnected"] {
+        assert!(!m.answered(key, &ready(&a, now)));
+        assert!(m.pending.contains_key("current"));
+        assert_eq!(m.step(chat, &a, now), quota::ContinueStep::Read);
+    }
+    assert!(m.answered("current", &ready(&a, now)));
+    assert_eq!(m.step(chat, &a, now), quota::ContinueStep::Send);
+    assert!(m.requests.is_empty());
+    queue_probe(&mut m, chat, "cancel", now);
+    let reply = chat.messages.last().unwrap().id.clone();
+    let chat = store.edit(&id).unwrap();
+    assert!(quota::cancel_continue(chat, &reply, now));
+    m.track(chat, now);
+    assert!(!m.answered("cancel", &ready(&a, now)));
+    assert_eq!(m.step(chat, &a, now), quota::ContinueStep::Wait);
+}
+
+#[test]
+fn a_live_account_change_drops_the_inflight_check_without_dropping_other_logins() {
+    let now = millis() / 1000 * 1000;
+    let mut chat = limited(now);
+    let id = new_id();
+    chat.settings.connection_id = Some(id.clone());
+    let peer = limited(now);
+    let fleet: Fleet = decode(json!({
+        "computers":[{"id":"pc","name":"Local"}],
+        "environments":[{"id":"local","computerId":"pc","platform":"linux","name":"Local"}],
+        "accounts":[{"id":"owner","name":"Fixture","provider":"codex","purpose":"work"}],
+        "connections":[{"id":id,"environmentId":"local","accountId":"owner","profile":"isolated"}]
+    }))
+    .unwrap();
+    let mut m = Maintenance::default();
+    queue_probe(&mut m, &chat, "old", now);
+    queue_probe(&mut m, &peer, "peer", now);
+    let mut update = json!({"connectionId":id,"epoch":new_id(),"revision":2,"accountChanged":1,"authMode":"login","planType":null,"limitStatus":null,"creditsCheckedAt":null,
+        "snapshot":{"provider":"codex","checkedAt":now/1000,"windows":[],"credits":null,"context":null,"detail":"account"}});
+    assert_eq!(m.live(&update, &fleet), Some(true));
+    assert!(!m.answered("old", &ready(&id, now)));
+    assert!(!m.attempted.contains_key(&id));
+    assert_eq!(m.step(&chat, &id, now), quota::ContinueStep::Read);
+    assert!(m.answered("peer", &ready("account", now)));
+    assert_eq!(m.step(&peer, "account", now), quota::ContinueStep::Send);
+    assert_eq!(m.live(&update, &fleet), None);
+    update["revision"] = json!(3);
+    assert_eq!(m.live(&update, &fleet), Some(false));
+    queue_probe(&mut m, &chat, "new", now);
+    assert!(m.answered("new", &ready(&id, now)));
+    assert_eq!(m.step(&chat, &id, now), quota::ContinueStep::Send);
+}

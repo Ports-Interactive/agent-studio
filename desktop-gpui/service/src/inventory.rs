@@ -69,6 +69,12 @@ impl Inventory {
         retired
     }
 
+    fn changed_login(&mut self, id: &str) {
+        self.statuses.remove(id);
+        // The sign-in probe in flight started against the previous login.
+        self.stale |= self.busy;
+    }
+
     fn accepts(&self, id: &str, value: &Value) -> bool {
         !self.awaiting_login.contains(id)
             && value["epoch"]
@@ -221,10 +227,16 @@ impl Controller {
         {
             return Ok(());
         }
-        if !self.inventory.accepts(&id, &value)
-            || !self.maintenance.live(&value, &self.store.meta.fleet)
-        {
+        if !self.inventory.accepts(&id, &value) {
             return Ok(());
+        }
+        let Some(changed) = self.maintenance.live(&value, &self.store.meta.fleet) else {
+            return Ok(());
+        };
+        if changed {
+            self.inventory.changed_login(&id);
+            self.flows.retire_login(&id)?;
+            self.refresh_accounts();
         }
         self.flows.service.send(WorkflowAction::Usage {
             connection_id: id.clone(),
@@ -260,6 +272,23 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_login_change_needs_a_new_probe_for_only_that_connection() {
+        let mut inventory = Inventory {
+            busy: true,
+            ..Default::default()
+        };
+        for id in ["later", "still ready"] {
+            inventory
+                .statuses
+                .insert(id.into(), json!({"auth":"ready"}));
+        }
+        inventory.changed_login("later");
+        assert!(inventory.stale);
+        assert!(!inventory.statuses.contains_key("later"));
+        assert_eq!(inventory.statuses["still ready"]["auth"], "ready");
+    }
 
     #[test]
     fn reassignment_retires_saved_login_and_usage_before_the_next_probe() {

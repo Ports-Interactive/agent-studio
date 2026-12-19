@@ -268,6 +268,7 @@ impl Controller {
                 self.store
                     .receive(shared.as_ref(), upsert, &remove, kept, true)?;
                 receipt.applied(&self.store);
+                self.maintenance.reconcile_reads(&self.store);
                 for id in remove {
                     if self.store.get(&id).is_none() {
                         self.maintenance.remove(&id);

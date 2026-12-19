@@ -29,6 +29,9 @@ pub(crate) struct Maintenance {
     workflow: Option<HashSet<String>>,
     readings: UsageReadings,
     pending: HashMap<String, Poll>,
+    // Only chats waiting for an in-flight poll. An unrelated chat edit never
+    // invalidates a reading just because the workspace revision changed.
+    requests: HashMap<String, quota::ResetTarget>,
     // Time of the successful request, not its completion time. A poll which
     // crossed a later decision cannot authorize an earlier reset.
     checked: HashMap<String, u64>,
@@ -57,12 +60,18 @@ impl Maintenance {
     pub fn accounts_changed(&mut self) {
         self.readings.clear();
         self.pending.clear();
+        self.requests.clear();
         self.checked.clear();
         self.attempted.clear();
     }
 
     pub fn retire_login(&mut self, id: &str) {
         self.readings.forget_connection(id);
+        self.withdraw(id);
+    }
+
+    fn withdraw(&mut self, id: &str) {
+        self.requests.retain(|_, target| target.connection() != id);
         self.checked.remove(id);
         self.attempted.remove(id);
         self.pending
@@ -75,19 +84,48 @@ impl Maintenance {
         self.clear_workflows();
     }
 
-    pub fn live(&mut self, value: &Value, fleet: &Fleet) -> bool {
+    /// Returns whether this accepted event replaced the login.
+    pub fn live(&mut self, value: &Value, fleet: &Fleet) -> Option<bool> {
+        let id = value["connectionId"].as_str()?;
+        let previous = self.readings.revision(id).cloned();
         if self
             .readings
             .update_from(value.clone(), millis(), |id, provider| {
                 fleet.owner(id).is_some_and(|a| a.provider == provider)
             })
-            == Ok(true)
-            && let Some(id) = value["connectionId"].as_str()
+            != Ok(true)
         {
-            self.checked.remove(id);
-            return true;
+            return None;
         }
-        false
+        self.checked.remove(id);
+        let changed = self.readings.revision(id)?.login_changed(previous.as_ref());
+        if changed {
+            self.withdraw(id);
+        }
+        Some(changed)
+    }
+
+    /// Observe each merge, not just the latest coalesced disk write. Otherwise
+    /// a rapid A → B → A change can look like an unchanged conversation.
+    pub fn reconcile_reads(&mut self, store: &studio_domain::Store) {
+        let stale = self
+            .requests
+            .iter()
+            .filter(|(id, target)| store.get(id).is_none_or(|chat| !target.matches(chat)))
+            .map(|(_, target)| target.connection().to_owned())
+            .collect::<Vec<_>>();
+        for connection in stale {
+            self.withdraw(&connection);
+        }
+    }
+
+    fn reconcile_read(&mut self, id: &str, chat: Option<&Chat>) {
+        if let Some(old) = self.requests.get(id)
+            && chat.is_none_or(|c| !old.matches(c))
+        {
+            let conn = old.connection().to_owned();
+            self.withdraw(&conn);
+        }
     }
 
     pub fn clear_workflows(&mut self) {
@@ -122,6 +160,7 @@ impl Maintenance {
     }
 
     pub fn remove(&mut self, id: &str) {
+        self.reconcile_read(id, None);
         self.limits.remove(id);
         self.idle.remove(id);
         self.own.remove(id);
@@ -136,6 +175,7 @@ impl Maintenance {
     }
 
     fn track(&mut self, chat: &Chat, now: u64) {
+        self.reconcile_read(&chat.id, Some(chat));
         if scheduled(chat) {
             self.limits.insert(chat.id.clone());
         } else {
@@ -185,27 +225,36 @@ impl Maintenance {
                 .is_some_and(|at| at <= *checked)
         });
         let snapshot = self.readings.get(&scope(&chat.settings));
-        quota::continue_step(chat, snapshot.as_ref(), now, read)
+        quota::scheduled_step(chat, snapshot.as_ref(), now, read)
     }
 
-    fn poll(&mut self, bridge: &Bridge, settings: &Settings, conn: &str, now: u64) -> ResultOf<()> {
+    fn poll(&mut self, bridge: &Bridge, chat: &Chat, conn: &str, now: u64) -> ResultOf<()> {
+        let Some(target) = quota::ResetTarget::capture(chat) else {
+            return Ok(());
+        };
+        if self
+            .pending
+            .values()
+            .any(|poll| poll.scope.connection_id.as_deref() == Some(conn))
+        {
+            self.requests.insert(chat.id.clone(), target);
+            return Ok(());
+        }
         if self
             .attempted
             .get(conn)
             .is_some_and(|t| now.saturating_sub(*t) < 60_000)
-            || self
-                .pending
-                .values()
-                .any(|poll| poll.scope.connection_id.as_deref() == Some(conn))
         {
             return Ok(());
         }
+        let settings = &chat.settings;
         let id = new_id();
         bridge.send(Command::Request {
             id: id.clone(),
             method: "usage".into(),
             args: json!({"provider":settings.provider,"connectionId":conn,"model":"","force":true}),
         })?;
+        self.requests.insert(chat.id.clone(), target);
         self.attempted.insert(conn.to_owned(), now);
         self.pending.insert(
             id,
@@ -222,9 +271,13 @@ impl Maintenance {
         let Some(poll) = self.pending.remove(ticket) else {
             return false;
         };
+        if let Some(id) = poll.scope.connection_id.as_deref() {
+            self.requests.retain(|_, target| target.connection() != id);
+        }
         if let Ok(value) = result
             && let Ok(snapshot) = decode::<quota::UsageSnapshot>(value.clone())
             && !snapshot.kept
+            && !snapshot.partial
             && self
                 .readings
                 .insert_if_current(&poll.scope, snapshot, poll.revision.as_ref())
@@ -338,8 +391,7 @@ impl Controller {
             }
             quota::ContinueStep::Read => {
                 if self.authenticated(conn) {
-                    self.maintenance
-                        .poll(&self.bridge, &chat.settings, conn, now)?;
+                    self.maintenance.poll(&self.bridge, chat, conn, now)?;
                 }
             }
             quota::ContinueStep::Send => {

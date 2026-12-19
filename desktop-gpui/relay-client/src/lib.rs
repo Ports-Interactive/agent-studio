@@ -27,7 +27,7 @@ pub use metadata::{assign_account_colors, folder_icon_key};
 pub use replica::handoff::{Handoff, ImportItem, ImportKind, ViewerReview};
 #[cfg(not(target_family = "wasm"))]
 pub use replica::{Baseline, BaselineRead};
-pub use replica::{Changes, Checkpoint, ImageHold, Replica};
+pub use replica::{Changes, Checkpoint, EditorRow, ImageHold, Replica};
 #[cfg(target_family = "wasm")]
 pub use transport::SessionListener;
 pub use transport::{Binding, DraftStore, Error, Relay, Result, Revision};

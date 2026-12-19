@@ -26,7 +26,9 @@ mod checkpoint;
 pub(crate) mod handoff;
 #[cfg(not(target_family = "wasm"))]
 pub use baseline::{Baseline, BaselineRead};
+mod editor;
 mod incremental;
+pub use editor::EditorRow;
 #[cfg(any(test, target_family = "wasm"))]
 mod inline;
 mod legacy;
@@ -40,6 +42,9 @@ pub use checkpoint::Checkpoint;
 pub struct Changes {
     pub upsert: Vec<Arc<Value>>,
     pub remove: Vec<String>,
+    /// Prior rows for an asynchronous editor. These are in-memory pointers,
+    /// never checkpointed or sent to the server.
+    pub previous: BTreeMap<String, EditorRow>,
     pub meta: Option<Arc<Value>>,
     pub drafts: Vec<Value>,
     pub missing_images: Vec<String>,
@@ -72,6 +77,7 @@ impl Dirty {
 #[derive(Default)]
 struct Notices {
     changed: BTreeSet<String>,
+    previous: BTreeMap<String, EditorRow>,
     meta: bool,
     missing: BTreeSet<String>,
     workflows: Option<u64>,
@@ -98,6 +104,7 @@ impl ImageHold {
 /// in order. A clone of the associated Relay can independently send heartbeats and jobs.
 pub struct Replica {
     binding: Binding,
+    editor: Arc<()>,
     #[cfg(target_family = "wasm")]
     generation: String,
     #[cfg(target_family = "wasm")]
@@ -134,6 +141,7 @@ impl Replica {
         let light = cfg!(target_family = "wasm") && relay.initial_revision().light == 1;
         Self {
             binding: relay.binding().clone(),
+            editor: Arc::new(()),
             #[cfg(target_family = "wasm")]
             generation: relay.epoch().into(),
             #[cfg(target_family = "wasm")]
@@ -330,16 +338,19 @@ impl Replica {
     }
     /// An explicit change publishes at the next poll, even during a large reply.
     pub fn put_chat(&mut self, chat: Value) -> Result<()> {
-        self.write_chat(chat, false)
+        self.write_chat(chat, false, None)
     }
     /// Publish an editor snapshot. A subscriber of a remote job may have
     /// ignored an incoming update while its live message index was in use.
     pub fn publish_chat(&mut self, chat: Value) -> Result<()> {
-        self.write_chat(chat, true)
+        self.write_chat(chat, true, None)
     }
-    fn write_chat(&mut self, chat: Value, editor: bool) -> Result<()> {
+    fn write_chat(&mut self, chat: Value, editor: bool, prior: Option<EditorRow>) -> Result<()> {
         let mut chat = wire::chat(chat)?;
         let id = wire::id(&chat)?.to_owned();
+        if let Some(before) = &prior {
+            before.check(self, &id)?;
+        }
         #[cfg(target_family = "wasm")]
         if (!editor || !self.rows.contains_key(&id)) && inline::present(&chat) {
             self.inline.insert(id.clone());
@@ -348,6 +359,9 @@ impl Replica {
             && let Some(base) = self.rows.get(&id).and_then(|row| row.base.as_deref())
         {
             light::light(&mut chat, Some(base), self.pages);
+        }
+        if let Some(before) = prior {
+            return self.edit_after_poll(&id, before, merge::settle(Arc::new(chat)));
         }
         let next = if editor
             && let Some(existing) = self.chat(&id)
@@ -366,10 +380,13 @@ impl Replica {
     /// A stream checkpoint can wait for its turn, unlike an end, question or explicit edit.
     /// Quiet updates (elapsed time alone) need at most one upload every fifteen seconds.
     pub fn put_stream(&mut self, chat: Value, quiet: bool) -> Result<()> {
+        self.write_stream(chat, quiet, None)
+    }
+    fn write_stream(&mut self, chat: Value, quiet: bool, prior: Option<EditorRow>) -> Result<()> {
         let id = wire::id(&chat)?.to_owned();
         let pending = self.changed.contains(&id);
         let previous = self.delayed.get(&id).copied();
-        self.publish_chat(chat)?;
+        self.write_chat(chat, true, prior)?;
         if self.changed.contains(&id) && (!pending || previous.is_some()) {
             let now = Instant::now();
             let paced = self.pace.get(&id).copied().unwrap_or(now);
@@ -568,6 +585,7 @@ impl Replica {
     pub fn drain_changes(&mut self) -> Changes {
         let notifications = std::mem::take(&mut self.notices);
         let mut result = Changes {
+            previous: notifications.previous,
             meta: notifications.meta.then(|| self.meta.clone()),
             drafts: self.drafts.drain(),
             missing_images: notifications.missing.into_iter().collect(),
@@ -642,7 +660,7 @@ impl Replica {
             merge::choose(base, local.clone(), remote.clone(), received, &self.dead)
         };
         if local != result.original {
-            self.notices.changed.insert(id.into());
+            self.notices.project(&self.editor, id, local);
             if result.original.is_none() {
                 self.remove_draft(id)?;
             }
@@ -672,16 +690,7 @@ impl Replica {
                 },
             );
         }
-        if let Some(copy) = result.copy {
-            let id = wire::id(&copy)?.to_owned();
-            #[cfg(target_family = "wasm")]
-            if inline::present(&copy) {
-                self.inline.insert(id.clone());
-            }
-            self.edit(&id, Some(copy))?;
-            self.notices.changed.insert(id);
-        }
-        Ok(())
+        self.copy_conflict(result.copy)
     }
     fn note_revision(&mut self, revision: Option<u64>) {
         if self.revision != revision {

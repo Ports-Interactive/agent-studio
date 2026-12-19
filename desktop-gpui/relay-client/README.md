@@ -138,6 +138,8 @@ Native checks cover multi-device jobs, cancellation, incremental transfer, confl
 
 GPUI preserves deliberate renames when a chat has a shared run ID. In 1.x, a model title and a chosen title both carry `titleStatus: "generated"`. Only the former has `titleSource`. When the ancestor is known, one deliberate rename stays with the merged reply. Two different deliberate names retain the relay name on the active chat and the local name in a settled conflict copy. The native sync test checks an advancing live reply and the browser test checks two tabs editing a completed reply.
 
+When publishing through an asynchronous editor, keep the first outstanding `Changes::previous` entry per affected chat until the editor receives the row. Pass it to `publish_editor` or `remove_from_editor` if a local save crosses the poll. This also covers two tabs updating the cache before a publication. Each `EditorRow` is a pointer scoped to a single verified replica and chat. An earlier generation or a different chat cannot supply its merge base. Newer edits on a deleted chat can only reappear in a distinct conflict copy. `studio-bridge` manages these receipts for the application.
+
 ## Private workspace administration
 
 `Relay::administer` takes a typed `administration::Request`. Use `Read` on the current verified session. An administrator receives `Answer::List`. A member or an older relay without the endpoint yields `Answer::Hidden`. A temporary failure suspends writes until the next successful role check. Dropping the verified session invalidates a pending response.

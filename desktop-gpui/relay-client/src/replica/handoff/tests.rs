@@ -33,6 +33,7 @@ fn viewer(live: &[Value]) -> Replica {
         })
         .collect();
     Replica {
+        editor: Arc::new(()),
         binding: Binding {
             origin: "http://127.0.0.1:7777".into(),
             workspace_id: "owner".into(),

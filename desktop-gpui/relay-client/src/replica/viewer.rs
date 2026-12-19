@@ -192,7 +192,7 @@ impl Replica {
             if !touched || (!a_dirty && !b_dirty) {
                 if !ours_newer {
                     if mine != theirs {
-                        self.notices.changed.insert(id.clone());
+                        self.notices.project(&self.editor, &id, mine);
                         self.delayed.remove(&id);
                     }
                     if b_dirty {
@@ -222,7 +222,7 @@ impl Replica {
                 merge::choose(ancestor, theirs, mine.clone(), false, &self.dead)
             };
             if mine != choice.original {
-                self.notices.changed.insert(id.clone());
+                self.notices.project(&self.editor, &id, mine);
             }
             row.local = choice.original.take();
             if row.base == row.local {
@@ -236,14 +236,7 @@ impl Replica {
             } else {
                 self.rows.insert(id, row);
             }
-            if let Some(copy) = choice.copy {
-                let id = wire::id(&copy)?.to_owned();
-                if inline::present(&copy) {
-                    self.inline.insert(id.clone());
-                }
-                self.edit(&id, Some(copy))?;
-                self.notices.changed.insert(id);
-            }
+            self.copy_conflict(choice.copy)?;
         }
         if self.revision != other.revision {
             self.note_revision(None);

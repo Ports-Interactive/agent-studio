@@ -751,6 +751,127 @@ async fn recover_only_conflicting_fleet_settings_without_replacing_other_edits()
 }
 
 #[tokio::test]
+async fn a_poll_received_before_a_queued_editor_save_cannot_erase_the_other_writer() {
+    let server = Fixture::start();
+    let (host, mut a) = device(&server).await;
+    let (viewer, mut b) = device(&server).await;
+    let mut base = chat("Before the poll");
+    let key = base["id"].as_str().unwrap().to_owned();
+    base["titleStatus"] = "generated".into();
+    base["messages"].as_array_mut().unwrap().push(json!({
+        "id":id(),"role":"assistant","runId":id(),"status":"running",
+        "createdAt":"2026-10-10T10:00:02.000Z","blocks":[{"type":"markdown","text":"Start"}]
+    }));
+    a.put_chat(base.clone()).unwrap();
+    settle(&mut a, &host).await;
+    settle(&mut b, &viewer).await;
+    // The editor's save is queued during a poll. The actor has consumed the
+    // other writer's update before the editor processes the change event.
+    let mut peer = base.clone();
+    peer["title"] = "Peer rename".into();
+    peer["messages"][1]["blocks"][0]["text"] = "Start with details".into();
+    a.put_chat(peer.clone()).unwrap();
+    settle(&mut a, &host).await;
+    let mut arrived = b.poll(&viewer).await.unwrap();
+    assert_eq!(arrived.upsert[0].as_ref(), &peer);
+    let prior = arrived.previous.remove(&key).unwrap();
+    let mut local = base.clone();
+    local["title"] = "Local rename".into();
+    b.publish_editor(local.clone(), Some(prior), false).unwrap();
+    assert_eq!(b.chat(&key).unwrap(), &peer);
+    let correction = b.drain_changes();
+    assert_eq!(correction.upsert.len(), 2);
+    assert!(correction.remove.is_empty());
+    assert_eq!(correction.previous.len(), 1);
+    let copy = correction
+        .upsert
+        .iter()
+        .find(|row| row["id"] != key)
+        .unwrap();
+    assert_eq!(copy["title"], "Local rename (conflict copy)");
+    assert_eq!(copy["messages"][1]["status"], "cancelled");
+    assert_eq!(copy["messages"][1]["blocks"], peer["messages"][1]["blocks"]);
+    settle(&mut b, &viewer).await;
+    settle(&mut a, &host).await;
+    assert_eq!(a.chat(&key).unwrap(), &peer);
+    assert_eq!(a.chats().count(), 2);
+    assert_eq!(b.chats().count(), 2);
+    assert!(!b.pending());
+    let mut queued = local;
+    queued["messages"][1]["status"] = "complete".into();
+    queued["messages"][1]["blocks"][0]["text"] = "Start with details and finish".into();
+    let again = correction.previous.into_values().next();
+    b.publish_editor(queued, again, false).unwrap();
+    assert_eq!(
+        b.chats().count(),
+        2,
+        "a second stale save did not create a duplicate"
+    );
+    let final_chat = b.chat(&key).unwrap();
+    assert_eq!(final_chat["title"], "Peer rename");
+    assert_eq!(final_chat["messages"][1]["status"], "complete");
+    assert_eq!(
+        final_chat["messages"][1]["blocks"][0]["text"],
+        "Start with details and finish"
+    );
+    let prior = b.drain_changes().previous.remove(&key);
+    assert!(prior.is_some());
+    let mut other = Replica::new(&viewer);
+    assert_eq!(
+        other.publish_editor(base, prior, false),
+        Err(Error::Replaced)
+    );
+    assert!(!other.pending());
+}
+
+#[tokio::test]
+async fn a_queued_deletion_and_a_received_tombstone_honor_deliberate_changes_only() {
+    let server = Fixture::start();
+    let (host, mut a) = device(&server).await;
+    let (viewer, mut b) = device(&server).await;
+    let mut base = chat("Seed");
+    let key = base["id"].as_str().unwrap().to_owned();
+    base["titleStatus"] = "pending".into();
+    a.put_chat(base.clone()).unwrap();
+    settle(&mut a, &host).await;
+    settle(&mut b, &viewer).await;
+    let mut peer = base.clone();
+    peer["titleStatus"] = "generated".into();
+    peer["title"] = "A deliberate change".into();
+    a.put_chat(peer.clone()).unwrap();
+    settle(&mut a, &host).await;
+    let prior = b.poll(&viewer).await.unwrap().previous.remove(&key);
+    assert!(prior.is_some());
+    b.remove_from_editor(&key, prior).unwrap();
+    assert_eq!(b.chat(&key).unwrap(), &peer);
+    assert_eq!(b.drain_changes().upsert.len(), 1);
+    assert!(!b.pending());
+    a.delete_chat(&key).unwrap();
+    settle(&mut a, &host).await;
+    let prior = b.poll(&viewer).await.unwrap().previous.remove(&key);
+    assert!(prior.is_some());
+    b.publish_editor(peer, prior, true).unwrap();
+    assert!(b.chat(&key).is_none());
+    assert!(!b.pending());
+    let correction = b.drain_changes();
+    assert_eq!(correction.remove, std::slice::from_ref(&key));
+    assert!(correction.upsert.is_empty());
+    let prior = correction.previous.into_values().next();
+    let mut edited = base;
+    edited["title"] = "Rescue this edit".into();
+    edited["titleStatus"] = "generated".into();
+    b.publish_editor(edited, prior, false).unwrap();
+    assert!(b.chat(&key).is_none());
+    let restored = b.chats().next().unwrap();
+    assert_eq!(restored["title"], "Rescue this edit (conflict copy)");
+    assert_ne!(restored["id"], key);
+    settle(&mut b, &viewer).await;
+    settle(&mut a, &host).await;
+    assert!(a.chat(&key).is_none());
+    assert_eq!(a.chats().count(), 1);
+}
+
+#[tokio::test]
 async fn old_job_completion_does_not_amputate_a_host_successor() {
     let server = Fixture::start();
     let (host, mut a) = device(&server).await;

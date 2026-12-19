@@ -264,10 +264,23 @@ impl Studio {
                     self.search.update(cx, |e, cx| e.focus(w, cx));
                 }
             }
-            (true, "end") => self.refresh_rows(true),
-            (true, "home") => {
-                self.chat().scroll.pause_following_tail();
-                self.chat().scroll.scroll_to_reveal_item(0);
+            (true, "end" | "home")
+                if self.ws().page == Page::Chats && self.ws().panel.is_none() =>
+            {
+                self.scroll_feed_key(k.key.as_str(), false);
+            }
+            (false, "up" | "down" | "home" | "end" | "pageup" | "pagedown" | "space")
+                if self.ws().page == Page::Chats
+                    && self.ws().panel.is_none()
+                    && !self.drawer
+                    && !k.modifiers.alt
+                    && !k.modifiers.platform
+                    && self.ws().visible_conversation(cx)
+                    && (self.overlay_focus.is_focused(w) || w.focused(cx).is_none()) =>
+            {
+                if !self.scroll_feed_key(k.key.as_str(), k.modifiers.shift) {
+                    return;
+                }
             }
             _ => return,
         }
@@ -701,7 +714,9 @@ impl Studio {
         let ws = self.ws();
         let probe = ws.inspect.clone();
         let finish = self.finish_viewers();
-        let feed = probe.as_ref().map(|_| self.chat().scroll.clone());
+        let feed = probe
+            .as_ref()
+            .map(|_| (self.chat().scroll.clone(), self.chat().reader.clone()));
         let report=probe.as_ref().map(|_|json!({
             "screens":ws.shelf_view().map(|v|v.read(cx).report()),
             "reports":ws.reports.as_ref().map(|r|r.view.read(cx).report()),
@@ -775,7 +790,8 @@ impl Studio {
             move |_, _, window, _| {
                 let mut report = report;
                 finish(report.as_mut());
-                if let (Some(probe), Some(mut report), Some(feed)) = (probe, report, feed) {
+                if let (Some(probe), Some(mut report), Some((feed,reader))) = (probe, report, feed) {
+                    report["reader"] = reader.report();
                     let (position, max) = scroll::limits(&feed);
                     let at = feed.logical_scroll_top();
                     report["feed"] = json!({"position":position, "max":max, "tail":feed.is_following_tail(),

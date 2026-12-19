@@ -7,12 +7,14 @@ use studio_usage::{DateLabels, DateStyle};
 pub(super) struct Calendar {
     zone: TimeZone,
     dates: DateLabels,
+    boundary: std::cell::Cell<(u64, u64)>,
 }
 impl Default for Calendar {
     fn default() -> Self {
         Self {
             zone: studio_usage::device_zone(),
             dates: DateLabels::default(),
+            boundary: Default::default(),
         }
     }
 }
@@ -23,6 +25,24 @@ impl Calendar {
                 .ok()?
                 .to_zoned(self.zone.clone()),
         )
+    }
+    pub(super) fn next_day(&self, now: u64) -> Option<u64> {
+        let (sample, midnight) = self.boundary.get();
+        if (sample..midnight).contains(&now) {
+            return Some(midnight);
+        }
+        let boundary = self
+            .local(now)?
+            .tomorrow()
+            .ok()?
+            .start_of_day()
+            .ok()?
+            .timestamp()
+            .as_millisecond()
+            .try_into()
+            .ok()?;
+        self.boundary.set((now, boundary));
+        Some(boundary)
     }
     pub(super) fn time(&self, iso: &str) -> String {
         domain::timestamp(iso)
@@ -85,15 +105,27 @@ impl Calendar {
         }
         Some((
             self.day(&current, &self.local(now)?),
-            self.dates.zoned(&current, DateStyle::YearMonthDay),
+            self.dates.zoned(&current, DateStyle::FullDate),
         ))
     }
-    pub(super) fn divider(&self, chat: &Conversation, index: usize) -> Option<Div> {
+    pub(super) fn divider(
+        &self,
+        chat: &Conversation,
+        index: usize,
+        probe: Option<&probe::Probe>,
+    ) -> Option<Stateful<Div>> {
         let (day, title) = self.new_day(chat, index, millis())?;
         let p = palette();
         let rule = || div().flex_1().h(px(1.)).bg(rgb(p.line));
         Some(
             row()
+                .id(("message-divider", index))
+                .role(gpui_kit::Role::Splitter)
+                .aria_label(day.clone())
+                .relative()
+                .when_some(probe, |d, probe| {
+                    d.child(probe.bounds(format!("day-divider-{index}").into()))
+                })
                 .w_full()
                 .gap(zoom_px(14.))
                 .my(zoom_px(12.))
@@ -122,6 +154,7 @@ mod tests {
         let calendar = Calendar {
             zone: TimeZone::get("America/Sao_Paulo").unwrap(),
             dates: DateLabels::new("en-US"),
+            boundary: Default::default(),
         };
         let today = timestamp("2026-12-18T04:00:00Z").unwrap();
         let prior = timestamp("2026-12-18T02:45:00Z").unwrap();
@@ -131,7 +164,10 @@ mod tests {
                 .push(Arc::new(Message::user("msg".into(), point)));
         }
         Arc::make_mut(&mut chat.messages[2]).created_at.clear();
-        assert_eq!(calendar.new_day(&chat, 0, today).unwrap().0, "Yesterday");
+        assert_eq!(
+            calendar.new_day(&chat, 0, today).unwrap(),
+            ("Yesterday".into(), "Thursday, December 17, 2026".into())
+        );
         assert!(calendar.new_day(&chat, 1, today).is_none());
         assert!(calendar.new_day(&chat, 2, today).is_none());
         assert_eq!(calendar.new_day(&chat, 3, today).unwrap().0, "Today");
@@ -143,5 +179,23 @@ mod tests {
         );
         assert!(calendar.new_day(&chat, 0, prior).is_none());
         assert!(calendar.time("").is_empty());
+        assert_eq!(calendar.next_day(prior), timestamp("2026-12-18T03:00:00Z"));
+    }
+
+    #[test]
+    fn the_next_division_is_local_midnight_even_through_a_clock_change() {
+        let calendar = Calendar {
+            zone: TimeZone::get("America/New_York").unwrap(),
+            dates: DateLabels::new("en-US"),
+            boundary: Default::default(),
+        };
+        assert_eq!(
+            calendar.next_day(timestamp("2026-03-08T05:30:00Z").unwrap()),
+            timestamp("2026-03-09T04:00:00Z")
+        );
+        assert_eq!(
+            calendar.next_day(timestamp("2026-11-01T04:30:00Z").unwrap()),
+            timestamp("2026-11-02T05:00:00Z")
+        );
     }
 }

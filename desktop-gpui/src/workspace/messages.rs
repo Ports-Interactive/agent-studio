@@ -194,19 +194,10 @@ fn workflow_update(text: &str) -> String {
 pub(super) use crate::prose::markdown;
 
 impl Studio {
-    // A short list can re-engage tail following between two layout passes,
-    // before the replacement content has actually been measured. Hold the
-    // list in normal mode until its new visible rows have been painted.
     pub(super) fn hold_reading_position(&mut self) {
         self.stop_scroll();
-        let view = self.chat();
-        if view.preserve_position.get().is_none() {
-            view.preserve_position
-                .set(Some(view.scroll.logical_scroll_top()));
-        }
-        view.scroll.set_follow_mode(FollowMode::Normal);
-        #[cfg(target_family = "wasm")]
-        view.bar.invalidate();
+        self.chat().reader.hold();
+        self.chat().bar.invalidate();
     }
 
     pub(super) fn feed(&self, width: f32, compact: bool, cx: &Context<Self>) -> Div {
@@ -235,72 +226,116 @@ impl Studio {
         let entity = cx.entity();
         let state = &self.chat().scroll;
         let feed_id = ws.active.clone();
+        let chat = ws.selected().expect("non-empty conversation");
+        let reader = &self.chat().reader;
+        let held = reader.begin(chat);
+        let count = chat.messages.len();
         let items = list(state.clone(), move |ix, w, app| {
             entity.update(app, |s, cx| {
                 if s.ws().active != feed_id {
                     return div().into_any_element();
                 }
-                s.chat_message(&feed_id, ix, Some(width), compact, w, cx)
-                    .into_any_element()
+                let row = s.chat_message(&feed_id, ix, Some(width), compact, w, cx);
+                // GPUI's scrollbar excludes list padding from the measured
+                // range. Reserve the space outside the last row's landmarks.
+                if ix + 1 == count && held > px(0.) {
+                    div().w_full().pb(held).child(row).into_any_element()
+                } else {
+                    row.into_any_element()
+                }
             })
         })
         .size_full();
-        #[cfg(target_family = "wasm")]
-        let bar = self
-            .chat()
-            .bar
-            .element(self.chat_size, ws.active_run().is_some());
-        #[cfg(not(target_family = "wasm"))]
-        let bar = base::Scrollbar::vertical(state);
-        let hold = self.chat().preserve_position.clone();
-        root.child(items)
-            .when(hold.get().is_some(), |d| {
-                let list = state.clone();
-                if let Some(at) = hold.get() {
-                    list.scroll_to(at);
+        if let Some(midnight) = ws.calendar.next_day(millis()) {
+            self.tick_navigation(midnight, cx);
+        }
+        let running = ws.active_run().is_some();
+        let focus = reader.focus(cx);
+        let surface = div()
+            .id("conversation-feed")
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .role(gpui_kit::Role::Log)
+            .aria_label("Conversation")
+            .track_focus(&focus)
+            .tab_index(0)
+            .focus_visible(crate::controls::focus_ring)
+            .on_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
+                s.chat().reader.interrupt();
+                let k = &e.keystroke;
+                if focus.is_focused(w)
+                    && !k.modifiers.control
+                    && !k.modifiers.alt
+                    && !k.modifiers.platform
+                    && s.scroll_feed_key(k.key.as_str(), k.modifiers.shift)
+                {
+                    w.prevent_default();
+                    cx.stop_propagation();
+                    cx.notify();
                 }
-                d.child(
-                    canvas(
-                        |_, _, _| (),
-                        move |_, _, window, _| {
-                            if let Some(at) = hold.take() {
-                                let next = list.logical_scroll_top();
-                                list.set_follow_mode(FollowMode::Tail);
-                                // When content shrinks the list may clamp to
-                                // an earlier row. Keep the clamped position.
-                                let earlier = next.item_ix < at.item_ix
-                                    || (next.item_ix == at.item_ix
-                                        && next.offset_in_item < at.offset_in_item);
-                                list.scroll_to(if earlier { next } else { at });
-                                window.request_animation_frame();
-                            }
-                        },
-                    )
-                    .absolute()
-                    .inset_0(),
-                )
+            }))
+            .when(!self.drawer && ws.panel.is_none(), |d| {
+                d.child(self.reading_input(cx))
             })
-            .child(self.scroll_input(cx))
-            .child(bar)
-            .when(!state.is_following_tail(), |d| {
-                d.child(
-                    center()
-                        .absolute()
-                        .bottom(zoom_px(6.))
-                        .left_0()
-                        .right_0()
-                        .child(
-                            self.symbol("jump-tail", "Jump to end", "arrow-down", cx, |s, _, _| {
-                                s.refresh_rows(true)
-                            })
+            .child(items)
+            .child(self.chat().bar.element(self.chat_size, running))
+            .child(reader.settle(
+                chat.messages.last().unwrap().id.clone(),
+                running,
+                self.motion,
+            ));
+        root.child(surface).when(reader.showing_jump(), |d| {
+            let column = chat_width((width - if compact { 30. } else { 48. }).max(1.));
+            let face = zoom_px(32.);
+            let hit = if touch_controls() {
+                control_px(44.).max(face)
+            } else {
+                face
+            };
+            let margin = (hit - face) / 2.;
+            let arrow = if running { p.accent_strong } else { p.sub };
+            d.child(
+                center()
+                    .id("jump-tail")
+                    .role(gpui_kit::Role::Button)
+                    .aria_label("Jump to latest")
+                    .tab_index(0)
+                    .focus_visible(crate::controls::focus_ring)
+                    .cursor_pointer()
+                    .absolute()
+                    .left((px((width - column) / 2.) - margin).max(px(0.)))
+                    .bottom((zoom_px(8.) - margin).max(px(0.)))
+                    .size(hit)
+                    .rounded_full()
+                    .when_some(ws.inspect.as_ref(), |d, probe| {
+                        d.child(probe.bounds("jump-tail".into()))
+                    })
+                    .tooltip(|w, cx| Tooltip::new("Jump to latest").build(w, cx))
+                    .child(
+                        center()
+                            .id("jump-glyph")
+                            .size(face)
                             .bg(rgb(p.fill))
                             .rounded_full()
                             .border_1()
                             .border_color(rgb(p.strong))
-                            .shadow_lg(),
-                        ),
-                )
-            })
+                            .shadow_md()
+                            .hover(move |d| d.bg(rgb(p.strong)))
+                            .active(move |d| d.bg(rgba(p.active)))
+                            .child(icon("arrow-down", 16., arrow)),
+                    )
+                    .on_click(cx.listener(|s, event: &ClickEvent, w, cx| {
+                        cx.stop_propagation();
+                        s.stop_scroll();
+                        s.refresh_rows(true);
+                        if matches!(event, ClickEvent::Keyboard(_)) {
+                            s.compose.update(cx, |d, cx| d.focus(w, cx));
+                        }
+                        cx.notify();
+                    })),
+            )
+        })
     }
     pub(super) fn comparison_columns(
         &mut self,
@@ -362,7 +397,7 @@ impl Studio {
             } else {
                 10.
             }));
-        body = body.children(ws.calendar.divider(chat, index));
+        body = body.children(ws.calendar.divider(chat, index, ws.inspect.as_ref()));
         let turn = Turn {
             chat,
             index,
@@ -379,7 +414,13 @@ impl Studio {
         } else {
             body = body.child(self.reply_rows(turn, forms, w, cx));
         }
-        center().w_full().child(body)
+        center().w_full().child(body).when(width.is_some(), |d| {
+            d.relative()
+                .child(self.chat().reader.marks.message(id))
+                .when_some(ws.inspect.as_ref(), |d, probe| {
+                    d.child(probe.bounds(format!("reading-row-{index}").into()))
+                })
+        })
     }
     fn bubble(
         &self,
@@ -658,9 +699,18 @@ impl Studio {
             if ws.loading.contains(&chat.id) && ws.store.is_light(&chat.id) {
                 details = details.child(label("Loading work…", 12., p.muted));
             }
-            for item in part.rows {
+            for (item_index, item) in part.rows.into_iter().enumerate() {
                 match item {
-                    crate::history::Row::View(d) => details = details.child(d),
+                    crate::history::Row::View(d) => {
+                        details = details.child(d.when(chat.id == ws.active, |r| {
+                            r.relative().child(
+                                self.chat()
+                                    .reader
+                                    .marks
+                                    .part(format!("detail-{key}-{item_index}")),
+                            )
+                        }))
+                    }
                     crate::history::Row::Progress { index, text } => {
                         details = details.children(self.message_parts(
                             chat,
@@ -719,7 +769,13 @@ impl Studio {
                         cx,
                     ));
                 }
-                details = details.child(self.reply_footer(turn, &mut reply, cx));
+                details = details.child(self.reply_footer(turn, &mut reply, cx).when(
+                    chat.id == ws.active,
+                    |d| {
+                        d.relative()
+                            .child(self.chat().reader.marks.part(format!("footer-{key}")))
+                    },
+                ));
             }
             let marked = row()
                 .items_start()

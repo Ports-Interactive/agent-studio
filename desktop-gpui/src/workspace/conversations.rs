@@ -133,34 +133,17 @@ impl Studio {
         let count = ws.selected().map_or(0, |c| c.messages.len());
         let viewport = ws.views.remove(&id);
         if previous != id {
-            let next = viewport.unwrap_or_else(|| {
-                let mut view = Chat::new("", 0, Vec::new());
-                let list = ListState::new(count, ListAlignment::Top, px(380.));
-                list.set_follow_mode(FollowMode::Tail);
-                view.scroll = list;
-                #[cfg(target_family = "wasm")]
-                {
-                    view.bar = browser::WebScroll::new(view.scroll.clone());
-                }
-                view
-            });
+            let next = viewport.unwrap_or_else(|| Chat::transcript(count));
+            next.reader.reopen();
             let old = std::mem::replace(&mut self.chats[0], next);
             if self.ws().store.get(&previous).is_some() {
                 self.ws_mut().views.insert(previous, old);
             }
             self.watch(0, cx);
-            // Inline history controls run in a child entity. Its notification
-            // can reach the list before the parent receives the event.
             let scope = id.clone();
-            let scroll = self.chat().scroll.clone();
-            let hold = self.chat().preserve_position.clone();
+            let reader = self.chat().reader.clone();
             self.ws().work.history.update(cx, |history, _| {
-                history.before_resize(move |owner| {
-                    if owner == scope && hold.get().is_none() {
-                        hold.set(Some(scroll.logical_scroll_top()));
-                        scroll.set_follow_mode(FollowMode::Normal);
-                    }
-                })
+                history.watch_reading(scope, reader);
             });
         }
         self.drawer = false;
@@ -208,9 +191,7 @@ impl Studio {
             list.splice(count..before, 0);
         }
         if send {
-            self.chat().preserve_position.set(None);
-            list.set_follow_mode(FollowMode::Tail);
-            list.scroll_to_end();
+            self.chat().reader.latest();
         }
     }
     pub(super) fn update_settings(
@@ -429,7 +410,10 @@ impl Studio {
                 #[cfg(not(target_family = "wasm"))]
                 self.window_heartbeat(w);
                 self.history = false;
-                self.refresh_rows(true);
+                if self.motion && !run.options.compact {
+                    self.chat().reader.sending();
+                }
+                self.refresh_rows(false);
                 self.update_hint(w, cx);
             }
         } else if self.ws().active == id {

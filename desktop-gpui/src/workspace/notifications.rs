@@ -46,7 +46,7 @@ impl Default for Alerts {
 }
 
 impl Workspace {
-    fn visible_conversation(&self, cx: &App) -> bool {
+    pub(super) fn visible_conversation(&self, cx: &App) -> bool {
         self.page == Page::Chats
             && !self.screen_open()
             && self.store.get(&self.active).is_some()
@@ -250,7 +250,12 @@ impl Studio {
             host.window.shell.show();
         }
         match target {
-            Target::Conversation(id) => self.select_chat(&id, w, cx),
+            Target::Conversation(id) => {
+                self.select_chat(&id, w, cx);
+                if self.ws().active == id {
+                    self.chat().reader.latest();
+                }
+            }
             Target::Workflow(id) => {
                 if let Some(view) = self.ws().workflow_view().cloned() {
                     self.ws_mut().workflow_notice = None;

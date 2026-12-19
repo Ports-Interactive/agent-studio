@@ -47,7 +47,7 @@ impl Workspace {
 }
 
 impl Studio {
-    pub(super) fn tick_navigation(&self, due: u64, cx: &Context<Self>) {
+    pub(in crate::workspace) fn tick_navigation(&self, due: u64, cx: &Context<Self>) {
         let ws = self.ws();
         if ws.nav.clock.get().is_some_and(|at| at <= due) {
             return;

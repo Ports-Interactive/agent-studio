@@ -258,11 +258,7 @@ impl Workspace {
             rows: vec![],
             count: [0, 0],
             stamp,
-            expires: self
-                .calendar
-                .local(now)
-                .and_then(|d| d.tomorrow().ok()?.start_of_day().ok())
-                .map_or(u64::MAX, |d| d.timestamp().as_millisecond() as u64),
+            expires: self.calendar.next_day(now).unwrap_or(u64::MAX),
         };
         let rows = &mut output.rows;
 

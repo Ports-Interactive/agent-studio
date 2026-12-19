@@ -327,7 +327,7 @@ impl Studio {
                     Ok(Adoption::Follow) => {
                         if ws.active == id {
                             self.history = false;
-                            self.refresh_rows(true)
+                            self.refresh_rows(false)
                         }
                         self.flush(w, cx);
                         self.dispatch(run, None, w, cx);

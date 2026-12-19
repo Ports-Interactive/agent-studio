@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { screenCard } from './visible-file.mjs';
 import { expect } from '@playwright/test';
 
-export async function frameFonts({ page, state, screen, until, button, type }) {
+export async function frameFonts({ page, screen, until, button, type }) {
   const outer = () => page.frameLocator('[data-studio-surface]:visible > iframe');
   const inner = () => outer().frameLocator('iframe');
   const local = 'agent-studio.appearance';
@@ -85,9 +85,22 @@ export async function frameFonts({ page, state, screen, until, button, type }) {
   };
 
   const send = async (kind) => {
-    if ((await state()).messages || (await state()).draft) await button('mobile-new');
-    await until((s) => !s.messages && !s.draft && !s.viewer.visible, 'Empty phone composer');
+    // Reload may reopen an empty scratch before any computer is assigned.
+    // Use the same + action as the initial pairing journey in that case.
+    const initial = await until(
+      (s) => s.ready && s.available === 4 && s.composition?.projectsReady,
+      'Restore the paired fleet and local projects',
+    );
+    const fresh = initial.composition.scratch && !initial.composition.placed;
+    if (initial.messages || initial.draft || fresh) await button('mobile-new');
+    await until(
+      (s) =>
+        !s.messages && !s.draft && !s.viewer.visible &&
+        s.composition.placed && s.auth === 'ready' && s.models > 0,
+      'Empty phone composer on the paired computer',
+    );
     await type(kind === 'visual' ? '[visual] Read 123 😀' : '[screen]');
+    await until((s) => s.composition.send, 'Enable sending to the selected account');
     await button('submit');
     await until(
       (s) => s.messages === 2 && !s.saving && s.outcome === 'complete',

@@ -94,11 +94,7 @@ impl Rule {
             Currency => value
                 .as_str()
                 .is_some_and(|s| s.len() == 3 && s.bytes().all(|b| b.is_ascii_uppercase())),
-            Identifier => value.as_str().is_some_and(|s| {
-                !s.is_empty()
-                    && s.bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-            }),
+            Identifier => value.as_str().is_some_and(identifier),
             PublishedUrl => value.as_str().is_some_and(published_url),
             MediaType => value.as_str().is_some_and(media_type),
             ImageHash => value
@@ -297,9 +293,39 @@ fn sent_files(group: &Value) -> bool {
     true
 }
 
+fn identifier(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
 const MAX_EXACT: u64 = (1 << 53) - 1;
 
 impl Event {
+    /// A saved display record must meet the same 1.x rules as a live event.
+    /// Borrow only these fields. In particular, do not clone a potentially
+    /// large source or strip unrecognized fields from stored conversations.
+    pub fn display_revision(field: &str, item: &Value) -> Option<u64> {
+        let id = item["id"].as_str()?;
+        let revision = item["revision"].as_f64()?;
+        if !(1.0..=MAX_EXACT as f64).contains(&revision)
+            || revision.fract() != 0.
+            || !line(&item["title"])
+        {
+            return None;
+        }
+        let ok = match field {
+            "artifacts" | "visualizations" => {
+                identifier(id)
+                    && (field == "visualizations"
+                        || matches!(item["language"].as_str(), Some("html" | "svg")))
+                    && content(&item["source"])
+            }
+            "publishedArtifacts" => uuid(id) && item["url"].as_str().is_some_and(published_url),
+            _ => false,
+        };
+        ok.then_some(revision as u64)
+    }
     /// Shared admission path for CLI streams, observer replay and remote
     /// jobs. Reject malformed payloads before buffering a pending takeover.
     /// Error text must not include arbitrary values from the provider.

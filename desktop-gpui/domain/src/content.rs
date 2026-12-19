@@ -1,9 +1,12 @@
 //! Only top-level markers in an answer refer to a sent record. Code, quoted
 //! examples, instructions to tools and reasoning never create executable pages.
-use crate::{Message, Properties, Role};
+use crate::{Block, Event, Message, Properties, Role, Status};
 use markdown::{ParseOptions, mdast::Node};
 use serde_json::Value;
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Weak},
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Page {
@@ -119,6 +122,7 @@ fn document_title(source: &str) -> Option<&str> {
     let after = source[start..].split_once('>')?.1;
     let end = after.find('<')?;
     (end > 0
+        && after[..end].chars().take(101).count() <= 100
         && after[end..]
             .get(..8)
             .is_some_and(|s| s.eq_ignore_ascii_case("</title>")))
@@ -146,7 +150,7 @@ fn page(
         return None;
     }
     let title = if !name.is_empty() {
-        name.to_owned()
+        name.chars().take(100).collect()
     } else {
         document_title(&code.value)
             .map(str::to_owned)
@@ -163,16 +167,28 @@ fn page(
     ))
 }
 
+// Keep the ordinal even when an unnamed example stays inline as code.
+// The answer and its fallback buttons share one namespace.
+#[derive(Default)]
+struct Split {
+    inline: Vec<Part>,
+    examples: Vec<(usize, Page)>,
+    index: usize,
+}
+
+fn has_fence(text: &str) -> bool {
+    text.contains("~~~") || text.contains("\x60\x60\x60")
+}
+
 fn split(
     text: &str,
     running: bool,
+    out: &mut Split,
     mut lookup: impl FnMut(&str, &str) -> Option<Part>,
-) -> Vec<Part> {
-    let mut result = Vec::new();
-    let mut tail = Vec::new();
+) {
+    let result = &mut out.inline;
     let mut position = 0;
-    let mut index = 0;
-    if (text.contains("<!-- ") || text.contains("~~~") || text.contains("\x60\x60\x60"))
+    if (text.contains("<!-- ") || has_fence(text))
         && let Ok(Node::Root(root)) = markdown::to_mdast(text, &ParseOptions::gfm())
     {
         for node in root.children {
@@ -190,16 +206,16 @@ fn split(
                     lookup(kind, id)
                 }
                 Node::Code(code) => {
+                    let index = out.index;
                     let Some((page, replace)) = page(code, raw, index, running) else {
                         continue;
                     };
-                    let part = Part::Fence(index, page);
-                    index += 1;
+                    out.index += 1;
                     if !replace {
-                        tail.push(part);
+                        out.examples.push((index, page));
                         continue;
                     }
-                    Some(part)
+                    Some(Part::Fence(index, page))
                 }
                 _ => continue,
             };
@@ -214,14 +230,86 @@ fn split(
     if !text[position..].trim().is_empty() {
         result.push(Part::Text(text[position..].into()));
     }
-    result.extend(tail);
-    result
+}
+
+// Scan only independently authored Markdown or progress blocks. A fence may
+// never be completed by a second block, a tool result, or a reasoning trace.
+fn pages(source: &str) -> impl Iterator<Item = (usize, Page, bool)> {
+    let nodes = if has_fence(source)
+        && let Ok(Node::Root(root)) = markdown::to_mdast(source, &ParseOptions::gfm())
+    {
+        root.children
+    } else {
+        Vec::new()
+    };
+    let mut index = 0;
+    nodes.into_iter().filter_map(move |node| {
+        let Node::Code(code) = node else { return None };
+        let range = code.position.as_ref()?;
+        let raw = source.get(range.start.offset..range.end.offset)?;
+        let (item, replace) = page(code, raw, index, false)?;
+        let key = index;
+        index += 1;
+        Some((key, item, replace))
+    })
+}
+type SourceKey = (String, Arc<str>);
+fn source_key(p: &Page) -> SourceKey {
+    (p.language.clone(), p.source.clone())
+}
+fn authored_comment(block: &Block) -> bool {
+    block.progress_id().is_some() && block.tool().is_none()
+}
+
+#[derive(Default)]
+struct PageBlocks {
+    markdown: Vec<usize>,
+    comments: Vec<Page>,
+}
+impl PageBlocks {
+    fn scan(message: &Message) -> Self {
+        let mut found = Self::default();
+        if !structured(message) {
+            for (index, block) in message.blocks.iter().enumerate() {
+                if matches!(block.as_ref(), Block::Markdown { .. }) {
+                    found.markdown.push(index);
+                } else if authored_comment(block) && has_fence(block.text()) {
+                    found
+                        .comments
+                        .extend(pages(block.text()).map(|(_, page, _)| page));
+                }
+            }
+        }
+        found
+    }
+}
+
+/// One visible reply's page index. A collapsed history with thousands of calls
+/// must not rescan tool blocks or reparse comments on every frame. Weak identity
+/// keeps neither the message nor its work alive and invalidates on copy-on-write,
+/// including when a replacement reuses the very same saved message ID.
+#[derive(Default)]
+pub struct PageIndex {
+    owner: Weak<Message>,
+    pages: Arc<PageBlocks>,
+}
+impl PageIndex {
+    pub fn delivery<'a>(&mut self, message: &'a Arc<Message>) -> Delivery<'a> {
+        if self.owner.as_ptr() != Arc::as_ptr(message) {
+            self.pages = Arc::new(PageBlocks::scan(message));
+            self.owner = Arc::downgrade(message);
+        }
+        Delivery::indexed(message, self.pages.clone())
+    }
 }
 
 /// One placement ledger for all the messages of a single reply. The first
 /// top-level marker owns each card. Unplaced cards follow the final answer,
 /// even if they arrived before the text or have no marker in older saves.
-pub struct Delivery {
+pub struct Delivery<'a> {
+    message: &'a Message,
+    blocks: Arc<PageBlocks>,
+    shown: Vec<SourceKey>,
     structured: bool,
     records: HashMap<String, Part>,
     order: Vec<String>,
@@ -235,8 +323,11 @@ fn structured(message: &Message) -> bool {
             .is_some_and(|s| !s.string("outputSchema").is_empty())
 }
 
-impl Delivery {
-    pub fn new(message: &Message) -> Self {
+impl<'a> Delivery<'a> {
+    pub fn new(message: &'a Message) -> Self {
+        Self::indexed(message, Arc::new(PageBlocks::scan(message)))
+    }
+    fn indexed(message: &'a Message, blocks: Arc<PageBlocks>) -> Self {
         let mut records = HashMap::new();
         let mut order = Vec::new();
         for (field, kind) in FIELDS {
@@ -266,34 +357,104 @@ impl Delivery {
             }
         }
         Self {
+            message,
+            blocks,
+            shown: Vec::new(),
             records,
             order,
             structured: structured(message),
         }
     }
-    fn matched(&mut self, text: &str, running: bool) -> Vec<Part> {
-        split(text, running, |kind, id| {
+    fn matched(&mut self, text: &str, running: bool, out: &mut Split) {
+        split(text, running, out, |kind, id| {
             self.records.remove(&format!("{kind}:{id}"))
-        })
+        });
     }
+
     pub fn sent(&mut self, text: &str) -> Vec<Part> {
-        self.matched(text, false)
+        if self.structured {
+            return vec![Part::Json(text.into())];
+        }
+        let mut sent = Split::default();
+        self.matched(text, false, &mut sent);
+        self.shown.extend(shown(&sent.inline));
+        sent.inline
     }
-    pub fn finish(mut self, text: &str, running: bool) -> Vec<Part> {
-        let mut result = if self.structured {
-            if text.is_empty() {
-                Vec::new()
-            } else {
-                vec![Part::Json(text.into())]
+
+    fn parts(&mut self, text: &str, running: bool) -> Split {
+        let mut out = Split::default();
+        if self.structured {
+            if !text.is_empty() {
+                out.inline.push(Part::Json(text.into()));
             }
-        } else {
-            self.matched(text, running)
-        };
+            return out;
+        }
+        if has_fence(text) {
+            // Work history joins answer blocks for presentation. When several
+            // contributed, use the original boundaries for executable cards.
+            let pages = self.blocks.clone();
+            let message = self.message;
+            let markdown = pages.markdown.iter().map(|&i| message.blocks[i].text());
+            let mut parts = markdown.clone();
+            let mut remaining = text;
+            if let Some(first) = parts.next()
+                && first.len() < text.len()
+                && let Some(rest) = remaining.strip_prefix(first)
+            {
+                remaining = rest;
+                if parts.all(|next| {
+                    let Some(rest) = remaining
+                        .strip_prefix("\n\n")
+                        .and_then(|s| s.strip_prefix(next))
+                    else {
+                        return false;
+                    };
+                    remaining = rest;
+                    true
+                }) && remaining.is_empty()
+                {
+                    let mut blocks = markdown.peekable();
+                    while let Some(block) = blocks.next() {
+                        self.matched(block, running && blocks.peek().is_none(), &mut out);
+                    }
+                    return out;
+                }
+            }
+        }
+        self.matched(text, running, &mut out);
+        out
+    }
+
+    pub fn finish(mut self, text: &str, running: bool) -> Vec<Part> {
+        let Split {
+            inline: mut result,
+            examples,
+            mut index,
+        } = self.parts(text, running);
         result.extend(
             self.order
                 .into_iter()
                 .filter_map(|key| self.records.remove(&key)),
         );
+        if !self.structured {
+            // An earlier progress comment can hold the only useful output of
+            // a background workflow. Do not duplicate a page already visible
+            // in the final answer or in an interim message.
+            if !examples.is_empty() || !self.blocks.comments.is_empty() {
+                let mut seen: HashSet<_> = self.shown.into_iter().chain(shown(&result)).collect();
+                for (i, p) in examples {
+                    if seen.insert(source_key(&p)) {
+                        result.push(Part::Fence(i, p));
+                    }
+                }
+                for p in &self.blocks.comments {
+                    if seen.insert(source_key(p)) {
+                        result.push(Part::Fence(index, p.clone()));
+                        index += 1;
+                    }
+                }
+            }
+        }
         result
     }
 }
@@ -305,66 +466,44 @@ pub fn answer(message: &Message, text: &str) -> Vec<Part> {
     Delivery::new(message).finish(text, message.running())
 }
 
-/// A plan, reasoning, tool input or file content can never be a delivery.
-pub fn delivered(message: &Message) -> Option<(String, Page)> {
-    if message.role != Role::Assistant || message.running() {
-        return None;
-    }
-    let last = |source: &str, tag: &str| {
-        let root = if source.contains("~~~") || source.contains("\x60\x60\x60") {
-            markdown::to_mdast(source, &ParseOptions::gfm()).ok()
-        } else {
-            None
-        };
-        let Some(Node::Root(root)) = root else {
-            return None;
-        };
-        let mut index = 0;
-        let mut page_result = None;
-        for node in root.children {
-            let Node::Code(code) = node else { continue };
-            let Some(raw) = code
-                .position
-                .as_ref()
-                .and_then(|r| source.get(r.start.offset..r.end.offset))
-            else {
-                continue;
-            };
-            if let Some((page, replace)) = page(code, raw, index, false) {
-                if replace {
-                    page_result = Some((format!("{tag}:{index}"), page));
-                }
-                index += 1;
-            }
-        }
-        page_result
-    };
-    let answer = if structured(message) {
-        None
-    } else {
-        last(&message.text(), "answer")
-    };
-    answer.or_else(|| {
-        message
-            .blocks
-            .iter()
-            .enumerate()
-            .rev()
-            .filter(|(_, b)| b.progress_id().is_some())
-            .find_map(|(i, b)| last(b.text(), &format!("progress:{i}")))
+fn shown(parts: &[Part]) -> impl Iterator<Item = SourceKey> {
+    parts.iter().filter_map(|part| match part {
+        Part::Fence(_, page) if page.complete => Some(source_key(page)),
+        _ => None,
     })
 }
 
+/// A plan, reasoning, tool input or file content can never be a delivery.
+pub fn delivered(message: &Message) -> Option<(String, Page)> {
+    if message.role != Role::Assistant || message.status != Status::Complete || structured(message)
+    {
+        return None;
+    }
+    let mut comment = None;
+    for (i, block) in message.blocks.iter().enumerate().rev() {
+        let answer = matches!(block.as_ref(), Block::Markdown { .. });
+        if !answer && (comment.is_some() || !authored_comment(block)) {
+            continue;
+        }
+        if let Some((index, page, _)) = pages(block.text()).filter(|(_, _, card)| *card).last() {
+            if answer {
+                return Some((format!("answer:{index}"), page));
+            }
+            comment = Some((format!("progress:{i}:{index}"), page));
+        }
+    }
+    comment
+}
 pub fn progress(text: &str, streaming: bool) -> Vec<Part> {
-    split(text, streaming, |_, _| None)
+    let mut out = Split::default();
+    split(text, streaming, &mut out, |_, _| None);
+    out.inline
 }
 
 pub fn from_record(v: &Value) -> Option<Page> {
+    Event::display_revision("artifacts", v)?;
     let language = v["language"].as_str()?;
-    if !matches!(language, "html" | "svg") {
-        return None;
-    }
-    let source = v["source"].as_str().filter(|s| !s.trim().is_empty())?;
+    let source = v["source"].as_str()?;
     Some(Page {
         title: v["title"].as_str()?.into(),
         language: language.into(),

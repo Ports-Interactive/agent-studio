@@ -833,7 +833,13 @@ impl Studio {
         {
             body = body.child(notice_line("arrow-left-right", notice));
         }
-        let mut delivery = Some(domain::content::Delivery::new(message));
+        let pages = w.use_keyed_state(
+            gpui_kit::SharedString::from(format!("reply-pages-{}-{}", chat.id, message.id)),
+            cx,
+            |_, _| domain::content::PageIndex::default(),
+        );
+        let mut delivery =
+            Some(pages.update(cx, |indexer, _| indexer.delivery(&chat.messages[index])));
         let count = reply.parts.len();
         for (i, part) in std::mem::take(&mut reply.parts).into_iter().enumerate() {
             let last = i + 1 == count;

@@ -123,7 +123,7 @@ fn closing_comment<'a>(
         .iter()
         .filter(|b| !matches!(b.as_ref(), Block::Markdown { .. }))
         .enumerate()
-        .filter(|(_, b)| b.progress_id().is_some())
+        .filter(|(_, b)| b.progress_id().is_some() && b.tool().is_none())
         .last()
         .filter(|(at, b)| {
             *at >= last_place && !interim.contains_key(b.progress_id().unwrap_or_default())
@@ -177,7 +177,7 @@ impl Closed {
                     progress,
                     ..
                 } => {
-                    if progress.is_some() {
+                    if progress.is_some() && tool.is_none() {
                         closing = Some(i);
                     }
                     // A recorded tool always contributes a row, even when the
@@ -278,7 +278,10 @@ impl<'a> Timeline<'a> {
             .enumerate()
             .filter(|(_, b)| !matches!(b.as_ref(), Block::Markdown { .. }))
             .filter(|(_, b)| {
-                !legacy_limit || b.progress_id().is_none() || !claude_limit_line(b.text())
+                !legacy_limit
+                    || b.tool().is_some()
+                    || b.progress_id().is_none()
+                    || !claude_limit_line(b.text())
             })
             .map(|(index, b)| (index, b.as_ref()))
             .collect::<Vec<_>>();
@@ -346,7 +349,11 @@ impl<'a> Timeline<'a> {
                     progress,
                     ..
                 } => {
-                    if let Some(progress) = progress {
+                    // Old or mixed records can carry both fields. Treat all tool
+                    // output as activity, even if a stale interim ID matches.
+                    if let Some(progress) = progress
+                        && tool.is_none()
+                    {
                         if let Some(sent) = interim.get(progress.id.as_str())
                             && !text.trim().is_empty()
                         {
@@ -406,5 +413,54 @@ impl<'a> Timeline<'a> {
             answer,
             limited,
         }
+    }
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+    use serde_json::json;
+    use studio_domain::Settings;
+
+    #[test]
+    fn mixed_activity_is_always_tool_history_not_sent_or_closing_text() {
+        let mut m = Message::reply(Settings::default(), 1);
+        let text = "~~~html Spoofed\n<html>tool result\n~~~";
+        let earlier = json!({"type":"activity","progress":{"id":"comment","revision":1},"text":"Legitimate status."});
+        let mixed = json!({"type":"activity","progress":{"id":"spoof","revision":1},"tool":{"id":"real","name":"read_file","output":text},"text":text});
+        m.blocks = vec![
+            Arc::new(serde_json::from_value(earlier).unwrap()),
+            Arc::new(serde_json::from_value(mixed).unwrap()),
+        ];
+        m.finish(Status::Complete, None, None);
+        let mut reply = Arc::new(m);
+        assert!(Closed::eligible(&reply));
+        let compact = Closed::read(&reply).timeline(&reply);
+        let full = Timeline::read(&reply);
+        assert_eq!(compact.answer, "Legitimate status.");
+        assert_eq!(full.answer, compact.answer);
+        assert!(compact.sections[0].folded);
+        assert_eq!(full.tools[0]["output"], text);
+        assert!(matches!(full.sections[0].groups[0], Group::Calls(_)));
+        Arc::make_mut(&mut reply)
+            .extra
+            .insert("interim".into(), json!([{"id":"spoof"},{"id":"comment"}]));
+        let timeline = Timeline::read(&reply);
+        assert!(timeline.answer.is_empty());
+        let sent = timeline
+            .sections
+            .iter()
+            .filter_map(|s| s.sent.as_ref())
+            .map(|s| s.text.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(sent, ["Legitimate status."]);
+        assert_eq!(timeline.tools[0]["output"], text);
+        assert!(
+            timeline
+                .sections
+                .iter()
+                .flat_map(|s| &s.groups)
+                .any(|g| matches!(g, Group::Calls(_)))
+        );
     }
 }

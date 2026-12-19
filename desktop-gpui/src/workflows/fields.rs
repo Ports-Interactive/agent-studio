@@ -452,6 +452,12 @@ impl Form<'_, '_> {
         let key = key.into();
         let scope = self.scope;
         self.fields.shown.insert(key.clone());
+        let mark = match &key {
+            Edit::Step(StepEdit::Trigger) => self.marks.at("trigger"),
+            Edit::Step(StepEdit::Active) => self.marks.at("active-hours"),
+            Edit::Step(StepEdit::Value(k)) if k == "overlap" => self.marks.at("overlap"),
+            _ => None,
+        };
         let picker =
             if let Some(Widget::Choice(widget, prev, chosen)) = self.fields.items.get_mut(&key) {
                 if *prev != choices {
@@ -473,7 +479,7 @@ impl Form<'_, '_> {
                         .fallback_to_first(false)
                         .placeholder("Choose…");
                     p.set_options(choices.clone(), selected, cx);
-                    p
+                    self.marks.picker(p)
                 });
                 let id = key.clone();
                 self.cx
@@ -495,7 +501,7 @@ impl Form<'_, '_> {
                 );
                 widget
             };
-        group(name, picker)
+        group(name, picker).relative().children(mark)
     }
     pub fn check(&self, key: impl Into<Edit>, name: &str, yes: bool) -> Stateful<Div> {
         let key = key.into();
@@ -505,6 +511,11 @@ impl Form<'_, '_> {
             name.to_owned(),
             yes,
         )
+        .children(if matches!(key, Edit::Automatic) {
+            self.marks.at("automatic")
+        } else {
+            None
+        })
         .on_click(
             self.cx
                 .listener(move |s, _, w, cx| s.edit(scope, key.clone(), Value::Bool(!yes), w, cx)),

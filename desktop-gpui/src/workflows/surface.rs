@@ -238,10 +238,7 @@ impl Surface {
     }
     fn fit(&mut self, cx: &mut Context<Self>) {
         self.panned = false;
-        self.smooth(
-            Viewport::fit(&self.scene.boxes, self.area(), unit(), control()),
-            cx,
-        );
+        self.smooth(self.scene.fit_all(self.area(), unit(), control()), cx);
     }
     fn zoom(&mut self, n: f64, cx: &mut Context<Self>) {
         let mut target = self.view;
@@ -718,6 +715,7 @@ impl Surface {
             }
             controls = controls.child(
                 glyph_button(("zoom", i), title, glyph)
+                    .children(self.marks.item("zoom", i))
                     .when(!touch_controls(), |d| d.size(control_px(26.)))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if ratio == 0. {
@@ -795,6 +793,7 @@ impl Render for Surface {
             .border_1()
             .border_color(rgb(p.line))
             .id("workflow-canvas")
+            .children(self.marks.at("canvas"))
             .track_focus(&self.focus)
             .role(Role::Application)
             .aria_label(if self.editable {
@@ -898,7 +897,7 @@ impl Render for Surface {
             .when(self.editable, |d| d.child(self.actions(cx)))
             .children(self.miniature(w))
             .when_some(self.menu.as_ref(), |d, m| {
-                d.child(m.draw(self.menu_title, Self::menu_action, w, cx))
+                d.child(m.draw(self.menu_title, &self.marks, Self::menu_action, w, cx))
             })
     }
 }

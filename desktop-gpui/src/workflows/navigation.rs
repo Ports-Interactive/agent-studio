@@ -5,6 +5,7 @@ use studio_workflow::{PRESETS, preset_definition};
 /// Mounted inside the ordinary chat's toolbar. Its popover remains reachable
 /// even when the workflow canvas itself is unmounted.
 pub(super) struct Convert {
+    pub(super) marks: super::probe::Marks,
     menu: Option<Menu<Kind>>,
     chat: Option<Arc<Chat>>,
 }
@@ -16,6 +17,7 @@ impl EventEmitter<ConvertTo> for Convert {}
 impl Convert {
     pub fn new(_: &mut Context<Self>) -> Self {
         Self {
+            marks: super::probe::Marks::default(),
             menu: None,
             chat: None,
         }
@@ -49,6 +51,7 @@ impl Render for Convert {
         };
         menu.draw(
             "Make a workflow",
+            &self.marks,
             |s, choice, _, cx| {
                 let chat = s.chat.take();
                 s.dismiss(cx);
@@ -76,7 +79,9 @@ pub fn conversion(view: &Entity<Workflows>, chat: &Arc<Chat>, cx: &App) -> Optio
         return None;
     }
     let menu = state.conversion.clone();
-    let button = glyph_button("convert-flow", "Make a workflow", "workflow").child(menu.clone());
+    let button = glyph_button("convert-flow", "Make a workflow", "workflow")
+        .children(state.marks.at("convert"))
+        .child(menu.clone());
     if chat.running().is_some() || state.binding() {
         return Some(inert(button));
     }
@@ -202,7 +207,7 @@ pub fn welcome(view: &Entity<Workflows>, cx: &App) -> Div {
             .id("workflow-presets")
             .role(Role::Group)
             .aria_label("Start from");
-        for &(id, name) in PRESETS {
+        for (i, &(id, name)) in PRESETS.iter().enumerate() {
             let weak = view.downgrade();
             presets = presets.child(
                 command(
@@ -213,6 +218,7 @@ pub fn welcome(view: &Entity<Workflows>, cx: &App) -> Div {
                 .px(zoom_px(10.))
                 .min_h(controls::button_height())
                 .gap(zoom_px(7.))
+                .children(s.marks.item("preset", i))
                 .child(icon("git-pull-request", 14., p.sub))
                 .child(name)
                 .on_click(move |_, _, cx| {

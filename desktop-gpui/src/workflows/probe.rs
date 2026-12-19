@@ -13,6 +13,13 @@ impl Marks {
     pub fn item(&self, kind: &'static str, i: usize) -> Option<AnyElement> {
         self.0.as_ref().map(|mark| mark(format!("flow-{kind}-{i}")))
     }
+    pub fn picker(&self, picker: Picker) -> Picker {
+        if let Some(mark) = self.0.clone() {
+            picker.inspect_options(move |i, _| mark(format!("flow-option-{i}")))
+        } else {
+            picker
+        }
+    }
     pub fn form(&self, form: Interview) -> Interview {
         if let Some(mark) = self.0.clone() {
             form.inspect(move |id| mark(format!("flow-{id}")))
@@ -30,6 +37,8 @@ impl Workflows {
     ) -> Self {
         self.marks = Marks(Some(Rc::new(mark)));
         self.surface.update(cx, |s, _| s.marks = self.marks.clone());
+        self.conversion
+            .update(cx, |s, _| s.marks = self.marks.clone());
         self.sidebar.update(cx, |s, _| s.marks = self.marks.clone());
         self
     }
@@ -45,6 +54,7 @@ impl Workflows {
             Some("running") => "running",
             Some("failed") => "failed",
             Some("cancelled") => "cancelled",
+            Some("stopped") => "stopped",
             Some(_) => "other",
             None => "",
         };
@@ -59,6 +69,7 @@ impl Workflows {
             "count":self.registry.index.summaries.len(),
             "editing":draft.is_some(),
             "steps":draft.map(|d|d.body.graph.nodes.len()),
+            "links":draft.map(|d|d.body.graph.edges.len()),
             "issues":self.issues.len(),
             "pending":self.busy(),
             "revision":draft.map(|d|d.revision),

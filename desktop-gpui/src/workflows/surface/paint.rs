@@ -43,6 +43,32 @@ impl Scene {
             triggers,
         }
     }
+    /// Opening a large graph keeps its first step readable. An explicit
+    /// Fit also has to expose return paths that extend past the cards.
+    pub fn fit_all(&self, area: Pos, normal: f64, control: f64) -> Viewport {
+        let initial = Viewport::fit(&self.boxes, area, normal, control);
+        let all = self
+            .routes
+            .iter()
+            .fold(self.all, |bounds, path| bounds.union(path.bounds));
+        let bounds = initial.screen_rect(all);
+        if bounds.at.x >= 0.
+            && bounds.at.y >= 0.
+            && bounds.right() <= area.x
+            && bounds.bottom() <= area.y
+        {
+            return initial;
+        }
+        let zoom = normal
+            .min(area.x * 0.85 / all.size.x.max(1.))
+            .min(area.y * 0.85 / all.size.y.max(1.))
+            .max(0.15);
+        Viewport {
+            offset: area * 0.5 - all.center() * zoom,
+            zoom,
+        }
+    }
+
     pub fn hit_edge(&self, p: Pos, radius: f64) -> Option<&str> {
         self.routes
             .iter()
@@ -334,5 +360,41 @@ impl Surface {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Obstacles, Rect, Route, Scene, Viewport, pos};
+    #[test]
+    fn a_manual_fit_keeps_the_return_path_visible_after_connecting_parallel_cards() {
+        let area = pos(368., 670.);
+        let boxes = vec![
+            Rect::new(pos(0., 0.), pos(248., 96.)),
+            Rect::new(pos(288., 0.), pos(248., 96.)),
+        ];
+        let path = Route::between(
+            pos(124., 96.),
+            pos(412., 0.),
+            false,
+            0,
+            1,
+            &boxes,
+            &Obstacles::new(&boxes),
+        );
+        let initial = Viewport::fit(&boxes, area, 1., 1.);
+        assert!(initial.screen_rect(path.bounds).right() > area.x);
+        let scene = Scene {
+            all: boxes[0].union(boxes[1]),
+            boxes,
+            routes: vec![path],
+            ..Default::default()
+        };
+        let fitted = scene.fit_all(area, 1., 1.);
+        for rect in [scene.all, scene.routes[0].bounds] {
+            let bounds = fitted.screen_rect(rect);
+            assert!(bounds.at.x >= 0. && bounds.right() <= area.x);
+            assert!(bounds.at.y >= 0. && bounds.bottom() <= area.y);
+        }
     }
 }

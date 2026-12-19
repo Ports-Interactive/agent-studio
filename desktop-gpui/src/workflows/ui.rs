@@ -162,6 +162,7 @@ impl<T: Clone + 'static> Menu<T> {
     pub fn draw<V: 'static>(
         &self,
         name: &'static str,
+        marks: &super::probe::Marks,
         cb: impl Fn(&mut V, Option<T>, &mut Window, &mut Context<V>) + Clone + 'static,
         w: &Window,
         cx: &Context<V>,
@@ -253,6 +254,7 @@ impl<T: Clone + 'static> Menu<T> {
             let choice = command(("entry", i), item.label.clone(), ButtonKind::Quiet)
                 .tab_stop(false)
                 .role(Role::MenuItem)
+                .children(marks.item("menu", i))
                 .w_full()
                 .flex_none()
                 .justify_start()

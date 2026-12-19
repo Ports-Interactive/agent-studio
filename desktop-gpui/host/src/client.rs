@@ -308,6 +308,18 @@ impl Client {
         self.port().events()
     }
 
+    /// Install the local, payload-free GPUI panic report once, on a worker
+    /// after the host has accepted this desktop's profile.
+    pub fn monitor_window(&self) {
+        crate::diagnostics::install(&self.0.root);
+    }
+
+    /// Called on the status worker. Collect Windows allocator waits since
+    /// the last check. The ordinary no-wait path never opens any file.
+    pub fn report_memory(&self, visible: bool) {
+        crate::diagnostics::window_memory(&self.0.root, visible);
+    }
+
     pub fn process_id(&self) -> u32 {
         self.port().0.pid
     }

@@ -13,6 +13,7 @@ pub use http;
 pub use url::Url;
 
 mod client;
+mod diagnostics;
 mod durable;
 mod export;
 mod installed;

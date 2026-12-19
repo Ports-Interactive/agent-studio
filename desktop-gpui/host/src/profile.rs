@@ -331,6 +331,32 @@ fn bind_mode(root: &Path, mode: Mode) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn diagnostics(root: &Path) -> Option<PathBuf> {
+    let marker = root.join(MARKER);
+    if !plain(root, true)
+        || !plain(&marker, false)
+        || fs::read_to_string(marker).ok()?.trim() != FORMAT
+    {
+        return None;
+    }
+    let mut active = false;
+    for name in [QA, NATIVE, INSTALLED] {
+        let path = root.join(name);
+        if path.try_exists().ok()? {
+            if active || !plain(&path, false) {
+                return None;
+            }
+            active = true;
+        }
+    }
+    if !active {
+        return None;
+    }
+    let folder = root.join("diagnostics");
+    ensure_dir(&folder).ok()?;
+    Some(folder)
+}
+
 pub(super) mod recovery;
 
 pub(super) fn prepare(root: &Path) -> Result<PathBuf, String> {

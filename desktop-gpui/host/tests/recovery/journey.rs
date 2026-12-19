@@ -151,7 +151,32 @@ pub fn journey() {
     assert_eq!(invocations(), 1);
     restarted.shutdown();
     rapid_relaunch(&root, &bin, connection);
+    window_report(&root, &bin);
     println!("Verified native host crash, manual reconnect and single delivery.");
+}
+
+fn window_report(root: &std::path::Path, bin: &std::path::Path) {
+    let host = Client::start_with_cli_dir(root, bin).unwrap();
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    host.monitor_window();
+    let caught = std::panic::catch_unwind(|| panic!("Never record this private text"));
+    std::panic::set_hook(previous);
+    assert!(caught.is_err());
+    let files = fs::read_dir(root.join("diagnostics")).unwrap();
+    let event = files
+        .filter_map(Result::ok)
+        .filter_map(|f| serde_json::from_slice::<Value>(&fs::read(f.path()).ok()?).ok())
+        .find(|row| row["processId"] == std::process::id() && row["kind"] == "panic")
+        .unwrap();
+    let text = event.to_string();
+    assert!(text.contains("journey.rs"));
+    assert!(
+        !text.contains("Never record")
+            && !text.contains("recovery/")
+            && !text.contains("recovery\\")
+    );
+    host.shutdown();
 }
 
 fn rapid_relaunch(root: &std::path::Path, bin: &std::path::Path, connection: &str) {

@@ -177,6 +177,7 @@ async fn dispatch(app: AppHandle, request: Request) -> Result<Payload, String> {
                 .as_bool()
                 .ok_or("Invalid window visibility")?;
             app.set_visible(visible);
+            crate::diagnostics::host_memory(&app, visible);
             crate::watchdog::set_open_chat(args["chat"].as_str().map(str::to_owned));
             Ok(Payload::Json(Value::Null))
         }

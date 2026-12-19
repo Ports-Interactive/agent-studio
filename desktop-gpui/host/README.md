@@ -20,6 +20,10 @@ Use `client.port()` before preparing a turn off-thread, or when a subscription m
 
 `node host/verify.mjs` includes a disposable recovery journey. It verifies a caught panic and its diagnostic, a stalled request beside a responsive call, loss of a save acknowledgement after the write, alternate writer exclusion, rejection of missing and mismatched identities, a failed retry, lost completion after one synthetic CLI turn and a final clean reopen. Fault markers require an explicit fixture directory and the separate .studio-recovery marker at initialization.
 
+An abrupt window exit can precede its child finishing an active disk write. The next window takes the exclusive desktop lease, and its child waits for the retiring child’s handover lock on the startup worker. Both the desktop lease and the independent host writer lock still refuse simultaneous writers. An unresponsive save cannot block the in-memory app session used to restore a view.
+
+On Windows the desktop and its service use the existing `memory::Patient` allocator. Both collect refused allocation waits on their normal status checks, following the 1.x `memoryWait` report schema. GPUI panic reports retain the source location and omit the panic payload. The child retains the existing independent command panic boundary. The allocator tests use synthetic refusals, and reporting tests use synthetic readings or a caught panic in a disposable process. They do not force system-wide memory pressure.
+
 ## Window integration
 
 Call desktop_profile() once on the startup worker before opening device preferences. An absolute STUDIO_GPUI_PROFILE always wins, including in QA. Windows defaults to the unredirected LocalAppData Known Folder under AgentStudio2/profile. Other systems use XDG_DATA_HOME or HOME/.local/share with the same suffix. This resolver refuses a populated foreign profile. The Windows storage probe runs before reading the marker and again before writing.

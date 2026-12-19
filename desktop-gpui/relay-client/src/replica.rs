@@ -75,6 +75,21 @@ struct Notices {
     retry: bool,
 }
 
+/// Locally saved edits waiting on the attachment store. These rows do not
+/// prevent unrelated chats, other computers or relay jobs from progressing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ImageHold {
+    /// Titles are for the Connections panel only, never diagnostics.
+    pub titles: Vec<String>,
+    pub queue: bool,
+    pub old_relay: bool,
+}
+impl ImageHold {
+    pub fn waiting(&self) -> bool {
+        self.queue || !self.titles.is_empty()
+    }
+}
+
 /// One verified private workspace. Keep one owner per replica and send it UI commands
 /// in order. A clone of the associated Relay can independently send heartbeats and jobs.
 pub struct Replica {
@@ -90,6 +105,9 @@ pub struct Replica {
     rows: BTreeMap<String, Row>,
     changed: BTreeSet<String>,
     revision: Option<u64>,
+    remote_remaining: usize,
+    held: ImageHold,
+    fleet_conflict: bool,
     drafts: Drafts,
     unsaved: Dirty,
     notices: Notices,
@@ -119,6 +137,9 @@ impl Replica {
             rows: BTreeMap::new(),
             changed: BTreeSet::new(),
             revision: None,
+            remote_remaining: 0,
+            held: ImageHold::default(),
+            fleet_conflict: false,
             drafts: Drafts::default(),
             unsaved: Dirty::default(),
             notices: Notices::default(),
@@ -168,6 +189,23 @@ impl Replica {
     }
     pub fn pending_meta(&self) -> bool {
         self.meta_dirty
+    }
+    /// A chat edited on both sides counts once.
+    pub fn remaining(&self) -> usize {
+        self.changed.len() + self.remote_remaining
+    }
+    pub fn image_hold(&self) -> &ImageHold {
+        &self.held
+    }
+    /// Only a three-way fleet conflict enables the destructive recovery path.
+    /// A CAS collision, stale browser transaction or chat conflict never does.
+    pub fn fleet_conflict(&self) -> bool {
+        self.fleet_conflict
+    }
+    /// Installation-only fields never cross the wire. Compare the same
+    /// projection used by set_meta when checking a local recovery request.
+    pub fn matches_fleet(&self, meta: Value) -> Result<bool> {
+        Ok(wire::meta(meta)?["fleet"] == self.meta["fleet"])
     }
     /// Messages whose saved work may be absent from the local light copy.
     /// Do not ask for work for a new reply that has never reached the server.
@@ -221,6 +259,9 @@ impl Replica {
     }
     pub fn set_meta(&mut self, meta: Value) -> Result<()> {
         let next = wire::meta(meta)?;
+        if next["fleet"] != self.meta["fleet"] {
+            self.fleet_conflict = false;
+        }
         if !metadata::equal(&self.meta, &next) {
             self.meta_dirty = !metadata::equal(&self.base_meta, &next);
             self.meta = if self.meta_dirty {
@@ -413,8 +454,13 @@ impl Replica {
     }
     fn take_meta(&mut self, remote: Value, revision: Option<u64>) -> Result<()> {
         let remote = wire::meta(remote).map_err(|_| Error::InvalidResponse)?;
+        self.fleet_conflict = false;
         let merged = if self.meta_dirty {
-            Some(metadata::merge(&self.base_meta, &self.meta, &remote)?)
+            Some(
+                metadata::merge(&self.base_meta, &self.meta, &remote).inspect_err(|err| {
+                    self.fleet_conflict = *err == Error::Conflict;
+                })?,
+            )
         } else {
             None
         };
@@ -527,7 +573,7 @@ impl Replica {
             check.iter().map(|s| s.to_string()).collect()
         };
         let held = |hashes: &BTreeSet<&str>| hashes.iter().any(|hash| missing.contains(*hash));
-        let chats = by_id
+        let chats: BTreeSet<String> = by_id
             .into_iter()
             .filter_map(|(id, v)| held(&v).then_some(id))
             .collect();
@@ -539,6 +585,15 @@ impl Replica {
             .collect();
         self.uploaded.extend(known);
         self.notices.missing = missing;
+        self.held = ImageHold {
+            titles: chats
+                .iter()
+                .filter_map(|id| self.chat(id))
+                .map(|v| v["title"].as_str().unwrap_or("Conversation").to_owned())
+                .collect(),
+            queue: meta,
+            old_relay: head.images != 1 && (!chats.is_empty() || meta),
+        };
         Ok(Held { chats, meta })
     }
 }

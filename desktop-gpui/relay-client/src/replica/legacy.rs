@@ -13,6 +13,11 @@ struct State {
     workspace: Value,
 }
 
+pub(super) async fn workspace(relay: &Relay) -> Result<Value> {
+    let state: State = relay.get("v1/state").await?;
+    state.check(relay)?;
+    Ok(state.workspace)
+}
 impl State {
     fn check(&self, relay: &Relay) -> Result<()> {
         relay.verify_instance(&self.instance_id)?;
@@ -78,6 +83,7 @@ impl Replica {
             state.apply(self)?;
         }
         if !self.pending() {
+            self.held = ImageHold::default();
             return Ok(());
         }
         let ids: Vec<_> = self.changed.iter().cloned().collect();

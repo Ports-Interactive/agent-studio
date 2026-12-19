@@ -117,7 +117,7 @@ try {
   const { revision } = await host.call('v1/state/revision');
   // Seed a synthetic workspace, then open relay.origin in a fresh browser context.
   // Enter relay.key only in the test's isolated sign-in field.
-  await host.call('v1/state/patch', {revision, upsert: []});
+  await host.call('v1/state/patch', { revision, upsert: [] });
   // Use relay.offline = true or await relay.restart() for recovery checks.
 } finally {
   await relay.close();
@@ -137,3 +137,13 @@ Native checks cover multi-device jobs, cancellation, incremental transfer, confl
 `Create` always creates an enabled member. Transfer administration in a subsequent confirmed `Update`. `Rotate` and `Disable` cannot target the owner or current administrator. A successful creation or rotation returns an `IssuedKey` for immediate display only. Keep it in the open dialog, drop it on close or access loss, and never log, cache, export or put it in a probe. The relay remains authoritative for every action. Error messages use its public operation codes.
 
 Run `cargo test --manifest-path desktop-gpui/relay-client/Cargo.toml --locked --test administration` for real loopback tests against a temporary registry, including role transfer, protected targets, duplicate names, disabled members, rotation, session revocation and restart. A loopback proxy simulates an old endpoint or temporary outage. The tests use synthetic keys and never contact a deployed relay.
+
+## Sync status and settings recovery
+
+`Replica::remaining()` counts local conversation writes and remote conversations waiting for the next page. `image_hold()` identifies conversations and queued messages waiting on a missing image and distinguishes a relay without image support. A missing image does not prevent syncing unrelated work.
+
+Only an incompatible three-way merge of the fleet sets `fleet_conflict()`. A competing write to the manifest, an expired session, an offline network, an image hold and a stale IndexedDB transaction do not qualify. A recovery caller checks `matches_fleet()` against the local snapshot, creates a durable backup, then calls `recovery_fleet()`. This call authenticates the same workspace, checks the relay instance, reads metadata, and falls back to a legacy state read only if the metadata endpoint is absent. It returns the fleet without modifying the replica. Republish the accepted fleet through the ordinary save path. A newer edit on either side will trigger another review if needed.
+
+Browser backups use one IndexedDB transaction per local snapshot. A new backup replaces only the previous backup in this binding. A failed write rolls the transaction back. The cache cursor skips the backup and preference key ranges while opening live conversations. Sign-out clears both. These rows retain the viewer’s light conversation bodies and stable image references. They are separate from portable export.
+
+The loopback sync tests cover the metadata fallback, repeated conflicts, image holds and rejection before a collision. The bridge browser journey adds transaction failures and cross-tab retry.

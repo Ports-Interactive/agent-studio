@@ -19,6 +19,7 @@ const DATABASE: &str = "studio-gpui.relay";
 const OBJECTS: &str = "workspace";
 const SESSION: &str = ":session";
 const PREFERENCE: &str = ":preference:";
+const BACKUP: &str = ":backup:";
 
 #[derive(Serialize, Deserialize)]
 struct Scope {
@@ -315,6 +316,73 @@ pub(crate) async fn write(
 
 /// A cursor keeps one transaction across the index, conversations and drafts without
 /// materializing the entire database as a JavaScript array on memory-constrained phones.
+/// Snapshot a specific immutable local version. Feed one chat per IndexedDB
+/// success callback so the browser can paint and process input between rows.
+/// This does not change the checkpoint timestamp or copy any draft records.
+pub(crate) async fn backup(
+    relay: &Relay,
+    index: Vec<u8>,
+    chats: Vec<(String, std::sync::Arc<Value>)>,
+) -> Result<()> {
+    relay.ensure_current()?;
+    let binding = relay.binding().clone();
+    let generation = relay.epoch().to_owned();
+    // Hold a single callback while the transaction is live. The callback
+    // keeps only a weak back-reference, even if the database aborts.
+    let callback = Rc::new(RefCell::new(None::<Closure<dyn FnMut()>>));
+    let live = callback.clone();
+    let mut chats = Some(chats);
+    guarded(generation.clone(), move |store, session| {
+        let scope = session.ok_or(Error::WorkspaceChanged)?;
+        if scope.binding != binding || scope.generation != generation {
+            return Err(Error::WorkspaceChanged);
+        }
+        let range = storage(web_sys::IdbKeyRange::bound_with_lower_open_and_upper_open(
+            &BACKUP.into(),
+            &":backup;".into(),
+            false,
+            true,
+        ))?;
+        storage(store.delete(&range))?;
+        let first = storage(
+            store.put_with_key(&Uint8Array::from(index.as_slice()), &":backup:index".into()),
+        )?;
+        let mut rows = chats.take().ok_or(Error::Storage)?.into_iter();
+        let table = store.clone();
+        let current = generation.clone();
+        let weak = Rc::downgrade(&live);
+        let tx = store.transaction();
+        let next = Closure::wrap(Box::new(move || {
+            let enqueue = (|| -> Result<()> {
+                if epoch()?.as_deref() != Some(current.as_str()) {
+                    return Err(Error::WorkspaceChanged);
+                }
+                let Some((id, chat)) = rows.next() else {
+                    return Ok(());
+                };
+                let bytes = serde_json::to_vec(chat.as_ref()).map_err(|_| Error::Storage)?;
+                let key = format!(":backup:chat:{id}");
+                let write =
+                    storage(table.put_with_key(&Uint8Array::from(bytes.as_slice()), &key.into()))?;
+                let handler = weak.upgrade().ok_or(Error::Storage)?;
+                let borrowed = handler.borrow();
+                let callback = borrowed.as_ref().ok_or(Error::Storage)?;
+                write.set_onsuccess(Some(callback.as_ref().unchecked_ref()));
+                Ok(())
+            })();
+            if enqueue.is_err() {
+                let _ = tx.abort();
+            }
+        }) as Box<dyn FnMut()>);
+        first.set_onsuccess(Some(next.as_ref().unchecked_ref()));
+        *live.borrow_mut() = Some(next);
+        Ok(())
+    })
+    .await?;
+    drop(callback);
+    relay.ensure_current()
+}
+
 pub(crate) async fn read(
     relay: &Relay,
     mut take: impl FnMut(&str, &[u8]) -> Result<()> + 'static,
@@ -342,8 +410,14 @@ pub(crate) async fn read(
             let cursor = storage(value.dyn_into::<IdbCursorWithValue>())?;
             let key = storage(cursor.key())?.as_string().ok_or(Error::Storage)?;
             // Never request preference bodies for checkpoint or draft restoration.
-            if key.starts_with(PREFERENCE) {
-                storage(cursor.continue_())?;
+            if key.starts_with(PREFERENCE) || key.starts_with(BACKUP) {
+                // Skip the entire range without transferring bodies to WASM.
+                let end = if key.starts_with(PREFERENCE) {
+                    ":preference;"
+                } else {
+                    ":backup;"
+                };
+                storage(cursor.continue_with_key(&end.into()))?;
                 return Ok(());
             }
             let value = storage(cursor.value())?;

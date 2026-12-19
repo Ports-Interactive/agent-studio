@@ -108,6 +108,7 @@ async fn first_download_resumes_by_page_then_only_changed_chats_transfer() {
     let first = b.poll(&two).await.unwrap();
     assert!(first.more);
     assert_eq!(first.upsert.len(), 1);
+    assert_eq!(b.remaining(), 4);
     assert_eq!(b.meta()["codexInstructions"], "Keep it concise.");
     assert!(b.meta().get("preferences").is_none());
     assert!(b.revision().is_none());
@@ -127,6 +128,7 @@ async fn first_download_resumes_by_page_then_only_changed_chats_transfer() {
     let next = settle(&mut b, &two).await;
     assert_eq!(next.upsert.len(), 4);
     assert_eq!(b.chats().count(), 5);
+    assert_eq!(b.remaining(), 0);
     let counts = server.command("counts");
     assert_eq!(counts["POST /v1/state/chats"], 5);
     assert_eq!(counts["GET /v1/state/meta"], 1);
@@ -338,6 +340,9 @@ async fn image_hold_affects_only_the_chat_that_needs_it() {
     replica.put_chat(photo.clone()).unwrap();
     let changed = replica.poll(&relay).await.unwrap();
     assert_eq!(changed.missing_images, [hash]);
+    assert_eq!(replica.image_hold().titles, ["photo"]);
+    assert!(replica.image_hold().waiting() && !replica.image_hold().old_relay);
+    assert_eq!(replica.remaining(), 1);
     assert!(!changed.more && replica.pending());
     assert_eq!(
         relay
@@ -358,7 +363,55 @@ async fn image_hold_affects_only_the_chat_that_needs_it() {
             .is_empty()
     );
     assert_eq!(relay.read_chat(photo_id).await.unwrap(), Some(photo));
+    assert!(!replica.image_hold().waiting());
+    assert_eq!(replica.remaining(), 0);
     assert!(!replica.pending());
+}
+
+#[tokio::test]
+async fn recover_only_conflicting_fleet_settings_without_replacing_other_edits() {
+    let mut server = Fixture::start();
+    let (left, mut a) = device(&server).await;
+    let (right, mut b) = device(&server).await;
+    assert_eq!(a.recovery_fleet(&left).await, Err(Error::Conflict));
+    let mut meta = a.meta().clone();
+    meta["fleet"]["computers"] = json!([{"id":id(),"name":"Common"}]);
+    a.set_meta(meta).unwrap();
+    settle(&mut a, &left).await;
+    settle(&mut b, &right).await;
+    let mut local = a.meta().clone();
+    local["fleet"]["computers"][0]["name"] = "Local".into();
+    local["codexInstructions"] = "Keep me".into();
+    let pending = chat("Also keep me");
+    a.put_chat(pending.clone()).unwrap();
+    a.set_meta(local.clone()).unwrap();
+    let mut remote = b.meta().clone();
+    remote["fleet"]["computers"][0]["name"] = "Remote".into();
+    b.set_meta(remote.clone()).unwrap();
+    settle(&mut b, &right).await;
+    assert!(matches!(a.poll(&left).await, Err(Error::Conflict)));
+    assert!(a.fleet_conflict());
+    assert_eq!(a.recovery_fleet(&left).await.unwrap(), remote["fleet"]);
+    server.command("legacy-settings");
+    let recovered = a.recovery_fleet(&left).await.unwrap();
+    assert_eq!(recovered, remote["fleet"]);
+    assert_eq!(a.meta(), &local);
+    server.command("normal");
+    // A change during the review window must require a new explicit choice.
+    remote["fleet"]["computers"][0]["name"] = "Changed again".into();
+    b.set_meta(remote.clone()).unwrap();
+    settle(&mut b, &right).await;
+    local["fleet"] = recovered;
+    a.set_meta(local.clone()).unwrap();
+    assert!(matches!(a.poll(&left).await, Err(Error::Conflict)));
+    local["fleet"] = a.recovery_fleet(&left).await.unwrap();
+    a.set_meta(local).unwrap();
+    settle(&mut a, &left).await;
+    settle(&mut b, &right).await;
+    assert!(!a.fleet_conflict());
+    assert_eq!(b.meta()["codexInstructions"], "Keep me");
+    assert_eq!(a.meta()["fleet"], remote["fleet"]);
+    assert_eq!(b.chats().next(), Some(&pending));
 }
 
 #[tokio::test]

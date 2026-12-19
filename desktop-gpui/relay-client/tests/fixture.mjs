@@ -60,6 +60,10 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
     }
     if (fault === 'legacy' && route === 'GET /v1/state/manifest')
       return res.writeHead(404).end('{}');
+    if (fault === 'legacy-settings' && route === 'GET /v1/state/meta')
+      return res.writeHead(404).end('{}');
+    if (fault === 'hold-sync' && route === 'GET /v1/state/manifest')
+      return res.writeHead(503).end('{}');
     if (fault === 'conflict' && route === 'POST /v1/state/patch') {
       fault = '';
       // Another local writer advances the real relay's revision while a patch is in flight.
@@ -214,7 +218,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (line === 'restart') await relay.restart();
       if (line === 'offline') relay.offline = true;
       if (line === 'online') relay.offline = false;
-      if (['legacy', 'conflict', 'lose-draft', 'omit-chat'].includes(line)) relay.fault = line;
+      if (['legacy', 'legacy-settings', 'conflict', 'lose-draft', 'omit-chat'].includes(line))
+        relay.fault = line;
       if (line === 'lose-workflow' || line === 'fail-workflow') relay.fault = line;
       if (['no-administration', 'administration-unavailable', 'normal'].includes(line))
         relay.fault = line;

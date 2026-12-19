@@ -83,6 +83,27 @@ impl Patch {
 }
 
 impl Replica {
+    /// Read the relay's current fleet without accepting it as the new common
+    /// ancestor. The caller backs up local data first and saves the reviewed
+    /// fleet through the usual publishing path. A subsequent competing edit
+    /// must go through three-way merging again.
+    pub async fn recovery_fleet(&self, relay: &Relay) -> Result<Value> {
+        self.guard(relay)?;
+        if !self.fleet_conflict {
+            return Err(Error::Conflict);
+        }
+        let remote = match relay.get::<Settings>("v1/state/meta").await {
+            Ok(response) => {
+                response.manifest.check(relay)?;
+                response.meta
+            }
+            Err(Error::Http(404)) => legacy::workspace(relay).await?,
+            Err(error) => return Err(error),
+        };
+        self.guard(relay)?;
+        let mut meta = wire::meta(remote).map_err(|_| Error::InvalidResponse)?;
+        Ok(meta["fleet"].take())
+    }
     fn changed_there(&self, m: &Manifest, id: &str) -> bool {
         let row = self.rows.get(id);
         match m.chats.get(id) {
@@ -91,12 +112,19 @@ impl Replica {
         }
     }
     fn revision_if_complete(&mut self, m: &Manifest) {
-        let outstanding = self.meta_revision != Some(m.meta_revision)
-            || m.chats.keys().any(|id| self.changed_there(m, id))
-            || self
-                .rows
-                .iter()
-                .any(|(id, row)| row.base.is_some() && !m.chats.contains_key(id));
+        // Count pending downloads only on manifest changes. Unchanged polls
+        // still transfer just the revision and never walk the workspace.
+        let mut outstanding = self.meta_revision != Some(m.meta_revision);
+        let mut remaining = 0;
+        for id in m.chats.keys().filter(|id| self.changed_there(m, id)).chain(
+            self.rows.iter().filter_map(|(id, row)| {
+                (row.base.is_some() && !m.chats.contains_key(id)).then_some(id)
+            }),
+        ) {
+            outstanding = true;
+            remaining += usize::from(!self.changed.contains(id));
+        }
+        self.remote_remaining = remaining;
         self.notices.more |= outstanding;
         self.note_revision((!outstanding).then_some(m.revision));
     }

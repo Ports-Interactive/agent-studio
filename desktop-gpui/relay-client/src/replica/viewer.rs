@@ -3,6 +3,35 @@ use crate::cache;
 use std::{cell::RefCell, rc::Rc};
 
 impl Replica {
+    /// Isolated rollback point for the explicit "use relay settings" action.
+    /// Like a v1 browser workspace this preserves the viewer's light chats.
+    /// The snapshot is cleared with the binding on sign-out.
+    pub async fn backup_viewer(
+        &self,
+        relay: &Relay,
+        mut meta: Value,
+        order: Vec<String>,
+    ) -> Result<()> {
+        self.guard(relay)?;
+        if !self.fleet_conflict || meta["version"] != 3 || self.checkpoint_due() {
+            return Err(Error::Conflict);
+        }
+        let mut unique = HashSet::new();
+        let mut rows = Vec::with_capacity(order.len());
+        for id in &order {
+            if !unique.insert(id) {
+                return Err(Error::InvalidRequest);
+            }
+            rows.push((id.clone(), self.chat_handle(id).ok_or(Error::Conflict)?));
+        }
+        if rows.len() != self.chats().count() {
+            return Err(Error::Conflict);
+        }
+        meta["conversations"] = Value::Array(order.into_iter().map(Value::String).collect());
+        let bytes = serde_json::to_vec(&meta).map_err(|_| Error::Storage)?;
+        cache::backup(relay, bytes, rows).await?;
+        self.guard(relay)
+    }
     /// Restore the device copy only after the relay has verified the browser session.
     pub async fn load(relay: &Relay) -> Result<Self> {
         let next = Rc::new(RefCell::new((Self::new(relay), None)));

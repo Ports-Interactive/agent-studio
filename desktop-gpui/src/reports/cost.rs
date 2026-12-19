@@ -279,7 +279,7 @@ impl Reports {
                     amount =
                         amount.child(label(item.clone(), 12., p.muted).line_height(ui_px(16.)));
                 }
-                command(("measure", i), name, ButtonKind::Quiet)
+                crate::controls::button_base(("measure", i), name)
                     .relative()
                     .aria_toggled(ui::toggled(on))
                     .w(px(size))
@@ -299,7 +299,12 @@ impl Reports {
                     })))
                     .bg(rgb(if on { p.layer } else { p.sheet }))
                     .rounded(radius(10.))
-                    .hover(|d| d.border_color(rgba(token_rgba("border-hover"))))
+                    .hover(|d| {
+                        d.bg(rgba(palette().hover))
+                            .text_color(rgb(palette().txt))
+                            .border_color(rgba(token_rgba("border-hover")))
+                    })
+                    .active(|d| d.bg(rgba(palette().active)))
                     .child(
                         label(t.name.clone(), 12., if on { p.sub } else { p.muted })
                             .line_height(ui_px(17.)),

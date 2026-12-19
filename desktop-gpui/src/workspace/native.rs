@@ -77,7 +77,15 @@ impl Native {
     }
     fn forward(tx: Sender<Signal>, incoming: mpsc::Receiver<(String, Value)>) {
         for (name, value) in incoming {
-            if tx.try_send(Signal::App(name, value)).is_err() {
+            let signal = if name == studio_host::TRANSFER_EVENT {
+                let Ok(notice) = serde_json::from_value(value) else {
+                    continue;
+                };
+                Signal::Transfer(Box::new(notice))
+            } else {
+                Signal::App(name, value)
+            };
+            if tx.try_send(signal).is_err() {
                 return;
             }
         }
@@ -87,7 +95,7 @@ impl Native {
         let client = self.client.clone();
         let tx = self.events.clone();
         worker("host-recovery", move || {
-            match client.reconnect(&environment) {
+            match client.reconnect_desktop(&environment) {
                 Ok(events) => {
                     emit(&tx, Signal::Reconnected(Ok(())));
                     Self::forward(tx, events);
@@ -143,7 +151,7 @@ impl Native {
         path: &std::path::Path,
         client: Client,
     ) -> Result<Startup, String> {
-        let incoming = client.events();
+        let incoming = client.desktop_events()?;
         let installation = call(&client, "get_installation", json!({}))?;
         let (mut store, warning) = read_workspace(&client)?;
         let environment_id = install(&mut store, &installation)?;

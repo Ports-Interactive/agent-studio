@@ -101,6 +101,8 @@ enum Signal {
     DraftsSaved(u64, Result<(), String>),
     App(String, Value),
     #[cfg(not(target_family = "wasm"))]
+    Transfer(Box<studio_host::TransferNotice>),
+    #[cfg(not(target_family = "wasm"))]
     Closed,
     #[cfg(not(target_family = "wasm"))]
     Disconnected,
@@ -138,6 +140,8 @@ enum Panel {
     Usage,
     Relay,
     Question(String),
+    #[cfg(not(target_family = "wasm"))]
+    Transfer,
 }
 
 struct Task {
@@ -662,7 +666,12 @@ impl Studio {
                 w.remove_window();
             }
             #[cfg(not(target_family = "wasm"))]
-            Signal::Disconnected => self.host_lost(w, cx),
+            Signal::Disconnected => {
+                self.clear_transfers();
+                self.host_lost(w, cx)
+            }
+            #[cfg(not(target_family = "wasm"))]
+            Signal::Transfer(event) => self.transfer_notice(*event, w, cx),
             #[cfg(not(target_family = "wasm"))]
             Signal::Reconnected(result) => self.host_restored(result, w, cx),
             #[cfg(not(target_family = "wasm"))]

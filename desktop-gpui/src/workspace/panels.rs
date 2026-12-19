@@ -88,6 +88,10 @@ impl Studio {
         if !self.leaving_templates() {
             return;
         }
+        #[cfg(not(target_family = "wasm"))]
+        if self.ws().panel == Some(Panel::Transfer) {
+            return self.decline_transfer(w, cx);
+        }
         if self.ws().panel == Some(Panel::Administration) {
             return self.dismiss_administration(w, cx);
         }
@@ -547,6 +551,8 @@ impl Studio {
                 Panel::Relay => self.relay_panel(cx),
                 Panel::Folder => return self.folder_dialog(width, height, cx),
                 Panel::Question(id) => ("Questions", self.expanded_form(id), 620.),
+                #[cfg(not(target_family = "wasm"))]
+                Panel::Transfer => (self.transfer_title(), self.transfer_view(cx), 456.),
             };
         if matches!(panel, Panel::Chat(_) | Panel::Order(_)) {
             return self.nav_menu(heading, content, width, height, cx);

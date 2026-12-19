@@ -19,3 +19,23 @@ A sign-in ticket or MCP authorization awaiting the browser keeps the same grant 
 ## Checks
 
 Run `node host/verify.mjs` from `desktop-gpui`. The isolation suite exercises concurrent account replacement, stale launch snapshots, process reattachment, late returns, profile dependencies, terminal permission changes and two commands saved in succession. Its staged Codex CLI logs process IDs and input closure only inside the disposable fixture. It verifies a reconnect retains the native thread, the unaffected account keeps its process and an active turn can still be steered after the change. This is synthetic verification. It does not establish live provider or physical device behavior.
+
+## Transfer between a terminal login and a managed account
+
+A saved terminal login authorizes the selected CLI to use its own authentication. It does not authorize reading personal history. A terminal profile has a distinct opaque local binding in the existing session record. Resuming this account uses its own provider session without inspecting the disjoint Studio shadow profile. The CLI still controls direct native resumes, including same-account Codex forks. Managed-only profile transfers retain the 1.x path.
+
+When a switch would copy a transcript across the terminal boundary, only the local desktop can decide.
+
+- **Allow once** authorizes the displayed source, destination, provider and active reply. A Codex fork can require verified prefixes of its paginated ancestors. A Claude fork uses a temporary validated copy. An incomplete record, a mismatched identity, a duplicate, a conflicting destination, a path escape or a link aborts the transfer. Existing files are never replaced.
+- **Use saved messages** creates a new native session and reports the discontinuity in chat. Tool details and compacted context do not travel. If the user revoked the terminal login or removed the source, only this option and cancellation remain. This step requires an account switch in the request and the desktop owner's explicit choice, including for automatic account selection.
+- **Cancel** ends that attempt without sending a prompt to the destination. Stopping the reply or losing the helper retires its dialog. Revoking a permission invalidates all corresponding outstanding choices, even across an immediate reapproval.
+
+The desktop checks the selected connection and active reply again on click. The worker verifies the saved chat, provider, connection, history revision and run before reading any selected transcript or replaying messages. A different account, stale run or missing record fails closed. Independent requests queue behind a visible modal. Native transfer tickets do not enter the ordinary event stream, a paired device, the workspace or a relay command. The paired device sees only a generic waiting status.
+
+The selected terminal home is the same one given to the CLI. For WSL the existing path query addresses the selected distribution's own login directory. The host accepts only this distribution's share, plain files with a single link, the approved home and, for separate Linux accounts, the existing ownership marker. The personal directory cannot be an alias for Studio's namespace. If ownership cannot be established, choose **Use saved messages** on a fresh attempt.
+
+### Verification
+
+The isolated host journey runs both directions with synthetic Codex rollouts. It checks truncated files, conflicting contents, a second rollout for the same ID under another date, hard links, prefix boundaries, revocation, selecting a different account during approval, duplicate answers, a foreign command port, cancellation, restoring a grant and declining the copy. It also verifies that an empty private Claude shadow does not trigger a reset, that a selected Claude transcript is read from the correct test home, and that a genuinely missing managed transcript still triggers the normal replay.
+
+Run `node qa/workspace-native.mjs --debug --terminal-login --transfer --native-only` from `desktop-gpui` after building the debug application and isolated fixture. Add `--narrow` for the narrow layout. Both runs operate on a fresh marked QA profile. The Linux path checks use synthetic path strings and isolated ownership files, without opening a distribution. A real WSL distribution and provider account remain separate checks. No sign-in, terminal history or settings from an installed system are part of these tests.

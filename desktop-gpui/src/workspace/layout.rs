@@ -537,6 +537,8 @@ impl Studio {
         self.sync_repository(cx);
         self.observe_administration(w, cx);
         self.sync_compaction(w, cx);
+        #[cfg(not(target_family = "wasm"))]
+        self.show_transfer(w, cx);
         // Capture only on entry from a normal page. Authentication screens,
         // pairing fields, anchored menus and the install gate never opt in.
         let modal = self.ws().ready
@@ -556,6 +558,8 @@ impl Studio {
                         | Panel::Question(_)
                 )
             );
+        #[cfg(not(target_family = "wasm"))]
+        let modal = modal || self.ws().panel == Some(Panel::Transfer);
         self.sync_backdrop(modal, w, cx);
         self.sync_revisions(w, cx);
         self.sync_context(w, cx);

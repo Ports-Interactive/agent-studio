@@ -6,6 +6,8 @@ mod grouping;
 mod sharing;
 #[cfg(not(target_family = "wasm"))]
 mod terminal;
+#[cfg(not(target_family = "wasm"))]
+mod transfer;
 
 #[derive(Default)]
 pub(super) struct Accounts {
@@ -22,6 +24,8 @@ pub(super) struct Accounts {
     link_error: Option<(String, String)>,
     #[cfg(not(target_family = "wasm"))]
     terminal: terminal::Selection,
+    #[cfg(not(target_family = "wasm"))]
+    transfers: transfer::Transfers,
     generation: u64,
     pub(super) saving: bool,
     pub(super) error: Option<String>,

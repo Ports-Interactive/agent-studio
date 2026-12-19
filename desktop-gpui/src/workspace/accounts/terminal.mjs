@@ -107,6 +107,9 @@ export async function exercise(driver) {
     .split('\n')
     .map((line) => JSON.parse(line));
   assert(logs.some((r) => r.method === 'turn/start'));
+  if (process.argv.includes('--transfer')) {
+    await (await import('./transfer.mjs')).exercise(driver, row, first);
+  }
   await press('connections');
   await choose('manage-' + row.id);
   await until((s) => s.controls['allow-terminal-tools'], 'Reopen existing settings');
@@ -121,6 +124,9 @@ export async function exercise(driver) {
     (s) => ready(s) && s.available === 4 && !current() && !s.controls['chat-' + row.id],
     'Revoke approval, keep the saved connection',
   );
+  if (process.argv.includes('--transfer')) {
+    await (await import('./transfer.mjs')).afterRevocation(driver, choose);
+  }
   await choose('manage-' + row.id);
   await until(
     (s) => s.controls['use-terminal-login'] && !s.controls['allow-terminal-signin'],

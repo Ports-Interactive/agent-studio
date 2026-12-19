@@ -369,6 +369,86 @@ async fn image_hold_affects_only_the_chat_that_needs_it() {
 }
 
 #[tokio::test]
+async fn saves_queued_during_a_poll_merge_changes_and_protect_fleet_conflicts() {
+    let server = Fixture::start();
+    let (left, mut a) = device(&server).await;
+    let (right, mut b) = device(&server).await;
+    let mut initial = a.meta().clone();
+    initial["fleet"]["computers"] = json!([{"id":id(),"name":"Original"}]);
+    a.set_meta(initial.clone()).unwrap();
+    settle(&mut a, &left).await;
+    settle(&mut b, &right).await;
+    let mut remote = b.meta().clone();
+    remote["fleet"]["computers"][0]["name"] = "New name".into();
+    remote["codexInstructions"] = "Remote instructions".into();
+    b.set_meta(remote.clone()).unwrap();
+    settle(&mut b, &right).await;
+    settle(&mut a, &left).await;
+
+    // The editor queued a chat-only save before the poll returned.
+    assert!(
+        a.publish_meta(initial.clone(), || Some(initial.clone()))
+            .unwrap()
+    );
+    assert!(!a.pending_meta());
+    assert_eq!(a.drain_changes().meta.as_deref(), Some(&remote));
+
+    let mut local = initial.clone();
+    local["claudeInstructions"] = "Local instructions".into();
+    assert!(
+        a.publish_meta(local.clone(), || Some(initial.clone()))
+            .unwrap()
+    );
+    assert_eq!(a.meta()["fleet"], remote["fleet"]);
+    assert_eq!(a.meta()["codexInstructions"], "Remote instructions");
+    assert_eq!(a.meta()["claudeInstructions"], "Local instructions");
+    assert!(!a.fleet_conflict());
+    settle(&mut a, &left).await;
+    settle(&mut b, &right).await;
+    assert_eq!(a.meta(), b.meta());
+    assert!(
+        !a.publish_meta(a.meta().clone(), || panic!("unnecessary baseline read"))
+            .unwrap()
+    );
+
+    // A second queued edit originated on the still-stale editor.
+    let mut collision = local.clone();
+    collision["fleet"]["computers"][0]["name"] = "Mine".into();
+    assert!(a.publish_meta(collision, || Some(local)).unwrap());
+    assert!(a.fleet_conflict());
+    assert!(matches!(a.poll(&left).await, Err(Error::Conflict)));
+    assert_eq!(a.meta()["fleet"]["computers"][0]["name"], "Mine");
+    assert_eq!(a.recovery_fleet(&left).await.unwrap(), remote["fleet"]);
+    assert_eq!(a.meta()["codexInstructions"], "Remote instructions");
+    // Native storage keeps local edits and the common ancestor in separate
+    // files. The viewer checkpoint keeps both in its atomic index.
+    let baseline = a.baseline(true).unwrap();
+    let mut desktop = BaselineRead::open(&left, baseline.value)
+        .unwrap()
+        .finish(&left)
+        .unwrap();
+    desktop.set_meta(a.meta().clone()).unwrap();
+    let mut index = Vec::new();
+    a.save_checkpoint(true, |saved| {
+        index = saved.index.clone();
+        Ok(())
+    })
+    .unwrap();
+    let viewer = Replica::restore_checkpoint(&left, &index, |_| Ok(None)).unwrap();
+    for mut restarted in [desktop, viewer] {
+        assert_eq!(restarted.meta(), a.meta());
+        assert!(matches!(restarted.poll(&left).await, Err(Error::Conflict)));
+        assert!(restarted.fleet_conflict());
+        assert_eq!(
+            restarted.recovery_fleet(&left).await.unwrap(),
+            remote["fleet"]
+        );
+    }
+    settle(&mut b, &right).await;
+    assert_eq!(b.meta()["fleet"], remote["fleet"]);
+}
+
+#[tokio::test]
 async fn recover_only_conflicting_fleet_settings_without_replacing_other_edits() {
     let mut server = Fixture::start();
     let (left, mut a) = device(&server).await;

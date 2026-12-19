@@ -247,7 +247,62 @@ impl Replica {
         self.drafts.edit(key, text, details, Some(updated_at))
     }
     pub fn set_meta(&mut self, meta: Value) -> Result<()> {
-        let next = wire::meta(meta)?;
+        self.apply_meta(wire::meta(meta)?);
+        Ok(())
+    }
+    /// Apply a save from an editor which may still be displaying the workspace
+    /// from before the last poll. Return true if it needs the merged projection
+    /// after its ordered receipt. Ordinary chat saves skip reading the baseline.
+    pub fn publish_meta(
+        &mut self,
+        edited: Value,
+        baseline: impl FnOnce() -> Option<Value>,
+    ) -> Result<bool> {
+        let edited = wire::meta(edited)?;
+        if metadata::equal(&self.meta, &edited) {
+            return Ok(false);
+        }
+        let Some(base) = baseline() else {
+            self.apply_meta(edited);
+            return Ok(false);
+        };
+        let base = wire::meta(base)?;
+        if metadata::equal(&self.meta, &base) {
+            self.apply_meta(edited);
+            return Ok(false);
+        }
+        if metadata::equal(&edited, &base) {
+            self.notices.meta = true;
+            return Ok(true);
+        }
+        let (merged, conflict) = match metadata::merge(&base, &edited, &self.meta) {
+            Ok(merged) => (merged, false),
+            Err(Error::Conflict) => {
+                // The same account was edited on both devices. Keep the local
+                // fleet for explicit recovery, merge other shared fields and
+                // require the server to be read against the original ancestor
+                // again before any upload, including after a restart.
+                let mut remote = self.meta.as_ref().clone();
+                remote["fleet"] = base["fleet"].clone();
+                let merged = metadata::merge(&base, &edited, &remote)?;
+                Arc::make_mut(&mut self.base_meta)["fleet"] = base["fleet"].clone();
+                self.meta_revision = None;
+                self.note_revision(None);
+                (merged, true)
+            }
+            Err(e) => return Err(e),
+        };
+        let echo = !metadata::equal(&edited, &merged);
+        self.apply_meta(merged);
+        if conflict {
+            self.fleet_conflict = true;
+            self.meta_dirty = true;
+            self.unsaved.index = true;
+        }
+        self.notices.meta |= echo;
+        Ok(echo)
+    }
+    fn apply_meta(&mut self, next: Value) {
         if next["fleet"] != self.meta["fleet"] {
             self.fleet_conflict = false;
         }
@@ -260,7 +315,6 @@ impl Replica {
             };
             self.unsaved.index = true;
         }
-        Ok(())
     }
     /// An explicit change publishes at the next poll, even during a large reply.
     pub fn put_chat(&mut self, chat: Value) -> Result<()> {

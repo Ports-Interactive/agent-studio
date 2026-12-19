@@ -330,3 +330,57 @@ fn explicit_account_and_failed_switch_never_retarget_or_send_by_accident() {
         assert!(!called(&d, "sendToChat"));
     }
 }
+
+#[test]
+fn excluded_accounts_wait_for_sign_in_and_quota_in_the_configured_pool() {
+    let trial = |s: &Scene| {
+        s.run(
+            &[
+                ("begin", "start", json!({})),
+                (
+                    "review",
+                    "agent",
+                    json!({"provider":"claude","prompt":"Review."}),
+                ),
+            ],
+            &[("begin", "review", "out")],
+        )
+    };
+    let mut s = Scene::new();
+    let excluded = s.add("Spare", Provider::Claude);
+    let selected = s.add("Reviewer", Provider::Claude);
+    Arc::make_mut(&mut s.world.meta).preferences = json!({
+        "balanceAccounts":true, "balanceExcludedConnections":[excluded],
+    });
+    s.world.presence[0].connections[1].auth = "login".into();
+    let mut d = trial(&s);
+    s.tick(&mut d);
+    assert!(!called(&d, "startChat"));
+    assert!(d.run.detail.contains("Reviewer needs sign-in"));
+    s.world.presence[0].connections[1].auth = "ready".into();
+    s.now += 30_001;
+    s.tick(&mut d);
+    assert_eq!(
+        s.accepted(&mut d, "startChat")["settings"]["connectionId"],
+        selected
+    );
+
+    s.limit(&selected);
+    let mut blocked = trial(&s);
+    s.tick(&mut blocked);
+    assert_eq!(
+        blocked.run.activations[1].wait_for.as_deref(),
+        Some("usage")
+    );
+    assert!(!called(&blocked, "startChat"));
+    // The stage waits for the kept connection. If all accounts here are
+    // excluded, 1.x allows any ready account of this provider here.
+    Arc::make_mut(&mut s.world.meta).preferences["balanceExcludedConnections"] =
+        json!([excluded, selected]);
+    let mut all = trial(&s);
+    s.tick(&mut all);
+    assert_eq!(
+        s.accepted(&mut all, "startChat")["settings"]["connectionId"],
+        excluded
+    );
+}

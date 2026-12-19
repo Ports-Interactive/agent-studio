@@ -461,6 +461,48 @@ fn owner_mismatch_blocks_execution_and_login_wait_resolves_after_reconnect() {
 }
 
 #[test]
+fn explicit_worker_owner_remains_scoped_to_the_wsl_execution_environment() {
+    let mut s = Scene::new();
+    let guest = new_id();
+    let chosen = s.add("Linux", Provider::Codex);
+    let _other = s.add("Desktop", Provider::Codex);
+    let fleet = &mut Arc::make_mut(&mut s.world.meta).fleet;
+    let mut environment = fleet.environments[0].clone();
+    environment.id = guest.clone();
+    environment.platform = "wsl".into();
+    environment.name = "Distribution".into();
+    environment
+        .extra
+        .insert("discoveredOn".into(), json!(s.local));
+    fleet.environments.push(environment);
+    fleet.connections[0].environment_id = guest.clone();
+    let host = Host::new(&s.world, &s.local, &s.catalog, s.now);
+    let mut location = host.local_location();
+    let settings = Settings {
+        provider: Provider::Codex,
+        connection_id: Some(chosen.clone()),
+        ..Default::default()
+    };
+    assert!(host.readiness(&settings, Some(&location)).is_err());
+    location.execution_environment_id = Some(guest.clone());
+    assert_eq!(host.owner(&guest), s.local);
+    assert!(host.readiness(&settings, Some(&location)).is_ok());
+    assert_eq!(
+        host.least_used(&settings, Some(&location), &[])
+            .0
+            .as_deref(),
+        Some(chosen.as_str())
+    );
+    // A stale, separately advertised guest cannot answer for its host.
+    let mut impostor = s.world.presence[0].clone();
+    impostor.environment_id = guest;
+    s.world.presence[0].connections.remove(0);
+    s.world.presence.push(impostor);
+    let host = Host::new(&s.world, &s.local, &s.catalog, s.now);
+    assert!(host.readiness(&settings, Some(&location)).is_err());
+}
+
+#[test]
 fn approve_pause_and_resume_select_one_branch_once() {
     let mut s = Scene::new();
     let mut d = s.run(

@@ -256,6 +256,8 @@ impl Studio {
             "Connected"
         } else if status.is_null() {
             "Checking…"
+        } else if status["installed"] == false && status["checkFailed"] != true {
+            "Install the CLI to sign in"
         } else if status["auth"] == "login" {
             "Sign-in needed"
         } else {
@@ -263,13 +265,24 @@ impl Studio {
         };
         let chat = id.to_owned();
         let manage = id.to_owned();
-        let login = id.to_owned();
-        let waiting = ws.signing.get(id).is_some_and(|v| v["phase"] == "waiting");
+        let login = ws.login_target(id).to_owned();
+        let waiting = ws
+            .signing
+            .get(&login)
+            .is_some_and(|v| v["phase"] == "waiting");
         let info = col()
             .min_w_0()
             .flex_1()
             .child(title(account.name.clone(), 13., p.txt).truncate())
-            .child(label(message, 11.5, if ready { p.green } else { p.orange }));
+            .child(label(message, 11.5, if ready { p.green } else { p.orange }))
+            .when_some(
+                ws.store
+                    .meta
+                    .fleet
+                    .connection(id)
+                    .and_then(|c| ws.borrowed_login(c)),
+                |d, name| d.child(label(format!("Login on {name}"), 11.5, p.muted).truncate()),
+            );
         let actions = row()
             .gap(zoom_px(5.))
             .when(ready, |d| {
@@ -356,16 +369,10 @@ impl Studio {
         body = body.child(self.relay_summary(cx));
         for env in &ws.store.meta.fleet.environments {
             let here = env.id == ws.environment && !cfg!(target_family = "wasm");
-            let mut group = col().gap(zoom_px(13.)).w_full().child(
-                row()
-                    .gap(zoom_px(8.))
-                    .child(icon("laptop", 16., p.sub))
-                    .child(title(
-                        domain::accounts::display_name(&ws.store.meta.fleet, env).to_owned(),
-                        16.,
-                        p.txt,
-                    )),
-            );
+            let mut group = col()
+                .gap(zoom_px(13.))
+                .w_full()
+                .child(ws.inventory_place(env));
             for provider in Provider::ALL {
                 let ids = ws
                     .store
@@ -376,21 +383,20 @@ impl Studio {
                     .filter(|c| c.environment_id == env.id && ws.provider(&c.id) == Some(provider))
                     .map(|c| &c.id)
                     .collect::<Vec<_>>();
-                if !here && ids.is_empty() {
+                let Some((installed, path)) = ws.inventory_label(env, provider, &ids) else {
                     continue;
-                }
-                let cli = if here { ws.clis.get(&provider) } else { None };
-                let path = cli.and_then(|v| v["path"].as_str());
-                let installed =
-                    if path.is_some() || ids.iter().any(|id| ws.status(id)["installed"] == true) {
-                        "Installed"
-                    } else if cli.is_some() {
-                        "Not installed"
-                    } else {
-                        "Unknown"
-                    };
+                };
                 let name = provider.name();
                 let environment = env.id.clone();
+                let subtitle = match ids.len() {
+                    0 => match provider {
+                        Provider::Claude => "Anthropic".into(),
+                        Provider::Codex => "OpenAI".into(),
+                        Provider::Gemini => "Google · Antigravity CLI".into(),
+                    },
+                    1 => "1 account".into(),
+                    n => format!("{n} accounts"),
+                };
                 let mut card = col()
                     .w_full()
                     .flex_none()
@@ -402,10 +408,25 @@ impl Studio {
                     .gap(zoom_px(12.))
                     .child(
                         row()
+                            .w_full()
+                            .flex_wrap()
                             .gap(zoom_px(9.))
                             .child(provider_mark(provider.id(), None, 25.))
-                            .child(title(name, 14., p.txt))
-                            .child(label(installed, 11.5, p.muted))
+                            .child(
+                                col()
+                                    .min_w_0()
+                                    .child(title(name, 14., p.txt).truncate())
+                                    .child(label(subtitle, 11.5, p.muted).truncate()),
+                            )
+                            .child(label(
+                                installed,
+                                11.5,
+                                if installed == "Installed" {
+                                    p.green
+                                } else {
+                                    p.muted
+                                },
+                            ))
                             .child(fill_space())
                             .when(ws.editable_place(&environment, provider), |d| {
                                 d.child(self.pill(
@@ -428,7 +449,43 @@ impl Studio {
                             }),
                     );
                 if let Some(path) = path {
-                    card = card.child(label(path.to_owned(), 12., p.muted).w_full().truncate());
+                    let path = path.to_owned();
+                    card = card.child(
+                        row()
+                            .w_full()
+                            .gap(zoom_px(10.))
+                            .child(label("CLI path", 12., p.muted).flex_none())
+                            .child(
+                                label(path.clone(), 12., p.sub)
+                                    .font_family(code_font())
+                                    .min_w_0()
+                                    .flex_1()
+                                    .truncate()
+                                    .id(format!("path-{}-{}", env.id, provider.id()))
+                                    .tooltip(move |w, cx| Tooltip::new(path.clone()).build(w, cx)),
+                            ),
+                    );
+                }
+                if let Some(version) = ids
+                    .iter()
+                    .find_map(|id| ws.status(id)["version"].as_str().filter(|s| !s.is_empty()))
+                {
+                    card = card.child(
+                        row()
+                            .w_full()
+                            .gap(zoom_px(10.))
+                            .child(label("Version", 12., p.muted).flex_none())
+                            .child(
+                                label(version.to_owned(), 12., p.sub)
+                                    .font_family(code_font())
+                                    .min_w_0()
+                                    .truncate(),
+                            ),
+                    );
+                }
+                #[cfg(not(target_family = "wasm"))]
+                if let Some(view) = self.install_row(env, provider, cx) {
+                    card = card.child(view);
                 }
                 card = card.children(self.overall_usage(provider, &[&env.id], width));
                 for id in ids {

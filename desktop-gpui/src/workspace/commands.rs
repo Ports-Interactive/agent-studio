@@ -78,44 +78,6 @@ impl Studio {
         let meta = self.ws().store.meta.clone();
         #[cfg(not(target_family = "wasm"))]
         if native::installed_verification().is_none() {
-            let env = self.ws().environment.clone();
-            self.query(
-                "inspect_environment_clis",
-                json!({"environmentId":env}),
-                w,
-                cx,
-                move |s, result, w, cx| match result {
-                    Ok(list) => {
-                        for cli in list.as_array().into_iter().flatten() {
-                            let Ok(provider) = decode::<Provider>(cli["id"].clone()) else {
-                                continue;
-                            };
-                            s.ws_mut().clis.insert(provider, cli.clone());
-                            if cli["path"].is_null()
-                                || s.ws().store.meta.fleet.connections.iter().any(|c| {
-                                    c.environment_id == env
-                                        && s.ws().provider(&c.id) == Some(provider)
-                                })
-                            {
-                                continue;
-                            }
-                            let host = env.clone();
-                            s.request(
-                                "detect_environment_login",
-                                json!({"provider":provider,"environmentId":env}),
-                                w,
-                                cx,
-                                move |s, result, w, cx| {
-                                    if let Ok(state) = result {
-                                        s.attach_login(&host, provider, &state, w, cx);
-                                    }
-                                },
-                            );
-                        }
-                    }
-                    Err(e) => s.warn(e, cx),
-                },
-            );
             self.query("sign_ins", json!({}), w, cx, |s, result, w, cx| {
                 if let Ok(items) = result {
                     for item in items.as_array().into_iter().flatten() {
@@ -131,31 +93,61 @@ impl Studio {
                 self.account_info(c.id.clone(), w, cx);
             }
         }
+        #[cfg(not(target_family = "wasm"))]
+        self.inspect_providers(w, cx);
     }
     pub(super) fn check_account(&mut self, id: String, w: &mut Window, cx: &mut Context<Self>) {
         let Some(provider) = self.ws().provider(&id) else {
             return;
         };
-        self.query("detect_connection",json!({"provider":provider,"connectionId":id}),w,cx,move|s,result,w,cx|{
-            if s.ws().provider(&id)!=Some(provider){return}
-            let status=result.unwrap_or_else(|detail|json!({"id":provider,"installed":false,"checkFailed":true,"detail":detail,"auth":"unknown"}));
-            if s.ws().statuses.get(&id) != Some(&status) {
-                let ws = s.ws_mut();
-                ws.statuses.insert(id.clone(),status);
-                ws.balance.changed();
-            }
-            #[cfg(not(target_family="wasm"))]
-            s.ws().advertise();
-            if s.ws().authenticated(&id){
-                if let Some(state)=s.ws().signing.get(&id)&&state["phase"]=="connected"{
-                    s.ws_mut().signing.remove(&id);
-                    if s.ws().panel.as_ref()==Some(&Panel::SignIn(id.clone())){s.dismiss_panel(w,cx);}
+        let expected = self.ws().store.meta.fleet.connection(&id).cloned();
+        #[cfg(not(target_family = "wasm"))]
+        self.checking_account(&id);
+        self.query(
+            "detect_connection",
+            json!({"provider":provider,"connectionId":id}),
+            w,
+            cx,
+            move |s, result, w, cx| {
+                if s.ws().provider(&id) == Some(provider)
+                    && s.ws().store.meta.fleet.connection(&id) == expected.as_ref()
+                {
+                    s.detected_account(&id, provider, result, w, cx);
                 }
-                s.account_info(id,w,cx);
-                s.reconcile_queues(w,cx);
-                s.check_limits(w,cx);
+                #[cfg(not(target_family = "wasm"))]
+                s.checked_account(&id, w, cx);
+            },
+        );
+    }
+    fn detected_account(
+        &mut self,
+        id: &str,
+        provider: Provider,
+        result: Reply,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let status=result.unwrap_or_else(|detail|json!({"id":provider,"installed":false,"checkFailed":true,"detail":detail,"auth":"unknown"}));
+        if self.ws().statuses.get(id) != Some(&status) {
+            let ws = self.ws_mut();
+            ws.statuses.insert(id.to_owned(), status);
+            ws.balance.changed();
+        }
+        #[cfg(not(target_family = "wasm"))]
+        self.ws().advertise();
+        if self.ws().authenticated(id) {
+            if let Some(state) = self.ws().signing.get(id)
+                && state["phase"] == "connected"
+            {
+                self.ws_mut().signing.remove(id);
+                if self.ws().panel.as_ref() == Some(&Panel::SignIn(id.to_owned())) {
+                    self.dismiss_panel(w, cx);
+                }
             }
-        });
+            self.account_info(id.to_owned(), w, cx);
+            self.reconcile_queues(w, cx);
+            self.check_limits(w, cx);
+        }
     }
     pub(super) fn account_info(&mut self, id: String, w: &mut Window, cx: &mut Context<Self>) {
         let Some(provider) = self.ws().provider(&id) else {

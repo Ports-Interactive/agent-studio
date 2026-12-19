@@ -731,6 +731,7 @@ impl Studio {
         }));
         let report = report.map(|mut report| {
             report["login"] = ws.sign_in_report();
+            report["inventory"] = ws.cli_report();
             report["accounts"]=json!({"saving":ws.accounts.saving,"color":ws.accounts.color,"linking":ws.accounts.link.is_some(),"error":ws.accounts.error.is_some(),"count":ws.store.meta.fleet.connections.len(),"colors":ws.store.meta.list("accountColors").len()});
             report["comparison"] = json!(ws.comparison_grid().map(|cmp| cmp.runs.len()));
             report["contexts"] = ws

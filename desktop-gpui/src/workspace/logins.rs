@@ -15,6 +15,11 @@ pub(super) struct Logins {
 }
 impl Workspace {
     pub(super) fn can_sign_in(&self, id: &str) -> bool {
+        let id = self.login_target(id);
+        let status = self.status(id);
+        if status["installed"] == false && (!self.local(id) || status["checkFailed"] != true) {
+            return false;
+        }
         self.store.meta.fleet.connection(id).is_some_and(|c| {
             self.local(id)
                 || self.provider(id) != Some(Provider::Gemini)
@@ -50,6 +55,7 @@ impl Workspace {
 impl Studio {
     pub(super) fn sign_in(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
         let ws = self.ws();
+        let id = ws.login_target(id);
         let Some(provider) = ws.provider(id) else {
             return;
         };

@@ -48,19 +48,6 @@ impl Workspace {
             }
         }
     }
-    pub(super) fn status_installed(&self, env: &str, p: Provider) -> bool {
-        if env == self.environment
-            && !cfg!(target_family = "wasm")
-            && let Some(cli) = self.clis.get(&p)
-        {
-            return cli["path"].is_string();
-        }
-        self.store.meta.fleet.connections.iter().any(|c| {
-            c.environment_id == env
-                && self.provider(&c.id) == Some(p)
-                && self.status(&c.id)["installed"] == true
-        })
-    }
     pub(super) fn editable_place(&self, env: &str, p: Provider) -> bool {
         let fleet = &self.store.meta.fleet;
         let Some(place) = fleet.environment(env) else {
@@ -68,6 +55,9 @@ impl Workspace {
         };
         let host = fleet.host_of(env);
         let here = !cfg!(target_family = "wasm") && host == self.environment;
+        if !here && !place.string("discoveredOn").is_empty() {
+            return false;
+        }
         if p == Provider::Gemini && (!here || place.platform != "windows") {
             return false;
         }
@@ -95,32 +85,6 @@ impl Workspace {
             .and_then(|v| v["color"].as_str());
         (&c.account_id, color)
     }
-    #[cfg(not(target_family = "wasm"))]
-    fn login_account(&self, env: &str, p: Provider, state: &Value) -> Option<String> {
-        let f = &self.store.meta.fleet;
-        let identity = state["account"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && state["auth"] == "ready");
-        if let Some(identity) = identity
-            && let Some(other) = f.connections.iter().find(|c| {
-                let status = self.status(&c.id);
-                c.environment_id != env
-                    && self.provider(&c.id) == Some(p)
-                    && status["auth"] == "ready"
-                    && status["account"].as_str().map(str::trim) == Some(identity)
-            })
-        {
-            return Some(other.account_id.clone());
-        }
-        let name = format!("{} CLI login", p.name());
-        f.accounts
-            .iter()
-            .find(|a| {
-                a.provider == p && a.name == name && f.account_connections(&a.id).next().is_none()
-            })
-            .map(|a| a.id.clone())
-    }
     fn forget_connection(&mut self, id: &str) {
         self.balance.changed();
         self.statuses.remove(id);
@@ -143,72 +107,6 @@ impl Workspace {
 }
 
 impl Studio {
-    #[cfg(not(target_family = "wasm"))]
-    pub(super) fn attach_login(
-        &mut self,
-        env: &str,
-        p: Provider,
-        state: &Value,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let ws = self.ws();
-        if state["installed"] != true
-            || ws
-                .store
-                .meta
-                .fleet
-                .connections
-                .iter()
-                .any(|c| c.environment_id == env && ws.provider(&c.id) == Some(p))
-        {
-            return;
-        }
-        let account = ws.login_account(env, p, state);
-        let name = format!("{} CLI login", p.name());
-        let Ok((change, id)) = Change::connect(
-            self.ws_mut().store.meta_mut(),
-            env,
-            account.as_deref(),
-            &name,
-            p,
-            true,
-        ) else {
-            return;
-        };
-        self.ws_mut().assign_colors();
-        let here = env == self.ws().environment;
-        self.after_save(
-            w,
-            cx,
-            Box::new(move |s, result, w, cx| {
-                if let Err(e) = result {
-                    change.rollback(s.ws_mut().store.meta_mut());
-                    return s.warn(e, cx);
-                }
-                if s.ws().provider(&id) != Some(p) {
-                    return;
-                }
-                if s.ws().connection().is_empty()
-                    && s.ws().selected().is_none()
-                    && s.ws().settings().provider == p
-                    && s.ws().location().is_none_or(|l| {
-                        l.target()
-                            == s.ws()
-                                .store
-                                .meta
-                                .fleet
-                                .connection(&id)
-                                .map_or("", |c| &c.environment_id)
-                    })
-                    && here
-                {
-                    s.choose_account(&id, w, cx);
-                }
-                s.check_account(id, w, cx);
-            }),
-        )
-    }
     pub(super) fn connect_account(
         &mut self,
         env: String,

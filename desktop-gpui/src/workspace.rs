@@ -41,6 +41,7 @@ mod persistence;
 mod portability;
 mod probe;
 mod prose;
+mod providers;
 mod queue;
 mod relay;
 mod repositories;
@@ -182,7 +183,7 @@ pub(super) struct Workspace {
     administration: administration::AdministrationUi,
     portability: portability::WorkspaceData,
     alerts: notifications::Alerts,
-    clis: HashMap<Provider, Value>,
+    clis: providers::Inventories,
     signing: HashMap<String, Value>,
     logins: logins::Logins,
     names: naming::Names,
@@ -267,7 +268,7 @@ impl Workspace {
             administration: Default::default(),
             portability: Default::default(),
             alerts: notifications::Alerts::default(),
-            clis: HashMap::new(),
+            clis: Default::default(),
             signing: HashMap::new(),
             logins: Default::default(),
             names: Default::default(),

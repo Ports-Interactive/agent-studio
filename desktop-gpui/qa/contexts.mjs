@@ -1,3 +1,4 @@
+import { list } from './accounts.mjs';
 import { scroller } from './scroll.mjs';
 import { setTimeout as pause } from 'node:timers/promises';
 import assert from 'node:assert/strict';
@@ -16,6 +17,7 @@ export async function productContexts({
   until,
   type,
   page,
+  relay,
 }) {
   const mobile = Boolean(page);
   const initial = saved();
@@ -42,12 +44,19 @@ export async function productContexts({
     if (!s.controls['model-context']) await press('conversation-actions');
     await press('model-context');
   };
+  const choose = list({ state, page, input, press, until });
+  const closeAccount = async () => {
+    if ((await state()).panel) {
+      await press('close-panel');
+      await until((s) => !s.panel && !s.inventory.checking, 'Close Manage account');
+    }
+  };
   const activate = async (key) => {
     if (key === 'lab-context') {
       let frame = await state();
       if (frame.page === 'Connections') {
-        if (frame.panel) await press('close-panel');
-        await press('exit-connections');
+        await closeAccount();
+        await choose('exit-connections');
         frame = await until((s) => s.page === 'Chats', 'Close Connections');
       }
       if (!frame.messages || frame.provider !== 'codex') {
@@ -71,7 +80,7 @@ export async function productContexts({
     if (key === 'lab-share') {
       await nav();
       await press('connections');
-      await press('manage-' + other);
+      await choose('manage-' + other);
       return press('shared-context');
     }
     return press(key);
@@ -79,7 +88,16 @@ export async function productContexts({
   if (process.argv.includes('--warnings')) {
     const { warnings } = await import('../src/contexts/qa/warnings.mjs');
     return warnings({
-      out, press, shot, saved, input, state, until, type, page, chat,
+      out,
+      press,
+      shot,
+      saved,
+      input,
+      state,
+      until,
+      type,
+      page,
+      chat,
       open: () => activate('lab-context'),
     });
   }
@@ -138,6 +156,62 @@ export async function productContexts({
     sourceKey: previous === account ? 'up' : 'down',
   });
   verifyOperations(out, ops);
+  if (process.argv.includes('--check-shared-context')) {
+    const original = id();
+    const waitChoice = async (choice) => {
+      const untilSaved = Date.now() + 20000;
+      while (id() !== choice) {
+        assert(Date.now() < untilSaved, 'Saving the checked computer source');
+        await pause(90);
+      }
+    };
+    // The disposable gateway routes only the first check into the inherited
+    // 1.x context command. This covers both browser engines including requests
+    // owned by the service worker.
+    const checks = mobile && relay.legacyContextOnce(other);
+    const edit = async (direction, choice) => {
+      await choose('manage-' + other);
+      await press('shared-context');
+      await until((s) => s.contexts.shared && !s.contexts.saving, 'Edit the managed account');
+      await press('context-source-0');
+      for (const key of direction) await keyboard(key);
+      await keyboard('enter');
+      await until((s) => s.contexts.changed, 'Select the computer context');
+      await press('context-save');
+      if (mobile && choice === 'computer') {
+        await until(
+          (s) => s.contexts.shared && s.contexts.error && !s.contexts.saving,
+          'Decline a context edit on a legacy host',
+        );
+        assert.equal(checks.attempts, 1);
+        assert(!checks.wrongTarget);
+        assert.equal(id(), original);
+        await shot('shared-legacy');
+        await press('context-save');
+      }
+      await until(
+        (s) => !s.contexts.visible && !s.saving,
+        'Check the profile and commit the source',
+      );
+      await waitChoice(choice);
+      await closeAccount();
+    };
+    await nav();
+    await press('connections');
+    const n = original === account ? 2 : 1;
+    await edit(Array(n).fill('up'), 'computer');
+    await edit(Array(n).fill('down'), original);
+    if (mobile) {
+      assert.equal(checks.attempts, 3);
+      assert(!checks.wrongTarget);
+    }
+    await choose('exit-connections');
+    await until((s) => s.page === 'Chats', 'Return from shared context');
+    console.log(
+      'Verified checked computer sharing and account-source restore',
+      mobile ? 'including 1.x command refusal' : 'locally',
+    );
+  }
   await until((s) => s.draft && !s.saving, 'Skill inserted into saved chat draft');
   assert.equal(saved().chats[0].messages.length, 2, 'Selecting a skill never sends it');
   console.log(

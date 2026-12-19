@@ -506,7 +506,7 @@ export async function exerciseViewer(desktop) {
       }
       if (process.argv.includes('--contexts')) {
         const { productContexts }=await import('./contexts.mjs');
-        await productContexts({out,press:button,shot:screen,saved:desktop.saved,
+        await productContexts({out,press:button,shot:screen,saved:desktop.saved,relay,
           state,page,until,type:text=>page.keyboard.insertText(text)});
         assert.deepEqual(errors,[]);
         continue;

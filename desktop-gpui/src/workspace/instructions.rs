@@ -207,7 +207,7 @@ impl Studio {
             }),
         );
     }
-    fn option_button(
+    pub(super) fn option_button(
         &self,
         id: &'static str,
         name: &'static str,
@@ -229,7 +229,7 @@ impl Studio {
                 }))
             })
     }
-    fn option_input(&self, id: &'static str, field: impl IntoElement) -> Div {
+    pub(super) fn option_input(&self, id: &'static str, field: impl IntoElement) -> Div {
         div()
             .relative()
             .w_full()

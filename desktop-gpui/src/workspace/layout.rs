@@ -194,7 +194,7 @@ impl Studio {
         {
             return;
         }
-        if self.nav_menu_key(k, w, cx) {
+        if self.compaction_key(k, w, cx) || self.nav_menu_key(k, w, cx) {
             return;
         }
         if self.composition_key(k, w, cx) {
@@ -397,6 +397,7 @@ impl Studio {
         self.balance_accounts(w, cx);
         self.sync_repository(cx);
         self.observe_administration(w, cx);
+        self.sync_compaction(w, cx);
         // Capture only on entry from a normal page. Authentication screens,
         // pairing fields, anchored menus and the install gate never opt in.
         let modal = self.ws().ready
@@ -747,6 +748,7 @@ impl Studio {
             report["balance"] = self.balance_probe(cx);
             report["instructions"] = ws.instructions.report();
             report["administration"] = self.administration_probe(cx);
+            report["compaction"] = self.compaction_probe(cx);
             report["sync"] = self.relay_probe();
             report["data"] = ws.portability.report(cx);
             report["lightChats"] = json!(ws.store.order().iter().filter(|id|ws.store.is_light(id)).count());

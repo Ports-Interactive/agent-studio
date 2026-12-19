@@ -500,7 +500,11 @@ impl Studio {
                 summary = summary.child(label(text, 12., p.muted));
             }
         }
-        let mut panel = col().w_full().gap(zoom_px(14.)).child(summary);
+        let mut panel = col()
+            .w_full()
+            .gap(zoom_px(14.))
+            .child(summary)
+            .children(self.compaction_controls(cx));
         let account = ws.store.meta.fleet.owner(ws.connection());
         let mut info = col().w_full().gap(zoom_px(10.));
         if let Some(account) = account {

@@ -140,15 +140,7 @@ impl Workspace {
             available: self.available(),
             persistent: self.offers_persistence(cx),
             existing: chat.is_some(),
-            compact: chat.is_some_and(|c| {
-                !c.get("rewind").is_object()
-                    && c.messages
-                        .iter()
-                        .rev()
-                        .find(|m| m.role == domain::Role::Assistant)
-                        .and_then(|m| m.settings.as_ref())
-                        .is_some_and(|s| s.connection_id == self.settings().connection_id)
-            }),
+            compact: chat.is_some_and(domain::compaction::manual),
             attached: self
                 .attachments
                 .get(&key)

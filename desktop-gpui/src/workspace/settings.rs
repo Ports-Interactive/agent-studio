@@ -202,6 +202,7 @@ impl Studio {
             .child(self.balance_settings(width, _cx))
             .children(self.administration_card(width, _cx))
             .children(self.instruction_sections(width, _cx))
+            .children(self.compaction_settings(width, _cx))
             .child(self.workspace_data(width, _cx));
         #[cfg(not(target_family = "wasm"))]
         let body = {

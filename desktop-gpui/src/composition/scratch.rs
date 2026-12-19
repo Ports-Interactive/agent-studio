@@ -4,6 +4,16 @@
 use super::*;
 
 impl Workspace {
+    pub(in crate::workspace) fn follow_image_defaults(
+        &mut self,
+        update: domain::compaction::Update,
+    ) {
+        for draft in self.writing.image_drafts.values_mut() {
+            if let Some(scratch) = &mut draft.scratch {
+                update.follow(scratch);
+            }
+        }
+    }
     pub(in crate::workspace) fn sync_image_scratch(&mut self, key: &str) {
         let Some(id) = key.strip_prefix("scratch:") else {
             return;

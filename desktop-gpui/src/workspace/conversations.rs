@@ -411,17 +411,21 @@ impl Studio {
         let id = run.chat.id.clone();
         let run_id = run.run_id.clone();
         self.ws_mut().track_limit(&id);
-        if !self.ws().store.meta.list("snoozes").is_empty() {
-            self.ws_mut().store.set_snooze(&id, None);
-        }
-        self.allow_pages(&id);
-        self.ws_mut().warning = None;
-        if self.ws().active == id {
-            #[cfg(not(target_family = "wasm"))]
-            self.window_heartbeat(w);
-            self.history = false;
-            self.refresh_rows(true);
-            self.update_hint(w, cx);
+        if !run.options.idle {
+            if !self.ws().store.meta.list("snoozes").is_empty() {
+                self.ws_mut().store.set_snooze(&id, None);
+            }
+            self.allow_pages(&id);
+            self.ws_mut().warning = None;
+            if self.ws().active == id {
+                #[cfg(not(target_family = "wasm"))]
+                self.window_heartbeat(w);
+                self.history = false;
+                self.refresh_rows(true);
+                self.update_hint(w, cx);
+            }
+        } else if self.ws().active == id {
+            self.refresh_rows(false);
         }
         let remote = !self.ws().local(&run.connection_id);
         self.ws_mut().running.insert(

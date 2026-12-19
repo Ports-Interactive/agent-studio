@@ -17,6 +17,7 @@ mod administration;
 mod balancing;
 mod capacity;
 mod commands;
+mod compaction;
 #[cfg(not(target_family = "wasm"))]
 mod composer;
 #[path = "composition/mod.rs"]
@@ -173,6 +174,7 @@ pub(super) struct Workspace {
     usage: usage::Usage,
     balance: balancing::Balance,
     instructions: instructions::Editors,
+    compaction: compaction::Controls,
     administration: administration::AdministrationUi,
     portability: portability::WorkspaceData,
     alerts: notifications::Alerts,
@@ -255,6 +257,7 @@ impl Workspace {
             usage: usage::Usage::default(),
             balance: Default::default(),
             instructions: Default::default(),
+            compaction: Default::default(),
             administration: Default::default(),
             portability: Default::default(),
             alerts: notifications::Alerts::default(),

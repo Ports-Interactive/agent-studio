@@ -253,6 +253,10 @@ pub struct PictureGroup<'a> {
     images: Vec<&'a mut Value>,
 }
 impl PictureGroup<'_> {
+    /// Number of references to this image in the original document.
+    pub fn occurrences(&self) -> usize {
+        self.images.len()
+    }
     pub fn hash(&self) -> &str {
         &self.hash
     }

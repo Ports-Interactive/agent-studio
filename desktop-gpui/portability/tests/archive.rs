@@ -87,9 +87,14 @@ fn pictures_inline_by_digest_across_rewind_and_keep_missing_references() {
     let mut lookups = 0;
     for group in pictures(&mut doc) {
         lookups += 1;
+        assert_eq!(group.occurrences(), 2);
         group.inline(data);
     }
     assert_eq!(lookups, 2);
+    assert_eq!(
+        pictures(&mut doc).map(|g| g.occurrences()).sum::<usize>(),
+        2
+    );
     let (result, bytes, count) = complete(vec!["a".into()], vec![doc]);
     assert_eq!(count, 2);
     let first = &result["conversations"][0];

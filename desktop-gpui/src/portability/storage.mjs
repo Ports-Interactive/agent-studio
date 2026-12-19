@@ -354,6 +354,12 @@ export function prepareStorage(kind, profile, data, saved) {
       } else if (kind === "viewer") {
         sameMessages(ui.saved,source);
         await ui.until(s => s.available === 4 && s.models > 0, "Detect isolated accounts");
+        const initial = ui.state().controls;
+        assert(initial["pc-resources"], "Resources must have a place before the first sample");
+        await ui.until(s => s.pc.meters > 0, "Receive local meters");
+        for (const button of ["connections", "settings", "pc-reservations"]) {
+          assert.deepEqual(ui.state().controls[button],initial[button], button+" moved when meters arrived");
+        }
         await ui.paired();
         sameMessages(ui.saved,source);
       } else if (kind === "light") await light(ui,source);

@@ -9,19 +9,22 @@ fn button(key: &str, name: impl Into<SharedString>, tip: impl Into<SharedString>
         .rounded(radius(6.))
         .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
 }
-fn track(m: &Meter, from: Option<&Meter>, small: bool, t: f32) -> Div {
-    let length = |a: f64, b: f64| relative((a + (b - a) * f64::from(t)) as f32);
-    let old = from.unwrap_or(m);
-    let mut d = div()
+fn rail(small: bool) -> Div {
+    let d = div()
         .relative()
         .rounded_full()
         .overflow_hidden()
         .bg(rgba(token_rgba("meter-track")));
-    d = if small {
+    if small {
         d.w(control_px(4.)).h(control_px(16.)).flex_none()
     } else {
         d.w_full().h(zoom_px(4.))
-    };
+    }
+}
+fn track(m: &Meter, from: Option<&Meter>, small: bool, t: f32) -> Div {
+    let length = |a: f64, b: f64| relative((a + (b - a) * f64::from(t)) as f32);
+    let old = from.unwrap_or(m);
+    let mut d = rail(small);
     for (n, (before, current)) in [(old.total, m.total), (old.studio, m.studio)]
         .into_iter()
         .enumerate()
@@ -44,11 +47,16 @@ fn tracker(view: &Entity<Capacity>, wide: bool, w: &Window, cx: &App) -> Option<
     let s = view.read(cx);
     let style = s.state.style();
     let meters = &s.state.tracker().meters;
-    if !s.desktop() || meters.is_empty() || style == Style::Off || (wide != (style == Style::Bars))
-    {
+    if !s.desktop() || style == Style::Off || (wide != (style == Style::Bars)) {
         return None;
     }
-    let labels = meters.iter().map(|m| m.text.as_str()).collect::<Vec<_>>();
+    // Controls in the footer must stay put between pointer down and up.
+    // Leave the tracks empty until the sampler supplies genuine readings.
+    let labels = if meters.is_empty() {
+        vec!["Reading…"]
+    } else {
+        meters.iter().map(|m| m.text.as_str()).collect::<Vec<_>>()
+    };
     let text = labels.join("\n");
     let mut b = match style {
         Style::Button => {
@@ -75,7 +83,17 @@ fn tracker(view: &Entity<Capacity>, wide: bool, w: &Window, cx: &App) -> Option<
         .mb(zoom_px(4.)),
         Style::Off => return None,
     };
-    if style != Style::Button {
+    if style == Style::Compact && meters.is_empty() {
+        b = b.children((0..3).map(|_| rail(true)));
+    } else if style == Style::Bars && meters.is_empty() {
+        b = b.child(
+            col()
+                .w_full()
+                .gap(zoom_px(5.))
+                .child(small("Reading…"))
+                .child(rail(false)),
+        );
+    } else if style != Style::Button {
         let t = if cx.reduce_motion() || s.previous_meters.is_empty() {
             1.
         } else {

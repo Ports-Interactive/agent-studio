@@ -647,6 +647,12 @@ impl Studio {
             Event::HydrationFailed { id, error } => {
                 self.signal(Signal::Full(id, Err(error)), w, cx)
             }
+            #[cfg(not(target_family = "wasm"))]
+            Event::Offer {
+                chat_id,
+                run_id,
+                turn,
+            } => self.ws_mut().offer_handoff(chat_id, run_id, turn, None)?,
             Event::Follow { chat_id, run_id } => {
                 let ws = self.ws_mut();
                 ws.store.follow(&chat_id, &run_id)?;

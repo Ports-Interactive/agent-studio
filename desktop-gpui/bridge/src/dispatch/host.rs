@@ -244,13 +244,27 @@ pub(super) fn run(
             if run {
                 op.args["job"] = true.into();
                 let request = &op.args["request"];
-                work.gate.local(BridgeEvent::Follow {
-                    chat_id: request["conversationId"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_owned(),
-                    run_id: op.id.clone(),
-                });
+                let chat_id = request["conversationId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                let run_id = op.id.clone();
+                if request["takeOver"].is_null() {
+                    work.gate.local(BridgeEvent::Follow { chat_id, run_id });
+                } else {
+                    let turn = match studio_domain::decode(request["takeOver"].clone()) {
+                        Ok(turn) => turn,
+                        Err(e) => {
+                            work.complete(Err(e));
+                            return;
+                        }
+                    };
+                    work.gate.local(BridgeEvent::Offer {
+                        chat_id,
+                        run_id,
+                        turn,
+                    });
+                }
                 if platform.isolated
                     && let Err(e) = platform.materialize(&relay, &request["messages"]).await
                 {

@@ -55,6 +55,48 @@ mod tests {
         assert_eq!(matching(&closed, &args), Err(Error::Conflict));
     }
     #[test]
+    fn handoff_matches_the_previous_running_reply_and_the_proposed_pair() {
+        use studio_domain::{Message, Provider, Settings, new_id};
+        let connection = new_id();
+        let mut options = Settings {
+            provider: Provider::Claude,
+            connection_id: Some(connection.clone()),
+            ..Default::default()
+        };
+        let mut last = Message::reply(options.clone(), 1);
+        last.extra.insert("backgroundWait".into(), json!(8));
+        let chat = json!({"id":new_id(),"messages":[last]});
+        options.model = "sonnet".into();
+        let mut next = Message::reply(options.clone(), 5);
+        next.extra.insert("tookOver".into(), json!(last.id));
+        let user = Message::user("Next".into(), 4);
+        let args = json!({"connectionId":connection,"request":{
+            "assistantId":next.id,"agent":options,"runId":next.run_id,"conversationId":chat["id"],
+            "takeOver":{"runId":last.run_id, "wait":8, "messages":[user,next]}
+        }});
+        assert_eq!(matching(&chat, &args), Ok(()));
+        for (pointer, value) in [
+            ("/takeOver/runId", json!(new_id())),
+            ("/takeOver/wait", json!(0)),
+            ("/takeOver/messages/1/tookOver", json!(new_id())),
+            ("/takeOver/messages/0/role", json!("assistant")),
+            ("/takeOver/messages/1/id", json!(new_id())),
+            (
+                "/takeOver/messages/1/settings/connectionId",
+                json!(new_id()),
+            ),
+            ("/agent/model", json!("other")),
+            ("/takeOver/messages", json!([user])),
+        ] {
+            let mut bad = args.clone();
+            *bad["request"].pointer_mut(pointer).unwrap() = value;
+            assert!(matching(&chat, &bad).is_err(), "{pointer}");
+        }
+        let mut closed = chat;
+        closed["messages"][0]["status"] = json!("complete");
+        assert!(matching(&closed, &args).is_err());
+    }
+    #[test]
     fn two_operations_cannot_share_a_live_id() {
         let ids = Running::default();
         let id = studio_domain::new_id();
@@ -114,11 +156,8 @@ pub(crate) fn matching(chat: &Value, args: &Value) -> studio_relay::Result<()> {
         || req["agent"]["connectionId"] != *connection
         || last["role"] != "assistant"
         || last["status"] != "running"
-        || last["id"] != req["assistantId"]
-        || last["runId"] != req["runId"]
         || last["settings"]["connectionId"] != *connection
         || last["settings"]["provider"] != req["agent"]["provider"]
-        || last["settings"]["model"] != req["agent"]["model"]
         || chat["historyRevision"].as_u64().unwrap_or(0)
             != req["historyRevision"].as_u64().unwrap_or(0)
         || (chat["location"]["path"]
@@ -129,6 +168,32 @@ pub(crate) fn matching(chat: &Value, args: &Value) -> studio_relay::Result<()> {
             && !req["location"].is_null())
     {
         return Err(Error::Conflict);
+    }
+    if req["takeOver"].is_null() {
+        if last["id"] != req["assistantId"]
+            || last["runId"] != req["runId"]
+            || last["settings"]["model"] != req["agent"]["model"]
+        {
+            return Err(Error::Conflict);
+        }
+    } else {
+        // Only the old, still-running reply is on disk. Never manufacture
+        // the proposed turn in the replica to make the identity check pass.
+        let turn: studio_domain::Takeover =
+            studio_domain::decode(req["takeOver"].clone()).map_err(|_| Error::InvalidRequest)?;
+        let earlier = studio_domain::decode(last.clone()).map_err(|_| Error::InvalidRequest)?;
+        if req["takeOver"]["messages"][1]["settings"] != req["agent"]
+            || req["agent"]["provider"] != "claude"
+            || turn
+                .validate(
+                    &earlier,
+                    req["runId"].as_str().ok_or(Error::InvalidId)?,
+                    req["assistantId"].as_str().ok_or(Error::InvalidId)?,
+                )
+                .is_err()
+        {
+            return Err(Error::Conflict);
+        }
     }
     Ok(())
 }

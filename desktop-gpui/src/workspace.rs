@@ -169,6 +169,7 @@ pub(super) struct Workspace {
     calls: HashMap<String, Callback>,
     requests: HashMap<String, String>,
     running: HashMap<String, Task>,
+    handoffs: queue::Handoffs,
     loading: HashSet<String>,
     hydrated: storage::Hydrated,
     statuses: HashMap<String, Value>,
@@ -253,6 +254,7 @@ impl Workspace {
             calls: HashMap::new(),
             requests: HashMap::new(),
             running: HashMap::new(),
+            handoffs: Default::default(),
             loading: HashSet::new(),
             hydrated: Default::default(),
             statuses: HashMap::new(),
@@ -535,6 +537,9 @@ impl Studio {
             #[cfg(not(target_family = "wasm"))]
             Signal::Estimate(id, estimate) => {
                 let ws = self.ws_mut();
+                if ws.handoffs.estimate(&id, estimate) {
+                    return;
+                }
                 if let Some(chat_id) = ws.store.owner(&id).map(str::to_owned)
                     && let Some(chat) = ws.store.edit(&chat_id)
                     && let Some(m) = chat

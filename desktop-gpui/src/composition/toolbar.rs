@@ -21,6 +21,43 @@ pub(super) fn measure(text: &str, size: f32, w: &Window) -> f32 {
     )
     .ceil()
 }
+fn queued_preview(item: &domain::Queued) -> String {
+    // Display shorthand only. Bound preview work on long prompts without
+    // touching the actual text or attachments in the shared queue.
+    let mut out = String::new();
+    let mut space = false;
+    let mut count = 0;
+    for ch in item.text.chars() {
+        if ch.is_whitespace() {
+            space = !out.is_empty();
+            continue;
+        }
+        if space {
+            out.push(' ');
+            count += 1;
+            space = false;
+        }
+        if count >= 120 {
+            if count > 120 {
+                out.pop();
+            }
+            out.pop();
+            out.push('…');
+            break;
+        }
+        out.push(ch);
+        count += 1;
+    }
+    if out.is_empty() {
+        out.push_str("Image message");
+    }
+    let n = item.list("images").len();
+    if n > 0 {
+        out.push_str(&format!(" ({n} image{})", if n == 1 { "" } else { "s" }));
+    }
+    out
+}
+
 fn dim(button: Stateful<Div>, enabled: bool) -> Stateful<Div> {
     button.when(!enabled, |d| d.opacity(0.48).cursor_default().tab_index(-1))
 }
@@ -80,18 +117,19 @@ impl Studio {
     fn submit_button(&self, state: SendState, phone: bool, cx: &Context<Self>) -> Stateful<Div> {
         let p = palette();
         let stop = state.stop;
+        let waiting = state.busy && self.ws().can_take_over(&self.ws().active);
         let name = if state.stopping {
             "Stopping…"
         } else if stop {
             "Stop response"
-        } else if state.busy && !state.direct {
+        } else if state.busy && !waiting && !state.direct {
             "Queue message"
         } else {
             "Send message"
         };
         let tip = if !stop && state.direct {
             "Send to the running reply"
-        } else if !stop && state.busy {
+        } else if !stop && state.busy && !waiting {
             "Send after this reply"
         } else {
             name
@@ -105,15 +143,31 @@ impl Studio {
         } else {
             ButtonKind::Quiet
         };
-        let mut button = controls::command("submit", name, kind)
-            .relative()
-            .size(action_size(phone))
-            .flex_none()
-            .rounded(radius(11.))
-            .when_some(self.ws().inspect.as_ref(), |d, probe| {
-                d.child(probe.bounds("submit".into()))
-            })
-            .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx));
+        // The tooltip belongs to this action. Discard it when a click
+        // turns Send into Stop while the pointer remains over the button.
+        let mut button = controls::command(
+            if state.stopping {
+                "submit-stopping"
+            } else if stop {
+                "submit-stop"
+            } else if state.direct {
+                "submit-steer"
+            } else if state.busy && !waiting {
+                "submit-queue"
+            } else {
+                "submit"
+            },
+            name,
+            kind,
+        )
+        .relative()
+        .size(action_size(phone))
+        .flex_none()
+        .rounded(radius(11.))
+        .when_some(self.ws().inspect.as_ref(), |d, probe| {
+            d.child(probe.bounds("submit".into()))
+        })
+        .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx));
         if !enabled {
             button = button
                 .tab_index(-1)
@@ -455,54 +509,71 @@ impl Studio {
             let mut list = col()
                 .w_full()
                 .flex_none()
-                .gap(zoom_px(3.))
+                .gap(zoom_px(4.))
                 .id("pending-queue")
                 .max_h(w.fully_visible_bounds().size.height * 0.19)
                 .overflow_y_scroll();
             for pending in queued {
                 let id = pending.id.clone();
                 let held = pending.flag("held");
-                let text = if pending.text.is_empty() {
-                    pending
-                        .list("images")
-                        .first()
-                        .and_then(|i| i["name"].as_str())
-                        .unwrap_or("Image")
-                        .to_owned()
+                let sending = ws.handoffs.sending(&id);
+                let badge = if sending {
+                    "Sending now"
+                } else if held {
+                    "Not sent"
+                } else if ws.active_run().is_some() {
+                    "After this reply"
                 } else {
-                    pending
-                        .text
-                        .lines()
-                        .next()
-                        .unwrap_or("")
-                        .chars()
-                        .take(240)
-                        .collect()
+                    "Queued"
                 };
                 let item = row()
                     .w_full()
                     .flex_none()
-                    .gap(zoom_px(7.))
-                    .px(zoom_px(8.))
-                    .rounded(radius(9.))
-                    .bg(rgb(p.layer))
-                    .child(icon(if held { "pause" } else { "clock" }, 14., p.muted))
-                    .child(label(if held { "Held" } else { "Queued" }, 12., p.muted))
-                    .child(label(text, 12., p.sub).min_w_0().truncate().flex_1())
-                    .when(!pending.list("images").is_empty(), |d| {
-                        d.child(icon("image", 14., p.muted))
-                    })
+                    .gap(zoom_px(8.))
+                    .p(zoom_px(4.))
+                    .pl(zoom_px(10.))
+                    .rounded(radius(8.))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .bg(rgba(token_rgba("hover")))
                     .child(
+                        row()
+                            .flex_none()
+                            .h(ui_px(18.))
+                            .px(zoom_px(7.))
+                            .rounded_full()
+                            .bg(rgba(token_rgba(if held {
+                                "warning-soft"
+                            } else {
+                                "accent-soft"
+                            })))
+                            .child(
+                                label(
+                                    badge,
+                                    11.,
+                                    if held { p.orange } else { token("accent-text") },
+                                )
+                                .font_weight(FontWeight::SEMIBOLD),
+                            ),
+                    )
+                    .child(
+                        label(queued_preview(pending), 13., p.sub)
+                            .min_w_0()
+                            .truncate()
+                            .flex_1(),
+                    )
+                    .child(dim(
                         self.composer_button(
                             format!("unqueue-{id}"),
-                            "Return to composer",
+                            "Return queued message to the composer",
                             cx,
                             move |s, w, cx| s.take_back(&id, w, cx),
                         )
-                        .size(action_size(phone))
-                        .child(icon("x", 15., p.muted))
-                        .tooltip(|w, cx| Tooltip::new("Return to composer").build(w, cx)),
-                    );
+                        .size(control_px(if phone { 32. } else { 24. }))
+                        .child(icon("x", 13., p.muted))
+                        .tooltip(|w, cx| Tooltip::new("Return to the composer").build(w, cx)),
+                        !sending,
+                    ));
                 list = list.child(item);
             }
             area = area.child(list);

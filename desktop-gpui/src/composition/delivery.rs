@@ -107,6 +107,13 @@ pub(super) struct SendState {
     pub send: bool,
 }
 impl Workspace {
+    pub(in crate::workspace) fn steering_pending(&self, id: &str) -> bool {
+        self.writing
+            .delivery
+            .attempts
+            .get(id)
+            .is_some_and(|a| a.pending.is_some())
+    }
     fn responding(&self) -> Option<&Settings> {
         self.selected()?.running()?.settings.as_ref()
     }
@@ -127,7 +134,8 @@ impl Workspace {
             .and_then(|a| a.pending.as_deref());
         let stop = busy
             && (stopping || (!images && !uploads && (text.is_empty() || pending == Some(text))));
-        let send = self.writing.header.pending.is_none()
+        let send = !self.handoffs.active(&self.active)
+            && self.writing.header.pending.is_none()
             && !self.repos.locked(&self.active)
             && !self.revisions.locked(&self.active)
             && !uploads
@@ -196,7 +204,7 @@ impl Workspace {
             .extra
             .get("workflow")
             .filter(|f| !f["id"].is_string());
-        if self.active_run().is_some() {
+        if self.active_run().is_some() && !self.can_take_over(&self.active) {
             if self
                 .responding()
                 .is_some_and(|r| r.provider == Provider::Codex && r.flag("persistent"))
@@ -507,7 +515,10 @@ impl Studio {
             let from = ws.environment.clone();
             input.text = input.text.trim().into();
             match self.ws_mut().store.queue_input(&id, input, &from, millis()) {
-                Ok(_) => self.consume(&key, w, cx),
+                Ok(_) => {
+                    self.consume(&key, w, cx);
+                    self.reconcile_queues(w, cx);
+                }
                 Err(e) => self.writing_error(e, cx),
             }
             return;
@@ -554,6 +565,7 @@ impl Studio {
                     Err(e) if ws.active == id => s.writing_error(e, cx),
                     Err(e) => s.warn(e, cx),
                 }
+                s.reconcile_queues(w, cx);
                 cx.notify();
             },
         );

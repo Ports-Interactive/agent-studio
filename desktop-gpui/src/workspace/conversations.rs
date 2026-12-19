@@ -292,6 +292,9 @@ impl Studio {
         if !ws.ready || ws.sync.closing {
             return Err("Workspace unavailable.".into());
         }
+        if ws.handoffs.active(id) {
+            return Err("Sending queued message.".into());
+        }
         if let Some(e) = &ws.sync.fault {
             return Err(e.clone());
         }
@@ -562,6 +565,10 @@ impl Studio {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(event) = self.handoff_event(id, event, w, cx) else {
+            return;
+        };
+        let waiting = matches!(&event, RunEvent::BackgroundWait { .. });
         let request = matches!(
             &event,
             RunEvent::Question { .. }
@@ -613,6 +620,12 @@ impl Studio {
         } else if update.persisted() && update != Update::Clock {
             self.schedule_save(w, cx);
         }
+        if waiting {
+            if self.ws().active_run() == Some(id) {
+                self.update_hint(w, cx);
+            }
+            self.reconcile_queues(w, cx);
+        }
         if matches!(update, Update::SkillsChanged)
             && let Some(task) = self.ws().running.get(id)
         {
@@ -629,6 +642,9 @@ impl Studio {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.handoff_ended(run_id, &result, w, cx) {
+            return;
+        }
         let ws = self.ws_mut();
         let Some(task) = ws.running.remove(run_id) else {
             return;

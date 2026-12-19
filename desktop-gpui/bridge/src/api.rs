@@ -137,6 +137,12 @@ pub enum BridgeEvent {
         id: String,
         error: String,
     },
+    #[cfg(not(target_family = "wasm"))]
+    Offer {
+        chat_id: String,
+        run_id: String,
+        turn: Box<studio_domain::Takeover>,
+    },
     Follow {
         chat_id: String,
         run_id: String,

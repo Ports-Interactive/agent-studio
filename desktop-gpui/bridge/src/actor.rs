@@ -1143,9 +1143,11 @@ impl Session {
                         return Err(Error::WrongHost.to_string());
                     }
                     if cfg!(target_family = "wasm") || target != self.relay.environment() {
-                        let payload = serde_json::to_value(&run.chat)
-                            .map_err(|_| Error::InvalidRequest.to_string())?;
-                        self.replica.put_chat(payload).map_err(|e| e.to_string())?;
+                        if run.options.takeover.is_none() {
+                            let payload = serde_json::to_value(&run.chat)
+                                .map_err(|_| Error::InvalidRequest.to_string())?;
+                            self.replica.put_chat(payload).map_err(|e| e.to_string())?;
+                        }
                         loop {
                             let more = self
                                 .poll(local, sequence)

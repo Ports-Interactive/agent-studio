@@ -1,7 +1,9 @@
 //! Shared queued messages run on the owning computer, even if the sender
 //! has closed the viewer. No polling loop or mounted chat is required.
 use super::*;
+mod handoff;
 use domain::{QueueOwner, Queued};
+pub(super) use handoff::Handoffs;
 
 impl Workspace {
     pub(super) fn queue_owner(&self, chat: &Conversation) -> QueueOwner<'_> {
@@ -42,7 +44,13 @@ impl Studio {
         {
             return;
         }
-        let actions = ws.store.queue_actions(|chat| ws.queue_owner(chat));
+        let actions = ws.store.queue_actions(|chat| {
+            if ws.handoffs.active(&chat.id) {
+                QueueOwner::None
+            } else {
+                ws.queue_owner(chat)
+            }
+        });
         for id in actions.load {
             self.hydrate(id, cx);
         }
@@ -50,6 +58,9 @@ impl Studio {
         let restored = self.restore_held(w, cx);
         if restored || !actions.hold.is_empty() {
             self.flush(w, cx);
+        }
+        for (id, item) in actions.takeover {
+            self.try_handoff(id, item, w, cx);
         }
         for (id, item) in actions.send {
             if self.check_send(&id).is_err() || !self.ws().queue_connected(&id) {
@@ -69,6 +80,9 @@ impl Studio {
 
     pub(super) fn restore_held(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
         let ws = self.ws_mut();
+        if ws.handoffs.active(&ws.active) {
+            return false;
+        }
         let items = ws.store.take_held(&ws.active, &ws.environment);
         if items.is_empty() {
             return false;
@@ -94,7 +108,7 @@ impl Studio {
 
     pub(super) fn take_back(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
         let ws = self.ws_mut();
-        if !ws.store.queue(&ws.active).any(|q| q.id == id) {
+        if ws.handoffs.sending(id) || !ws.store.queue(&ws.active).any(|q| q.id == id) {
             return;
         }
         if let Some(item) = ws.store.unqueue(id) {

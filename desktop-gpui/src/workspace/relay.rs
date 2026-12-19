@@ -45,7 +45,7 @@ pub(super) struct Link {
     #[cfg(target_family = "wasm")]
     draft_guard: Option<studio_relay::DraftGuard>,
     #[cfg(target_family = "wasm")]
-    draft_submitted: HashMap<String, u64>,
+    draft_receipts: studio_relay::DraftReceipts,
     sent_drafts: u64,
 }
 impl Link {
@@ -77,7 +77,8 @@ impl Link {
                 revision,
             })?;
             #[cfg(target_family = "wasm")]
-            self.draft_submitted.insert(key, draft.updated_at);
+            self.draft_receipts
+                .submitted(revision, key, draft.updated_at);
         }
         self.sent_drafts = revision;
         Ok(changed)
@@ -543,6 +544,8 @@ impl Studio {
                 let key = ws.key();
                 let before = ws.drafts.text(&key).to_owned();
                 let mut next_drafts = ws.drafts.clone();
+                #[cfg(target_family = "wasm")]
+                let mut settled = Vec::new();
                 for draft in drafts {
                     #[cfg(target_family = "wasm")]
                     let key = draft["key"].as_str().map(str::to_owned);
@@ -551,7 +554,7 @@ impl Studio {
                     if let Some(key) = key
                         && next_drafts.edit_base(&key).is_none()
                     {
-                        ws.link.draft_submitted.remove(&key);
+                        settled.push(key);
                     }
                 }
                 let removed = remove
@@ -673,6 +676,10 @@ impl Studio {
                 }
                 ws.update_comparisons();
                 ws.drafts = next_drafts;
+                #[cfg(target_family = "wasm")]
+                for key in settled {
+                    ws.link.draft_receipts.received(&key);
+                }
                 #[cfg(not(target_family = "wasm"))]
                 if let Some(ack) = ws.link.received(&ws.store, changes_id) {
                     ws.link.send(ack)?;
@@ -777,6 +784,7 @@ impl Studio {
                 if ws.sync.drafting == Some(revision) {
                     // Retry all edits since the last actual IndexedDB commit.
                     ws.link.sent_drafts = ws.sync.drafted;
+                    ws.link.draft_receipts.completed(revision, false);
                     self.signal(Signal::DraftsSaved(revision, Err(error)), w, cx);
                 }
             }
@@ -786,10 +794,17 @@ impl Studio {
             }
             Event::DraftsSaved(rev) => {
                 #[cfg(target_family = "wasm")]
-                if rev == self.ws().drafts.revision()
-                    && let Some(guard) = &self.ws().link.draft_guard
                 {
-                    guard.saved();
+                    let ws = self.ws_mut();
+                    if ws.sync.drafting != Some(rev) {
+                        return Ok(());
+                    }
+                    ws.link.draft_receipts.completed(rev, true);
+                    if rev == ws.drafts.revision()
+                        && let Some(guard) = &ws.link.draft_guard
+                    {
+                        guard.saved();
+                    }
                 }
                 self.signal(Signal::DraftsSaved(rev, Ok(())), w, cx)
             }

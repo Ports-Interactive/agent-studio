@@ -1,0 +1,145 @@
+//! An authenticated page can have a cache write in flight while the
+//! reader changes the draft again. Keep both possible local versions
+//! until the editor receives the corresponding authoritative entry.
+use super::*;
+
+/// Timestamps only, owned by one viewer session, never published or
+/// shared across pages. The bridge batches all edited keys per revision.
+#[derive(Default)]
+pub struct DraftReceipts {
+    revision: Option<u64>,
+    committed: BTreeMap<String, u64>,
+    writing: BTreeMap<String, u64>,
+}
+impl DraftReceipts {
+    pub fn submitted(&mut self, revision: u64, key: String, stamp: u64) {
+        if self.revision != Some(revision) {
+            self.revision = Some(revision);
+            self.writing.clear();
+        }
+        self.writing.insert(key, stamp);
+    }
+
+    pub fn completed(&mut self, revision: u64, saved: bool) {
+        if self.revision != Some(revision) {
+            return;
+        }
+        self.revision = None;
+        if saved {
+            self.committed.extend(std::mem::take(&mut self.writing));
+        } else {
+            self.writing.clear();
+        }
+    }
+
+    pub fn received(&mut self, key: &str) {
+        self.committed.remove(key);
+        self.writing.remove(key);
+    }
+
+    /// Use the existing local journal fields. The last committed item
+    /// may be newer than the server base but older than a pending write.
+    pub fn departure(&self, mut row: Value, before: Option<u64>) -> Value {
+        if let Some(key) = row["key"].as_str() {
+            let base = before.max(self.committed.get(key).copied());
+            let sent = self.writing.get(key);
+            row["before"] = json!(base);
+            row["submitted"] = json!(sent);
+        }
+        row
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reload(key: &str, text: &str, at: u64, row: Value) -> Drafts {
+        let mut cached = Drafts::default();
+        let mut old = entry(key, text, at, &Value::Null);
+        old["shared"] = at.into();
+        cached.restore_entry(&old, false);
+        cached.resume_pending(pending(&row).unwrap()).unwrap();
+        cached
+    }
+
+    #[test]
+    fn a_clear_supersedes_both_the_last_cache_commit_and_the_replacement_in_flight() {
+        let t = now();
+        let key = format!("scratch:{}", Uuid::new_v4());
+        let mut log = DraftReceipts::default();
+        // The same order as an edit delivered just before a delayed relay receipt:
+        // cache A, submit B, clear in the next key event, reload before B commits.
+        log.submitted(5, key.clone(), t);
+        log.completed(5, true);
+        log.submitted(6, key.clone(), t + 1);
+        let row = log.departure(json!({"key":key,"text":"","updatedAt":t+2}), Some(0));
+        for (at, body) in [(t, "A"), (t + 1, "B")] {
+            let cached = reload(&key, body, at, row.clone());
+            assert!(
+                !cached.has(&key),
+                "Clearing after a replacement must not restore {body}"
+            );
+            assert_eq!(cached.save(&key).unwrap()["shared"], at);
+            assert_eq!(cached.save(&key).unwrap()["updatedAt"], t + 2);
+        }
+        // An independent tab's intervening or newer entry still wins.
+        for at in [t - 1, t + 3] {
+            assert!(reload(&key, "Sibling", at, row.clone()).has(&key));
+        }
+    }
+
+    #[test]
+    fn a_receipt_only_retires_its_own_draft_in_a_batch() {
+        let t = now();
+        let first = format!("chat:{}", Uuid::new_v4());
+        let second = format!("scratch:{}", Uuid::new_v4());
+        let clear = |log: &DraftReceipts, key: &str| {
+            log.departure(json!({"key":key,"text":"","updatedAt":t+3}), Some(0))
+        };
+        let mut page = DraftReceipts::default();
+        for (rev, stamp) in [(1, t), (2, t + 1)] {
+            for key in [&first, &second] {
+                page.submitted(rev, key.clone(), stamp);
+            }
+            if rev == 1 {
+                page.completed(rev, true);
+            }
+        }
+        let new_page = DraftReceipts::default();
+        page.received(&first);
+        for stamp in [t, t + 1] {
+            assert!(reload(&first, "A", stamp, clear(&page, &first)).has(&first));
+            assert!(!reload(&second, "B", stamp, clear(&page, &second)).has(&second));
+            assert!(reload(&second, "B", stamp, clear(&new_page, &second)).has(&second));
+        }
+        page.completed(2, true);
+        assert!(reload(&first, "A", t + 1, clear(&page, &first)).has(&first));
+        assert!(!reload(&second, "B", t + 1, clear(&page, &second)).has(&second));
+    }
+
+    #[test]
+    fn failed_stale_and_unrelated_saves_never_promote_a_version() {
+        let t = now();
+        let key = format!("chat:{}", Uuid::new_v4());
+        let other = format!("scratch:{}", Uuid::new_v4());
+        let clear = |log: &DraftReceipts, key: &str| {
+            log.departure(json!({"key":key,"text":"","updatedAt":t+3}), Some(0))
+        };
+        let mut log = DraftReceipts::default();
+        log.submitted(1, key.clone(), t);
+        log.completed(1, true);
+        log.submitted(2, key.clone(), t + 1);
+        log.completed(1, true);
+        log.completed(2, false);
+        log.submitted(3, key.clone(), t + 2);
+        log.completed(2, true);
+        assert!(!reload(&key, "A", t, clear(&log, &key)).has(&key));
+        assert!(reload(&key, "Sibling", t + 1, clear(&log, &key)).has(&key));
+        assert!(reload(&other, "Other", t, clear(&log, &other)).has(&other));
+        log.received(&key);
+        log.completed(3, true);
+        assert!(reload(&key, "Dismissed", t + 2, clear(&log, &key)).has(&key));
+        assert!(reload(&key, "Obsolete", t, clear(&DraftReceipts::default(), &key)).has(&key));
+    }
+}

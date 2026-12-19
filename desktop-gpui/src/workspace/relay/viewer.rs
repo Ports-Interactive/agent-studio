@@ -8,11 +8,7 @@ impl Workspace {
             .into_iter()
             .map(|draft| {
                 let before = ws.drafts.edit_base(&draft.key);
-                let sent = ws.link.draft_submitted.get(&draft.key);
-                let mut row = json!(draft);
-                row["before"] = json!(before);
-                row["submitted"] = json!(sent);
-                row
+                ws.link.draft_receipts.departure(json!(draft), before)
             })
             .collect()
     }

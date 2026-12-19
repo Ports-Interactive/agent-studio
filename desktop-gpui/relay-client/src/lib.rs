@@ -19,6 +19,8 @@ mod transport;
 mod wire;
 mod workflows;
 pub use drafts::merge_drafts;
+#[cfg(target_family = "wasm")]
+pub use drafts::receipts::DraftReceipts;
 pub use images::{image_hash, image_reference, image_type};
 pub use jobs::{
     ConnectionStatus, EventCursor, Job, JobStatus, Presence, execution_host, job_target,

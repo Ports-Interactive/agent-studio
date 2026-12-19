@@ -6,6 +6,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use uuid::Uuid;
 use web_time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(any(test, target_family = "wasm"))]
+pub(crate) mod receipts;
+
 const RETENTION_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 const JS_INTEGER: u64 = (1 << 53) - 1;
 

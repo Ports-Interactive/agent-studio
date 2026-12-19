@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { build, environment } from './qa.mjs';
 
 const probes = new Map([
+  ['--previews', 'preview_tests::revision_previews_finish_with_four_distinct_frames'],
   ['--consoles', 'console::tests::real_windows_consoles_run_the_code_in_the_folder_and_stay_open'],
   ['--icons', 'site_icons::tests::reads_the_icons_real_sites_serve'],
   ['--plugins', 'plugins::tests::real_installed_cli_plugin_lifecycle'],

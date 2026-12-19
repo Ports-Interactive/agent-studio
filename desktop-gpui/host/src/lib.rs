@@ -24,6 +24,8 @@ mod interruption;
 mod ipc;
 mod isolation;
 mod legacy_backup;
+#[cfg(test)]
+mod preview_tests;
 mod profile;
 mod receipts;
 mod recovered;

@@ -412,7 +412,20 @@ pub(super) fn prepare(root: &Path) -> Result<PathBuf, String> {
     ] {
         ensure_dir(&root.join(directory))?;
     }
+    #[cfg(windows)]
+    prepare_local_app_data(&root.join("home"))?;
     Ok(root)
+}
+
+// Chromium resolves the system's Local AppData known folder to check that
+// an explicit debugging profile is separate from the default one. A brand
+// new USERPROFILE may not have the folder yet, even when LOCALAPPDATA is
+// already set. Keep the provider directories and the browser sandbox intact.
+#[cfg(windows)]
+pub(super) fn prepare_local_app_data(home: &Path) -> Result<(), String> {
+    let app_data = home.join("AppData");
+    ensure_dir(&app_data)?;
+    ensure_dir(&app_data.join("Local"))
 }
 
 /// The writer owns host.lock until it exits. Hold a second lease in the
@@ -802,6 +815,19 @@ mod tests {
             fs::read(profile.path().join("workspace.json")).unwrap(),
             b"saved"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn fresh_profiles_seed_the_browser_known_folder_and_refuse_obstructions() {
+        let area = tempfile::tempdir().unwrap();
+        let root = prepare(area.path()).unwrap();
+        let local = root.join("home/AppData/Local");
+        assert!(plain(&local, true));
+        fs::remove_dir(&local).unwrap();
+        fs::write(&local, b"keep").unwrap();
+        assert!(prepare(&root).is_err());
+        assert_eq!(fs::read(&local).unwrap(), b"keep");
     }
 
     #[test]

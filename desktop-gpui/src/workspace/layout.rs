@@ -403,7 +403,7 @@ impl Studio {
             })
             .when(!retry, |d| {
                 d.child(self.symbol("close-warning", "Dismiss", "x", cx, |s, _, _| {
-                    s.ws_mut().warning = None
+                    s.ws_mut().dismiss_warning()
                 }))
             })
     }
@@ -522,7 +522,7 @@ impl Studio {
                 frame = frame.child(self.notice(e, true, cx));
             } else if let Some(e) = ws.workflow_view().and_then(|v| v.read(cx).save_error()) {
                 frame = frame.child(self.notice(e, true, cx));
-            } else if let Some(e) = &ws.warning {
+            } else if let Some(e) = ws.current_warning() {
                 frame = frame.child(self.notice(e, false, cx));
             }
             frame = frame.children(self.flow_notice(cx));
@@ -736,7 +736,7 @@ impl Studio {
             "reports":ws.reports.as_ref().map(|r|r.view.read(cx).report()),
             "workflows":ws.workflow_view().map(|v|v.read(cx).report()),
             "ready":ws.ready,"relay":ws.link.status().map(|phase|format!("{phase:?}")),
-            "error":ws.error.is_some(),"warning":ws.warning.is_some(),"failedSave":ws.sync.fault.is_some()||ws.sync.draft_fault.is_some(),
+            "error":ws.error.is_some(),"warning":ws.current_warning().is_some(),"failedSave":ws.sync.fault.is_some()||ws.sync.draft_fault.is_some(),
             "saving":ws.saving()||ws.store.unsaved(),"running":ws.running.len(),"chats":ws.store.order().len(),
             "panel":ws.panel.is_some(),"page":format!("{:?}",ws.page),"drawer":self.drawer,
             "messages":ws.selected().map_or(0,|c|c.messages.len()),"available":ws.statuses.values().filter(|v|v["auth"]=="ready").count(),

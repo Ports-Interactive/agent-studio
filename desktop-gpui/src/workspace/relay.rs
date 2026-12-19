@@ -733,7 +733,11 @@ impl Studio {
             Event::Image { id, result } => {
                 self.loaded_image(id, result, cx);
             }
-            Event::Error(e) => return Err(e),
+            Event::Error(e) => {
+                if !self.ws_mut().link.sync.reported(&e) {
+                    return Err(e);
+                }
+            }
         }
         cx.notify();
         Ok(())

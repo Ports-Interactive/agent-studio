@@ -10,11 +10,34 @@ pub(super) struct SyncPanel {
     #[cfg(target_family = "wasm")]
     previous: handoff::Previous,
     status: SyncStatus,
+    warning: Option<String>,
     review: Option<String>,
     problem: Option<String>,
     feedback: Option<String>,
 }
 impl SyncPanel {
+    // A poll problem is also emitted as a one-shot bridge error. Keep that
+    // banner with the poll it belongs to so recovery cannot dismiss another
+    // subsystem's warning or leave a stale relay error in the chat.
+    pub(super) fn reported(&mut self, message: &str) -> bool {
+        if self.status.problem.is_some_and(|error| {
+            !self.status.fleet_conflict && !error.transient() && error.to_string() == message
+        }) {
+            self.warning = Some(message.to_owned());
+            true
+        } else {
+            false
+        }
+    }
+    fn observe(&mut self, status: SyncStatus) -> bool {
+        if !status.fleet_conflict && self.status.fleet_conflict {
+            self.problem = None;
+        }
+        let cleared = (status.problem != self.status.problem || status.fleet_conflict)
+            && self.warning.take().is_some();
+        self.status = status;
+        cleared
+    }
     fn active(&self, id: &str) -> bool {
         self.review.as_deref() == Some(id)
     }
@@ -75,6 +98,19 @@ impl SyncPanel {
     }
 }
 
+impl Workspace {
+    pub(in crate::workspace) fn current_warning(&self) -> Option<&str> {
+        self.warning
+            .as_deref()
+            .or(self.link.sync.warning.as_deref())
+    }
+    pub(in crate::workspace) fn dismiss_warning(&mut self) {
+        if self.warning.take().is_none() {
+            self.link.sync.warning = None;
+        }
+    }
+}
+
 impl Studio {
     pub(in crate::workspace) fn relay_sync_status(
         &mut self,
@@ -85,12 +121,10 @@ impl Studio {
         if !ws.link.connected() {
             return;
         }
-        let panel = &mut ws.link.sync;
-        if !status.fleet_conflict && panel.status.fleet_conflict {
-            panel.problem = None;
-        }
-        panel.status = status;
-        if ws.page == Page::Connections || ws.panel == Some(Panel::Relay) {
+        if ws.link.sync.observe(status)
+            || ws.page == Page::Connections
+            || ws.panel == Some(Panel::Relay)
+        {
             cx.notify()
         }
     }
@@ -619,4 +653,37 @@ impl Studio {
 }
 fn locked_button(button: Stateful<Div>) -> Stateful<Div> {
     button.cursor_default().tab_stop(false).opacity(0.55)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SyncPanel, SyncStatus};
+    use studio_relay::Error;
+
+    #[test]
+    fn only_poll_warnings_expire_with_recovery() {
+        let mut panel = SyncPanel::default();
+        let message = Error::InvalidResponse.to_string();
+        let mut status = SyncStatus {
+            problem: Some(Error::InvalidResponse),
+            ..Default::default()
+        };
+        assert!(!panel.reported(&message));
+        assert!(!panel.observe(status.clone()));
+        assert!(!panel.reported("An unrelated warning"));
+        assert!(panel.reported(&message));
+        status.remaining = 1;
+        assert!(!panel.observe(status.clone()));
+        assert_eq!(panel.warning.as_ref(), Some(&message));
+        assert!(panel.observe(SyncStatus::default()));
+        assert!(panel.warning.is_none());
+        assert!(!panel.reported(&message));
+        status.fleet_conflict = true;
+        panel.observe(status.clone());
+        assert!(!panel.reported(&message));
+        status.fleet_conflict = false;
+        status.problem = Some(Error::Network);
+        panel.observe(status);
+        assert!(!panel.reported(&Error::Network.to_string()));
+    }
 }

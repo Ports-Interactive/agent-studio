@@ -297,12 +297,24 @@ export async function exerciseViewer(desktop) {
         'Reject bad workspace key',
       );
       assert.equal((await state()).chats, 0);
+      const nextPage = process.argv.includes('--chat-collisions') ? relay.pauseMetadata(true, 'chats', 1) : undefined;
       await login(relay.key);
+      if (nextPage) {
+        const { interruptedRead } = await import('../src/administration/qa/collisions.mjs');
+        await interruptedRead({ relay, name, page, nextPage, shot: screen, until }, desktop.saved().chats.length);
+      }
       const ready = await until(
         (s) => s.ready && s.available === 4 && s.models > 0,
         'Receive fleet',
       );
       await screen('welcome');
+      if (nextPage) {
+        const { collision } = await import('../src/administration/qa/collisions.mjs');
+        await collision({ relay, name, page, desktop, saved: desktop.saved, press: button,
+          shot: screen, until, raw: text => page.keyboard.insertText(text) });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--viewer-handoff')) {
         const { transfer } = await import('../src/administration/qa/transfer.mjs');
         await transfer({ relay, name, page, desktop, press: button, shot: screen, until });

@@ -620,6 +620,10 @@ async function paired() {
       const { beforeTransfer } = await import('../src/administration/qa/transfer.mjs');
       await beforeTransfer({ press, send, until });
     }
+    if (process.argv.includes('--chat-collisions')) {
+      const { prepareCollisions } = await import('../src/administration/qa/collisions.mjs');
+      await prepareCollisions({ press, send, until, saved });
+    }
     if (process.argv.includes('--relay-versions')) {
       const { prepareVersions } = await import('../src/administration/qa/versions.mjs');
       await prepareVersions({ relay, press, send, attachments, until });
@@ -637,6 +641,12 @@ async function paired() {
         raw: text => desktop.type(handle,text,10),
         until: async (...args) => { await until(...args); return frame.state; } });
       return;
+    }
+    if (process.argv.includes('--chat-collisions') && !process.argv.includes('--web-only')) {
+      const { collision } = await import('../src/administration/qa/collisions.mjs');
+      await collision({ relay, name: 'desktop', press, saved, input, shot, raw: text => desktop.type(handle, text, 16),
+        until: async (...args) => { await until(...args); return frame.state; } });
+      if (process.argv.includes('--native-only')) return;
     }
     if (process.argv.includes('--relay-versions') && !process.argv.includes('--web-only')) {
       const { desktopVersions } = await import('../src/administration/qa/versions.mjs');
@@ -1216,6 +1226,7 @@ try {
     process.argv.includes('--persistent') || process.argv.includes('--model-snapshot') ||
     process.argv.includes('--own-turns') || process.argv.includes('--unclaimed') ||
     process.argv.includes('--viewer-handoff') ||
+    process.argv.includes('--chat-collisions') ||
     process.argv.includes('--folders') ||
     process.argv.includes('--composition') ||
     process.argv.includes('--contexts') ||
@@ -1413,6 +1424,7 @@ try {
         '--relay-jobs',
         '--relay-versions',
         '--viewer-handoff',
+        '--chat-collisions',
         '--portability',
         '--screens',
         '--reports',

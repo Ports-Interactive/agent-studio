@@ -53,15 +53,21 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
     if (!req.url.startsWith('/v1/') && serve) return serve(req, res);
     const route = req.method + ' ' + req.url.split('?')[0];
     counts.set(route, (counts.get(route) ?? 0) + 1);
+    let dropPage = false;
     if (
       pauseMeta &&
       !pauseMeta.pending &&
       route === pauseMeta.route &&
-      Boolean(req.headers['user-agent']?.includes('Mozilla')) === pauseMeta.web
+      Boolean(req.headers['user-agent']?.includes('Mozilla')) === pauseMeta.web &&
+      pauseMeta.skip-- === 0
     ) {
       const held = pauseMeta;
       held.pending = true;
+      res.once('finish', () => {
+        held.status = res.statusCode;
+      });
       await held.resume;
+      dropPage = held.dropPage;
     }
     if (offline) return res.writeHead(503, { 'Content-Type': 'application/json' }).end('{}');
     if (req.url.startsWith('/v1/workspace-admin')) {
@@ -177,8 +183,8 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
           response.on('end', () => res.writeHead(503).end('{}'));
           return;
         }
-        if (fault === 'omit-chat' && route === 'POST /v1/state/chats') {
-          fault = '';
+        if ((fault === 'omit-chat' || dropPage) && route === 'POST /v1/state/chats') {
+          if (fault === 'omit-chat') fault = '';
           let body = '';
           response.setEncoding('utf-8');
           response.on('data', (chunk) => {
@@ -224,13 +230,17 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
     },
     // Stop a single targeted poll without blocking the other client or the
     // relay worker. A test can now queue a save against the previous revision.
-    pauseMetadata(web, endpoint = 'meta') {
-      if (!['meta', 'revision'].includes(endpoint)) throw new Error('Unexpected probe route');
+    pauseMetadata(web, endpoint = 'meta', skip = 0) {
+      if (!['meta', 'revision', 'chats', 'patch'].includes(endpoint))
+        throw new Error('Unexpected probe route');
       if (pauseMeta) throw new Error('A metadata poll is already held');
       const { promise, resolve } = Promise.withResolvers();
       const held = {
         web,
-        route: 'GET /v1/state/' + endpoint,
+        route: (['chats', 'patch'].includes(endpoint) ? 'POST ' : 'GET ') + '/v1/state/' + endpoint,
+        skip,
+        dropPage: false,
+        status: undefined,
         pending: false,
         resume: promise,
         release() {

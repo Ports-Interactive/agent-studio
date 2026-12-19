@@ -301,6 +301,12 @@ export async function exerciseViewer(desktop) {
         'Receive fleet',
       );
       await screen('welcome');
+      if (desktop.historyData) {
+        const { viewerRevision } = await import('./revisions.mjs');
+        await viewerRevision({ desktop, state, shot: screen, press: button, name, until, type });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--titles')) {
         const {titles}=await import('./titles.mjs');
         await titles({name, state, press:button, until, saved:desktop.saved, shot:screen,

@@ -39,8 +39,9 @@ const dir = fixture
   ? resolve(top, '../artifacts/qa', fixture.split('=')[1])
   : join(out, 'workspace');
 const revision = process.argv.find(a=>/^--revision=(fork|imports|files|rewind)$/.test(a))?.split('=')[1];
+const viewerRevisions = process.argv.includes('--viewer-revisions');
 let historyData;
-if (revision) {
+if (revision || viewerRevisions) {
   assert(!fixture, 'History tests require a new isolated profile');
   const {createHistory} = await import('../host/history.mjs');
   historyData = await createHistory(dir);
@@ -58,6 +59,12 @@ assert.equal(cli, join(dir, 'cli'));
 if (process.argv.includes('--titles')) {
   assert(!fixture, 'Requires a fresh isolated profile');
   writeFileSync(join(profile, '.fixture-metadata'), '1', {flag:'wx'});
+}
+const checkCapacity = process.argv.includes('--capacity');
+if (checkCapacity) {
+  assert(!fixture, 'Capacity requires a fresh isolated profile');
+  const { stageCapacity } = await import('../src/capacity/qa/fixture.mjs');
+  stageCapacity(profile);
 }
 let selectedCli = cli;
 if (process.argv.includes('--contexts')) {
@@ -496,7 +503,7 @@ async function paired() {
     } else if (process.argv.includes('--workflow')) {
       const { exerciseWorkflows } = await import('./workflow-journey.mjs');
       await exerciseWorkflows({ relay, out, until, press, shot });
-    } else await exerciseViewer({ relay, out, until, press, send, saved, shot, navigation, sample });
+    } else await exerciseViewer({ relay, out, until, press, send, saved, shot, navigation, sample, historyData });
     if (accounts && !process.argv.includes('--web-only')) await accounts.unlinkAccount(session);
   } finally {
     await relay.close();
@@ -937,7 +944,10 @@ try {
   await start();
   await shot('welcome');
   if (process.argv.includes('--start') || process.argv.includes('--window')) await secondInstance();
-  if (revision) {
+  if (checkCapacity) {
+    const { capacity } = await import('./capacity.mjs');
+    await capacity({ profile, state: () => frame.state, press, until, type, input, shot });
+  } else if (revision) {
     const {revision: exercise} = await import('./revisions.mjs');
     await exercise(revision,historyData,{profile, state:()=>frame.state, saved, press, until, shot, type, input});
   } else if (process.argv.includes('--window')) {
@@ -969,6 +979,7 @@ try {
   } else if (process.argv.includes('--images')) {
     await attachments();
   } else if (
+    viewerRevisions ||
     process.argv.includes('--folders') ||
     process.argv.includes('--composition') ||
     process.argv.includes('--contexts') ||
@@ -1133,7 +1144,7 @@ try {
   }
   await shutdown();
   if (
-    !revision && !process.argv.some((arg) =>
+    !checkCapacity && !revision && !viewerRevisions && !process.argv.some((arg) =>
       [
         '--start',
         '--folders',

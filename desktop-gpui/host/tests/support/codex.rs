@@ -5,6 +5,9 @@ use crate::id;
 use serde_json::{json, Value};
 use std::io::{self, BufRead};
 
+#[path = "history.rs"]
+mod history;
+
 fn models(page: &Value) -> Value {
     if page.is_null() {
         json!({"data":[{
@@ -193,6 +196,9 @@ impl Server {
             self.proposed_plan(true);
         } else if planning && latest.contains("[partial-plan]") {
             self.proposed_plan(false);
+        } else if latest.contains("[file-edits]") {
+            self.update("item/completed", history::edit());
+            self.finish();
         } else if latest.contains("[question]") {
             self.ask("question","item/tool/requestUserInput",json!({"questions":[{
                 "id":"paint","header":"Color","question":"Choose one",
@@ -267,6 +273,9 @@ impl Server {
         let method = message["method"].as_str().unwrap_or_default();
         match method {
             "initialize" => answer(json!({"userAgent":"codex-cli/1.2.3"})),
+            "thread/list" | "thread/read" | "thread/turns/list" => {
+                answer(history::response(method, params));
+            }
             "model/list" => answer(models(&params["cursor"])),
             "config/read" => answer(json!({
                 "config":{"model":"fixture","model_reasoning_effort":"medium","project_doc_max_bytes":65536}

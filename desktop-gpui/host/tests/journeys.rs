@@ -14,6 +14,8 @@ mod gemini;
 mod pages;
 #[path = "repository/journey.rs"]
 mod repository;
+#[path = "revisions/journey.rs"]
+mod revisions;
 
 use serde_json::{json, Value};
 use std::{
@@ -46,6 +48,14 @@ fn main() {
         Some("--project") => {
             let profile = args.next().expect("new QA profile");
             println!("{}", repository::seed(Path::new(&profile)));
+            return;
+        }
+        Some("--history") => {
+            revisions::prepare(Path::new(&args.next().expect("new QA directory")));
+            return;
+        }
+        Some("--check-history") => {
+            revisions::journey();
             return;
         }
         Some("--terminal-fixture") => {
@@ -129,6 +139,7 @@ fn main() {
         .contains("separate profile"));
 
     support::stage(&cli);
+    revisions::journey();
     let host = Client::start_with_cli_dir(&profile, &cli).unwrap();
     assert_eq!(call(&host, "get_installation", json!({})), installation);
     assert_eq!(call(&host, "load_workspace", json!({})), saved);

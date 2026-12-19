@@ -38,7 +38,7 @@ fn under(root: &Path, path: &Path) -> bool {
     path != root && path.starts_with(root)
 }
 
-fn safe(relative: &Path) -> bool {
+pub(super) fn safe(relative: &Path) -> bool {
     relative.components().all(|component| {
         let Component::Normal(part) = component else {
             return false;
@@ -58,7 +58,7 @@ fn exists(path: &Path) -> Result<bool, String> {
 
 /// Validate components before opening a target or allowing Git to create it.
 /// A canonicalize-only check misses a redirection in a missing tree's parent.
-fn directories(root: &Path, path: &Path) -> Checked {
+pub(super) fn directories(root: &Path, path: &Path) -> Checked {
     let relative = path.strip_prefix(root).map_err(|_| OUTSIDE)?;
     if !safe(relative) {
         return Err(OUTSIDE.into());

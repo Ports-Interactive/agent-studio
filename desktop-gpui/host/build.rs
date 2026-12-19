@@ -249,6 +249,20 @@ fn mirror(from: &Path, to: &Path) {
             match file.file_name().and_then(|n| n.to_str()) {
                 Some("worktrees.rs") => repository(&mut text, false),
                 Some("chats.rs") if from.ends_with("worktrees") => repository(&mut text, true),
+                Some("imports.rs") => import_history(&mut text),
+                Some("claude.rs") if from.ends_with("imports") => {
+                    guard(&mut text, "sessions", " if !crate::profile::revisions::history(&root.join(\"projects\")) { return Vec::new(); }");
+                    guard(&mut text, "desktop_roots", " if crate::profile::cli_directory().is_some() { return Vec::new(); }");
+                    replace_once(&mut text, "let Ok(files) = std::fs::read_dir(folder.path()) else {",
+                        "if !crate::profile::revisions::history(&folder.path()) { continue; } let Ok(files) = std::fs::read_dir(folder.path()) else {");
+                    replace_once(&mut text, "let Ok(metadata) = file.metadata() else {",
+                        "if !crate::profile::revisions::file(&file.path()) { continue; } let Ok(metadata) = file.metadata() else {");
+                },
+                Some("undo.rs") => {
+                    replace_once(&mut text, "let root = folder", "crate::profile::revisions::folder(&folder)?; let root = folder");
+                    replace_once(&mut text, "let bytes = read(&path)?.ok_or(", "if !crate::profile::revisions::file(&path) { return Err(\"No complete Undo checkpoint is available on this computer for that response.\".into()); } let bytes = read(&path)?.ok_or(");
+                    replace_once(&mut text, "if record.files.is_empty() {", "crate::profile::revisions::folder(&record.root)?; if record.files.is_empty() {");
+                },
                 Some("panics.rs") => {
                     assert_eq!(text.matches("at.file()").count(), 1);
                     text = text.replace("at.file()", "crate::source_file(at.file())");
@@ -301,6 +315,22 @@ fn mirror(from: &Path, to: &Path) {
             write(&output, fs::read(&file).unwrap());
         }
     }
+}
+
+fn import_history(text: &mut String) {
+    *text = text.replace("\r\n", "\n");
+    guard(text, "transcript_in", " if !crate::profile::revisions::history(&root.join(\"projects\")) || !crate::profile::revisions::file(path) { return None; }");
+    replace_once(text, "let environment = self.environment(source)?.clone();",
+        "if !crate::profile::revisions::available(cwd) { return None; } let environment = self.environment(source)?.clone();");
+    replace_once(text, "let file = std::fs::File::open(path).ok()?;",
+        "if !crate::profile::revisions::image(&path) { return None; } let file = std::fs::File::open(path).ok()?;");
+    // A later source must never evict opaque keys that a person just selected
+    // in a large listing. Refresh only this source, keeping its siblings intact.
+    replace_once(
+        text,
+        "if catalog_entries.len() > 200_000 {\n            catalog_entries.clear();\n        }",
+        "catalog_entries.retain(|_, entry| entry.source != source);",
+    );
 }
 
 // Enforce the QA project's boundaries in the same implementation used by direct

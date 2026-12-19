@@ -79,6 +79,20 @@ On Windows the runner uses the checkout drive root when the OS disk differs or T
 
 The journeys executable launches actual helper processes. Its disposable provider binaries speak synthetic JSONL over real pipes. To stage the same fixtures for an isolated window test, invoke the built journeys executable with --stage and an empty directory. Use Client::start_with_cli_dir pointing at it. The test executables are never linked into the desktop.
 
+## History QA
+
+Use a fresh directory for each run.
+
+```powershell
+node desktop-gpui/host/history.mjs artifacts/qa/history
+```
+
+The script creates a marked disposable profile, project, synthetic provider executables and history.json under the chosen directory. The file names the QA paths and test IDs. Open profile and cli through Client::start_with_cli_dir. The Season notes chat contains two turns, a stored image and a real host checkpoint from the synthetic Codex file-change event. Undo restores fruit.txt and removes leaf.txt in profile/projects/Revise. The fixture will never undo files in an existing project.
+
+Import chats reads the Claude QA JSONL transcript Pear harvest and the two-page Codex QA thread Prune pear trees. The Codex fixture needs a sessions directory, even when its thread listing comes from a protocol stub. The host skips the CLI entirely if both sessions and archived_sessions are missing. The fixture supplies one image inside the project and a second valid PNG in the profile root. Only the first may be imported. No OS desktop catalog is consulted in QA. The ordinary private host retains the original desktop catalog behavior within its scoped home.
+
+The journeys target accepts --check-history to exercise this route in isolation. It validates event conversion, image reads, steering, continuation from the Claude transcript while keeping the original intact, a changed-account refusal, invalid checkpoint and later-edit refusals, repeat Undo and restart. The full verification includes this journey. Browser access to histories is limited to synced conversations. The installed CLI test profile cannot request imports or Undo.
+
 ## Window QA fixtures
 
 To initialize both an isolated workspace and the CLI directory, run this from the repository root. Choose a fresh destination on each run.

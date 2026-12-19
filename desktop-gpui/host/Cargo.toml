@@ -44,6 +44,7 @@ heck = "0.5"
 
 [dev-dependencies]
 studio-domain = { path = "../domain" }
+studio-revisions = { path = "../revisions" }
 tokio = { version = "1", features = ["test-util"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 

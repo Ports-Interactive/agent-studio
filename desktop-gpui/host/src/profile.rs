@@ -14,6 +14,7 @@ use std::{
     sync::OnceLock,
 };
 pub(crate) mod repository;
+pub(crate) mod revisions;
 const MARKER: &str = ".studio-gpui";
 const FORMAT: &str = "agent-studio/2";
 const QA: &str = ".studio-qa";

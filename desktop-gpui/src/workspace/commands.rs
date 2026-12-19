@@ -143,6 +143,21 @@ impl Studio {
                 if self.ws().panel.as_ref() == Some(&Panel::SignIn(id.to_owned())) {
                     self.dismiss_panel(w, cx);
                 }
+                // A sign-in on Windows also renews the distribution profiles
+                // borrowing that precise account. Never check a different host.
+                let ws = self.ws();
+                let fleet = &ws.store.meta.fleet;
+                let borrowers = fleet
+                    .connections
+                    .iter()
+                    .filter(|c| {
+                        ws.local(&c.id) && fleet.lender(c).is_some_and(|owner| owner.id == id)
+                    })
+                    .map(|c| c.id.clone())
+                    .collect::<Vec<_>>();
+                for borrower in borrowers {
+                    self.check_account(borrower, w, cx);
+                }
             }
             self.account_info(id.to_owned(), w, cx);
             self.reconcile_queues(w, cx);

@@ -256,7 +256,9 @@ impl Studio {
             "Connected"
         } else if status.is_null() {
             "Checking…"
-        } else if status["installed"] == false && status["checkFailed"] != true {
+        } else if status["offline"] == true {
+            "Offline"
+        } else if ws.confirmed_missing(id) {
             "Install the CLI to sign in"
         } else if status["auth"] == "login" {
             "Sign-in needed"

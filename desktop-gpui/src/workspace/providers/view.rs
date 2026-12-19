@@ -97,9 +97,7 @@ impl Workspace {
         }
         let installed = if ids.iter().any(|id| self.status(id)["installed"] == true) {
             "Installed"
-        } else if ids.iter().any(|id| {
-            self.status(id)["installed"] == false && self.status(id)["checkFailed"] != true
-        }) {
+        } else if ids.iter().any(|id| self.confirmed_missing(id)) {
             "Not installed"
         } else if self.local_inventory(env) {
             "Checking installation…"
@@ -107,6 +105,13 @@ impl Workspace {
             "Installation unknown"
         };
         Some((installed, None))
+    }
+
+    pub(in crate::workspace) fn confirmed_missing(&self, id: &str) -> bool {
+        // The relay's 1.x presence schema has no checkFailed. An offline host or
+        // a failed remote check therefore cannot prove an executable is missing.
+        let status = self.status(id);
+        self.local(id) && status["installed"] == false && status["checkFailed"] != true
     }
 }
 

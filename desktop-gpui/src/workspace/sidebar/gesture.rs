@@ -325,7 +325,8 @@ impl Studio {
                             if p == DispatchPhase::Bubble
                                 && !w.default_prevented()
                                 && e.source == ScrollSource::Touch
-                                && f32::from(e.position.x - w.fully_visible_bounds().left()) < pinned
+                                && f32::from(e.position.x - w.fully_visible_bounds().left())
+                                    < pinned
                                 && matches!(e.touch_phase, TouchPhase::Started | TouchPhase::Moved)
                                 && e.delta.pixel_delta(px(1.)).x != px(0.)
                             {

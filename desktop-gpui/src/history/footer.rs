@@ -18,6 +18,19 @@ use std::{
 use studio_domain::{Message, Properties, Status, millis};
 use studio_usage::format_reply_time;
 
+/// On a short zoomed desktop large interface text can push the last
+/// action onto its own line, leaving a single icon visible at the tail.
+/// Give compact actions their full 26px at the window zoom. Keep at
+/// least a 44px hit target when reducing the extra text-scale padding.
+pub(crate) fn reply_button_side(short: bool) -> Pixels {
+    let side = control_px(26.);
+    if short {
+        side.min(zoom_px(26.).max(px(44.)))
+    } else {
+        side
+    }
+}
+
 pub struct PlanProgress<'a> {
     pub title: &'a str,
     pub count: usize,
@@ -337,6 +350,7 @@ impl View<'_, '_> {
         let open = self.selected() == Some(&key);
         let name = format!("{title} {count}");
         let short = self.style.short_footer;
+        let side = reply_button_side(short);
         let tip = if short {
             Some(tip.map_or_else(|| name.clone(), |tip| format!("{name}\n{tip}")))
         } else {
@@ -357,6 +371,9 @@ impl View<'_, '_> {
             .line_height(ui_px(16.))
             .text_color(rgb(if open { p.txt } else { p.muted }))
             .when(open, |d| d.bg(rgba(p.hover)))
+            .when(side < control_px(26.), |d| {
+                d.min_h(side).py_0().px(zoom_px(3.)).gap(zoom_px(3.))
+            })
             .when(!short, |d| d.child(disclosure(open)))
             .child(icon(glyph, 13., p.muted))
             .when(!short, |d| d.child(line(title.to_owned())))

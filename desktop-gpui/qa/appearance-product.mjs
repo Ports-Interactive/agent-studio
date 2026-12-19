@@ -855,8 +855,10 @@ export async function appearanceProduct(driver) {
       await look((a) => a.zoom === level, 'Large interface zoom ' + level);
     }
     await driver.resize(690, 530);
+    const lastReply = saved().chats[0].messages.at(-1).id;
     const large = await until((s) =>
-      s.width <= 691 && s.height <= 531 && s.reader?.height > 0 && s.controls['editor-scroll'],
+      s.width <= 691 && s.height <= 531 && s.reader?.height > 0 && s.controls['editor-scroll'] &&
+      s.controls['fork-' + lastReply] && s.controls['time-' + lastReply],
       'Reading area with largest text and zoom',
     );
     inside(large, [
@@ -864,6 +866,7 @@ export async function appearanceProduct(driver) {
       'location-1', 'location-2', 'conversation-actions',
     ]);
     await screen('zoom-300-large-chat');
+    replyFooter(large, lastReply);
     await press('open-nav');
     const full = await until(
       (s) => s.drawer && s.navigation.drawer.progress === 1 && s.controls['pc-resources'],

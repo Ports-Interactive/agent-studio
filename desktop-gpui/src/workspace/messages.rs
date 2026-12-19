@@ -1081,6 +1081,7 @@ impl Studio {
                 .map(|(r, id)| studio_usage::limit_totals(r.estimates.run(id)))
                 .unwrap_or_default();
             let mut description = format!("{elapsed}, {total}");
+            let side = crate::history::reply_button_side(short);
             let icon_only = short && w.fully_visible_bounds().size.width < ui_px(315.);
             let mut summary = row()
                 .flex_wrap()
@@ -1128,7 +1129,7 @@ impl Studio {
                 .when_some(tip, |d, tip| {
                     d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                 })
-                .min_h(control_px(26.))
+                .min_h(side)
                 .gap(zoom_px(6.))
                 .when(!icon_only, |d| {
                     d.ml(-zoom_px(6.))
@@ -1136,7 +1137,7 @@ impl Studio {
                         .pr(zoom_px(8.))
                         .py(zoom_px(3.))
                 })
-                .when(icon_only, |d| d.w(control_px(26.)).justify_center())
+                .when(icon_only, |d| d.w(side).justify_center())
                 .when(expanded, |d| d.bg(rgba(p.hover)))
                 .child(icon(
                     if short {
@@ -1162,7 +1163,7 @@ impl Studio {
                     cx,
                     move |s, w, cx| s.show_times(&id, Some(msg.clone()), w, cx),
                 )
-                .size(control_px(26.))
+                .size(side)
                 .when(!short && !touch_controls(), |d| {
                     d.opacity(0.)
                         .group_hover("reply-controls", |d| d.opacity(1.))

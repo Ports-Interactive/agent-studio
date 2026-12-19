@@ -49,6 +49,7 @@ mod state;
 mod transcript;
 mod ui;
 
+pub(crate) use footer::reply_button_side;
 pub use footer::{PlanProgress, plan_progress};
 use gpui_kit::{AnyElement, Context, Div, EventEmitter, Image, Window};
 pub use state::History;

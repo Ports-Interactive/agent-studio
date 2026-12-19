@@ -204,7 +204,7 @@ impl Studio {
         if short {
             return button
                 .justify_center()
-                .size(control_px(26.))
+                .size(crate::history::reply_button_side(short))
                 .tooltip(move |w, cx| Tooltip::new(name).build(w, cx))
                 .child(icon(glyph, 14., p.muted));
         }

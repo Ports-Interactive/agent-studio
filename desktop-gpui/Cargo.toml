@@ -17,6 +17,7 @@ exclude = ["service", "host", "relay-client", "bridge", "platform", "workflow-en
 [patch.crates-io]
 gpui = { path = "vendor/gpui" }
 gpui_platform_web = { path = "vendor/gpui_platform_web" }
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
 gpui-base = { path = "vendor/gpui-base" }
 
 [dependencies]

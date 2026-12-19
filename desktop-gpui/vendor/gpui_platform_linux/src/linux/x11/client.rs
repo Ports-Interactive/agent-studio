@@ -156,9 +156,28 @@ impl From<xim::ClientError> for EventHandlerError {
 #[derive(Debug, Default)]
 pub struct Xdnd {
     other_window: xproto::Window,
+    destination: xproto::Window,
     drag_type: u32,
-    retrieved: bool,
     position: Point<Pixels>,
+    transfer: DropTransfer,
+    released: bool,
+}
+
+#[derive(Debug, Default)]
+enum DropTransfer {
+    #[default]
+    New,
+    Requested(xproto::Timestamp),
+    Incremental(Vec<u8>),
+    Ready {
+        accepted: bool,
+    },
+}
+
+impl Xdnd {
+    fn matches(&self, source: xproto::Window, target: xproto::Window) -> bool {
+        self.other_window == source && self.destination == target && source != 0
+    }
 }
 
 #[derive(Debug)]
@@ -885,6 +904,98 @@ impl X11Client {
             .map(|window_reference| window_reference.window.clone())
     }
 
+    // The owner may send one complete property or an ICCCM INCR offer.
+    // Deleting a property requests another chunk. Never enter a nested
+    // event loop or wait here for the source to finish producing the list.
+    fn receive_file_drop(&self, converted: bool) {
+        let mut state = self.0.borrow_mut();
+        let target = state.xdnd_state.destination;
+        let reply = if converted {
+            get_reply(
+                || "Failed to read XDND_DATA",
+                state.xcb_connection.get_property(
+                    true,
+                    target,
+                    state.atoms.XDND_DATA,
+                    AtomEnum::ANY,
+                    0,
+                    u32::MAX,
+                ),
+            )
+            .log_err()
+        } else {
+            None
+        };
+        let bytes = match reply {
+            Some(data)
+                if data.type_ == state.atoms.INCR
+                    && matches!(state.xdnd_state.transfer, DropTransfer::Requested(_)) =>
+            {
+                state.xdnd_state.transfer = DropTransfer::Incremental(Vec::new());
+                return;
+            }
+            Some(data) if data.format == 8 && data.bytes_after == 0 => {
+                match &mut state.xdnd_state.transfer {
+                    DropTransfer::Requested(_) => data.value,
+                    DropTransfer::Incremental(buffer) if !data.value.is_empty() => {
+                        buffer.extend_from_slice(&data.value);
+                        return;
+                    }
+                    DropTransfer::Incremental(buffer) => std::mem::take(buffer),
+                    _ => return,
+                }
+            }
+            _ => Vec::new(),
+        };
+        // URI records may split in the middle of a percent escape or a
+        // multibyte character. Interpret only the complete selection.
+        let paths: SmallVec<[_; 2]> = str::from_utf8(&bytes)
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .filter_map(|line| Url::parse(line).ok()?.to_file_path().ok())
+            .collect();
+        let accepted = !paths.is_empty();
+        let position = state.xdnd_state.position;
+        state.xdnd_state.transfer = DropTransfer::Ready { accepted };
+        drop(state);
+        if accepted && let Some(window) = self.get_window(target) {
+            window.handle_input(PlatformInput::FileDrop(FileDropEvent::Entered {
+                position,
+                paths: gpui::ExternalPaths(paths),
+            }));
+        }
+        self.finish_file_drop();
+    }
+
+    fn finish_file_drop(&self) {
+        let mut state = self.0.borrow_mut();
+        let DropTransfer::Ready { accepted } = state.xdnd_state.transfer else {
+            return;
+        };
+        if !state.xdnd_state.released {
+            return;
+        }
+        let drag = std::mem::take(&mut state.xdnd_state);
+        xdnd_send_finished(
+            &state.xcb_connection,
+            &state.atoms,
+            drag.destination,
+            drag.other_window,
+            accepted,
+        );
+        drop(state);
+        if let Some(window) = self.get_window(drag.destination) {
+            window.handle_input(PlatformInput::FileDrop(if accepted {
+                FileDropEvent::Submit {
+                    position: drag.position,
+                }
+            } else {
+                FileDropEvent::Exited {}
+            }));
+        }
+    }
+
     fn handle_event(&self, event: Event) -> Option<()> {
         match event {
             Event::UnmapNotify(event) => {
@@ -932,28 +1043,26 @@ impl X11Client {
                 }
 
                 if event.type_ == state.atoms.XdndEnter {
-                    state.xdnd_state.other_window = atom;
-                    if (arg1 & 0x1) == 0x1 {
-                        state.xdnd_state.drag_type = xdnd_get_supported_atom(
-                            &state.xcb_connection,
-                            &state.atoms,
-                            state.xdnd_state.other_window,
-                        );
+                    let drag_type = if (arg1 & 1) != 0 {
+                        xdnd_get_supported_atom(&state.xcb_connection, &state.atoms, atom)
                     } else {
-                        if let Some(atom) = [arg2, arg3, arg4]
-                            .into_iter()
-                            .find(|atom| xdnd_is_atom_supported(*atom, &state.atoms))
-                        {
-                            state.xdnd_state.drag_type = atom;
-                        }
-                    }
+                        xdnd_choose_type([arg2, arg3, arg4], &state.atoms)
+                    };
+                    state.xdnd_state = Xdnd {
+                        other_window: atom,
+                        destination: event.window,
+                        drag_type,
+                        ..Default::default()
+                    };
+                } else if !state.xdnd_state.matches(atom, event.window) {
+                    return Some(());
                 } else if event.type_ == state.atoms.XdndLeave {
-                    let position = state.xdnd_state.position;
+                    let drag = std::mem::take(&mut state.xdnd_state);
                     drop(state);
-                    window
-                        .handle_input(PlatformInput::FileDrop(FileDropEvent::Pending { position }));
+                    window.handle_input(PlatformInput::FileDrop(FileDropEvent::Pending {
+                        position: drag.position,
+                    }));
                     window.handle_input(PlatformInput::FileDrop(FileDropEvent::Exited {}));
-                    self.0.borrow_mut().xdnd_state = Xdnd::default();
                 } else if event.type_ == state.atoms.XdndPosition {
                     if let Ok(pos) = get_reply(
                         || "Failed to query pointer position",
@@ -964,81 +1073,65 @@ impl X11Client {
                             px(pos.win_y as f32 / state.scale_factor),
                         );
                     }
-                    if !state.xdnd_state.retrieved {
-                        check_reply(
-                            || "Failed to convert selection for drag and drop",
-                            state.xcb_connection.convert_selection(
-                                event.window,
-                                state.atoms.XdndSelection,
-                                state.xdnd_state.drag_type,
-                                state.atoms.XDND_DATA,
-                                arg3,
-                            ),
-                        )
-                        .log_err();
+                    if matches!(state.xdnd_state.transfer, DropTransfer::New) {
+                        let requested = state.xdnd_state.drag_type != 0
+                            && check_reply(
+                                || "Failed to convert selection for drag and drop",
+                                state.xcb_connection.convert_selection(
+                                    event.window,
+                                    state.atoms.XdndSelection,
+                                    state.xdnd_state.drag_type,
+                                    state.atoms.XDND_DATA,
+                                    arg3,
+                                ),
+                            )
+                            .log_err()
+                            .is_some();
+                        state.xdnd_state.transfer = if requested {
+                            DropTransfer::Requested(arg3)
+                        } else {
+                            DropTransfer::Ready { accepted: false }
+                        };
                     }
+                    let accepted = !matches!(
+                        state.xdnd_state.transfer,
+                        DropTransfer::Ready { accepted: false }
+                    );
                     xdnd_send_status(
                         &state.xcb_connection,
                         &state.atoms,
                         event.window,
-                        state.xdnd_state.other_window,
-                        arg4,
+                        atom,
+                        if accepted {
+                            state.atoms.XdndActionCopy
+                        } else {
+                            0
+                        },
                     );
                     let position = state.xdnd_state.position;
                     drop(state);
                     window
                         .handle_input(PlatformInput::FileDrop(FileDropEvent::Pending { position }));
                 } else if event.type_ == state.atoms.XdndDrop {
-                    xdnd_send_finished(
-                        &state.xcb_connection,
-                        &state.atoms,
-                        event.window,
-                        state.xdnd_state.other_window,
-                    );
-                    let position = state.xdnd_state.position;
+                    state.xdnd_state.released = true;
+                    if matches!(state.xdnd_state.transfer, DropTransfer::New) {
+                        state.xdnd_state.transfer = DropTransfer::Ready { accepted: false };
+                    }
                     drop(state);
-                    window
-                        .handle_input(PlatformInput::FileDrop(FileDropEvent::Submit { position }));
-                    self.0.borrow_mut().xdnd_state = Xdnd::default();
+                    self.finish_file_drop();
                 }
             }
             Event::SelectionNotify(event) => {
-                let window = self.get_window(event.requestor)?;
-                let state = self.0.borrow_mut();
-                let reply = get_reply(
-                    || "Failed to get XDND_DATA",
-                    state.xcb_connection.get_property(
-                        false,
-                        event.requestor,
-                        state.atoms.XDND_DATA,
-                        AtomEnum::ANY,
-                        0,
-                        1024,
-                    ),
-                )
-                .log_err();
-                let Some(reply) = reply else {
-                    return Some(());
-                };
-                if let Ok(file_list) = str::from_utf8(&reply.value) {
-                    let paths: SmallVec<[_; 2]> = file_list
-                        .lines()
-                        .filter_map(|path| Url::parse(path).log_err())
-                        .filter_map(|url| match url.to_file_path() {
-                            Ok(url) => Some(url),
-                            Err(()) => {
-                                log::error!("Failed turn {url:?} into a file path");
-                                None
-                            }
-                        })
-                        .collect();
-                    let input = PlatformInput::FileDrop(FileDropEvent::Entered {
-                        position: state.xdnd_state.position,
-                        paths: gpui::ExternalPaths(paths),
-                    });
+                let state = self.0.borrow();
+                let drag = &state.xdnd_state;
+                if event.selection == state.atoms.XdndSelection
+                    && event.target == drag.drag_type
+                    && event.requestor == drag.destination
+                    && matches!(drag.transfer, DropTransfer::Requested(t) if t == 0 || event.time == t)
+                {
+                    let converted = event.property == state.atoms.XDND_DATA;
                     drop(state);
-                    window.handle_input(input);
-                    self.0.borrow_mut().xdnd_state.retrieved = true;
+                    self.receive_file_drop(converted);
                 }
             }
             Event::ConfigureNotify(event) => {
@@ -1059,6 +1152,18 @@ impl X11Client {
                     .log_err();
             }
             Event::PropertyNotify(event) => {
+                let state = self.0.borrow();
+                if event.atom == state.atoms.XDND_DATA {
+                    let active = state.xdnd_state.destination == event.window
+                        && event.state == xproto::Property::NEW_VALUE
+                        && matches!(state.xdnd_state.transfer, DropTransfer::Incremental(_));
+                    drop(state);
+                    if active {
+                        self.receive_file_drop(true);
+                    }
+                    return Some(());
+                }
+                drop(state);
                 let window = self.get_window(event.window)?;
                 window
                     .property_notify(event)
@@ -2388,6 +2493,19 @@ fn xdnd_is_atom_supported(atom: u32, atoms: &XcbAtoms) -> bool {
         || atom == atoms.TextUriList
 }
 
+fn xdnd_choose_type(offers: impl IntoIterator<Item = u32>, atoms: &XcbAtoms) -> u32 {
+    let mut fallback = 0;
+    for item in offers {
+        if item == atoms.TextUriList {
+            return item;
+        }
+        if fallback == 0 && xdnd_is_atom_supported(item, atoms) {
+            fallback = item;
+        }
+    }
+    fallback
+}
+
 fn xdnd_get_supported_atom(
     xcb_connection: &XCBConnection,
     supported_atoms: &XcbAtoms,
@@ -2401,17 +2519,13 @@ fn xdnd_get_supported_atom(
             supported_atoms.XdndTypeList,
             AtomEnum::ANY,
             0,
-            1024,
+            u32::MAX,
         ),
     )
     .log_with_level(Level::Warn)
         && let Some(atoms) = reply.value32()
     {
-        for atom in atoms {
-            if xdnd_is_atom_supported(atom, supported_atoms) {
-                return atom;
-            }
-        }
+        return xdnd_choose_type(atoms, supported_atoms);
     }
     0
 }
@@ -2421,12 +2535,14 @@ fn xdnd_send_finished(
     atoms: &XcbAtoms,
     source: xproto::Window,
     target: xproto::Window,
+    accepted: bool,
 ) {
+    let action = if accepted { atoms.XdndActionCopy } else { 0 };
     let message = ClientMessageEvent {
         format: 32,
         window: target,
         type_: atoms.XdndFinished,
-        data: ClientMessageData::from([source, 1, atoms.XdndActionCopy, 0, 0]),
+        data: ClientMessageData::from([source, u32::from(accepted), action, 0, 0]),
         sequence: 0,
         response_type: xproto::CLIENT_MESSAGE_EVENT,
     };
@@ -2449,7 +2565,7 @@ fn xdnd_send_status(
         format: 32,
         window: target,
         type_: atoms.XdndStatus,
-        data: ClientMessageData::from([source, 1, 0, 0, action]),
+        data: ClientMessageData::from([source, u32::from(action != 0), 0, 0, action]),
         sequence: 0,
         response_type: xproto::CLIENT_MESSAGE_EVENT,
     };

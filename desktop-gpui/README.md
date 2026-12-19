@@ -34,6 +34,25 @@ cargo run --release --locked -- --demo
 cargo run --release --locked -- "Sample conversation.json"
 ```
 
+## Isolated Linux X11 transfer check
+
+Use a Linux x64 build environment with GTK 3, WebKitGTK 4.1, X11 and GPUI's graphics dependencies. The check uses Xvfb, Openbox, xdotool, xclip, xwd, dbus-run-session, cmp, timeout and software GL. Start in `desktop-gpui` after installing the repository's JavaScript dependencies.
+
+```bash
+export CARGO_TARGET_DIR="$PWD/target"
+cargo build --release --locked -p studio-gpui
+cargo build --release --locked --manifest-path surfaces/Cargo.toml --example linux_drag
+runner="$PWD/qa/x11-transfer.sh"
+mkdir -p ../artifacts/gpui
+cd ../artifacts/gpui
+for mode in --short "" --incremental
+do
+  sh "$runner" "$CARGO_TARGET_DIR/release/studio-gpui" "$CARGO_TARGET_DIR/release/examples/linux_drag" "$mode" || exit 1
+done
+```
+
+Each case assigns a fresh display and stores a new profile, logs and captured pixels under `xdnd-*` in the current directory. The check pastes a PNG, types a draft, drags three real files from GTK, verifies all four tiles in order, compares copied text byte for byte and waits for clean exit. An empty argument tests long percent-encoded paths, and `--incremental` adds a large URI list comment to exercise the [INCR transfer](vendor/gpui_platform_linux/PATCHES.md). This covers X11 only.
+
 ## Isolated Windows clipboard check
 
 Run `cargo run --locked --release -p studio-gpui --example private-clipboard` on a Windows test machine that allows a new window station. It requires a separate, noninteractive station and checks its identity before writing text or an image. A hidden desktop by itself still shares the user's clipboard. The check stops before opening a clipboard when the OS rejects station creation, including error 183 for an existing default station and error 5 for a named station. Treat that result as unverified.

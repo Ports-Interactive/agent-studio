@@ -4,6 +4,9 @@ import { hiddenDesktop } from '../../scripts/hidden-desktop.mjs';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import {
+  constants,
+  copyFileSync,
+  unlinkSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -28,7 +31,9 @@ const target = JSON.parse(
     cwd: top,
   }),
 ).target_directory;
-const exe = resolve(target, process.argv.includes('--debug') ? 'debug' : 'release', 'studio-gpui.exe');
+// Pin this journey to one binary. Windows keeps a running image locked.
+const executable = resolve(target, process.argv.includes('--debug') ? 'debug' : 'release', 'studio-gpui.exe');
+const exe = join(out, 'studio-gpui.exe');
 const fixture = process.argv.find((a) => /^--fixture=desktop-\d+$/.test(a));
 const dir = fixture
   ? resolve(top, '../artifacts/qa', fixture.split('=')[1])
@@ -82,6 +87,7 @@ const env = Object.fromEntries(
 );
 const home = join(profile, 'home');
 process.chdir(out);
+copyFileSync(executable, exe, constants.COPYFILE_EXCL);
 const desktop = hiddenDesktop({
   ...env,
   PSModuleAnalysisCachePath: join(out, 'ModuleAnalysisCache'),
@@ -346,7 +352,14 @@ async function press(key) {
   const find = (controls) =>
     Object.keys(controls).find((i) => (typeof key === 'string' ? i === key : key.test(i)));
   await until((s) => find(s.controls), 'Locate ' + key, 6500);
-  const [x, y, width, height] = frame.state.controls[find(frame.state.controls)];
+  const item = find(frame.state.controls);
+  if (/^(retry-reply|work-|work-history|subagent-)/.test(item)) {
+    const [x, y, width, height] = frame.state.controls[item];
+    // Allow the list to finish laying out under the pointer before mouse-down.
+    input('hover', x + width / 2, y + height / 2);
+    await until(s => s.controls[item], 'Hover ' + item);
+  }
+  const [x, y, width, height] = frame.state.controls[item];
   assert(width > 0 && height > 0);
   await click(x + width / 2, y + height / 2);
 }
@@ -646,7 +659,10 @@ async function content() {
 }
 async function plans() {
   const plan = async () => {
-    if (!frame.state.plan) await press('plan-mode');
+    if (!frame.state.plan) {
+      await press('plan-mode');
+      await press('mode-plan');
+    }
     await until((s) => s.plan && !s.saving, 'Select Plan mode');
   };
   const next = async () => {
@@ -1125,4 +1141,10 @@ try {
       process.kill(pid);
     } catch {}
   desktop.close();
+  try {
+    unlinkSync(exe);
+  } catch (error) {
+    if (!['EPERM', 'EBUSY'].includes(error.code)) throw error;
+    console.warn('Fixture executable still in use in', out);
+  }
 }

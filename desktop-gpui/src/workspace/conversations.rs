@@ -1,6 +1,31 @@
 use super::*;
 
+impl Workspace {
+    pub(super) fn settings_at_location(&self, location: &domain::Location) -> Settings {
+        self.store
+            .meta
+            .at_location(self.settings(), location, |id| {
+                self.status(id)["installed"] == true
+            })
+    }
+}
+
 impl Studio {
+    pub(super) fn open_connections(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
+        self.ws_mut().connection_focus = id.to_owned();
+        self.visit(Page::Connections, w, cx)
+    }
+
+    pub(super) fn leave_unlisted_model(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let ws = self.ws();
+        if ws.selected().is_none() && domain::catalog::unlisted(ws.settings(), ws.model_list()) {
+            let mut settings = ws.settings().clone();
+            settings.model.clear();
+            settings.reasoning.clear();
+            self.update_settings(settings, false, w, cx)
+        }
+    }
+
     pub(super) fn resume_selection(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(draft) = self.ws().drafts.latest() {
             let id = draft.id().to_string();
@@ -140,6 +165,7 @@ impl Studio {
         #[cfg(not(target_family = "wasm"))]
         self.window_heartbeat(w);
         self.hydrate(id, cx);
+        self.leave_unlisted_model(w, cx);
         let account = self.ws().connection().to_owned();
         if !self.ws().models.contains_key(&account) && self.ws().authenticated(&account) {
             self.account_info(account, w, cx);
@@ -193,8 +219,9 @@ impl Studio {
             && let Some(view) = ws.workflow_view()
         {
             view.update(cx, |v, cx| v.remember(&settings, cx))
+        } else {
+            settings.remember(&mut ws.store.meta_mut().preferences, account);
         }
-        settings.remember(&mut ws.store.meta_mut().preferences, account);
         if let Some(chat) = ws.store.edit(&id) {
             chat.settings = settings;
         } else {
@@ -221,11 +248,11 @@ impl Studio {
         let Some(provider) = ws.provider(id) else {
             return;
         };
-        let mut settings = if ws.settings().provider == provider {
-            ws.settings().clone()
-        } else {
-            ws.store.meta.defaults_for(provider)
-        };
+        if ws.selected().is_some() && ws.settings().provider != provider {
+            self.warn("Choose another account of the same agent.", cx);
+            return;
+        }
+        let mut settings = ws.store.meta.for_agent(ws.settings(), provider);
         settings.connection_id = Some(id.into());
         if let Err(e) = ws
             .store

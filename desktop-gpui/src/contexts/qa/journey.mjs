@@ -13,6 +13,7 @@ export async function exerciseContexts({
   mobile = false,
   clipboard,
   verifyShare,
+  sourceKey = 'down',
 }) {
   const wait = (test, reason) => until((s) => s.contexts && test(s.contexts, s.controls), reason);
   const settled = (test, reason) =>
@@ -151,7 +152,7 @@ export async function exerciseContexts({
   await settled((r) => r.shared, 'Shared context');
   await shot('shared');
   await click('source-0');
-  await keyboard('down');
+  await keyboard(sourceKey);
   await keyboard('enter');
   await settled((r) => r.changed, 'Select sharing source');
   await click('save');

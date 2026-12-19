@@ -58,8 +58,7 @@ impl Probe {
     pub fn bounds(&self, id: SharedString) -> impl IntoElement + use<> {
         let items = self.controls.clone();
         canvas(
-            |_, _, _| (),
-            move |bounds, _, _, _| {
+            move |bounds, _, _| {
                 let point = bounds.origin;
                 let extent = bounds.size;
                 items.borrow_mut().insert(
@@ -72,6 +71,7 @@ impl Probe {
                     ],
                 );
             },
+            |_, _, _, _| (),
         )
         .absolute()
         .inset_0()

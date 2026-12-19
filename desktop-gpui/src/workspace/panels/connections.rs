@@ -38,28 +38,22 @@ impl Studio {
                             s.warn("Choose a computer in a new chat.", cx);
                             return;
                         }
-                        let target = ws
-                            .store
-                            .meta
-                            .fleet
-                            .connections
-                            .iter()
-                            .filter(|c| c.environment_id == id)
-                            .min_by_key(|c| {
-                                (
-                                    !selected.is_some_and(|old| old.account_id == c.account_id),
-                                    ws.provider(&c.id) != Some(ws.settings().provider),
-                                    !ws.authenticated(&c.id),
-                                )
-                            })
-                            .map(|c| c.id.clone());
-                        if let Some(target) = target {
-                            s.ws_mut().fresh.location = None;
-                            s.choose_account(&target, w, cx);
-                            s.dismiss_panel(w, cx);
-                        } else {
-                            s.visit(Page::Connections, w, cx);
-                        }
+                        let Some(env) = ws.store.meta.fleet.environment(&id) else {
+                            return;
+                        };
+                        let location = domain::Location {
+                            environment_id: id.clone(),
+                            computer_id: env.computer_id.clone(),
+                            ..Default::default()
+                        };
+                        let settings = ws.settings_at_location(&location);
+                        let fresh = &mut s.ws_mut().fresh;
+                        fresh.computer_id.clone_from(&location.computer_id);
+                        fresh.location = Some(location);
+                        fresh.extra.remove("branch");
+                        fresh.extra.remove("worktree");
+                        s.update_settings(settings, false, w, cx);
+                        s.dismiss_panel(w, cx);
                     },
                 ));
             } else {
@@ -71,6 +65,9 @@ impl Studio {
                     let Some(account) = fleet.owner(&id) else {
                         continue;
                     };
+                    if ws.selected().is_some() && account.provider != ws.settings().provider {
+                        continue;
+                    }
                     let need = ws.status(&id)["auth"] == "login";
                     let name = format!("{} · {}", account.provider.name(), account.name);
                     let color = ws
@@ -94,7 +91,7 @@ impl Studio {
                                 s.choose_account(&id, w, cx);
                                 s.dismiss_panel(w, cx);
                                 if need {
-                                    s.visit(Page::Connections, w, cx);
+                                    s.open_connections(&id, w, cx);
                                 }
                             },
                         )
@@ -446,7 +443,8 @@ impl Studio {
                         self.connection_row(id, narrow, cx)
                             .pt(zoom_px(12.))
                             .border_t_1()
-                            .border_color(rgb(p.line)),
+                            .border_color(rgb(p.line))
+                            .when(ws.connection_focus == *id, |d| d.bg(rgba(p.active))),
                     );
                 }
                 group = group.child(card);

@@ -244,10 +244,7 @@ impl Catalog {
     }
 }
 pub(super) fn highest_reasoning(levels: &[String]) -> &'static str {
-    ["ultra", "max", "xhigh", "high", "medium", "low"]
-        .into_iter()
-        .find(|level| levels.iter().any(|l| l == level))
-        .unwrap_or("")
+    studio_domain::catalog::highest(levels.iter().map(String::as_str))
 }
 /// Schema of agent-studio.workflow-agent. Deliberately kept out of workspace
 /// preferences. Unknown fields survive writes from earlier and later clients.

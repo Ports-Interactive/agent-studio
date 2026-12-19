@@ -141,7 +141,10 @@ export async function exerciseViewer(desktop) {
       assert(!/Horizon|Enter a project|requestedSchema/.test(JSON.stringify(result)));
       await screen('resolved');
       await type('[plan]');
-      if (!(await state()).plan) await button('plan-mode');
+      if (!(await state()).plan) {
+        await button('plan-mode');
+        await button('mode-plan');
+      }
       await until((s) => s.plan, 'Select Plan');
       await button('submit');
       await until(

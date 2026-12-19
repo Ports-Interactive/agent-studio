@@ -71,8 +71,36 @@ export async function productContexts({
     const [x, y, width, height] = (await state()).controls['context-scroll'];
     const point = [x + width / 2, y + height / 2];
     if (page) {
-      await page.mouse.move(...point);
-      await page.mouse.wheel(0, delta);
+      // WebKit's mobile target has no mouse wheel. Dispatch the pointer sequence
+      // to the canvas so GPUI must resolve the gesture and scroll the list.
+      await page.evaluate(
+        async ({ x, y, dy, height }) => {
+          const target = document.elementFromPoint(x, y);
+          const step = Math.sign(dy) * Math.min(Math.abs(dy), height * 0.7);
+          const origin = y + step / 2;
+          const move = (type, offset) =>
+            target.dispatchEvent(
+              new PointerEvent(type, {
+                bubbles: true,
+                cancelable: true,
+                pointerId: 91,
+                pointerType: 'touch',
+                isPrimary: true,
+                clientX: x,
+                clientY: origin - offset,
+                buttons: type === 'pointerup' ? 0 : 1,
+              }),
+            );
+          move('pointerdown', 0);
+          for (let i = 1; i <= 16; i++) {
+            await new Promise(requestAnimationFrame);
+            move('pointermove', step * (1 - (1 - i / 16) ** 2));
+          }
+          await new Promise((r) => setTimeout(r, 120));
+          move('pointerup', step);
+        },
+        { x: point[0], y: point[1], dy: delta, height },
+      );
     } else
       input(
         'wheel',
@@ -84,7 +112,13 @@ export async function productContexts({
   const keyboard = (key) =>
     mobile
       ? page.keyboard.press(
-          { down: 'ArrowDown', enter: 'Enter', right: 'ArrowRight', escape: 'Escape' }[key],
+          {
+            up: 'ArrowUp',
+            down: 'ArrowDown',
+            enter: 'Enter',
+            right: 'ArrowRight',
+            escape: 'Escape',
+          }[key],
         )
       : input(key);
   const verifyShare = async () => {
@@ -93,7 +127,7 @@ export async function productContexts({
       assert(Date.now() < deadline, 'Sharing choice did not reach v4 storage');
       await pause(75);
     }
-    assert(['computer', 'none', account].includes(id()));
+    assert.equal(id(), previous === 'none' ? account : 'none');
     const edited = saved().meta.fleet.connections.find((c) => c.id === other);
     assert.equal(edited.profile, 'isolated');
   };
@@ -126,6 +160,7 @@ export async function productContexts({
     scroll,
     clipboard,
     verifyShare,
+    sourceKey: previous === account ? 'up' : 'down',
   });
   verifyOperations(out, ops);
   await until((s) => s.draft && !s.saving, 'Skill inserted into saved chat draft');

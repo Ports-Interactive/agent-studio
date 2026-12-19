@@ -100,7 +100,6 @@ enum Page {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Panel {
     Accounts,
-    Models,
     Effort,
     Chat(String),
     Order(String),
@@ -168,6 +167,7 @@ pub(super) struct Workspace {
     alerts: notifications::Alerts,
     clis: HashMap<Provider, Value>,
     signing: HashMap<String, Value>,
+    connection_focus: String,
     page: Page,
     panel: Option<Panel>,
     field: Entity<InputState>,
@@ -241,6 +241,7 @@ impl Workspace {
             alerts: notifications::Alerts::default(),
             clis: HashMap::new(),
             signing: HashMap::new(),
+            connection_focus: String::new(),
             page: Page::Chats,
             panel: None,
             field,
@@ -313,9 +314,10 @@ impl Workspace {
         self.store.meta.fleet.owner(id).map(|a| a.provider)
     }
     fn model_list(&self) -> &[Value] {
-        self.models
-            .get(self.connection())
-            .map_or(&[], Vec::as_slice)
+        self.models.get(self.connection()).map_or_else(
+            || domain::catalog::fallback(self.settings().provider),
+            Vec::as_slice,
+        )
     }
     fn model(&self) -> Option<&Value> {
         let name = &self.settings().model;

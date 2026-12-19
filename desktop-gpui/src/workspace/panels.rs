@@ -59,9 +59,6 @@ impl Studio {
             Panel::Usage => self.refresh_readings(false, w, cx),
             Panel::Effort => self.open_reasoning(w, cx),
             Panel::Templates => self.open_templates(w, cx),
-            Panel::Models if self.ws().model_list().is_empty() => {
-                self.account_info(self.ws().connection().to_owned(), w, cx)
-            }
             _ => {}
         }
         cx.notify();
@@ -315,47 +312,20 @@ impl Studio {
             },
         ))
     }
-    fn model_options(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn choose_model(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
         let ws = self.ws();
-        let settings = ws.settings();
-        let mut options = col().w_full().gap(zoom_px(2.));
-        for model in std::iter::once(&Value::Null).chain(ws.model_list()) {
-            let id = model["id"].as_str().unwrap_or_default().to_owned();
-            let name = model["name"].as_str().unwrap_or("CLI default").to_owned();
-            let default = model["defaultReasoning"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned();
-            let fast = model["fastMode"] == true;
-            let persistent = model["persistent"] == true;
-            options = options.child(self.line_button(
-                format!("model-{id}"),
-                name,
-                "",
-                settings.model == id,
-                cx,
-                move |s, w, cx| {
-                    let mut settings = s.ws().settings().clone();
-                    if settings.model != id {
-                        settings.model = id.clone();
-                        settings.reasoning = s.ws().store.meta.preferences["reasoningByProvider"]
-                            [settings.provider.id()][&id]
-                            .as_str()
-                            .unwrap_or(&default)
-                            .to_owned();
-                        if !fast {
-                            settings.extra.remove("fastMode");
-                        }
-                        if !persistent {
-                            settings.extra.remove("persistent");
-                        }
-                        s.update_settings(settings, false, w, cx);
-                    }
-                    s.dismiss_panel(w, cx);
-                },
-            ));
+        if ws.settings().model == id || ws.repos.locked(&ws.active) {
+            return;
         }
-        options
+        if let Some(settings) = domain::catalog::select(
+            ws.settings(),
+            ws.model_list(),
+            id,
+            &ws.store.meta.preferences,
+            ws.workflow_mode(),
+        ) {
+            self.update_settings(settings, false, w, cx);
+        }
     }
     pub(super) fn workspace_panel(
         &self,
@@ -469,7 +439,6 @@ impl Studio {
                     ),
                 360.,
             ),
-            Panel::Models => ("Model", self.model_options(cx), 360.),
             Panel::Effort => return self.reasoning_popover(cx),
             Panel::Templates => return self.template_dialog(width, height, cx),
             Panel::Usage => ("Usage", self.usage_panel(cx), 614.),

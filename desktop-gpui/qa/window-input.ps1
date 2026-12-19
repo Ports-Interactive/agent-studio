@@ -4,7 +4,7 @@ param(
   [Parameter(Mandatory)][int]$Parent,
   [Parameter(Mandatory)][int]$Application,
   [Parameter(Mandatory)][long]$Window,
-  [Parameter(Mandatory)][ValidateSet('wheel','reload','right','left','end','home','escape','enter','down','up','tab','new','search','backspace','comma','altup','altdown','menu','drag')][string]$Action,
+  [Parameter(Mandatory)][ValidateSet('hover','wheel','reload','right','left','end','home','escape','enter','down','up','tab','new','search','backspace','comma','altup','altdown','menu','drag')][string]$Action,
   [int]$X=0,[int]$Y=0,[int]$Delta=0
 )
 $ErrorActionPreference='Stop'
@@ -65,12 +65,13 @@ public static class FixtureInput {
           Send(window,0x202,0,(pt.x&65535)|((pt.y+delta)<<16));
           return;
         }
-        if(key==0){
+        if(key==0 || key==-2){
           SetThreadDpiAwarenessContext((IntPtr)(-4));
           Point pt=new Point{x=x,y=y};
           if(!ScreenToClient(window,ref pt))throw new Exception("No client target.");
           Send(window,0x200,0,(pt.x&65535)|(pt.y<<16));
           Thread.Sleep(100);
+          if(key==-2)return;
           if(!PostMessage(window,0x20A,(IntPtr)(delta<<16),(IntPtr)((x&65535)|(y<<16))))throw new Exception("Could not send the mouse wheel.");
           return;
         }
@@ -104,5 +105,5 @@ public static class FixtureInput {
   }
 }
 '@
-$keys=@{wheel=0;reload=82;right=39;left=37;end=35;home=36;escape=27;enter=13;down=40;up=38;tab=9;new=78;search=70;backspace=8;comma=188;altup=38;altdown=40;menu=121;drag=-1}
+$keys=@{hover=-2;wheel=0;reload=82;right=39;left=37;end=35;home=36;escape=27;enter=13;down=40;up=38;tab=9;new=78;search=70;backspace=8;comma=188;altup=38;altdown=40;menu=121;drag=-1}
 [FixtureInput]::Input($Parent,$Application,[IntPtr]$Window,$X,$Y,$Delta,$keys[$Action],$Action -in @('reload','new','search','comma'),$Action -in @('altup','altdown'),$Action -eq 'menu')

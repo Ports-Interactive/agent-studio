@@ -164,13 +164,15 @@ impl Studio {
         let current = self.ws().connection() == id;
         if current {
             let account = id.clone();
+            let original = self.ws().store.meta.fleet.connection(&id).cloned();
             self.query(
                 "list_models",
                 json!({"provider":provider,"connectionId":id}),
                 w,
                 cx,
-                move |s, result, _, cx| {
-                    if s.ws().provider(&account) != Some(provider)
+                move |s, result, w, cx| {
+                    if s.ws().store.meta.fleet.connection(&account) != original.as_ref()
+                        || s.ws().provider(&account) != Some(provider)
                         || !s.ws().authenticated(&account)
                     {
                         return;
@@ -178,7 +180,12 @@ impl Studio {
                     match result {
                         Ok(mut items) => {
                             if let Some(models) = items[provider.id()].as_array_mut() {
-                                s.ws_mut().models.insert(account, std::mem::take(models));
+                                let list = domain::catalog::normalize(std::mem::take(models));
+                                let selected = s.ws().connection() == account;
+                                s.ws_mut().models.insert(account, list);
+                                if selected {
+                                    s.leave_unlisted_model(w, cx);
+                                }
                                 s.ws().workflow_catalog(cx);
                             }
                         }

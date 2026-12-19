@@ -57,6 +57,36 @@ fn fixture() -> (Store, String, String) {
     }
     (store, chat_ids.remove(0), chat_ids.remove(0))
 }
+#[test]
+fn idle_compaction_is_identified_on_both_messages_and_does_not_reorder_the_chat() {
+    let (mut store, _, id) = fixture();
+    let original = send(&mut store, &id);
+    store
+        .finish(&original.run_id, Status::Complete, None, None, 50)
+        .unwrap();
+    let at = store.get(&id).unwrap().updated_at.clone();
+    let run = store
+        .start(
+            &id,
+            Some(Input::from("/compact")),
+            RunOptions {
+                compact: true,
+                idle: true,
+                ..Default::default()
+            },
+            100_000,
+        )
+        .unwrap();
+    assert_eq!(run.request().unwrap()["compact"], true);
+    assert!(run.chat.messages[2..].iter().all(|m| m.flag("idleCompact")));
+    assert!(run.chat.messages[3].flag("compact"));
+    assert_eq!(run.chat.updated_at, at);
+    store
+        .finish(&run.run_id, Status::Complete, None, None, 100_250)
+        .unwrap();
+    assert_eq!(store.get(&id).unwrap().updated_at, at);
+}
+
 fn send(s: &mut Store, id: &str) -> Run {
     s.start(id, Some(Input::from("Hello")), RunOptions::default(), 2)
         .unwrap()

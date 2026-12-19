@@ -787,6 +787,9 @@ impl Store {
             }
             chat.extra.remove("rewind");
             let mut message = input.message(at);
+            if options.idle {
+                message.extra.insert("idleCompact".into(), json!(true));
+            }
             if let Some(source) = options.sent_by.label() {
                 message.extra.insert("sentBy".into(), json!(source));
             }

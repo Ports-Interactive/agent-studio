@@ -1,6 +1,7 @@
 //! Portable Agent Studio state. Neither platform's files, threads nor GUI types belong here.
 pub mod accounts;
 pub mod catalog;
+pub mod compaction;
 pub mod content;
 mod drafts;
 mod encoding;

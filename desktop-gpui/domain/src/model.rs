@@ -643,15 +643,10 @@ impl Meta {
     }
     pub fn defaults_for(&self, provider: Provider) -> Settings {
         let mut settings = Settings::for_provider(&self.preferences, provider);
-        if provider != Provider::Gemini
-            && let Some(size) = self.get("autoCompactDefaults")[provider.id()]
-                .as_u64()
-                .filter(|v| *v > 0)
-        {
-            settings
-                .extra
-                .insert("autoCompactTokens".into(), json!(size));
-        }
+        crate::compaction::set(
+            &mut settings,
+            crate::compaction::default_size(self, provider),
+        );
         settings
     }
     pub fn validate(&self) -> Result<(), String> {

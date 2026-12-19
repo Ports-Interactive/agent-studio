@@ -191,6 +191,63 @@ impl Relay {
         .await
     }
 
+    /// Atomic read-modify-write for fields edited independently across tabs.
+    /// Run the transformation inside the same guarded transaction as the
+    /// verified session check. The closure must not block or start an await.
+    pub async fn update_preference(
+        &self,
+        key: &str,
+        edit: impl FnOnce(Option<String>) -> Result<Option<String>> + 'static,
+    ) -> Result<()> {
+        let key = JsValue::from_str(&format!("{PREFERENCE}{key}"));
+        let pending = Rc::new(RefCell::new(None));
+        let retained = pending.clone();
+        let failure = Rc::new(RefCell::new(None));
+        let failed = failure.clone();
+        let relay = self.clone();
+        let mut edit = Some(edit);
+        let committed = self
+            .preference_transaction(move |store| {
+                let request = storage(store.get(&key))?;
+                let store = store.clone();
+                let key = key.clone();
+                let relay = relay.clone();
+                let failed = failed.clone();
+                let mut edit = edit.take();
+                let callback = success(&request, move |value| {
+                    let result = (|| {
+                        relay.ensure_current()?;
+                        let incoming = if value.is_undefined() {
+                            None
+                        } else {
+                            Some(value.as_string().ok_or(Error::Storage)?)
+                        };
+                        let transform = edit.take().ok_or(Error::Storage)?;
+                        if let Some(data) = transform(incoming)? {
+                            storage(store.put_with_key(&data.into(), &key))?;
+                        } else {
+                            storage(store.delete(&key))?;
+                        }
+                        Ok(())
+                    })();
+                    if let Err(error) = result {
+                        *failed.borrow_mut() = Some(error);
+                        let _ = store.transaction().abort();
+                    }
+                });
+                *retained.borrow_mut() = Some((request, callback));
+                Ok(())
+            })
+            .await;
+        if let Some((request, _callback)) = pending.borrow_mut().take() {
+            request.set_onsuccess(None);
+        }
+        if let Some(error) = *failure.borrow() {
+            return Err(error);
+        }
+        committed
+    }
+
     async fn preference_transaction(
         &self,
         mut work: impl FnMut(&IdbObjectStore) -> Result<()> + 'static,

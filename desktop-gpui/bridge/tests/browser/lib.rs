@@ -40,6 +40,9 @@ impl Viewer {
             "publish" | "run" => {
                 let mut meta = Meta::default();
                 meta.apply_shared(&args["meta"])?;
+                if let Some(preferences) = args.get("preferences") {
+                    meta.preferences = preferences.clone();
+                }
                 let mut store = Store::from_meta(meta)?;
                 for row in args["rows"]
                     .as_array_mut()
@@ -131,6 +134,7 @@ impl Viewer {
             } => {
                 json!({"kind":"ready","workspace":binding.workspace_id,"environment":environment_id})
             }
+            E::ViewerPreferences(preferences) => json!({"kind":"preferences","value":preferences}),
             E::Changes {
                 changes_id,
                 meta,
@@ -143,6 +147,10 @@ impl Viewer {
             }
             E::Presence(items) => json!({"kind":"presence","items":items}),
             E::Saved(revision) => json!({"kind":"saved","revision":revision}),
+            E::SaveFailed { revision, .. } => json!({"kind":"saveFailed","revision":revision}),
+            E::DraftSaveFailed { revision, .. } => {
+                json!({"kind":"draftSaveFailed","revision":revision})
+            }
             E::DraftsSaved(revision) => json!({"kind":"draftsSaved","revision":revision}),
             E::Full(chat) => json!({"kind":"full","chat":chat}),
             E::HydrationFailed { id, error } => json!({"kind":"failed","id":id,"message":error}),

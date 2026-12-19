@@ -65,8 +65,10 @@ mod platform {
         let settings = json!({"provider":"codex","model":"","reasoning":"","instructions":"","connectionId":connection});
         let mut environment = installation.clone();
         environment["name"] = "Loopback".into();
+        let mut preferences = studio_domain::Meta::default().preferences;
+        preferences["modelByProvider"]["codex"] = json!("native device choice");
         Store::open(json!({
-            "version":3,"preferences":studio_domain::Meta::default().preferences,
+            "version":3,"preferences":preferences,
             "fleet":{
                 "computers":[{"id":installation["computerId"],"name":"Desk"}],
                 "environments":[environment],
@@ -210,7 +212,12 @@ mod platform {
                     assert!(kept.is_empty());
                     let mut changed = Vec::new();
                     if let Some(meta) = meta {
+                        assert!(meta.get("preferences").is_none());
                         store.meta_mut().apply_shared(&meta).unwrap();
+                        assert_eq!(
+                            store.meta.preferences["modelByProvider"]["codex"],
+                            "native device choice"
+                        );
                     }
                     for row in upsert {
                         changed.push(row.id.clone());

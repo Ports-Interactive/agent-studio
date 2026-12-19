@@ -307,6 +307,10 @@ impl Actor {
                         let _ = self.local.track(patch, false);
                         continue;
                     }
+                    Command::Disconnect => {
+                        self.sign_out(generation).await;
+                        continue;
+                    }
                     _ if !active => continue,
                     Command::Restore => {
                         self.open(generation, None).await;
@@ -314,10 +318,6 @@ impl Actor {
                     }
                     Command::Pair { origin, key } => {
                         self.open(generation, Some((origin, key))).await;
-                        continue;
-                    }
-                    Command::Disconnect => {
-                        self.sign_out(generation).await;
                         continue;
                     }
                     _ => Action::User(command),
@@ -334,7 +334,17 @@ impl Actor {
                                 gate.emit(BridgeEvent::Error(error.to_string()));
                             }
                             #[cfg(target_family = "wasm")]
-                            gate.emit(BridgeEvent::Error(Error::SignedOut.to_string()));
+                            gate.emit(BridgeEvent::SaveFailed {
+                                revision: patch.revision,
+                                error: Error::SignedOut.to_string(),
+                            });
+                        }
+                        #[cfg(target_family = "wasm")]
+                        Command::Draft { revision, .. } => {
+                            gate.emit(BridgeEvent::DraftSaveFailed {
+                                revision,
+                                error: Error::SignedOut.to_string(),
+                            })
                         }
                         Command::Cancel(id) => {
                             dispatch::cancel(&self.platform, &self.running, gate, None, id)
@@ -344,10 +354,23 @@ impl Actor {
                 }
                 continue;
             };
+            #[cfg(target_family = "wasm")]
+            let writing = matches!(
+                &action,
+                Action::User(command)
+                    if matches!(command.as_ref(), Command::Publish(_) | Command::Draft { .. })
+            );
             let result = session
                 .handle(action, &mut self.local, &mut self.sequence)
                 .await;
             if let Err(err) = result {
+                // The sender retires this session immediately to prevent queued
+                // work from crossing a sign-out. Keep its transport until the
+                // queued disconnect can revoke it and clear IndexedDB. A poll
+                // finishing in this interval also reports SignedOut.
+                if self.current.load(Ordering::Acquire) != generation {
+                    continue;
+                }
                 if err.session_ended() || !session.relay.is_connected() {
                     session.gate.phase(Phase::Disconnected, err.to_string());
                     self.session = None;
@@ -356,6 +379,10 @@ impl Actor {
                         self.local = Local::default();
                     }
                 } else {
+                    #[cfg(target_family = "wasm")]
+                    if writing {
+                        session.save_failed(err);
+                    }
                     session.problem(err);
                 }
             }
@@ -390,6 +417,10 @@ impl Actor {
                     binding: session.relay.binding().clone(),
                     environment_id: session.relay.environment().to_owned(),
                 });
+                #[cfg(target_family = "wasm")]
+                gate.emit(BridgeEvent::ViewerPreferences(
+                    session.preferences.initial(),
+                ));
                 gate.phase(Phase::Connected, "");
                 self.platform
                     .listen(gate.clone(), session.relay.clone(), self.advertise.clone());
@@ -456,6 +487,8 @@ impl Actor {
             sessions: self.sessions.clone(),
             platform: self.platform.clone(),
             gate: gate.clone(),
+            #[cfg(target_family = "wasm")]
+            preferences: crate::viewer::Preferences::read(&relay).await?,
             relay,
             replica,
             #[cfg(target_family = "wasm")]
@@ -530,6 +563,8 @@ struct Session {
     failure: Option<Error>,
     #[cfg(target_family = "wasm")]
     _listener: studio_relay::SessionListener,
+    #[cfg(target_family = "wasm")]
+    preferences: crate::viewer::Preferences,
     #[cfg(not(target_family = "wasm"))]
     incoming: Vec<Job>,
     #[cfg(not(target_family = "wasm"))]
@@ -612,10 +647,34 @@ impl Session {
         });
         Ok(())
     }
+    #[cfg(target_family = "wasm")]
+    fn save_failed(&mut self, error: Error) {
+        if let Some(revision) = self.dirty.take() {
+            self.preferences.rollback();
+            self.gate.emit(BridgeEvent::SaveFailed {
+                revision,
+                error: error.to_string(),
+            });
+        }
+        if let Some(revision) = self.drafts.take() {
+            self.gate.emit(BridgeEvent::DraftSaveFailed {
+                revision,
+                error: error.to_string(),
+            });
+        }
+    }
     async fn persist(&mut self, local: &mut Local, sequence: &mut u64) -> Result<()> {
         #[cfg(target_family = "wasm")]
         {
-            self.replica.save(&self.relay).await?;
+            let saved = async {
+                self.replica.save(&self.relay).await?;
+                self.preferences.persist(&self.relay).await
+            }
+            .await;
+            if let Err(error) = saved {
+                self.save_failed(error);
+                return Err(error);
+            }
             if let Some(rev) = self.dirty.take() {
                 self.gate.emit(BridgeEvent::Saved(rev));
             }
@@ -744,6 +803,7 @@ impl Session {
         };
         match command {
             Command::Publish(patch) => {
+                self.dirty = Some(patch.revision);
                 let removed = local.track(&patch, false)?;
                 self.replica.set_meta(patch.index.shared())?;
                 let mut urgent = !removed.is_empty() || self.replica.pending_meta();
@@ -767,7 +827,8 @@ impl Session {
                         self.replica.put_chat(payload)?;
                     }
                 }
-                self.dirty = Some(patch.revision);
+                #[cfg(target_family = "wasm")]
+                self.preferences.stage(&patch.index.preferences)?;
                 #[cfg(target_family = "wasm")]
                 self.persist(local, sequence).await?;
                 if urgent {
@@ -792,8 +853,8 @@ impl Session {
                 updated_at,
                 revision,
             } => {
-                self.replica.edit_draft(&key, &text, &details, updated_at)?;
                 self.drafts = Some(revision);
+                self.replica.edit_draft(&key, &text, &details, updated_at)?;
                 if !self.draft_timer {
                     self.draft_timer = true;
                     self.gate.after(800, Action::SaveDrafts);

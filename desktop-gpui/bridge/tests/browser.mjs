@@ -134,9 +134,23 @@ async function check(engine) {
     await a.act({ op: 'pair', key: server.key });
     const session = await a.wait('ready');
     assert.equal(session.workspace, 'owner');
+    const defaults = (await a.wait('preferences')).value;
+    assert.deepEqual(defaults, {
+      lastProvider: 'codex',
+      modelByProvider: {},
+      reasoningByProvider: {},
+    });
+    const preferences = {
+      ...defaults,
+      balanceAccounts: true,
+      balanceExcludedConnections: [connection],
+      modelByProvider: { codex: 'personal choice' },
+      future: { active: true },
+    };
     await a.phase('Connected');
     const initial = await a.wait('changes', (e) => e.upsert.some((chat) => chat.id === seed));
     const { meta } = initial;
+    assert(!JSON.stringify(meta).includes('native device choice'));
     assert.equal(meta.fleet.connections[0].id, connection);
     assert.equal(initial.changesId, 0);
     const original = initial.upsert[0];
@@ -171,7 +185,7 @@ async function check(engine) {
     await a.act({ op: 'flush' });
     assert.equal((await a.wait('draftsSaved', (e) => e.revision >= 11)).revision, 11);
     const edit = { ...original, title: 'Offline chat rename' };
-    await a.act({ op: 'publish', rows: [edit], meta, revision: 18 });
+    await a.act({ op: 'publish', rows: [edit], meta, preferences, revision: 18 });
     assert.equal((await a.wait('saved')).revision, 18);
     await a.phase('Reconnecting');
     await a.page.close();
@@ -181,6 +195,7 @@ async function check(engine) {
     await server.restart();
     server.offline = false;
     assert.equal((await b.wait('ready')).environment, session.environment);
+    assert.deepEqual((await b.wait('preferences')).value, preferences);
     await b.phase('Connected');
     const recovered = await b.wait('changes', (e) => e.upsert.some((c) => c.id === seed));
     assert.equal(recovered.upsert[0].title, edit.title);
@@ -199,7 +214,7 @@ async function check(engine) {
     assert.equal(record.shared, record.updatedAt);
 
     const chat = { ...original, id: randomUUID(), messages: [], title: 'Browser turn' };
-    const runId = await b.act({ op: 'run', rows: [edit, chat], meta, chat: chat.id });
+    const runId = await b.act({ op: 'run', rows: [edit, chat], meta, preferences, chat: chat.id });
     const started = await host.wait('follow', (e) => e.id === runId);
     assert.equal(started.chat, chat.id);
     assert.equal((await host.wait('finished', (e) => e.id === runId)).answer, 'Codex answer');
@@ -238,12 +253,135 @@ async function check(engine) {
     const c = await tab(ctx, server.origin);
     await c.act({ op: 'restore' });
     await c.wait('ready');
+    assert.deepEqual((await c.wait('preferences')).value, preferences);
+    const remote = await writer.call('v1/state/meta');
+    assert(!JSON.stringify(remote).includes('personal choice'));
+    assert(!JSON.stringify(remote).includes('native device choice'));
+    assert(!JSON.stringify(remote).includes('balanceAccounts'));
     await b.act({ op: 'logout' });
     await b.phase('Disconnected');
     await c.phase('Disconnected');
     const d = await tab(ctx, server.origin);
     await d.act({ op: 'restore' });
     await d.phase('Disconnected');
+    const member = await writer.call('v1/workspace-admin/workspaces', {
+      name: 'New test workspace',
+      role: 'member',
+    });
+    await d.act({ op: 'pair', key: member.token });
+    assert.equal((await d.wait('ready')).workspace, member.workspace.id);
+    assert.deepEqual((await d.wait('preferences')).value, defaults);
+    await d.act({ op: 'logout' });
+    await d.phase('Disconnected');
+    await d.act({ op: 'pair', key: server.key });
+    assert.equal((await d.wait('ready')).workspace, 'owner');
+    assert.deepEqual((await d.wait('preferences')).value, defaults);
+    // Damage the one local setting while keeping the binding and checkpoint.
+    // Neither sign-out nor a storage wipe should be needed for recovery.
+    const preference = (target, write, value) =>
+      target.page.evaluate(
+        async ({ write, value }) => {
+          const db = await new Promise((resolve, reject) => {
+            const op = indexedDB.open('studio-gpui.relay', 1);
+            op.onsuccess = () => resolve(op.result);
+            op.onerror = () => reject(op.error);
+          });
+          const tx = db.transaction('workspace', write ? 'readwrite' : 'readonly');
+          const store = tx.objectStore('workspace');
+          const key = ':preference:workspace-preferences.v1';
+          const op = write ? store.put(value, key) : store.get(key);
+          try {
+            return await new Promise((resolve, reject) => {
+              tx.oncomplete = () => resolve(op.result);
+              tx.onabort = () => reject(tx.error);
+            });
+          } finally {
+            db.close();
+          }
+        },
+        { write, value },
+      );
+    await preference(d, true, 'invalid JSON');
+    await d.page.close();
+    const e = await tab(ctx, server.origin);
+    await e.act({ op: 'restore' });
+    assert.equal((await e.wait('ready')).workspace, 'owner');
+    assert.deepEqual((await e.wait('preferences')).value, defaults);
+    await e.phase('Connected');
+    assert.equal(await preference(e, false), undefined);
+    await e.wait('changes', (item) => item.upsert.some((row) => row.id === chat.id));
+    const other = { ...defaults, connectionByProvider: { claude: 'another tab' } };
+    await preference(e, true, JSON.stringify(other));
+    const publish = {
+      op: 'publish',
+      rows: [edit, completed.upsert.find((row) => row.id === chat.id)],
+      meta,
+      preferences,
+    };
+    await e.page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (key === ':preference:workspace-preferences.v1') {
+          IDBObjectStore.prototype.put = put;
+          throw new DOMException('Synthetic storage failure', 'QuotaExceededError');
+        }
+        return put.call(this, value, key);
+      };
+    });
+    await e.act({ ...publish, revision: 29 });
+    assert.equal((await e.wait('saveFailed')).revision, 29);
+    await e.wait('error');
+    assert.deepEqual(JSON.parse(await preference(e, false)), other);
+    await e.act({ ...publish, revision: 30 });
+    assert.equal((await e.wait('saved')).revision, 30);
+    assert.deepEqual(JSON.parse(await preference(e, false)), { ...other, ...preferences });
+    await e.act({ op: 'flush' });
+    await e.phase('Connected');
+    const f = await tab(ctx, server.origin);
+    await f.act({ op: 'restore' });
+    await f.wait('ready');
+    assert.deepEqual((await f.wait('preferences')).value, { ...other, ...preferences });
+    await f.wait('changes', (item) => item.upsert.some((row) => row.id === chat.id));
+    const conflict = 'chat:' + chat.id;
+    const merged = 'Other tab\n\nStill editing';
+    server.offline = true;
+    await e.page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      window.resumeWrites = () => {
+        IDBObjectStore.prototype.put = put;
+      };
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (String(key).startsWith(':draft:'))
+          throw new DOMException('Synthetic storage failure', 'QuotaExceededError');
+        return put.call(this, value, key);
+      };
+    });
+    await e.act({ op: 'draft', key: conflict, text: 'Editing', revision: 31 });
+    await e.act({ op: 'flush' });
+    assert.equal((await e.wait('draftSaveFailed')).revision, 31);
+    await e.wait('error');
+    await f.act({ op: 'draft', key: conflict, text: 'Other tab', revision: 32 });
+    await f.act({ op: 'flush' });
+    assert.equal((await f.wait('draftsSaved')).revision, 32);
+    await f.page.close();
+    await e.act({ op: 'draft', key: conflict, text: 'Still editing', revision: 33 });
+    await e.page.evaluate(() => window.resumeWrites());
+    await e.act({ op: 'flush' });
+    assert.equal((await e.wait('draftsSaved')).revision, 33);
+    const combined = (item) => item.drafts.some((d) => d.key === conflict && d.text === merged);
+    await e.wait('changes', combined);
+    server.offline = false;
+    await e.act({ op: 'flush' });
+    await host.wait('changes', combined);
+    const deletes = server.counts.get('DELETE /v1/browser-session') || 0;
+    await e.page.evaluate(() => {
+      window.view.act(JSON.stringify({ op: 'flush' }));
+      queueMicrotask(() => window.view.act(JSON.stringify({ op: 'logout' })));
+    });
+    await e.phase('SigningOut');
+    await e.phase('Disconnected');
+    assert.equal(server.counts.get('DELETE /v1/browser-session'), deletes + 1);
+    assert.equal(await preference(e, false), undefined);
     assert.equal(server.counts.get('GET /v1/state'), undefined);
     console.log(
       engine.name() +

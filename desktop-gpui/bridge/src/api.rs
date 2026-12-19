@@ -82,6 +82,10 @@ pub enum BridgeEvent {
         binding: Binding,
         environment_id: String,
     },
+    /// Once per verified viewer session, before its first Changes event.
+    /// Hydrate this device's defaults without marking a shared edit.
+    #[cfg(target_family = "wasm")]
+    ViewerPreferences(Value),
     Changes {
         changes_id: u64,
         meta: Option<Value>,
@@ -93,6 +97,18 @@ pub enum BridgeEvent {
     /// Viewer only, after local IndexedDB commit.
     Saved(u64),
     DraftsSaved(u64),
+    /// Viewer cache commit failed. Preserve the dirty edit in the controller
+    /// and release the matching save waiters before offering an explicit retry.
+    #[cfg(target_family = "wasm")]
+    SaveFailed {
+        revision: u64,
+        error: String,
+    },
+    #[cfg(target_family = "wasm")]
+    DraftSaveFailed {
+        revision: u64,
+        error: String,
+    },
     Presence(Vec<Presence>),
     Full(Arc<Chat>),
     HydrationFailed {
@@ -177,7 +193,15 @@ struct Handle {
 }
 impl Handle {
     fn send(&self, command: Command) -> Result<(), String> {
-        let generation = if matches!(
+        let enqueue = |generation, command| {
+            self.send
+                .try_send(crate::Envelope {
+                    generation,
+                    action: crate::Action::User(Box::new(command)),
+                })
+                .map_err(|_| "The workspace service has stopped.".to_owned())
+        };
+        if matches!(
             command,
             Command::Restore | Command::Pair { .. } | Command::Disconnect | Command::Shutdown
         ) {
@@ -187,16 +211,12 @@ impl Handle {
                 .fetch_add(1, Ordering::AcqRel)
                 .wrapping_add(1);
             listeners.clear();
-            next
+            // Serialize generation changes with enqueueing them. A subsequent
+            // restore must not overtake a pending explicit disconnect.
+            enqueue(next, command)
         } else {
-            self.generation.load(Ordering::Acquire)
-        };
-        self.send
-            .try_send(crate::Envelope {
-                generation,
-                action: crate::Action::User(Box::new(command)),
-            })
-            .map_err(|_| "The workspace service has stopped.".to_owned())
+            enqueue(self.generation.load(Ordering::Acquire), command)
+        }
     }
 }
 impl Drop for Handle {

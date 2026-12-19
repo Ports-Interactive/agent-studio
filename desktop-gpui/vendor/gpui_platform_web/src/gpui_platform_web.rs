@@ -37,6 +37,8 @@ mod text_system;
 #[cfg(target_family = "wasm")]
 mod viewport;
 #[cfg(target_family = "wasm")]
+mod webgl_presenter;
+#[cfg(target_family = "wasm")]
 mod window;
 
 #[cfg(target_family = "wasm")]

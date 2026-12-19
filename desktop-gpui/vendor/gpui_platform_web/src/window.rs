@@ -6,6 +6,7 @@ use crate::events::{
 use crate::ime_mirror::ImeMirror;
 use crate::platform::WebWindowLifecycle;
 use crate::viewport::WebViewport;
+use crate::webgl_presenter::WebGlPresenter;
 use std::sync::Arc;
 use std::{cell::Cell, cell::RefCell, rc::Rc};
 
@@ -88,6 +89,7 @@ pub(crate) struct WebWindowInner {
     pub(crate) touch_tap_candidate: Cell<Option<(i32, Point<Pixels>)>>,
     mql_handle: RefCell<Option<MqlHandle>>,
     pending_physical_size: Cell<Option<(u32, u32)>>,
+    pub(crate) presenter: Option<WebGlPresenter>,
     webkit_gl: Option<web_sys::WebGl2RenderingContext>,
     webkit_present_pending: Cell<bool>,
     raf_id: Cell<Option<i32>>,
@@ -149,7 +151,7 @@ impl WebWindow {
         _handle: AnyWindowHandle,
         _params: WindowParams,
         context: &WgpuContext,
-        canvas: web_sys::HtmlCanvasElement,
+        mut canvas: web_sys::HtmlCanvasElement,
         surface: wgpu::Surface<'static>,
         browser_window: web_sys::Window,
         lifecycle: Rc<Cell<WebWindowLifecycle>>,
@@ -191,6 +193,11 @@ impl WebWindow {
         } else {
             None
         };
+
+        let presenter = webkit_gl
+            .as_ref()
+            .and_then(|_| WebGlPresenter::attach(&browser_window, &mut canvas));
+        let webkit_gl = webkit_gl.filter(|_| presenter.is_none());
 
         let touch_input = browser_window
             .match_media("(pointer: coarse)")
@@ -248,6 +255,7 @@ impl WebWindow {
             touch_tap_candidate: Cell::new(None),
             mql_handle: RefCell::new(None),
             pending_physical_size: Cell::new(None),
+            presenter,
             webkit_gl,
             webkit_present_pending: Cell::new(false),
             raf_id: Cell::new(None),
@@ -422,6 +430,12 @@ impl WebWindow {
 }
 
 impl WebWindowInner {
+    // The drawing surface may be detached. Input and layout always
+    // follow the visible canvas, GPU handles follow the original surface.
+    fn render_canvas(&self) -> &web_sys::HtmlCanvasElement {
+        self.presenter.as_ref().map_or(&self.canvas, |p| &p.surface)
+    }
+
     fn sample_viewport(&self) -> bool {
         match self
             .viewport
@@ -484,7 +498,10 @@ impl WebWindowInner {
                 |callbacks| &mut callbacks.request_frame,
                 |callback| {
                     callback(RequestFrameOptions {
-                        require_presentation: false,
+                        require_presentation: this
+                            .presenter
+                            .as_ref()
+                            .is_some_and(WebGlPresenter::take_repaint),
                         force_render: false,
                         signal_at: None,
                         signal_source: FrameRequestSource::NativeCallback,
@@ -737,7 +754,7 @@ impl raw_window_handle::HasWindowHandle for WebWindow {
     fn window_handle(
         &self,
     ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
-        let canvas_ref: &JsValue = self.inner.canvas.as_ref();
+        let canvas_ref: &JsValue = self.inner.render_canvas().as_ref();
         let obj = std::ptr::NonNull::from(canvas_ref).cast::<std::ffi::c_void>();
         let handle = raw_window_handle::WebCanvasWindowHandle::new(obj);
         Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(handle.into()) })
@@ -1033,9 +1050,10 @@ impl PlatformWindow for WebWindow {
 
     fn draw(&self, scene: &Scene) {
         if let Some((width, height)) = self.inner.pending_physical_size.take() {
-            if self.inner.canvas.width() != width || self.inner.canvas.height() != height {
-                self.inner.canvas.set_width(width);
-                self.inner.canvas.set_height(height);
+            let surface = self.inner.render_canvas();
+            if surface.width() != width || surface.height() != height {
+                surface.set_width(width);
+                surface.set_height(height);
             }
 
             let mut state = self.inner.state.borrow_mut();
@@ -1047,7 +1065,9 @@ impl PlatformWindow for WebWindow {
         }
 
         let painted = self.inner.state.borrow_mut().renderer.draw(scene);
-        if painted && self.inner.webkit_gl.is_some() {
+        if painted && let Some(presenter) = &self.inner.presenter {
+            presenter.present(&self.inner);
+        } else if painted && self.inner.webkit_gl.is_some() {
             self.inner.webkit_present_pending.set(true);
             self.inner.wake_frame_loop();
         }

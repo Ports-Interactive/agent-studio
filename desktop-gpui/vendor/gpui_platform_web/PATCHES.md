@@ -16,6 +16,12 @@ Run `cargo test --release --locked --test web_ime` in `desktop-gpui` for the ori
 
 On the WebGL2 backend of the Windows WebKit port, changing from Graphite to Light could leave the canvas visibly dark until the next input. The rendered framebuffer already held white (255) where the screenshot still showed graphite (22). Another empty animation callback or GL flush did not present it.
 
-`src/window.rs` now coalesces a single follow-up through the existing animation callback after drawing. A zero-mask GL clear changes no pixels and lets WebKit composite the latest blit. A new GPUI presentation in that callback supersedes the pending clear. The code observes the existing canvas context only for the Windows WebKit WebGL backend. The manifest enables the WebGl2RenderingContext bindings. Other browsers, physical iOS and WebGPU retain their own presentation path.
+A second issue persisted with a zero-mask GL clear. Resizing the backing buffer made subsequent frames disappear even with a live context and correct pixels. `node src/scroll/webgl-check.mjs` reproduces this in plain WebGL. A separate GL context per size would discard the wgpu atlas.
+
+Only Windows WebKit with a GL backend uses `src/webgl_presenter.rs`. It detaches wgpu's original GL surface before registering listeners, copies only the canvas attributes to the one visible input target and presents a browser ImageBitmap on that target. Capture starts in the draw callback while the GL framebuffer is valid. A weak callback transfers ownership and drops superseded sizes. If more draws arrived, it requests one presentation of the latest retained scene. On a failed capture it retries once without driving an idle loop. There is no pixel readback, additional DOM canvas or CPU draw path.
+
+Where those APIs are unavailable, Windows WebKit retains the direct GL presentation and coalesces a zero-mask GL clear after the final draw in a burst. Other browsers, physical iOS and WebGPU keep their direct path. The raw window handle always references the render surface.
+
+`node qa/web.mjs` and `node qa/workspace-native.mjs --reading --web-only` must pass live changes in both dimensions, without diagnostic mirroring. Retest against upstream when the standalone WebGL control passes.
 
 `qa/appearance-web.mjs` samples actual PNG pixels from fresh contexts, including the phone viewport on Windows WebKit. Remove this workaround when changing the theme with one tap consistently presents the final image there without further input.

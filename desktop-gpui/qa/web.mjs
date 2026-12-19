@@ -32,10 +32,31 @@ for (const engine of [chromium, webkit]) {
     if (msg.type() === 'error') errors.push(msg.text());
   });
   const client = engine === chromium ? await ctx.newCDPSession(page) : null;
-  // Playwright WebKit on Windows stops compositing even a plain WebGL2
-  // clear after its backing buffer changes width. Test both launch sizes
-  // there and exercise live width changes on the other engines.
-  const separateWidth = engine === webkit && process.platform === 'win32';
+  // Keep both offline launch widths. Every browser must also present
+  // live resizes with the same canvas, online and offline.
+  const narrowLaunch = engine === webkit && process.platform === 'win32';
+  const resize = async (width, height) => {
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction(
+      ([w, h]) => {
+        const surfaces = document.querySelectorAll('canvas');
+        const canvas = surfaces[0];
+        return (
+          surfaces.length === 1 &&
+          canvas === window.originalSurface &&
+          canvas.width === w * devicePixelRatio &&
+          canvas.height === h * devicePixelRatio &&
+          canvas.clientWidth === w &&
+          canvas.clientHeight === h
+        );
+      },
+      [width, height],
+    );
+  };
+  const trackCanvas = () =>
+    page.evaluate(() => {
+      window.originalSurface = document.querySelector('canvas');
+    });
   const tap = (x, y) => page.touchscreen.tap(x, y);
   const shot = async (stage) => {
     await page.evaluate(
@@ -92,6 +113,7 @@ for (const engine of [chromium, webkit]) {
         (await client.send('Page.getInstallabilityErrors')).installabilityErrors,
         [],
       );
+    await trackCanvas();
     await shot('start');
 
     await tap(162, 568);
@@ -106,18 +128,16 @@ for (const engine of [chromium, webkit]) {
     const end = await expectFrame({ items: turns, tail: true, drawer: false });
     assert(end.max > 0 && end.offset === end.max);
     await shot('long');
-    if (!separateWidth) {
-      // Width changes invalidate the estimates. Return to the original size
-      // before exercising touch, and verify it recovers the original range.
-      await page.setViewportSize({ width: 340, height: 844 });
-      await page.waitForFunction(
-        (old) => window.studioFrame.max > 0 && window.studioFrame.max !== old,
-        end.max,
-      );
-      await shot('narrow');
-      await page.setViewportSize({ width: 390, height: 844 });
-      await expectFrame({ max: end.max, offset: end.max, tail: true });
-    }
+    // Width changes invalidate the estimates. Return to the original size
+    // before exercising touch, and verify it recovers the original range.
+    await resize(340, 844);
+    await page.waitForFunction(
+      (old) => window.studioFrame.max > 0 && window.studioFrame.max !== old,
+      end.max,
+    );
+    await shot('narrow');
+    await resize(390, 844);
+    await expectFrame({ max: end.max, offset: end.max, tail: true });
     if (client) {
       const touch = (type, y) =>
         client.send('Input.dispatchTouchEvent', { type, touchPoints: y ? [{ x: 170, y }] : [] });
@@ -198,19 +218,29 @@ for (const engine of [chromium, webkit]) {
     // Stop the actual server. Playwright WebKit's network emulation can
     // reject navigations before they reach the service worker.
     await closeServer();
-    if (separateWidth) await page.setViewportSize({ width: 340, height: 844 });
+    if (narrowLaunch) await page.setViewportSize({ width: 340, height: 844 });
     const response = await page.goto(url, { waitUntil: 'domcontentloaded' });
     assert.equal(response.status(), 200);
     await expectFrame({ items: 1, chat: 0 });
     await tap(24, 24);
     await expectFrame({ drawer: true });
     await shot('offline');
-    if (separateWidth) {
-      await tap(110, 464);
-      const narrow = await expectFrame({ items: turns, tail: true, drawer: false });
-      assert(narrow.max > 0 && narrow.max !== end.max);
-      await shot('narrow');
-    }
+    await trackCanvas();
+    await tap(110, 464);
+    const offline = await expectFrame({ items: turns, tail: true, drawer: false });
+    if (narrowLaunch) {
+      assert(offline.max > 0 && offline.max !== end.max);
+      await shot('offline-narrow');
+    } else assert.equal(offline.max, end.max);
+    await resize(844, 390);
+    await expectFrame({ items: turns, tail: true });
+    await shot('offline-landscape');
+    await resize(390, 844);
+    await expectFrame({ max: end.max, offset: end.max, tail: true });
+    await shot('offline-portrait');
+    await tap(327, 23);
+    await expectFrame({ offset: 0, tail: false, max: end.max });
+    await shot('offline-top');
     assert.deepEqual(errors, []);
     console.log(name, 'offline relaunch passed');
   } catch (error) {

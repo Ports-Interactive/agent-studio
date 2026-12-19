@@ -154,6 +154,8 @@ features = [
     "File",
     "FocusOptions",
     "HtmlCanvasElement",
+    "ImageBitmap",
+    "ImageBitmapRenderingContext",
     "HtmlElement",
     "HtmlTextAreaElement",
     "IdleDeadline",

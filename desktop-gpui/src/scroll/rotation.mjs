@@ -10,20 +10,34 @@ async function mirror(page) {
   await page.evaluate(() => {
     const canvas = document.querySelector('canvas');
     const gl = canvas.getContext('webgl2');
-    if (!gl) throw Error('WebGL2 required for the resize diagnostic');
+    if (!gl && !canvas.getContext('bitmaprenderer'))
+      throw Error('WebGL2 or bitmap renderer required for the resize diagnostic');
     const present = document.createElement('canvas');
     present.style.cssText =
       'position:absolute;top:0;left:0;pointer-events:none;width:100%;height:100%;';
     present.setAttribute('aria-hidden', 'true');
     canvas.insertAdjacentElement('afterend', present);
-    const blit = gl.blitFramebuffer.bind(gl);
     const context = present.getContext('2d');
-    gl.blitFramebuffer = (...args) => {
-      blit(...args);
-      if (present.width !== canvas.width) present.width = canvas.width;
-      if (present.height !== canvas.height) present.height = canvas.height;
-      context.drawImage(canvas, 0, 0);
+    const copy = (surface) => {
+      if (present.width !== surface.width) present.width = surface.width;
+      if (present.height !== surface.height) present.height = surface.height;
+      context.drawImage(surface, 0, 0);
     };
+    if (gl) {
+      const blit = gl.blitFramebuffer.bind(gl);
+      gl.blitFramebuffer = (...args) => {
+        blit(...args);
+        copy(canvas);
+      };
+    } else {
+      // Snapshot the original detached GL surface before bitmap transfer.
+      const capture = window.createImageBitmap.bind(window);
+      window.createImageBitmap = (source, ...rest) => {
+        if (source instanceof HTMLCanvasElement && !source.isConnected && source.getContext('webgl2'))
+          copy(source);
+        return capture(source, ...rest);
+      };
+    }
   });
   console.log(
     'Windows WebKit diagnostic mirror enabled. Rotation screenshots use a GPUI canvas copy.',

@@ -25,6 +25,7 @@ async function presentation(page, shot, name) {
         dpr: devicePixelRatio,
         box: [rect.x, rect.y, rect.width, rect.height],
         backing: [canvas.width, canvas.height],
+        bitmapRenderer: !gl && !!canvas.getContext('bitmaprenderer'),
         context: gl
           ? {
               lost: gl.isContextLost(),

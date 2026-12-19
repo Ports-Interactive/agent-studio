@@ -35,6 +35,10 @@ GPUI is the primary renderer on both targets. Keep and improve the preview's lis
 - Treat imported text, Markdown, agent output, local files and remote pages as untrusted. A result comes from the owning host through an identified run and call. New HTML uses isolated, content-specific policies and never inherits provider or application privileges. Executable actions must be explicit user actions or authenticated provider tools within the intended capability.
 - Stage tests in fresh roots under ignored artifacts. Host authentication, browser verification and trust of an input are independent. No real providers, production endpoints, external messages, release operations or destructive power actions in automated checks.
 
+### Browser presentation
+
+GPUI paints one wgpu scene. Input, safe areas, IME and resize observers follow the visible canvas. Windows WebKit's GL path keeps a detached drawing surface, presenting through the visible bitmap renderer so that resizing preserves both the GL resources and the final frame. It coalesces in-flight transfers. See [the platform patch](vendor/gpui_platform_web/PATCHES.md) and [the unmodified rotation checks](src/scroll/README.md). iOS and other engines draw directly.
+
 ### Scheduling and measurement
 
 The native process keeps a single controller per installation. A normal GPUI reload rebuilds the editors while their controller and run feeds remain attached. The request carries `preserveFeeds` so it cannot detach another subscriber or cancel active management tasks. Whole-controller recovery still lists live runs and follows their retained events. The [platform shell](platform/README.md) owns desktop activation, tray, badges and responsiveness checks. Storage and shell workers shut down after the closing view acknowledges saves. [Device preferences](DEVICE-PREFERENCES.md) and appearance stay separate from workspace metadata.

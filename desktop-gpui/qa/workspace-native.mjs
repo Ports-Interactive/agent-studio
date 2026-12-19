@@ -38,7 +38,13 @@ const fixture = process.argv.find((a) => /^--fixture=desktop-\d+$/.test(a));
 const dir = fixture
   ? resolve(top, '../artifacts/qa', fixture.split('=')[1])
   : join(out, 'workspace');
-if (!fixture)
+const revision = process.argv.find(a=>/^--revision=(fork|imports|files|rewind)$/.test(a))?.split('=')[1];
+let historyData;
+if (revision) {
+  assert(!fixture, 'History tests require a new isolated profile');
+  const {createHistory} = await import('../host/history.mjs');
+  historyData = await createHistory(dir);
+} else if (!fixture)
   execFileSync(process.execPath, ['host/fixture.mjs', dir], {
     cwd: top,
     stdio: ['ignore', 'pipe', 'inherit'],
@@ -931,7 +937,10 @@ try {
   await start();
   await shot('welcome');
   if (process.argv.includes('--start') || process.argv.includes('--window')) await secondInstance();
-  if (process.argv.includes('--window')) {
+  if (revision) {
+    const {revision: exercise} = await import('./revisions.mjs');
+    await exercise(revision,historyData,{profile, state:()=>frame.state, saved, press, until, shot, type, input});
+  } else if (process.argv.includes('--window')) {
     await windowJourney();
   } else if (process.argv.includes('--workflow-chat')) {
     const { chats } = await import('./workflow-chat.mjs');
@@ -1124,7 +1133,7 @@ try {
   }
   await shutdown();
   if (
-    !process.argv.some((arg) =>
+    !revision && !process.argv.some((arg) =>
       [
         '--start',
         '--folders',

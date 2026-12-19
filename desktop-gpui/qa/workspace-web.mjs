@@ -298,6 +298,12 @@ export async function exerciseViewer(desktop) {
         'Receive fleet',
       );
       await screen('welcome');
+      if (process.argv.includes('--composition')) {
+        const { viewerComposer } = await import('../src/composition/journey.mjs');
+        await viewerComposer({ desktop, name, page, button, until, state, screen, type });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if(process.argv.includes('--history')){
         const {history}=await import('./history.mjs');
         await history({press:button,until,shot:screen,state,saved:desktop.saved,page,name});

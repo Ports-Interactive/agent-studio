@@ -71,7 +71,10 @@ impl Studio {
     pub(super) fn hold_reading_position(&mut self) {
         self.stop_scroll();
         let view = self.chat();
-        view.preserve_position.set(true);
+        if view.preserve_position.get().is_none() {
+            view.preserve_position
+                .set(Some(view.scroll.logical_scroll_top()));
+        }
         view.scroll.set_follow_mode(FollowMode::Normal);
         #[cfg(target_family = "wasm")]
         view.bar.invalidate();
@@ -150,19 +153,24 @@ impl Studio {
         let bar = base::Scrollbar::vertical(state);
         let hold = self.chat().preserve_position.clone();
         root.child(items)
-            .when(hold.get(), |d| {
+            .when(hold.get().is_some(), |d| {
                 let list = state.clone();
+                if let Some(at) = hold.get() {
+                    list.scroll_to(at);
+                }
                 d.child(
                     canvas(
                         |_, _, _| (),
                         move |_, _, window, _| {
-                            if hold.replace(false) {
-                                let at = list.logical_scroll_top();
-                                let bottom = list.is_scrolled_to_end() == Some(true);
+                            if let Some(at) = hold.take() {
+                                let next = list.logical_scroll_top();
                                 list.set_follow_mode(FollowMode::Tail);
-                                if !bottom {
-                                    list.scroll_to(at);
-                                }
+                                // When content shrinks the list may clamp to
+                                // an earlier row. Keep the clamped position.
+                                let earlier = next.item_ix < at.item_ix
+                                    || (next.item_ix == at.item_ix
+                                        && next.offset_in_item < at.offset_in_item);
+                                list.scroll_to(if earlier { next } else { at });
                                 window.request_animation_frame();
                             }
                         },
@@ -589,7 +597,7 @@ impl Studio {
                 details = details.children(self.limit_controls(chat, message, cx));
                 if chat.id == ws.active && self.can_retry_reply(&message.id, cx) {
                     details = details.child(row().child(self.pill(
-                        format!("retry-{}", message.id),
+                        "retry-reply",
                         "Retry",
                         false,
                         cx,

@@ -96,8 +96,11 @@ impl Readers {
     }
 }
 
+type ResizeHandler = Rc<dyn Fn(&str)>;
+
 #[derive(Default)]
 pub struct History {
+    anchor: Option<ResizeHandler>,
     probe: Option<Rc<dyn Fn(String) -> gpui_kit::AnyElement>>,
     chats: HashMap<String, ChatState>,
     pub(super) cache: results::Cache,
@@ -251,8 +254,14 @@ impl History {
     pub fn toggle_usage(&mut self, chat_id: &str, message_id: &str, cx: &mut Context<Self>) {
         self.tab(&Scope::reply(chat_id, message_id), Section::Usage, cx)
     }
-    pub(super) fn resize(scope: &Scope, cx: &mut Context<Self>) {
+    pub fn before_resize(&mut self, on_resize: impl Fn(&str) + 'static) {
+        self.anchor = Some(Rc::new(on_resize));
+    }
+    pub(super) fn resize(&self, scope: &Scope, cx: &mut Context<Self>) {
         if scope.agent.is_none() {
+            if let Some(hold) = &self.anchor {
+                hold(&scope.chat);
+            }
             cx.emit(Event::Resize {
                 chat_id: scope.chat.clone(),
             });
@@ -272,7 +281,7 @@ impl History {
         } else {
             state.tabs.insert(scope.message.clone(), section);
         }
-        Self::resize(scope, cx);
+        self.resize(scope, cx);
         self.changed(scope, cx);
     }
     pub(super) fn toggle(&mut self, scope: &Scope, key: Flag, cx: &mut Context<Self>) {
@@ -289,7 +298,7 @@ impl History {
         if !flags.remove(&key) {
             flags.insert(key);
         }
-        Self::resize(scope, cx);
+        self.resize(scope, cx);
         self.changed(scope, cx);
     }
     pub fn background(&mut self, value: &Value, cx: &mut Context<Self>) {

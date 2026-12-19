@@ -170,7 +170,7 @@ impl View<'_, '_> {
                 let _ = weak.update(cx, |state, cx| {
                     if state.diffs.settle(&scope, all, ticket, changes, body) {
                         if body {
-                            super::History::resize(&scope, cx);
+                            state.resize(&scope, cx);
                         }
                         state.changed(&scope, cx);
                     }

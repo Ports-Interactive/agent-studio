@@ -44,6 +44,10 @@ const cli = realpathSync(join(dir, 'cli'));
 assert.ok(existsSync(join(profile, '.studio-qa')));
 assert.equal(profile, join(dir, 'profile'));
 assert.equal(cli, join(dir, 'cli'));
+if (process.argv.includes('--composition')) {
+  assert(!fixture, 'Requires a new QA profile');
+  writeFileSync(join(profile, '.fixture-catalog'), '1', { flag: 'wx' });
+}
 let sample;
 if(process.argv.includes('--reports')) {
   assert(!fixture,'Requires a new QA profile');
@@ -399,6 +403,14 @@ async function paired() {
       const {seedHistory,history}=await import('./history.mjs');
       await seedHistory({press,until,send,saved});
       await history({press,until,shot,state:()=>frame.state,saved});
+    }
+    if (process.argv.includes('--composition') && !process.argv.includes('--web-only')) {
+      const { nativeComposer } = await import('../src/composition/journey.mjs');
+      await nativeComposer({
+        until, press, type, raw: (text) => desktop.type(handle, text, 18),
+        state: () => frame.state, input, shot, saved, send,
+      });
+      if (process.argv.includes('--native-only')) return;
     }
     let navigation;
     if (process.argv.includes('--navigation')) {
@@ -808,6 +820,11 @@ async function attachments() {
   const hash = createHash('sha256').update(data).digest('hex');
   assert(!existsSync(join(profile, 'images', hash)), 'An unsent image must stay in memory');
   await shot('attached');
+  if (process.argv.includes('--composition')) {
+    const { nativeImageDraft } = await import('../src/composition/journey.mjs');
+    await nativeImageDraft({ until, state: () => frame.state, press, type, input, shot });
+    assert(!existsSync(join(profile, 'images', hash)), 'Draft switch must keep images in memory');
+  }
   await press('preview-0');
   await until((s) => s.preview, 'Preview attachment');
   await shot('preview');
@@ -876,6 +893,7 @@ try {
   } else if (process.argv.includes('--images')) {
     await attachments();
   } else if (
+    process.argv.includes('--composition') ||
     process.argv.includes('--history') ||
     process.argv.includes('--screens') ||
     process.argv.includes('--reports') ||
@@ -1038,6 +1056,7 @@ try {
     !process.argv.some((arg) =>
       [
         '--start',
+        '--composition',
         '--history',
         '--screens',
         '--reports',

@@ -118,6 +118,19 @@ impl Studio {
                 self.ws_mut().views.insert(previous, old);
             }
             self.watch(0, cx);
+            // Inline history controls run in a child entity. Its notification
+            // can reach the list before the parent receives the event.
+            let scope = id.clone();
+            let scroll = self.chat().scroll.clone();
+            let hold = self.chat().preserve_position.clone();
+            self.ws().work.history.update(cx, |history, _| {
+                history.before_resize(move |owner| {
+                    if owner == scope && hold.get().is_none() {
+                        hold.set(Some(scroll.logical_scroll_top()));
+                        scroll.set_follow_mode(FollowMode::Normal);
+                    }
+                })
+            });
         }
         self.drawer = false;
         self.session = self.session.wrapping_add(1);
@@ -160,7 +173,7 @@ impl Studio {
             list.splice(count..before, 0);
         }
         if send {
-            self.chat().preserve_position.set(false);
+            self.chat().preserve_position.set(None);
             list.set_follow_mode(FollowMode::Tail);
             list.scroll_to_end();
         }

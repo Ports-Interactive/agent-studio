@@ -61,7 +61,7 @@ pub(super) struct Chat {
     pub title: String,
     pub turns: Vec<Exchange>,
     pub scroll: ListState,
-    pub preserve_position: std::rc::Rc<std::cell::Cell<bool>>,
+    pub preserve_position: std::rc::Rc<std::cell::Cell<Option<ListOffset>>>,
     #[cfg(target_family = "wasm")]
     pub bar: browser::WebScroll,
     pub draft: String,

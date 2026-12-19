@@ -156,6 +156,7 @@ impl View<'_, '_> {
                     .child("Retry")
                     .on_click(self.cx.listener(move |state, _, _, cx| {
                         cx.stop_propagation();
+                        state.resize(&scope, cx);
                         state.cache.retry(&key);
                         state.changed(&scope, cx);
                     })),

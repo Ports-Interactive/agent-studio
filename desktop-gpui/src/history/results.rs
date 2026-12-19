@@ -463,7 +463,7 @@ impl History {
             };
             let _ = weak.update(cx, |history, cx| {
                 if history.cache.settle(&key, ticket, result) {
-                    Self::resize(&scope, cx);
+                    history.resize(&scope, cx);
                     history.changed(&scope, cx);
                 }
             });

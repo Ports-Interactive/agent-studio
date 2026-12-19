@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 const read = (path) =>
   readFileSync(new URL(path, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 const shared = new Set(
-  'folder code code-xml braces terminal square-terminal bug git-branch git-pull-request package container blocks component plug webhook workflow cog wrench hammer file-code binary bot brain brain-circuit sparkles wand-sparkles message-square messages-square database chart-line chart-column chart-pie globe server network link send shield-check key-round monitor laptop smartphone app-window layout-dashboard panels-top-left mouse-pointer-2 cpu target compass flag palette paintbrush pencil box layers image images camera film radio book-open notebook-pen type book-open-text notebook-text flask-conical lightbulb activity eye users list-todo list-checks clock timer hourglass alarm-clock inbox file-text files archive map-pin sun moon zap wind'.split(
+  'folder code code-xml braces terminal square-terminal bug git-branch git-pull-request package container blocks component plug webhook workflow cog wrench hammer file-code binary bot brain brain-circuit sparkles wand-sparkles message-square messages-square database chart-line chart-column chart-pie globe server network link send shield-check key-round monitor laptop smartphone app-window layout-dashboard panels-top-left mouse-pointer-2 cpu target compass flag palette paintbrush pencil box layers image images camera film radio book-open notebook-pen type book-open-text notebook-text flask-conical lightbulb activity eye users list-todo list-checks clock timer hourglass alarm-clock inbox file-text files archive map-pin sun moon zap wind audio-lines mail hard-drive'.split(
     ' ',
   ),
 );

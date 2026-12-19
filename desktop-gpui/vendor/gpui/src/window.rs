@@ -4503,6 +4503,7 @@ impl Window {
         let mut prompt_element = None;
         let mut active_drag_element = None;
         let mut tooltip_element = None;
+        let mut tested_hitboxes = None;
         if let Some(prompt) = self.prompt.take() {
             let mut element = prompt.view.any_view().into_any_element();
             let prompt_layout_id = element.request_layout(self, cx);
@@ -4520,10 +4521,17 @@ impl Window {
             active_drag_element = Some(element);
             cx.active_drag = Some(active_drag);
         } else {
+            // Root and deferred hitboxes are ready. A new modal can cover
+            // a stationary pointer without dispatching another mouse move.
+            self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);
+            tested_hitboxes = Some(self.next_frame.hitboxes.len());
             tooltip_element = self.prepaint_tooltip(cx);
         }
 
-        self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);
+        // An interactive tooltip can contribute hitboxes of its own.
+        if tested_hitboxes != Some(self.next_frame.hitboxes.len()) {
+            self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);
+        }
 
         // Now actually paint the elements.
         #[cfg(feature = "profiler")]

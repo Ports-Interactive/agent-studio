@@ -5,6 +5,20 @@ The original license is in `LICENSE-APACHE`. The registry archive SHA-256 is
 `92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c`.
 Its VCS record names [zed-industries/gpui at 531fd5df](https://github.com/zed-industries/gpui/tree/531fd5df2f7fb9c6f8406f885c5254dfa5755ba9/crates/gpui).
 
+## Stationary pointer over an overlay
+
+Tooltips use the current frame's hitboxes, including clipping, modals and
+overlays that pass scrolling through. A still pointer over a control no
+longer keeps its tooltip visible above a new dialog. Interactive text and
+buttons retain the latest source hitbox across redraws and delayed display.
+The window calculates hover after the root and deferred layers are ready.
+It repeats the calculation only when the tooltip added hitboxes.
+
+Run `node qa/tooltip.mjs` from `desktop-gpui` to exercise this with GPUI's
+test platform. This uses a separate Cargo manifest under `target/` and
+leaves test-only dependencies out of the production app. On Windows, also
+open Import chats via the send button and leave the pointer stationary.
+
 ## Scope
 
 The import preserves `src/`, `build.rs`, `resources/`, `README.md`, `tests/`, `test_fonts/`

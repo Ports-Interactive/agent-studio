@@ -41,8 +41,9 @@ const dir = fixture
 const revision = process.argv.find(a=>/^--revision=(fork|imports|files|rewind)$/.test(a))?.split('=')[1];
 const viewerRevisions = process.argv.includes('--viewer-revisions');
 const portability = process.argv.includes('--portability');
+const storageCase = process.argv.find(a => a.startsWith('--storage='))?.split('=')[1];
 let historyData;
-if (revision || viewerRevisions || portability) {
+if (revision || viewerRevisions || portability || storageCase) {
   assert(!fixture, 'History tests require a new isolated profile');
   const {createHistory} = await import('../host/history.mjs');
   historyData = await createHistory(dir);
@@ -57,6 +58,11 @@ const cli = realpathSync(join(dir, 'cli'));
 assert.ok(existsSync(join(profile, '.studio-qa')));
 assert.equal(profile, join(dir, 'profile'));
 assert.equal(cli, join(dir, 'cli'));
+let storage;
+if (storageCase) {
+  const { prepareStorage } = await import('../src/portability/storage.mjs');
+  storage = prepareStorage(storageCase, profile, historyData, saved);
+}
 if (process.argv.includes('--titles')) {
   assert(!fixture, 'Requires a fresh isolated profile');
   writeFileSync(join(profile, '.fixture-metadata'), '1', {flag:'wx'});
@@ -212,7 +218,12 @@ async function click(x, y) {
 }
 async function start() {
   pid = await desktop.start(exe, out);
-  await until((s) => s.ready && s.available === 4 && s.models > 0, 'Detect the isolated accounts');
+  if (storage) {
+    await until(storage.opened, 'Open isolated storage fixture');
+    if (frame.state.error) return;
+  } else {
+    await until((s) => s.ready && s.available === 4 && s.models > 0, 'Detect the isolated accounts');
+  }
   await desktop.activate(handle);
   const {
     window,
@@ -999,7 +1010,10 @@ try {
   await start();
   await shot('welcome');
   if (process.argv.includes('--start') || process.argv.includes('--window')) await secondInstance();
-  if (repositoryCase) {
+  if (storage) {
+    await storage.exercise({ profile, press, until, saved, shot, input, type, start, shutdown,
+      state: () => frame.state });
+  } else if (repositoryCase) {
     const tests = await import('./repositories.mjs');
     const driver = {
       profile, project, saved, shot, type, input, press, key: input,
@@ -1216,8 +1230,9 @@ try {
     await shot('recovered');
   }
   await shutdown();
+  if (storage) storage.verifyClosed();
   if (
-    !balance && !repositoryCase && !checkCapacity && !revision && !viewerRevisions && !process.argv.some((arg) =>
+    !storage && !balance && !repositoryCase && !checkCapacity && !revision && !viewerRevisions && !process.argv.some((arg) =>
       [
         '--start',
         '--folders',

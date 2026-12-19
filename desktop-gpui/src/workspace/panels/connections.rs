@@ -444,17 +444,20 @@ impl Studio {
             }
             body = body.child(group);
         }
-        col().size_full().child(
-            col()
-                .id("accounts-scroll")
-                .relative()
-                .when_some(ws.inspect.as_ref(), |d, probe| {
-                    d.child(probe.bounds("connections-scroll".into()))
-                })
-                .size_full()
-                .overflow_y_scroll()
-                .items_center()
-                .child(body),
-        )
+        // Measure the viewport. Children of the scroller move with its contents.
+        col()
+            .size_full()
+            .relative()
+            .when_some(ws.inspect.as_ref(), |d, probe| {
+                d.child(probe.bounds("connections-scroll".into()))
+            })
+            .child(
+                col()
+                    .id("accounts-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .items_center()
+                    .child(body),
+            )
     }
 }

@@ -34,8 +34,16 @@ The desktop checks the selected connection and active reply again on click. The 
 
 The selected terminal home is the same one given to the CLI. For WSL the existing path query addresses the selected distribution's own login directory. The host accepts only this distribution's share, plain files with a single link, the approved home and, for separate Linux accounts, the existing ownership marker. The personal directory cannot be an alias for Studio's namespace. If ownership cannot be established, choose **Use saved messages** on a fresh attempt.
 
+### First reply after an import
+
+An approved terminal connection can receive an imported chat. It is excluded from the ordinary source catalog. Even a populated Studio shadow directory must not let a paired device request the CLI's personal thread list. To import terminal history on the desktop, open **Import chats** and select **Read terminal and Claude Desktop history**. This authorization ends with the dialog.
+
+Codex forks by thread ID. When a first reply would put an imported rollout into a terminal profile, the owner chooses on that computer. The source is the named Studio account or **Imported chat · Studio** for a private copy. If a retained snapshot is gone, the desktop offers only cancellation or an explicit fresh session from saved messages. The host never substitutes the current contents of the original terminal home. An approved new copy uses the verified lineage and checks existing IDs before staging. Later replies on that account resume in its CLI.
+
 ### Verification
 
 The isolated host journey runs both directions with synthetic Codex rollouts. It checks truncated files, conflicting contents, a second rollout for the same ID under another date, hard links, prefix boundaries, revocation, selecting a different account during approval, duplicate answers, a foreign command port, cancellation, restoring a grant and declining the copy. It also verifies that an empty private Claude shadow does not trigger a reset, that a selected Claude transcript is read from the correct test home, and that a genuinely missing managed transcript still triggers the normal replay.
+
+The import journey plants a shadow sessions directory and checks that an ordinary listing starts no terminal process. It also uses the host's managed and device import paths, confirms the selected CLI's exact fork ID and rollout on disk, moves the source and tests a missing retained copy.
 
 Run `node qa/workspace-native.mjs --debug --terminal-login --transfer --native-only` from `desktop-gpui` after building the debug application and isolated fixture. Add `--narrow` for the narrow layout. Both runs operate on a fresh marked QA profile. The Linux path checks use synthetic path strings and isolated ownership files, without opening a distribution. A real WSL distribution and provider account remain separate checks. No sign-in, terminal history or settings from an installed system are part of these tests.

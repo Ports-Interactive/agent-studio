@@ -137,6 +137,9 @@ export async function exercise(driver) {
   await press('save-panel');
   await until((s) => ready(s) && s.available === 5 && current(), 'Restore explicitly');
   assert.deepEqual(current().permissions, { accountChanges: false, extensionChanges: false });
+  if (process.argv.includes('--transfer')) {
+    await (await import('./transfer.mjs')).afterRestore(driver, choose, row);
+  }
   await choose('manage-' + row.id);
   await press('disconnect-' + row.id);
   await press('remove-connection');

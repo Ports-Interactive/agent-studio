@@ -1,7 +1,10 @@
 //! A local owner may copy exactly one session. The synthetic CLI reports
 //! thread and session IDs, and the test supplies only those fixture records.
 use super::*;
-use studio_host::{TransferDecision as Decision, TransferNotice, TRANSFER_EVENT};
+use studio_host::{TransferDecision as Decision, TransferNotice, TransferSource, TRANSFER_EVENT};
+
+#[path = "import_transfer.rs"]
+mod imported;
 
 fn thread(dir: &Path) -> String {
     crate::profile::records(dir, "turn/start").pop().unwrap()["threadId"]
@@ -61,7 +64,7 @@ fn begin(
     assert!(!wire.to_string().contains(HOME));
     let TransferNotice::Open {
         ticket,
-        source: Some(source),
+        source: TransferSource::Account(source),
         run: requested,
         destination,
         provider,
@@ -321,7 +324,7 @@ pub(super) fn exercise(
     let TransferNotice::Open {
         ticket,
         destination,
-        source: None,
+        source: TransferSource::Retired,
         run,
         ..
     } = serde_json::from_value(wire).unwrap()
@@ -356,6 +359,7 @@ pub(super) fn exercise(
     )
     .unwrap();
 
+    imported::exercise(host, root, workspace, &window, terminal, managed);
     delegated_claude(host, root, workspace, claude, &window);
     for receiver in [remote, ordinary, window] {
         assert!(!receiver.try_iter().any(|(name, _)| name == TRANSFER_EVENT));

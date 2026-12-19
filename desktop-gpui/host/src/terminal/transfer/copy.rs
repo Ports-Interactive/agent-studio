@@ -56,6 +56,66 @@ fn copy_once(
 }
 
 impl Session {
+    /// A prior import only grants Studio its own private history. A Codex
+    /// fork by ID may need the lineage staged in the selected CLI's store.
+    /// Treat that as a new transfer, even on the first turn after import.
+    async fn terminal_import(
+        &mut self,
+        app: &crate::AppHandle,
+        request: &RunRequest,
+        mut import: crate::imports::Record,
+        stop: &tokio_util::sync::CancellationToken,
+        events: Option<&crate::runner::EventSink>,
+    ) -> Result<(), String> {
+        use crate::terminal::transfer::{Choice, Origin, choose};
+
+        // A retained snapshot can only be reopened on the computer where
+        // it was imported. A missing one must not select the default store.
+        let mut original = crate::imports::source_profile(app, &import.source).ok();
+        let retained = if import
+            .path
+            .as_deref()
+            .is_some_and(|path| path.starts_with("device/"))
+        {
+            let root =
+                crate::history::reopen(app, request.conversation_id.as_deref(), &mut import).ok();
+            if root.is_none() {
+                original = None;
+            }
+            root
+        } else {
+            if import.path.is_some() {
+                original = None;
+            }
+            None
+        };
+        let selected = crate::profiles::current();
+        // Never switch distributions merely to reach an old private login.
+        let source =
+            original.filter(|p| p.distribution == selected.distribution && p.terminal.is_none());
+        let allowed = match choose(app, Origin::Import(source), request, stop, events).await? {
+            Choice::Replay => {
+                self.import = None;
+                self.replay_instead();
+                return Ok(());
+            }
+            Choice::Copy(transfer) => transfer,
+        };
+        let locations = allowed.resolve_import(retained).await?;
+        let snapshot =
+            crate::panics::spawn_blocking_tokio(move || copy_once(&locations, &import.session))
+                .await
+                .map_err(|_| "Cannot copy the imported session.")??;
+        self.transfer_path = Some(crate::shared_context::native_path(
+            &snapshot,
+            selected.distribution.as_deref(),
+        )?);
+        self.transfer_file = Some(Arc::new(snapshot));
+        self.resumed = true;
+        self.instructions_changed = !request.agent.instructions.trim().is_empty();
+        Ok(())
+    }
+
     fn replay_instead(&mut self) {
         self.transfer_from = None;
         self.switched_account = false;

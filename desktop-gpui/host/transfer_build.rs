@@ -119,7 +119,7 @@ pub(super) fn sessions(text: &mut String) {
             // Revoking access to the source never gives access to the
             // destination. Even saved-message replay needs a local choice.
             use crate::terminal::transfer::{choose,Choice};
-            match choose(app,None,request,cancel,channel).await?{
+            match choose(app,crate::terminal::transfer::Origin::Session(None),request,cancel,channel).await?{
                 Choice::Replay=>{self.replay_instead();return Ok(());}
                 Choice::Copy(_)=>return Err("This source is no longer available.".into()),
             }
@@ -137,7 +137,7 @@ pub(super) fn sessions(text: &mut String) {
             return Ok(());
         }else if original.terminal.is_some() || selected.terminal.is_some(){
             use crate::terminal::transfer::{choose,Choice};
-            let authorized=match choose(app,Some(original),request,cancel,channel).await?{
+            let authorized=match choose(app,crate::terminal::transfer::Origin::Session(Some(original)),request,cancel,channel).await?{
                 Choice::Replay=>{self.replay_instead();return Ok(());}
                 Choice::Copy(permission)=>permission,
             };
@@ -162,6 +162,16 @@ pub(super) fn sessions(text: &mut String) {
             self.withdraw_sub_agents(previous.before_sub_agents_rule());
             self.unconfirmed_message = (!previous.received).then_some(previous.history.len() - 1);"#,
         "            self.resume_here(&previous);",
+    );
+    // Unlike Claude, Codex forks by thread ID, never by path. A private
+    // shadow cannot supply a rollout to a delegated terminal login.
+    replace_once(
+        text,
+        "return self.prepare_import(app, request, import).await;",
+        r#"if request.agent.provider == "codex" && crate::profiles::current().terminal.is_some(){
+                return self.terminal_import(app,request,import,cancel,channel).await;
+            }
+            return self.prepare_import(app, request, import).await;"#,
     );
     // A Claude cut may come from a different account. A CLI login by
     // itself must never authorize an automatic read of a personal transcript.

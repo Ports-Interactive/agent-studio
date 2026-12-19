@@ -2,14 +2,14 @@
 //! Keep concurrent replies independent and never overwrite an open dialog.
 use super::*;
 use std::collections::VecDeque;
-use studio_host::{TransferDecision as Choice, TransferNotice, TransferOwner};
+use studio_host::{TransferDecision as Choice, TransferNotice, TransferOwner, TransferSource};
 
 pub(super) struct Request {
     ticket: String,
     provider: String,
     chat: String,
     run: String,
-    source: Option<TransferOwner>,
+    source: TransferSource,
     destination: TransferOwner,
 }
 #[derive(Default)]
@@ -25,10 +25,13 @@ impl Workspace {
         }) && self
             .transfer_account(request, &request.destination)
             .is_some()
-            && request
-                .source
-                .as_ref()
-                .is_none_or(|source| self.transfer_account(request, source).is_some())
+            && match &request.source {
+                TransferSource::Account(owner) => self.transfer_account(request, owner).is_some(),
+                TransferSource::StudioImport | TransferSource::MissingImport => {
+                    request.provider == "codex" && request.destination.terminal
+                }
+                TransferSource::Retired => true,
+            }
     }
     fn transfer_account(&self, request: &Request, owner: &TransferOwner) -> Option<String> {
         let fleet = &self.store.meta.fleet;
@@ -146,7 +149,7 @@ impl Studio {
         }
         if choice != Choice::Cancel
             && (!ws.transfer_current(request)
-                || choice == Choice::AllowOnce && request.source.is_none())
+                || choice == Choice::AllowOnce && !request.source.can_copy())
         {
             self.warn("The account changed. Check the selected connection.", cx);
             return;
@@ -173,7 +176,7 @@ impl Studio {
             .transfers
             .0
             .front()
-            .is_some_and(|r| r.source.is_none())
+            .is_some_and(|r| !r.source.can_copy())
         {
             "Start a new session?"
         } else {
@@ -190,8 +193,10 @@ impl Studio {
         let chat = ws.store.get(&request.chat);
         let verified = ws.transfer_current(request);
         let source = match &request.source {
-            Some(owner) => ws.transfer_account(request, owner),
-            None => Some("Previous terminal login unavailable".to_owned()),
+            TransferSource::Account(owner) => ws.transfer_account(request, owner),
+            TransferSource::StudioImport => Some("Imported chat · Studio".to_owned()),
+            TransferSource::MissingImport => Some("Imported session unavailable".to_owned()),
+            TransferSource::Retired => Some("Previous terminal login unavailable".to_owned()),
         };
         let destination = ws.transfer_account(request, &request.destination);
         let agent = if request.provider == "codex" {
@@ -213,7 +218,7 @@ impl Studio {
                         .child(label(value, 13., p.txt)),
                 );
             }
-            let warning = if request.source.is_some() {
+            let warning = if request.source.can_copy() {
                 "The transcript includes tool results and compacted context. Saved messages leave those out."
             } else {
                 "Start a new session from saved messages. Earlier tool results and compacted context will be left out."
@@ -245,10 +250,10 @@ impl Studio {
                         "transfer-saved",
                         "Use saved messages",
                         Choice::SavedMessages,
-                        request.source.is_none(),
+                        !request.source.can_copy(),
                     ))
                 })
-                .when(verified && request.source.is_some(), |d| {
+                .when(verified && request.source.can_copy(), |d| {
                     d.child(button(
                         "transfer-once",
                         "Allow once",

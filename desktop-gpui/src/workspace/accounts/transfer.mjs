@@ -3,6 +3,7 @@
 import { strict as assert } from 'node:assert';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 
 export async function exercise(driver, source, first) {
   const { press, profile, saved, send, shot, until } = driver;
@@ -150,4 +151,90 @@ export async function afterRevocation(driver, choose) {
   assert.equal(current().settings.connectionId, chat.settings.connectionId);
   await press('connections');
   await until((s) => s.page === 'Connections' && !s.panel, 'Return to the owner’s connection');
+}
+
+export async function afterRestore(driver, choose, terminal) {
+  const { input, profile, press, saved, send, shot, type, until } = driver;
+  // A retained device import is private to Studio. The delegated account
+  // receives a Codex rollout only if the owner allows this specific copy.
+  assert.ok(existsSync(join(profile, '.studio-qa')));
+  const id = randomUUID();
+  const project = join(profile, 'projects', 'Revise');
+  const relative = join('sessions', 'rollout-2026-12-19T04-18-00-' + id + '.jsonl');
+  const fixture = join(profile, 'fixture-history', '.codex');
+  const external = join(profile, 'terminal-test-home', '.codex');
+  const shadow = join(profile, 'profiles', 'codex', terminal.id);
+  const stamp = '2026-12-19T04:18:00.000Z';
+  const data = [
+    { type: 'session_meta', payload: { id, source: 'cli', cwd: project, timestamp: stamp } },
+    { type: 'event_msg', payload: { type: 'user_message', message: 'Inspect the orchard' } },
+  ]
+    .map((line) => JSON.stringify(line) + '\n')
+    .join('');
+  mkdirSync(project, { recursive: true });
+  mkdirSync(join(fixture, 'sessions'), { recursive: true });
+  writeFileSync(join(fixture, relative), data, { flag: 'wx' });
+  writeFileSync(
+    join(fixture, 'session_index.jsonl'),
+    JSON.stringify({ id, thread_name: 'Orchard notes' }) + '\n',
+    { flag: 'wx' },
+  );
+  await choose('exit-connections');
+  await until((s) => s.page === 'Chats' && !s.panel, 'Return from Connections');
+  await press('composer-text');
+  input('home');
+  await type('/import ');
+  await press('submit');
+  const ready = (s) =>
+    s.revision.dialog === 'import' && !s.revision.loading && !s.revision.busy && !s.revision.error;
+  await until(
+    (s) => ready(s) && !s.revision.device && s.revision.count === 0,
+    'Keep terminal history outside ordinary import listings',
+  );
+  await press('revision-device');
+  await until(
+    (s) => ready(s) && s.revision.device && s.revision.count === 1,
+    'Choose only the device fixture',
+  );
+  await press('revision-all');
+  await until((s) => ready(s) && s.revision.selected === 1, 'One selected session');
+  await press('revision-confirm');
+  await until((s) => ready(s) && s.revision.saved === 1 && !s.saving, 'Save the private snapshot');
+  await press('revision-open-0');
+  await until((s) => !s.revision.dialog && s.messages === 4 && !s.saving, 'Open imported chat');
+  const current = () => saved().chats.find((c) => c.title === 'Orchard notes');
+  assert.ok(current());
+  if (current().settings.connectionId !== terminal.id) {
+    await press('location-2');
+    await press('agent-' + terminal.id);
+    await until(
+      (s) => !s.saving && !s.panel && current().settings.connectionId === terminal.id,
+      'Select the terminal account',
+    );
+  }
+  await send('Which pear variety?');
+  await until(
+    (s) =>
+      s.panel && s.running === 1 && s.controls['transfer-once'] && s.controls['transfer-saved'],
+    'Authorize a new destination',
+  );
+  assert(!existsSync(join(external, relative)));
+  assert(!existsSync(join(shadow, relative)));
+  await shot('transfer-import');
+  await press('transfer-once');
+  await until(
+    (s) => !s.saving && !s.running && !s.panel && s.messages === 6 && s.outcome === 'complete',
+    'Fork imported session in the terminal account',
+  );
+  assert.equal(readFileSync(join(fixture, relative), 'utf8'), data);
+  assert.equal(readFileSync(join(external, relative), 'utf8'), data);
+  assert(!existsSync(join(shadow, relative)));
+  const logs = readFileSync(join(external, 'fixture.jsonl'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((s) => JSON.parse(s));
+  assert.equal(logs.findLast((entry) => entry.method === 'thread/fork').from, id);
+  await press('connections');
+  await until((s) => s.page === 'Connections' && !s.panel, 'Return from the imported thread');
+  console.log('Windows private history import and destination-specific one-time approval passed.');
 }

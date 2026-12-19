@@ -259,7 +259,31 @@ pub(crate) struct Locations {
 impl Transfer {
     pub(crate) async fn resolve(self) -> Result<Locations> {
         self.active.check()?;
-        let from = Directory::resolve(&self.source, &self.provider).await?;
+        self.resolve_import(None).await
+    }
+
+    pub(crate) async fn resolve_import(self, retained: Option<PathBuf>) -> Result<Locations> {
+        self.active.check()?;
+        let from = if let Some(root) = retained {
+            // Only history::reopen can select this private directory. No
+            // caller may use a retained record to redirect a named account.
+            let imports = super::super::local()?.root.join("imports/device");
+            if self.provider != "codex"
+                || !self.source.id.is_empty()
+                || self.source.terminal.is_some()
+                || self.source.distribution.is_some()
+                || root.parent() != Some(imports.as_path())
+            {
+                return Err(UNSAFE.into());
+            }
+            Directory {
+                volume: Volume::default(),
+                root,
+                marker: None,
+            }
+        } else {
+            Directory::resolve(&self.source, &self.provider).await?
+        };
         self.active.check()?;
         let to = Directory::resolve(&self.destination, &self.provider).await?;
         self.active.check()?;

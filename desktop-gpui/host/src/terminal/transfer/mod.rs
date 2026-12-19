@@ -34,6 +34,25 @@ pub struct TransferOwner {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(
+    tag = "kind",
+    content = "owner",
+    rename_all = "camelCase",
+    deny_unknown_fields
+)]
+pub enum TransferSource {
+    Account(TransferOwner),
+    StudioImport,
+    MissingImport,
+    Retired,
+}
+impl TransferSource {
+    pub fn can_copy(&self) -> bool {
+        matches!(self, Self::Account(_) | Self::StudioImport)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum TransferNotice {
     Open {
@@ -41,7 +60,7 @@ pub enum TransferNotice {
         provider: String,
         chat: String,
         run: String,
-        source: Option<TransferOwner>,
+        source: TransferSource,
         destination: TransferOwner,
     },
     Closed {
@@ -182,9 +201,16 @@ pub(crate) struct Transfer {
     pub(super) destination: profiles::Profile,
 }
 
+/// Both cases are constructed solely from records on this host. An initial
+/// import has no previous run and does not require an accountSwitch claim.
+pub(crate) enum Origin {
+    Session(Option<profiles::Profile>),
+    Import(Option<profiles::Profile>),
+}
+
 pub(crate) async fn choose(
     app: &AppHandle,
-    source: Option<profiles::Profile>,
+    origin: Origin,
     request: &crate::providers::RunRequest,
     stop: &CancellationToken,
     events: Option<&crate::runner::EventSink>,
@@ -196,6 +222,13 @@ pub(crate) async fn choose(
     let provider = request.agent.provider.as_str();
     let chat = request.conversation_id.as_deref().ok_or(INVALID)?;
     let destination = profiles::current();
+    let (source, importing) = match origin {
+        Origin::Session(profile) => (profile, false),
+        Origin::Import(profile) if provider == "codex" && destination.terminal.is_some() => {
+            (profile, true)
+        }
+        Origin::Import(_) => return Err(INVALID.into()),
+    };
     let active = Approvals {
         from: if let Some(profile) = &source {
             profiles::scope(profile.clone(), async { Scope::capture() }).await
@@ -210,7 +243,7 @@ pub(crate) async fn choose(
         p.distribution != destination.distribution
             || p.id == destination.id
             || p.terminal.is_some() == destination.terminal.is_some()
-    }) || source.is_none() && !request.account_switch
+    }) || source.is_none() && !importing && !request.account_switch
         || !matches!(provider, "claude" | "codex")
         || Uuid::parse_str(chat).is_err()
     {
@@ -226,10 +259,17 @@ pub(crate) async fn choose(
         provider: provider.to_owned(),
         chat: chat.to_owned(),
         run: request.run_id.clone(),
-        source: source
-            .as_ref()
-            .map(|p| TransferOwner::from_profile(&fleet, environment, provider, p))
-            .transpose()?,
+        source: match source.as_ref() {
+            Some(profile) if importing && profile.id.is_empty() => TransferSource::StudioImport,
+            Some(profile) => TransferSource::Account(TransferOwner::from_profile(
+                &fleet,
+                environment,
+                provider,
+                profile,
+            )?),
+            None if importing => TransferSource::MissingImport,
+            None => TransferSource::Retired,
+        },
         destination: TransferOwner::from_profile(&fleet, environment, provider, &destination)?,
     };
     let (reply, rx) = oneshot::channel();

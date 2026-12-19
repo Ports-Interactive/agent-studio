@@ -54,7 +54,8 @@ wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [
     "Window", "Blob", "BlobPropertyBag", "Document", "Element", "HtmlAnchorElement",
-    "HtmlElement", "Node", "Url",
+    "HtmlElement", "Node", "Url", "Worker", "WorkerOptions", "WorkerType",
+    "RequestCredentials", "MessageEvent", "Event",
 ] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]

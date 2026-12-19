@@ -444,7 +444,7 @@ impl Studio {
             if pane.source {
                 let source = pane
                     .code
-                    .view(page, cx)
+                    .view(page, &views.reader, cx)
                     .when(modal && views.download_status(doc).is_none(), |d| {
                         d.rounded_b(views.inner_radius())
                     });

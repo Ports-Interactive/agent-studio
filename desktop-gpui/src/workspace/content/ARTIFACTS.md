@@ -21,6 +21,24 @@ The first journey patches a saved conversation from another synthetic device. Op
 
 The second journey rejects an unsupported file, then presents seven HTML and SVG revisions in one live run. Gates in the scripted peer advance only after the app has demonstrated each state. A reader can dismiss one page, reopen it, leave a different page waiting behind the current view, interact with the preview and keep a draft across a chat switch. Dismissal applies for this reply until the reader writes again or explicitly reopens that page. It also checks native focus, tab selection by keyboard, the 320-pixel action row, both browser sandbox layers and the downloaded SVG bytes against the saved source. The companion `--paired-content` journey exercises preview state across source and presentation changes, copy success, denial and delayed failure.
 
+## Source indexing
+
+On native, source lines and color roles are indexed on GPUI's background executor. Small browser documents use that same path. At 64 KiB the browser routes the entire document to a dedicated module worker. The threshold only changes where indexing runs. Both paths share the same Rust grammar, tab widths and newline handling, with no document cutoff.
+
+The worker receives UTF-8 and a language tag. It returns an array of positions and color roles. The visible pane owns the job. Switching to Preview, hiding the panel or replacing the revision cancels pending work. Completed indexes survive a tab switch. An unavailable worker or incompatible packet falls back to the local indexer. Selected text always comes from the immutable revision. The worker only supplies offsets.
+
+The build caches source-worker.js, source-index.js and source-index_bg.wasm with the other integrity-checked programs. The worker imports its own small grammar module and does not load studio_bg.wasm. To exercise a worker after the offline listener closes, run
+
+```powershell
+node qa/module-cache.mjs
+```
+
+The browser leg of `--published-pages` holds the first indexing request to exercise cancellation, observes two real worker results across revisions, then injects a stale packet for local recovery. The synthetic clipboard receives an exact range including both leading and trailing spaces. Keep these outer spaces in the fixture. A range that contains whitespace only in the middle will not detect trimming in the root Copy action.
+
+## Host rendering
+
 The preview tool may return four screenshot attachments or a specific “could not be previewed” report. The test prints the actual count for every step and rejects partial or unreported failure. Host rendering and revision persistence have separate waits so a delayed headless browser is distinguishable from a failed save.
+
+When two `--artifact-revisions` runs overlap, a delay at `artifact-source-narrow` can be an unfinished host preview. Compare the synthetic `N.html` or `N.svg` creation with `preview-N` in `home/artifact-revisions-<target>` before investigating the source tab. The first file is the tool input. The second appears after the host has answered all four views. Run that journey by itself when diagnosing a delay.
 
 The standalone surface journeys in surfaces/README.md also exercise a Unicode SVG larger than 11 MiB, nested scrolling, hidden children and forged messages. These results do not establish real Claude authentication, Internet navigation, OS protocol handling, iPhone behavior or provider availability.

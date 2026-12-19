@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { chromium, webkit } from 'playwright';
 import { launch, phone } from './phone.mjs';
+import { offlineSourceWorker } from './artifact-worker.mjs';
 import { listen } from '../web/serve.mjs';
 
 const source = new URL('../target/web/studio_bg.wasm', import.meta.url);
@@ -78,6 +79,7 @@ for (const engine of [chromium, webkit]) {
     await close();
     await page.goto(home, { waitUntil: 'domcontentloaded' });
     await ready();
+    await offlineSourceWorker(page);
     // Unrecognized queries and requests with authorization or ranges may
     // not use the installed copy, even with the correct fingerprint.
     const checks = await page.evaluate(async (name) => {

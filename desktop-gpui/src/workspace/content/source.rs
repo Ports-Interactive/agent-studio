@@ -6,6 +6,9 @@ use gpui_kit::base::{ElementExt as _, Scrollbar, SelectableText, VirtualListSele
 use std::{ops::Range, sync::Arc};
 use unicode_width::UnicodeWidthStr;
 
+#[cfg(target_family = "wasm")]
+mod worker;
+
 // CSS tab-size: 2. Every tab ends on an even column. Keep the raw byte
 // offsets for highlighting and copying, including a click in the middle
 // of a double-space stop. Plain rows don't allocate any offset metadata.
@@ -42,18 +45,7 @@ impl DisplayLine {
         };
         Self { text, wide_tabs }
     }
-    fn columns(raw: &str) -> usize {
-        raw.split_inclusive('\t')
-            .map(|part| {
-                if let Some(prefix) = part.strip_suffix('\t') {
-                    let width = prefix.width();
-                    width + 2 - width % 2
-                } else {
-                    part.width()
-                }
-            })
-            .sum()
-    }
+
     fn shown(&self, byte: usize) -> usize {
         byte + self.wide_tabs.partition_point(|tab| *tab < byte)
     }
@@ -72,6 +64,7 @@ impl DisplayLine {
 struct Lines {
     text: Arc<str>,
     syntax: SourceSyntax,
+    worker: bool,
     offsets: Vec<usize>,
     widest: usize,
     sample: DisplayLine,
@@ -79,32 +72,26 @@ struct Lines {
 
 impl Lines {
     fn index(text: Arc<str>, language: &str) -> Self {
-        let mut offsets = vec![0];
-        let mut width = 0;
-        let mut widest = 0;
-        for line in text.split_inclusive('\n') {
-            // Keep the original line delimiters in the backing buffer.
-            let columns = DisplayLine::columns(line.trim_end_matches(['\r', '\n']));
-            if columns > width {
-                widest = offsets.len() - 1;
-                width = columns;
-            }
-            let start = *offsets.last().unwrap();
-            offsets.push(start + line.len());
-        }
-        if text.is_empty() || text.ends_with('\n') {
-            offsets.push(text.len());
-        }
+        let parts = SourceSyntax::index(&text, language);
+        Self::ready(text, parts, false)
+    }
+
+    fn ready(
+        text: Arc<str>,
+        (syntax, offsets, widest): (SourceSyntax, Vec<usize>, usize),
+        worker: bool,
+    ) -> Self {
         // GPUI measures this row every layout, even when it is far off
         // screen. A one-line minified page already has a shared allocation.
         let whole = &text[offsets[widest]..offsets[widest + 1]];
         let line = whole.strip_suffix('\n').unwrap_or(whole);
         let content = line.strip_suffix('\r').unwrap_or(line);
         let sample = DisplayLine::new(content, Some(&text));
-        let syntax = SourceSyntax::new(&text, language);
+
         Self {
             text,
             syntax,
+            worker,
             offsets,
             widest,
             sample,
@@ -243,7 +230,29 @@ impl Indexed {
     }
 }
 
+// A modal obscures any other pane, so at most one source can be visible.
+// The previous paint's pending request is canceled as soon as its pane
+// stops rendering. The completed index still belongs to its own revision.
+#[derive(Clone, Default)]
+pub(super) struct Reader(Rc<RefCell<Option<Reading>>>);
+struct Reading {
+    painted: Rc<std::cell::Cell<bool>>,
+    _task: gpui::Task<()>,
+}
+impl Reader {
+    pub(super) fn finish(&self) {
+        let mut active = self.0.borrow_mut();
+        if active
+            .as_ref()
+            .is_some_and(|job| !job.painted.replace(false))
+        {
+            active.take();
+        }
+    }
+}
+
 struct Entry {
+    pending: std::rc::Weak<std::cell::Cell<bool>>,
     source: Arc<str>,
     language: String,
     index: Option<Rc<Indexed>>,
@@ -280,48 +289,71 @@ impl Source {
             })
             .collect::<Vec<_>>();
         Some(json!({
-            "rows":index.lines.len(),"x":f32::from(-offset.x),"y":f32::from(-offset.y),
+            "worker":index.lines.worker,"rows":index.lines.len(),"x":f32::from(-offset.x),"y":f32::from(-offset.y),
             "maxX":f32::from(max.x),"maxY":f32::from(max.y),
             "selected":index.selection.has_selection(w,cx), "runs":runs,
         }))
     }
-    fn index(&self, page: &Artifact, cx: &Context<Studio>) -> Option<Rc<Indexed>> {
+    fn index(&self, page: &Artifact, reader: &Reader, cx: &Context<Studio>) -> Option<Rc<Indexed>> {
         if let Some(entry) = self.entry.borrow().as_ref()
             && Arc::ptr_eq(&entry.source, &page.source)
             && entry.language == page.language
         {
-            return entry.index.clone();
+            if let Some(index) = &entry.index {
+                return Some(index.clone());
+            }
+            if let Some(ongoing) = entry.pending.upgrade() {
+                ongoing.set(true);
+                return None;
+            }
         }
-        let key = page.source.clone();
-        let syntax = page.language.clone();
+
+        let painted = Rc::new(std::cell::Cell::new(true));
+        let pending = Rc::downgrade(&painted);
+        let source = page.source.clone();
+        let language = page.language.clone();
         self.entry.replace(Some(Entry {
-            source: key.clone(),
-            language: syntax.clone(),
+            pending: pending.clone(),
+            source: source.clone(),
+            language: language.clone(),
             index: None,
         }));
-        let source = key.clone();
-        let language = syntax.clone();
         let weak = Rc::downgrade(&self.entry);
-        let parse = cx
-            .background_executor()
-            .spawn(async move { Lines::index(source, &language) });
-        cx.spawn(async move |studio, app| {
-            let lines = parse.await;
+        let executor = cx.background_executor().clone();
+        let task = cx.spawn(async move |studio, app| {
+            let lines = async {
+                #[cfg(target_family = "wasm")]
+                if let Some(index) = worker::scan(&source, &language).await
+                    && let Some(parts) = SourceSyntax::unpack(&source, &index, async || {
+                        executor.timer(std::time::Duration::from_millis(1)).await;
+                    })
+                    .await
+                {
+                    return Lines::ready(source, parts, true);
+                }
+                executor
+                    .spawn(async move { Lines::index(source, &language) })
+                    .await
+            }
+            .await;
             let _ = studio.update(app, |_, cx| {
                 if let Some(entry) = weak.upgrade()
                     && let Some(entry) = entry.borrow_mut().as_mut()
-                    && Arc::ptr_eq(&entry.source, &key)
-                    && entry.language == syntax
+                    && pending.strong_count() != 0
+                    && entry.pending.ptr_eq(&pending)
                 {
                     entry.index = Some(Rc::new(Indexed::new(lines)));
                     cx.notify();
                 }
             });
-        })
-        .detach();
+        });
+        reader.0.replace(Some(Reading {
+            painted,
+            _task: task,
+        }));
         None
     }
-    pub(super) fn view(&self, page: &Artifact, cx: &Context<Studio>) -> Div {
+    pub(super) fn view(&self, page: &Artifact, reader: &Reader, cx: &Context<Studio>) -> Div {
         let root = col()
             .size_full()
             .min_w_0()
@@ -329,7 +361,7 @@ impl Source {
             .relative()
             .overflow_hidden()
             .bg(rgb(token("code-bg")));
-        let Some(index) = self.index(page, cx) else {
+        let Some(index) = self.index(page, reader, cx) else {
             return root.child(label("Loading source…", 12., palette().muted).p(zoom_px(20.)));
         };
         index
@@ -409,7 +441,7 @@ mod tests {
         let raw = "\t東\t字\t";
         let display = DisplayLine::new(raw, None);
         assert_eq!(&*display.text, "  東  字  ");
-        assert_eq!(DisplayLine::columns(raw), 10);
+        assert_eq!(super::SourceSyntax::columns(raw), 10);
         let value = format!("a\tb\r\n\r\n{raw}\r\n  \r\nend");
         let lines = Lines::index(value.into(), "html");
         assert_eq!(

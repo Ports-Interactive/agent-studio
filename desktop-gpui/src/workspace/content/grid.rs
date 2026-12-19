@@ -184,7 +184,9 @@ impl Studio {
         let grid = views.grid.clone();
         let engine = views.engine.clone();
         let active = self.ws().inspect.as_ref().map(|_| self.ws().active.clone());
+        let reader = views.reader.clone();
         move |probe| {
+            reader.finish();
             if let Some(engine) = engine {
                 grid.borrow_mut().end(&engine);
             }

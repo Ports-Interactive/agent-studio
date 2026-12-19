@@ -9,6 +9,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { expect } from '@playwright/test';
 import { testDevice } from '../relay-client/tests/fixture.mjs';
 import { selectSource } from './artifact-selection.mjs';
+import { trackSourceWorker } from './artifact-worker.mjs';
 
 async function eventually(read, description) {
   const end = Date.now() + 30000;
@@ -147,8 +148,11 @@ export async function relayArtifacts({
   );
   if (page) await expect(heading()).toHaveText('Survey 3');
   await shot('artifact-synced');
+  const workers = page ? await trackSourceWorker(page) : null;
   await press('document-source');
-  await until((s) => s.viewer.sourceView?.rows === 1, 'Read one-line source');
+  const small = await until((s) => s.viewer.sourceView?.rows === 1, 'Read one-line source');
+  assert.equal(small.viewer.sourceView.worker, false);
+  await workers?.small();
   const expanded = (revision) => {
     const row = local(revision);
     const lines = Array.from(
@@ -179,7 +183,10 @@ export async function relayArtifacts({
   };
   first.artifacts = [expanded(4)];
   await patch();
+  await workers?.cancel(press, until);
   const long = await sourceFrame(4);
+  assert.equal(long.viewer.sourceView.worker, !!page);
+  await workers?.done(2);
   const x = long.width / 2,
     y = long.height * 0.56;
   assert.equal(long.viewer.bytes, Buffer.byteLength(first.artifacts[0].source));
@@ -225,6 +232,7 @@ export async function relayArtifacts({
   if (page) await expect(heading()).toHaveText('Survey 4');
   await press('document-source');
   const again = await sourceFrame(4);
+  await workers?.done(2);
   assert(
     Math.abs(again.viewer.sourceView.y - place) <= 1,
     'Keep the source reading position across tabs',
@@ -232,6 +240,8 @@ export async function relayArtifacts({
   first.artifacts = [expanded(5)];
   await patch();
   const revised = await sourceFrame(5);
+  assert.equal(revised.viewer.sourceView.worker, !!page);
+  await workers?.done(3);
   assert(
     Math.abs(revised.viewer.sourceView.y - place) <= 1,
     'Keep the reading position on a live update',
@@ -242,7 +252,21 @@ export async function relayArtifacts({
     (s) => !s.viewer.source && s.viewer.loaded === 1 && s.viewer.visible,
     'Preview the latest revision',
   );
-  if (page) await expect(heading()).toHaveText('Survey 5');
+  if (page) {
+    await expect(heading()).toHaveText('Survey 5');
+    // A stale worker's incompatible header must preserve a readable source
+    // with its original position using the same local Rust implementation.
+    await workers.stale();
+    first.artifacts = [expanded(6)];
+    await patch();
+    await expect(heading()).toHaveText('Survey 6', { timeout: 45000 });
+    await workers.done(3);
+    await press('document-source');
+    const fallback = await sourceFrame(6);
+    assert.equal(fallback.viewer.sourceView.worker, false);
+    assert(Math.abs(fallback.viewer.sourceView.y - place) <= 1);
+    await workers.finish();
+  }
   await press('document-close');
   await until((s) => !s.viewer.visible && !s.viewer.modal, 'Close the local report');
   await press(hostedCard);

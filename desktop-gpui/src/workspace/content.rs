@@ -78,6 +78,7 @@ pub(super) struct Viewers {
     copy: Option<receipt::Receipt>,
     download: Option<viewer::Download>,
     navigation: Option<viewer::Navigation>,
+    reader: source::Reader,
     viewport: f32,
     docked_width: f32,
     engine: Option<Rc<Surfaces>>,

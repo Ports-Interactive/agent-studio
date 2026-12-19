@@ -88,6 +88,27 @@ for (const name of ['apple-touch-icon.png', 'icon-192.png', 'icon-512.png']) {
 // frame channel, so neither a document nor a chat is in the install manifest.
 files.push(...(await buildSurfaces(out)));
 files.push(...buildUsage(out, bindgen));
+// Same Rust grammar as native. Keep the standalone worker independent of
+// the large application module and use the regular offline integrity cache.
+cargo('build', '--release', '--target', target, '--locked', '--example', 'source_index');
+execFileSync(
+  bindgen,
+  [
+    '--target',
+    'web',
+    '--no-typescript',
+    '--remove-name-section',
+    '--remove-producers-section',
+    '--out-dir',
+    out,
+    '--out-name',
+    'source-index',
+    join(root, target, 'release', 'examples', 'source_index.wasm'),
+  ],
+  { stdio: 'inherit' },
+);
+copyFileSync('web/source-worker.js', join(out, 'source-worker.js'));
+files.push('source-worker.js', 'source-index.js', 'source-index_bg.wasm');
 files.push('studio.js', 'studio_bg.wasm');
 const worker = readFileSync('web/sw.js', 'utf8').replace(
   '__FONT_FILES__',

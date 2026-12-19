@@ -15,6 +15,8 @@ use viewer::Platform;
 
 mod actor;
 mod dispatch;
+mod receipts;
+pub use receipts::Receipt;
 #[cfg(any(test, target_family = "wasm"))]
 mod preferences;
 use actor::{Action, Envelope, start};

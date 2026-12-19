@@ -37,6 +37,7 @@ pub(crate) enum Action {
         done: Sender<Result<Option<Box<studio_relay::ViewerReview>>>>,
     },
     User(Box<Command>),
+    Observed(crate::receipts::Report),
     Confirm(Confirmation),
     Administer(admin::Request, Sender<admin::Result<admin::Answer>>),
     Resolve {
@@ -614,6 +615,7 @@ impl Actor {
             ready_to_claim: false,
             running: self.running.clone(),
             waiting: 0,
+            pending: Default::default(),
             confirmations: Vec::new(),
             dirty: None,
             drafts: None,
@@ -682,6 +684,7 @@ struct Session {
     replica: Replica,
     running: Running,
     waiting: u64,
+    pending: crate::receipts::Pending<studio_relay::EditorRow>,
     confirmations: Vec<Confirmation>,
     dirty: Option<u64>,
     drafts: Option<u64>,
@@ -835,6 +838,7 @@ impl Session {
             meta,
             upsert,
             remove,
+            previous,
             drafts,
             ..
         } = delta;
@@ -865,8 +869,16 @@ impl Session {
         } else {
             0
         };
+        let receipt = self.pending.issue(
+            self.gate.generation,
+            &self.gate.send,
+            previous,
+            &chats,
+            &remove,
+        );
         self.gate.emit(BridgeEvent::Changes {
             changes_id,
+            receipt,
             meta: meta.map(Arc::unwrap_or_clone),
             upsert: chats,
             remove,
@@ -987,6 +999,10 @@ impl Session {
     ) -> Result<()> {
         let command = match action {
             Action::User(command) => *command,
+            Action::Observed(report) => {
+                self.pending.observed(report);
+                return Ok(());
+            }
             Action::RetryRestore => return Ok(()),
             Action::Failed(err) => return Err(err),
             #[cfg(target_family = "wasm")]
@@ -1151,7 +1167,7 @@ impl Session {
                 }
                 let mut urgent = echo || !removed.is_empty() || self.replica.pending_meta();
                 for id in removed {
-                    self.replica.delete_chat(id)?;
+                    self.replica.remove_from_editor(id, self.pending.take(id))?;
                 }
                 for chat in &patch.upsert {
                     let payload = serde_json::to_value(chat).map_err(|_| Error::InvalidRequest)?;
@@ -1163,12 +1179,11 @@ impl Session {
                         }
                         payload
                     };
-                    if chat.active_run().is_some() && self.replica.chat(&chat.id).is_some() {
-                        self.replica.put_stream(payload, false)?;
-                    } else {
-                        urgent = true;
-                        self.replica.publish_chat(payload)?;
-                    }
+                    let streaming =
+                        chat.active_run().is_some() && self.replica.chat(&chat.id).is_some();
+                    urgent |= !streaming;
+                    self.replica
+                        .publish_editor(payload, self.pending.take(&chat.id), streaming)?;
                 }
                 #[cfg(not(target_family = "wasm"))]
                 {
@@ -1508,6 +1523,7 @@ mod order_tests {
         events
             .try_send(BridgeEvent::Changes {
                 changes_id: 1,
+                receipt: Default::default(),
                 meta: None,
                 upsert: vec![Arc::new(chat.clone())],
                 remove: Vec::new(),

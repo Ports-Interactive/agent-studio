@@ -111,6 +111,7 @@ pub enum BridgeEvent {
     ViewerPreferences(Value),
     Changes {
         changes_id: u64,
+        receipt: crate::Receipt,
         meta: Option<Value>,
         upsert: Vec<Arc<Chat>>,
         remove: Vec<String>,

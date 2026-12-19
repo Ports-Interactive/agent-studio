@@ -1,14 +1,14 @@
 //! A native disk save can finish during a relay poll. The poll was already
 //! processing the previous replica state, even if its events arrive after the
-//! host's disk acknowledgement. Refuse those stale changes for a deleted chat
-//! until the actor reaches the publication. A deliberate recreation of that id
-//! has its own receipt. No permanent tombstones cross the wire or go to disk.
+//! host's disk acknowledgement. Refuse stale upserts and removals for locally
+//! changed chats until the actor reaches each publication. Its correction
+//! follows the receipt. These barriers never cross the wire or go to disk.
 use super::{Arc, Command, Conversation, HashMap, Link, Patch, Store};
 
 #[derive(Clone, Copy)]
 enum Intent {
     Delete(u64),
-    Recreate(u64),
+    Upsert(u64),
 }
 
 #[derive(Default)]
@@ -25,13 +25,12 @@ impl Pending {
                 .cloned()
                 .map(|id| (id, Intent::Delete(rev))),
         );
-        if !self.0.is_empty() {
-            for chat in &patch.upsert {
-                if matches!(self.0.get(&chat.id), Some(Intent::Delete(_))) {
-                    updates.push((chat.id.clone(), Intent::Recreate(rev)));
-                }
-            }
-        }
+        updates.extend(
+            patch
+                .upsert
+                .iter()
+                .map(|chat| (chat.id.clone(), Intent::Upsert(rev))),
+        );
         updates
     }
 
@@ -40,7 +39,7 @@ impl Pending {
             // A local insertion while the delete was saving survives the
             // earlier receipt. Its own save will attach the new revision.
             Intent::Delete(r) => *r > rev || store.unsaved_chat(id),
-            Intent::Recreate(r) => *r > rev,
+            Intent::Upsert(r) => *r > rev,
         });
     }
 
@@ -164,6 +163,25 @@ mod tests {
                 .unwrap();
             assert!(store.get(&chat.id).is_none());
         }
+    }
+
+    #[test]
+    fn a_pre_save_poll_cannot_undo_an_edit_during_its_publication() {
+        let mut pending = Pending::default();
+        let mut store = Store::default();
+        let chat = Conversation::new(Settings::default(), None, 1);
+        store.load(chat.clone(), vec![]).unwrap();
+        store.edit(&chat.id).unwrap().title = "Desk".into();
+        let one = save(&mut store, &mut pending);
+        store.edit(&chat.id).unwrap().title = "Desk again".into();
+        let two = save(&mut store, &mut pending);
+        pending.published(one, &store);
+        let (rows, remove) = pending.current(vec![Arc::new(chat.clone())], vec![chat.id.clone()]);
+        assert!(rows.is_empty() && remove.is_empty());
+        assert_eq!(store.get(&chat.id).unwrap().title, "Desk again");
+        pending.published(two, &store);
+        let (rows, _) = pending.current(vec![Arc::new(chat)], vec![]);
+        assert_eq!(rows.len(), 1);
     }
 
     #[test]

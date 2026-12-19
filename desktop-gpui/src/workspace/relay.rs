@@ -416,6 +416,7 @@ impl Studio {
             }
             Event::Changes {
                 changes_id,
+                receipt,
                 meta,
                 upsert,
                 remove,
@@ -475,6 +476,7 @@ impl Studio {
                     kept,
                     !cfg!(target_family = "wasm"),
                 )?;
+                receipt.applied(&ws.store);
                 let mut close_login = false;
                 #[cfg(not(target_family = "wasm"))]
                 let mut recheck = Vec::new();

@@ -179,6 +179,7 @@ impl Viewer {
             E::ViewerPreferences(preferences) => json!({"kind":"preferences","value":preferences}),
             E::Changes {
                 changes_id,
+                receipt: _,
                 meta,
                 upsert,
                 remove,

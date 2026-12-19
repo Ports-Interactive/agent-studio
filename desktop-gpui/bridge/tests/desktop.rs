@@ -337,6 +337,7 @@ mod platform {
                 E::Error(message) => print(json!({"kind":"error","message":message})),
                 E::Changes {
                     changes_id,
+                    receipt: _,
                     meta,
                     upsert,
                     remove,

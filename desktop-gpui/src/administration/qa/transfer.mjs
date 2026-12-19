@@ -44,14 +44,14 @@ export async function transfer({ relay, name, page, desktop, press, shot, until 
     await press('relay-configure');
     await until((s) => s.panel && s.controls['transfer-review'], 'Offer an explicit transfer');
   };
-  const review = async () => {
+  const review = async (ready = 3) => {
     await press('transfer-review');
     const frame = await until(
       (s) => s.sync.handoff.review && !s.sync.handoff.busy,
       'Read old changes after explicit review',
     );
-    assert.equal(frame.sync.handoff.ready, 3);
-    assert.equal(frame.sync.handoff.skipped, 1);
+    assert.equal(frame.sync.handoff.ready, ready);
+    assert.equal(frame.sync.handoff.skipped, 4 - ready);
     assert(frame.controls['transfer-apply'] && frame.controls['transfer-cancel']);
   };
   await panel();
@@ -97,7 +97,11 @@ export async function transfer({ relay, name, page, desktop, press, shot, until 
   await current();
   await old.unchanged();
   await shot('transfer-write-failed');
-  await review();
+  const peers = process.argv.includes('--cross-tab');
+  if (peers) {
+    const { changedTabs } = await import('./handoff-tabs.mjs');
+    await changedTabs({ relay, name, page, press, until, review, current, old, chat, shot });
+  } else await review();
   await press('transfer-apply');
   await until(
     (s) => s.sync.handoff.imported && !s.saving && !s.sync.handoff.error,
@@ -128,8 +132,13 @@ export async function transfer({ relay, name, page, desktop, press, shot, until 
   await press('open-nav');
   await press('open-' + chat.id);
   await until(
-    (s) => s.messages === 2 && s.draft === old.draft.length && !s.running && !s.queue && !s.saving,
-    'Restore only the unpublished draft',
+    (s) =>
+      s.messages === 2 &&
+      s.draft === (peers ? 0 : old.draft.length) &&
+      !s.running &&
+      !s.queue &&
+      !s.saving,
+    peers ? 'Do not revive the discarded draft' : 'Restore only the unpublished draft',
   );
   await old.unchanged();
   assert.deepEqual(runs, []);

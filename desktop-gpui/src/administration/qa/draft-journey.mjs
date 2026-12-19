@@ -13,7 +13,7 @@ async function wait(probe, what, ms = 22000) {
   }
 }
 
-function exchange(relay, chat) {
+export function exchange(relay, chat) {
   const { call } = testDevice(relay);
   return async (expected) => {
     const response = await call('v1/drafts/read', { since: 0 });
@@ -61,7 +61,7 @@ export async function nativeDrafts({
   console.log('desktop passed minimized draft save, restore and exchange');
 }
 
-async function editor(page, id) {
+export async function editor(page, id, chats = 1) {
   const state = () => page.evaluate(() => window.studioFrame);
   const until = (predicate, what) =>
     wait(
@@ -78,10 +78,10 @@ async function editor(page, id) {
     await page.touchscreen.tap(x + width / 2, y + height / 2);
   };
   await until(
-    (s) => s.ready && s.chats === 1 && s.available === 4 && !s.saving,
+    (s) => s.ready && s.chats === chats && s.available === 4 && !s.saving,
     'Resume the same paired workspace',
   );
-  if ((await state()).messages !== 2) {
+  if (chats > 1 || (await state()).messages !== 2) {
     await press('open-nav');
     await press('open-' + id);
   }

@@ -132,6 +132,19 @@ export async function collision(driver) {
   await until((s) => settled(s, before), 'Synchronize initial work', 30000);
   const original = await read(base.id);
   assert.deepEqual(work(original), work(base));
+  if (process.argv.includes('--renames')) {
+    const { renames } = await import('./renames.mjs');
+    return renames(driver, {
+      original,
+      work,
+      copies: () => matching(saved, name),
+      read,
+      host,
+      before,
+      settled,
+      runs,
+    });
+  }
   await select(base.id);
   if (page) await press('conversation-actions');
   await press('chat-settings');

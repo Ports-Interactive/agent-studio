@@ -17,6 +17,12 @@ pub(super) use calls::{Choice, Folder, ToolAnswer};
 pub(super) use host::{Catalogue, Host};
 
 pub(super) enum Effect {
+    Match {
+        id: String,
+        left: String,
+        right: String,
+        ignore_case: bool,
+    },
     Call {
         id: String,
         method: &'static str,
@@ -30,6 +36,7 @@ pub(super) enum Effect {
 }
 
 enum StepOp {
+    Condition,
     Chat {
         wait: bool,
         steering: Option<String>,
@@ -231,6 +238,15 @@ impl Driver {
                 self.mission_reply(host, request, result);
                 continue;
             }
+            if self.run.status == "paused"
+                && self
+                    .pending
+                    .get(&id)
+                    .is_some_and(|p| matches!(p.operation, StepOp::Condition))
+            {
+                self.answers.push((id, result));
+                continue;
+            }
             let Some(pending) = self.pending.remove(&id) else {
                 continue;
             };
@@ -263,6 +279,16 @@ impl Driver {
         result: Result<Value, String>,
     ) -> Result<(), String> {
         match operation {
+            StepOp::Condition => {
+                let holds = result?
+                    .as_bool()
+                    .ok_or("The condition could not be evaluated.")?;
+                let input = self.run.activations[index]
+                    .input
+                    .clone()
+                    .unwrap_or_default();
+                self.finish(host, index, input, if holds { "true" } else { "false" });
+            }
             StepOp::Job { peek } => self.accept_output(host, index, peek, result)?,
             StepOp::StartJob { environment } => {
                 let id = string(&result?["id"])

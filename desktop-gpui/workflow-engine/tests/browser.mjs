@@ -52,6 +52,15 @@ execFileSync(
   { cwd, stdio: 'inherit' },
 );
 
+const conditions = execFileSync(
+  process.execPath,
+  ['--experimental-strip-types', 'tests/conditions.mjs'],
+  {
+    cwd,
+    encoding: 'utf8',
+  },
+);
+
 const assets = new Map([
   ['/', ['text/html', '<!doctype html><meta charset="utf-8"><title>Workflow fixture</title>']],
   ['/controller.js', ['text/javascript', readFileSync(join(out, 'controller.js'))]],
@@ -78,9 +87,10 @@ async function viewer(context, origin) {
     failure = e;
   });
   await page.goto(origin);
-  await page.evaluate(async () => {
+  await page.evaluate(async (conditions) => {
     const wasm = await import('/controller.js');
     await wasm.default();
+    wasm.verify_templates(conditions);
     window.view = wasm.viewer();
     window.inbox = [];
     void (async () => {
@@ -90,7 +100,7 @@ async function viewer(context, origin) {
         window.inbox.push(JSON.stringify({ kind: 'error', message: String(error) }));
       }
     })();
-  });
+  }, conditions);
   async function collect() {
     if (failure) throw failure;
     // Playwright rejects deep object graphs at page.evaluate. Preserve

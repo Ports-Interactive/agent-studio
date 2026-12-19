@@ -21,6 +21,14 @@ fn watch_versions_and_trigger_choices_match_v1() {
             "v",
         ),
         ("", "id", ""),
+        (
+            "\u{feff}[{\"id\":\"\u{feff}key \",\"v\":[1,2]}]\u{feff}",
+            "\u{feff}id",
+            "v.0x1",
+        ),
+        ("[{\"id\":\"\u{85}post\u{85}\"}]", "id", ""),
+        ("{\"id\":1}\n\u{feff}\n{\"id\":2}", "id", ""),
+        ("\u{85}[{\"id\":2}]\u{85}", "id", ""),
         ("not json", "id", ""),
         (r#"{"url":"a","version":"h1 "}"#, "url", "version"),
         (

@@ -77,7 +77,8 @@ impl WorkflowService {
         let sender = out.clone();
         let driven = Arc::new(AtomicUsize::new(0));
         let count = driven.clone();
-        let task = move || serve(platform, sessions, commands, epoch, sender, count);
+        let mailbox = (input.downgrade(), commands);
+        let task = move || serve(platform, sessions, mailbox, epoch, sender, count);
         #[cfg(target_family = "wasm")]
         wasm_bindgen_futures::spawn_local(task());
         #[cfg(not(target_family = "wasm"))]
@@ -88,6 +89,9 @@ impl WorkflowService {
                 .spawn(move || {
                     match tokio::runtime::Builder::new_current_thread()
                         .enable_all()
+                        // The native expression parser protects recursion. Give its
+                        // blocking pool room for the deepest path in debug builds.
+                        .thread_stack_size(16 * 1024 * 1024)
                         .build()
                     {
                         Ok(runtime) => {
@@ -200,6 +204,10 @@ struct Context {
     world: World,
     out: Sender<WorkflowUpdate>,
     commands: Receiver<Envelope>,
+    #[cfg(not(target_family = "wasm"))]
+    replies: async_channel::WeakSender<Envelope>,
+    #[cfg(not(target_family = "wasm"))]
+    match_slots: Arc<tokio::sync::Semaphore>,
     generation: usize,
 }
 impl Drop for Context {
@@ -221,7 +229,7 @@ impl Context {
 async fn serve(
     platform: Platform,
     sessions: Sessions,
-    commands: Receiver<Envelope>,
+    mailbox: (async_channel::WeakSender<Envelope>, Receiver<Envelope>),
     generation: Arc<AtomicUsize>,
     out: Sender<WorkflowUpdate>,
     driven: Arc<AtomicUsize>,
@@ -229,7 +237,15 @@ async fn serve(
     let mut context = Context {
         platform,
         driven,
-        commands,
+        commands: mailbox.1,
+        #[cfg(not(target_family = "wasm"))]
+        replies: mailbox.0,
+        // A parallel graph may start many independent conditions in one
+        // tick. Queue them rather than reserving a native stack per item.
+        #[cfg(not(target_family = "wasm"))]
+        match_slots: Arc::new(tokio::sync::Semaphore::new(
+            std::thread::available_parallelism().map_or(1, usize::from),
+        )),
         out,
         generation: 0,
         world: World::default(),

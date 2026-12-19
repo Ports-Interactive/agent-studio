@@ -1,7 +1,7 @@
 //! One-pass workflow templates. Replacement values are data, including placeholders
 //! inside an agent's reply or a webhook's payload.
 use crate::*;
-use regex::{Regex, RegexBuilder};
+use regex::Regex;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -9,13 +9,19 @@ use std::{
 };
 use studio_domain::{Chat, Role, Status, iso};
 
-pub static PLACEHOLDER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\{\{\s*([^{}]*?)\s*\}\}").unwrap());
+pub(crate) mod ecma;
+
+// Use JavaScript's \s for the three static template expressions, too.
+fn pattern(source: &str) -> Regex {
+    Regex::new(&source.replace(r"\s", ecma::SPACE)).expect("workflow template expression")
+}
+
+pub static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| pattern(r"\{\{\s*([^{}]*?)\s*\}\}"));
 pub fn template_paths(text: &str) -> Vec<&str> {
     let mut seen = HashSet::new();
     PLACEHOLDER
         .captures_iter(text)
-        .filter_map(|c| c.get(1).map(|s| s.as_str().trim()))
+        .filter_map(|c| c.get(1).map(|s| ecma::trim(s.as_str())))
         .filter(|s| !s.is_empty() && seen.insert(*s))
         .collect()
 }
@@ -23,16 +29,13 @@ pub fn value_text(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::String(s) => s.clone(),
-        Value::Number(n) if n.is_f64() && n.as_f64().is_some_and(|v| v.fract() == 0.0) => {
-            n.as_f64().unwrap().to_string()
-        }
         _ => crate::tree::format(value, crate::tree::Style::Pretty),
     }
 }
 pub fn render_template(text: &str, mut resolve: impl FnMut(&str) -> Value) -> String {
     PLACEHOLDER
         .replace_all(text, |c: &regex::Captures<'_>| {
-            let value = resolve(c[1].trim());
+            let value = resolve(ecma::trim(&c[1]));
             let text = value_text(&value);
             crate::tree::discard(value);
             text
@@ -43,7 +46,11 @@ pub fn value_at<'a>(mut value: &'a Value, path: &[&str]) -> Option<&'a Value> {
     for part in path {
         value = match value {
             Value::Array(items) => {
-                let index = part.trim().parse::<isize>().ok()?;
+                let index = ecma::number(part)?;
+                if index.fract() != 0.0 {
+                    return None;
+                }
+                let index = index as isize;
                 let index = if index < 0 {
                     items.len().checked_add_signed(index)?
                 } else {
@@ -58,9 +65,8 @@ pub fn value_at<'a>(mut value: &'a Value, path: &[&str]) -> Option<&'a Value> {
     Some(value)
 }
 pub fn reply_json(text: &str) -> Option<Value> {
-    static FENCE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?s)```(?:json)?\s*\n(.*?)\n```").unwrap());
-    if let Ok(v) = crate::tree::read(text.trim()) {
+    static FENCE: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?s)```(?:json)?\s*\n(.*?)\n```"));
+    if let Ok(v) = crate::tree::read(ecma::trim(text)) {
         return Some(v);
     }
     if let Some(found) = FENCE.captures(text)
@@ -79,8 +85,7 @@ pub fn reply_json(text: &str) -> Option<Value> {
     None
 }
 pub fn loop_items(value: Value) -> Vec<Value> {
-    static BULLET: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^\s*(?:[-*•]|[0-9]+[.)])\s+").unwrap());
+    static BULLET: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*(?:[-*•]|[0-9]+[.)])\s+"));
     let unwrap = |v: Value| -> Result<Vec<Value>, Value> {
         match v {
             Value::Array(a) => Ok(a),
@@ -109,32 +114,30 @@ pub fn loop_items(value: Value) -> Vec<Value> {
         }
     }
     text.lines()
-        .map(|line| BULLET.replace(line, "").trim().to_string())
+        .map(|line| ecma::trim(&BULLET.replace(line, "")).to_string())
         .filter(|s| !s.is_empty())
         .map(Value::String)
         .collect()
 }
+/// Matching untrusted expressions is a background operation. The workflow
+/// runtime dispatches this branch outside both GPUI and the lease supervisor.
 pub fn condition_holds(op: &str, left: &str, right: &str, ignore_case: bool) -> bool {
     let number = |v: &str| {
-        v.trim()
-            .replace(',', "")
-            .parse::<f64>()
-            .ok()
-            .filter(|v| v.is_finite())
+        let trimmed = ecma::trim(v);
+        if trimmed.is_empty() {
+            return None;
+        }
+        ecma::number(&trimmed.replace(',', ""))
     };
     match op {
-        "matches" => RegexBuilder::new(right)
-            .case_insensitive(ignore_case)
-            .size_limit(usize::MAX)
-            .build()
-            .is_ok_and(|r| r.is_match(left)),
+        "matches" => ecma::matches(left, right, ignore_case),
         "greater" | "less" => number(left)
             .zip(number(right))
             .is_some_and(|(a, b)| if op == "greater" { a > b } else { a < b }),
-        "empty" => left.trim().is_empty(),
-        "notEmpty" => !left.trim().is_empty(),
+        "empty" => ecma::trim(left).is_empty(),
+        "notEmpty" => !ecma::trim(left).is_empty(),
         "true" => !matches!(
-            left.trim().to_lowercase().as_str(),
+            ecma::trim(left).to_lowercase().as_str(),
             "" | "false" | "no" | "0" | "null" | "undefined" | "off"
         ),
         "contains" | "notContains" | "equals" | "notEquals" => {
@@ -147,7 +150,7 @@ pub fn condition_holds(op: &str, left: &str, right: &str, ignore_case: bool) -> 
                 b = &folded.1;
             }
             if matches!(op, "equals" | "notEquals") {
-                (a.trim() == b.trim()) == (op == "equals")
+                (ecma::trim(a) == ecma::trim(b)) == (op == "equals")
             } else {
                 a.contains(b) == (op == "contains")
             }
@@ -251,12 +254,12 @@ impl TemplateContext<'_> {
         output.json.as_deref().map(value_text).unwrap_or_default()
     }
     pub fn raw(&self, template: &str, activation: &Activation) -> Value {
-        let text = template.trim();
+        let text = ecma::trim(template);
         if let Some(c) = PLACEHOLDER.captures(text)
             && c[0] == *text
             && !c[1].is_empty()
         {
-            return self.resolve(c[1].trim(), activation);
+            return self.resolve(ecma::trim(&c[1]), activation);
         }
         Value::String(self.render(template, activation))
     }

@@ -7,6 +7,23 @@ use std::{
 use studio_domain::decode;
 use studio_workflow::*;
 
+mod conditions;
+
+#[test]
+fn browser_and_desktop_template_semantics() {
+    let output = Command::new("node")
+        .args(["--experimental-strip-types", "tests/conditions.mjs"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || conditions::verify(std::str::from_utf8(&output.stdout).unwrap()))
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 #[test]
 fn schedule_calendar_matches_existing_implementation() {
     let times = [

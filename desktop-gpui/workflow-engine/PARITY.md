@@ -199,3 +199,28 @@ its malformed-write recovery. In unit tests the round trip uses the same
 typed serializer as storage. Passing a deep activation through an extra
 recursive `json!(run)` fixture instead hit `recursion limit exceeded`
 in the test before it could verify the actual save.
+
+## Condition evaluation
+
+`tests/conditions.mjs` derives expected results from the 1.x template
+module. The native and browser tests consume the same rows. They cover
+whitespace, empty values, number formats, signed and fractional array
+indices, placeholders, loop bullets, case folding, lookarounds,
+backreferences, malformed expressions and deeply nested ordinary groups.
+
+The PWA edits steps and uses the browser's `RegExp` for the differential
+checks. The desktop lease holder uses the MIT or Apache-2.0 licensed
+`regress` 0.12.0 dependency in Unicode mode. A separate blocking task
+evaluates user expressions. GPUI, lease renewal, other runs and user
+commands remain independent. A late answer needs both the session
+generation and the original operation. Pausing defers the branch,
+stopping discards it and lease recovery repeats the pure calculation
+without another attempt. A discarded calculation already running in the
+native regex engine can use CPU until it returns.
+
+The native parser has a recursion guard. Deep expressions in the
+ordinary shared grammar of literals, grouping, repetition, alternatives
+and anchors fall back to Rust's iterative parser. Combining very deep
+nesting with more specialized JavaScript syntax still depends on the
+native library. No full equivalence with every JavaScript engine or
+locale is claimed.

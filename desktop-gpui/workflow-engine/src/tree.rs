@@ -147,7 +147,7 @@ pub(crate) fn format(value: &Value, style: Style) -> String {
                     });
                 }
             }
-            Part::Value(Value::Number(n)) if matches!(style, Style::Watch) => {
+            Part::Value(Value::Number(n)) if matches!(style, Style::Watch | Style::Pretty) => {
                 out.push_str(&crate::watch::number(n))
             }
             Part::Value(item) => out.push_str(&item.to_string()),

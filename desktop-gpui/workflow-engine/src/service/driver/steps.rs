@@ -25,7 +25,18 @@ impl Driver {
             match a.status.as_str() {
                 "running" if a.job.is_some() => self.poll_job(index, true),
                 "running" if a.reply_id.is_some() => self.reconcile_reply(host, index),
-                "running" if a.iteration.is_none() => self.recover(host, index),
+                "running" if a.iteration.is_none() => {
+                    // A fresh lease can safely repeat a pure calculation that was
+                    // outstanding on the previous host. Preserve the attempt.
+                    if let Some(node) = self.node(index).filter(|n| n.kind == "condition").cloned()
+                    {
+                        if let Err(e) = self.perform(host, index, &node) {
+                            self.fail(host, index, e);
+                        }
+                    } else {
+                        self.recover(host, index);
+                    }
+                }
                 "waiting" => self.reconcile_wait(host, index),
                 _ => {}
             }
@@ -153,6 +164,24 @@ impl Driver {
                     plain(chat_text(chat, text(&config["what"]), count)),
                     "out",
                 );
+            }
+            "condition" if config["op"] == "matches" => {
+                let mut templates = templates;
+                // Re-evaluating a committed step must not move {{now}}.
+                templates.now = step
+                    .started_at
+                    .as_deref()
+                    .and_then(parse_time)
+                    .unwrap_or(self.now);
+                let left = templates.render(text(&config["left"]), step);
+                let right = templates.render(text(&config["right"]), step);
+                let id = self.register(index, StepOp::Condition);
+                self.effects.push(Effect::Match {
+                    id,
+                    left,
+                    right,
+                    ignore_case: config["ignoreCase"] == true,
+                });
             }
             "condition" => {
                 let holds = condition_holds(

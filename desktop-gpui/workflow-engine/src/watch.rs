@@ -1,5 +1,6 @@
 //! Files, lists and API responses observed by a workflow's Watch trigger.
 //! The version text is part of the v1 deterministic run id, including its key ordering.
+use crate::templates::ecma::trim;
 use crate::tree::{self, Style, discard};
 use crate::{derived_id, summary::text, value_at};
 use serde::Serialize;
@@ -93,15 +94,15 @@ pub fn watch_signature(watch: &Value) -> String {
 }
 
 fn path(value: &str) -> Vec<&str> {
-    if value.trim().is_empty() {
+    if trim(value).is_empty() {
         vec![]
     } else {
-        value.trim().split('.').collect()
+        trim(value).split('.').collect()
     }
 }
 fn item_id(item: &Value, path: &[&str]) -> Option<String> {
     match value_at(item, path)? {
-        Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_owned()),
+        Value::String(s) if !trim(s).is_empty() => Some(trim(s).to_owned()),
         Value::Number(n) => Some(number(n)),
         _ => None,
     }
@@ -132,7 +133,7 @@ fn entries(input: &str, id: &[&str]) -> Option<Vec<Value>> {
         Ok(_) => None,
         Err(_) => {
             let mut items = Vec::new();
-            for line in input.lines().filter(|s| !s.trim().is_empty()) {
+            for line in input.lines().filter(|s| !trim(s).is_empty()) {
                 match tree::read(line) {
                     Ok(v) => items.push(v),
                     Err(_) => {
@@ -147,7 +148,7 @@ fn entries(input: &str, id: &[&str]) -> Option<Vec<Value>> {
 }
 
 pub fn watch_items(stdout: &str, id_path: &str, version_path: &str) -> WatchBatch {
-    let input = stdout.trim();
+    let input = trim(stdout);
     if input.is_empty() {
         return WatchBatch::default();
     }

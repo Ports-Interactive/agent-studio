@@ -18,6 +18,7 @@ pub(super) struct Runtime {
 }
 
 struct Owned {
+    owner: Arc<()>,
     driver: Driver,
     renewed: u64,
     expires: u64,
@@ -204,6 +205,7 @@ impl Runtime {
             self.owned.insert(
                 id,
                 Owned {
+                    owner: Arc::new(()),
                     driver,
                     renewed: started,
                     expires,
@@ -395,6 +397,41 @@ impl Owned {
                 continue;
             }
             match effect {
+                Effect::Match {
+                    id,
+                    left,
+                    right,
+                    ignore_case,
+                } => {
+                    // A backtracking expression can take arbitrarily long. Lease
+                    // renewal, other runs, pause, stop and sign-out must still work.
+                    // No expression is sent to GPUI or to a provider.
+                    let replies = context.replies.clone();
+                    let epoch = context.generation;
+                    let owner = Arc::downgrade(&self.owner);
+                    let slots = context.match_slots.clone();
+                    tokio::spawn(async move {
+                        let Ok(slot) = slots.acquire_owned().await else {
+                            return;
+                        };
+                        if owner.upgrade().is_none() {
+                            return;
+                        }
+                        let result = tokio::task::spawn_blocking(move || {
+                            let _slot = slot;
+                            condition_holds("matches", &left, &right, ignore_case)
+                        })
+                        .await
+                        .map(Value::Bool)
+                        .map_err(|_| "The condition could not be evaluated.".to_owned());
+                        if owner.upgrade().is_some()
+                            && let Some(inbox) = replies.upgrade()
+                        {
+                            let _ =
+                                inbox.try_send((epoch, WorkflowAction::HostResult { id, result }));
+                        }
+                    });
+                }
                 Effect::Call { id, method, args } => context.emit(WorkflowUpdate::Host {
                     id,
                     method: method.into(),

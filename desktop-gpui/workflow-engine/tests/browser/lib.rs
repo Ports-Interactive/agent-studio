@@ -7,6 +7,13 @@ use studio_bridge::{Bridge, BridgeEvent as E, Command as C};
 use studio_domain::millis;
 use studio_workflow::{WorkflowAction as A, WorkflowUpdate as U, *};
 use wasm_bindgen::prelude::*;
+#[path = "../conditions/mod.rs"]
+mod conditions;
+
+#[wasm_bindgen]
+pub fn verify_templates(input: &str) {
+    conditions::verify(input);
+}
 
 #[wasm_bindgen]
 pub struct Viewer {

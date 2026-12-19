@@ -318,6 +318,76 @@ fn parallel_activations_keep_index_order_and_merge_once() {
 }
 
 #[test]
+fn matching_releases_the_driver_and_can_recover_without_restarting_the_step() {
+    let s = Scene::new();
+    let mut d = s.run(
+        &[
+            ("start", "start", json!({})),
+            (
+                "branch",
+                "condition",
+                json!({"left":"{{now}}", "op":"matches","right":r"(?<=T)\d+", "ignoreCase":true}),
+            ),
+            ("yes", "end", json!({"output":"yes"})),
+            ("no", "end", json!({"output":"no"})),
+        ],
+        &[
+            ("start", "branch", "out"),
+            ("branch", "yes", "true"),
+            ("branch", "no", "false"),
+        ],
+    );
+    let take = |d: &mut Driver| {
+        let Effect::Match {
+            id,
+            left,
+            right,
+            ignore_case,
+        } = d.effects.pop().unwrap()
+        else {
+            panic!("missing condition")
+        };
+        assert_eq!(right, r"(?<=T)\d+");
+        assert!(ignore_case);
+        (id, left)
+    };
+    s.tick(&mut d);
+    let (original, left) = take(&mut d);
+    assert_eq!(left, iso(s.now));
+    assert!(d.owns_request(&original));
+    s.tick(&mut d);
+    assert!(d.effects.is_empty());
+    assert_eq!(d.run.activations[1].status, "running");
+
+    let mut later = Scene::new();
+    later.now = s.now + 120_000;
+    let mut recovered = Driver::new(d.id.clone(), d.run.clone(), 2, later.now);
+    later.tick(&mut recovered);
+    let (fresh, replayed_left) = take(&mut recovered);
+    assert_ne!(fresh, original);
+    assert_eq!(replayed_left, left);
+    assert_eq!(recovered.run.activations[1].attempts, 1);
+    recovered.answer(&original, Ok(false.into()));
+    later.tick(&mut recovered);
+    assert_eq!(recovered.run.activations.len(), 2);
+    later.command(&mut recovered, "pause");
+    recovered.answer(&fresh, Ok(true.into()));
+    later.tick(&mut recovered);
+    assert_eq!(recovered.run.activations.len(), 2);
+    later.command(&mut recovered, "resume");
+    assert_eq!(recovered.run.output.as_deref(), Some("yes"));
+    assert_eq!(recovered.run.activations.len(), 3);
+    assert!(!recovered.owns_request(&fresh));
+
+    s.command(&mut d, "stop");
+    d.answer(&original, Ok(true.into()));
+    s.tick(&mut d);
+    assert_eq!(d.run.status, "stopped");
+    assert_eq!(d.run.activations.len(), 2);
+    assert!(d.effects.is_empty());
+}
+
+#[test]
 fn parallel_iterations_and_nested_control_flow_are_not_cut_off_by_tick_budget() {
     let s = Scene::new();
     let items = (0..1003)

@@ -428,6 +428,17 @@ export async function viewerComposer({ desktop, name, page, button, until, state
   await page.touchscreen.tap(200, 190);
   await until((s) => s.controls.expand, 'Rest the editor outside the draft');
   await screen('compose-rest');
+  const rest = await state();
+  const [, editorTop, , editorHeight] = rest.controls['composer-area'];
+  const [left, top, width, height] = rest.controls['usage-strip'];
+  assert(Math.abs(left - 12) < 1 && Math.abs(left + width + 12 - rest.width) < 1, '12px phone insets');
+  assert(Math.abs(top + height - rest.height) < 1, 'Usage touch target reaches the bottom edge');
+  assert.equal(top + height, editorTop + editorHeight, 'No gap below the resting meter');
+  assert(height >= 25, 'The resting chip includes its bottom touch area');
+  await page.touchscreen.tap(rest.width / 2, rest.height - 2);
+  await until((s) => s.panel && s.controls['refresh-usage'], 'Open usage at the bottom edge');
+  await button('close-panel');
+  await until((s) => !s.panel && s.controls.expand, 'Closing the meter retains the resting editor');
   await open();
   await row();
   await type('/map-r');

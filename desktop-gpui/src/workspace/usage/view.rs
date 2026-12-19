@@ -214,7 +214,9 @@ impl Studio {
     pub(in crate::workspace) fn usage_strip(
         &self,
         width: f32,
+        phone: bool,
         resting: bool,
+        keyboard: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let ws = self.ws();
@@ -224,7 +226,11 @@ impl Studio {
         let context = ws.context_reading(snap);
         let health = quota::context_pace(ws.selected(), settings, &context);
         let limits = ws.limits_for(settings, snap);
-        let layout = density(width / f32::from(ui_px(1.)), limits.len() + 1, resting);
+        let layout = density(
+            width / f32::from(ui_px(1.)),
+            limits.len() + 1,
+            resting || keyboard,
+        );
         let mut items = vec![Meter::context(&context, health.tone, layout)];
         let now = millis();
         for window in limits {
@@ -243,12 +249,28 @@ impl Studio {
             s.show_panel(Panel::Usage, w, cx)
         })
         .w_full()
-        .gap(zoom_px(if layout == Density::Strip { 22. } else { 10. }))
-        .px(zoom_px(if layout == Density::Strip { 8. } else { 3. }))
-        .when(resting, |d| d.py(zoom_px(6.)))
-        .when(!resting, |d| {
+        .gap(zoom_px(if phone {
+            8.
+        } else if layout == Density::Strip {
+            22.
+        } else {
+            10.
+        }))
+        .px(zoom_px(if !phone && layout == Density::Strip {
+            8.
+        } else {
+            3.
+        }))
+        // The last ten pixels of the resting phone layout belong to the
+        // meter's touch target. Safe-area padding is outside the editor.
+        .when(keyboard, |d| d.pt(zoom_px(6.)).pb(zoom_px(11.)))
+        .when(resting && !keyboard, |d| d.pt(zoom_px(8.)).pb(zoom_px(14.)))
+        .when(!resting && !keyboard, |d| {
             // The composer stack already separates adjacent children by 6px.
-            d.mt(zoom_px(2.)).min_h(zoom_px(34.)).py(zoom_px(4.))
+            d.mt(zoom_px(2.))
+                .min_h(zoom_px(34.))
+                .py(zoom_px(4.))
+                .when(phone, |d| d.mb(zoom_px(10.)))
         })
         .children(items.into_iter().map(|m| m.draw(layout)))
     }

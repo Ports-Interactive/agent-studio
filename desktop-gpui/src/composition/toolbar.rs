@@ -70,6 +70,12 @@ fn fast_tip(ws: &Workspace) -> String {
 fn action_size(phone: bool) -> Pixels {
     if phone { zoom_px(44.) } else { control_px(32.) }
 }
+// Match the 1.x phone composer-area and composer-bottom, including the
+// negative tool-row margins. The row has a 1px border and 6px left /
+// 5px right padding, so its send button lines up in both states.
+const PHONE_INSET: f32 = 12.;
+const PHONE_TOOLS_INSET: f32 = 2. + 6. + 5.;
+
 fn tool_width(inside: f32, count: usize, steer: f32, model: f32, reasoning: f32) -> f32 {
     // Model, Reasoning and Send always stay together. Below the 1.x
     // 27px basis, let that whole group wrap, then give the tools back
@@ -333,7 +339,7 @@ impl Studio {
                 + usize::from(ws.offers_fast() || reserve_fast)
                 + ws.repos.view.read(cx).tool_count();
             zoom_px(tool_width(
-                width / f32::from(zoom_px(1.)) - 14.,
+                width / f32::from(zoom_px(1.)) - PHONE_TOOLS_INSET,
                 controls,
                 if state.show_steer {
                     f32::from(control_px(32.)) / zoom() + 2.
@@ -519,7 +525,7 @@ impl Studio {
         let width = chat_width(
             (space
                 - f32::from(zoom_px(if phone {
-                    20.
+                    2. * PHONE_INSET
                 } else if narrow {
                     24.
                 } else {
@@ -536,7 +542,6 @@ impl Studio {
                 .gap(zoom_px(9.))
                 .px(zoom_px(12.))
                 .min_h(control_px(36.))
-                .when(phone, |d| d.mx(zoom_px(2.)))
                 .mb(zoom_px(4.))
                 .rounded(radius(10.))
                 .border_1()
@@ -702,7 +707,8 @@ impl Studio {
                 } else {
                     10.
                 }))
-                .px(zoom_px(if phone { 6. } else { 10. }))
+                .pl(zoom_px(if phone { 6. } else { 10. }))
+                .pr(zoom_px(if phone { 5. } else { 10. }))
             });
         if let Some(images) = ws.attachments.get(&key).filter(|i| !i.is_empty()) {
             frame = frame.child(
@@ -806,7 +812,7 @@ impl Studio {
                 .w_full()
                 .pt(zoom_px(2.))
                 .pl((zoom_px(6.) - inset).max(px(0.)))
-                .pr((zoom_px(if phone { 8. } else { 6. }) - inset).max(px(0.)))
+                .pr((zoom_px(if phone { 9. } else { 6. }) - inset).max(px(0.)))
                 .relative()
                 .when_some(ws.inspect.as_ref(), |d, probe| {
                     d.child(probe.bounds("composer-text".into()))
@@ -843,14 +849,22 @@ impl Studio {
                     cx.notify();
                 }))
             });
-        area = area
-            .child(content)
-            .child(self.usage_strip(width, resting || keyboard, cx));
+        let meter = self.usage_strip(width, phone, resting, keyboard, cx);
+        area = if resting && !keyboard {
+            // There is no gap between the resting editor and its meter.
+            // Keep the six-pixel separation above this pair for notices.
+            area.child(col().w_full().flex_none().child(content).child(meter))
+        } else {
+            area.child(content).child(meter)
+        };
         let editor = center()
             .w_full()
             .flex_none()
             .when(!keyboard, |d| d.pt(zoom_px(if phone { 8. } else { 10. })))
-            .pb(zoom_px(if phone { 5. } else { 14. }))
+            .when(!phone, |d| d.pb(zoom_px(14.)))
+            .when_some(ws.inspect.as_ref(), |d, probe| {
+                d.relative().child(probe.bounds("composer-area".into()))
+            })
             .child(area);
         if let Some((_, scroll)) = &ws.writing.keyboard_scroll {
             // A queue, attachments or a warning can exceed the entire
@@ -877,7 +891,7 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
-    use super::tool_width;
+    use super::{PHONE_INSET, PHONE_TOOLS_INSET, tool_width};
 
     #[test]
     fn version_and_text_scale_share_the_touch_row_with_steer() {
@@ -885,7 +899,7 @@ mod tests {
             for count in 3..=6 {
                 for model in [32., 62., 82.] {
                     for steer in [0., 34.] {
-                        let space = width - 20. - 14.;
+                        let space = width - 2. * PHONE_INSET - PHONE_TOOLS_INSET;
                         let level = (0.084_f32 * width).clamp(32., 36.);
                         let tool = tool_width(space, count, steer, model, level);
                         let tools = (tool + 2.) * count as f32 + steer;
@@ -906,7 +920,7 @@ mod tests {
     fn phone_keeps_send_group_together_and_uses_available_space() {
         for width in [320., 360., 375., 390., 430., 480.] {
             for (count, steer) in [(3, false), (4, true), (5, false), (6, false)] {
-                let space = width - 20. - 14.;
+                let space = width - 2. * PHONE_INSET - PHONE_TOOLS_INSET;
                 let tool = tool_width(space, count, if steer { 34. } else { 0. }, 34., 34.);
                 let used = (tool + 2.) * count as f32 + 120. + if steer { 34. } else { 0. };
                 assert!((28.0..=44.).contains(&tool));

@@ -64,3 +64,7 @@ harness=false
 [[test]]
 name="triggers"
 harness=false
+
+[[test]]
+name="handoff"
+harness=false

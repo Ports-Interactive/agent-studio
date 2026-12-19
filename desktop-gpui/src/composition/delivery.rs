@@ -38,32 +38,83 @@ pub(super) struct Delivery {
 struct Attempt {
     id: String,
     payload: Value,
-    pending: Option<String>,
+    chat: String,
+    row: usize,
+    stamp: Option<u64>,
+    draft: String,
+    pending: bool,
+}
+impl Attempt {
+    fn unchanged(&self, stamp: Option<u64>, text: &str, images: &[Value]) -> bool {
+        self.stamp == stamp
+            && self.draft == text
+            && self.payload["images"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+                == images
+    }
+    fn received(&self, store: &Store, run: &str) -> bool {
+        store
+            .get(&self.chat)
+            .and_then(|c| c.messages.get(self.row))
+            .is_some_and(|m| {
+                m.run_id.as_deref() == Some(run)
+                    && m.list("steering")
+                        .iter()
+                        .any(|s| s["id"] == self.id && s["runId"] == run)
+            })
+    }
 }
 impl Delivery {
     pub(in crate::workspace) fn finish(&mut self, run: &str) {
-        if self.attempts.get(run).is_some_and(|v| v.pending.is_none()) {
+        if self.attempts.get(run).is_some_and(|v| !v.pending) {
             self.attempts.remove(run);
         }
     }
-    fn attempt(&mut self, run: &str, input: &Submission) -> Value {
+    fn attempt(
+        &mut self,
+        run: &str,
+        chat: &str,
+        row: usize,
+        stamp: Option<u64>,
+        input: &Submission,
+    ) -> (String, Value) {
         let mut payload = steer_payload(input);
-        let text = input.text.trim();
-        let record = self
+        let id = self
             .attempts
-            .entry(run.to_string())
-            .or_insert_with(|| Attempt {
-                id: new_id(),
+            .get(run)
+            .filter(|a| a.chat == chat && a.payload == payload)
+            .map(|a| a.id.clone())
+            .unwrap_or_else(new_id);
+        self.attempts.insert(
+            run.to_string(),
+            Attempt {
+                id: id.clone(),
                 payload: payload.clone(),
-                pending: None,
-            });
-        if record.payload != payload {
-            record.payload = payload.clone();
-            record.id = new_id();
+                chat: chat.to_owned(),
+                row,
+                stamp,
+                draft: input.text.clone(),
+                pending: true,
+            },
+        );
+        payload["id"] = json!(id);
+        (id, payload)
+    }
+    // The turn, its final checkpoint and the steer job travel independently.
+    // Keep the guard until a receipt even when the active run has changed.
+    fn pending(&self, chat: &str) -> Option<&str> {
+        self.attempts
+            .values()
+            .find(|a| a.pending && a.chat == chat)
+            .map(|a| a.draft.trim())
+    }
+    fn take(&mut self, run: &str, id: &str) -> Option<Attempt> {
+        if self.attempts.get(run)?.id != id {
+            return None;
         }
-        record.pending = Some(text.to_owned());
-        payload["id"] = json!(record.id);
-        payload
+        self.attempts.remove(run)
     }
 }
 fn steer_payload(input: &Submission) -> Value {
@@ -112,7 +163,7 @@ impl Workspace {
             .delivery
             .attempts
             .get(id)
-            .is_some_and(|a| a.pending.is_some())
+            .is_some_and(|a| a.pending)
     }
     fn responding(&self) -> Option<&Settings> {
         self.selected()?.running()?.settings.as_ref()
@@ -129,9 +180,7 @@ impl Workspace {
         let stopping = run.is_some_and(|id| {
             self.running.get(id).is_some_and(|t| t.stopping) || self.link.stopping.contains_key(id)
         });
-        let pending = run
-            .and_then(|id| self.writing.delivery.attempts.get(id))
-            .and_then(|a| a.pending.as_deref());
+        let pending = self.writing.delivery.pending(&self.active);
         let stop = busy
             && (stopping || (!images && !uploads && (text.is_empty() || pending == Some(text))));
         let send = !self.handoffs.active(&self.active)
@@ -532,42 +581,127 @@ impl Studio {
             return;
         }
         let stamp = ws.drafts.get(&key).map(|d| d.updated_at);
-        let payload = self.ws_mut().writing.delivery.attempt(&run, &input);
+        let Some(row) = ws.selected().and_then(|c| {
+            c.messages
+                .iter()
+                .rposition(|m| m.run_id.as_ref() == Some(&run))
+        }) else {
+            return;
+        };
+        let (token, payload) = self
+            .ws_mut()
+            .writing
+            .delivery
+            .attempt(&run, &id, row, stamp, &input);
         self.request(
             "steer_run",
             json!({"connectionId":account,"runId":run,"input":payload}),
             w,
             cx,
             move |s, result, w, cx| {
-                let ws = s.ws_mut();
-                if result.is_ok()
-                    || ws.store.get(&id).and_then(Conversation::active_run) != Some(run.as_str())
-                {
-                    ws.writing.delivery.attempts.remove(&run);
-                } else if let Some(record) = ws.writing.delivery.attempts.get_mut(&run) {
-                    record.pending = None;
-                }
+                // A matching stream receipt may already have consumed this
+                // attempt, even if its transport reply was later lost.
                 match result {
-                    Ok(_) => {
-                        let same = ws.drafts.get(&key).map(|d| d.updated_at) == stamp
-                            && ws.drafts.text(&key) == input.text
-                            && ws
-                                .attachments
-                                .get(&key)
-                                .map(Vec::as_slice)
-                                .unwrap_or_default()
-                                == input.images;
-                        s.allow_pages(&id);
-                        if same {
-                            s.consume(&key, w, cx);
+                    Ok(_) => s.accept_steering(&run, &token, w, cx),
+                    Err(e) => {
+                        let ws = s.ws_mut();
+                        let Some(record) = ws
+                            .writing
+                            .delivery
+                            .attempts
+                            .get_mut(&run)
+                            .filter(|a| a.id == token)
+                        else {
+                            return;
+                        };
+                        record.pending = false;
+                        if ws.store.get(&id).and_then(Conversation::active_run)
+                            != Some(run.as_str())
+                        {
+                            ws.writing.delivery.finish(&run);
+                        }
+                        if ws.active == id {
+                            s.writing_error(e, cx)
+                        } else {
+                            s.warn(e, cx)
                         }
                     }
-                    Err(e) if ws.active == id => s.writing_error(e, cx),
-                    Err(e) => s.warn(e, cx),
                 }
                 s.reconcile_queues(w, cx);
                 cx.notify();
             },
         );
+    }
+
+    fn accept_steering(&mut self, run: &str, token: &str, w: &mut Window, cx: &mut Context<Self>) {
+        let ws = self.ws_mut();
+        let Some(attempt) = ws.writing.delivery.take(run, token) else {
+            return;
+        };
+        let key = format!("chat:{}", attempt.chat);
+        let same = attempt.unchanged(
+            ws.drafts.get(&key).map(|d| d.updated_at),
+            ws.drafts.text(&key),
+            ws.attachments
+                .get(&key)
+                .map(Vec::as_slice)
+                .unwrap_or_default(),
+        );
+        self.allow_pages(&attempt.chat);
+        if same {
+            self.consume(&key, w, cx);
+        }
+    }
+
+    // Check only outstanding attempts and their original message slots.
+    // A synced snapshot can arrive instead of a streamed receipt on a viewer.
+    pub(in crate::workspace) fn reconcile_steering(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ws = self.ws();
+        let accepted = ws
+            .writing
+            .delivery
+            .attempts
+            .iter()
+            .filter(|(run, a)| a.received(&ws.store, run))
+            .map(|(run, a)| (run.clone(), a.id.clone()))
+            .collect::<Vec<_>>();
+        for (run, token) in accepted {
+            self.accept_steering(&run, &token, w, cx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Delivery, Submission, json};
+
+    #[test]
+    fn acknowledgement_belongs_to_the_exact_run_attempt_and_original_draft() {
+        let mut delivery = Delivery::default();
+        let mut input = Submission::from("  two beds  ");
+        let (old, initial) = delivery.attempt("r1", "garden", 1, Some(4), &input);
+        delivery.finish("r1");
+        assert_eq!(delivery.pending("garden"), Some("two beds"));
+        assert_eq!(delivery.pending("other"), None);
+        delivery.attempts.get_mut("r1").unwrap().pending = false;
+        assert_eq!(delivery.pending("garden"), None);
+        let (_, retry) = delivery.attempt("r1", "garden", 1, Some(5), &input);
+        assert_eq!(retry["id"], initial["id"]);
+        input.images = vec![json!({"id":"plan.png"})];
+        let (id, newer) = delivery.attempt("r1", "garden", 1, Some(6), &input);
+        assert_ne!(initial["id"], newer["id"]);
+        assert!(delivery.take("r1", &old).is_none());
+        assert!(delivery.take("r2", &id).is_none());
+        let a = delivery.take("r1", &id).unwrap();
+        assert!(a.unchanged(Some(6), &input.text, &input.images));
+        assert!(!a.unchanged(Some(7), &input.text, &input.images));
+        assert!(!a.unchanged(Some(6), "another", &input.images));
+        assert!(!a.unchanged(Some(6), &input.text, &[]));
+        assert!(delivery.take("r1", &id).is_none());
+        assert!(delivery.pending("garden").is_none());
     }
 }

@@ -597,6 +597,7 @@ impl Studio {
             return;
         };
         let waiting = matches!(&event, RunEvent::BackgroundWait { .. });
+        let steering = matches!(&event, RunEvent::Steering { .. });
         let rest = matches!(&event, RunEvent::Tool{ tool }
             if tool["operation"] == "rest" && tool["parentId"].is_null());
         let request = matches!(
@@ -630,6 +631,9 @@ impl Studio {
         } = &update
         {
             self.reported_page(id, page, *live, *published, w, cx);
+        }
+        if steering && update.persisted() {
+            self.reconcile_steering(w, cx);
         }
         if let Some(draft) = replaced {
             self.ws_mut().forms.replace_draft(id, &draft);

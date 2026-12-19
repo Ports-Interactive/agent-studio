@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
+import { placed } from './position.mjs';
 import { replyJourney } from './reply-journeys.mjs';
 
 export async function exerciseViewer(desktop) {
@@ -252,8 +253,14 @@ export async function exerciseViewer(desktop) {
         });
       }
       assert.equal(writes() - before, 1);
-      await desktop.until((s) => s.pictures >= 1, 'Native decoded image', 18000);
-      await desktop.press('image-' + refs[1].id);
+      const thumbnail = 'image-' + refs[1].id;
+      await desktop.until(
+        (s) => s.pictures >= 1 && !s.reader.glide && s.controls[thumbnail],
+        'Native decoded image after following the reply',
+        18000,
+      );
+      await placed(desktop.until, thumbnail);
+      await desktop.press(thumbnail);
       await desktop.until((s) => s.preview, 'Full native preview');
       await desktop.shot(name + '-native-preview');
       await desktop.press('close-picture');
@@ -264,6 +271,7 @@ export async function exerciseViewer(desktop) {
         await button('open-' + chat.id);
       }
       await until((s) => s.pictures > 0 && s.messages === 8, 'Restore image from hash');
+      await placed(until, 'image-' + refs[0].id);
       await button('image-' + refs[0].id);
       await screen('cached-preview');
       await button('close-picture');
@@ -362,7 +370,7 @@ export async function exerciseViewer(desktop) {
       if (replyJourney) {
         await replyJourney({
           name, page, state, until, press: button, saved: desktop.saved, profile: desktop.profile,
-          shot: screen, type, raw: text => page.keyboard.insertText(text),
+          shot: screen, type, raw: text => page.keyboard.insertText(text), relay,
         });
         assert.deepEqual(errors, []);
         continue;

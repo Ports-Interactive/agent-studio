@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
+import { placed } from './position.mjs';
 import { preferences } from './preferences.mjs';
 
 export async function gemini(driver) {
@@ -109,26 +110,40 @@ export async function gemini(driver) {
   const direction = 'Include the east side';
   await type(direction);
   await until((s) => s.composition.steer, 'Steer the held turn', 45000);
-  await press('steer');
-  const steered = (await settled(6))[5];
-  assert.equal(steered.steering.length, 1);
-  assert.equal(steered.steering[0].text, direction);
-  assert.equal(steered.usage.input, 200);
-  assert.equal(steered.usage.output, 40);
-  assert.equal(steered.usage.reasoningOutput, 10);
-  assert.equal(events().filter((e) => e.steer).length, 1);
-  assert.equal((await state()).draft, 0);
-  await shot('gemini-steered');
-
-  await send('[form] ' + name);
+  const formPrompt = '[form] ' + name;
+  const held = page ? driver.relay.pauseSteerResponse() : null;
+  try {
+    await press('steer');
+    if (held) await until(() => held.pending, 'Hold the steering acknowledgement');
+    const steered = (await settled(6))[5];
+    assert.equal(steered.steering.length, 1);
+    assert.equal(steered.steering[0].text, direction);
+    assert.equal(steered.usage.input, 200);
+    assert.equal(steered.usage.output, 40);
+    assert.equal(steered.usage.reasoningOutput, 10);
+    assert.equal(events().filter((e) => e.steer).length, 1);
+    assert.equal((await state()).draft, 0);
+    await shot('gemini-steered');
+    if (held) assert.equal(held.status, undefined);
+    await type(formPrompt);
+  } finally {
+    held?.release();
+  }
+  if (held) {
+    await until(() => held.status >= 200 && held.status < 300, 'Release the delayed receipt');
+    await until((s) => !s.saving && s.composition.send, 'Keep the next prompt usable');
+    assert.equal((await state()).draft, formPrompt.length);
+  }
+  await press('submit');
   await until(
     (s) => s.messages === 8 && !s.reader?.glide && s.controls['interview-field-0'],
     'Open an ACP form on the original connection',
     45000,
   );
+  await placed(until, 'interview-accept');
   await press('interview-accept');
   await until((s) => s.controls['interview-error'], 'Require a choice');
-  await pause(160);
+  await placed(until, 'interview-field-0');
   await press('interview-field-0');
   await pause(180);
   await shot('gemini-choices');
@@ -140,6 +155,7 @@ export async function gemini(driver) {
     input('enter');
   }
   await until((s) => !s.controls['interview-error'], 'Select Blue');
+  await placed(until, 'interview-accept', (s) => !s.controls['interview-error']);
   await press('interview-accept');
   const form = (await settled(8))[7];
   assert.equal(form.elicitations[0].status, 'accepted');

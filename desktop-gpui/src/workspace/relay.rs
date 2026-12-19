@@ -541,6 +541,7 @@ impl Studio {
                         self.hydrate(selected, cx);
                     }
                 }
+                self.reconcile_steering(w, cx);
                 if close_login {
                     self.dismiss_panel(w, cx);
                 }

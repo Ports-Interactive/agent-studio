@@ -438,7 +438,7 @@ async function press(key) {
     Object.keys(controls).find((i) => (typeof key === 'string' ? i === key : key.test(i)));
   await until((s) => find(s.controls), 'Locate ' + key, 6500);
   const item = find(frame.state.controls);
-  if (/^(retry-reply|work-|work-history|subagent-)/.test(item)) {
+  if (/^(retry-reply|work-|work-history|subagent-|image-)/.test(item)) {
     const [x, y, width, height] = frame.state.controls[item];
     // Allow the list to finish laying out under the pointer before mouse-down.
     input('hover', x + width / 2, y + height / 2);

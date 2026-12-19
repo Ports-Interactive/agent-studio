@@ -128,7 +128,11 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
       fault = '';
       loseReply = true;
     }
-    if ((runs || signIns || fault === 'lose-login') && route === 'POST /v1/jobs') {
+    let delaySteer;
+    if (
+      (runs || signIns || fault === 'lose-login' || pauseMeta?.route === 'steer-response') &&
+      route === 'POST /v1/jobs'
+    ) {
       // Instrument only explicitly opted-in synthetic job tests. Keep run
       // identifiers so background discovery cannot consume a failure intended
       // for Run, without retaining any request or response content.
@@ -136,6 +140,18 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
       for await (const chunk of req) chunks.push(chunk);
       posted = Buffer.concat(chunks);
       const { method, id } = JSON.parse(posted);
+      if (
+        method === 'steer' &&
+        pauseMeta?.route === 'steer-response' &&
+        !pauseMeta.pending &&
+        req.headers['user-agent']?.includes('Mozilla')
+      ) {
+        delaySteer = pauseMeta;
+        delaySteer.pending = true;
+        res.once('finish', () => {
+          delaySteer.status = res.statusCode;
+        });
+      }
       if (method === 'signIn') signIns?.push(id);
       if (method === 'signIn' && fault === 'lose-login') {
         fault = '';
@@ -248,8 +264,12 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
           );
           return;
         }
-        res.writeHead(response.statusCode, response.headers);
-        response.pipe(res);
+        const forward = () => {
+          res.writeHead(response.statusCode, response.headers);
+          response.pipe(res);
+        };
+        if (delaySteer) delaySteer.resume.then(forward);
+        else forward();
       },
     );
     upstream.on('error', () => {
@@ -317,6 +337,11 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
         throw new Error('Unexpected probe route');
       const method = ['chats', 'patch'].includes(endpoint) ? 'POST' : 'GET';
       return pause(web, method + ' /v1/state/' + endpoint, skip);
+    },
+    // Let the desktop consume and finish the job. Hold only the response
+    // to the viewer's steering POST, leaving its run stream and sync live.
+    pauseSteerResponse() {
+      return pause(true, 'steer-response');
     },
     pauseLogin(web, method, id) {
       if (method === 'submit') return pause(web, 'POST /v1/jobs');

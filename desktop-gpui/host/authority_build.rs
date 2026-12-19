@@ -62,6 +62,15 @@ pub(crate) fn authorize(root:&Path,snapshot:&Value,id:&str)->Result<crate::autho
             "            distribution_owner,",
             "            permit, distribution_owner,",
         );
+        text.push_str(
+            r#"
+#[cfg(all(test, windows))]
+mod binding_tests {
+    use super::*;
+    include!(concat!(env!("CARGO_MANIFEST_DIR"),"/src/authority/binding_test.rs"));
+}
+"#,
+        );
     } else if file.ends_with("src/providers.rs") {
         replace_once(
             text,
@@ -73,6 +82,8 @@ pub(crate) fn authorize(root:&Path,snapshot:&Value,id:&str)->Result<crate::autho
         pending_sign_ins(text);
     } else if file.ends_with("src/mcp.rs") {
         pending_mcp(text);
+    } else if file.ends_with("src/lending.rs") {
+        lending(text);
     } else if file.ends_with("src/live_usage.rs") {
         live_usage(text);
     } else if file.ends_with("src/usage.rs") {
@@ -327,5 +338,48 @@ fn usage(text: &mut String) {
         r#"    let mut cache = state.cache.lock().map_err(|_| "Usage cache failed")?;"#,
         r#"    let mut cache = state.cache.lock().map_err(|_| "Usage cache failed")?;
     login.check()?;"#,
+    );
+}
+
+fn lending(text: &mut String) {
+    replace_once(text, "let fresh = |cache: &HashMap<String, (Value, i64)>| {",
+        "let loan=crate::authority::Loan::capture(lender); loan.check()?; let fresh = |cache: &HashMap<String, (Value, i64)>| {");
+    checked(
+        text,
+        "cache\n            .get(&lender.id)",
+        "loan.get(cache)",
+    );
+    replace_once(
+        text,
+        "let _reading = lock.lock().await;",
+        "let _reading = lock.lock().await; loan.check()?;",
+    );
+    checked(
+        text,
+        "loop {\n        let status = profiles::scope(",
+        "loop {\n        loan.check()?; let status = profiles::scope(",
+    );
+    replace_once(
+        text,
+        "codex_cache().insert(lender.id.clone(), (login.clone(), expires_at));",
+        "loan.insert(&mut codex_cache(),(login.clone(),expires_at))?;",
+    );
+    replace_once(
+        text,
+        "let (login, _) = cache.get(&lender.id)?;",
+        "let (login, _) = crate::authority::Loan::capture(lender).get(&cache)?;",
+    );
+    replace_once(text,"codex_cache().insert(lender.id.clone(), (login, i64::MAX));",
+        "crate::authority::Loan::capture(lender).insert(&mut codex_cache(),(login,i64::MAX)).unwrap();");
+    text.push_str(
+        r#"
+pub(crate) fn retire_lender(id:&str, login:&crate::authority::UsageLogin) {
+    codex_cache().remove(&login.lender_key(id));
+}
+#[cfg(test)]
+pub(crate) fn cached_lender(id:&str, login:&crate::authority::UsageLogin)->bool {
+    codex_cache().contains_key(&login.lender_key(id))
+}
+"#,
     );
 }

@@ -43,13 +43,24 @@ pub(super) fn mirror(file: &Path, text: &mut String) {
             source,
             &format!("{source}.and_then(crate::terminal::context_source)"),
         );
-        replace_once(text,"lender_id(fleet, local, connection, distribution.is_some(), provider)","lender_id(fleet, local, connection, distribution.is_some() && terminal.is_none(), provider)");
-        let lender = "resolve_in(namespace, local, data, fleet, provider, &lender).ok()";
-        replace_once(
-            text,
-            lender,
-            &format!("{lender}.filter(|p| p.terminal.is_none())"),
-        );
+
+        let upstream = r#"// A lender that no longer resolves leaves the profile to its own login, as before.
+    let lender = lender_id(fleet, local, connection, distribution.is_some(), provider)
+        .and_then(|lender| resolve_in(namespace, local, data, fleet, provider, &lender).ok())
+        .map(Box::new);"#;
+        let managed = r#"let lender = if distribution.is_some() && provider=="codex" && connection["profile"]=="isolated" && terminal.is_none(){
+        crate::authority::managed_lender(fleet,id,lender_id(fleet,local,connection,true,provider).as_deref(),
+            |source| resolve_in(namespace,local,data,fleet,provider,source))?
+    } else {None};"#;
+        if text.contains("\r\n") {
+            replace_once(
+                text,
+                &upstream.replace('\n', "\r\n"),
+                &managed.replace('\n', "\r\n"),
+            );
+        } else {
+            replace_once(text, upstream, managed);
+        }
     } else if file.ends_with("src/plugins.rs") || file.ends_with("src/mcp.rs") {
         let check = if file.ends_with("src/mcp.rs") {
             "mcp_action"

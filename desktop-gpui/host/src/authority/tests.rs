@@ -317,3 +317,84 @@ fn a_borrower_loses_its_readings_when_the_owner_reuses_a_different_profile() {
     assert!(!borrower.current() && !borrower.login().current());
     assert!(other.current() && other.login().current());
 }
+
+// Only stage a pre-defined isolated marker from the upstream test fixture.
+// A changed login must not hit or restore the old generation's cache entry.
+#[test]
+fn wsl_account_drops_cached_lender_on_replacement_even_with_the_same_connection_id() {
+    let directory = Directory::default();
+    let mut original = fleet();
+    let id = uuid::Uuid::new_v4().to_string();
+    original["connections"][0]["id"] = json!(id);
+    original["connections"][0]["terminalLogin"] = json!(false);
+    let resolve = |doc: &Value| profiles::Profile {
+        id: id.clone(),
+        provider: "codex".into(),
+        isolated: true,
+        permit: directory.permit(doc, doc, &id).unwrap(),
+        ..Default::default()
+    };
+    let first = resolve(&original);
+    crate::lending::fixture::lend(&first, "synthetic");
+    assert!(crate::lending::cached_lender(&id, first.permit.login()));
+    let account = |profile: &profiles::Profile| crate::lending::lent_account(profile);
+    assert_eq!(account(&first).as_deref(), Some("synthetic"));
+
+    let mut edited = original.clone();
+    edited["connections"][0]["sharedContext"] = json!("computer");
+    directory.publish(&original, &edited);
+    let current = resolve(&edited);
+    assert!(!first.permit.current() && first.permit.login().current());
+    assert_eq!(account(&current).as_deref(), Some("synthetic"));
+
+    let mut changed = edited.clone();
+    changed["connections"][0]["profile"] = json!("existing");
+    directory.publish(&edited, &changed);
+    directory.publish(&changed, &edited);
+    let replacement = resolve(&edited);
+    assert!(!current.permit.login().current());
+    assert!(!crate::lending::cached_lender(&id, current.permit.login()));
+    assert!(
+        account(&replacement).is_none(),
+        "the prior login was still lent to a new generation"
+    );
+    assert!(account(&current).is_none());
+    crate::lending::fixture::lend(&replacement, "replacement");
+    assert_eq!(account(&replacement).as_deref(), Some("replacement"));
+    assert!(account(&current).is_none());
+    directory.retain(|_| false);
+    assert!(account(&replacement).is_none());
+}
+
+#[tokio::test]
+async fn a_delayed_cache_fill_requires_both_original_endpoints() {
+    let directory = Directory::default();
+    let mut original = fleet();
+    original["connections"][0]["terminalLogin"] = json!(false);
+    let issue = |id: &str| profiles::Profile {
+        id: id.into(),
+        provider: "codex".into(),
+        isolated: true,
+        permit: directory.permit(&original, &original, id).unwrap(),
+        ..Default::default()
+    };
+    let lender = issue("terminal");
+    let borrower = issue("linux");
+    let mut cache = HashMap::new();
+    let request = profiles::scope(borrower, async { Loan::capture(&lender) }).await;
+    request.insert(&mut cache, "live").unwrap();
+    directory.retain(|id| id != "linux");
+    assert!(request.get(&cache).is_none());
+    assert!(request.insert(&mut cache, "late guest").is_err());
+    let restored = profiles::scope(issue("linux"), async { Loan::capture(&lender) }).await;
+    assert_eq!(restored.get(&cache), Some(&"live"));
+    directory.retain(|id| id != "terminal");
+    assert!(restored.insert(&mut cache, "late lender").is_err());
+    let replacement = Loan::capture(&issue("terminal"));
+    // Deliberately leave the old marker here to also test key isolation.
+    assert!(replacement.get(&cache).is_none());
+    replacement.insert(&mut cache, "new").unwrap();
+    assert_eq!(replacement.get(&cache), Some(&"new"));
+    assert!(restored.get(&cache).is_none());
+    assert_eq!(cache.len(), 2);
+}

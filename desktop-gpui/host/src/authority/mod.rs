@@ -18,7 +18,9 @@ use tokio::{
 const CHANGED: &str = "The connection changed. Refresh Connections and try again.";
 static DIRECTORY: OnceLock<Directory> = OnceLock::new();
 
+mod lender;
 mod usage;
+pub(crate) use lender::{managed_lender, Loan};
 pub(crate) use usage::UsageLogin;
 
 #[derive(Clone, Default)]
@@ -40,22 +42,24 @@ impl Permit {
 #[derive(Clone)]
 pub(crate) struct Scope(Vec<Permit>);
 impl Scope {
-    pub(crate) fn capture() -> Self {
-        fn collect(profile: &profiles::Profile, items: &mut Vec<Permit>) {
-            if profile.permit.0.is_some() {
-                items.push(profile.permit.clone())
-            }
-            for related in [&profile.shared_source, &profile.lender]
-                .into_iter()
-                .flatten()
-            {
-                collect(related, items);
-            }
+    fn add(&mut self, profile: &profiles::Profile) {
+        if profile.permit.0.is_some() {
+            self.0.push(profile.permit.clone());
         }
-        let mut items = vec![];
-        collect(&profiles::current(), &mut items);
-        Self(items)
+        for related in [&profile.shared_source, &profile.lender]
+            .into_iter()
+            .flatten()
+        {
+            self.add(related);
+        }
     }
+
+    pub(crate) fn capture() -> Self {
+        let mut scope = Self(vec![]);
+        scope.add(&profiles::current());
+        scope
+    }
+
     pub(crate) fn current(&self) -> bool {
         self.0.iter().all(Permit::current)
     }
@@ -225,6 +229,7 @@ impl Directory {
                     return true;
                 }
                 entry.login.retire();
+                crate::lending::retire_lender(id, &entry.login);
                 false
             });
         if invalidated {

@@ -53,9 +53,11 @@ node qa/workspace-native.mjs --workflow-worker --drafts
 node qa/workspace-native.mjs --workflow-worker --reviews
 node qa/workspace-native.mjs --workflow-worker --operators
 node qa/workspace-native.mjs --workflow-worker --agent-questions
+node qa/workspace-native.mjs --workflow-worker --account-wait
 node qa/workspace-native.mjs --workflow-dynamic
 node qa/workspace-native.mjs --workflow-dynamic --tools-flow
 node qa/workspace-native.mjs --workflow-dynamic --pickers
+node qa/workspace-native.mjs --workflow-dynamic --overview
 ```
 
 For a matched visual reference, build the unchanged Svelte app with
@@ -81,9 +83,9 @@ TypeScript reference.
 | Area | Product checks | Service checks |
 | --- | --- | --- |
 | F01 · Workflow chats | `--workflow-chat` delivers the first assistant tool call and checks chat ownership, width and restart. `--convert` converts existing chats both ways. `--agent-questions` opens a worker from its history panel and checks the fixed chat toolbar. `--pickers` checks account-specific models, reasoning and Persistent. | `tools` validates roles, duplicate calls and scope. The workspace verifies the same idle chat, connection and last message before a delayed conversion or account switch. |
-| F02 · Graph and inspector | `workflow-graph.mjs` drives cards, pan, zoom, manual Fit, touch links, duplicate rejection, panel resizing, keyboard controls and cancellation. `--pickers` edits two screen steps without opening Screens, then delays a lookup across a workspace switch with matching IDs. | Layout tests compare the original layering and branch order. UI tests check routing, footprint, picker scope and inverse transforms. |
+| F02 · Graph and inspector | `workflow-graph.mjs` drives cards, pan, zoom, manual Fit, touch links, duplicate rejection, panel resizing, keyboard controls and cancellation. `--overview` reopens a completed twelve-task mission at readable scale, pans via its minimap and fits it without editing the run. `--pickers` edits two screen steps without opening Screens, then delays a lookup across a workspace switch with matching IDs. | Layout tests compare the original layering and branch order. UI tests check routing, footprint, picker scope and inverse transforms. |
 | F03 · Static steps | `--workflow` submits inputs, answers and approvals on each platform and independently checks the chosen branch. Browser users also revisit a completed run via the keyboard. `--operators` exercises conditions, loops, joins, values, wait, Notify and completion. | Model, templates, runtime and driver tests cover invalid edges, branch activation, ordering and retry behavior. |
-| F04 · Host operations | `--workflow-worker` checks a synthetic agent reply and its saved reference. `--agent-questions` answers a worker request and a private form through History, then verifies read-only access to a restored worker proposal. The harness also checks the saved answers, blank-input refusal and omission of private values and schema. `--operators` reads and messages the chat, exercises screen data and actions, passes a command parameter and waits for a child. It also exercises a failed step with retries and an error port. | `tools` and `runtime` exercise the native protocol, screen persistence and one dispatch following an interrupted save. |
+| F04 · Host operations | `--workflow-worker` checks a synthetic agent reply and its saved reference. `--agent-questions` answers a worker request and a private form through History, then verifies read-only access to a restored worker proposal. The harness also checks the saved answers, blank-input refusal and omission of private values and schema. `--account-wait` checks sign-in recovery without a fallback to an excluded connection. `--operators` reads and messages the chat, exercises screen data and actions, passes a command parameter and waits for a child. It also exercises a failed step with retries and an error port. | `tools` and `runtime` exercise the native protocol, screen persistence and one dispatch following an interrupted save. |
 | F05 · Starts | `workflow-hours.mjs` edits active weekdays, schedules, pause and resume, queued starts and webhook URLs. It refuses clipboard access before accepting a second gesture. | `triggers` covers schedule, chat, computer, webhook, workflow, usage reset and Watch. Tests cover duplicate delivery, clock windows, pause and queued work across restart. |
 | F06 · Dynamic execution | `--workflow-dynamic` records an orchestrator plan, question, answer and delegated reply. `--workflow-chat --offline-run` repeats this scenario without a relay and reopens the completed run after startup. | `handoff` moves the driver, original notes and an outstanding question across hosts, then continues without the original host's transcript. |
 | F07 · Durability | `--drafts` reopens after failed saves, reload and lost receipts. `workflow-preset.mjs` concurrently edits the same definition from another device. | `storage`, `controller`, `runtime` and `handoff` exercise history, tombstones, migration, revision conflicts, lease ownership and ambiguous write receipts. |
@@ -135,6 +137,15 @@ frame. A fast click finished before that frame and the following arrow
 key was ignored. `workflow-graph.mjs` uses an ordinary down and up, a
 keyboard step, a subsequent drag, Escape and reset. It also checks that
 these view changes leave the saved definition revision alone.
+
+The account wait check starts from a fresh isolated profile with two
+synthetic Codex accounts. It excludes the account with the higher usage
+via Settings. The fake CLI then reports that the other one needs sign-in.
+Both phone viewers see the waiting step and the saved run still contains
+no worker. When the same connection becomes available again, the
+desktop retries, creating one chat with the original connection and the
+exclusion still in place. This verifies readiness handling. It does not
+exercise a provider login.
 
 ## Watch recovery
 

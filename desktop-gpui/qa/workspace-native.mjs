@@ -108,6 +108,12 @@ if (process.argv.includes('--titles')) {
   assert(!fixture, 'Requires a fresh isolated profile');
   writeFileSync(join(profile, '.fixture-metadata'), '1', {flag:'wx'});
 }
+if (process.argv.includes('--account-wait')) {
+  assert(!fixture && process.argv.includes('--workflow-worker') && !process.argv.includes('--balance'),
+    'Account wait requires a fresh workflow fixture');
+  const { stageBalance } = await import('../src/workspace/balancing/qa/journey.mjs');
+  stageBalance(profile);
+}
 let balance;
 if (process.argv.includes('--balance')) {
   assert(!fixture, 'Account balancing requires a fresh QA profile');
@@ -840,7 +846,7 @@ async function paired() {
     } else if (process.argv.includes('--workflow-worker')) {
       const { worker } = await import('./workflow-chat.mjs');
       await worker({
-        relay, out, until, press, saved, shot, input,
+        relay, out, until, press, saved, shot, input, profile,
         enter: async (x, y, text) => {
           await click(x, y);
           assert(await desktop.type(handle, text, 18));

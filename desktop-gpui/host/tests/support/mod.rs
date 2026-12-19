@@ -84,7 +84,25 @@ pub fn fixture(check_launch: impl FnOnce(&str, &[String])) -> bool {
         "claude" => claude::run(&args),
         "codex" if args.iter().any(|arg| arg == "exec") => metadata::run(&args),
         "codex" if args.iter().any(|arg| arg == "app-server") => codex::run(),
-        "codex" if args.iter().any(|arg| arg == "login") => println!("Logged in using ChatGPT"),
+        "codex" if args.iter().any(|arg| arg == "login") => {
+            if args.windows(2).any(|pair| pair == ["login", "status"]) {
+                // Only the dedicated, synthetic connection named by this
+                // disposable profile may report a sign-in transition.
+                let root = home();
+                let root = root.parent().unwrap();
+                let marker = root.join(".workflow-login-required");
+                if root.join(".studio-qa").is_file() && marker.is_file() {
+                    let id = fs::read_to_string(marker).unwrap();
+                    assert!(uuid::Uuid::parse_str(&id).is_ok());
+                    let target = root.join("profiles").join("codex").join(id);
+                    if env::var_os("CODEX_HOME").as_deref() == Some(target.as_os_str()) {
+                        eprintln!("Not logged in");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            println!("Logged in using ChatGPT")
+        }
         "codex" if args.iter().any(|arg| arg == "features") => println!(),
         _ => std::process::exit(2),
     }

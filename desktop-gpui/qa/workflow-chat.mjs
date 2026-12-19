@@ -11,10 +11,14 @@ function codex(meta) {
   return meta.fleet.connections.find((c) => c.accountId === account.id);
 }
 
-export async function worker({ relay, out, until, press, saved, shot, enter, input }) {
+export async function worker({ relay, out, until, press, saved, shot, enter, input, profile }) {
   assert.match(relay.origin, /^http:\/\/127\.0\.0\.1:\d+$/);
   const device = testDevice(relay);
   const conn = codex(saved().meta);
+  if (process.argv.includes('--account-wait')) {
+    const { accountWait } = await import('./workflow-account-wait.mjs');
+    return accountWait({ relay, out, until, press, saved, shot, input, profile, device });
+  }
   if (process.argv.includes('--drafts')) {
     const { drafts } = await import('./workflow-drafts.mjs');
     return drafts({ relay, out, until, saved, device, conn });

@@ -476,9 +476,12 @@ impl Server {
                     json!({"method":method,"threadId":self.thread,"target":params["target"],"delivery":params["delivery"]}),
                 );
                 if params["target"]["instructions"] == "[review-denied]" {
-                    send(
-                        json!({"id":rpc,"error":{"code":-32600,"message":"Cannot open this review"}}),
+                    let reason = "Cannot open this review";
+                    record(
+                        "CODEX_HOME",
+                        json!({"method":"review/refused","threadId":self.thread,"message":reason}),
                     );
+                    send(json!({"id":rpc,"error":{"code":-32600,"message":reason}}));
                     return;
                 }
                 assert_eq!(params["threadId"], self.thread);

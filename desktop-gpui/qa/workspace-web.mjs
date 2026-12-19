@@ -10,6 +10,8 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
+import { replyJourney } from './reply-journeys.mjs';
+
 export async function exerciseViewer(desktop) {
   const { relay, out } = desktop;
   for (const engine of [chromium, webkit]) {
@@ -351,11 +353,8 @@ export async function exerciseViewer(desktop) {
         assert.deepEqual(errors, []);
         continue;
       }
-      if (process.argv.includes('--model-snapshot') || process.argv.includes('--own-turns')) {
-        const journey = process.argv.includes('--own-turns')
-          ? (await import('./own-turns.mjs')).ownTurns
-          : (await import('./model-snapshot.mjs')).snapshot;
-        await journey({
+      if (replyJourney) {
+        await replyJourney({
           name, page, state, until, press: button, saved: desktop.saved, profile: desktop.profile,
           shot: screen, type,
         });

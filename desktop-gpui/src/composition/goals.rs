@@ -7,41 +7,68 @@ use studio_domain::Message;
 struct Older {
     previous: Weak<Message>,
     id: String,
-    latest: Option<Value>,
+    latest: Option<Arc<Snapshot>>,
 }
 #[derive(Default)]
 pub(super) struct Goals(RefCell<Older>);
 
-fn goal_data(m: &Message) -> Option<&Value> {
-    (m.role == domain::Role::Assistant)
-        .then(|| m.get("goal"))
-        .filter(|v| v.is_object())
+struct Snapshot {
+    message: String,
+    value: Value,
+    interrupted: bool,
+}
+impl Snapshot {
+    // A Stop can close the turn before the pause acknowledgement reaches
+    // it. Keep the reported snapshot intact and permit an explicit retry.
+    fn status(&self) -> &str {
+        if self.interrupted && self.value["status"] == "active" {
+            "unconfirmed"
+        } else {
+            self.value["status"].as_str().unwrap_or("")
+        }
+    }
+    fn resumable(&self) -> bool {
+        !matches!(self.status(), "active" | "complete")
+    }
+    fn same_revision(&self, other: &Self) -> bool {
+        self.message == other.message && self.value["revision"] == other.value["revision"]
+    }
+}
+fn goal_data(m: &Message) -> Option<Arc<Snapshot>> {
+    let data = m.get("goal");
+    (m.role == domain::Role::Assistant && data.is_object()).then(|| {
+        Arc::new(Snapshot {
+            message: m.id.clone(),
+            value: data.clone(),
+            interrupted: matches!(m.status, domain::Status::Cancelled | domain::Status::Error),
+        })
+    })
 }
 impl Goals {
     // The streaming reply changes repeatedly. Scan the history behind it
     // only when a different prefix is selected or the previous item changes.
-    fn get(&self, chat: &Conversation) -> Option<Value> {
+    fn get(&self, chat: &Conversation) -> Option<Arc<Snapshot>> {
         if chat.settings.provider != Provider::Codex {
             return None;
         }
         let (current, older) = chat.messages.split_last()?;
-        let value = if let Some(goal) = goal_data(current) {
-            goal.clone()
+        let snapshot = if let Some(goal) = goal_data(current) {
+            goal
         } else {
             let prior = older.last()?;
             let mut cache = self.0.borrow_mut();
             if cache.id != chat.id || !cache.previous.ptr_eq(&Arc::downgrade(prior)) {
                 cache.previous = Arc::downgrade(prior);
                 cache.id = chat.id.clone();
-                cache.latest = older.iter().rev().find_map(|item| goal_data(item)).cloned();
+                cache.latest = older.iter().rev().find_map(|item| goal_data(item));
             }
             cache.latest.clone()?
         };
-        (value["cleared"] != true
-            && value["objective"]
+        (snapshot.value["cleared"] != true
+            && snapshot.value["objective"]
                 .as_str()
                 .is_some_and(|s| !s.trim().is_empty()))
-        .then_some(value)
+        .then_some(snapshot)
     }
 }
 fn short(value: u64) -> String {
@@ -61,15 +88,13 @@ fn label_for(status: &str) -> &'static str {
     match status {
         "active" => "Pursuing goal",
         "paused" => "Paused goal",
+        "unconfirmed" => "Goal unconfirmed",
         "complete" => "Goal achieved",
         "budgetLimited" => "Goal limited",
         "usageLimited" => "Goal usage limited",
         "blocked" => "Goal stalled",
         _ => "Goal",
     }
-}
-fn resumable(goal: &Value) -> bool {
-    !matches!(goal["status"].as_str(), Some("active" | "complete"))
 }
 fn retry_source(chat: &Conversation, reply: &str) -> bool {
     let Some((attempt, past)) = chat.messages.split_last() else {
@@ -156,7 +181,7 @@ impl Studio {
     fn control_goal(
         &mut self,
         owner: &str,
-        revision: u64,
+        shown: &Snapshot,
         action: &str,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -168,7 +193,7 @@ impl Studio {
         let Some(goal) = ws.selected().and_then(|chat| ws.writing.goals.get(chat)) else {
             return;
         };
-        if goal["revision"].as_u64() != Some(revision) || action == "resume" && !resumable(&goal) {
+        if !goal.same_revision(shown) || action == "resume" && !goal.resumable() {
             return;
         }
         let options = RunOptions {
@@ -188,10 +213,11 @@ impl Studio {
     }
     pub(super) fn goal_strip(&self, small: bool, cx: &Context<Self>) -> Option<Div> {
         let ws = self.ws();
-        let goal = ws.writing.goals.get(ws.selected()?)?;
-        let revision = goal["revision"].as_u64()?;
+        let current = ws.writing.goals.get(ws.selected()?)?;
+        let goal = &current.value;
+        goal["revision"].as_u64()?;
         let p = palette();
-        let status = goal["status"].as_str().unwrap_or("");
+        let status = current.status();
         let objective = goal["objective"].as_str()?.to_owned();
         let used = short(goal["tokensUsed"].as_u64().unwrap_or_default());
         let tokens = if let Some(budget) = goal["tokenBudget"].as_u64() {
@@ -236,13 +262,14 @@ impl Studio {
         line = line.child(label(tokens, 12., p.muted));
         if self.goal_idle(cx) {
             for (action, caption) in [("resume", "Resume goal"), ("clear", "Clear goal")] {
-                if action == "resume" && !resumable(&goal) {
+                if action == "resume" && !current.resumable() {
                     continue;
                 }
                 let id = ws.active.clone();
+                let shown = current.clone();
                 line = line.child(
                     self.composer_button(format!("goal-{action}"), caption, cx, move |s, w, cx| {
-                        s.control_goal(&id, revision, action, w, cx)
+                        s.control_goal(&id, &shown, action, w, cx)
                     })
                     .min_h(control_px(24.))
                     .child(label(caption, 12., p.accent)),
@@ -250,5 +277,58 @@ impl Studio {
             }
         }
         Some(note.child(line))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::goal_data;
+    use serde_json::json;
+    use studio_domain::{Message, Settings, Status};
+
+    #[test]
+    fn late_pause_is_actionable_without_manufacturing_a_report() {
+        let mut reply = Message::reply(Settings::default(), 0);
+        reply.extra.insert(
+            "goal".into(),
+            json!({"revision":1,"status":"active","objective":"Read messages"}),
+        );
+        let live = goal_data(&reply).unwrap();
+        assert_eq!(live.status(), "active");
+        assert!(!live.resumable());
+        reply.finish(Status::Cancelled, None, None);
+        let stopped = goal_data(&reply).unwrap();
+        assert_eq!(stopped.status(), "unconfirmed");
+        assert!(stopped.resumable());
+        assert_eq!(reply.extra["goal"]["status"], "active");
+        for (status, resume) in [
+            ("complete", false),
+            ("paused", true),
+            ("blocked", true),
+            ("usageLimited", true),
+            ("budgetLimited", true),
+        ] {
+            reply.extra.get_mut("goal").unwrap()["status"] = status.into();
+            let report = goal_data(&reply).unwrap();
+            assert_eq!(report.status(), status);
+            assert_eq!(report.resumable(), resume);
+        }
+    }
+
+    #[test]
+    fn different_goals_can_both_start_at_revision_one() {
+        let mut a = Message::reply(Settings::default(), 0);
+        let mut b = Message::reply(Settings::default(), 0);
+        for reply in [&mut a, &mut b] {
+            reply.extra.insert(
+                "goal".into(),
+                json!({"revision":1,"status":"paused","objective":"Read messages"}),
+            );
+        }
+        let clicked = goal_data(&a).unwrap();
+        assert!(goal_data(&a).unwrap().same_revision(&clicked));
+        assert!(!goal_data(&b).unwrap().same_revision(&clicked));
+        a.extra.get_mut("goal").unwrap()["revision"] = 2.into();
+        assert!(!goal_data(&a).unwrap().same_revision(&clicked));
     }
 }

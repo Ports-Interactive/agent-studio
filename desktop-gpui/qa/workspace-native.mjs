@@ -1,5 +1,6 @@
 // Drive the actual GPUI window on an isolated Windows desktop. The helper gets a synthetic
 // home, test CLI directory and private profile. No access to the user's active window.
+import { replyJourney } from './reply-journeys.mjs';
 import { hiddenDesktop } from '../../scripts/hidden-desktop.mjs';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -110,7 +111,7 @@ if (process.argv.includes('--contexts')) {
   const { stageContexts } = await import('../src/contexts/qa/fixture.mjs');
   selectedCli = stageContexts(out);
 }
-if (process.argv.includes('--composition')) {
+if (process.argv.includes('--composition') || process.argv.includes('--goals')) {
   assert(!fixture, 'Requires a new QA profile');
   writeFileSync(join(profile, '.fixture-catalog'), '1', { flag: 'wx' });
 }
@@ -462,11 +463,8 @@ async function paired() {
   const groups = process.argv.includes('--sidebar-groups');
   const relay = await pwaFixture(groups ? { answer: 60_000 } : undefined);
   try {
-    if ((process.argv.includes('--model-snapshot') || process.argv.includes('--own-turns')) && !process.argv.includes('--web-only')) {
-      const journey = process.argv.includes('--own-turns')
-        ? (await import('./own-turns.mjs')).ownTurns
-        : (await import('./model-snapshot.mjs')).snapshot;
-      await journey({
+    if (replyJourney && !process.argv.includes('--web-only')) {
+      await replyJourney({
         name: 'desktop', press, saved, input, shot, profile,
         type: async text => { await press('composer-text'); await type(text); },
         state: () => frame.state,
@@ -1247,8 +1245,7 @@ try {
     process.argv.includes('--relay-versions') ||
     process.argv.includes('--instructions') || process.argv.includes('--compaction') ||
     process.argv.includes('--idle-compact') || process.argv.includes('--queue') || process.argv.includes('--takeover') ||
-    process.argv.includes('--persistent') || process.argv.includes('--model-snapshot') ||
-    process.argv.includes('--own-turns') || process.argv.includes('--unclaimed') ||
+    process.argv.includes('--persistent') || replyJourney || process.argv.includes('--unclaimed') ||
     process.argv.includes('--interruptions') ||
     process.argv.includes('--viewer-handoff') ||
     process.argv.includes('--legacy-images') ||
@@ -1423,7 +1420,7 @@ try {
   await shutdown();
   if (storage) storage.verifyClosed();
   if (
-    !storage && !balance && !repositoryCase && !checkCapacity && !revision && !viewerRevisions && !process.argv.some((arg) =>
+    !storage && !balance && !replyJourney && !repositoryCase && !checkCapacity && !revision && !viewerRevisions && !process.argv.some((arg) =>
       [
         '--start',
         '--folders',
@@ -1442,8 +1439,6 @@ try {
         '--queue',
         '--takeover',
         '--persistent',
-        '--model-snapshot',
-        '--own-turns',
         '--unclaimed',
         '--interruptions',
         '--administration',

@@ -40,7 +40,14 @@ extern "C" {
 
 pub(super) fn start() {
     platform::web_init();
-    let app = platform::single_threaded_web().run_embedded(|cx| {
+    // Keep single-threaded WebGPUI and the automatic GPU backend. Let the
+    // browser draw eligible graphemes only when the chosen face lacks them.
+    let host = gpui_kit::web::WebPlatform::new_with_backend_and_font_fallback(
+        false,
+        gpui_kit::web::WebBackendPreference::Auto,
+        gpui_kit::web::CanvasFontFallback::EmojiAndCjk,
+    );
+    let app = Application::with_platform(std::rc::Rc::new(host)).run_embedded(|cx| {
         gpui_kit::init(cx);
         init_fonts(cx);
         chat::install_highlighter(cx);

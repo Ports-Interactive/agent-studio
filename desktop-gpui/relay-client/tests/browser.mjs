@@ -116,6 +116,52 @@ const keys = (page) =>
       }),
   );
 
+// A WebKit document leaving the page can throw before returning a fetch
+// Promise. Neither failure mode may trap the WASM task or end the session.
+async function interruptedRevision(page) {
+  for (const synchronous of [false, true]) {
+    let trap;
+    const uncaught = new Promise((_, reject) => {
+      trap = (error) => reject(error);
+      page.on('pageerror', trap);
+    });
+    try {
+      const result = page.evaluate(async (sync) => {
+        const original = window.fetch;
+        let interrupted = 0;
+        window.fetch = function (...args) {
+          const url = args[0]?.url ?? args[0];
+          if (new URL(url, location.href).pathname === '/v1/state/revision') {
+            interrupted++;
+            const error = new TypeError('Synthetic aborted navigation');
+            if (sync) throw error;
+            return Promise.reject(error);
+          }
+          return original.apply(this, args);
+        };
+        try {
+          const status = await window.view.poll().then(
+            () => 'success',
+            (error) => String(error),
+          );
+          return { status, interrupted };
+        } finally {
+          window.fetch = original;
+        }
+      }, synchronous);
+      assert.deepEqual(await Promise.race([result, uncaught]), {
+        status: 'Network',
+        interrupted: 1,
+      });
+      assert.equal(await call(page, 'connected'), true);
+      assert.equal(await call(page, 'count'), 2);
+      assert.equal(await call(page, 'poll'), 1);
+      assert.equal(await call(page, 'count'), 2);
+    } finally {
+      page.off('pageerror', trap);
+    }
+  }
+}
 async function journey(engine) {
   const server = await fixture({ serve });
   let browser;
@@ -144,6 +190,7 @@ async function journey(engine) {
     assert.equal(await call(a, 'light'), true);
     assert.equal(await call(a, 'poll'), 2);
     assert.equal(await call(a, 'count'), 2);
+    await interruptedRevision(a);
     assert.equal(await call(a, 'restored', one.id), true);
     assert.equal(await call(a, 'picture'), true);
     assert.equal(await call(a, 'notifications', randomUUID(), one.id), true);

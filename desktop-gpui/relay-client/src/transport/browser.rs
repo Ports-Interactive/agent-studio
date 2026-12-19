@@ -5,7 +5,7 @@ use js_sys::{Reflect, Uint8Array};
 use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
-use wasm_bindgen::{JsCast, JsValue, closure::Closure};
+use wasm_bindgen::{JsCast, JsValue, closure::Closure, prelude::wasm_bindgen};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
     AbortController, Headers, ReadableStreamDefaultReader, Request, RequestCache,
@@ -268,6 +268,15 @@ impl Drop for SessionListener {
     }
 }
 
+// WebKit can throw synchronously when the old document is leaving the
+// page. web_sys::Window::fetch_with_request assumes a Promise is always
+// returned, so handling its rejection alone cannot catch this failure.
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(catch, js_namespace = window, js_name = fetch)]
+    fn begin_fetch(request: &Request) -> std::result::Result<js_sys::Promise, JsValue>;
+}
+
 async fn fetch(
     method: &str,
     path: &str,
@@ -309,7 +318,8 @@ async fn fetch(
     init.set_headers_headers(&headers);
     let request = Request::new_with_str_and_init(&format!("/{path}"), &init)
         .map_err(|_| Error::InvalidRequest)?;
-    let response: web_sys::Response = JsFuture::from(window()?.fetch_with_request(&request))
+    let pending = begin_fetch(&request).map_err(|_| Error::Network)?;
+    let response: web_sys::Response = JsFuture::from(pending)
         .await
         .map_err(|_| Error::Network)?
         .dyn_into()

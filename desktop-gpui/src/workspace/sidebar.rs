@@ -27,24 +27,37 @@ impl Studio {
             return None;
         }
         let entries = ws.navigation_rows(self.history, cx);
+        // One visual row can be the endpoint for several comparison runs.
+        // Preserve the sender/recipient identity for delivery and read events.
+        let mut participants: HashMap<&str, Vec<&str>> = HashMap::new();
+        for &id in keys {
+            participants
+                .entry(ws.repos.index.lead(id))
+                .or_default()
+                .push(id);
+        }
+        let active = (ws.page == Page::Chats).then(|| ws.repos.index.lead(&ws.active));
         let rows = entries
             .rows
             .iter()
             .enumerate()
-            .filter_map(|(i, row)| match row {
-                Entry::Conversation { id, pinned, .. } if keys.contains(id.as_str()) => {
-                    Some((i, id.as_str(), pinned.is_some()))
-                }
-                _ => None,
+            .filter_map(|(i, row)| {
+                let Entry::Conversation { id, pinned, .. } = row else {
+                    return None;
+                };
+                Some((
+                    i,
+                    participants.get(id.as_str())?,
+                    pinned.is_some(),
+                    active == Some(id.as_str()),
+                ))
+            })
+            .flat_map(|(i, members, pinned, current)| {
+                members.iter().map(move |&id| (i, id, pinned, current))
             });
         Some(crate::capacity::MailLane::new(
             &ws.nav.scroll[self.history as usize],
             rows::row_height(),
-            if ws.page == Page::Chats {
-                ws.repos.index.lead(&ws.active)
-            } else {
-                ""
-            },
             rows,
         ))
     }

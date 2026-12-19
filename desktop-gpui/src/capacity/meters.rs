@@ -278,7 +278,7 @@ pub fn row_standing(
         .filter_map(|id| s.cards.chats.get(*id)?.unread.clone())
         .collect::<Vec<_>>();
     let moves = s.motion && !cx.reduce_motion();
-    let mail = s.mail.envelope(!notes.is_empty(), ids, moves);
+    let mail = s.mail.envelope(&s.cards, ids, moves);
     notes.extend(marks.iter().map(|m| m.title.clone()));
     Standing {
         mail,

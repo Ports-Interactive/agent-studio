@@ -14,17 +14,16 @@ impl MailLane {
     pub fn new<'a>(
         scroll: &UniformListScrollHandle,
         height: Pixels,
-        active: &str,
-        rows: impl Iterator<Item = (usize, &'a str, bool)>,
+        rows: impl Iterator<Item = (usize, &'a str, bool, bool)>,
     ) -> Self {
         let scroll = scroll.0.borrow().base_handle.clone();
         let bounds = scroll.bounds();
         let pos = |value: Pixels| f64::from(f32::from(value));
         let mut ends = HashMap::new();
         if bounds.size.width > px(0.) && bounds.size.height > px(0.) {
-            for (index, id, pinned) in rows {
+            for (index, id, pinned, active) in rows {
                 let left = bounds.left() + if pinned { px(0.) } else { zoom_px(16.) };
-                let x = if active == id {
+                let x = if active {
                     left
                 } else {
                     left + control_px(7.) - zoom_px(1.)
@@ -157,6 +156,36 @@ pub(super) struct Transit {
     arriving: HashSet<String>,
     fading: HashMap<String, Instant>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Envelope<'a> {
+    InFlight,
+    Delivered,
+    Read(&'a str),
+}
+
+fn envelope<'a>(
+    cards: &pc::Projection,
+    ids: &[&'a str],
+    arriving: &HashSet<String>,
+    fading: &HashMap<String, Instant>,
+    motion: bool,
+) -> Option<Envelope<'a>> {
+    let mut delivery = None;
+    for &id in ids {
+        if cards.chats.get(id).is_some_and(|c| c.unread.is_some()) {
+            // An unread message on any member keeps the group's envelope
+            // visible while a second one travels toward a different member.
+            if !motion || !arriving.contains(id) {
+                return Some(Envelope::Delivered);
+            }
+            delivery = Some(Envelope::InFlight);
+        } else if motion && delivery.is_none() && fading.contains_key(id) {
+            delivery = Some(Envelope::Read(id));
+        }
+    }
+    delivery
+}
+
 impl Transit {
     pub(super) fn pending(&self) -> usize {
         self.arriving.len()
@@ -196,24 +225,22 @@ impl Transit {
         self.previous.clear();
         self.seen.clear();
     }
-    pub(super) fn envelope(&self, unread: bool, ids: &[&str], motion: bool) -> Option<AnyElement> {
-        let id = ids.first()?;
+    pub(super) fn envelope(
+        &self,
+        cards: &pc::Projection,
+        ids: &[&str],
+        motion: bool,
+    ) -> Option<AnyElement> {
         let tint = palette().accent_strong;
-        if unread {
+        let state = envelope(cards, ids, &self.arriving, &self.fading, motion)?;
+        let Envelope::Read(id) = state else {
             return Some(
                 div()
-                    .opacity(if motion && self.arriving.contains(*id) {
-                        0.
-                    } else {
-                        1.
-                    })
+                    .opacity(if state == Envelope::InFlight { 0. } else { 1. })
                     .child(icon("pc-mail", 14., tint))
                     .into_any_element(),
             );
-        }
-        if !motion || !self.fading.contains_key(*id) {
-            return None;
-        }
+        };
         Some(
             div()
                 .with_animation(
@@ -325,4 +352,36 @@ pub fn mail_overlay(view: &Entity<Capacity>, cx: &App) -> Option<Div> {
             .overflow_hidden()
             .child(s.mail.layer.clone())
     })
+}
+#[cfg(test)]
+mod tests {
+    use super::{Envelope::*, Instant, envelope};
+    use std::collections::{HashMap, HashSet};
+    use studio_capacity::{Cards, Projection};
+
+    #[test]
+    fn group_keeps_its_delivered_envelope_across_overlapping_flights() {
+        let mut cards = Projection::default();
+        let ids = ["leader", "worker", "peer"];
+        let mut arriving = HashSet::from([String::from("worker")]);
+        let fading = HashMap::from([(String::from("peer"), Instant::now())]);
+        let unread = || Cards {
+            unread: Some("Message".into()),
+            ..Default::default()
+        };
+        let read = |cards: &Projection, arriving: &HashSet<String>, motion| {
+            envelope(cards, &ids, arriving, &fading, motion)
+        };
+        assert_eq!(read(&cards, &arriving, true), Some(Read("peer")));
+        assert_eq!(read(&cards, &arriving, false), None);
+        cards.chats.insert("worker".into(), unread());
+        assert_eq!(read(&cards, &arriving, true), Some(InFlight));
+        assert_eq!(read(&cards, &arriving, false), Some(Delivered));
+        cards.chats.insert("peer".into(), unread());
+        assert_eq!(read(&cards, &arriving, true), Some(Delivered));
+        arriving.insert("peer".into());
+        assert_eq!(read(&cards, &arriving, true), Some(InFlight));
+        arriving.remove("worker");
+        assert_eq!(read(&cards, &arriving, true), Some(Delivered));
+    }
 }

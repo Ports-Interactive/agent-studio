@@ -8,35 +8,10 @@ The native host owns the gates, process sampler, persistent history, build grant
 - Set `Native.server` from the installation's server flag. After restoring local work and limits call `self.start_capacity(w, cx)`. In native host events route `"studio-pc" => self.pc_snapshot(data, w, cx)`. Call `self.capacity_visibility(w, cx)` on visibility, focus, tray show and hide. Apply `self.capacity_appearance(w, cx)` when look changes or before desktop layout with a ready workspace.
 - Render `.children(self.capacity_overlay(cx))` above workspace dialogs. Return early from workspace shortcuts when `self.capacity_open(cx)`. Register the reservations command with `self.has_reservations(cx)` and `self.open_reservations(w, cx)`.
 - Above the footer use `crate::capacity::meters(&ws.capacity.view, w, cx)`. Replace the old workspace Resources panel with `crate::capacity::footer(&ws.capacity.view, w, cx)`. Append `crate::capacity::shutdown(&ws.capacity.view, cx)` before the browser-only install action. Each returns an option for `.children(...)`. In Settings use `crate::capacity::settings(&self.ws().capacity.view, cx).map(|d| self.settings_card(d, width))`. The offline preview keeps its own Resources page.
-- For a sidebar row call `self.capacity_status(c, &[&c.id], ws.nav_status(c, millis()), cx)`. A comparison passes all member IDs. Append `.children(crate::capacity::mail_overlay(&ws.capacity.view, cx))` to the sidebar. In the sidebar's `impl Studio` resolve only the IDs in a new mail event against the cached row order.
+- Resolve only the pending message IDs against the cached navigation entries in `Studio::pc_mail_rows`. Map each ID through `ws.repos.index.lead(id)` and pass the resulting `(row_index, message_endpoint_id, pinned, active)` iterators to `MailLane::new`. Comparison members share the row's position and selection, preserving each member's own delivery state. The lane uses the uniform list's actual clipping bounds and scroll offset.
+- The sidebar calls `self.capacity_status(ids, row_state, cx)` with all comparison members or the single conversation ID. The returned `Standing` includes tooltip notes, one priority mark and a separate envelope. A delivered envelope stays visible when another member still has mail in flight. Attach `crate::capacity::mail_overlay(&ws.capacity.view, cx)` to the sidebar. Reduced motion and the sidebar motion preference both disable flights.
 
-```rust
-pub(super) fn pc_mail_rows(
-    &self,
-    keys: &HashSet<&str>,
-    cx: &App,
-) -> Option<crate::capacity::MailLane> {
-    let ws = self.ws();
-    if ws.workflow_mode() || ws.shelf_tab().is_some() {
-        return None;
-    }
-    let entries = ws.navigation_rows(self.history, cx);
-    let rows = entries.rows.iter().enumerate().filter_map(|(i, row)| match row {
-        Entry::Conversation { id, pinned, .. } if keys.contains(id.as_str()) => {
-            Some((i, id.as_str(), pinned.is_some()))
-        }
-        _ => None,
-    });
-    Some(crate::capacity::MailLane::new(
-        &ws.nav.scroll[self.history as usize],
-        rows::row_height(),
-        &ws.active,
-        rows,
-    ))
-}
-```
-
-- In a running reply call `History::reservation(chat_id, message_id, self.reservation_wait(chat_id, cx))` before projecting the history. Render `Row::Reservation` with `self.reservation_card(chat_id, cx)`. After the active body append `self.reservation_tail(chat_id, reply.has_reservation, cx)` so an active grant is visible without duplicating a wait.
+- In a running reply call `History::reservation(chat_id, message_id, self.reservation_wait(chat_id, cx))` before projecting the history. Use `wait_label(chat_id, reply.wait_call)` for the live reply heading. Render `Row::Reservation` with `self.reservation_card(chat_id, cx)`. A train may replace its caller's wait row even when it holds no separate reservation. The owner of a waiting measurement has a wait card only while it calls `pc_wait`. After the active body append `self.reservation_tail(chat_id, reply.has_reservation, cx)` so an active grant is visible without duplicating a wait.
 - For opt-in QA only, add `report["pc"] = ws.capacity.view.read(cx).report();` after constructing the report. The report omits command arguments, host paths, process names and chat content.
 
 ## Safety and recovery

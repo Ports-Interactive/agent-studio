@@ -52,7 +52,7 @@ impl Studio {
                     s.app_action(Action::Change(next), w, cx);
                     cx.notify();
                 }))
-                .when(disabled, |d| d.cursor_default())
+                .when(disabled, crate::controls::unavailable)
                 .when(selected, |d| d.bg(rgb(p.fill)))
                 .when(!disabled && !selected, |d| {
                     d.hover(move |d| d.bg(rgba(p.hover)))

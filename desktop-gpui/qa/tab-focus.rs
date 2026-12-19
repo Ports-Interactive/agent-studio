@@ -83,3 +83,109 @@ fn tracked_controls_honor_explicit_tab_stops_and_reset_to_their_defaults_next_fr
         assert!(gated.is_focused(w));
     });
 }
+
+// The test uses the same builder as busy desktop settings. An id rather
+// than a tracked handle exercises GPUI's retained element state.
+#[path = "../src/controls/availability.rs"]
+mod availability;
+use gpui::{Div, Role, Stateful, Toggled};
+use std::{cell::Cell, rc::Rc};
+
+struct Updating {
+    first: FocusHandle,
+    last: FocusHandle,
+    busy: bool,
+    checked: bool,
+    observed: Rc<Cell<Option<(bool, Toggled)>>>,
+}
+
+impl Render for Updating {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let observed = self.observed.clone();
+        div()
+            .size_full()
+            .child(div().id("before").track_focus(&self.first).size(px(25.)))
+            .child(
+                div()
+                    .id("automatic")
+                    .role(Role::CheckBox)
+                    .aria_label("Install updates")
+                    .aria_toggled(if self.checked {
+                        Toggled::True
+                    } else {
+                        Toggled::False
+                    })
+                    .tab_index(0)
+                    .when(self.busy, availability::unavailable)
+                    .a11y_synthetic_children(move |tree| {
+                        let node = tree.parent_node();
+                        observed.set(Some((node.is_disabled(), node.toggled().unwrap())));
+                    })
+                    .size(px(25.)),
+            )
+            .child(div().id("after").track_focus(&self.last).size(px(25.)))
+    }
+}
+
+#[test]
+fn a_busy_checkbox_restores_focus_and_semantics_on_error_and_success() {
+    let mut app = TestAppContext::single();
+    let observed = Rc::new(Cell::new(None));
+    let actual = observed.clone();
+    let (view, cx) = app.add_window_view(move |_, cx| Updating {
+        first: cx.focus_handle().tab_stop(true),
+        last: cx.focus_handle().tab_stop(true),
+        busy: false,
+        checked: false,
+        observed: actual,
+    });
+    cx.simulate_accessibility_activation();
+    let (first, last) = cx.read(|cx| {
+        let v = view.read(cx);
+        (v.first.clone(), v.last.clone())
+    });
+    let mut toggle: Option<FocusHandle> = None;
+    // First request fails, leaving the old value. The second succeeds.
+    for (busy, checked) in [
+        (false, false),
+        (true, false),
+        (false, false),
+        (true, false),
+        (false, true),
+    ] {
+        cx.update(|w, cx| {
+            view.update(cx, |v, cx| {
+                v.busy = busy;
+                v.checked = checked;
+                cx.notify();
+            });
+            observed.set(None);
+            w.draw(cx).clear(cx);
+            assert_eq!(
+                observed.get(),
+                Some((
+                    busy,
+                    if checked {
+                        Toggled::True
+                    } else {
+                        Toggled::False
+                    }
+                ))
+            );
+            w.focus(&first, cx);
+            w.focus_next(cx);
+            if busy {
+                assert!(last.is_focused(w));
+                w.focus_prev(cx);
+                assert!(first.is_focused(w));
+            } else {
+                let toggle = toggle.get_or_insert_with(|| w.focused(cx).expect("checkbox focus"));
+                assert!(toggle.is_focused(w) && !last.is_focused(w) && !first.is_focused(w));
+                w.focus_next(cx);
+                assert!(last.is_focused(w));
+                w.focus_prev(cx);
+                assert!(toggle.is_focused(w));
+            }
+        });
+    }
+}

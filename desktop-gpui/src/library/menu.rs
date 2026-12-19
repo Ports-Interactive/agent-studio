@@ -369,9 +369,7 @@ impl Library {
                     d.child(icon("check", 14., p.accent_text))
                 });
             content = content.child(if choice.disabled {
-                button
-                    .cursor_default()
-                    .when(!choice.current, |d| d.opacity(0.5))
+                crate::controls::unavailable(button).when(!choice.current, |d| d.opacity(0.5))
             } else {
                 button
                     .on_hover(cx.listener(move |s, hover: &bool, _, cx| {

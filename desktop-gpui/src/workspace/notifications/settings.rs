@@ -46,7 +46,7 @@ impl Studio {
                     .min_h(control_px(28.))
                     .gap(zoom_px(8.))
                     .w_full()
-                    .when(busy, |d| d.opacity(0.55).cursor_default())
+                    .when(busy, |d| crate::controls::unavailable(d).opacity(0.55))
                     .child(
                         center()
                             .size(control_px(16.))

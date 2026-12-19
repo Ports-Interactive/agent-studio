@@ -2,10 +2,12 @@
 //! actions. A Picker holds its input, filtered indices and focus across renders.
 use super::*;
 
+mod availability;
 mod model;
 pub(crate) mod pan;
 mod picker;
 mod press;
+pub(crate) use availability::unavailable;
 pub use model::Choice;
 pub use picker::{FooterPressed, Opened, Picked, Picker};
 pub(crate) use press::{press_icon, toggle_icon};

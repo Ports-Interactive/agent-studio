@@ -100,6 +100,36 @@ impl Agent {
         );
     }
 
+    // Antigravity writes a reviewable plan to a tool artifact. No file is
+    // created by this fixture. An ordinary edit must never become a proposal.
+    fn plan(&mut self) {
+        let thought = id();
+        for text in ["Review ", "the approach."] {
+            self.update(
+                json!({"sessionUpdate":"agent_thought_chunk","messageId":thought,
+                "content":{"type":"text","text":text}}),
+            );
+        }
+        self.text("Checking the outline.");
+        for (phase, status, progress) in [
+            ("tool_call", "in_progress", "in_progress"),
+            ("tool_call_update", "completed", "completed"),
+        ] {
+            self.update(json!({"sessionUpdate":"plan","entries":[
+                {"content":"Inspect the input","priority":"high","status":"completed"},
+                {"content":"Write the outline","priority":"low","status":progress}
+            ]}));
+            self.update(json!({"sessionUpdate":phase,"toolCallId":"plan1",
+            "name":"write_file","kind":"edit","status":status,"rawInput":{
+                "ArtifactMetadata":{"RequestFeedback":true,"Summary":"Plan","UserFacing":true},
+                "Content":"# Garden layout\n\n1. Measure the beds.\n2. Review the drawing.",
+                "Path":r"C:\brain\implementation_plan.md"
+            }}));
+        }
+        self.text("Review the plan.");
+        self.finish("end_turn");
+    }
+
     fn accept(&mut self, message: Value) {
         let rpc = &message["id"];
         let params = &message["params"];
@@ -153,7 +183,13 @@ impl Agent {
                     self.finish("end_turn");
                 }
                 self.prompt = Some(rpc.clone());
-                if last.contains("[hold]") {
+                if last.contains("[gemini-plan]") {
+                    self.plan();
+                } else if last.contains("[gemini-limit]") {
+                    self.prompt = None;
+                    send(json!({"jsonrpc":"2.0","id":rpc,"error":{"code":-32603,
+                        "message":"You have exhausted your quota on this model."}}));
+                } else if last.contains("[hold]") {
                     self.text("Waiting for input");
                 } else if last.contains("[form]") {
                     send(
@@ -167,10 +203,21 @@ impl Agent {
                     self.finish("end_turn");
                 }
             }
-            "session/cancel" => self.finish("cancelled"),
+            "session/cancel" => {
+                assert_eq!(params["sessionId"], self.session);
+                record_at(
+                    &self.root,
+                    json!({"method": method, "session": self.session}),
+                );
+                self.finish("cancelled")
+            }
             "" if rpc == 80 => {
                 assert_eq!(message["result"]["action"], "accept");
                 assert_eq!(message["result"]["content"]["color"], "2");
+                record_at(
+                    &self.root,
+                    json!({"method":"accepted","session":self.session}),
+                );
                 self.text("Gemini answer");
                 self.finish("end_turn");
             }

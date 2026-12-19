@@ -2,6 +2,7 @@
 import { answers } from './answers.mjs';
 import { writingQuestions } from './writing-questions.mjs';
 import { goals } from './goals.mjs';
+import { gemini } from './gemini.mjs';
 import { requests } from './requests.mjs';
 import { snapshot } from './model-snapshot.mjs';
 import { ownTurns } from './own-turns.mjs';
@@ -10,6 +11,7 @@ const drivers = new Map([
   ['--writing-questions', writingQuestions],
   ['--requests', requests],
   ['--goals', goals],
+  ['--gemini-acp', gemini],
   ['--own-turns', ownTurns],
   ['--model-snapshot', snapshot],
 ]);

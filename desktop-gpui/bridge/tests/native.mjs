@@ -187,6 +187,17 @@ try {
   peer.send({ op: 'resolve', expected: 'conflict' });
   await peer.wait('not-resolved');
   assert.equal(await confirm(), true);
+  // A polled instruction change precedes a save the editor composed against
+  // the previous projection. Each device edits a different provider.
+  const before = await user.call('v1/state/meta');
+  before.meta.codexInstructions = 'Remote instructions';
+  await user.call('v1/state/patch', { revision: before.revision, meta: before.meta });
+  assert.equal(await confirm(), true);
+  peer.send({ op: 'instructions' });
+  assert.equal(await confirm(), true);
+  const combined = (await user.call('v1/state/meta')).meta;
+  assert.equal(combined.codexInstructions, 'Remote instructions');
+  assert.equal(combined.claudeInstructions, 'Local instructions');
   server.fault = 'hold-sync';
   peer.send({ op: 'alter' });
   assert.equal(await confirm(), false);
@@ -200,7 +211,10 @@ try {
   peer.send({ op: 'resolve', expected: 'saved' });
   await peer.wait('resolved');
   assert.equal(await confirm(), true);
-  assert.equal((await user.call('v1/state/meta')).meta.fleet.accounts[0].name, 'Remote edit');
+  const after = (await user.call('v1/state/meta')).meta;
+  assert.equal(after.fleet.accounts[0].name, 'Remote edit');
+  assert.equal(after.codexInstructions, 'Remote instructions');
+  assert.equal(after.claudeInstructions, 'Local instructions');
   peer.send({ op: 'restore' });
   await peer.wait('ready');
   assert.equal(await confirm(), true);

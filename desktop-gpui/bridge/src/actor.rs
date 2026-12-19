@@ -160,8 +160,34 @@ pub(crate) fn start(
 
 #[derive(Default)]
 struct Local {
+    authored: Option<Authored>,
     #[cfg(not(target_family = "wasm"))]
     seed: Option<NativeSeed>,
+}
+#[derive(Clone)]
+struct Authored {
+    index: Arc<studio_domain::Meta>,
+    observed: Option<Arc<studio_domain::Meta>>,
+}
+impl Authored {
+    /// Consecutive edits are based on the previous edit until the editor
+    /// actually applies a remote projection. Delivering a poll to the event
+    /// queue alone does not change what was on screen.
+    fn baseline(previous: Option<&Self>, patch: &Patch) -> Option<Arc<studio_domain::Meta>> {
+        let Some(previous) = previous else {
+            return patch.observed.clone();
+        };
+        let unchanged = match (&previous.observed, &patch.observed) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if unchanged {
+            Some(previous.index.clone())
+        } else {
+            patch.observed.clone()
+        }
+    }
 }
 #[cfg(not(target_family = "wasm"))]
 struct NativeSeed {
@@ -232,6 +258,10 @@ impl Local {
         // order predates a new remote chat. Absence from that order is never
         // evidence of a delete. Store tracks the local intent by revision.
         let removed = patch.removed.as_slice();
+        self.authored = Some(Authored {
+            index: patch.index.clone(),
+            observed: patch.observed.clone(),
+        });
         #[cfg(not(target_family = "wasm"))]
         {
             if initial {
@@ -994,9 +1024,21 @@ impl Session {
                 {
                     self.dirty = Some(patch.revision);
                 }
+                let base = Authored::baseline(local.authored.as_ref(), &patch);
+                #[cfg(target_family = "wasm")]
+                let rollback = self.reviewed.as_ref().map(|_| local.authored.clone());
                 let removed = local.publish(&patch, &self.gate.out)?;
-                self.replica.set_meta(patch.index.shared())?;
-                let mut urgent = !removed.is_empty() || self.replica.pending_meta();
+                let echo = self
+                    .replica
+                    .publish_meta(patch.index.shared(), || base.map(|meta| meta.shared()))?;
+                #[cfg(not(target_family = "wasm"))]
+                if echo {
+                    // Return the corrected projection before exposing conflict
+                    // recovery. This also updates the seed used after reconnect.
+                    let delta = self.replica.drain_changes();
+                    self.deliver(delta, local, sequence)?;
+                }
+                let mut urgent = echo || !removed.is_empty() || self.replica.pending_meta();
                 for id in removed {
                     self.replica.delete_chat(id)?;
                 }
@@ -1020,7 +1062,14 @@ impl Session {
                 #[cfg(target_family = "wasm")]
                 self.preferences.stage(&patch.index.preferences)?;
                 #[cfg(target_family = "wasm")]
-                self.persist(local, sequence).await?;
+                if let Err(error) = self.persist(local, sequence).await {
+                    // save_failed rolls back an uncommitted fleet acceptance.
+                    // A second explicit review must base its edit on that fleet.
+                    if let Some(previous) = rollback {
+                        local.authored = previous;
+                    }
+                    return Err(error);
+                }
                 self.sync_status(false);
                 if urgent {
                     self.gate.poll();
@@ -1230,9 +1279,52 @@ impl Session {
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod order_tests {
-    use super::Local;
+    use super::{Authored, Local};
     use std::sync::Arc;
     use studio_domain::{Chat, Settings, Store};
+
+    #[test]
+    fn metadata_ancestry_tracks_applied_projections_and_consecutive_edits() {
+        let mut store = Store::default();
+        let mut local = Local::default();
+        let seed = store.seed();
+        local.track(&seed, true).unwrap();
+        store
+            .meta_mut()
+            .extra
+            .insert("claudeInstructions".into(), "One".into());
+        let first = store.outgoing().unwrap();
+        let base = Authored::baseline(local.authored.as_ref(), &first).unwrap();
+        assert!(Arc::ptr_eq(&base, &seed.index));
+        local.track(&first, false).unwrap();
+        let mut imported = first.index.shared();
+        imported["codexInstructions"] = "Remote".into();
+        local.imported(&Some(Arc::new(imported.clone())), &[], &[]);
+        store
+            .meta_mut()
+            .extra
+            .insert("claudeInstructions".into(), "Two".into());
+        let second = store.outgoing().unwrap();
+        let base = Authored::baseline(local.authored.as_ref(), &second).unwrap();
+        assert!(Arc::ptr_eq(&base, &first.index));
+        local.track(&second, false).unwrap();
+        imported["claudeInstructions"] = "Two".into();
+        store
+            .receive(Some(&imported), vec![], &[], Default::default(), false)
+            .unwrap();
+        let now = store.meta.clone();
+        store
+            .meta_mut()
+            .extra
+            .insert("claudeInstructions".into(), "Three".into());
+        let third = store.outgoing().unwrap();
+        let base = Authored::baseline(local.authored.as_ref(), &third).unwrap();
+        assert!(Arc::ptr_eq(&base, &now));
+        assert!(Arc::ptr_eq(
+            &Authored::baseline(None, &third).unwrap(),
+            &now
+        ));
+    }
 
     #[test]
     fn stale_order_must_not_delete_a_chat_imported_during_a_poll() {

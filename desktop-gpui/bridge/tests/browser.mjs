@@ -405,10 +405,28 @@ async function check(engine) {
     server.offline = false;
     await e.act({ op: 'flush' });
     await host.wait('changes', combined);
+    // The actor has imported the other device's instructions. Simulate an
+    // editor save captured before that import reached the visible workspace.
+    const before = await writer.call('v1/state/meta');
+    before.meta.codexInstructions = 'Remote instructions';
+    await writer.call('v1/state/patch', { revision: before.revision, meta: before.meta });
+    await e.act({ op: 'flush' });
+    const hasRemote = (s) => s.meta?.codexInstructions === 'Remote instructions';
+    await e.wait('changes', hasRemote);
+    const stale = { ...meta, claudeInstructions: 'Local instructions' };
+    await e.act({ ...publish, meta: stale, revision: 34 });
+    await e.wait('saved', (s) => s.revision === 34);
+    const joined = (s) => hasRemote(s) && s.meta.claudeInstructions === 'Local instructions';
+    const corrected = await e.wait('changes', joined);
+    await e.act({ op: 'flush' });
+    await until(
+      async () => joined(await writer.call('v1/state/meta')),
+      'merged provider instructions',
+    );
     // Deliberately diverge one fleet name on the same ancestor. No settings
     // are replaced until a complete per-binding browser backup has committed.
     const ids = publish.rows.map((v) => v.id);
-    const local = structuredClone(meta);
+    const local = structuredClone(corrected.meta);
     local.fleet.accounts[0].name = 'Edited in viewer';
     const review = () =>
       e.page.evaluate((args) => window.view.resolve(JSON.stringify(args)), {
@@ -418,8 +436,8 @@ async function check(engine) {
       });
     assert.equal(await review(), 'conflict');
     server.fault = 'hold-sync';
-    await e.act({ ...publish, meta: local, revision: 34 });
-    await e.wait('saved', (s) => s.revision === 34);
+    await e.act({ ...publish, meta: local, revision: 35 });
+    await e.wait('saved', (s) => s.revision === 35);
     const snapshot = await writer.call('v1/state/meta');
     snapshot.meta.fleet.accounts[0].name = 'Edited elsewhere';
     await writer.call('v1/state/patch', { revision: snapshot.revision, meta: snapshot.meta });
@@ -490,21 +508,22 @@ async function check(engine) {
       };
     });
     const accept = { ...publish, meta: { ...local, fleet: recoveredFleet } };
-    await e.act({ ...accept, revision: 35 });
-    await e.wait('saveFailed', (s) => s.revision === 35);
+    await e.act({ ...accept, revision: 36 });
+    await e.wait('saveFailed', (s) => s.revision === 36);
     await e.wait('error');
     await e.act({ op: 'flush' });
     await e.wait('sync', (s) => s.fleet && s.error);
     assert.deepEqual((await backup())[0].fleet, local.fleet);
     assert.deepEqual(JSON.parse(await review()), recoveredFleet);
-    await e.act({ ...accept, revision: 36 });
-    await e.wait('saved', (s) => s.revision === 36);
+    await e.act({ ...accept, revision: 37 });
+    await e.wait('saved', (s) => s.revision === 37);
     await e.act({ op: 'flush' });
     const restored = await tab(ctx, server.origin);
     await restored.act({ op: 'restore' });
     await restored.wait('ready');
     const rebuilt = await restored.wait('changes', (s) => s.upsert.length === ids.length);
     assert.equal(rebuilt.meta.fleet.accounts[0].name, 'Edited elsewhere');
+    assert(joined(rebuilt));
     assert.equal(rebuilt.upsert.length, ids.length);
     await restored.page.close();
     const deletes = server.counts.get('DELETE /v1/browser-session') || 0;

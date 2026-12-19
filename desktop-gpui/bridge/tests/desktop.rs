@@ -146,13 +146,20 @@ mod platform {
                     "stop" => break,
                     "logout" => C::Disconnect,
                     "restore" => C::Restore,
-                    op @ ("alter" | "resolve") => {
+                    op @ ("alter" | "resolve" | "instructions") => {
                         // At this point the temporary test installation holds one
                         // synthetic conversation. No actual profile is opened.
                         let mut local = initial.as_ref().clone();
-                        local.fleet.accounts[0].name = "Local edit".into();
+                        if op != "instructions" {
+                            local.fleet.accounts[0].name = "Local edit".into();
+                        }
+                        if message["expected"] != "conflict" {
+                            local
+                                .extra
+                                .insert("claudeInstructions".into(), "Local instructions".into());
+                        }
                         let mut patch = Store::from_meta(local).unwrap().seed();
-                        patch.revision = 900;
+                        patch.revision = if op == "instructions" { 899 } else { 900 };
                         patch.order.push(seed_id.clone());
                         if op == "resolve" {
                             let mut backup = patch.index.clone();

@@ -8,9 +8,11 @@ mod movement;
 mod search;
 
 mod drag;
+mod gesture;
 mod groups;
 mod input;
 mod rows;
+mod swipe;
 pub(super) use groups::Index;
 use groups::{Entry, Header};
 pub(super) use input::Navigator;
@@ -68,37 +70,56 @@ impl Studio {
         let ws = self.ws();
         let entries = ws.navigation_rows(self.history, cx);
         let [active, archived] = entries.count;
-        let padding = zoom_px(if touch_controls() { 12. } else { 10. });
+        let compact = Self::compact(w);
+        let padding = zoom_px(if compact { 12. } else { 10. });
         let available = px(side) - padding * 2.;
-        let mut header = row().h(zoom_px(54.)).flex_none().pl(zoom_px(10.)).child(
-            self.action_base("home", "Agent Studio", cx, |s, w, cx| {
-                s.visit(Page::Chats, w, cx)
+        let tight = available < ui_px(174.);
+        // A short landscape phone leaves its metered sidebar pinned. Keep
+        // the surrounding chrome small, reserving 44px rows for the list.
+        let short = !compact && Self::composer_phone(w);
+        let mut header = row()
+            .h(zoom_px(if short { 44. } else { 54. }))
+            .flex_none()
+            .pl(zoom_px(if compact {
+                6.
+            } else if tight {
+                5.
+            } else {
+                10.
+            }))
+            .when(cfg!(target_family = "wasm") && tight, |d| {
+                d.mr(zoom_px(-6.))
             })
-            .window_control_area(WindowControlArea::Drag)
-            .h_full()
-            .flex_1()
-            .child(mark(16., self.accent))
-            .child(title("agent", 15., p.txt).ml(zoom_px(10.)))
-            .child(label("studio", 15., p.muted))
-            .when(cfg!(target_family = "wasm"), |v| {
-                v.child(
-                    label("Viewer", 10., p.muted)
-                        .ml(zoom_px(9.))
-                        .rounded_full()
-                        .px(zoom_px(6.))
-                        .border_1()
-                        .border_color(rgb(p.line)),
-                )
-            }),
-        );
-        if self.drawer {
-            header = header.child(self.symbol(
-                "close-nav",
-                "Close conversations",
-                "x",
-                cx,
-                Self::toggle_nav,
-            ));
+            .child(
+                self.action_base("home", "Agent Studio", cx, |s, w, cx| {
+                    s.visit(Page::Chats, w, cx)
+                })
+                .window_control_area(WindowControlArea::Drag)
+                .h_full()
+                .flex_1()
+                .child(mark(16., self.accent))
+                .child(title("agent", 15., p.txt).ml(zoom_px(if tight { 7. } else { 10. })))
+                .child(label("studio", 15., p.muted))
+                .when(cfg!(target_family = "wasm"), |v| {
+                    v.child(
+                        label("Viewer", 10., p.muted)
+                            .ml(zoom_px(if tight { 6. } else { 9. }))
+                            .rounded_full()
+                            .px(zoom_px(if tight { 4. } else { 6. }))
+                            .border_1()
+                            .border_color(rgb(p.line)),
+                    )
+                }),
+            );
+        if compact {
+            header = header.child(
+                self.action("close-nav", "Close conversations", cx, Self::toggle_nav)
+                    .size(zoom_px(44.))
+                    .justify_center()
+                    .mr(zoom_px(-5.))
+                    .track_focus(&ws.nav.drawer.close)
+                    .child(crate::controls::press_icon("x", 20., p.muted)),
+            );
         }
         let mut sidebox = col()
             .relative()
@@ -138,9 +159,15 @@ impl Studio {
             sidebox = sidebox.child(
                 row()
                     .flex_none()
-                    .h(control_px(if touch_controls() { 44. } else { 32. }))
-                    .mt(zoom_px(12.))
-                    .mb(zoom_px(10.))
+                    .h(control_px(if short {
+                        34.
+                    } else if touch_controls() {
+                        44.
+                    } else {
+                        32.
+                    }))
+                    .mt(zoom_px(if short { 6. } else { 12. }))
+                    .mb(zoom_px(if short { 6. } else { 10. }))
                     .gap(zoom_px(6.))
                     .px(zoom_px(9.))
                     .rounded(radius(8.))
@@ -180,7 +207,13 @@ impl Studio {
                 .border_1()
                 .border_color(rgb(p.line))
                 .bg(rgba(p.hover))
-                .h(control_px(if touch_controls() { 46. } else { 32. }))
+                .h(control_px(if short {
+                    36.
+                } else if touch_controls() {
+                    46.
+                } else {
+                    32.
+                }))
                 .p(zoom_px(2.));
             for (mode, name, count) in [(false, "Active", active), (true, "History", archived)] {
                 let current = library.is_none() && self.history == mode;
@@ -199,7 +232,7 @@ impl Studio {
                     .min_w_0()
                     .flex_1()
                     .justify_center()
-                    .gap(zoom_px(6.))
+                    .gap(zoom_px(if tight { 3. } else { 6. }))
                     .rounded(radius(6.))
                     .when(current, |d| {
                         d.bg(rgb(p.fill))
@@ -237,7 +270,9 @@ impl Studio {
                         .h_full()
                         .min_w_0()
                         .when(wide, |d| d.flex_1())
-                        .when(!wide, |d| d.px(zoom_px(8.)).flex_none())
+                        .when(!wide, |d| {
+                            d.px(zoom_px(if tight { 5. } else { 8. })).flex_none()
+                        })
                         .justify_center()
                         .gap(zoom_px(6.))
                         .rounded(radius(6.))
@@ -329,7 +364,7 @@ impl Studio {
                                             entries
                                                 .rows
                                                 .get(index)
-                                                .map(|entry| s.row_entry(entry, index, cx))
+                                                .map(|entry| s.row_entry(entry, index, tight, cx))
                                         })
                                         .collect::<Vec<_>>()
                                 })
@@ -344,26 +379,41 @@ impl Studio {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .mt(zoom_px(11.)),
+                        .mt(zoom_px(if short { 5. } else { 11. })),
                     );
                 }
             }
         }
+        let gap = zoom_px(if compact { 2. } else { 3. });
+        let hit = if compact {
+            ((available - gap * 3.) / 4.).clamp(px(1.), zoom_px(44.))
+        } else {
+            control_px(32.)
+        };
         let foot = row()
-            .h(control_px(if touch_controls() { 63. } else { 53. }))
+            .h(control_px(if short {
+                47.
+            } else if touch_controls() {
+                63.
+            } else {
+                53.
+            }))
             .w_full()
             .border_t_1()
             .border_color(rgb(p.line))
-            .gap(zoom_px(3.))
+            .gap(gap)
             .flex_none()
             .children(crate::capacity::footer(&ws.capacity.view, w, cx))
-            .child(self.symbol(
-                "account-usage",
-                "Usage",
-                "chart-no-axes-column",
-                cx,
-                |s, w, cx| s.show_panel(Panel::Usage, w, cx),
-            ))
+            .child(
+                self.symbol(
+                    "account-usage",
+                    "Usage",
+                    "chart-no-axes-column",
+                    cx,
+                    |s, w, cx| s.show_panel(Panel::Usage, w, cx),
+                )
+                .size(hit),
+            )
             .child(
                 self.symbol("connections", "Connections", "plug", cx, |s, w, cx| {
                     s.visit(
@@ -375,7 +425,8 @@ impl Studio {
                         w,
                         cx,
                     )
-                }),
+                })
+                .size(hit),
             )
             .child(
                 self.symbol("settings", "Settings", "settings", cx, |s, w, cx| {
@@ -388,18 +439,16 @@ impl Studio {
                         w,
                         cx,
                     )
-                }),
+                })
+                .size(hit),
             );
         let foot = foot.children(crate::capacity::shutdown(&ws.capacity.view, cx));
         #[cfg(target_family = "wasm")]
         let foot = foot.when(!browser::standalone(), |d| {
-            d.child(fill_space()).child(self.symbol(
-                "install",
-                "Install app",
-                "download",
-                cx,
-                Self::show_install,
-            ))
+            d.child(
+                self.symbol("install", "Install app", "download", cx, Self::show_install)
+                    .size(hit),
+            )
         });
         #[cfg(not(target_family = "wasm"))]
         let sidebox = sidebox.children(self.update_in_sidebar(cx));

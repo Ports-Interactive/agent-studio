@@ -14,13 +14,10 @@ struct Dock {
 
 impl Dock {
     /// Apply the same unzoomed geometry as docks() and PanelResize. The
-    /// sidebar grip uses four window pixels and the other gaps follow zoom.
+    /// sidebar grip sits inside the leading 12px gutter, so both margins
+    /// have the same width even when the sidebar is pinned.
     fn for_window(viewport: f32, sidebar: f32, zoom: f32) -> Option<Self> {
-        let room = if sidebar > 0. {
-            (viewport - sidebar - 4.) / zoom - 12.
-        } else {
-            viewport / zoom - 24.
-        };
+        let room = (viewport - sidebar) / zoom - 2. * GUTTER;
         if viewport / zoom < 1100. || room < 780. {
             return None;
         }
@@ -496,16 +493,19 @@ mod tests {
     fn panel_and_window_thresholds_follow_card_gutters() {
         assert!(Dock::for_window(1099., 0., 1.).is_none());
         assert!(Dock::for_window(1100., 305., 1.).is_none());
-        let dock = Dock::for_window(1100., 304., 1.).unwrap();
+        assert!(Dock::for_window(1100., 304., 1.).is_none());
+        assert!(Dock::for_window(1100., 297., 1.).is_none());
+        let dock = Dock::for_window(1100., 296., 1.).unwrap();
         assert_eq!(dock.width(None), 360.);
         assert_eq!(dock.width(Some(620.)), 360.);
         let wide = Dock::for_window(1800., 236., 1.).unwrap();
         assert_eq!(wide.width(None), 620.);
         assert_eq!(wide.width(Some(300.)), 360.);
-        assert_eq!(wide.width(Some(2000.)), 1116.);
+        assert_eq!(wide.width(Some(2000.)), 1108.);
+        assert_eq!(wide.maximum + 420. + 12. + 24. + 236., 1800.);
         let typical = Dock::for_window(1215., 232., 1.).unwrap();
-        assert_eq!(typical.width(None), 401.);
-        let zoomed = Dock::for_window(1822.5, 350., 1.5).unwrap();
+        assert_eq!(typical.width(None), 398.);
+        let zoomed = Dock::for_window(1822.5, 348., 1.5).unwrap();
         assert_eq!(zoomed.width(None), typical.width(None));
         assert_eq!(zoomed.maximum, typical.maximum);
     }

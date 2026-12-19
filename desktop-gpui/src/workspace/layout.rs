@@ -126,9 +126,15 @@ impl Studio {
         }
         cx.notify();
     }
+    /// Between the phone drawer and the 761px card layout the sidebar
+    /// is pinned and an ordinary conversation fills the rest of the window.
+    pub(in crate::workspace) fn unframed_chat(w: &Window) -> bool {
+        let width = f32::from(w.viewport_size().width) / zoom();
+        width > 650. && width < 761.
+    }
     pub(super) fn toggle_nav(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if Self::compact(w) {
-            self.drawer = !self.drawer;
+            self.set_drawer(!self.drawer, w, cx);
         } else {
             self.collapsed = !self.collapsed;
         }
@@ -251,7 +257,7 @@ impl Studio {
             (false, "escape") if self.cancel_nav_press(cx) => {}
             (false, "escape") if self.drag == 3 => self.end_split(true, cx),
             (false, "escape") if self.ws().panel.is_some() => self.dismiss_panel(w, cx),
-            (false, "escape") if self.drawer => self.drawer = false,
+            (false, "escape") if self.drawer => self.set_drawer(false, w, cx),
             (false, "escape")
                 if self.ws().page == Page::Chats
                     && self.chat().reader.selection.has_selection(w, cx) =>
@@ -297,7 +303,7 @@ impl Studio {
                 }
             }
             (true, "end" | "home")
-                if self.ws().page == Page::Chats && self.ws().panel.is_none() =>
+                if self.ws().page == Page::Chats && self.ws().panel.is_none() && !self.drawer =>
             {
                 self.scroll_feed_key(k.key.as_str(), false);
             }
@@ -339,18 +345,29 @@ impl Studio {
         };
         let mut bar = row()
             .h(zoom_px(if compact { 48. } else { 44. }))
-            .pl(zoom_px(8.))
+            .pl(zoom_px(if compact { 2. } else { 8. }))
             .w_full()
             .flex_none()
-            .gap(zoom_px(4.))
+            .gap(zoom_px(if compact { 6. } else { 4. }))
             .when(self.collapsed || compact, |d| {
-                d.child(self.symbol(
-                    "open-nav",
-                    "Open conversations",
-                    "panel-left",
-                    cx,
-                    Self::toggle_nav,
-                ))
+                if compact {
+                    d.child(
+                        self.action("open-nav", "Open conversations", cx, Self::toggle_nav)
+                            .size(zoom_px(44.))
+                            .justify_center()
+                            .track_focus(self.nav_toggle_focus())
+                            .aria_expanded(self.drawer)
+                            .child(crate::controls::press_icon("menu", 22., p.muted)),
+                    )
+                } else {
+                    d.child(self.symbol(
+                        "open-nav",
+                        "Open conversations",
+                        "panel-left",
+                        cx,
+                        Self::toggle_nav,
+                    ))
+                }
             })
             .child(
                 row()
@@ -362,18 +379,21 @@ impl Studio {
             );
         if compact {
             return bar
-                .child(self.symbol(
-                    "mobile-new",
-                    if ws.workflow_mode() {
-                        "New workflow"
-                    } else {
-                        "New conversation"
-                    },
-                    "plus",
-                    cx,
-                    Self::add_current,
-                ))
-                .pr(zoom_px(9.));
+                .child(
+                    self.symbol(
+                        "mobile-new",
+                        if ws.workflow_mode() {
+                            "New workflow"
+                        } else {
+                            "New conversation"
+                        },
+                        "plus",
+                        cx,
+                        Self::add_current,
+                    )
+                    .size(zoom_px(44.)),
+                )
+                .pr(zoom_px(2.));
         }
         if cfg!(target_family = "wasm") {
             return bar;
@@ -554,6 +574,7 @@ impl Studio {
             width_doc = 0.;
         }
         if self.ws().ready && self.ws().error.is_none() {
+            root = root.children(self.drawer_input(side, w, cx));
             let screen_layer = self.shelf_layer(side > 0. || self.drawer, cx);
             if side > 0. {
                 root = root
@@ -566,8 +587,11 @@ impl Studio {
                         d.relative().child(p.bounds("window-title".into()))
                     }),
             );
-            let inset = if compact { 0. } else { f32::from(zoom_px(12.)) };
-            let available = width - side - if side > 0. { 4. } else { inset } - inset;
+            let framed = !compact && (self.ws().page != Page::Chats || !Self::unframed_chat(w));
+            let inset = if framed { f32::from(zoom_px(12.)) } else { 0. };
+            let grip = if side > 0. { 4. } else { 0. };
+            let leading = (inset - grip).max(0.);
+            let available = width - side - grip - leading - inset;
             let high = height - inset - f32::from(zoom_px(if compact { 48. } else { 44. }));
             // Chat and its docked viewer are siblings. The unpainted grip
             // belongs to the gap on the window surface, outside both cards.
@@ -577,7 +601,7 @@ impl Studio {
                     .bg(rgb(p.bg))
                     .overflow_hidden()
                     .relative()
-                    .when(!compact, |d| {
+                    .when(framed, |d| {
                         d.border_1()
                             .border_color(rgb(p.line))
                             .rounded(radius(12.))
@@ -656,7 +680,7 @@ impl Studio {
                     .min_w_0()
                     .mr(px(inset))
                     .mb(px(inset))
-                    .when(side == 0., |d| d.ml(px(inset)))
+                    .ml(px(leading))
                     .child(frame)
                     .when_some(companion, |d, (divider, panel)| {
                         d.child(divider).child(panel)
@@ -684,32 +708,9 @@ impl Studio {
                         .child(body),
                 );
             }
-            root = root.children(self.document_over_chat(cx));
-            if self.drawer {
-                root = root
-                    .child(
-                        div()
-                            .id("dismiss-drawer")
-                            .absolute()
-                            .inset_0()
-                            .bg(rgba(0x00000087))
-                            .occlude()
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                s.drawer = false;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .h_full()
-                            .occlude()
-                            .bg(rgb(p.nav))
-                            .child(self.navigation((width - 44.).min(320.), w, cx)),
-                    );
-            }
+            let document = self.document_over_chat(cx);
+            let drawer = self.drawer_layer(document.is_some(), w, cx);
+            root = root.children(document).children(drawer);
             root = root
                 .children(screen_layer)
                 .child(self.ws().repos.view.clone())

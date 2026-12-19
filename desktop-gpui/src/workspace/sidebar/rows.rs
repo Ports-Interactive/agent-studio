@@ -307,7 +307,13 @@ impl Studio {
         row().size_full().child(button)
     }
 
-    pub(super) fn row_entry(&self, entry: &Entry, index: usize, cx: &Context<Self>) -> Div {
+    pub(super) fn row_entry(
+        &self,
+        entry: &Entry,
+        index: usize,
+        tight: bool,
+        cx: &Context<Self>,
+    ) -> Div {
         let p = palette();
         let ws = self.ws();
         let mut base = div().w_full().h(row_height()).relative();
@@ -378,7 +384,7 @@ impl Studio {
                     .size_full()
                     .group("sidebar-heading")
                     .gap(zoom_px(2.))
-                    .when(folder, |d| d.pl(zoom_px(16.)));
+                    .when(folder, |d| d.pl(zoom_px(if tight { 8. } else { 16. })));
                 let tooltip = if folder {
                     let env = place
                         .as_ref()
@@ -436,8 +442,8 @@ impl Studio {
                     .min_w_0()
                     .flex_1()
                     .h_full()
-                    .gap(zoom_px(7.))
-                    .px(zoom_px(8.))
+                    .gap(zoom_px(if tight { 3. } else { 7. }))
+                    .px(zoom_px(if tight { 3. } else { 8. }))
                     .rounded(radius(6.))
                     .child(if folder {
                         ws.folder_icon(place.as_deref(), 14., p.muted)
@@ -735,8 +741,10 @@ impl Studio {
                 .right(edge),
             );
         }
-        base.when(pinned.is_none(), |d| d.pl(zoom_px(16.)))
-            .pb(zoom_px(1.))
-            .child(line)
+        base.when(pinned.is_none(), |d| {
+            d.pl(zoom_px(if tight { 8. } else { 16. }))
+        })
+        .pb(zoom_px(1.))
+        .child(line)
     }
 }

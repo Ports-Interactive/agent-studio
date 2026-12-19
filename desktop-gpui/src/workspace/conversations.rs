@@ -75,6 +75,9 @@ impl Studio {
         };
         self.leave_flows(cx);
         self.activate_selection(new_id(), Some(fresh), w, cx);
+        if connection.is_some() {
+            self.ws_mut().pin_balance();
+        }
         self.history = false;
     }
     pub(super) fn select_chat(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
@@ -120,6 +123,7 @@ impl Studio {
         ws.active = id.clone();
         ws.media.preview = None;
         ws.select_default();
+        ws.activate_balance();
         ws.panel = None;
         ws.page = Page::Chats;
         ws.resting = Self::composer_phone(w) && ws.selected().is_some();
@@ -215,6 +219,9 @@ impl Studio {
         let id = ws.active.clone();
         if ws.revisions.locked(&id) {
             return self.warn("Wait for the history change to finish.", cx);
+        }
+        if account {
+            ws.pin_balance();
         }
         let changed = ws.settings().connection_id != settings.connection_id;
         let changed_model = ws.settings().model != settings.model;

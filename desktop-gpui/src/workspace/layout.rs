@@ -375,6 +375,7 @@ impl Studio {
         if self.ws().ready {
             self.capacity_appearance(w, cx);
         }
+        self.balance_accounts(w, cx);
         self.sync_repository(cx);
         self.sync_revisions(w, cx);
         self.sync_context(w, cx);
@@ -686,8 +687,10 @@ impl Studio {
             report["rewound"]=json!(active.is_some_and(|c|c.get("rewind").is_object()));
             report["filesUndone"]=json!(active.is_some_and(|c|c.messages.last().is_some_and(|m|m.flag("filesUndone"))));
             report["naming"] = json!(ws.pending_names());
+            report["balance"] = self.balance_probe(cx);
             report["pc"] = ws.capacity.view.read(cx).report();
             report["repository"] = json!(ws.repos.view.read(cx).overlay_visible());
+            report["repos"] = ws.repos.view.read(cx).report(cx);
             report
         });
         #[cfg(not(target_family = "wasm"))]

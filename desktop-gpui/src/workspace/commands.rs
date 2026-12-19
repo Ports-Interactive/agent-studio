@@ -139,7 +139,11 @@ impl Studio {
         self.query("detect_connection",json!({"provider":provider,"connectionId":id}),w,cx,move|s,result,w,cx|{
             if s.ws().provider(&id)!=Some(provider){return}
             let status=result.unwrap_or_else(|detail|json!({"id":provider,"installed":false,"checkFailed":true,"detail":detail,"auth":"unknown"}));
-            s.ws_mut().statuses.insert(id.clone(),status);
+            if s.ws().statuses.get(&id) != Some(&status) {
+                let ws = s.ws_mut();
+                ws.statuses.insert(id.clone(),status);
+                ws.balance.changed();
+            }
             #[cfg(not(target_family="wasm"))]
             s.ws().advertise();
             if s.ws().authenticated(&id){

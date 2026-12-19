@@ -1,6 +1,6 @@
 //! Private QA Codex fixture extension. Reads deterministic percentages only
 //! from a freshly prepared, marked test profile. Has no product imports.
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::{env, fs, path::PathBuf, time::SystemTime};
 
 pub(super) fn limits() -> Option<Value> {

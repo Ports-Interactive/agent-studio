@@ -122,6 +122,7 @@ impl Workspace {
             .map(|a| a.id.clone())
     }
     fn forget_connection(&mut self, id: &str) {
+        self.balance.changed();
         self.statuses.remove(id);
         self.models.remove(id);
         self.signing.remove(id);
@@ -249,6 +250,7 @@ impl Studio {
                 return;
             }
             if ws.local(&id){
+               s.ws_mut().balance.changed();
                s.ws_mut().statuses.insert(id.clone(),json!({"id":p,"installed":true,"auth":"login","detail":"Sign in to connect this account."}));
             }
             s.sign_in(&id,w,cx);

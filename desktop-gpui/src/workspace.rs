@@ -13,6 +13,7 @@ use studio_domain::{
 };
 mod accounting;
 mod accounts;
+mod balancing;
 mod capacity;
 mod commands;
 #[cfg(not(target_family = "wasm"))]
@@ -166,6 +167,7 @@ pub(super) struct Workspace {
     models: HashMap<String, Vec<Value>>,
     reports: Option<accounting::Accounting>,
     usage: usage::Usage,
+    balance: balancing::Balance,
     alerts: notifications::Alerts,
     clis: HashMap<Provider, Value>,
     signing: HashMap<String, Value>,
@@ -244,6 +246,7 @@ impl Workspace {
             models: HashMap::new(),
             reports: None,
             usage: usage::Usage::default(),
+            balance: Default::default(),
             alerts: notifications::Alerts::default(),
             clis: HashMap::new(),
             signing: HashMap::new(),
@@ -398,6 +401,7 @@ impl Studio {
                 s.ws_mut().calendar = dates::Calendar::default();
                 if s.ws().ready {
                     s.ws().repos.view.update(cx, |r, cx| r.refresh(cx));
+                    s.refresh_balance(w, cx);
                 }
                 s.ws().nav_index.clear();
             }

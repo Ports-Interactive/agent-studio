@@ -186,6 +186,8 @@ impl Workspace {
             } else {
                 "Fixed for this conversation. "
             }
+        } else if self.account_chosen_by_usage() {
+            "Account chosen by usage. "
         } else {
             ""
         };

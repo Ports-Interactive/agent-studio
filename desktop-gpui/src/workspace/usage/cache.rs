@@ -126,6 +126,7 @@ impl Studio {
                     ws.usage.shown = previous;
                 }
                 ws.usage.cache = Some(store);
+                ws.balance.changed();
                 ws.report_changes(&[], cx);
                 if ws.usage.dirty {
                     s.persist_usage(cx);
@@ -143,6 +144,7 @@ impl Studio {
             .retain(|_, (id, _)| accounts.contains_key(id));
         #[cfg(not(target_family = "wasm"))]
         ws.usage.updates.retain(|id, _| accounts.contains_key(id));
+        ws.balance.changed();
         if ws.usage.readings.retain_connections(&accounts) {
             self.persist_usage(cx);
         }

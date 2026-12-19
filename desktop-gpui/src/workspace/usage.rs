@@ -14,7 +14,7 @@ mod view;
 pub(super) struct Usage {
     pub(super) readings: UsageReadings,
     plans: continuation::Plans,
-    shown: ShownLimits,
+    pub(super) shown: ShownLimits,
     pending: HashMap<String, Poll>,
     errors: HashMap<String, (String, String)>,
     cache: Option<device_prefs::Store>,
@@ -68,13 +68,13 @@ impl Workspace {
     fn reading(&self, settings: &Settings) -> Option<UsageSnapshot> {
         self.usage.readings.get(settings)
     }
-    fn usage_error(&self, settings: &Settings) -> Option<&str> {
+    pub(super) fn usage_error(&self, settings: &Settings) -> Option<&str> {
         self.usage
             .errors
             .get(&usage_key(settings))
             .map(|(_, e)| e.as_str())
     }
-    fn checking(&self, settings: &Settings) -> bool {
+    pub(super) fn checking(&self, settings: &Settings) -> bool {
         self.usage.pending.contains_key(&usage_key(settings))
     }
     fn renewing(&self, settings: &Settings) -> bool {
@@ -178,6 +178,7 @@ impl Studio {
                 let Some(poll) = s.ws_mut().usage.pending.remove(&key) else {
                     return;
                 };
+                s.ws_mut().balance.changed();
                 let ws = s.ws();
                 let known = ws.provider(&id) == Some(settings.provider)
                     && ws.usage_identity(&id) == Some((&poll.host, &poll.owner));
@@ -247,6 +248,7 @@ impl Studio {
     }
     fn keep_reading(&mut self, id: &str, remember: bool, cx: &mut Context<Self>) {
         let ws = self.ws_mut();
+        ws.balance.changed();
         let settings = Settings {
             model: String::new(),
             ..ws.usage_settings(id)
@@ -358,6 +360,9 @@ impl Studio {
                     });
                 }
             }
+        }
+        if ws.page == Page::Settings {
+            targets.extend(ws.settings_balance_targets());
         }
         if ws.page == Page::Chats
             && (!all || !ws.settings().model.is_empty())

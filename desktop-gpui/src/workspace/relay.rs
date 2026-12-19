@@ -288,6 +288,7 @@ impl Studio {
                     ws.cancel_login_sessions();
                     ws.link.binding = None;
                     ws.link.computers.clear();
+                    ws.balance.changed();
                     #[cfg(target_family = "wasm")]
                     if ws.ready || phase == Phase::SigningOut {
                         self.clear_viewer(w, cx);
@@ -328,6 +329,15 @@ impl Studio {
                     if self.ws().panel == Some(Panel::Relay) {
                         self.dismiss_panel(w, cx);
                     }
+                }
+            }
+            #[cfg(target_family = "wasm")]
+            Event::ViewerPreferences(preferences) => {
+                // The bridge has verified this binding but has not yet supplied
+                // the initial fleet. Restore only this device's defaults.
+                let ws = self.ws_mut();
+                if ws.link.connected() && !ws.ready {
+                    Arc::make_mut(&mut ws.store.meta).preferences = preferences;
                 }
             }
             Event::Changes {
@@ -478,6 +488,21 @@ impl Studio {
                     self.refresh_accounts(w, cx);
                 }
             }
+            #[cfg(target_family = "wasm")]
+            Event::SaveFailed { revision, error } => {
+                if self.ws().sync.saving == Some(revision) {
+                    self.signal(Signal::Saved(revision, Err(error)), w, cx);
+                }
+            }
+            #[cfg(target_family = "wasm")]
+            Event::DraftSaveFailed { revision, error } => {
+                let ws = self.ws_mut();
+                if ws.sync.drafting == Some(revision) {
+                    // Retry all edits since the last actual IndexedDB commit.
+                    ws.link.sent_drafts = ws.sync.drafted;
+                    self.signal(Signal::DraftsSaved(revision, Err(error)), w, cx);
+                }
+            }
             Event::Saved(rev) => self.signal(Signal::Saved(rev, Ok(())), w, cx),
             Event::DraftsSaved(rev) => self.signal(Signal::DraftsSaved(rev, Ok(())), w, cx),
             Event::Presence(items) => {
@@ -538,6 +563,9 @@ impl Studio {
                             .is_none_or(|old| old.online != p.online || old.features != p.features)
                     });
                 ws.link.computers = map;
+                if dirty || !updates.is_empty() {
+                    ws.balance.changed();
+                }
                 if dirty {
                     ws.screen_hosts(cx)
                 }

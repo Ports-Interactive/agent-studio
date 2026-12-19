@@ -198,7 +198,8 @@ impl Studio {
             .flex_none()
             .w_full()
             .child(self.settings_card(appearance, width))
-            .child(self.notifications_card(width, _cx));
+            .child(self.notifications_card(width, _cx))
+            .child(self.balance_settings(width, _cx));
         #[cfg(not(target_family = "wasm"))]
         let body = {
             let section = self.ws().repos.view.update(_cx, |r, cx| r.settings(cx));

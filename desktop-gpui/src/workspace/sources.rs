@@ -492,6 +492,7 @@ impl Studio {
                         view.update(cx, |v, cx| v.shared_saved(Ok(()), w, cx));
                         for id in &committed.converted {
                             let ws = s.ws_mut();
+                            ws.balance.changed();
                             ws.statuses.remove(id);
                             ws.models.remove(id);
                         }

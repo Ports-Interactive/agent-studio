@@ -430,6 +430,7 @@ impl Studio {
                 if let Some(path) = path {
                     card = card.child(label(path.to_owned(), 12., p.muted).w_full().truncate());
                 }
+                card = card.children(self.overall_usage(provider, &[&env.id], width));
                 for id in ids {
                     card = card.child(
                         self.connection_row(id, narrow, cx)

@@ -25,7 +25,13 @@ fn models(page: &Value) -> Value {
     }
 }
 
+#[path = "../../../src/workspace/balancing/qa/peer.rs"]
+mod balance_peer;
+
 fn limits() -> Value {
+    if let Some(value) = balance_peer::limits() {
+        return value;
+    }
     json!({"rateLimits":{
         "primary":{"windowDurationMins":300,"usedPercent":42,"resetsAt":2100000000_u64},
         "secondary":{"windowDurationMins":10080,"usedPercent":24,"resetsAt":2100100000_u64},

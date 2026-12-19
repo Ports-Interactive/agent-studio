@@ -14,6 +14,7 @@ mod cards;
 mod files;
 mod grid;
 mod panels;
+mod receipt;
 mod revisions;
 mod shelf;
 pub(super) use revisions::HiddenArtifact;
@@ -67,6 +68,7 @@ impl Pane {
 #[derive(Default)]
 pub(super) struct Viewers {
     shelf: shelf::Shelf,
+    copy: Option<receipt::Receipt>,
     engine: Option<Rc<Surfaces>>,
     #[cfg(not(target_family = "wasm"))]
     renders: HashMap<Key, async_channel::Sender<Reply>>,

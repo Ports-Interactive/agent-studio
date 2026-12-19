@@ -79,20 +79,49 @@ export async function content({ page, state, screen, until, button, type }) {
         async writeText(text) {
           this.attempts.push(text);
           if (this.attempts.length === 1) throw new DOMException('Denied', 'NotAllowedError');
+          if (this.attempts.length === 3) return new Promise((_, reject) => {
+            this.deny = () => reject(new DOMException('Late failure', 'NotAllowedError'));
+          });
         },
       },
     });
   });
   try {
     const feedback = (name) => page.getByRole('status', { name, exact: true });
+    const baseline = (await state()).controls['document-copy'];
+    const verifyHeader = async (message) => {
+      const rect = await feedback(message).boundingBox();
+      const current = (await state()).controls;
+      assert.deepEqual(current['document-copy'], baseline, 'Feedback must leave Copy in place');
+      assert(rect && rect.width > 0 && rect.height > 0);
+      assert(
+        rect.x + rect.width <= current['document-source'][0] + 1,
+        'The document title and its status stay clear of all toolbar buttons',
+      );
+    };
     await button('document-copy');
     await expect(feedback('Could not copy source.')).toBeVisible();
+    await verifyHeader('Could not copy source.');
     await screen('page-copy-denied');
     await button('document-copy');
     await expect(feedback('Copied')).toBeVisible();
     assert.deepEqual(await page.evaluate(() => navigator.clipboard.attempts), [original, original]);
+    await verifyHeader('Copied');
     await screen('page-copy-retried');
     await expect(feedback('Copied')).toHaveCount(0);
+    // Resolve a previous attempt after a successful retry. Both status
+    // announcements and their expiry must follow the most recent action.
+    await button('document-copy');
+    await button('document-copy');
+    await expect(feedback('Copied')).toBeVisible();
+    await page.evaluate(() => navigator.clipboard.deny());
+    await page.evaluate(() => new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))),
+    ));
+    await expect(feedback('Could not copy source.')).toHaveCount(0);
+    await expect(feedback('Copied')).toBeVisible();
+    await expect(feedback('Copied')).toHaveCount(0);
+    await expect(feedback('Could not copy source.')).toHaveCount(0);
   } finally {
     await page.evaluate(() => { delete navigator.clipboard; });
   }

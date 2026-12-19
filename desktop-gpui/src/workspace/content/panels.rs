@@ -342,13 +342,13 @@ impl Studio {
             .pr(zoom_px(7.))
             .border_b_1()
             .border_color(rgb(p.line))
-            .child(title(name, 13., p.txt).flex_1().min_w_0().truncate());
+            .child(views.document_heading(doc, name));
         if matches!(doc.data, Content::Screen { .. }) {
             bar = self.screen_bar(bar, doc, cx);
         }
         if let Some(page) = &doc.page {
             let show = pane.source;
-            let source = page.source.clone();
+            let owner = Rc::downgrade(doc);
             let export = page.clone();
             bar = bar
                 .child(self.symbol(
@@ -374,19 +374,9 @@ impl Studio {
                     "copy",
                     cx,
                     move |s, _, cx| {
-                        let session = s.ws().instance.clone();
-                        crate::clipboard::write(&source, cx, move |s, copied, cx| {
-                            if s.ws().instance == session {
-                                s.flash(
-                                    if copied {
-                                        "Copied"
-                                    } else {
-                                        "Could not copy source."
-                                    },
-                                    cx,
-                                );
-                            }
-                        });
+                        if let Some(doc) = owner.upgrade() {
+                            s.copy_document(&doc, cx);
+                        }
                     },
                 ))
                 .child(self.symbol(

@@ -14,6 +14,7 @@ const BATCH_BYTES: u64 = 16 * 1024 * 1024;
 
 pub struct Native {
     pub client: Client,
+    pub server: bool,
     pub window: super::window::WindowLink,
     writes: mpsc::Sender<Write>,
     events: Sender<Signal>,
@@ -372,6 +373,7 @@ impl Native {
             emit(&tx, Signal::Closed);
         })?;
         let native = Self {
+            server: installation["server"].as_bool().unwrap_or(false),
             client,
             window,
             writes,

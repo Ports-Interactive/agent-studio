@@ -193,7 +193,7 @@ impl Studio {
         self.symbol(
             "model-context",
             "Model context",
-            "layers",
+            "book-open",
             cx,
             Self::open_context,
         )

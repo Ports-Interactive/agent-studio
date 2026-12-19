@@ -203,6 +203,10 @@ impl Studio {
         let body = {
             let section = self.ws().repos.view.update(_cx, |r, cx| r.settings(cx));
             body.child(self.settings_card(col().w_full().child(section), width))
+                .children(
+                    crate::capacity::settings(&self.ws().capacity.view, _cx)
+                        .map(|card| self.settings_card(card, width)),
+                )
                 .child(self.background_card(width, _cx))
         };
         body.child(

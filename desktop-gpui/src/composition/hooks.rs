@@ -24,6 +24,7 @@ pub(super) fn open(
         "context" => s.open_context(w, cx),
         "instructions" => s.show_panel(Panel::Configure, w, cx),
         "usage" => s.show_panel(Panel::Usage, w, cx),
+        "reservations" if s.has_reservations(cx) => s.open_reservations(w, cx),
         "connections" => s.visit(Page::Connections, w, cx),
         "settings" => s.visit(Page::Settings, w, cx),
         "costs" => s.visit(Page::Cost, w, cx),

@@ -49,6 +49,10 @@ const cli = realpathSync(join(dir, 'cli'));
 assert.ok(existsSync(join(profile, '.studio-qa')));
 assert.equal(profile, join(dir, 'profile'));
 assert.equal(cli, join(dir, 'cli'));
+if (process.argv.includes('--titles')) {
+  assert(!fixture, 'Requires a fresh isolated profile');
+  writeFileSync(join(profile, '.fixture-metadata'), '1', {flag:'wx'});
+}
 let selectedCli = cli;
 if (process.argv.includes('--contexts')) {
   assert(!fixture, 'Requires a fresh test profile');
@@ -422,6 +426,12 @@ async function paired() {
       const {seedHistory,history}=await import('./history.mjs');
       await seedHistory({press,until,send,saved});
       await history({press,until,shot,state:()=>frame.state,saved});
+    }
+    if (process.argv.includes('--titles') && !process.argv.includes('--web-only')) {
+      const {titles}=await import('./titles.mjs');
+      await titles({name:'desktop', press, until, saved, send, shot,
+        state:()=>frame.state, type:text=>desktop.type(handle,text,18)});
+      if (process.argv.includes('--native-only')) return;
     }
     const accounts = process.argv.includes('--accounts') && await import('./accounts.mjs');
     const session = accounts && {
@@ -942,6 +952,7 @@ try {
   } else if (
     process.argv.includes('--composition') ||
     process.argv.includes('--contexts') ||
+    process.argv.includes('--titles') ||
     process.argv.includes('--accounts') ||
     process.argv.includes('--history') ||
     process.argv.includes('--screens') ||
@@ -1039,17 +1050,17 @@ try {
     await until((s) => s.page === 'Chats', 'Leave settings');
     await press('nav-add');
     await press('location-2');
-    await until((s) => s.panel, 'Account list');
+    await until((s) => s.composition.agentOpen, 'Account list');
     await shot('agents');
     for (const provider of ['claude', 'gemini', 'codex']) {
       const account = data.meta.fleet.accounts.find(
         (a) => a.provider === provider && (provider !== 'codex' || a.name === 'Codex secondary'),
       );
       const connection = data.meta.fleet.connections.find((c) => c.accountId === account.id);
-      if (!frame.state.panel) await press('location-2');
+      if (!frame.state.composition.agentOpen) await press('location-2');
       await press('agent-' + connection.id);
       await until(
-        (s) => s.provider === provider && s.models > 0 && !s.panel,
+        (s) => s.provider === provider && s.models > 0 && !s.composition.agentOpen,
         'Use ' + provider,
         7500,
       );
@@ -1107,6 +1118,7 @@ try {
         '--start',
         '--composition',
         '--contexts',
+        '--titles',
         '--accounts',
         '--history',
         '--screens',

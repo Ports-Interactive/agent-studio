@@ -13,6 +13,7 @@ use studio_domain::{
 };
 mod accounting;
 mod accounts;
+mod capacity;
 mod commands;
 #[cfg(not(target_family = "wasm"))]
 mod composer;
@@ -27,6 +28,7 @@ mod layout;
 mod logins;
 mod media;
 mod messages;
+mod naming;
 #[cfg(not(target_family = "wasm"))]
 mod native;
 mod notifications;
@@ -114,7 +116,6 @@ enum Panel {
     SignIn(String),
     Templates,
     Usage,
-    Resources,
     Relay,
     Question(String),
 }
@@ -168,6 +169,8 @@ pub(super) struct Workspace {
     clis: HashMap<Provider, Value>,
     signing: HashMap<String, Value>,
     logins: logins::Logins,
+    names: naming::Names,
+    capacity: capacity::Binding,
     accounts: accounts::Accounts,
     connection_focus: String,
     page: Page,
@@ -243,6 +246,8 @@ impl Workspace {
             clis: HashMap::new(),
             signing: HashMap::new(),
             logins: Default::default(),
+            names: Default::default(),
+            capacity: capacity::Binding::new(inspect.clone(), w, cx),
             accounts: Default::default(),
             connection_focus: String::new(),
             page: Page::Chats,
@@ -382,6 +387,10 @@ impl Studio {
     }
     pub(super) fn begin_workspace(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         cx.observe_window_activation(w, |s, w, cx| {
+            #[cfg(not(target_family = "wasm"))]
+            if s.ws().ready {
+                s.capacity_visibility(w, cx);
+            }
             if w.is_window_active() {
                 s.ws_mut().calendar = dates::Calendar::default();
                 if s.ws().ready {
@@ -470,6 +479,7 @@ impl Studio {
                     self.start_alerts(w, cx);
                     self.restore_work(w, cx);
                     self.restore_limits(w, cx);
+                    self.start_capacity(w, cx);
                     for id in follow {
                         self.dispatch(id, None, w, cx);
                     }

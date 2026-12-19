@@ -17,6 +17,7 @@ mod appearance;
 mod backdrop;
 #[cfg(target_family = "wasm")]
 mod browser;
+pub mod capacity;
 mod chat;
 pub mod contexts;
 pub mod controls;
@@ -279,7 +280,9 @@ impl Studio {
             s.watch(i, cx);
         }
         #[cfg(not(target_family = "wasm"))]
-        Self::start_meters(w, cx);
+        if demo {
+            Self::start_meters(w, cx);
+        }
         if !demo {
             s.begin_workspace(w, cx);
             return s;

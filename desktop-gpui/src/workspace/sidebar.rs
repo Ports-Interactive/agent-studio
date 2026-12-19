@@ -13,6 +13,33 @@ pub(super) use input::Navigator;
 pub(super) use rows::limit_mark;
 
 impl Studio {
+    pub(super) fn pc_mail_rows(
+        &self,
+        keys: &HashSet<&str>,
+        cx: &App,
+    ) -> Option<crate::capacity::MailLane> {
+        let ws = self.ws();
+        if ws.workflow_mode() || ws.shelf_tab().is_some() {
+            return None;
+        }
+        let entries = ws.navigation_rows(self.history, cx);
+        let rows = entries
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| match row {
+                Entry::Conversation { id, pinned, .. } if keys.contains(id.as_str()) => {
+                    Some((i, id.as_str(), pinned.is_some()))
+                }
+                _ => None,
+            });
+        Some(crate::capacity::MailLane::new(
+            &ws.nav.scroll[self.history as usize],
+            rows::row_height(),
+            &ws.active,
+            rows,
+        ))
+    }
     pub(crate) fn search_workspace(
         &mut self,
         event: &InputEvent,
@@ -318,13 +345,7 @@ impl Studio {
             .border_color(rgb(p.line))
             .gap(zoom_px(3.))
             .flex_none()
-            .when(!cfg!(target_family = "wasm"), |d| {
-                d.child(
-                    self.symbol("resources", "Resources", "gauge", cx, |s, w, cx| {
-                        s.show_panel(Panel::Resources, w, cx)
-                    }),
-                )
-            })
+            .children(crate::capacity::footer(&ws.capacity.view, _w, cx))
             .child(self.symbol(
                 "account-usage",
                 "Usage",
@@ -358,6 +379,7 @@ impl Studio {
                     )
                 }),
             );
+        let foot = foot.children(crate::capacity::shutdown(&ws.capacity.view, cx));
         #[cfg(target_family = "wasm")]
         let foot = foot.when(!browser::standalone(), |d| {
             d.child(fill_space()).child(self.symbol(
@@ -368,8 +390,12 @@ impl Studio {
                 Self::show_install,
             ))
         });
-        sidebox.child(foot).when(!ws.workflow_mode(), |d| {
-            d.child(self.nav_gestures(cx)).children(self.nav_preview())
-        })
+        sidebox
+            .children(crate::capacity::meters(&ws.capacity.view, _w, cx))
+            .child(foot)
+            .children(crate::capacity::mail_overlay(&ws.capacity.view, cx))
+            .when(!ws.workflow_mode(), |d| {
+                d.child(self.nav_gestures(cx)).children(self.nav_preview())
+            })
     }
 }

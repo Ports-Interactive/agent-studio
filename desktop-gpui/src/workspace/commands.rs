@@ -9,7 +9,17 @@ impl Studio {
         cx: &mut Context<Self>,
         done: impl FnOnce(&mut Self, Reply, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        let id = new_id();
+        self.request_with_id(new_id(), method, args, w, cx, done)
+    }
+    pub(super) fn request_with_id(
+        &mut self,
+        id: String,
+        method: &str,
+        args: Value,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Self, Reply, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         #[cfg(not(target_family = "wasm"))]
         let here = args["connectionId"]
             .as_str()
@@ -210,6 +220,7 @@ impl Studio {
                     self.warn(e, cx)
                 }
             }
+            "studio-pc" => self.pc_snapshot(data, w, cx),
             "studio-background-work" => self.work_event(data, w, cx),
             "studio-peer-reply" => self.peer_event(data, w, cx),
             "studio-account-update" => self.live_usage(&self.ws().environment.clone(), data, w, cx),

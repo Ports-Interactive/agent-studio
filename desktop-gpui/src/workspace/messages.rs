@@ -98,7 +98,10 @@ impl Studio {
                 .child(crate::workflows::welcome(v, cx));
         }
         if ws.selected().is_none_or(|c| c.messages.is_empty()) {
-            return root.items_center().justify_center().child(self.chat_welcome(compact));
+            return root
+                .items_center()
+                .justify_center()
+                .child(self.chat_welcome(compact));
         }
         let entity = cx.entity();
         let state = &self.chat().scroll;
@@ -426,6 +429,7 @@ impl Studio {
         let mut reply = ws.work.history.update(cx, |h, cx| {
             if message.running() {
                 h.writing(&chat.id, &message.id, ws.forms.writing(message));
+                h.reservation(&chat.id, &message.id, self.reservation_wait(&chat.id, cx));
             }
             h.reply(chat, index, style, w, cx)
         });
@@ -526,8 +530,7 @@ impl Studio {
                         ));
                     }
                     crate::history::Row::Reservation => {
-                        details =
-                            details.child(notice_line("clock", "Waiting for the computer".into()))
+                        details = details.children(self.reservation_card(&chat.id, cx));
                     }
                 }
             }
@@ -572,6 +575,13 @@ impl Studio {
                         cx,
                         |s, w, cx| s.retry_reply(w, cx),
                     )));
+                }
+                if message.running() {
+                    details = details.children(self.reservation_tail(
+                        &chat.id,
+                        reply.has_reservation,
+                        cx,
+                    ));
                 }
                 details = details.child(self.reply_footer(turn, &mut reply, cx));
             }

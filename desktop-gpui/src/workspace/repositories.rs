@@ -1104,6 +1104,7 @@ impl Studio {
                 self.warn(error, cx);
                 return;
             }
+            ws.cancel_name(id);
             let key = format!("chat:{id}");
             ws.drafts.set(&key, String::new(), None, millis());
             ws.attachments.remove(&key);

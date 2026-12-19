@@ -70,6 +70,7 @@ impl Studio {
                     chat.extra.remove("titleSource");
                     chat.extra.insert("titleStatus".into(), json!("generated"));
                 }
+                self.copy_comparison_title(&id);
             }
             Some(Panel::Configure) => {
                 let mut settings = self.ws().settings().clone();
@@ -99,6 +100,7 @@ impl Studio {
                     self.warn(e, cx);
                     return;
                 }
+                self.ws_mut().cancel_name(&id);
                 let key = format!("{}:{id}", if exists { "chat" } else { "scratch" });
                 if selected {
                     self.ws_mut().active.clear();
@@ -404,13 +406,6 @@ impl Studio {
             Panel::Templates => return self.template_dialog(width, height, cx),
             Panel::Usage => ("Usage", self.usage_panel(cx), 614.),
             Panel::Relay => ("Workspace", self.relay_panel(cx), 460.),
-            Panel::Resources => {
-                #[cfg(not(target_family = "wasm"))]
-                let details = self.resource_details();
-                #[cfg(target_family = "wasm")]
-                let details = label("Desktop only.", 13., p.muted);
-                ("Resources", details, 540.)
-            }
             Panel::Folder => return self.folder_dialog(width, height, cx),
             Panel::Question(id) => ("Questions", self.expanded_form(id), 620.),
         };

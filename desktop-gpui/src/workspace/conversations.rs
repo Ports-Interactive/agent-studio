@@ -437,35 +437,12 @@ impl Studio {
                 } else {
                     if new {
                         s.generate_title(&run, w, cx);
-                        s.choose_folder_icon(&run.chat.id, w, cx);
                     }
                     s.dispatch(run_id, Some(run), w, cx);
                 }
             }),
         );
     }
-    fn generate_title(&mut self, run: &Dispatch, w: &mut Window, cx: &mut Context<Self>) {
-        let title = run.chat.title.clone();
-        let id = run.chat.id.clone();
-        let first = run
-            .chat
-            .messages
-            .first()
-            .map(|m| m.text())
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| title.clone());
-        self.request("generate_title",json!({"provider":run.chat.settings.provider,"conversationId":id,"connectionId":run.connection_id,"firstMessage":first}),w,cx,move|s,result,w,cx|{
-            if let Ok(data)=result&&let Some(name)=data["title"].as_str().filter(|n|!n.trim().is_empty())
-                &&s.ws().store.get(&id).is_some_and(|chat|chat.title==title&&chat.string("titleStatus")=="fallback")
-                &&let Some(chat)=s.ws_mut().store.edit(&id){
-                    chat.title=name.into();chat.extra.insert("titleStatus".into(),json!("generated"));
-                    chat.extra.insert("titleSource".into(),json!({"model":data["model"],"provider":data["provider"]}));
-            }
-            s.copy_comparison_title(&id);
-            s.flush(w,cx);
-        });
-    }
-
     pub(super) fn dispatch(
         &mut self,
         id: String,

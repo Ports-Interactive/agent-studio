@@ -127,6 +127,7 @@ impl Studio {
             self.warn(error, cx);
         }
         cx.observe_window_visibility(w, |s, _, w, cx| {
+            s.capacity_visibility(w, cx);
             if !w.is_visible() {
                 s.capture_draft(cx);
                 s.flush(w, cx);
@@ -181,11 +182,13 @@ impl Studio {
                 host.window.hidden = false;
                 host.window.shows += 1;
                 w.activate_window();
+                self.capacity_visibility(w, cx);
                 self.read_alerts(true, w, cx);
                 self.window_heartbeat(w);
             }
             Event::Hidden => {
                 host.window.hidden = true;
+                self.capacity_visibility(w, cx);
                 self.read_alerts(true, w, cx);
                 self.capture_draft(cx);
                 self.flush(w, cx);

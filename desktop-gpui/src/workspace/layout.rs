@@ -127,6 +127,9 @@ impl Studio {
         cx.notify();
     }
     pub(crate) fn workspace_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
+        if self.capacity_open(cx) {
+            return;
+        }
         #[cfg(not(target_family = "wasm"))]
         if k.modifiers.control
             && k.key == "r"
@@ -360,6 +363,10 @@ impl Studio {
             })
     }
     pub(crate) fn render_workspace(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        #[cfg(not(target_family = "wasm"))]
+        if self.ws().ready {
+            self.capacity_appearance(w, cx);
+        }
         self.sync_repository(cx);
         self.sync_context(w, cx);
         self.maintain_images(w, cx);
@@ -603,7 +610,9 @@ impl Studio {
         if let Some(preview) = &self.ws().media.preview {
             root = root.child(self.image_dialog(preview, width, height, cx));
         }
-        root = root.child(self.probe(w, cx));
+        root = root
+            .children(self.capacity_overlay(cx))
+            .child(self.probe(w, cx));
         #[cfg(target_family = "wasm")]
         {
             div().size_full().bg(rgb(p.nav)).child(
@@ -660,6 +669,8 @@ impl Studio {
                 .as_ref()
                 .map(|v| v.report(cx))
                 .unwrap_or_default();
+            report["naming"] = json!(ws.pending_names());
+            report["pc"] = ws.capacity.view.read(cx).report();
             report["repository"] = json!(ws.repos.view.read(cx).overlay_visible());
             report
         });

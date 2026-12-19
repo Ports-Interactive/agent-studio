@@ -432,6 +432,7 @@ impl Studio {
                 }
                 for old in removed {
                     if self.ws().store.get(&old.id).is_none() {
+                        self.ws_mut().cancel_name(&old.id);
                         self.drop_repository_chat(&old, cx);
                     }
                 }

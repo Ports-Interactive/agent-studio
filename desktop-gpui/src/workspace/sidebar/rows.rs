@@ -407,7 +407,15 @@ impl Studio {
                 self.tick_navigation(60_000, cx)
             }
         }
-        let status = face.and_then(|c| ws.nav_status(c, millis()));
+        let status = face.and_then(|c| {
+            let ordinary = ws.nav_status(c, millis());
+            if let Some(cmp) = comparison {
+                let ids = cmp.ids().collect::<Vec<_>>();
+                self.capacity_status(c, &ids, ordinary, cx)
+            } else {
+                self.capacity_status(c, &[&c.id], ordinary, cx)
+            }
+        });
         let full = status
             .as_ref()
             .map_or_else(|| name.clone(), |(_, note)| format!("{name} · {note}"));

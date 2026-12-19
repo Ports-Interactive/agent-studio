@@ -5,6 +5,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+mod screen_values;
 #[cfg(not(target_family = "wasm"))]
 use std::collections::HashSet;
 
@@ -110,15 +111,15 @@ impl JobStatus {
 
 /// Jobs may contain transient sign-in data or tool output. Never serialize into a workspace.
 #[derive(Clone, Deserialize)]
-pub struct Job {
+pub struct Job<Payload = Value> {
     pub id: String,
     pub source: String,
     pub target: String,
     pub method: String,
-    pub args: Value,
+    pub args: Payload,
     pub status: JobStatus,
     pub events: Vec<Value>,
-    pub result: Option<Value>,
+    pub result: Option<Payload>,
     pub error: Option<String>,
     pub cancel: bool,
 }
@@ -341,7 +342,7 @@ struct Update<'a> {
     status: JobStatus,
     events: &'a [Value],
     #[serde(skip_serializing_if = "Option::is_none")]
-    result: Option<&'a Value>,
+    result: Option<screen_values::Output<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<&'a str>,
 }
@@ -388,21 +389,24 @@ impl Relay {
             target: &'a str,
             id: &'a str,
             method: &'a str,
-            args: &'a Value,
+            args: screen_values::Arguments<'a>,
         }
         let submit = async {
-            let job: Job = self
-                .post(
+            let job = self
+                .request(
+                    "POST",
                     "v1/jobs",
-                    &Submit {
+                    Body::json(&Submit {
                         source: self.environment(),
                         target,
                         id,
                         method,
-                        args,
-                    },
+                        args: screen_values::Arguments::new(method, args)?,
+                    })?,
                 )
-                .await?;
+                .await?
+                .checked()?
+                .one_job()?;
             if job.source != self.environment() || job.target != target || job.method != method {
                 return Err(Error::InvalidResponse);
             }
@@ -417,7 +421,10 @@ impl Relay {
 
     pub async fn job(&self, id: &str) -> Result<Job> {
         verify_id(id)?;
-        let response = self.get::<Job>(&format!("v1/jobs/{id}")).await;
+        let response = self
+            .request("GET", &format!("v1/jobs/{id}"), Body::Empty)
+            .await
+            .and_then(|reply| reply.checked()?.one_job());
         if matches!(response, Err(Error::Http(404))) {
             self.missing_login(id);
         }
@@ -433,7 +440,7 @@ impl Relay {
             .request("POST", &format!("v1/jobs/{id}/cancel"), Body::Empty)
             .await?
             .checked()?
-            .json::<Job>()?
+            .one_job()?
             .checked(id)?;
         self.observed_login(&job);
         Ok(job)
@@ -442,7 +449,11 @@ impl Relay {
     /// Claims are destructive reads. Never call twice to recover a lost response.
     #[cfg(not(target_family = "wasm"))]
     pub async fn claim(&self) -> Result<Vec<Job>> {
-        let jobs: Vec<Job> = self.get("v1/jobs").await?;
+        let jobs = self
+            .request("GET", "v1/jobs", Body::Empty)
+            .await?
+            .checked()?
+            .jobs()?;
         let mut ids = HashSet::new();
         for job in &jobs {
             verify_id(&job.id)?;
@@ -466,13 +477,13 @@ impl Relay {
         let body = Update {
             status: job.status,
             events: &job.events,
-            result: job.result.as_ref(),
+            result: screen_values::result(job)?,
             error: job.error.as_deref(),
         };
         self.request("PUT", &format!("v1/jobs/{}", job.id), Body::json(&body)?)
             .await?
             .checked()?
-            .json::<Job>()?
+            .one_job()?
             .checked(&job.id)
     }
 }

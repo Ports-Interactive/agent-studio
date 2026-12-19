@@ -490,7 +490,13 @@ pub(crate) fn accept(
             let op = Operation {
                 id: job.id.clone(),
                 method: job.method.clone(),
-                args: job.args.take(),
+                // Only this read needs its operation when encoding a
+                // possibly deep result. Never retain the submitted value.
+                args: if job.method == "screens" && job.args["request"]["op"] == "load" {
+                    job.args.clone()
+                } else {
+                    job.args.take()
+                },
             };
             host::run(
                 platform,

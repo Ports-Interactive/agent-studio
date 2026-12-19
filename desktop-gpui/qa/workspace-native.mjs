@@ -174,6 +174,7 @@ const desktop = hiddenDesktop({
   STUDIO_GPUI_TEST_CLI_DIR: selectedCli,
   ...(inventory ? { STUDIO_GPUI_TEST_INVENTORY: '1' } : {}),
   ...(appUpdates ? { STUDIO_GPUI_TEST_APP_UPDATES: '1' } : {}),
+  ...(process.argv.includes('--requests') ? { STUDIO_GPUI_TEST_PAGE_FAILURE: '1' } : {}),
   STUDIO_GPUI_PROBE: '1',
   ...(portability ? { STUDIO_GPUI_TRANSCRIPT_FIXTURE: '1' } : {}),
   STUDIO_PREVIEW_LOG: panic,

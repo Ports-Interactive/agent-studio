@@ -8,6 +8,8 @@ pub(super) struct Probe {
     controls: Rc<RefCell<HashMap<SharedString, [f32; 4]>>>,
     #[cfg(not(target_family = "wasm"))]
     publish: Option<std::sync::mpsc::Sender<Value>>,
+    #[cfg(not(target_family = "wasm"))]
+    page_attempts: Rc<std::cell::Cell<usize>>,
 }
 
 impl Probe {
@@ -55,6 +57,18 @@ impl Probe {
     pub fn start() -> Option<Self> {
         browser::inspecting().then(Self::default)
     }
+    /// Capture only the attempt count. Private MCP pages must never leave
+    /// an isolated Windows QA session or appear in its geometry output.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn intercept_page(&self) -> Result<(), String> {
+        let attempt = self.page_attempts.get() + 1;
+        self.page_attempts.set(attempt);
+        if attempt == 1 && std::env::var_os("STUDIO_GPUI_TEST_PAGE_FAILURE").is_some() {
+            Err("Page unavailable.".into())
+        } else {
+            Ok(())
+        }
+    }
     pub fn record(&self, id: SharedString, bounds: Bounds<Pixels>) {
         let point = bounds.origin;
         let extent = bounds.size;
@@ -86,6 +100,7 @@ impl Probe {
         #[cfg(not(target_family = "wasm"))]
         if let Some(publish) = &self.publish {
             report["pid"] = json!(std::process::id());
+            report["pageLaunches"] = json!(self.page_attempts.get());
             let _ = publish.send(report);
             window.set_window_title("[GPUI workspace]");
         }

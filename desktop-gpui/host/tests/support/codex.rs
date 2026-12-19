@@ -274,6 +274,16 @@ impl Server {
                 "options":[{"label":"Blue","description":"First"},{"label":"Green","description":"Second"}],
                 "multiSelect":false
             }]}));
+        } else if latest.contains("[page-request]") {
+            self.ask(
+                "page-request",
+                "mcpServer/elicitation/request",
+                json!({
+                    "mode":"url","serverName":"fixture","message":"Approve the route",
+                    "url":"https://request.invalid/route?check=fixture-page",
+                    "elicitationId":"private-route"
+                }),
+            );
         } else if latest.contains("[form]") {
             self.ask("form","mcpServer/elicitation/request",json!({
                 "mode":"form","serverName":"fixture","message":"Enter a project",
@@ -650,6 +660,14 @@ impl Server {
                     }
                     "question" => {
                         assert_eq!(result["answers"]["paint"]["answers"], json!(["Blue"]))
+                    }
+                    "page-request" => {
+                        assert!(result["content"].is_null());
+                        record(
+                            "CODEX_HOME",
+                            json!({"method":"page/decision","threadId":self.thread,
+                            "turnId":self.turn,"action":result["action"]}),
+                        );
                     }
                     "form" => {
                         assert_eq!(result["action"], "accept");

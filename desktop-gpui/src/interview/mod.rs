@@ -10,4 +10,4 @@ mod tests;
 #[rustfmt::skip]
 #[path = "../../../src-tauri/src/providers/elicitation_schema.rs"]
 pub mod schema;
-pub use model::{Response, Target, Ticket};
+pub use model::{Destination, Response, Target, Ticket};

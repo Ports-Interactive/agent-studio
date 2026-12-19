@@ -71,6 +71,12 @@ pub enum Response {
         content: Option<Value>,
     },
 }
+/// A link belongs to the device that displays it. A provider request belongs
+/// to the computer running that chat. A URL cannot turn into an RPC payload.
+pub enum Destination<'a> {
+    Page(&'a str),
+    Request(&'static str, Value),
+}
 impl Response {
     pub fn ticket(&self) -> &Ticket {
         match self {
@@ -80,9 +86,8 @@ impl Response {
             | Self::Elicitation { ticket, .. } => ticket,
         }
     }
-    /// The controller routes these to the original connection. Never log
-    /// arguments or include them in workspace saves, diagnostics or exports.
-    pub fn payload(&self) -> (&'static str, Value) {
+    /// Keep arguments out of workspace saves, diagnostics and exports.
+    pub fn destination(&self) -> Destination<'_> {
         let t = self.ticket();
         let mut args = json!({"runId":t.run_id});
         if let Some(id) = &t.connection_id {
@@ -94,7 +99,7 @@ impl Response {
             } => {
                 args["answer"] =
                     json!({"requestId":t.request_id,"answers":answers,"skipped":skipped});
-                ("answer_question", args)
+                Destination::Request("answer_question", args)
             }
             Self::Fetch(_) | Self::Elicitation { .. } => {
                 args["input"] = json!({"requestId":t.request_id});
@@ -107,9 +112,9 @@ impl Response {
                         args["input"]["content"] = content.clone()
                     }
                 }
-                ("manage_elicitation", args)
+                Destination::Request("manage_elicitation", args)
             }
-            Self::OpenPage { url, .. } => ("open_link", json!({"url":url})),
+            Self::OpenPage { url, .. } => Destination::Page(url),
         }
     }
 }

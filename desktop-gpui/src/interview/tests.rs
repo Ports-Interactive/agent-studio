@@ -3,6 +3,15 @@ use serde_json::{Value, json};
 
 const ID: &str = "a691312f-9874-4288-9c10-f15d048c9ca7";
 const RUN: &str = "4bb5e196-5271-4c3d-af02-901315a69515";
+impl Response {
+    fn payload(&self) -> (&'static str, Value) {
+        let Destination::Request(method, input) = self.destination() else {
+            panic!("A local page cannot be a provider request");
+        };
+        (method, input)
+    }
+}
+
 fn target() -> Target {
     Target::chat("chat", RUN, Some("connection"))
 }
@@ -301,7 +310,15 @@ fn unsupported_objects_and_urls_are_rejected_and_continuing_is_a_separate_choice
             assert!(s.issue(Action::Open).is_none())
         }
     }
+    let refused = s.issue(Action::Open).unwrap();
+    assert!(matches!(
+        refused.destination(),
+        Destination::Page("https://example.invalid/page")
+    ));
+    assert!(s.settle(refused.ticket(), Err("Page unavailable".into())));
+    assert!(s.issue(Action::Accept).is_none());
     let open = s.issue(Action::Open).unwrap();
+    assert!(!s.settle(refused.ticket(), Ok(Value::Null)));
     let stale = Session::new(target(), receipt("url"))
         .issue(Action::Fetch)
         .unwrap();

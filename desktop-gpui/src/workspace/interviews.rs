@@ -284,23 +284,70 @@ impl Studio {
             self.reconcile_interviews(w, cx);
             return;
         }
-        #[cfg(target_family = "wasm")]
-        if let Response::OpenPage { url, .. } = response {
-            let result = web_sys::window()
-                .ok_or("Page unavailable.".to_string())
-                .and_then(|win| {
-                    win.open_with_url_and_target_and_features(url, "_blank", "noopener,noreferrer")
-                        .map(|_| Value::Null)
-                        .map_err(|_| "Could not open page.".to_owned())
-                });
-            form.update(cx, |f, cx| f.settle(&ticket, result, w, cx));
-            return;
-        }
+        let (command, args) = match response.destination() {
+            interview::Destination::Request(method, args) => (method, args),
+            interview::Destination::Page(url) => {
+                let handle = form.downgrade();
+                let finish = move |s: &mut Self,
+                                   result: Result<(), String>,
+                                   w: &mut Window,
+                                   cx: &mut Context<Self>| {
+                    if let Some(form) = handle.upgrade().filter(|f| f.read(cx).current(&ticket))
+                        && s.ws().valid_answer(&key, &ticket)
+                    {
+                        form.update(cx, |f, cx| {
+                            f.settle(&ticket, result.map(|_| Value::Null), w, cx)
+                        });
+                        cx.notify();
+                    }
+                };
+                // Private::read checks scheme, host and user info against
+                // the 1.x rules. Give the OS a normalized absolute URL.
+                let Ok(url) = reqwest::Url::parse(url) else {
+                    finish(self, Err("Invalid page.".into()), w, cx);
+                    return;
+                };
+                #[cfg(target_family = "wasm")]
+                {
+                    // Keep the originating user gesture. noopener may give
+                    // back a null window even on a successful handoff.
+                    let result = web_sys::window()
+                        .ok_or("Page unavailable.".to_string())
+                        .and_then(|win| {
+                            win.open_with_url_and_target_and_features(
+                                url.as_str(),
+                                "_blank",
+                                "noopener,noreferrer",
+                            )
+                            .map(|_| ())
+                            .map_err(|_| "Could not open page.".to_owned())
+                        });
+                    finish(self, result, w, cx);
+                }
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    let intercept = self.ws().inspect.as_ref().map(probe::Probe::intercept_page);
+                    cx.spawn_in(w, async move |weak, app| {
+                        let result = app
+                            .background_executor()
+                            .spawn(async move {
+                                intercept.unwrap_or_else(|| {
+                                    open::that_detached(url.as_str())
+                                        .map_err(|_| "Could not open page.".to_owned())
+                                })
+                            })
+                            .await;
+                        let _ = weak.update_in(app, |s, w, cx| finish(s, result, w, cx));
+                    })
+                    .detach();
+                }
+                return;
+            }
+        };
         let complete = matches!(
             response,
             Response::AnswerChat { .. } | Response::Elicitation { .. }
         );
-        let (command, args) = response.payload();
         let handle = form.downgrade();
         self.request(command, args, w, cx, move |s, result, w, cx| {
             let Some(form) = handle.upgrade().filter(|f| f.read(cx).current(&ticket)) else {

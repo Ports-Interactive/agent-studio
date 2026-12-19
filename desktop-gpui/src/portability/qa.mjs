@@ -66,7 +66,7 @@ async function visible(ui, key) {
   throw Error(key + " not visible " + JSON.stringify((await ui.state()).controls?.[key]));
 }
 
-async function settings(ui) {
+export async function settings(ui) {
   if (!(await ui.state()).controls.settings) await ui.press("open-nav");
   await ui.press("settings");
   await ui.until(s => s.page === "Settings" && !s.drawer, "Open settings");

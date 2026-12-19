@@ -26,6 +26,19 @@ node qa/workspace-native.mjs --debug --paired --portability
 
 Add `--native-only` to run just Windows, or `--web-only` for the paired viewer tests. All desktop activities use a hidden desktop and an explicitly marked synthetic host profile. Only this QA invocation reads the fixed transcript fixture from the profile's temporary folder. The regular desktop asks the OS for a file. The PWA uses the browser file chooser and a Blob download. Chromium and WebKit phone emulation leave physical Safari verification outstanding.
 
+## Storage regression journeys
+
+Enable `lightChats` (the number of projected chats) and `loadingChat` (the active chat is loading) in the isolated workspace report. Build the desktop and run the real hidden-window driver on a new profile for each case.
+
+```powershell
+foreach ($case in "v1", "v1-unlisted", "v2", "inline", "light", "checkpoint", "missing-chat", "unknown", "corrupt", "missing-list") {
+    node qa/workspace-native.mjs --debug "--storage=$case"
+    if ($LASTEXITCODE) { throw "Storage check failed for $case" }
+}
+```
+
+The legacy cases compare migrated chats and preferences to 1.x and keep byte-exact backups. Inline images become content-addressed files. The large workspace includes rewound work and a photo, exports complete records while the chats stay projected, checks on-demand reads and reopens a draft without rewriting conversation files. The two recovery cases hide a single file in the fixture directory, either recovering through its checkpoint or restoring the missing file during shutdown. Invalid versions, corrupt manifests and orphaned chats must leave the only source unchanged. These synthetic checks avoid installed profiles and provider processes.
+
 ## Boundaries
 
 This is a portable data export. Queued work, credentials, drafts and durable sync checkpoints remain outside the file. User-authored chat content, including tool output and instructions, remains intact and may be sensitive. The reader renders only text and embedded PNG, JPEG or WebP pictures. It never follows a transcript's paths or image hashes, opens links, restores a live chat, runs code or instantiates a web content surface. Rewound messages stay separate.

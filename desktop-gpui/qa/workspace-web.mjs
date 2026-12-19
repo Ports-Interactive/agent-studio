@@ -662,6 +662,21 @@ export async function exerciseViewer(desktop) {
         assert.deepEqual(errors, []);
         continue;
       }
+      if (process.argv.includes('--published-pages')) {
+        const { relayArtifacts } = await import('./artifact-relay.mjs');
+        await relayArtifacts({ name, page, state, until, shot: screen, press: button, relay, profile: desktop.profile });
+        assert.deepEqual(errors, []);
+        continue;
+      }
+      if (process.argv.includes('--artifact-revisions')) {
+        const { artifactRevisions } = await import('./artifact-revisions.mjs');
+        await artifactRevisions({
+          name, page, state, until, shot: screen, press: button, saved: desktop.saved,
+          profile: desktop.profile, send: async text => { await type(text); await button('submit'); },
+        });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--paired-content')) {
         if (process.argv.includes('--frame-fonts')) {
           const { frameFonts } = await import('./frame-fonts.mjs');

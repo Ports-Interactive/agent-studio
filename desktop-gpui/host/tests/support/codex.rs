@@ -5,6 +5,8 @@ use crate::id;
 use serde_json::{json, Value};
 use std::io::{self, BufRead};
 
+#[path = "artifact_revisions.rs"]
+mod artifact_revisions;
 #[path = "history.rs"]
 mod history;
 
@@ -142,6 +144,9 @@ impl Server {
             .rev()
             .find_map(|v| v["text"].as_str())
             .unwrap_or_default();
+        if artifact_revisions::begin(self, latest) {
+            return;
+        }
         if latest.contains("[persistent-wake]") {
             self.message("The report has started.", "commentary");
             self.dynamic(
@@ -714,6 +719,10 @@ impl Server {
             "" => {
                 let result = &message["result"];
                 match rpc.as_str().unwrap() {
+                    step if step.starts_with("studio-artifacts-") => {
+                        artifact_revisions::resume(self, step, result);
+                        return;
+                    }
                     "next" => {
                         assert_eq!(result["success"], true);
                         self.rejected = false;

@@ -45,6 +45,10 @@ const revision = process.argv.find(a=>/^--revision=(fork|imports|device|files|re
 const viewerRevisions = process.argv.includes('--viewer-revisions');
 const portability = process.argv.includes('--portability');
 const storageCase = process.argv.find(a => a.startsWith('--storage='))?.split('=')[1];
+if (process.argv.some(a => a === '--artifact-revisions' || a === '--published-pages')) {
+  assert(!fixture && !revision && !viewerRevisions && !portability && !storageCase &&
+    dir === join(out, 'workspace'), 'Artifact QA requires a fresh disposable profile');
+}
 let historyData;
 if (revision || viewerRevisions || portability || storageCase) {
   assert(!fixture, 'History tests require a new isolated profile');
@@ -547,6 +551,16 @@ async function paired() {
   const drawer = process.argv.includes('--drawer');
   const relay = await pwaFixture(groups || reader || drawer ? { answer: 60_000 } : undefined);
   try {
+    if (process.argv.includes('--artifact-revisions') && !process.argv.includes('--web-only')) {
+      const { artifactRevisions } = await import('./artifact-revisions.mjs');
+      await artifactRevisions({
+        name: 'desktop', profile, shot, press, send, saved, type, embeddedClick,
+        state: () => frame.state,
+        until: async (...args) => { await until(...args); return frame.state; },
+        focused: async () => (await desktop.focused(handle))[0]?.window === handle,
+      });
+      if (process.argv.includes('--native-only')) return;
+    }
     if (process.argv.includes('--first-send') && !process.argv.includes('--web-only')) {
       assert(!fixture, 'Requires a fresh disposable workspace');
       const { firstDesktop } = await import('../src/composition/header/first-send.mjs');
@@ -779,6 +793,14 @@ async function paired() {
       await prepareVersions({ relay, press, send, attachments, until });
     }
     await pairDesktop(relay);
+    if (process.argv.includes('--published-pages') && !process.argv.includes('--web-only')) {
+      const { relayArtifacts } = await import('./artifact-relay.mjs');
+      await relayArtifacts({ name:'desktop', relay, profile, press, shot,
+        state: () => frame.state,
+        until: async (...args) => { await until(...args); return frame.state; },
+      });
+      if (process.argv.includes('--native-only')) return;
+    }
     if (process.argv.includes('--sidebar-keys')) {
       assert(!fixture && !historyData && dir === join(out, 'workspace'),
         'Requires a new isolated sidebar fixture');
@@ -1505,6 +1527,8 @@ try {
     process.argv.includes('--navigation') ||
     process.argv.includes('--usage') ||
     process.argv.includes('--paired') ||
+    process.argv.includes('--published-pages') ||
+    process.argv.includes('--artifact-revisions') ||
     process.argv.includes('--paired-content') ||
     process.argv.includes('--workflow') ||
     process.argv.includes('--workflow-dynamic') ||
@@ -1723,6 +1747,8 @@ try {
         '--limits',
         '--plans',
         '--content',
+        '--published-pages',
+        '--artifact-revisions',
         '--paired-content',
         '--workflow',
         '--workflow-chat',

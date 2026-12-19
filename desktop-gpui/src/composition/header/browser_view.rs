@@ -48,7 +48,10 @@ impl Studio {
                     .truncate()
                     .font_weight(FontWeight::MEDIUM),
             )
-            .child(self.symbol("close-panel", "Close", "x", cx, Self::dismiss_panel));
+            .child(
+                self.symbol("close-panel", "Close", "x", cx, Self::dismiss_panel)
+                    .track_focus(&self.ws().dialog_focus.close),
+            );
         let location = row()
             .w_full()
             .flex_none()
@@ -165,10 +168,13 @@ impl Studio {
                     .on_click(cx.listener(|s, _, w, cx| s.dismiss_panel(w, cx))),
             )
             .child(
-                div()
-                    .w(width)
-                    .h(height)
-                    .child(fade(panel, "folder-open", self.motion)),
+                div().w(width).h(height).child(fade(
+                    self.ws()
+                        .dialog_focus
+                        .enclose("choose-folder-dialog", panel),
+                    "folder-open",
+                    self.motion,
+                )),
             )
     }
     fn places(&self, d: &Browser, small: bool, cx: &Context<Self>) -> Stateful<Div> {

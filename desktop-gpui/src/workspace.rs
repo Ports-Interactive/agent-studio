@@ -175,6 +175,10 @@ pub(super) struct Workspace {
     prefs: settings::Preferences,
     updates: app_updates::Updates,
     sidebar_focus: FocusHandle,
+    dialog_focus: panels::DialogFocus,
+    image_focus: panels::DialogFocus,
+    #[cfg(target_family = "wasm")]
+    installer_focus: panels::DialogFocus,
     ready: bool,
     error: Option<String>,
     warning: Option<String>,
@@ -263,6 +267,10 @@ impl Workspace {
             prefs: Default::default(),
             updates: Default::default(),
             sidebar_focus: cx.focus_handle(),
+            dialog_focus: panels::DialogFocus::new(cx),
+            image_focus: panels::DialogFocus::new(cx),
+            #[cfg(target_family = "wasm")]
+            installer_focus: panels::DialogFocus::new(cx),
             ready: false,
             error: None,
             warning: None,

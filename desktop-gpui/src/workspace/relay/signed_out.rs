@@ -181,6 +181,10 @@ impl Studio {
                     if width < 360. { 22. } else { 26. },
                     p.txt,
                 )
+                .id("login-heading")
+                .role(Role::Heading)
+                .aria_label("Sign in to your workspace")
+                .aria_level(1)
                 .line_height(ui_px(31.2))
                 .mb(zoom_px(24.)),
             );
@@ -196,6 +200,9 @@ impl Studio {
             };
             page = page.child(
                 row()
+                    .id("sign-in-status")
+                    .role(Role::Status)
+                    .aria_label(message)
                     .gap(zoom_px(10.))
                     .mb(zoom_px(18.))
                     .child(if offline {
@@ -222,7 +229,12 @@ impl Studio {
                     .border_1()
                     .border_color(rgba(token_rgba("warning-border")))
                     .bg(rgba(token_rgba("warning-soft")))
-                    .child(label(error.to_owned(), 13., p.txt))
+                    .child(
+                        label(error.to_owned(), 13., p.txt)
+                            .id("login-error")
+                            .role(Role::Alert)
+                            .aria_label(error.to_owned()),
+                    )
                     .when(retry && !offline, |d| {
                         d.child(
                             self.pill("retry-session", "Try again", false, cx, |s, _, cx| {
@@ -254,6 +266,9 @@ impl Studio {
             .child(
                 fill_space().child(
                     Input::new(field)
+                        // Keep accessibility and IME redaction even during
+                        // the explicit visual reveal.
+                        .content_type(gpui_kit::component::input::InputContentType::Password)
                         .appearance(false)
                         .with_size(ControlSize::Size(ui_px(16.)))
                         .aria_label("Workspace key"),
@@ -277,12 +292,19 @@ impl Studio {
                 .size(control_px(40.)),
             );
         let enter = enabled && has_key;
-        let sign_in = self
-            .action_base("pair", "Sign in", cx, move |s, w, cx| {
-                if enter {
-                    s.pair(w, cx)
-                }
-            })
+        let sign_in = if enter {
+            self.action_base("pair", "Sign in", cx, Self::pair)
+        } else {
+            row()
+                .id("pair")
+                .when_some(ws.inspect.as_ref(), |d, probe| {
+                    d.child(probe.bounds("pair".into()))
+                })
+                .role(Role::Button)
+                .aria_label("Sign in")
+                .flex_none()
+        };
+        let sign_in = sign_in
             .w_full()
             .mt(zoom_px(8.))
             .h(control_px(42.))
@@ -375,20 +397,23 @@ impl Studio {
     pub(in crate::workspace) fn install_open(&self) -> bool {
         self.ws().link.install.open
     }
-    pub(in crate::workspace) fn close_install(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn close_install(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.ws().link.install.prompting {
             return;
         }
         let install = &mut self.ws_mut().link.install;
         install.open = false;
         install.probing = false;
+        if !self.ws_mut().installer_focus.restore(w, cx) {
+            self.overlay_focus.focus(w, cx);
+        }
         cx.notify();
     }
     pub(in crate::workspace) fn show_install(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if browser::standalone() || self.ws().link.install.prompting {
             return;
         }
-        self.overlay_focus.focus(w, cx);
+        self.ws_mut().installer_focus.enter(w, cx);
         let mobile = browser::mobile();
         let state = &mut self.ws_mut().link.install;
         let generation = state.generation.wrapping_add(1);
@@ -542,14 +567,23 @@ impl Studio {
             } else {
                 "Use your browser’s install option."
             };
-            content = content.child(label(help, 13., p.muted).line_height(ui_px(20.8)));
+            content = content.child(
+                label(help, 13., p.muted)
+                    .line_height(ui_px(20.8))
+                    .id("install-help")
+                    .role(Role::Status)
+                    .aria_label(help),
+            );
         }
         if install.failed {
-            content = content.child(label(
-                "The browser could not open installation. Try again or use its install menu.",
-                13.,
-                p.orange,
-            ));
+            let message =
+                "The browser could not open installation. Try again or use its install menu.";
+            content = content.child(
+                label(message, 13., p.orange)
+                    .id("install-failed")
+                    .role(Role::Alert)
+                    .aria_label(message),
+            );
         }
         if !mobile {
             content = content.child(rule().my(zoom_px(10.))).child(
@@ -584,6 +618,9 @@ impl Studio {
         }
         let narrow = width <= f32::from(zoom_px(600.));
         let card = col()
+            .id("install-dialog")
+            .role(Role::Dialog)
+            .aria_label("Install Agent Studio")
             .relative()
             .w(px(f32::from(ui_px(560.)).min((width - 32.).max(1.))))
             .max_h(px((height - 48.).max(1.)))
@@ -605,6 +642,7 @@ impl Studio {
                     .child(fill_space())
                     .child(
                         self.symbol("close-install", "Close", "x", cx, Self::close_install)
+                            .track_focus(&self.ws().installer_focus.close)
                             .mr(zoom_px(-6.))
                             .when(install.prompting, |d| {
                                 d.cursor_default().tab_index(-1).opacity(0.48)
@@ -631,6 +669,6 @@ impl Studio {
                     .bg(rgba(token_rgba("backdrop")))
                     .on_click(cx.listener(|s, _, w, cx| s.close_install(w, cx))),
             )
-            .child(card)
+            .child(self.ws().installer_focus.enclose("install-dialog", card))
     }
 }

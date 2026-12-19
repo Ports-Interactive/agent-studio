@@ -171,18 +171,22 @@ impl Studio {
         if self.ws().media.preview.is_some() {
             if k.key == "escape" {
                 self.dismiss_image(w, cx);
+                w.prevent_default();
+                cx.stop_propagation();
+            } else {
+                self.ws().image_focus.start_tab(k, w, cx);
             }
-            w.prevent_default();
-            cx.stop_propagation();
             return;
         }
         #[cfg(target_family = "wasm")]
         if self.install_open() {
             if k.key == "escape" {
                 self.close_install(w, cx);
+                w.prevent_default();
+                cx.stop_propagation();
+            } else {
+                self.ws().installer_focus.start_tab(k, w, cx);
             }
-            w.prevent_default();
-            cx.stop_propagation();
             return;
         }
         if !self.ws().ready || self.ws().library_overlay() {
@@ -197,6 +201,11 @@ impl Studio {
                 w.prevent_default();
                 cx.stop_propagation();
             }
+            return;
+        }
+        if self.ws().panel.as_ref().is_some_and(Panel::is_dialog)
+            && self.ws().dialog_focus.start_tab(k, w, cx)
+        {
             return;
         }
         if matches!(
@@ -912,6 +921,7 @@ impl Studio {
         }));
         let report = report.map(|mut report| {
             report["searchHint"] = self.search.read(cx).presentation().placeholder().to_string().into();
+            report["dialogFocus"] = json!(ws.dialog_focus.report(w, cx));
             report["appearance"] = self.look.report(cx);
             report["login"] = ws.sign_in_report();
             report["inventory"] = ws.cli_report();

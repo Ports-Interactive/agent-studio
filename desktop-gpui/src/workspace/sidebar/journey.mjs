@@ -106,6 +106,24 @@ export async function nativeSidebar({
   await until((s) => !s.panel && s.navigation.focused, 'Dismiss without deleting');
   assert.equal(saved().chats.length, 5);
   assert(state().navigation.keyboard);
+  input('menu');
+  await until((s) => s.panel && s.controls.delete, 'Reopen the row menu');
+  input('end');
+  input('enter');
+  await until(
+    (s) => s.panel && s.controls.cancel && s.controls.confirm && s.controls['close-panel'],
+    'Confirm deletion without changing the conversation',
+  );
+  await until((s) => s.dialogFocus === 'close', 'Start at the safe Close button');
+  input('backtab');
+  await until((s) => s.dialogFocus === 'inside', 'Reverse Tab stays inside the dialog');
+  input('tab');
+  await until((s) => s.dialogFocus === 'close', 'Tab wraps to the first visible action');
+  input('tab');
+  await until((s) => s.dialogFocus === 'cancel', 'Reach the safe Cancel button');
+  input('enter');
+  await until((s) => !s.panel && s.navigation.focused, 'Cancel returns to the conversation list');
+  assert.equal(saved().chats.length, 5);
   await viewers(ids);
   await press('open-' + ids.asking);
   await press('answer-0');

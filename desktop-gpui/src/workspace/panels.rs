@@ -1,6 +1,87 @@
 use super::*;
+use gpui_kit::base::FocusTrapElement as _;
 
 mod connections;
+
+/// Focus belongs to the modal that owns it. A lightbox can cover a form,
+/// and a previous opener can disappear during a workspace update.
+pub(super) struct DialogFocus {
+    root: FocusHandle,
+    pub(super) close: FocusHandle,
+    cancel: FocusHandle,
+    opener: Option<gpui::WeakFocusHandle>,
+}
+
+impl DialogFocus {
+    pub(super) fn new(cx: &App) -> Self {
+        Self {
+            root: cx.focus_handle(),
+            close: cx.focus_handle().tab_index(0).tab_stop(true),
+            cancel: cx.focus_handle().tab_index(0).tab_stop(true),
+            opener: None,
+        }
+    }
+
+    pub(super) fn report(&self, w: &Window, cx: &App) -> &'static str {
+        if self.close.is_focused(w) {
+            "close"
+        } else if self.cancel.is_focused(w) {
+            "cancel"
+        } else if self.root.contains_focused(w, cx) {
+            "inside"
+        } else {
+            "outside"
+        }
+    }
+
+    pub(super) fn enter(&mut self, w: &mut Window, cx: &mut App) {
+        if !self.root.contains_focused(w, cx) {
+            self.opener = w.focused(cx).map(|handle| handle.downgrade());
+        }
+        self.close.focus(w, cx);
+    }
+
+    pub(super) fn restore(&mut self, w: &mut Window, cx: &mut App) -> bool {
+        if let Some(handle) = self.opener.take().and_then(|opener| opener.upgrade())
+            && handle.is_rendered(w)
+            && !self.root.contains(&handle, w)
+        {
+            handle.focus(w, cx);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn enclose(
+        &self,
+        id: &'static str,
+        panel: Stateful<Div>,
+    ) -> impl IntoElement + Styled + use<> {
+        panel.tab_group().focus_trap(id, &self.root)
+    }
+
+    // A modal opened by a remote update can have no rendered focus owner
+    // yet. Begin Tab at a safe, visible action, never the page underneath.
+    pub(super) fn start_tab(&self, key: &Keystroke, w: &mut Window, cx: &mut App) -> bool {
+        if key.key != "tab" || self.root.contains_focused(w, cx) {
+            return false;
+        }
+        self.close.focus(w, cx);
+        w.prevent_default();
+        cx.stop_propagation();
+        true
+    }
+}
+
+impl Panel {
+    pub(super) fn is_dialog(&self) -> bool {
+        !matches!(
+            self,
+            Self::Chat(_) | Self::Order(_) | Self::Effort | Self::Templates
+        )
+    }
+}
 
 impl Studio {
     pub(super) fn dismiss_panel(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -15,16 +96,17 @@ impl Studio {
             self.close_reasoning(w, cx);
             return;
         }
-        if matches!(
-            self.ws_mut().panel.take(),
-            Some(Panel::SignIn(_) | Panel::Relay)
-        ) {
+        let dismissed = self.ws_mut().panel.take();
+        let restore = dismissed.as_ref().is_some_and(Panel::is_dialog);
+        if matches!(dismissed, Some(Panel::SignIn(_) | Panel::Relay)) {
             self.discard_secret(w, cx);
         }
-        if self.ws().page == Page::Chats {
-            self.focus(w, cx);
-        } else {
-            self.overlay_focus.focus(w, cx);
+        if !restore || !self.ws_mut().dialog_focus.restore(w, cx) {
+            if self.ws().page == Page::Chats {
+                self.focus(w, cx);
+            } else {
+                self.overlay_focus.focus(w, cx);
+            }
         }
         cx.notify();
     }
@@ -37,15 +119,25 @@ impl Studio {
             Panel::Account(id) => ws.store.meta.fleet.owner(id).map(|a| a.name.clone()),
             Panel::Detached(id) => ws.store.meta.fleet.account(id).map(|a| a.name.clone()),
             Panel::Computer => ws.computer_details().ok().map(|edit| edit.computer.name),
-            Panel::Relay => Some(ws.relay_origin()),
+            Panel::Relay if !ws.link.connected() => Some(ws.relay_origin()),
             _ => None,
         };
         self.stop_scroll();
-        self.overlay_focus.focus(w, cx);
+        if panel.is_dialog() {
+            if matches!(self.ws().panel, Some(Panel::Chat(_) | Panel::Order(_))) {
+                // The menu disappears as the confirmation card opens.
+                // Its originating conversation list is the lasting opener.
+                self.ws().nav.focus.focus(w, cx);
+            }
+            self.ws_mut().dialog_focus.enter(w, cx);
+        } else {
+            self.overlay_focus.focus(w, cx);
+        }
         self.ws_mut().setup_account(&panel);
         self.ws_mut().panel = Some(panel.clone());
         if matches!(panel, Panel::SignIn(_) | Panel::Relay) {
             self.discard_secret(w, cx);
+            self.ws().dialog_focus.close.focus(w, cx);
         }
         if let Some(initial) = initial {
             self.ws().field.update(cx, |f, cx| {
@@ -369,92 +461,116 @@ impl Studio {
         if matches!(panel, Panel::Chat(_) | Panel::Order(_)) {
             self.nav_menu_actions();
         }
-        let (heading, content, wide) = match panel {
-            Panel::Account(id) => ("Manage account", self.account_details(id, cx), 448.),
-            Panel::Detached(_) => ("Manage account", self.account_details("", cx), 448.),
-            Panel::Computer => ("Manage computer", self.manage_computer(cx), 432.),
-            Panel::Add(provider, env) => (
-                "Add account",
-                self.add_account_panel(*provider, env, cx),
-                396.,
-            ),
-            Panel::SignIn(id) => ("Sign in", self.sign_in_view(id, cx), 440.),
-            Panel::Administration => self.administration_panel(cx),
-            Panel::Configure => ("Chat instructions", self.chat_instructions(cx), 540.),
-            Panel::Order(key) => ("Move", self.position_actions(col().w_full(), key, cx), 238.),
-            Panel::Chat(id) => (
-                if ws.store.get(id).is_some() {
-                    "Conversation"
-                } else {
-                    "Unsent draft"
-                },
-                self.actions_for_chat(id, cx),
-                276.,
-            ),
-            Panel::Discard(id, _) => (
-                "Discard draft?",
-                col()
-                    .gap(zoom_px(18.))
-                    .child(label(
-                        ws.scratch_draft(&format!("scratch:{id}")).map_or_else(
-                            || "Draft unavailable".to_owned(),
-                            |d| ws.scratch_title(d),
+        let (heading, content, wide) =
+            match panel {
+                Panel::Account(id) => ("Manage account", self.account_details(id, cx), 448.),
+                Panel::Detached(_) => ("Manage account", self.account_details("", cx), 448.),
+                Panel::Computer => ("Manage computer", self.manage_computer(cx), 432.),
+                Panel::Add(provider, env) => (
+                    "Add account",
+                    self.add_account_panel(*provider, env, cx),
+                    396.,
+                ),
+                Panel::SignIn(id) => ("Sign in", self.sign_in_view(id, cx), 440.),
+                Panel::Administration => self.administration_panel(cx),
+                Panel::Configure => ("Chat instructions", self.chat_instructions(cx), 540.),
+                Panel::Order(key) => ("Move", self.position_actions(col().w_full(), key, cx), 238.),
+                Panel::Chat(id) => (
+                    if ws.store.get(id).is_some() {
+                        "Conversation"
+                    } else {
+                        "Unsent draft"
+                    },
+                    self.actions_for_chat(id, cx),
+                    276.,
+                ),
+                Panel::Discard(id, _) => (
+                    "Discard draft?",
+                    col()
+                        .gap(zoom_px(18.))
+                        .child(label(
+                            ws.scratch_draft(&format!("scratch:{id}")).map_or_else(
+                                || "Draft unavailable".to_owned(),
+                                |d| ws.scratch_title(d),
+                            ),
+                            13.,
+                            p.sub,
+                        ))
+                        .child(
+                            row()
+                                .justify_end()
+                                .gap(zoom_px(6.))
+                                .child(
+                                    self.pill("cancel", "Cancel", false, cx, Self::dismiss_panel)
+                                        .track_focus(&ws.dialog_focus.cancel),
+                                )
+                                .child(
+                                    self.pill("confirm", "Discard", false, cx, Self::accept_panel)
+                                        .bg(rgb(p.alert)),
+                                ),
                         ),
-                        13.,
-                        p.sub,
-                    ))
-                    .child(
-                        row()
-                            .justify_end()
-                            .gap(zoom_px(6.))
-                            .child(self.pill("cancel", "Cancel", false, cx, Self::dismiss_panel))
-                            .child(
-                                self.pill("confirm", "Discard", false, cx, Self::accept_panel)
-                                    .bg(rgb(p.alert)),
-                            ),
-                    ),
-                360.,
-            ),
-            Panel::Rename(_) => ("Rename conversation", editor("Title"), 424.),
-            Panel::Remove(_, runs) => (
-                if runs.is_empty() {
-                    "Delete conversation?"
-                } else {
-                    "Delete comparison and all runs?"
-                },
-                col()
-                    .gap(zoom_px(18.))
-                    .when(!runs.is_empty(), |c| {
-                        c.child(
-                            col().w_full().gap(zoom_px(5.)).children(
+                    360.,
+                ),
+                Panel::Rename(_) => ("Rename conversation", editor("Title"), 424.),
+                Panel::Remove(_, runs) => (
+                    if runs.is_empty() {
+                        "Delete conversation?"
+                    } else {
+                        "Delete comparison and all runs?"
+                    },
+                    col()
+                        .gap(zoom_px(18.))
+                        .when(!runs.is_empty(), |c| {
+                            c.child(col().w_full().gap(zoom_px(5.)).children(
                                 runs.iter().map(|(_, name)| label(name.clone(), 13., p.txt)),
-                            ),
-                        )
-                    })
-                    .child(label("This cannot be undone.", 13., p.sub))
-                    .child(
-                        row()
-                            .justify_end()
-                            .gap(zoom_px(6.))
-                            .child(self.pill("cancel", "Cancel", false, cx, Self::dismiss_panel))
-                            .child(
-                                self.pill("confirm", "Delete", false, cx, Self::accept_panel)
-                                    .bg(rgb(p.alert)),
-                            ),
-                    ),
-                360.,
-            ),
-            Panel::Effort => return self.reasoning_popover(cx),
-            Panel::Templates => return self.template_dialog(width, height, cx),
-            Panel::Usage => ("Usage", self.usage_panel(cx), 614.),
-            Panel::Relay => self.relay_panel(cx),
-            Panel::Folder => return self.folder_dialog(width, height, cx),
-            Panel::Question(id) => ("Questions", self.expanded_form(id), 620.),
-        };
+                            ))
+                        })
+                        .child(label("This cannot be undone.", 13., p.sub))
+                        .child(
+                            row()
+                                .justify_end()
+                                .gap(zoom_px(6.))
+                                .child(
+                                    self.pill("cancel", "Cancel", false, cx, Self::dismiss_panel)
+                                        .track_focus(&ws.dialog_focus.cancel),
+                                )
+                                .child(
+                                    self.pill("confirm", "Delete", false, cx, Self::accept_panel)
+                                        .bg(rgb(p.alert)),
+                                ),
+                        ),
+                    360.,
+                ),
+                Panel::Effort => return self.reasoning_popover(cx),
+                Panel::Templates => return self.template_dialog(width, height, cx),
+                Panel::Usage => ("Usage", self.usage_panel(cx), 614.),
+                Panel::Relay => self.relay_panel(cx),
+                Panel::Folder => return self.folder_dialog(width, height, cx),
+                Panel::Question(id) => ("Questions", self.expanded_form(id), 620.),
+            };
         if matches!(panel, Panel::Chat(_) | Panel::Order(_)) {
             return self.nav_menu(heading, content, width, height, cx);
         }
         let card = col()
+            .when_some(ws.inspect.clone(), |d, probe| {
+                // A probe inside the scrolling column moves with the form.
+                // Sample its viewport from the stationary dialog instead.
+                d.on_children_prepainted(move |bounds, _, _| {
+                    if let Some(viewport) = bounds.last() {
+                        probe.record("panel-scroll".into(), *viewport);
+                    }
+                })
+            })
+            .id("workspace-dialog")
+            .role(if matches!(panel, Panel::Discard(..) | Panel::Remove(..)) {
+                Role::AlertDialog
+            } else {
+                Role::Dialog
+            })
+            .aria_label(heading)
+            .when(matches!(panel, Panel::Remove(..)), |card| {
+                card.aria_description("This cannot be undone.")
+            })
             .relative()
             .occlude()
             .w(px((width - 24.).min(f32::from(ui_px(wide))).max(1.)))
@@ -474,7 +590,10 @@ impl Studio {
                     .pl(zoom_px(4.))
                     .child(title(heading, 18., p.txt).min_w_0())
                     .child(fill_space())
-                    .child(self.symbol("close-panel", "Close", "x", cx, Self::dismiss_panel)),
+                    .child(
+                        self.symbol("close-panel", "Close", "x", cx, Self::dismiss_panel)
+                            .track_focus(&ws.dialog_focus.close),
+                    ),
             )
             .child(
                 col()
@@ -485,16 +604,7 @@ impl Studio {
                     .w_full()
                     .overflow_y_scroll()
                     .child(content),
-            )
-            .when_some(ws.inspect.clone(), |d, probe| {
-                // A probe inside the scrolling column moves with the form.
-                // Sample its viewport from the stationary dialog instead.
-                d.on_children_prepainted(move |bounds, _, _| {
-                    if let Some(viewport) = bounds.last() {
-                        probe.record("panel-scroll".into(), *viewport);
-                    }
-                })
-            });
+            );
         center()
             .absolute()
             .inset_0()
@@ -507,6 +617,6 @@ impl Studio {
                     .bg(rgba(token_rgba("backdrop")))
                     .on_click(cx.listener(|s, _, w, cx| s.dismiss_panel(w, cx))),
             )
-            .child(card)
+            .child(ws.dialog_focus.enclose("workspace-dialog", card))
     }
 }

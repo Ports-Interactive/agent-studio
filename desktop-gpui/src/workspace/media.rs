@@ -80,7 +80,7 @@ impl Studio {
         let media = &mut self.ws_mut().media;
         media.remember(id, image, cx);
         media.preview = Some(item);
-        self.overlay_focus.focus(w, cx);
+        self.ws_mut().image_focus.enter(w, cx);
         cx.notify()
     }
     fn finish_image_operation(&mut self, owner: &str) -> bool {
@@ -422,7 +422,7 @@ impl Studio {
             let mut thumb = self
                 .action(button, format!("Preview {name}"), cx, move |s, w, cx| {
                     s.ws_mut().media.preview = Some(picture.clone());
-                    s.overlay_focus.focus(w, cx);
+                    s.ws_mut().image_focus.enter(w, cx);
                 })
                 .size(control_px(if owner.is_some() { 62. } else { 92. }))
                 .justify_center()
@@ -486,7 +486,9 @@ impl Studio {
     }
     pub(super) fn dismiss_image(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.ws_mut().media.preview = None;
-        self.overlay_focus.focus(w, cx);
+        if !self.ws_mut().image_focus.restore(w, cx) {
+            self.overlay_focus.focus(w, cx);
+        }
         cx.notify();
     }
     pub(super) fn image_dialog(
@@ -500,6 +502,9 @@ impl Studio {
         let hash = key(item);
         let title = item["name"].as_str().unwrap_or("Image").to_owned();
         let mut card = col()
+            .id("image-dialog")
+            .role(Role::Dialog)
+            .aria_label(title.clone())
             .relative()
             .rounded(radius(13.))
             .border_1()
@@ -514,13 +519,16 @@ impl Studio {
                 row()
                     .w_full()
                     .child(label(title, 14., p.txt).flex_1().min_w_0().truncate())
-                    .child(self.symbol(
-                        "close-picture",
-                        "Close image preview",
-                        "x",
-                        cx,
-                        Self::dismiss_image,
-                    )),
+                    .child(
+                        self.symbol(
+                            "close-picture",
+                            "Close image preview",
+                            "x",
+                            cx,
+                            Self::dismiss_image,
+                        )
+                        .track_focus(&self.ws().image_focus.close),
+                    ),
             );
         if let Some(image) = self.ws().media.originals.get(&hash) {
             card = card.child(
@@ -572,6 +580,6 @@ impl Studio {
                     .bg(rgba(0x000000b5))
                     .on_click(cx.listener(|s, _, w, cx| s.dismiss_image(w, cx))),
             )
-            .child(card)
+            .child(self.ws().image_focus.enclose("image-dialog", card))
     }
 }

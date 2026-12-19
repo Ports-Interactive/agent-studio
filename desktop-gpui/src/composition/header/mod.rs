@@ -24,7 +24,7 @@ use studio_domain::Location;
 
 // A deferred popup or a height-constrained dialog needs the animation on
 // its measured element. An intervening div would lose the available height.
-fn fade(panel: Stateful<Div>, id: &'static str, motion: bool) -> AnyElement {
+fn fade(panel: impl IntoElement + Styled + 'static, id: &'static str, motion: bool) -> AnyElement {
     if !motion {
         return panel.into_any_element();
     }

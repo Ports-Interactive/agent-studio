@@ -1,7 +1,7 @@
 use super::*;
 
 pub(in crate::workspace) struct Navigator {
-    pub(super) focus: FocusHandle,
+    pub(in crate::workspace) focus: FocusHandle,
     pub(super) drawer: gesture::Drawer,
     pub(in crate::workspace) mode: FocusHandle,
     pub(super) tab: FocusHandle,

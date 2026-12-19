@@ -215,14 +215,14 @@ impl Studio {
             Action::Copy => self.copy_workspace_key(cx),
             Action::Confirm(dialog) => {
                 self.ws_mut().administration.state.confirm(dialog);
-                self.overlay_focus.focus(w, cx);
+                self.ws().dialog_focus.close.focus(w, cx);
                 self.administration_fields(w, cx);
             }
             Action::Submit => {
                 if let Some(request) = self.ws_mut().administration.state.save() {
                     self.administration_request(request, w, cx);
                 }
-                self.overlay_focus.focus(w, cx);
+                self.ws().dialog_focus.close.focus(w, cx);
                 self.administration_fields(w, cx);
             }
         }
@@ -235,7 +235,9 @@ impl Studio {
                 ui.release();
                 if ws.panel == Some(Panel::Administration) {
                     ws.panel = None;
-                    self.overlay_focus.focus(w, cx);
+                    if !ws.dialog_focus.restore(w, cx) {
+                        self.overlay_focus.focus(w, cx);
+                    }
                 }
             }
             Dialog::Key if ui.key.is_none() => {
@@ -243,12 +245,13 @@ impl Studio {
                 if let Some(key) = ui.state.key() {
                     ui.key = Some(cx.new(|cx| {
                         TextareaState::new(w, cx)
+                            .private_value()
                             .rows(3)
                             .submit_on_enter(false)
                             .default_value(key.to_owned())
                     }));
                 }
-                self.overlay_focus.focus(w, cx);
+                ws.dialog_focus.close.focus(w, cx);
             }
             _ => {
                 if let Some(picker) = &ui.role {

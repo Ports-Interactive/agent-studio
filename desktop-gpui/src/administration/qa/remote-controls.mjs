@@ -29,6 +29,10 @@ export async function remoteControls(driver) {
     );
     assert.equal(page.context().pages().length, 1);
   };
+  if (process.argv.includes('--leases')) {
+    const { leases } = await import('./leases.mjs');
+    return leases(driver, claude, choose, open);
+  }
   const cancellations = () =>
     [...relay.counts.keys()].filter((key) => /^POST \/v1\/jobs\/[0-9a-f-]+\/cancel$/.test(key));
   const before = new Set(cancellations());

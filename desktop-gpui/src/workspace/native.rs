@@ -15,6 +15,7 @@ use studio_service::storage::{missed_replies, owned_here};
 pub struct Native {
     pub client: Client,
     pub server: bool,
+    pub start_id: Option<String>,
     pub window: super::window::WindowLink,
     writes: mpsc::Sender<Write>,
     events: Sender<Signal>,
@@ -148,9 +149,13 @@ impl Native {
         let environment_id = install(&mut store, &installation)?;
         let server = installation["server"].as_bool().unwrap_or(false);
         let (follow, missed) = recover(&mut store, &client, &environment_id, server)?;
-        if !server {
-            store.desktop_session(&environment_id, &call(&client, "app_session", json!({}))?)?;
-        }
+        let start_id = if server {
+            None
+        } else {
+            let session = call(&client, "app_session", json!({}))?;
+            store.desktop_session(&environment_id, &session)?;
+            session["id"].as_str().map(str::to_owned)
+        };
         let drafts = Drafts::open(call(&client, "load_drafts", json!({}))?, millis())?;
         let (writes, queue) = mpsc::channel();
         let window = super::window::WindowLink::start(path, &client, &events)?;
@@ -188,6 +193,7 @@ impl Native {
         })?;
         let native = Self {
             server,
+            start_id,
             client,
             window,
             writes,

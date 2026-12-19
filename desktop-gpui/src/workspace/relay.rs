@@ -150,7 +150,18 @@ impl Workspace {
             .filter(|(_, task)| !task.remote)
             .map(|(id, _)| id)
             .collect::<Vec<_>>();
-        let _=self.link.send(Command::Presence(json!({"connections":connections,"running":running,"monitoring":self.work.monitored,"accountUpdates":self.live_readings(),"features":["signIn"],"queues":true,"repositories":true})));
+        let mut details = json!({
+            "connections":connections,"running":running,"monitoring":self.work.monitored,
+            "accountUpdates":self.live_readings(),"features":["signIn"],"queues":true,"repositories":true
+        });
+        if let Some(host) = self.native.as_ref() {
+            if host.server {
+                details["features"] = json!(["signIn", "server"]);
+            } else if let Some(start) = host.start_id.as_deref() {
+                details["start"] = start.into();
+            }
+        }
+        let _ = self.link.send(Command::Presence(details));
     }
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn prepare_save(&mut self) {

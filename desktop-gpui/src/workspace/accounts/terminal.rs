@@ -32,15 +32,25 @@ impl Workspace {
     }
 
     pub(in crate::workspace) fn can_add_terminal(&self, env: &str, provider: Provider) -> bool {
-        self.environment == env
-            && self.terminal_client().is_some()
-            && self.store.meta.fleet.offers_terminal(env, provider)
+        let fleet = &self.store.meta.fleet;
+        self.terminal_client().is_some()
+            && if env == self.environment {
+                fleet.offers_terminal(env, provider)
+            } else {
+                fleet.offers_distribution_terminal(&self.environment, env, provider)
+            }
     }
 
     fn owns_terminal(&self, id: &str) -> bool {
         self.store.meta.fleet.connection(id).is_some_and(|c| {
             c.terminal_login()
-                && c.environment_id == self.environment
+                && (c.environment_id == self.environment
+                    || domain::providers::managed_by(
+                        &self.store.meta.fleet,
+                        &self.environment,
+                        &c.environment_id,
+                    )
+                    .is_some())
                 && self.terminal_client().is_some()
         })
     }
@@ -74,6 +84,12 @@ impl Workspace {
             account: connection.account_id.clone(),
             provider: self.provider(id)?,
             permissions: current,
+            distribution: domain::providers::managed_by(
+                &self.store.meta.fleet,
+                &self.environment,
+                &connection.environment_id,
+            )
+            .map(|env| (env.id.clone(), env.string("distribution").to_owned())),
         })
     }
 }
@@ -83,6 +99,7 @@ pub(super) struct Update {
     id: String,
     account: String,
     provider: Provider,
+    distribution: Option<(String, String)>,
     permissions: Option<TerminalPermissions>,
 }
 
@@ -96,6 +113,7 @@ impl Update {
             id,
             account,
             provider,
+            distribution,
             permissions,
         } = self;
         cx.spawn_in(w, async move |weak, app| {
@@ -104,7 +122,22 @@ impl Update {
             let result = app
                 .background_executor()
                 .spawn(async move {
-                    client.set_terminal_permissions(&request, &owner, provider.id(), permissions)
+                    if let Some(place) = distribution {
+                        client.set_distribution_permissions(
+                            &request,
+                            &owner,
+                            provider.id(),
+                            place,
+                            permissions,
+                        )
+                    } else {
+                        client.set_terminal_permissions(
+                            &request,
+                            &owner,
+                            provider.id(),
+                            permissions,
+                        )
+                    }
                 })
                 .await;
             let _ = weak.update_in(app, |s, w, cx| {
@@ -233,9 +266,17 @@ impl Studio {
                 ))
                 .child(label(name, 13., p.txt).flex_1())
             };
+        let distro = matches!(ws.panel.as_ref(),Some(Panel::Add(_,env)) if env!=&ws.environment)
+            || id
+                .and_then(|id| ws.store.meta.fleet.connection(id))
+                .is_some_and(|c| c.environment_id != ws.environment);
         view = view.child(check(
             "use-terminal-login",
-            "Use this computer’s terminal login",
+            if distro {
+                "Use this distribution’s terminal login"
+            } else {
+                "Use this computer’s terminal login"
+            },
             selected.enabled,
             |s| {
                 s.enabled = !s.enabled;

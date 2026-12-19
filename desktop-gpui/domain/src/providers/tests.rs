@@ -147,6 +147,47 @@ fn terminal_reuses_confirmed_identity_then_an_unused_default_label() {
 }
 
 #[test]
+fn distribution_terminal_uses_only_its_explicit_local_host_and_never_borrows() {
+    use crate::accounts::Change;
+    let mut m = with_distribution();
+    let (_, parent) = Change::connect(&mut m, "win", None, "Other", Codex, false).unwrap();
+    let owner = m.fleet.connection(&parent).unwrap().account_id.clone();
+    assert!(
+        Change::connect_distribution_terminal(&mut m, "other", "ubuntu", None, "Wrong", Codex)
+            .is_err()
+    );
+    assert!(
+        Change::connect_distribution_terminal(&mut m, "win", "win", None, "Host", Codex).is_err()
+    );
+    assert!(
+        Change::connect_distribution_terminal(
+            &mut m,
+            "win",
+            "ubuntu",
+            None,
+            "Unsupported",
+            Provider::Gemini
+        )
+        .is_err()
+    );
+    let previous = m.fleet.clone();
+    let (undo, distribution) =
+        Change::connect_distribution_terminal(&mut m, "win", "ubuntu", Some(&owner), "", Codex)
+            .unwrap();
+    let selected = m.fleet.connection(&distribution).unwrap();
+    assert!(selected.terminal_login());
+    assert!(m.fleet.lender(selected).is_none());
+    assert_eq!(m.fleet.login_owner(selected).id, distribution);
+    assert!(!m.fleet.offers_distribution_terminal("win", "ubuntu", Codex));
+    assert!(
+        m.fleet
+            .offers_distribution_terminal("win", "ubuntu", Provider::Claude)
+    );
+    assert!(m.fleet.offers_terminal("win", Codex));
+    undo.rollback(&mut m);
+    assert_eq!(m.fleet, previous);
+}
+#[test]
 fn an_explicit_desktop_login_is_excluded_from_wsl_inheritance_and_lending() {
     use crate::accounts::Change;
     let mut meta = with_distribution();

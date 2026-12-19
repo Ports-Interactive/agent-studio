@@ -196,8 +196,11 @@ impl Studio {
         if terminal && !ws.can_add_terminal(&env, p) {
             return self.account_error("This terminal login is unavailable.".into(), cx);
         }
+        let host = ws.environment.clone();
         let meta = self.ws_mut().store.meta_mut();
-        let result = if terminal {
+        let result = if terminal && env != host {
+            Change::connect_distribution_terminal(meta, &host, &env, account.as_deref(), name, p)
+        } else if terminal {
             Change::connect_terminal(meta, &env, account.as_deref(), name, p)
         } else {
             Change::connect(meta, &env, account.as_deref(), name, p, false)

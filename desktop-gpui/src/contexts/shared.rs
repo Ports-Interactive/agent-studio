@@ -349,9 +349,10 @@ impl Committed {
                 matches!(e.provider, Provider::Codex | Provider::Claude)
                     && e.before.profile == "isolated"
                     && linked(&e.before) != linked(&e.after)
-                    && !fleet
-                        .environment(&e.environment)
-                        .is_some_and(|env| env.platform == "wsl")
+                    && (e.provider == Provider::Claude
+                        || !fleet
+                            .environment(&e.environment)
+                            .is_some_and(|env| env.platform == "wsl"))
             })
             .map(|e| {
                 json!({

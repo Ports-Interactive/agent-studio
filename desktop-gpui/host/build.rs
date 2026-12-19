@@ -256,13 +256,13 @@ fn installed_commands(text: &mut String) {
     // Keep the existing compiler-checked session IDs, stdin transport, cwd and
     // decoder. Replace only the parts opting in to tools and external actions.
     replace_once(text, "if request.tools_enabled() {\n                // The CLI's own feature defaults",
-        "if crate::installed::active() { crate::installed::chat_command(&mut c, \"codex\", runtime)?; } else if request.tools_enabled() {\n                // The CLI's own feature defaults");
+        "if crate::installed::active() { crate::installed::chat_command(&mut c, request, runtime)?; } else if request.tools_enabled() {\n                // The CLI's own feature defaults");
     replace_once(text, "if request.tools_enabled() {\n                c.args([\n                    \"--replay-user-messages\",",
         "if request.tools_enabled() && !crate::installed::active() {\n                c.args([\n                    \"--replay-user-messages\",");
     replace_once(text, "if request.tools_enabled() {\n                if request.agent.plan_mode {",
-        "if crate::installed::active() { crate::installed::chat_command(&mut c, \"claude\", runtime)?; } else if request.tools_enabled() {\n                if request.agent.plan_mode {");
+        "if crate::installed::active() { crate::installed::chat_command(&mut c, request, runtime)?; } else if request.tools_enabled() {\n                if request.agent.plan_mode {");
     replace_once(text, "if request.uses_gemini_acp() {\n                // A chat's session",
-        "if crate::installed::active() { crate::installed::chat_command(&mut c, \"gemini\", runtime)?; } else if request.uses_gemini_acp() {\n                // A chat's session");
+        "if crate::installed::active() { crate::installed::chat_command(&mut c, request, runtime)?; } else if request.uses_gemini_acp() {\n                // A chat's session");
 }
 
 /// Preserve the 1.x save and collision semantics. The adapter changes only the
@@ -476,6 +476,16 @@ fn mirror(from: &Path, to: &Path) {
                         "event == \"terminal\" || (self.kind == Kind::Complete && event.strip_prefix(\"message:\").is_some_and(crate::receipts::message_key))");
                     replace_once(&mut text, "fn validate(&self) -> Result<(), String> {",
                         "pub(super) fn validate(&self) -> Result<(), String> {");
+                },
+                Some("pool.rs") => {
+                    // An installed test's one built-in command needs its own
+                    // process. Never share it with a normal prompt or steer.
+                    replace_once(
+                        &mut text,
+                        r#""autoCompactTokens": request.agent.auto_compact_tokens,"#,
+                        r#""autoCompactTokens": request.agent.auto_compact_tokens,
+        "installedCompact": crate::installed::active() && crate::installed::literal_compact(request),"#,
+                    );
                 },
                 Some("providers.rs") => {
                     text=text.replace("\r\n","\n");

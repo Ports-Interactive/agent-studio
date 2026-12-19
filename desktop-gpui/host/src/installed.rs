@@ -129,9 +129,10 @@ pub(super) const GUIDANCE:&str = "Respond to the supplied conversation only. Do 
 /// CLI transports. Keep external actions and unrestricted execution out of this mode.
 pub(super) fn chat_command(
     cmd: &mut tokio::process::Command,
-    provider: &str,
+    request: &crate::providers::RunRequest,
     runtime: &Path,
 ) -> Result<(), String> {
+    let provider = request.agent.provider.as_str();
     if !account(provider) {
         return Err(REFUSED.into());
     }
@@ -139,27 +140,62 @@ pub(super) fn chat_command(
         "codex" => {
             cmd.args(["app-server", "--stdio"]);
         }
-        "claude" => {
-            cmd.args([
-                "--safe-mode",
-                "--strict-mcp-config",
-                "--tools",
-                "",
-                "--disable-slash-commands",
-                "--permission-mode",
-                "dontAsk",
-                "--replay-user-messages",
-                "--settings",
-                &json!({"disableAllHooks":true,"cleanupPeriodDays":crate::retention::DAYS})
-                    .to_string(),
-            ]);
-        }
+        "claude" => claude_command(cmd, request)?,
         "gemini" => {
             crate::providers::prepare_gemini_agent(runtime)?;
             cmd.args(["acp", "--agent", "agent-studio-chat"]);
         }
         _ => return Err(REFUSED.into()),
     }
+    Ok(())
+}
+
+pub(super) fn literal_compact(request: &crate::providers::RunRequest) -> bool {
+    request.compact
+        && request.agent.provider == "claude"
+        && request.messages.last().is_some_and(|m| {
+            m.role == "user"
+                && m.text == "/compact"
+                && m.skills.is_empty()
+                && m.images.is_empty()
+                && m.mentions.is_empty()
+                && m.artifacts.is_empty()
+                && m.visualizations.is_empty()
+                && m.interim.is_empty()
+        })
+}
+
+fn claude_command(
+    cmd: &mut tokio::process::Command,
+    request: &crate::providers::RunRequest,
+) -> Result<(), String> {
+    // Safe mode suppresses custom commands. --disable-slash-commands
+    // additionally suppresses Claude's own /compact. Permit only that
+    // exact input in a separate, tool-free process on an existing session.
+    if request.compact {
+        if !literal_compact(request)
+            || request
+                .native_session
+                .as_ref()
+                .is_none_or(|session| !session.resumed)
+            || !request.tools_enabled()
+        {
+            return Err("Use Compact context on an existing test chat.".into());
+        }
+    } else {
+        cmd.arg("--disable-slash-commands");
+    }
+    cmd.args([
+        "--safe-mode",
+        "--strict-mcp-config",
+        "--tools",
+        "",
+        "--permission-mode",
+        "dontAsk",
+        "--replay-user-messages",
+        "--settings",
+        &json!({"disableAllHooks":true,"cleanupPeriodDays":crate::retention::DAYS}).to_string(),
+    ]);
     Ok(())
 }
 
@@ -300,4 +336,61 @@ pub(super) async fn prepare_workspace(app: AppHandle, args: &Value) -> Result<Va
     let workspace = json!({"version":3,"preferences":preferences,"fleet":fleet,"conversations":[]});
     crate::save_workspace(app, workspace.clone()).await?;
     Ok(workspace)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::RunRequest;
+
+    fn request(text: &str, compact: bool) -> RunRequest {
+        serde_json::from_value(json!({
+            "runId":uuid::Uuid::new_v4(),
+            "agent":{"provider":"claude","model":"haiku","instructions":""},
+            "messages":[{"role":"user","text":text}],
+            "compact":compact,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn installed_compaction_requires_the_literal_control_and_a_bound_session() {
+        assert!(literal_compact(&request("/compact", true)));
+        for prompt in [
+            "/compact notes",
+            "/compact\n/help",
+            " /compact",
+            "/help",
+            "text",
+        ] {
+            assert!(!literal_compact(&request(prompt, true)));
+        }
+        let mut ordinary = request("/compact", false);
+        assert!(!literal_compact(&ordinary));
+        let mut cmd = tokio::process::Command::new("unused");
+        claude_command(&mut cmd, &ordinary).unwrap();
+        let args: Vec<_> = cmd
+            .as_std()
+            .get_args()
+            .map(|arg| arg.to_str().unwrap())
+            .collect();
+        for flag in [
+            "--safe-mode",
+            "--strict-mcp-config",
+            "--disable-slash-commands",
+        ] {
+            assert!(args.contains(&flag));
+        }
+        assert!(args.windows(2).any(|p| p == ["--tools", ""]));
+        assert!(args
+            .windows(2)
+            .any(|p| p == ["--permission-mode", "dontAsk"]));
+        ordinary.compact = true;
+        assert!(claude_command(&mut cmd, &ordinary).is_err());
+        ordinary.messages[0].role = "assistant".into();
+        assert!(!literal_compact(&ordinary));
+        ordinary.messages[0].role = "user".into();
+        ordinary.agent.provider = "codex".into();
+        assert!(!literal_compact(&ordinary));
+    }
 }

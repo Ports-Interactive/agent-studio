@@ -238,23 +238,34 @@ impl Plan {
                     light::light(prior, None, viewer.pages);
                     light::light(&mut row, Some(prior), viewer.pages);
                 }
-                let current = viewer.chat(&id);
-                if baseline.as_ref() == Some(&row) || current == Some(&row) {
+                // Earlier releases kept photos in the message. Compare the
+                // same bytes in either representation without uploading any
+                // part of the previous workspace during review.
+                let (Ok(current), Ok(baseline), Ok(candidate)) = (
+                    viewer.chat(&id).map(inline::comparable).transpose(),
+                    baseline.as_ref().map(inline::comparable).transpose(),
+                    inline::comparable(&row),
+                ) else {
+                    plan.note(ImportKind::Skipped, title(&row));
+                    continue;
+                };
+                if baseline.as_ref() == Some(&candidate) || current.as_ref() == Some(&candidate) {
                     continue;
                 }
                 let new = current.is_none() && baseline.is_none();
-                let can_replace = match (current, &baseline) {
+                let can_replace = match (&current, &baseline) {
                     (None, None) => aligned,
                     (Some(active), Some(old)) if active == old => {
                         // Never remove existing messages, replace a native run
                         // or change its execution location during a handoff.
                         let earlier = wire::array(&old["messages"]);
-                        wire::array(&row["messages"]).starts_with(earlier)
-                            && row["location"] == old["location"]
-                            && row["worktree"] == old["worktree"]
-                            && row["rewind"] == old["rewind"]
-                            && row["settings"]["provider"] == old["settings"]["provider"]
-                            && row["settings"]["connectionId"] == old["settings"]["connectionId"]
+                        wire::array(&candidate["messages"]).starts_with(earlier)
+                            && candidate["location"] == old["location"]
+                            && candidate["worktree"] == old["worktree"]
+                            && candidate["rewind"] == old["rewind"]
+                            && candidate["settings"]["provider"] == old["settings"]["provider"]
+                            && candidate["settings"]["connectionId"]
+                                == old["settings"]["connectionId"]
                     }
                     _ => false,
                 };

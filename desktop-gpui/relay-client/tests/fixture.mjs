@@ -1,7 +1,7 @@
 // Real relay, entirely transient. No data folder, token, user profile or push service is inherited.
 import { createRelay } from '../../../relay/server.ts';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, readFileSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -80,6 +80,11 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
     }
     if (fault === 'old-storage' && /^\S+ \/v1\/(?:images|drafts)\//.test(route))
       return res.writeHead(404).end('{}');
+    if (
+      fault === 'refuse-picture-cache' &&
+      (route.startsWith('PUT /v1/images/') || route === 'POST /v1/state/patch')
+    )
+      return res.writeHead(503).end('{}');
     if (fault === 'legacy' && route === 'GET /v1/state/manifest')
       return res.writeHead(404).end('{}');
     if (fault === 'legacy-settings' && route === 'GET /v1/state/meta')
@@ -138,6 +143,14 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
       if (!saved.ok) return res.writeHead(503).end('{}');
       await saved.arrayBuffer();
     }
+    if (
+      fault === 'corrupt-picture' &&
+      route.startsWith('GET /v1/images/') &&
+      req.headers['user-agent']?.includes('Mozilla')
+    )
+      return res
+        .writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' })
+        .end(readFileSync(new URL('../../../static/icons/icon-512.png', import.meta.url)));
     if (fault === 'missing-image' && route.startsWith('GET /v1/images/'))
       return res.writeHead(404).end('{}');
     const upstream = request(

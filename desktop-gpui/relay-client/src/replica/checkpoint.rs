@@ -131,6 +131,14 @@ impl Replica {
         if base.is_none() && local.is_none() {
             return Err(Error::Storage);
         }
+        #[cfg(target_family = "wasm")]
+        if base
+            .iter()
+            .chain(local.iter())
+            .any(|chat| inline::present(chat))
+        {
+            self.inline.insert(id.into());
+        }
         self.rows.insert(
             id.into(),
             Row {

@@ -94,6 +94,7 @@ impl Replica {
     }
 
     fn reconcile(&mut self, other: Self) -> Result<()> {
+        self.inline.extend(other.inline);
         let newer = self.revision > other.revision;
         if self.meta_dirty || other.meta_dirty {
             let (before, local, remote) = if self.meta_dirty {
@@ -184,6 +185,9 @@ impl Replica {
             }
             if let Some(copy) = choice.copy {
                 let id = wire::id(&copy)?.to_owned();
+                if inline::present(&copy) {
+                    self.inline.insert(id.clone());
+                }
                 self.edit(&id, Some(copy))?;
                 self.notices.changed.insert(id);
             }

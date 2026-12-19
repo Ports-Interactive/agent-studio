@@ -69,7 +69,14 @@ async function rows(page, origin, entries, mode) {
   );
 }
 
-export async function oldViewer(page, server, id, label = 'Saved in 1.x', reference = false) {
+export async function oldViewer(
+  page,
+  server,
+  id,
+  label = 'Saved in 1.x',
+  reference = false,
+  adapt = null,
+) {
   const host = testDevice(server);
   const read = async () => (await host.call('v1/state/chats', { ids: [id], full: [id] })).chats[0];
   const [{ instanceId, workspaceId, revision }, { meta }, base] = await Promise.all([
@@ -100,10 +107,11 @@ export async function oldViewer(page, server, id, label = 'Saved in 1.x', refere
   const previous = {
     url: server.origin,
     instanceId,
-    base: { ...meta, conversations: [base] },
+    base: { ...meta, conversations: [structuredClone(base)] },
     revisions: { revision },
   };
-  const local = { ...base, title: label };
+  const local = { ...structuredClone(base), title: label };
+  adapt?.(previous.base.conversations[0], local);
   const entries = [
     [key + ':index', JSON.stringify(index)],
     [key + ':chat:' + id, JSON.stringify(local)],

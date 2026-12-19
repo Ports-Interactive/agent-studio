@@ -27,6 +27,8 @@ pub(crate) mod handoff;
 #[cfg(not(target_family = "wasm"))]
 pub use baseline::{Baseline, BaselineRead};
 mod incremental;
+#[cfg(any(test, target_family = "wasm"))]
+mod inline;
 mod legacy;
 #[cfg(target_family = "wasm")]
 mod viewer;
@@ -100,6 +102,8 @@ pub struct Replica {
     generation: String,
     #[cfg(target_family = "wasm")]
     cache_stamp: Option<String>,
+    #[cfg(target_family = "wasm")]
+    inline: BTreeSet<String>,
     base_meta: Arc<Value>,
     meta: Arc<Value>,
     meta_revision: Option<u64>,
@@ -132,6 +136,8 @@ impl Replica {
             generation: relay.epoch().into(),
             #[cfg(target_family = "wasm")]
             cache_stamp: None,
+            #[cfg(target_family = "wasm")]
+            inline: BTreeSet::new(),
             base_meta: meta.clone(),
             meta,
             meta_revision: None,
@@ -330,6 +336,10 @@ impl Replica {
     fn write_chat(&mut self, chat: Value, editor: bool) -> Result<()> {
         let mut chat = wire::chat(chat)?;
         let id = wire::id(&chat)?.to_owned();
+        #[cfg(target_family = "wasm")]
+        if (!editor || !self.rows.contains_key(&id)) && inline::present(&chat) {
+            self.inline.insert(id.clone());
+        }
         if self.light
             && let Some(base) = self.rows.get(&id).and_then(|row| row.base.as_deref())
         {
@@ -474,6 +484,10 @@ impl Replica {
         if (self.light && revision.light != 1) || (self.pages && revision.pages != 1) {
             return Err(Error::Unsupported);
         }
+        #[cfg(target_family = "wasm")]
+        if revision.images == 1 && !self.inline.is_empty() {
+            self.reference_photos(relay).await?;
+        }
         self.notices.workflows = revision.workflows;
         self.notices.more = false;
         self.notices.retry = false;
@@ -593,6 +607,10 @@ impl Replica {
         }
         if let Some(copy) = result.copy {
             let id = wire::id(&copy)?.to_owned();
+            #[cfg(target_family = "wasm")]
+            if inline::present(&copy) {
+                self.inline.insert(id.clone());
+            }
             self.edit(&id, Some(copy))?;
             self.notices.changed.insert(id);
         }

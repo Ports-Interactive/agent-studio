@@ -62,6 +62,8 @@ fn viewer(live: &[Value]) -> Replica {
         generation: "test".into(),
         #[cfg(target_family = "wasm")]
         cache_stamp: None,
+        #[cfg(target_family = "wasm")]
+        inline: BTreeSet::new(),
     }
 }
 
@@ -87,6 +89,51 @@ fn index(v: &Replica, base: &[Value], local: &[Value]) -> Source {
             .map(|item| (wire::id(item).unwrap().to_owned(), item.to_string()))
             .collect(),
         ..Default::default()
+    }
+}
+
+#[test]
+fn review_compares_relay_references_to_old_bytes_without_converting_the_source() {
+    use crate::images::image_hash;
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let data = b"\x89PNG\r\n\x1a\nreview";
+    let mut prior = row("Earlier");
+    let image =
+        json!({"id":id(),"name":"saved.png","mediaType":"image/png","data":STANDARD.encode(data)});
+    prior["messages"][0]["role"] = "user".into();
+    prior["messages"][0]["images"] = json!([image]);
+    let mut current = prior.clone();
+    current["messages"][0]["images"][0] = json!({"id":image["id"],"name":"saved.png",
+        "mediaType":"image/png","hash":image_hash(data),"bytes":data.len()});
+    let v = viewer(&[current.clone()]);
+    let mut edited = prior.clone();
+    edited["title"] = "Edited in 1.x".into();
+    let source = index(
+        &v,
+        std::slice::from_ref(&prior),
+        std::slice::from_ref(&edited),
+    );
+    let before = source.stamp();
+    let plan = Plan::collect(&source, &v).unwrap();
+    assert_eq!(plan.items[0].kind, ImportKind::UpdateChat);
+    let key = wire::id(&edited).unwrap();
+    assert_eq!(plan.chats[key], edited);
+    assert_eq!(v.chat(key), Some(&current));
+    assert_eq!(source.stamp(), before);
+    let mut different = edited.clone();
+    for data in [
+        STANDARD.encode(b"\x89PNG\r\n\x1a\nother"),
+        "not an image".into(),
+    ] {
+        different["messages"][0]["images"][0]["data"] = data.into();
+        let source = index(
+            &v,
+            std::slice::from_ref(&prior),
+            std::slice::from_ref(&different),
+        );
+        let plan = Plan::collect(&source, &v).unwrap();
+        assert_eq!(plan.items[0].kind, ImportKind::Skipped);
+        assert!(plan.chats.is_empty());
     }
 }
 

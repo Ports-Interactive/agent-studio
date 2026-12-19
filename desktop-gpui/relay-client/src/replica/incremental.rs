@@ -190,6 +190,10 @@ impl Replica {
             let (latest, chats) = page.checked(relay, &ids).await?;
             manifest = latest;
             for (id, chat) in chats {
+                #[cfg(target_family = "wasm")]
+                if head.images != 1 && inline::present(&chat) {
+                    self.inline.insert(id.clone());
+                }
                 self.take_chat(&id, Some(chat), Some(manifest.chats[&id]))?;
             }
         }

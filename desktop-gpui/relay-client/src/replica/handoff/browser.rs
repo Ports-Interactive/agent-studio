@@ -331,6 +331,7 @@ impl Replica {
         self.guard(relay)?;
         self.cache_stamp = Some(stamp);
         self.rows = staged.rows;
+        self.inline.extend(staged.inline);
         self.changed = staged.changed;
         self.meta = staged.meta;
         self.meta_dirty = staged.meta_dirty;

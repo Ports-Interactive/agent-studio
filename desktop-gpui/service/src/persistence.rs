@@ -164,6 +164,7 @@ impl Controller {
             self.schedule(true);
         }
         self.reconcile()?;
+        self.advance_comparisons()?;
         self.settle_requests()
     }
 

@@ -16,6 +16,7 @@ struct Active {
 }
 struct Start {
     run: Run,
+    connection: Option<studio_domain::Connection>,
     revision: u64,
     deadline: Instant,
 }
@@ -229,6 +230,10 @@ impl Controller {
     }
 
     pub fn finished(&mut self, id: &str, answer: Answer) -> ResultOf<()> {
+        self.close_turn(id, answer, true)
+    }
+
+    fn close_turn(&mut self, id: &str, answer: Answer, dispatched: bool) -> ResultOf<()> {
         let Some(task) = self.turns.active.remove(id) else {
             return Ok(());
         };
@@ -251,10 +256,13 @@ impl Controller {
                 error,
                 Some(task.started.elapsed().as_millis() as u64),
                 millis(),
-            ) && status == Status::Error
-                && task.local
-            {
-                self.plan_limit(&chat);
+            ) {
+                if status == Status::Error && task.local {
+                    self.plan_limit(&chat);
+                }
+                if dispatched {
+                    self.comparison_done(&chat, id);
+                }
             }
         }
         self.schedule(true);
@@ -266,6 +274,12 @@ impl Controller {
         self.turns
             .track(&run.run_id, self.local(&run.connection_id))?;
         self.turns.waiting.push(Start {
+            connection: self
+                .store
+                .meta
+                .fleet
+                .connection(&run.connection_id)
+                .cloned(),
             run,
             revision: self.store.revision(),
             deadline: Instant::now() + Duration::from_secs(10),
@@ -295,11 +309,21 @@ impl Controller {
                 Err("The new reply could not be saved.".into())
             } else if self.store.owner(&id) != Some(run.chat.id.as_str()) {
                 Err("The conversation changed before the reply started.".into())
+            } else if entry.connection.as_ref()
+                != self.store.meta.fleet.connection(&run.connection_id)
+            {
+                Err("The account changed before the reply started.".into())
+            } else if self.turns.active.get(&id).is_some_and(|task| task.local)
+                && (!self.local(&run.connection_id)
+                    || !self.authenticated(&run.connection_id)
+                    || run.environment_id != self.environment)
+            {
+                Err("The local account changed before the reply started.".into())
             } else {
                 self.bridge.send(Command::Run(run))
             };
             if let Err(message) = result {
-                self.finished(&id, Err(message))?;
+                self.close_turn(&id, Err(message), false)?;
             }
         }
         Ok(())

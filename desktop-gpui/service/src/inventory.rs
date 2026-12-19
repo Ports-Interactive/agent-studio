@@ -231,7 +231,7 @@ mod tests {
                 id: id.to_string(),
                 account_id: "account".into(),
                 environment_id: "computer".into(),
-                profile: "terminal".into(),
+                profile: "existing".into(),
                 extra: Default::default(),
             });
             current.statuses.insert(id.into(), json!({"auth":"ready"}));
@@ -239,7 +239,7 @@ mod tests {
         }
         let mut after = before.clone();
         after.connections.retain(|c| c.id != "removed");
-        after.connections[1].profile = "managed".into();
+        after.connections[1].profile = "isolated".into();
         after.connections[2].account_id = "new".into();
         current.recheck_owners(&before, &after);
         assert_eq!(current.statuses.len(), 1);

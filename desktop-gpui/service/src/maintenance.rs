@@ -4,7 +4,6 @@
 use super::*;
 use application::Controller;
 use studio_domain::{Fleet, Provider, compaction as sizes};
-use studio_repositories::ComparisonIndex;
 use studio_usage::{self as quota, UsageReadings};
 use studio_workflow::WorkflowIndex;
 
@@ -275,11 +274,9 @@ impl Controller {
         for id in self.maintenance.limits.iter().cloned().collect::<Vec<_>>() {
             self.limit_step(&id)?;
         }
-        if !self.maintenance.idle.is_empty()
-            && let Ok(comparisons) = ComparisonIndex::read(&self.store.meta)
-        {
+        if !self.maintenance.idle.is_empty() {
             for id in self.maintenance.idle.iter().cloned().collect::<Vec<_>>() {
-                if comparisons.of(&id).is_none() {
+                if self.sequences.can_idle(&id) {
                     self.idle_step(&id)?;
                 }
             }

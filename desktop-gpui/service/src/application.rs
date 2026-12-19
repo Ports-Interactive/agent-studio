@@ -26,6 +26,7 @@ pub(crate) struct Controller {
     pub inventory: Inventory,
     pub maintenance: maintenance::Maintenance,
     pub turns: Turns,
+    pub sequences: comparisons::Sequences,
     pub flows: Workflows,
     pub unclaimed: UnclaimedReplies,
     pub reconnect: Option<Instant>,
@@ -81,6 +82,7 @@ pub(crate) fn run(service: Service) -> ResultOf<()> {
         WorkflowService::desktop(client.clone(), environment.clone(), bridge.sessions());
     let seed = store.seed();
     let mut maintenance = maintenance::Maintenance::default();
+    let sequences = comparisons::Sequences::load(&store.meta);
     maintenance.record(&seed);
     bridge.send(Command::Seed(seed.clone()))?;
     store.mark_published(seed.revision);
@@ -99,6 +101,7 @@ pub(crate) fn run(service: Service) -> ResultOf<()> {
         inventory: Inventory::default(),
         maintenance,
         turns: Turns::default(),
+        sequences,
         flows: Workflows::new(workflows),
         unclaimed: UnclaimedReplies::default(),
         reconnect: None,
@@ -208,18 +211,23 @@ impl Controller {
             } => {
                 self.ready = false;
                 self.maintenance.reset();
+                self.sequences = comparisons::Sequences::load(&self.store.meta);
                 self.unclaimed = UnclaimedReplies::default();
                 // The bridge handles transient outages. A rejected or rotated
                 // key needs a new restore attempt from the service file.
                 self.reconnect = Some(Instant::now() + Duration::from_secs(10));
             }
             E::SyncStatus(status) => {
+                self.sequences
+                    .sync_status(status.remaining, status.fleet_conflict);
                 let was_synced = self.maintenance.synced;
                 self.maintenance.synced = status.synced_at.is_some()
                     && !status.fleet_conflict
                     && status.problem.is_none();
                 if self.maintenance.synced && !was_synced {
+                    self.sequences.live = true;
                     self.reconcile()?;
+                    self.advance_comparisons()?;
                 }
             }
             E::Ready { environment_id, .. } => {
@@ -249,6 +257,10 @@ impl Controller {
                 for edit in drafts {
                     staged.received(edit)?;
                 }
+                let finished = upsert
+                    .iter()
+                    .filter_map(|chat| self.sequences.transition(&self.store, chat))
+                    .collect::<Vec<_>>();
                 for chat in &upsert {
                     self.unclaimed.observe(chat);
                 }
@@ -258,6 +270,20 @@ impl Controller {
                 for id in remove {
                     if self.store.get(&id).is_none() {
                         self.maintenance.remove(&id);
+                        self.sequences.removed(&id);
+                    }
+                }
+                if shared.is_some()
+                    && before.get("comparisons") != self.store.meta.get("comparisons")
+                {
+                    self.sequences.update(&self.store.meta);
+                }
+                for (chat, run) in self.sequences.arrived(&self.store) {
+                    self.comparison_done(&chat, &run);
+                }
+                for (chat, run) in finished {
+                    if !self.sequences.hold_partial(&self.store, &chat, &run) {
+                        self.comparison_done(&chat, &run);
                     }
                 }
                 self.drafts = staged;
@@ -284,17 +310,16 @@ impl Controller {
             E::Finished { run_id, result } => self.finished(&run_id, result)?,
             E::ReplyChecked { check, absent } => {
                 let confirmed = absent && self.ready && !self.turns.has(&check.key.run);
-                if self
-                    .unclaimed
-                    .checked(
-                        check,
-                        confirmed,
-                        &mut self.store,
-                        &self.environment,
-                        Instant::now(),
-                    )
-                    .is_some()
-                {
+                if let Some(key) = self.unclaimed.checked(
+                    check,
+                    confirmed,
+                    &mut self.store,
+                    &self.environment,
+                    Instant::now(),
+                ) {
+                    if self.sequences.live {
+                        self.comparison_done(&key.chat, &key.run);
+                    }
                     self.schedule(true);
                 }
             }

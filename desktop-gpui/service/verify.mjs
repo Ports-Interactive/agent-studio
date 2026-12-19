@@ -613,6 +613,139 @@ async function automaticTurns(environment, codex) {
   );
 }
 
+function comparison(meta, connections, overrides = {}) {
+  const chats = connections.map((connection, n) => {
+    const chat = emptyChat('codex', connection);
+    chat.title = 'Service comparison';
+    chat.messages = [
+      {
+        id: randomUUID(),
+        role: 'user',
+        status: 'complete',
+        createdAt: chat.createdAt,
+        blocks: [{ type: 'markdown', text: 'Compare the synthetic examples' }],
+      },
+    ];
+    if (n === 0)
+      chat.messages.push({
+        id: randomUUID(),
+        runId: randomUUID(),
+        role: 'assistant',
+        settings: chat.settings,
+        status: 'running',
+        blocks: [],
+        createdAt: chat.createdAt,
+      });
+    return chat;
+  });
+  const now = new Date().toISOString();
+  (meta.comparisons ??= []).push({
+    id: randomUUID(),
+    createdAt: now,
+    at: now,
+    isolation: 'standalone',
+    oneAtATime: true,
+    runs: chats.map((c) => ({ conversationId: c.id })),
+    ...overrides,
+  });
+  return chats;
+}
+
+async function sequentialComparisons(environment, connection) {
+  const count = calls();
+  // An old, already completed comparison is still waiting when restored.
+  // A cold load alone never constitutes a new completion.
+  const { meta } = await peer.call('v1/state/meta');
+  const computerId = randomUUID();
+  const remote = randomUUID();
+  meta.fleet.computers.push({ id: computerId, name: 'Other fixture' });
+  meta.fleet.environments.push({
+    id: peer.environment,
+    name: 'Remote',
+    platform: 'linux',
+    computerId,
+  });
+  meta.fleet.connections.push({
+    id: remote,
+    environmentId: peer.environment,
+    accountId: connection.accountId,
+    profile: connection.profile,
+  });
+  const cold = comparison(meta, [remote, connection.id]);
+  cold[0].messages[1].status = 'complete';
+  assert(!(await patch(cold, meta)).conflict);
+  relay.counts.clear();
+  const first = start();
+  await until(() => relay.counts.get('POST /v1/heartbeat'), 'the comparison service');
+  await until(
+    async () =>
+      disk(cold[1].id) &&
+      (await online(environment))?.connections.some(
+        (c) => c.connectionId === connection.id && c.auth === 'ready',
+      ),
+    'restore comparison history',
+  );
+
+  // Publish four active remote leads. Only one comparison is sequential,
+  // intact and waiting on this computer. It has two successive local turns.
+  const current = (await peer.call('v1/state/meta')).meta;
+  const serial = comparison(current, [remote, connection.id, connection.id]);
+  const elsewhere = comparison(current, [remote, remote, connection.id]);
+  const parallel = comparison(current, [remote, connection.id], { oneAtATime: false });
+  const removed = comparison(current, [remote, connection.id], {
+    removed: new Date().toISOString(),
+  });
+  const groups = [serial, elsewhere, parallel, removed];
+  assert(!(await patch(groups.flat(), current)).conflict);
+  await until(
+    () => groups.every((g) => disk(g[0].id)?.messages[1]?.status === 'running'),
+    'observed live comparison leads',
+  );
+  assert.equal(calls(), count);
+  const leads = groups.map(([lead]) => {
+    lead.messages[1].status = 'complete';
+    lead.messages[1].blocks = [{ type: 'markdown', text: 'Result from the other fixture' }];
+    lead.updatedAt = new Date().toISOString();
+    return lead;
+  });
+  assert(!(await patch(leads)).conflict);
+  for (const expected of serial.slice(1)) {
+    const final = await until(async () => {
+      const found = await read(expected.id);
+      return found?.messages[1]?.status === 'complete' && found;
+    }, 'a local sequential comparison result');
+    assert.equal(final.messages.length, 2);
+    assert.equal(final.messages[1].blocks.at(-1).text, 'Codex answer');
+    assert.equal(disk(expected.id).messages[1].id, final.messages[1].id);
+  }
+  const waiting = [cold[1], elsewhere[1], elsewhere[2], parallel[1], removed[1]];
+  for (const chat of waiting) {
+    assert.equal(disk(chat.id).messages.length, 1);
+    assert.equal((await read(chat.id)).messages.length, 1);
+  }
+  assert.equal(calls(), count + 2);
+  await first.stop();
+
+  // Replay the exact same terminal rows through a fresh process.
+  assert(!(await patch(leads)).conflict);
+  relay.counts.clear();
+  const restored = start();
+  await until(() => relay.counts.get('POST /v1/heartbeat'), 'a fresh comparison host');
+  await until(
+    async () =>
+      (await online(environment))?.connections.some(
+        (c) => c.connectionId === connection.id && c.auth === 'ready',
+      ),
+    'the restored local comparison account',
+  );
+  await restored.stop();
+  assert.equal(calls(), count + 2);
+  for (const chat of waiting) assert.equal(disk(chat.id).messages.length, 1);
+  console.log(
+    'Sequential comparisons advanced across computers, preserved ownership and never replayed history.',
+  );
+}
+
 async function workflow(environment, connectionId) {
   const now = new Date().toISOString();
   const name = 'Create a note';
@@ -810,6 +943,7 @@ try {
   }
   assert.equal(calls(), 5, 'A restored service cannot dispatch the completed turn again.');
   await automaticTurns(install.id, connection.id);
+  await sequentialComparisons(install.id, connection);
   for (const name of readdirSync(profile, { recursive: true }).filter(
     (file) => file.endsWith('.json') || file.endsWith('.jsonl'),
   )) {

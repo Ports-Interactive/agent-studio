@@ -208,6 +208,7 @@ struct Connection {
     binding: Binding,
     environment: String,
     active: AtomicBool,
+    image_store: AtomicBool,
     initial: Revision,
     workflow_changes: Mutex<WorkflowChanges>,
 }
@@ -265,6 +266,7 @@ impl Relay {
             binding,
             environment: environment.into(),
             active: AtomicBool::new(true),
+            image_store: AtomicBool::new(initial.images == 1),
             workflow_changes: Mutex::new(WorkflowChanges {
                 revision: initial.workflows,
                 listeners: Vec::new(),
@@ -284,6 +286,12 @@ impl Relay {
 
     pub fn initial_revision(&self) -> &Revision {
         &self.0.initial
+    }
+
+    /// Shared with remote job dispatch and uploads. A relay upgrade or
+    /// downgrade can change feature support without changing the binding.
+    pub fn stores_images(&self) -> bool {
+        self.0.image_store.load(Ordering::Acquire)
     }
 
     /// Each subscriber receives the newest changed workflow revision discovered
@@ -400,6 +408,9 @@ impl Relay {
         };
         self.verify_binding(&revision.instance_id, Some(&revision.workspace_id))
             .await?;
+        self.0
+            .image_store
+            .store(revision.images == 1, Ordering::Release);
         let mut changes = self.0.workflow_changes.lock().unwrap();
         if let Some(id) = revision.workflows
             && changes.revision.replace(id) != Some(id)

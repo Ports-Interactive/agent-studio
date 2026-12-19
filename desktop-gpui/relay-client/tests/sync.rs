@@ -327,6 +327,84 @@ async fn disconnected_drafts_converge_and_a_lost_write_receipt_does_not_duplicat
 }
 
 #[tokio::test]
+async fn draft_and_image_storage_can_be_added_or_removed_on_a_bound_relay() {
+    let mut server = Fixture::start();
+    server.command("old-storage");
+    let (relay, mut replica) = device(&server).await;
+    let shared = relay.clone();
+    let plain = chat("Plain chat");
+    let mut photo = chat("Keep the photo local");
+    let bytes = b"\x89PNG\r\n\x1a\nsynthetic".to_vec();
+    let image = image_reference("photo.png", &bytes).unwrap();
+    let hash = image["hash"].as_str().unwrap();
+    let key = format!("chat:{}", plain["id"].as_str().unwrap());
+    let id = photo["id"].as_str().unwrap().to_owned();
+    photo["messages"][0]["images"] = json!([image]);
+    replica.put_chat(photo.clone()).unwrap();
+    replica.put_chat(plain.clone()).unwrap();
+    replica
+        .put_draft(&key, "Local draft", &Value::Null)
+        .unwrap();
+    settle(&mut replica, &relay).await;
+    assert!(!shared.stores_images());
+    assert_eq!(
+        shared.attach_image("photo.png", bytes.clone()).await,
+        Err(Error::Unsupported)
+    );
+    assert_eq!(relay.read_chat(&id).await.unwrap(), None);
+    assert_eq!(
+        relay
+            .read_chat(plain["id"].as_str().unwrap())
+            .await
+            .unwrap(),
+        Some(plain)
+    );
+    assert!(replica.image_hold().old_relay);
+    assert_eq!(replica.drafts().next().unwrap()["text"], "Local draft");
+    let counts = server.command("counts");
+    for route in [
+        "POST /v1/drafts/read",
+        "POST /v1/drafts/write",
+        "POST /v1/images/missing",
+    ] {
+        assert!(counts.get(route).is_none());
+    }
+
+    server.command("normal");
+    settle(&mut replica, &relay).await;
+    assert!(shared.stores_images());
+    let loaded = shared
+        .attach_image("photo.png", bytes.clone())
+        .await
+        .unwrap();
+    assert_eq!(loaded["hash"], hash);
+    settle(&mut replica, &relay).await;
+    assert_eq!(relay.read_chat(&id).await.unwrap(), Some(photo.clone()));
+    let (peer, mut other) = device(&server).await;
+    settle(&mut other, &peer).await;
+    assert_eq!(other.drafts().next().unwrap()["text"], "Local draft");
+    assert_eq!(peer.download_image(hash).await.unwrap(), bytes);
+
+    // The previous publication proved this hash was present. A downgraded
+    // server still must not receive a new edit referring to the cached hash.
+    server.command("old-storage");
+    let mut change = photo.clone();
+    change["title"] = "After downgrade".into();
+    replica.put_chat(change.clone()).unwrap();
+    replica.put_draft(&key, "", &Value::Null).unwrap();
+    settle(&mut replica, &relay).await;
+    assert!(replica.image_hold().old_relay);
+    assert!(!shared.stores_images());
+    assert_eq!(relay.read_chat(&id).await.unwrap(), Some(photo));
+    server.command("normal");
+    settle(&mut replica, &relay).await;
+    settle(&mut other, &peer).await;
+    assert!(!replica.image_hold().waiting());
+    assert_eq!(relay.read_chat(&id).await.unwrap(), Some(change));
+    assert_eq!(other.drafts().count(), 0);
+}
+
+#[tokio::test]
 async fn image_hold_affects_only_the_chat_that_needs_it() {
     let server = Fixture::start();
     let (relay, mut replica) = device(&server).await;

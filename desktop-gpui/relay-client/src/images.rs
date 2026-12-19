@@ -62,6 +62,9 @@ impl Relay {
         if hashes.is_empty() {
             return Ok(Vec::new());
         }
+        if !self.stores_images() {
+            return Err(Error::Unsupported);
+        }
         for hash in hashes {
             check_hash(hash)?;
         }
@@ -87,9 +90,6 @@ impl Relay {
         if hashes.is_empty() {
             return Ok(());
         }
-        if self.initial_revision().images != 1 {
-            return Err(Error::Unsupported);
-        }
         if self
             .missing_images(&hashes.into_iter().collect::<Vec<_>>())
             .await?
@@ -106,6 +106,9 @@ impl Relay {
         if image_type(&bytes).is_none() || image_hash(&bytes) != hash {
             return Err(Error::Integrity);
         }
+        if !self.stores_images() {
+            return Err(Error::Unsupported);
+        }
         let reply: Value = self
             .request("PUT", &format!("v1/images/{hash}"), Body::Bytes(bytes))
             .await?
@@ -119,6 +122,9 @@ impl Relay {
 
     pub async fn download_image(&self, hash: &str) -> Result<Vec<u8>> {
         check_hash(hash)?;
+        if !self.stores_images() {
+            return Err(Error::Unsupported);
+        }
         let bytes = self
             .request("GET", &format!("v1/images/{hash}"), Body::Empty)
             .await?

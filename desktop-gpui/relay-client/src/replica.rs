@@ -464,6 +464,11 @@ impl Replica {
     pub async fn poll(&mut self, relay: &Relay) -> Result<Changes> {
         self.before_network(relay).await?;
         let revision = relay.revision().await?;
+        if revision.images != 1 {
+            // A formerly known image is not evidence that an older server
+            // can accept a reference. Recheck every hash on its next upgrade.
+            self.uploaded.clear();
+        }
         if (self.light && revision.light != 1) || (self.pages && revision.pages != 1) {
             return Err(Error::Unsupported);
         }

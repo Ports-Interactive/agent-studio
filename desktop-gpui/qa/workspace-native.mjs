@@ -583,6 +583,10 @@ async function paired() {
       const { seedPairedLimits } = await import('./limits.mjs');
       await seedPairedLimits({ profile, send, press, until, saved, shutdown, start });
     }
+    if (process.argv.includes('--relay-versions')) {
+      const { prepareVersions } = await import('../src/administration/qa/versions.mjs');
+      await prepareVersions({ relay, press, send, attachments, until });
+    }
     await pairDesktop(relay);
     if (process.argv.includes('--idle-compact')) {
       assert(!fixture, 'Requires an isolated workspace');
@@ -591,6 +595,11 @@ async function paired() {
         raw: text => desktop.type(handle,text,10),
         until: async (...args) => { await until(...args); return frame.state; } });
       return;
+    }
+    if (process.argv.includes('--relay-versions') && !process.argv.includes('--web-only')) {
+      const { desktopVersions } = await import('../src/administration/qa/versions.mjs');
+      await desktopVersions({ relay, press, saved, shot, until });
+      if (process.argv.includes('--native-only')) return;
     }
     if (process.argv.includes('--relay-lifecycle') && !process.argv.includes('--web-only')) {
       const { desktopLifecycle } = await import('../src/administration/qa/lifecycle.mjs');
@@ -1152,6 +1161,7 @@ try {
     balance || viewerRevisions || process.argv.includes('--administration') || process.argv.includes('--sync-recovery') ||
     process.argv.includes('--relay-lifecycle') ||
     process.argv.includes('--relay-jobs') ||
+    process.argv.includes('--relay-versions') ||
     process.argv.includes('--instructions') || process.argv.includes('--compaction') ||
     process.argv.includes('--idle-compact') || process.argv.includes('--queue') || process.argv.includes('--takeover') ||
     process.argv.includes('--persistent') ||
@@ -1344,6 +1354,7 @@ try {
         '--sync-recovery',
         '--relay-lifecycle',
         '--relay-jobs',
+      '--relay-versions',
         '--portability',
         '--screens',
         '--reports',

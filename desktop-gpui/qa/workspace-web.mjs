@@ -268,6 +268,7 @@ export async function exerciseViewer(desktop) {
       await until((s) => !s.preview, 'Close image');
     };
     try {
+      if (process.argv.includes('--relay-versions')) relay.fault = 'old-storage';
       await page.goto(relay.origin + '/?qa=1');
       await until(
         (s) => s.relay === 'Disconnected' && s.controls?.pair,
@@ -302,6 +303,12 @@ export async function exerciseViewer(desktop) {
         'Receive fleet',
       );
       await screen('welcome');
+      if (process.argv.includes('--relay-versions')) {
+        const { viewerVersions } = await import('../src/administration/qa/versions.mjs');
+        await viewerVersions({ relay, name, page, desktop, press: button, shot: screen, until, state, type });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--relay-jobs')) {
         const { remoteJobs } = await import('../src/administration/qa/jobs.mjs');
         await remoteJobs({ relay, name, desktop, press: button, shot: screen, until, type });

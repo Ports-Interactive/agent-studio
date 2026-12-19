@@ -72,6 +72,8 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
       fault = '';
       return res.writeHead(503).end('{}');
     }
+    if (fault === 'old-storage' && /^\S+ \/v1\/(?:images|drafts)\//.test(route))
+      return res.writeHead(404).end('{}');
     if (fault === 'legacy' && route === 'GET /v1/state/manifest')
       return res.writeHead(404).end('{}');
     if (fault === 'legacy-settings' && route === 'GET /v1/state/meta')
@@ -145,19 +147,24 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
         if (
           response.statusCode === 200 &&
           route === 'GET /v1/state/revision' &&
-          fault === 'changed-instance'
+          (fault === 'changed-instance' || fault === 'old-storage')
         ) {
-          fault = '';
+          const replace = fault === 'changed-instance';
+          if (replace) fault = '';
           let body = '';
           response.setEncoding('utf-8');
           response.on('data', (chunk) => {
             body += chunk;
           });
-          response.on('end', () =>
-            res
-              .writeHead(200, { 'Content-Type': 'application/json' })
-              .end(JSON.stringify({ ...JSON.parse(body), instanceId: randomUUID() })),
-          );
+          response.on('end', () => {
+            const data = JSON.parse(body);
+            if (replace) data.instanceId = randomUUID();
+            else {
+              delete data.images;
+              delete data.drafts;
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+          });
           return;
         }
         if (
@@ -314,7 +321,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (line === 'original') await relay.replacement(false);
       if (line === 'offline') relay.offline = true;
       if (line === 'online') relay.offline = false;
-      if (['legacy', 'legacy-settings', 'conflict', 'lose-draft', 'omit-chat'].includes(line))
+      if (
+        [
+          'legacy',
+          'legacy-settings',
+          'conflict',
+          'lose-draft',
+          'omit-chat',
+          'old-storage',
+        ].includes(line)
+      )
         relay.fault = line;
       if (line === 'lose-workflow' || line === 'fail-workflow') relay.fault = line;
       if (['no-administration', 'administration-unavailable', 'normal'].includes(line))

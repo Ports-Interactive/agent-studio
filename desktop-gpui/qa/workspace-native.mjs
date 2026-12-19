@@ -588,6 +588,10 @@ async function paired() {
       const { seedPairedLimits } = await import('./limits.mjs');
       await seedPairedLimits({ profile, send, press, until, saved, shutdown, start });
     }
+    if (process.argv.includes('--viewer-handoff')) {
+      const { beforeTransfer } = await import('../src/administration/qa/transfer.mjs');
+      await beforeTransfer({ press, send, until });
+    }
     if (process.argv.includes('--relay-versions')) {
       const { prepareVersions } = await import('../src/administration/qa/versions.mjs');
       await prepareVersions({ relay, press, send, attachments, until });
@@ -1173,6 +1177,7 @@ try {
     process.argv.includes('--instructions') || process.argv.includes('--compaction') ||
     process.argv.includes('--idle-compact') || process.argv.includes('--queue') || process.argv.includes('--takeover') ||
     process.argv.includes('--persistent') ||
+    process.argv.includes('--viewer-handoff') ||
     process.argv.includes('--folders') ||
     process.argv.includes('--composition') ||
     process.argv.includes('--contexts') ||
@@ -1364,6 +1369,7 @@ try {
         '--relay-lifecycle',
         '--relay-jobs',
       '--relay-versions',
+      '--viewer-handoff',
         '--portability',
         '--screens',
         '--reports',

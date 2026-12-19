@@ -303,6 +303,12 @@ export async function exerciseViewer(desktop) {
         'Receive fleet',
       );
       await screen('welcome');
+      if (process.argv.includes('--viewer-handoff')) {
+        const { transfer } = await import('../src/administration/qa/transfer.mjs');
+        await transfer({ relay, name, page, desktop, press: button, shot: screen, until });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--relay-versions')) {
         const { viewerVersions } = await import('../src/administration/qa/versions.mjs');
         await viewerVersions({ relay, name, page, desktop, press: button, shot: screen, until, state, type });

@@ -12,6 +12,8 @@ use std::{
 use studio_domain::{Chat, Patch, Run};
 use studio_relay::administration as admin;
 pub use studio_relay::{Binding, ConnectionStatus, Presence, Relay};
+#[cfg(target_family = "wasm")]
+pub use studio_relay::{ImportKind, ViewerReview};
 
 /// UI notifications are coalesced across idle revision polls. Titles and
 /// backup destinations belong in the user's window, never in diagnostics.
@@ -323,6 +325,36 @@ impl Bridge {
     }
     pub fn send(&self, command: Command) -> Result<(), String> {
         self.0.send(command)
+    }
+
+    /// Passing no review checks the 1.x browser cache on request. Pass that
+    /// exact review to import the selected changes. Dropping the returned
+    /// future cancels a pending import before its cache transaction.
+    #[cfg(target_family = "wasm")]
+    pub fn viewer_changes(
+        &self,
+        review: Option<Box<ViewerReview>>,
+    ) -> impl Future<Output = studio_relay::Result<Option<Box<ViewerReview>>>> + 'static {
+        use studio_relay::Error;
+        let active = self.0.sessions.lock().unwrap().active.clone();
+        let current = self.0.generation.clone();
+        let (done, reply) = async_channel::bounded(1);
+        if let Some((generation, _)) = &active {
+            let _ = self.0.send.try_send(crate::Envelope {
+                generation: *generation,
+                action: crate::Action::Handoff { review, done },
+            });
+        } else {
+            drop(done)
+        }
+        async move {
+            let (generation, session) = active.ok_or(Error::SignedOut)?;
+            let response = reply.recv().await.map_err(|_| Error::SignedOut)?;
+            if current.load(Ordering::Acquire) != generation || !session.is_connected() {
+                return Err(Error::SignedOut);
+            }
+            response
+        }
     }
 
     /// The user explicitly chose to keep a local backup and use the relay's

@@ -56,7 +56,7 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
     if (
       pauseMeta &&
       !pauseMeta.pending &&
-      route === 'GET /v1/state/meta' &&
+      route === pauseMeta.route &&
       Boolean(req.headers['user-agent']?.includes('Mozilla')) === pauseMeta.web
     ) {
       const held = pauseMeta;
@@ -224,11 +224,13 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
     },
     // Stop a single targeted poll without blocking the other client or the
     // relay worker. A test can now queue a save against the previous revision.
-    pauseMetadata(web) {
+    pauseMetadata(web, endpoint = 'meta') {
+      if (!['meta', 'revision'].includes(endpoint)) throw new Error('Unexpected probe route');
       if (pauseMeta) throw new Error('A metadata poll is already held');
       const { promise, resolve } = Promise.withResolvers();
       const held = {
         web,
+        route: 'GET /v1/state/' + endpoint,
         pending: false,
         resume: promise,
         release() {

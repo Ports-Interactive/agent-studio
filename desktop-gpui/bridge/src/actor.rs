@@ -31,6 +31,11 @@ pub(crate) struct Envelope {
 type Confirmation = Sender<std::result::Result<(), String>>;
 
 pub(crate) enum Action {
+    #[cfg(target_family = "wasm")]
+    Handoff {
+        review: Option<Box<studio_relay::ViewerReview>>,
+        done: Sender<Result<Option<Box<studio_relay::ViewerReview>>>>,
+    },
     User(Box<Command>),
     Confirm(Confirmation),
     Administer(admin::Request, Sender<admin::Result<admin::Answer>>),
@@ -927,6 +932,47 @@ impl Session {
             Action::User(command) => *command,
             Action::RetryRestore => return Ok(()),
             Action::Failed(err) => return Err(err),
+            #[cfg(target_family = "wasm")]
+            Action::Handoff { review, done } => {
+                if !self.gate.active() || done.is_closed() {
+                    return Ok(());
+                }
+                let gate = self.gate.clone();
+                let open = done.clone();
+                let result = self
+                    .replica
+                    .handoff(
+                        &self.relay,
+                        review,
+                        move || gate.active() && !open.is_closed(),
+                        |delta| {
+                            if let Some(meta) = &delta.meta {
+                                studio_domain::Meta::default()
+                                    .apply_shared(meta)
+                                    .map_err(|_| Error::InvalidResponse)?;
+                            }
+                            for value in &delta.upsert {
+                                chat(value.clone())?;
+                            }
+                            Ok(())
+                        },
+                    )
+                    .await;
+                let answer = match result {
+                    Ok(studio_relay::Handoff::Review(review)) => Ok(Some(review)),
+                    Ok(studio_relay::Handoff::Imported(delta)) => {
+                        self.deliver(delta, local, sequence)?;
+                        self.gate.poll();
+                        Ok(None)
+                    }
+                    Err(error) => Err(error),
+                };
+                let _ = done.try_send(answer);
+                if !self.relay.is_connected() {
+                    return Err(Error::SignedOut);
+                }
+                return Ok(());
+            }
             Action::Resolve { meta, order, done } => {
                 if done.is_closed() {
                     return Ok(());

@@ -2,9 +2,13 @@ use super::*;
 use crate::controls::{ButtonKind, button_height, command};
 use studio_bridge::{Recovery, SyncStatus};
 use studio_usage::{DateLabels, DateStyle};
+#[cfg(target_family = "wasm")]
+mod handoff;
 
 #[derive(Default)]
 pub(super) struct SyncPanel {
+    #[cfg(target_family = "wasm")]
+    previous: handoff::Previous,
     status: SyncStatus,
     review: Option<String>,
     problem: Option<String>,
@@ -92,9 +96,13 @@ impl Studio {
     }
     pub(in crate::workspace) fn relay_probe(&self) -> Value {
         let panel = &self.ws().link.sync;
+        #[cfg(target_family = "wasm")]
+        let handoff = panel.previous.probe();
+        #[cfg(not(target_family = "wasm"))]
+        let handoff = Value::Null;
         // Only the editor identity is exposed. A rejected attempt can return
         // to Disconnected before a probe ever observes the pairing frame.
-        json!({"pairField":format!("{:?}",self.ws().key_field.entity_id()),
+        json!({"pairField":format!("{:?}",self.ws().key_field.entity_id()),"handoff":handoff,
         "synced":panel.status.synced_at.is_some(),"left":panel.status.remaining,
         "error":panel.status.problem.is_some()||panel.problem.is_some(),
         "fleet":panel.status.fleet_conflict,"held":panel.status.held.waiting(),
@@ -241,6 +249,10 @@ impl Workspace {
 }
 impl Studio {
     pub(in crate::workspace) fn discard_secret(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_family = "wasm")]
+        {
+            self.ws_mut().link.sync.previous = Default::default();
+        }
         let signing = matches!(self.ws().panel, Some(Panel::SignIn(_)));
         let field = cx.new(|cx| {
             InputState::new(w, cx).masked(true).placeholder(if signing {
@@ -519,6 +531,10 @@ impl Studio {
                             .child(label(binding.origin.clone(), 13., p.txt)),
                     )
                     .child(label(ws.link.sync.label(), 13., p.muted));
+            }
+            #[cfg(target_family = "wasm")]
+            if ws.link.phase == Some(Phase::Connected) {
+                content = content.child(self.previous_viewer(cx));
             }
             let name = if cfg!(target_family = "wasm") {
                 "Sign out"

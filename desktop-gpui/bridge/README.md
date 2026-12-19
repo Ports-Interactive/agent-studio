@@ -55,6 +55,8 @@ Expose the recovery action only for `fleet_conflict`. Flush local changes, retai
 
 Native tests exercise the backup and verify the saved preferences and full conversation, repeated restore, outage retry and explicit logout. The WASM test injects an abort partway through a multi-chat backup, checks the transaction rolled back and retries before sign-out. The fixture stores the temporary pairing input only in memory and permits loopback addresses exclusively.
 
+On the PWA, call `Bridge::flush_confirmed()` before `viewer_changes(None)` for a review of unpublished edits from the old Viewer. Keep the returned `ViewerReview` in the open dialog. Only after confirmation flush again and pass `Some(review)` to `viewer_changes`. Closing the dialog drops the pending future, canceling a request that has not reached its write. After typed validation and a successful cache transaction the actor emits the usual `BridgeEvent::Changes`, wakes polling and returns `Ok(None)`. A conflict needs a new review. The bridge never requests an old workspace key.
+
 ## Isolated checks
 
 Run from this directory with the repository JavaScript dependencies and the pinned GPUI wasm-bindgen installed. The browser harness also accepts `WASM_BINDGEN` naming the matching executable.

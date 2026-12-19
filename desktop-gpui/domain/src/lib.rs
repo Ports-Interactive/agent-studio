@@ -4,6 +4,7 @@ pub mod catalog;
 pub mod content;
 mod drafts;
 mod encoding;
+pub mod instructions;
 pub mod replies;
 pub use encoding::PatchWriter;
 mod events;

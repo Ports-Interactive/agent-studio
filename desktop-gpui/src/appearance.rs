@@ -83,8 +83,32 @@ pub fn label(t: impl Into<SharedString>, sz: f32, color: u32) -> Div {
 pub fn title(t: impl Into<SharedString>, sz: f32, color: u32) -> Div {
     label(t, sz, color).font_weight(FontWeight::SEMIBOLD)
 }
-/// The fixed welcome headings and two halves of the wordmark use
-/// --tracking-tighter. Keep the current interface font unless overridden.
+/// Keep the two weights in one shaped line. Separate layout boxes round
+/// their advances independently and leave a visible gap at 150% scale.
+pub(crate) fn wordmark() -> Div {
+    let p = palette();
+    let size = ui_px(15.);
+    let text = StyledText::new("agentstudio")
+        .with_tracking(size * -0.022)
+        .with_highlights([(
+            0.."agent".len(),
+            HighlightStyle {
+                color: Some(rgb(p.txt).into()),
+                font_weight: Some(FontWeight(650.)),
+                ..Default::default()
+            },
+        )]);
+    div()
+        .font_family(SANS)
+        .font_weight(FontWeight::NORMAL)
+        .text_size(size)
+        .line_height(size * 1.48)
+        .text_color(rgb(p.muted))
+        .child(text)
+}
+
+/// The fixed welcome headings use --tracking-tighter. Keep the
+/// current interface font unless overridden.
 pub(crate) fn tight_label(t: &'static str, sz: f32, color: u32) -> Div {
     let size = ui_px(sz);
     div()

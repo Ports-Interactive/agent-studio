@@ -132,14 +132,8 @@ impl Studio {
                 .window_control_area(WindowControlArea::Drag)
                 .h_full()
                 .flex_1()
-                .font_family(SANS)
                 .child(mark(18., p.accent_strong))
-                .child(
-                    tight_label("agent", 15., p.txt)
-                        .font_weight(FontWeight(650.))
-                        .ml(zoom_px(if tight { 7. } else { 10. })),
-                )
-                .child(tight_label("studio", 15., p.muted))
+                .child(wordmark().ml(zoom_px(if tight { 7. } else { 10. })))
                 .when(cfg!(target_family = "wasm"), |v| {
                     v.child(
                         label("Viewer", 10., p.muted)
@@ -188,9 +182,7 @@ impl Studio {
             } else {
                 "Active conversations"
             };
-            let search = library
-                .map(|v| v.read(cx).search_input().clone())
-                .unwrap_or_else(|| self.search.clone());
+            let search = self.search.clone();
             let search_label = if library.is_some() {
                 "Search screens"
             } else {
@@ -210,60 +202,30 @@ impl Studio {
                     search.update(cx, |v, cx| v.set_placeholder(hint, w, cx));
                 }
             }
+            let field = crate::controls::sidebar_search(
+                &search,
+                search_label,
+                ws.inspect
+                    .as_ref()
+                    .map(|p| p.bounds("nav-search-icon".into()).into_any_element()),
+                w,
+                cx,
+            );
             sidebox = sidebox.child(
-                row()
-                    .flex_none()
-                    .h(control_px(if small {
-                        30.
-                    } else if short {
-                        34.
-                    } else if touch_controls() {
-                        44.
-                    } else {
-                        32.
-                    }))
-                    .mt(zoom_px(if small {
-                        4.
-                    } else if short {
-                        6.
-                    } else {
-                        12.
-                    }))
-                    .mb(zoom_px(if small {
-                        4.
-                    } else if short {
-                        6.
-                    } else {
-                        10.
-                    }))
-                    .gap(zoom_px(8.))
-                    .pl(zoom_px(10.))
-                    .pr(zoom_px(4.))
-                    .rounded(radius(8.))
-                    .bg(rgba(p.hover))
-                    .border_1()
-                    .border_color(rgba(token_rgba("border")))
-                    .when_some(ws.inspect.as_ref(), |d, probe| {
-                        d.relative().child(probe.bounds("nav-search".into()))
+                field
+                    .when_some(ws.inspect.as_ref(), |d, p| {
+                        d.child(p.bounds("nav-search".into()))
                     })
-                    .child(icon("search", 14., p.dim))
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(&search)
-                                .appearance(false)
-                                .bordered(false)
-                                .with_size(ControlSize::Size(ui_px(12.)))
-                                .p_0()
-                                .text_size(ui_px(12.))
-                                .aria_label(search_label),
-                        ),
-                    )
-                    .when(library.is_none() && !empty, |d| {
+                    .when(!empty, |d| {
                         d.child(
-                            self.action("clear-search", "Clear search", cx, Self::clear_search)
-                                .size(control_px(if touch_controls() { 32. } else { 20. }))
-                                .justify_center()
-                                .child(icon("x", 13., p.sub)),
+                            crate::controls::clear_search_button(
+                                "clear-search",
+                                w,
+                                cx.listener(|s, _, w, cx| s.clear_search(w, cx)),
+                            )
+                            .when_some(ws.inspect.as_ref(), |d, p| {
+                                d.child(p.bounds("clear-search".into()))
+                            }),
                         )
                     }),
             );

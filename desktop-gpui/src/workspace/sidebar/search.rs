@@ -207,7 +207,7 @@ impl Studio {
             return;
         }
         if matches!(event, InputEvent::PressEnter { .. }) {
-            if self.search.read(cx).is_composing() {
+            if self.ws().shelf_tab().is_some() || self.search.read(cx).is_composing() {
                 return;
             }
             self.refresh_search(w, cx);
@@ -237,6 +237,12 @@ impl Studio {
 
     pub(super) fn refresh_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let ws = self.ws_mut();
+        // The same input filters Screens. Keep the text across tab
+        // changes, but run body scans and honor Enter only on chat tabs.
+        if ws.shelf_tab().is_some() || ws.workflow_mode() {
+            ws.nav.search.stop();
+            return;
+        }
         let revision = ws.store.navigation_revision();
         if ws.query.is_empty() || ws.nav.search.pending() || ws.nav.search.stamp == Some(revision) {
             return;
@@ -317,7 +323,11 @@ impl Studio {
                 ws.nav.search.body = body;
                 let select = ws.nav.search.select;
                 ws.nav.search.stop();
-                if select && s.search.read(cx).focus_handle(cx).is_focused(w) {
+                if select
+                    && s.ws().shelf_tab().is_none()
+                    && !s.ws().workflow_mode()
+                    && s.search.read(cx).focus_handle(cx).is_focused(w)
+                {
                     if !same_scope || (changed && s.ws().nav.search.results.hits.is_empty()) {
                         s.refresh_search(w, cx);
                         s.ws_mut().nav.search.select = true;
@@ -331,6 +341,13 @@ impl Studio {
         .detach();
     }
     pub(super) fn clear_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.ws().shelf_tab() {
+            view.update(cx, |v, cx| {
+                v.set_query("", w, cx);
+                v.focus(w, cx);
+            });
+            return;
+        }
         self.search.update(cx, |input, cx| {
             input.set_value("", w, cx);
             input.focus(w, cx)

@@ -109,7 +109,7 @@ impl Studio {
     pub(in crate::workspace) fn start_screens(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let probe = self.ws().inspect.clone();
         let view = cx.new(|cx| {
-            let view = Library::new(w, cx).in_sidebar();
+            let view = Library::with_query(self.search.clone(), w, cx).in_sidebar();
             if let Some(mark) = probe {
                 view.inspect(move |id| mark.bounds(id.into()).into_any_element())
             } else {

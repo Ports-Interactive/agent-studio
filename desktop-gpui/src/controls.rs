@@ -7,10 +7,12 @@ mod model;
 pub(crate) mod pan;
 mod picker;
 mod press;
+mod search;
 pub(crate) use availability::unavailable;
 pub use model::Choice;
 pub use picker::{FooterPressed, Opened, Picked, Picker};
 pub(crate) use press::{press_icon, toggle_icon};
+pub(crate) use search::{clear_search_button, sidebar_search};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonKind {

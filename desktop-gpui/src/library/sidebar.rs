@@ -14,8 +14,21 @@ impl Library {
     pub(crate) fn needs_layer(&self) -> bool {
         self.dialog_visible() || self.after_list.is_some()
     }
-    pub(crate) fn search_input(&self) -> &Entity<InputState> {
-        &self.query
+    /// Native Reload replaces the workspace's editors without dropping
+    /// window-local screen state, outstanding operations or their tickets.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn replace_search(
+        &mut self,
+        query: Entity<InputState>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        debug_assert!(self.embedded);
+        self.query = query;
+        Self::observe_query(&self.query, w, cx);
+        if self.visible {
+            self.filtered(self.query.read(cx).value(), cx);
+        }
     }
     pub(crate) fn count(&self) -> Option<usize> {
         let all = self.model.shelves();

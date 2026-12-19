@@ -7,7 +7,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 
 const { PNG } = createRequire(import.meta.url)('playwright-core/lib/utilsBundle');
 
-function ink(png, left, top, right, bottom, threshold) {
+export function ink(png, left, top, right, bottom, threshold) {
   let x0 = right,
     x1 = -1,
     y0 = bottom,

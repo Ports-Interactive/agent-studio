@@ -119,23 +119,43 @@ impl EventEmitter<LibraryEvent> for Library {}
 impl Library {
     pub fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| InputState::new(w, cx).placeholder("Search screens"));
-        let name = cx.new(|cx| InputState::new(w, cx).placeholder("Group name"));
-        cx.subscribe_in(&query, w, |s, q, e: &InputEvent, _, cx| match e {
-            InputEvent::Change => s.filtered(q.read(cx).value(), cx),
-            InputEvent::PressEnter { .. } if !q.read(cx).is_composing() => {
-                if let Some(row) = s
-                    .tree
-                    .iter()
-                    .filter_map(Line::row)
-                    .find(|r| r.kind == Kind::Screen && r.online)
-                    .cloned()
-                {
-                    s.open(&row.computer, &row.id, cx);
-                }
+        Self::with_query(query, w, cx)
+    }
+
+    fn observe_query(query: &Entity<InputState>, w: &mut Window, cx: &mut Context<Self>) {
+        cx.subscribe_in(query, w, |s, q, e: &InputEvent, _, cx| {
+            // Navigation uses one editor across all three tabs. Do not process
+            // another tab's Enter, an event from an earlier Reload or update
+            // a hidden screen index on each keystroke.
+            if s.query.entity_id() != q.entity_id() || (s.embedded && !s.visible) {
+                return;
             }
-            _ => {}
+            match e {
+                InputEvent::Change => s.filtered(q.read(cx).value(), cx),
+                InputEvent::PressEnter { .. } if !q.read(cx).is_composing() => {
+                    if let Some(row) = s
+                        .tree
+                        .iter()
+                        .filter_map(Line::row)
+                        .find(|r| r.kind == Kind::Screen && r.online)
+                        .cloned()
+                    {
+                        s.open(&row.computer, &row.id, cx);
+                    }
+                }
+                _ => {}
+            }
         })
         .detach();
+    }
+
+    pub(crate) fn with_query(
+        query: Entity<InputState>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::observe_query(&query, w, cx);
+        let name = cx.new(|cx| InputState::new(w, cx).placeholder("Group name"));
         cx.subscribe_in(&name, w, |s, input, e: &InputEvent, w, cx| match e {
             InputEvent::Blur => s.commit_name(true, w, cx),
             InputEvent::PressEnter { .. } if !input.read(cx).is_composing() => {
@@ -293,6 +313,9 @@ impl Library {
             return;
         }
         self.visible = true;
+        if self.embedded {
+            self.filtered(self.query.read(cx).value(), cx);
+        }
         self.model.suspend(self.suspended);
         self.refresh(cx);
     }
@@ -350,8 +373,15 @@ impl Library {
     }
 
     pub fn set_query(&mut self, text: &str, w: &mut Window, cx: &mut Context<Self>) {
-        self.query
-            .update(cx, |q, cx| q.set_value(text.to_owned(), w, cx));
+        let shared = self.embedded;
+        self.query.update(cx, |q, cx| {
+            q.set_value(text.to_owned(), w, cx);
+            // set_value deliberately suppresses Change. Keep the shared
+            // chat filter in step with Clear and Escape from the screen list.
+            if shared {
+                cx.emit(InputEvent::Change);
+            }
+        });
         self.filtered(text.to_owned().into(), cx);
     }
 

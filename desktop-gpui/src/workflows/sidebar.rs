@@ -1,12 +1,11 @@
 use super::{Registry, Workflows, registry::dynamic};
 use crate::{
     appearance::*,
-    controls::{ButtonKind, command, glyph_button},
+    controls::{ButtonKind, clear_search_button, command, sidebar_search},
 };
 use gpui_kit::{
     component::{
-        Sizable as _, Size as ControlSize,
-        input::{Input, InputEvent, InputState},
+        input::{InputEvent, InputState},
         tooltip::Tooltip,
     },
     prelude::FluentBuilder as _,
@@ -166,7 +165,7 @@ impl Sidebar {
     }
 }
 impl Render for Sidebar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette();
         let query = self.query(cx);
         if !self.source.active.is_empty() && !self.ticking {
@@ -180,39 +179,27 @@ impl Render for Sidebar {
             })
             .detach();
         }
-        let search = row()
-            .relative()
-            .children(self.marks.at("search"))
-            .w_full()
-            .min_h(control_px(if touch_controls() { 44. } else { 32. }))
-            .gap(zoom_px(6.))
-            .mx_0()
-            .px(zoom_px(9.))
-            .bg(rgba(token_rgba("input-bg")))
-            .border_1()
-            .border_color(rgb(p.line))
-            .rounded(radius(8.))
-            .in_focus(|d| d.border_color(rgb(p.accent_strong)))
-            .child(icon("search", 14., p.muted))
-            .child(
-                div().flex_1().min_w_0().child(
-                    Input::new(&self.query)
-                        .appearance(false)
-                        .bordered(false)
-                        .with_size(ControlSize::Size(ui_px(13.) / 0.875))
-                        .aria_label("Search workflows"),
-                ),
-            )
-            .when(!query.is_empty(), |d| {
-                d.child(
-                    glyph_button("clear-flow-search", "Clear search", "x").on_click(cx.listener(
-                        |s, _, w, cx| {
-                            s.set_query("", w, cx);
-                            s.focus(w, cx)
-                        },
-                    )),
+        let search = sidebar_search(
+            &self.query,
+            "Search workflows",
+            self.marks.at("search-icon"),
+            w,
+            cx,
+        )
+        .children(self.marks.at("search"))
+        .when(!query.is_empty(), |d| {
+            d.child(
+                clear_search_button(
+                    "clear-flow-search",
+                    w,
+                    cx.listener(|s, _, w, cx| {
+                        s.set_query("", w, cx);
+                        s.focus(w, cx);
+                    }),
                 )
-            });
+                .children(self.marks.at("clear-search")),
+            )
+        });
         let mut body = col()
             .relative()
             .w_full()
@@ -261,13 +248,6 @@ impl Render for Sidebar {
                 .child(rows)
                 .child(base::Scrollbar::vertical(&self.scroll))
         }
-        col()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .gap(zoom_px(10.))
-            .px(zoom_px(10.))
-            .child(search)
-            .child(body)
+        col().flex_1().min_h_0().w_full().child(search).child(body)
     }
 }

@@ -317,6 +317,9 @@ impl Studio {
         self.set_composer(text, w, cx);
         self.search
             .update(cx, |input, cx| input.set_value(query, w, cx));
+        if let Some(view) = self.ws().shelf_view() {
+            view.update(cx, |v, cx| v.replace_search(self.search.clone(), w, cx));
+        }
         self.refresh_rows(false);
         self.focus(w, cx);
     }

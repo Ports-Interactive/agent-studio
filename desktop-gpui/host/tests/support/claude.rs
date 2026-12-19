@@ -73,6 +73,13 @@ struct Session {
 
 impl Session {
     fn init(args: &[String]) -> Self {
+        if super::terminal_login() {
+            let settings: Value = serde_json::from_str(
+                option(args, "--settings").expect("A delegated CLI must receive process settings"),
+            )
+            .unwrap();
+            assert_eq!(settings["cleanupPeriodDays"], 3650);
+        }
         let resume = option(args, "--resume");
         let session = option(args, "--session-id")
             .or(resume)

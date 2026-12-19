@@ -78,7 +78,6 @@ pub(super) fn journey() {
         ".codex/AGENTS.md",
         ".codex/config.toml",
         ".claude/CLAUDE.md",
-        ".claude/settings.json",
         ".gemini/GEMINI.md",
         ".codex/sessions/existing.jsonl",
     ];
@@ -87,6 +86,11 @@ pub(super) fn journey() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, "Unchanged test data").unwrap();
     }
+    // An invalid JSON sentinel would never exercise the 1.x retention
+    // writer. Use ordinary settings with no period and keep the exact bytes.
+    let preferences = home.join(".claude/settings.json");
+    let no_period = "{\r\n  \"model\": \"opus\"\r\n}\r\n";
+    fs::write(&preferences, no_period).unwrap();
     for (account, provider, connection) in [
         (&managed_owner, "codex", &managed),
         (&managed_owner, "codex", &codex),
@@ -193,7 +197,18 @@ pub(super) fn journey() {
     assert_eq!(call(&host, "load_workspace", json!({})), workspace);
     host.shutdown();
 
+    assert_eq!(fs::read_to_string(&preferences).unwrap(), no_period);
+    fs::remove_file(&preferences).unwrap();
+    let claude_turn = |client: &Client| {
+        let call = request("claude", &id(), &claude, "CLI TEST MESSAGE 1");
+        let reply = complete(client.request("run_agent", call));
+        assert!(reply
+            .iter()
+            .any(|e| e["kind"] == "text" && e["text"] == "Claude answer"));
+    };
     let reopened = Client::start_with_cli_dir(&root, &cli).unwrap();
+    claude_turn(&reopened);
+    assert!(!preferences.exists(), "The terminal has no settings file");
     assert_eq!(
         reopened.terminal_permissions(&codex).unwrap(),
         Some(extensions_only)
@@ -237,6 +252,13 @@ pub(super) fn journey() {
         );
     }
     reopened.shutdown();
+    assert!(!preferences.exists());
+    let custom = r#"{"cleanupPeriodDays":9,"model":"opus"}"#;
+    fs::write(&preferences, custom).unwrap();
+    let final_host = Client::start_with_cli_dir(&root, &cli).unwrap();
+    claude_turn(&final_host);
+    final_host.shutdown();
+    assert_eq!(fs::read_to_string(&preferences).unwrap(), custom);
     println!("Synthetic terminal permission, agent, managed login, revocation and restart passed.");
 }
 

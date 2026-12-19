@@ -133,6 +133,18 @@ impl Server {
             .unwrap_or_default();
         if latest.contains("[hold]") {
             self.message("Waiting for input", "commentary");
+        } else if latest.contains("[schema-ok]") {
+            self.message(
+                r#"{"answer":"[a](https://example.invalid) <!-- files:test -->","count":3}"#,
+                "final_answer",
+            );
+            self.end("completed");
+        } else if latest.contains("[schema-fail]") {
+            self.message(
+                "~~~html example\n<!doctype html><title>Invalid</title>\n~~~",
+                "final_answer",
+            );
+            self.end("completed");
         } else if latest.contains("[sidebar-progress]") {
             self.message("Checking the timetable", "commentary");
             self.update(
@@ -360,7 +372,8 @@ impl Server {
                 record(
                     "CODEX_HOME",
                     json!({
-                        "method":method,"threadId":self.thread,"from":params["threadId"],"lastTurnId":params["lastTurnId"]
+                        "method":method,"threadId":self.thread,"from":params["threadId"],"lastTurnId":params["lastTurnId"],
+                        "workspaceGuidance":params["developerInstructions"].as_str().is_some_and(|s|s.contains("Shared orchard guidance"))
                     }),
                 );
                 answer(
@@ -430,6 +443,8 @@ impl Server {
                         "method":method,"threadId":self.thread,"turnId":self.turn,"effort":params["effort"],
                         "speed":params["serviceTierForTurn"],"mode":params["collaborationMode"]["mode"],
                         "inputCount":input.as_array().map(Vec::len),
+                        "testSchema":params["outputSchema"]["type"]=="object" && params["outputSchema"]["properties"]["answer"]["type"]=="string",
+                        "chatGuidance":input.to_string().contains("Orchard rules"),
                         "receivedInitial":input.to_string().contains("CLI TEST MESSAGE 1")
                     }),
                 );

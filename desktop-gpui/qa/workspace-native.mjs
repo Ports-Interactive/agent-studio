@@ -427,6 +427,13 @@ async function paired() {
   const { exerciseViewer } = await import('./workspace-web.mjs');
   const relay = await pwaFixture();
   try {
+    if (process.argv.includes('--instructions') && !process.argv.includes('--web-only')) {
+      const { instructions } = await import('./instructions.mjs');
+      await instructions({ name: 'desktop', press, saved, input, shot, profile, send,
+        state: () => frame.state, raw: text => desktop.type(handle,text,10),
+        until: async (...args) => { await until(...args); return frame.state; } });
+      if (process.argv.includes('--native-only')) return;
+    }
     if (portability && !process.argv.includes('--web-only')) {
       const { nativeData } = await import('../src/portability/qa.mjs');
       await nativeData({ profile, press, until, saved, shot, input, state: () => frame.state });
@@ -1043,6 +1050,7 @@ try {
     await attachments();
   } else if (
     balance || viewerRevisions || process.argv.includes('--administration') ||
+    process.argv.includes('--instructions') ||
     process.argv.includes('--folders') ||
     process.argv.includes('--composition') ||
     process.argv.includes('--contexts') ||
@@ -1218,6 +1226,7 @@ try {
         '--titles',
         '--accounts',
         '--history',
+        '--instructions',
         '--administration',
         '--portability',
         '--screens',

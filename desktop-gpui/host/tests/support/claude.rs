@@ -48,6 +48,7 @@ struct Session {
     mode: String,
     model: String,
     resumed: bool,
+    orchard_fallback: bool,
     waiting: bool,
     approval: Option<String>,
 }
@@ -68,6 +69,7 @@ impl Session {
             mode,
             model,
             resumed: resume.is_some(),
+            orchard_fallback: option(args, "--fallback-model") == Some("sonnet,haiku"),
             waiting: false,
             approval: None,
         }
@@ -96,6 +98,13 @@ impl Session {
                 "five_hour":{"utilization":14.5,"resets_at":"2030-01-01T00:00:00Z"},
                 "seven_day":{"utilization":37,"resets_at":"2030-01-05T00:00:00Z"}
             }}),
+            "set_max_thinking_tokens" => {
+                record(
+                    CONFIG,
+                    json!({"method":"thinking","off":request["max_thinking_tokens"] == 0}),
+                );
+                json!({})
+            }
             "set_model" => {
                 self.model = resolved(request["model"].as_str().unwrap_or("opus"));
                 json!({})
@@ -183,6 +192,7 @@ impl Session {
         record(
             CONFIG,
             json!({"method":"user","session":self.session,"resumed":self.resumed,
+            "orchardFallback":self.orchard_fallback,
             "model":self.model,"mode":self.mode,"receivedInitial":text.contains("CLI TEST MESSAGE 1"),
             "human":value["origin"]["kind"]=="human","steer":self.waiting}),
         );

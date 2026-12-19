@@ -302,6 +302,13 @@ export async function exerciseViewer(desktop) {
         'Receive fleet',
       );
       await screen('welcome');
+      if (process.argv.includes('--instructions')) {
+        const { instructions } = await import('./instructions.mjs');
+        await instructions({ name, page, state, until, press:button, saved:desktop.saved, shot:screen,
+          raw:text=>page.keyboard.insertText(text), send:async prompt=>{ await type(prompt); await button('submit'); } });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--administration')) {
         const { administration } = await import('../src/administration/qa/journey.mjs');
         await administration({ relay, press:button, until, state, shot:screen, raw:text=>page.keyboard.insertText(text), page, engine:name });

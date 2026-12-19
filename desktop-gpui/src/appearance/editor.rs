@@ -192,6 +192,7 @@ impl Appearance {
             serde_json::json!({
                 "changed":!key.is_empty(),
                 "ready": self.fonts.status(key,role).is_none(),
+                "resolved": self.fonts.resolves(key, role, cx),
                 "open":self.font_pickers[i].read(cx).is_open(),
             })
         });

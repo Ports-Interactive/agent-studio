@@ -20,7 +20,7 @@ struct Family {
     files: &'static [&'static [u8]],
 }
 macro_rules! family {
-    ($key:literal, $name:literal, $internal:literal, $mono:literal, $($file:literal),+) => {
+    ($key:literal, $name:literal, $internal:expr, $mono:literal, $($file:literal),+) => {
         Family {
             key:$key,
             display:$name,
@@ -63,7 +63,13 @@ static FAMILIES: [Family; 6] = [
     family!(
         "Source Serif 4 Variable",
         "Source Serif",
-        "Source Serif 4",
+        // DirectWrite includes the STAT optical-size name for this
+        // bundled file. Its unqualified name silently selects fallback.
+        if cfg!(windows) {
+            "Source Serif 4 14pt"
+        } else {
+            "Source Serif 4"
+        },
         false,
         "source-serif-4.ttf",
         "source-serif-4-italic.ttf"
@@ -252,6 +258,17 @@ impl Book {
             (cfg!(not(target_family = "wasm")) || self.loaded.contains(source))
                 .then(|| source.to_owned().into())
         }
+    }
+    /// Limited to the isolated QA probe. Verify actual resolution rather
+    /// than registration alone without returning the device's font names.
+    pub(super) fn resolves(&self, key: &str, role: Role, cx: &App) -> bool {
+        let Some(family) = self.resolve(key, role) else {
+            return false;
+        };
+        let text = cx.text_system();
+        let id = text.resolve_font(&gpui::font(family.clone()));
+        text.get_font_for_id(id)
+            .is_some_and(|face| face.family == family)
     }
     pub fn resolve_all(&self, s: &Settings) -> [SharedString; 3] {
         let [interface, chat, code] = &s.fonts;

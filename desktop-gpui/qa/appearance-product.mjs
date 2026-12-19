@@ -295,6 +295,7 @@ export async function appearanceProduct(driver) {
   for (const [index, search] of ['Inter', 'Source Serif', 'JetBrains Mono'].entries()) {
     await selectFont(index, search, faces[index]);
     await look((a) => a.fonts[index].ready, 'Use bundled ' + search);
+    await look((a) => a.fonts[index].resolved, 'Resolve requested face ' + search);
   }
   await set('ligatures', (a) => !a.ligatures);
   await screen('text');
@@ -326,7 +327,7 @@ export async function appearanceProduct(driver) {
     a.chatWidth === 0 &&
     !a.ligatures &&
     a.sizes[1] === 16.5 &&
-    a.fonts.every((f) => f.ready && f.changed) &&
+    a.fonts.every((f) => f.ready && f.changed && f.resolved) &&
     (page ? a.zoom === 1 : a.zoom === 1.1);
   await look(checkPersisted, 'Apply custom appearance outside Settings');
   await screen('chat');

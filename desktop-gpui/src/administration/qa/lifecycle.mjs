@@ -251,6 +251,18 @@ export async function viewerLifecycle({
     (s) => s.ready && s.available === 4 && s.chats === saved().chats.length,
     'Restore owner after disabling member',
   );
+  // Reopen the same 1.x data directory and verify automatic restoration
+  // from the existing session without another pairing POST. This also gives
+  // the next browser engine an independent server process.
+  const paired = relay.counts.get('POST /v1/browser-session');
+  await relay.restart();
+  await page.reload();
+  await until(
+    (s) => s.ready && s.available === 4 && s.chats === saved().chats.length,
+    'Remember the owner session through a real relay restart',
+    45000,
+  );
+  assert.equal(relay.counts.get('POST /v1/browser-session'), paired);
   await press('open-nav');
   const restored = await until(
     (s) => s.drawer && s.controls['open-' + owner.id],
@@ -275,6 +287,6 @@ export async function viewerLifecycle({
   await signInGate();
   console.log(
     name,
-    'passed workspace isolation, two-tab rotation, disabled member, owner restore and offline sign-out',
+    'passed workspace isolation, two-tab rotation, disabled member, owner restore, relay restart and offline sign-out',
   );
 }

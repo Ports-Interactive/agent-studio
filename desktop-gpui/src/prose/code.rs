@@ -394,6 +394,66 @@ impl RenderOnce for Json {
         div().id(key).w_full().min_w_0().child(area)
     }
 }
+
+fn viewport(content: Div, top_actions: bool) -> Div {
+    let top = if top_actions {
+        control_px(30.) + zoom_px(10.)
+    } else {
+        zoom_px(14.)
+    };
+    row().w_full().min_w_0().overflow_hidden().child(
+        content
+            .flex_none()
+            .w_auto()
+            .min_w_full()
+            .border_0()
+            .rounded_none()
+            .whitespace_nowrap()
+            .px(zoom_px(16.))
+            .pt(top)
+            .pb(zoom_px(14.)),
+    )
+}
+
+fn sheet() -> Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .relative()
+        .overflow_hidden()
+        .bg(rgb(token("code-bg")))
+        .border_1()
+        .border_color(rgba(token_rgba("border")))
+        .rounded(radius(10.))
+}
+
+/// Static part of the inert appearance preview. Do not instantiate Block,
+/// connect a clipboard command or let the example consume the page's scroll.
+pub(super) fn appearance_sample(content: Div, w: &Window) -> Div {
+    let touch = touch_controls() || w.viewport_size().width <= zoom_px(650.);
+    sheet()
+        .child(viewport(content, touch))
+        .when(touch, |surface| {
+            let color = palette().muted;
+            surface.child(
+                row()
+                    .absolute()
+                    .top(zoom_px(4.))
+                    .right(zoom_px(4.))
+                    .min_h(control_px(30.))
+                    .px(zoom_px(10.))
+                    .gap(zoom_px(5.))
+                    .font_family(interface_font())
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(ui_px(11.))
+                    .line_height(ui_px(16.))
+                    .text_color(rgb(color))
+                    .child(icon("copy", 13., color))
+                    .child("Copy"),
+            )
+        })
+}
+
 fn painted(
     state: Entity<Block>,
     console: &Console,
@@ -405,42 +465,14 @@ fn painted(
 ) -> Div {
     let data = state.read(cx);
     let touch = touch_controls() || w.viewport_size().width <= zoom_px(650.);
-    let top = if touch && allowed.copy {
-        control_px(30.) + zoom_px(10.)
-    } else {
-        zoom_px(14.)
-    };
-    let area = row()
+    let area = viewport(content, touch && allowed.copy)
         .id("body")
-        .w_full()
-        .min_w_0()
-        .overflow_hidden()
-        .track_scroll(&data.scroll)
-        .child(
-            content
-                .flex_none()
-                .w_auto()
-                .min_w_full()
-                .border_0()
-                .rounded_none()
-                .whitespace_nowrap()
-                .px(zoom_px(16.))
-                .pt(top)
-                .pb(zoom_px(14.)),
-        );
+        .track_scroll(&data.scroll);
     let surface_state = state.clone();
-    let mut body = div()
+    let mut body = sheet()
         .id("code-surface")
         .role(Role::Group)
         .aria_label(label_text)
-        .w_full()
-        .min_w_0()
-        .relative()
-        .overflow_hidden()
-        .bg(rgb(token("code-bg")))
-        .border_1()
-        .border_color(rgba(token_rgba("border")))
-        .rounded(radius(10.))
         .child(area)
         .children(crate::controls::pan::horizontal(&data.scroll))
         .child(ScrollableMask::new(Axis::Horizontal, &data.scroll))

@@ -204,6 +204,48 @@ pub(crate) fn selection_text(source: &str) -> String {
     .unwrap_or_else(|_| source.to_owned())
 }
 
+/// Match AppearanceSample.svelte with the same type metrics, inline code and
+/// highlighter as a reply. This text is fixed at build time. The only link is
+/// painted as a local fragment and there are no selection or clipboard actions.
+pub(crate) fn appearance_sample() -> Div {
+    const SOURCE: &str = concat!(
+        "**Every row** was drawn again when one changed. `shown` now keeps them, as [the notes](#sample) ask:\n",
+        "```ts\n",
+        "// Drafts stay out\n",
+        "const shown = (row: Row) =>\n",
+        "  pick(row, 'sent', 40);\n",
+        "```\n",
+        "- Scrolling stays smooth\n",
+        "- 1,200 rows take 8 ms",
+    );
+    let size = f32::from(chat_px(14.));
+    let color = palette().prose;
+    let view = TextView::markdown("appearance-sample-reply", SOURCE)
+        .style(style(size, touch_controls()).with_foreground(rgb(color).into()))
+        .selectable(false)
+        .scrollable(false)
+        .shared_code_block_highlighter(syntax::painter())
+        .link(|link, _| (link.url.as_ref() == "#sample").then(|| link.clone()))
+        .on_link_click(|_, _, _, _| {})
+        .markdown_extensions(
+            MarkdownExtensions::default()
+                .images(false)
+                .soft_breaks(true)
+                .code_surface(|_, content, w, _| code::appearance_sample(content, w)),
+        );
+    prose_box(size, color).child(view)
+}
+
+fn prose_box(size: f32, color: u32) -> Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .text_size(px(size))
+        .line_height(px(size * line_spacing()))
+        .font_family(chat_font())
+        .text_color(rgb(color))
+}
+
 fn painted(
     id: String,
     text: String,
@@ -252,14 +294,7 @@ fn painted(
     let view = view.markdown_extensions(extensions.code_surface(move |block, content, w, cx| {
         code::surface(&key, &source, &console, block, content, w, cx)
     }));
-    div()
-        .w_full()
-        .min_w_0()
-        .text_size(px(size))
-        .line_height(px(size * line_spacing()))
-        .font_family(chat_font())
-        .text_color(rgb(color))
-        .child(view)
+    prose_box(size, color).child(view)
 }
 
 fn inert_tree(root: &mut base::markdown_ast::Node, source: &str) -> bool {

@@ -17,6 +17,94 @@ const { PNG } = createRequire(import.meta.url)('playwright-core/lib/utilsBundle'
 const reference = publicFiles(fileURLToPath(new URL('../../build', import.meta.url)));
 assert(reference.has('/service-worker.js'), 'Build the 1.x reference first');
 
+function codeBounds(image, maxY) {
+  const { width, data } = image;
+  // The restored Graphite copy changes Accent only. Locate the code block by
+  // its own fill so this poll can't accept stale controls over an empty card.
+  const isCode = (i) => [12, 12, 14].every((c, n) => Math.abs(data[i + n] - c) <= 2);
+  const runs = [];
+  let run;
+  for (let y = 49; y < maxY; y++) {
+    let count = 0,
+      left = width,
+      right = 0;
+    for (let x = 35; x < width - 35; x++) {
+      if (!isCode((y * width + x) * 4)) continue;
+      count++;
+      left = Math.min(x, left);
+      right = Math.max(x, right);
+    }
+    if (count > (width - 110) * 0.22) {
+      if (!run || run.bottom < y - 4) {
+        run = { left, right, top: y, bottom: y };
+        runs.push(run);
+      }
+      run.bottom = y;
+      run.left = Math.min(left, run.left);
+      run.right = Math.max(right, run.right);
+    }
+  }
+  return runs.sort((a, b) => b.bottom - b.top - (a.bottom - a.top))[0];
+}
+
+async function preview(page, image, anchor, label) {
+  const block = codeBounds(image, Math.floor(anchor.y - 10));
+  assert(block, label + ' code block fill');
+  const { left, right, top, bottom } = block;
+  // The same bounded three-line draft is used as 1.x, with no soft wrapping,
+  // a static Copy caption on touch, and a single line of tabular file counts.
+  assert(
+    Math.abs(left - 53) <= 2 && Math.abs(image.width - 54 - right) <= 2,
+    label + ' code side insets ' + JSON.stringify(block),
+  );
+  assert(
+    Math.abs(bottom - top + 1 - 115) <= 6,
+    label + ' three unwrapped lines ' + JSON.stringify(block),
+  );
+  let copy = 0,
+    color = 0;
+  for (let y = top + 1; y < bottom; y++) {
+    for (let x = left + 2; x < right - 2; x++) {
+      const offset = (y * image.width + x) * 4;
+      const r = image.data[offset],
+        g = image.data[offset + 1],
+        b = image.data[offset + 2];
+      const bright = Math.max(r, g, b),
+        chroma = bright - Math.min(r, g, b);
+      if (y < top + 35 && x > right - 66 && bright > 85 && chroma < 30) copy++;
+      if (y >= top + 35 && bright > 100 && chroma > 36) color++;
+    }
+  }
+  assert(copy > 45, label + ' static Copy caption ' + copy);
+  assert(color > 80, label + ' TypeScript highlighting ' + color);
+  assert.equal(
+    await page.getByRole('button', { name: 'Copy', exact: true }).count(),
+    0,
+    label + ' no clipboard control in sample',
+  );
+  assert.equal(
+    await page.getByRole('link', { name: 'the notes', exact: true }).count(),
+    0,
+    label + ' no navigable sample links',
+  );
+  await page.touchscreen.tap(right - 23, top + 18);
+  await pause(120);
+  assert.equal(
+    await page.evaluate(() => window.exportedTheme),
+    undefined,
+    label + ' inert code surface',
+  );
+  console.log(
+    label,
+    'three-line inert sample',
+    JSON.stringify(block),
+    'Copy ink',
+    copy,
+    'syntax',
+    color,
+  );
+}
+
 async function layout(page, hex, out, engine, source) {
   const rows = {};
   for (const name of ['Accent', 'Background', 'Sidebar', 'Text']) {
@@ -59,7 +147,11 @@ async function layout(page, hex, out, engine, source) {
         break;
       }
     }
-    if (inset !== undefined) break;
+    if (inset !== undefined) {
+      await preview(page, image, b, stem);
+      await accent.focus();
+      break;
+    }
     assert(Date.now() - start < 7000, stem + ' missing accent pixels');
     await pause(180);
   }

@@ -537,39 +537,12 @@ fn group_header(
         })
 }
 
-fn sample() -> Div {
+fn sample() -> Stateful<Div> {
     let p = palette();
-    let prose =
-        "Every row was drawn again when one changed. shown now keeps them, as the notes ask:";
-    let code = "// Drafts stay out\nconst shown = (row: Row) =>\n  pick(row, 'sent', 40);";
-    let style = |text: &str, key: &str, color: u32| {
-        let start = text.find(key).unwrap();
-        (
-            start..start + key.len(),
-            HighlightStyle {
-                color: Some(rgb(color).into()),
-                ..Default::default()
-            },
-        )
-    };
-    let mut bold = style(prose, "Every row", p.txt);
-    bold.1.font_weight = Some(FontWeight::SEMIBOLD);
-    let mut inline = style(prose, "shown", token("code-text"));
-    inline.1.background_color = Some(rgba(token_rgba("code-inline-bg")).into());
-    let lines = StyledText::new(prose).with_highlights([
-        bold,
-        inline,
-        style(prose, "the notes", p.accent_text),
-    ]);
-    let syntax = StyledText::new(code).with_highlights([
-        style(code, "// Drafts stay out", token("syntax-comment")),
-        style(code, "const", token("syntax-keyword")),
-        style(code, "Row", token("syntax-type")),
-        style(code, "pick", token("syntax-title")),
-        style(code, "'sent'", token("syntax-string")),
-        style(code, "40", token("syntax-number")),
-    ]);
     group()
+        .id("appearance-sample")
+        .aria_hidden()
+        .relative()
         .p(zoom_px(16.))
         .rounded(radius(10.))
         .border_1()
@@ -577,53 +550,47 @@ fn sample() -> Div {
         .bg(rgb(p.bg))
         .gap(zoom_px(14.))
         .overflow_hidden()
-        .font_family(chat_font())
-        .text_size(chat_px(14.))
-        .line_height(chat_px(14. * line_spacing()))
-        .text_color(rgb(p.prose))
         .child(
             row().justify_end().child(
                 div()
+                    .min_w_0()
+                    .max_w_full()
+                    .font_family(chat_font())
+                    .text_size(chat_px(14.))
                     .bg(rgb(token("bubble-bg")))
                     .text_color(rgb(token("bubble-text")))
                     .border_1()
                     .border_color(rgba(token_rgba("bubble-border")))
-                    .rounded(radius(15.))
-                    .rounded_br(radius(5.))
-                    .px(zoom_px(13.))
+                    .rounded(radius(18.))
+                    .rounded_br(radius(6.))
+                    .px(zoom_px(15.))
                     .py(zoom_px(10.))
                     .line_height(chat_px(14. * (line_spacing() - 0.1)))
-                    .font_weight(FontWeight::MEDIUM)
                     .child("Why is the list so slow?"),
             ),
         )
-        .child(lines)
         .child(
-            div()
-                .w_full()
-                .rounded(radius(10.))
-                .border_1()
-                .border_color(rgba(token_rgba("border")))
-                .bg(rgb(token("code-bg")))
-                .text_color(rgb(token("code-text")))
-                .p(zoom_px(16.))
-                .font_family(code_font())
-                .font_features(code_features())
-                .text_size(code_px(12.5))
-                .line_height(code_px(20.))
-                .child(syntax),
+            group().child(crate::prose::appearance_sample()).child(
+                row()
+                    .font_family(interface_font())
+                    .font_features(tabular_digits())
+                    .flex_wrap()
+                    .gap_y(zoom_px(2.))
+                    .gap_x(zoom_px(12.))
+                    .child(label("4.6s", 11., p.muted))
+                    .child(
+                        row()
+                            .flex_wrap()
+                            .gap_x(ui_px(3.))
+                            .child(label("Files edited 2", 11., p.muted))
+                            .child(label("+18", 11., p.green))
+                            .child(label("−7", 11., token("danger"))),
+                    ),
+            ),
         )
-        .child("•  Scrolling stays smooth\n•  1,200 rows take 8 ms")
-        .child(
-            row()
-                .font_family(interface_font())
-                .flex_wrap()
-                .gap(zoom_px(7.))
-                .child(label("4.6s", 11.5, p.muted))
-                .child(label("Files edited 2", 11.5, p.muted))
-                .child(label("+18", 11.5, p.green))
-                .child(label("−7", 11.5, token("danger"))),
-        )
+        // This example appears inside the scrolling Settings page. The page
+        // still handles wheel and touch panning over the static code and link.
+        .child(div().absolute().inset_0().block_mouse_except_scroll())
 }
 
 impl Studio {

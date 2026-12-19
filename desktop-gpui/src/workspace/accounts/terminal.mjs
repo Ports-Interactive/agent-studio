@@ -115,6 +115,9 @@ export async function exercise(driver) {
   if (process.argv.includes('--transfer')) {
     await (await import('./transfer.mjs')).exercise(driver, row, first);
   }
+  const pending =
+    process.argv.includes('--revoked-draft') &&
+    (await (await import('./revoked.mjs')).holdTerminalDraft(driver, choose, row));
   await press('connections');
   await choose('manage-' + row.id);
   await until((s) => s.controls['allow-terminal-tools'], 'Reopen existing settings');
@@ -129,6 +132,7 @@ export async function exercise(driver) {
     (s) => ready(s) && s.available === 4 && !current() && !s.controls['chat-' + row.id],
     'Revoke approval, keep the saved connection',
   );
+  if (pending) await pending.revoked();
   if (process.argv.includes('--transfer')) {
     await (await import('./transfer.mjs')).afterRevocation(driver, choose);
   }
@@ -142,6 +146,7 @@ export async function exercise(driver) {
   await press('save-panel');
   await until((s) => ready(s) && s.available === 5 && current(), 'Restore explicitly');
   assert.deepEqual(current().permissions, { accountChanges: false, extensionChanges: false });
+  if (pending) await pending.restored();
   if (process.argv.includes('--transfer')) {
     await (await import('./transfer.mjs')).afterRestore(driver, choose, row);
   }

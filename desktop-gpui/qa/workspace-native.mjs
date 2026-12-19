@@ -271,7 +271,7 @@ async function click(x, y) {
     'Expected GPUI at ' + x + ', ' + y + ', received ' + target.class,
   );
 }
-async function start() {
+async function start(expected) {
   pid = guard.watch(await desktop.start(exe, out));
   if (recovery) await recovery.startup({
     press, shot, activate: () => desktop.activate(handle),
@@ -284,7 +284,15 @@ async function start() {
   } else {
     // Device history adds a fifth account from a different Claude organization.
     const expectedAccounts = terminalLogin ? terminalLogin.expected(profile) : revision === 'device' ? 5 : 4;
-    await until((s) => s.ready && s.available === expectedAccounts && s.models > 0, 'Detect the isolated accounts');
+    if (terminalLogin && process.argv.includes('--revoked-draft') && expected?.revoked) {
+      await until((s) =>
+        s.ready && s.available === expectedAccounts && s.models === 0 &&
+        s.auth !== 'ready' && s.composition.scratch && !s.composition.send &&
+        s.balance.selected === expected.revoked && s.draft === expected.draft,
+      'Restore the exact disabled terminal draft');
+    } else {
+      await until((s) => s.ready && s.available === expectedAccounts && s.models > 0, 'Detect the isolated accounts');
+    }
   }
   await desktop.activate(handle);
   const {

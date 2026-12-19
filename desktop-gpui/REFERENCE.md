@@ -2978,7 +2978,7 @@ Each row names the [feature ledger](FEATURE-PARITY.md) entry and a production ca
 | `resource_usage` | F10 | [`capacity/src/controller.rs`](capacity/src/controller.rs) |
 | `pc_settings` | F11 | [`capacity/src/controller.rs`](capacity/src/controller.rs) |
 | `set_pc_settings` | F11 | [`capacity/src/controller.rs`](capacity/src/controller.rs) |
-| `manage_account` | G04 | **Open** · The relay dispatches account actions. The reset-credit control is still being integrated. |
+| `manage_account` | G04 | [`src/workspace/usage/accounts.rs`](src/workspace/usage/accounts.rs) |
 | `read_context` | B18 | [`src/contexts/inventory.rs`](src/contexts/inventory.rs) |
 | `read_instruction_files` | B18 | [`src/contexts/inventory.rs`](src/contexts/inventory.rs) |
 | `search_mentions` | C17 | [`src/composition/completion.rs`](src/composition/completion.rs) |

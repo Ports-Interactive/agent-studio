@@ -78,6 +78,7 @@ src/workspace/commands.rs detect_connection list_models sign_ins
 bridge/src/native.rs relay_connect relay_resume relay_disconnect relay_request open_sync_state read_sync_state_chats close_sync_state stage_sync_state_chats save_sync_state upload_chat_images
 src/workspace/usage.rs read_usage
 src/workspace/usage/cache.rs live_account_updates
+src/workspace/usage/accounts.rs manage_account
 src/workspace/work.rs background_work
 capacity/src/controller.rs pc_state pc_history resource_usage pc_settings set_pc_settings
 src/contexts/inventory.rs read_context read_instruction_files
@@ -189,9 +190,7 @@ const replacements = {
 };
 
 // These commands still have only routing or backend support.
-const gaps = {
-  manage_account: 'The relay dispatches account actions. The reset-credit control is still being integrated.',
-};
+const gaps = {};
 
 function group(input) {
   const entries = new Map();

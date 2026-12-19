@@ -474,9 +474,10 @@ impl Studio {
                 let update: Option<Div> = None;
                 if let Some(row) = update {
                     card = card.child(row);
-                } else if let Some(version) = ids
-                    .iter()
-                    .find_map(|id| ws.status(id)["version"].as_str().filter(|s| !s.is_empty()))
+                } else if ws.local_inventory(env)
+                    && let Some(version) = ids
+                        .iter()
+                        .find_map(|id| ws.status(id)["version"].as_str().filter(|s| !s.is_empty()))
                 {
                     card = card.child(
                         row()

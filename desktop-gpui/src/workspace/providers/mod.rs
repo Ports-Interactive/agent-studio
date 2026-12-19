@@ -69,7 +69,7 @@ impl Catalog {
 }
 
 impl Workspace {
-    fn local_inventory(&self, env: &Environment) -> bool {
+    pub(super) fn local_inventory(&self, env: &Environment) -> bool {
         !cfg!(target_family = "wasm")
             && (env.id == self.environment
                 || managed_by(&self.store.meta.fleet, &self.environment, &env.id).is_some())

@@ -156,6 +156,127 @@ fn idle_compaction_is_identified_on_both_messages_and_does_not_reorder_the_chat(
     assert_eq!(store.get(&id).unwrap().updated_at, at);
 }
 
+fn observed() -> (Store, String, String, UnclaimedReplies) {
+    let (mut store, id, _) = fixture();
+    let host = store.meta.fleet.environments[0].id.clone();
+    let chat = store.edit(&id).unwrap();
+    let mut message = Message::reply(chat.settings.clone(), 100);
+    message.extra.insert("backgroundWait".into(), json!(55));
+    message.extra.insert("resting".into(), json!({"until":200}));
+    chat.messages.push(Arc::new(message));
+    let mut watch = UnclaimedReplies::default();
+    watch.observe(chat);
+    (store, id, host, watch)
+}
+
+#[test]
+fn abandoned_reply_needs_two_definitive_checks_after_the_last_interruption() {
+    use std::time::Duration;
+    let (mut store, id, host, mut watch) = observed();
+    let t = web_time::Instant::now();
+    let at = |ms| t + Duration::from_millis(ms);
+    let check = watch.due(&store, &host, None, t, |_| false).pop().unwrap();
+    assert!(watch.due(&store, &host, None, t, |_| false).is_empty());
+    let before = store.revision();
+    assert!(watch.checked(check, true, &mut store, &host, t).is_none());
+    assert!(
+        watch
+            .due(&store, &host, None, at(19999), |_| false)
+            .is_empty()
+    );
+    let missed = watch
+        .due(&store, &host, None, at(20000), |_| false)
+        .pop()
+        .unwrap();
+    assert!(
+        watch
+            .checked(missed, false, &mut store, &host, at(20001))
+            .is_none()
+    );
+    let first = watch
+        .due(&store, &host, None, at(22500), |_| false)
+        .pop()
+        .unwrap();
+    assert!(
+        watch
+            .checked(first, true, &mut store, &host, at(22500))
+            .is_none()
+    );
+    // A poll of the same chat leaves the proof intact.
+    watch.observe(store.get(&id).unwrap());
+    let second = watch
+        .due(&store, &host, None, at(42500), |_| false)
+        .pop()
+        .unwrap();
+    assert_eq!(store.revision(), before);
+    assert_eq!(
+        watch
+            .checked(second, true, &mut store, &host, at(42500))
+            .unwrap()
+            .chat,
+        id
+    );
+    let message = &store.get(&id).unwrap().messages[0];
+    assert_eq!(message.status, Status::Cancelled);
+    assert_eq!(message.string("error"), ABANDONED);
+    assert!(message.get("resting").is_null() && message.get("backgroundWait").is_null());
+    assert!(store.revision() > before);
+}
+
+#[test]
+fn stop_supersedes_an_earlier_check_but_never_an_owner_or_replacement() {
+    let t = web_time::Instant::now();
+    for case in ["missing", "live", "other-host", "replaced", "failed"] {
+        let (mut store, id, host, mut watch) = observed();
+        let pending = watch.due(&store, &host, None, t, |_| false).pop().unwrap();
+        let urgent = watch
+            .due(&store, &host, Some(&id), t, |_| false)
+            .pop()
+            .unwrap();
+        assert!(watch.checked(pending, true, &mut store, &host, t).is_none());
+        let run = urgent.key.run.clone();
+        match case {
+            "live" => store.follow(&id, &run).unwrap(),
+            "other-host" => {
+                store.meta_mut().fleet.environments[0]
+                    .extra
+                    .insert("discoveredOn".into(), json!(new_id()));
+            }
+            "replaced" => Arc::make_mut(&mut store.edit(&id).unwrap().messages[0]).id = new_id(),
+            _ => {}
+        }
+        let result = watch.checked(urgent, case != "failed", &mut store, &host, t);
+        assert_eq!(result.is_some(), case == "missing", "{case}");
+        assert_eq!(
+            store.get(&id).unwrap().active_run().is_none(),
+            case == "missing",
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn unowned_checks_are_scoped_to_the_execution_computer_and_original_settings() {
+    let t = web_time::Instant::now();
+    let (mut store, id, host, mut watch) = observed();
+    assert!(
+        watch
+            .due(&store, &new_id(), Some(&id), t, |_| false)
+            .is_empty()
+    );
+    let parent = new_id();
+    store.meta_mut().fleet.environments[0]
+        .extra
+        .insert("discoveredOn".into(), json!(parent));
+    let chat = store.edit(&id).unwrap();
+    chat.location = None;
+    chat.settings.connection_id = None;
+    watch.observe(chat);
+    assert!(watch.due(&store, &parent, None, t, |_| true).is_empty());
+    assert_eq!(watch.due(&store, &parent, None, t, |_| false).len(), 1);
+    assert!(watch.due(&store, &host, Some(&id), t, |_| false).is_empty());
+}
+
 fn send(s: &mut Store, id: &str) -> Run {
     s.start(id, Some(Input::from("Hello")), RunOptions::default(), 2)
         .unwrap()

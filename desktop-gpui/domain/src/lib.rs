@@ -1,4 +1,6 @@
 //! Portable Agent Studio state. Neither platform's files, threads nor GUI types belong here.
+mod abandoned;
+pub use abandoned::*;
 pub mod accounts;
 pub mod catalog;
 pub mod compaction;

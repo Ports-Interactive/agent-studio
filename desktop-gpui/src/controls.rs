@@ -4,8 +4,10 @@ use super::*;
 
 mod model;
 mod picker;
+mod press;
 pub use model::Choice;
 pub use picker::{FooterPressed, Opened, Picked, Picker};
+pub(crate) use press::press_icon;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonKind {
@@ -98,7 +100,7 @@ pub fn glyph_button(
     command(id, label.clone(), ButtonKind::Quiet)
         .size(button_height())
         .flex_none()
-        .child(icon(glyph, 15., palette().sub))
+        .child(press_icon(glyph, 15., palette().sub))
         .tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx))
 }
 

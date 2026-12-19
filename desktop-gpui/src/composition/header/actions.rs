@@ -254,7 +254,7 @@ impl Studio {
             .aria_expanded(open)
             .when_some(actions.trigger.as_ref(), |d, f| d.track_focus(f))
             .tooltip(|w, cx| Tooltip::new("Conversation actions").build(w, cx))
-            .child(icon("ellipsis", 21., p.muted))
+            .child(crate::controls::press_icon("ellipsis", 21., p.muted))
             .child(
                 canvas(|_, _, _| (), move |bounds, _, _, _| anchor.set(bounds))
                     .absolute()

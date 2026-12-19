@@ -58,7 +58,7 @@ impl Studio {
         self.action(id, name, cx, run)
             .size(control_px(32.))
             .justify_center()
-            .child(icon(glyph, 16., palette().muted))
+            .child(crate::controls::press_icon(glyph, 16., palette().muted))
             .tooltip(move |w, cx| Tooltip::new(name).build(w, cx))
     }
     pub(super) fn pill(

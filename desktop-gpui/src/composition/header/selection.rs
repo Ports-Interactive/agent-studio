@@ -240,9 +240,7 @@ impl Studio {
         }
         let selected = location::computer_id(fleet, &project);
         let same = selected == ws.computer_id()
-            && ws
-                .location()
-                .is_some_and(|l| l.target() == project.target());
+            && ws.location().is_none_or(|l| l.target() == project.target());
         let settings = if same {
             ws.settings().clone()
         } else {

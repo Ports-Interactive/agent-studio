@@ -505,6 +505,13 @@ async function paired() {
   const drawer = process.argv.includes('--drawer');
   const relay = await pwaFixture(groups || reader || drawer ? { answer: 60_000 } : undefined);
   try {
+    if (process.argv.includes('--first-send') && !process.argv.includes('--web-only')) {
+      assert(!fixture, 'Requires a fresh disposable workspace');
+      const { firstDesktop } = await import('../src/composition/header/first-send.mjs');
+      await firstDesktop({ send, until, shot, saved, press, type, input, state: () => frame.state,
+        raw: async text => assert(await desktop.type(handle,text,15)) });
+      if (process.argv.includes('--native-only')) return;
+    }
     if (replyJourney && !process.argv.includes('--web-only')) {
       await replyJourney({
         name: 'desktop', press, saved, input, shot, profile, fileButton, embeddedClick,
@@ -1390,6 +1397,7 @@ try {
     process.argv.includes('--legacy-images') ||
     process.argv.includes('--chat-collisions') ||
     process.argv.includes('--viewer-drafts') ||
+    process.argv.includes('--first-send') ||
     process.argv.includes('--folders') ||
     process.argv.includes('--composition') ||
     process.argv.includes('--contexts') ||
@@ -1573,6 +1581,7 @@ try {
     !storage && !balance && !replyJourney && !repositoryCase && !checkCapacity && !revision && !viewerRevisions && !process.argv.some((arg) =>
       [
         '--start',
+        '--first-send',
         '--folders',
         '--composition',
         '--contexts',

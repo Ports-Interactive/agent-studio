@@ -34,7 +34,7 @@ impl Studio {
             let id = draft.id().to_string();
             self.select_chat(&id, w, cx);
         } else {
-            self.new_chat(None, w, cx);
+            self.begin_chat(None, true, w, cx);
         }
     }
     pub(super) fn new_chat(
@@ -43,42 +43,24 @@ impl Studio {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ws = self.ws();
-        let mut settings = ws.store.meta.settings();
-        if let Some(id) = connection
-            && let Some(provider) = ws.provider(id)
-        {
-            settings = ws.store.meta.defaults_for(provider);
-            settings.connection_id = Some(id.into());
-        }
-        let env = settings
-            .connection_id
-            .as_deref()
-            .and_then(|id| ws.store.meta.fleet.connection(id))
-            .map(|c| c.environment_id.as_str())
-            .unwrap_or(&ws.environment);
-        let computer = ws
-            .store
-            .meta
-            .fleet
-            .environment(env)
-            .map(|v| v.computer_id.clone())
-            .unwrap_or_default();
-        let location = (!computer.is_empty()).then(|| domain::Location {
-            computer_id: computer.clone(),
-            environment_id: env.to_owned(),
-            ..Default::default()
-        });
-        let fresh = Scratch {
-            computer_id: computer,
-            location,
-            created_at: millis(),
-            settings: Some(settings),
-            ..Scratch::default()
+        self.begin_chat(connection, false, w, cx);
+    }
+    fn begin_chat(
+        &mut self,
+        connection: Option<&str>,
+        opening: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let fresh = match self.ws().chat_scratch(connection, opening) {
+            Ok(fresh) => fresh,
+            Err(error) => return self.warn(error, cx),
         };
         self.leave_flows(cx);
         self.activate_selection(new_id(), Some(fresh), w, cx);
-        if connection.is_some() {
+        if opening {
+            self.await_initial_project();
+        } else if connection.is_some() {
             self.ws_mut().pin_balance();
         }
         self.history = false;

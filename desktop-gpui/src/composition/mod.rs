@@ -195,6 +195,7 @@ impl Studio {
             "agentOpen":ws.agent_picker_open(cx),"project":ws.location().is_some_and(|l|!l.path.is_empty()),"choosing":ws.writing.header.pending.is_some(),"folder":self.folder_probe(),"mentionsSet":ws.has_composer_mentions(cx),"mention":refs.selected.len(),"stale":refs.stale.len(),
             "matches":ws.writing.suggestions.match_count(),
             "scratch":ws.selected().is_none(),"scratches":ws.unsent_scratches().count(),
+            "placed":ws.location().is_some(),"projectsReady":ws.projects_ready(),
             "templates":ws.store.meta.list("inputTemplates").len(),
             "level":ws.reasoning_choice(cx),"levels":ws.reasoning_stops(cx).len(),
             "rest":ws.selected().and_then(Conversation::running).is_some_and(|m|m.get("resting")["until"].is_number()),

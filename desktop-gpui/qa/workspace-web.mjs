@@ -319,6 +319,23 @@ export async function exerciseViewer(desktop) {
         const { interruptedRead } = await import('../src/administration/qa/collisions.mjs');
         await interruptedRead({ relay, name, page, nextPage, shot: screen, until }, desktop.saved().chats.length);
       }
+      if (process.argv.includes('--first-send')) {
+        const { firstViewer } = await import('../src/composition/header/first-send.mjs');
+        await firstViewer({ desktop, name, page, button, type, screen, until });
+        assert.deepEqual(errors, []);
+        continue;
+      }
+      // Existing journeys start with an assigned synthetic account. On
+      // first pairing, create that conversation through the normal + action.
+      // Do not replace a restored draft, selection or local preference.
+      const initial = await until(
+        (s) => s.ready && s.available === 4 && s.composition?.projectsReady,
+        'Receive fleet and device-local project choices',
+      );
+      if (initial.composition.scratch && !initial.composition.placed &&
+          !initial.draft && !initial.attachments && !initial.uploads) {
+        await button(initial.controls['mobile-new'] ? 'mobile-new' : 'nav-add');
+      }
       const ready = await until(
         (s) => s.ready && s.available === 4 && s.models > 0,
         'Receive fleet',

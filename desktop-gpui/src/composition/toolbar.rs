@@ -522,23 +522,37 @@ impl Studio {
                 .border_color(rgba(token_rgba("warning-border")))
                 .bg(rgba(token_rgba("warning-soft")))
         };
-        if let Some(name) = ws.offline_computer() {
+        let unavailable = if let Some(name) = ws.offline_computer() {
+            Some(("offline-computer", format!("{name} is offline.")))
+        } else if ws.selected().is_none() && ws.location().is_none() {
+            let message = if ws.computer_id().is_empty() {
+                "Choose a computer."
+            } else {
+                "This computer has no available execution environment."
+            };
+            Some(("missing-location", message.into()))
+        } else {
+            None
+        };
+        if let Some((id, message)) = unavailable {
             area = area.child(
                 setup()
                     .py(zoom_px(8.))
                     .when_some(ws.inspect.as_ref(), |d, probe| {
-                        d.child(probe.bounds("offline-computer".into()))
+                        d.child(probe.bounds(id.into()))
                     })
                     .child(icon("laptop", 15., p.orange))
                     .child(
-                        label(format!("{name} is offline."), 12., p.sub)
+                        label(message, 12., p.sub)
                             .id("computer-unavailable")
                             .role(Role::Status)
                             .flex_1()
                             .min_w_0(),
                     ),
             );
-        } else if let Some(e) = ws.reason(ws.connection()) {
+        } else if (!cfg!(target_family = "wasm") || !ws.connection().is_empty())
+            && let Some(e) = ws.reason(ws.connection())
+        {
             area = area.child(
                 setup()
                     .child(icon("triangle-alert", 14., p.orange))

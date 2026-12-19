@@ -305,41 +305,15 @@ impl Workspace {
     pub(super) fn hydrate_remote(&self, id: String) -> Result<(), String> {
         self.link.send(Command::Hydrate(id))
     }
+    // Presence may finish populating the menu. Only user intent or a
+    // remembered place can choose an execution environment and account.
     pub(super) fn select_default(&mut self) {
-        if self.selected().is_some() || !self.connection().is_empty() || self.location().is_some() {
-            return;
+        if self.selected().is_none()
+            && self.location().is_none()
+            && self.fresh.computer_id.is_empty()
+        {
+            self.fresh.computer_id = self.initial_computer();
         }
-        let fleet = &self.store.meta.fleet;
-        let provider = self.settings().provider;
-        let Some(c) = fleet
-            .connections
-            .iter()
-            .filter(|c| fleet.owner(&c.id).is_some())
-            .min_by_key(|c| {
-                (
-                    !self.authenticated(&c.id),
-                    !self.local(&c.id),
-                    self.provider(&c.id) != Some(provider),
-                )
-            })
-        else {
-            return;
-        };
-        let Some(environment) = fleet.environment(&c.environment_id) else {
-            return;
-        };
-        let mut settings = self
-            .store
-            .meta
-            .defaults_for(self.provider(&c.id).unwrap_or(provider));
-        settings.connection_id = Some(c.id.clone());
-        self.fresh.settings = Some(settings);
-        self.fresh.computer_id = environment.computer_id.clone();
-        self.fresh.location = Some(domain::Location {
-            environment_id: c.environment_id.clone(),
-            computer_id: environment.computer_id.clone(),
-            ..Default::default()
-        });
     }
 }
 

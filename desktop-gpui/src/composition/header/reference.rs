@@ -103,7 +103,7 @@ fn large_directories_preserve_tail_matches_and_legacy_incomplete_status() {
     assert!(Listing::parse(json!({"path":"relative","entries":[]})).is_err());
 }
 
-fn fixture() -> Fleet {
+pub(super) fn fixture() -> Fleet {
     serde_json::from_value(json!({
         "computers":[{"id":"win","name":"Local"},{"id":"cloud","name":"Server"},{"id":"empty","name":"Pending"}],
         "environments":[

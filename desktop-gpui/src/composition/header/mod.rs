@@ -13,6 +13,7 @@ mod preferences;
 #[cfg(test)]
 mod reference;
 mod selection;
+mod start;
 use super::*;
 use crate::controls::{self, ButtonKind, Opened};
 use std::{

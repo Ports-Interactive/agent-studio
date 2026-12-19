@@ -192,7 +192,7 @@ async function exercise(environment, connection) {
   };
   const at = new Date().toISOString();
   const run = randomUUID();
-  const text = 'CLI TEST MESSAGE 1';
+  const text = '[usage-live] CLI TEST MESSAGE 1';
   const assistant = {
     id: randomUUID(),
     role: 'assistant',
@@ -252,6 +252,85 @@ async function exercise(environment, connection) {
   assert.equal((await terminal(wrong)).status, 'error');
   assert.equal(calls(), 1, 'Neither stale nor wrong-account requests can dispatch a reply.');
   return chat;
+}
+
+async function accountChanges(environment, connection) {
+  const id = connection.id;
+  const snapshot = () => json(join(profile, 'workspace.json')).rest.fleet;
+  const login = (fleet) => fleet.connections.find((c) => c.id === id);
+  const hasStatus = (host) =>
+    host?.connections.some((c) => c.connectionId === id && c.auth === 'ready');
+  const meter = (host) => host?.accountUpdates?.find((update) => update.connectionId === id);
+  const previous = await until(
+    async () => meter(await online(environment)),
+    'the service account meter',
+  );
+  assert(previous.snapshot.windows.some((w) => w.usedPercent === 43));
+  const original = login(snapshot());
+  const edit = async (change) => {
+    const { meta } = await peer.call('v1/state/meta');
+    const row = login(meta.fleet);
+    const account = meta.fleet.accounts.find((a) => a.id === row.accountId);
+    change(row, account);
+    assert(!(await patch([], meta)).conflict);
+  };
+  const hold = join(cli, 'hold-save_workspace_patch');
+  const held = join(cli, 'held-save_workspace_patch');
+  const whileSaving = async (change, check) => {
+    writeFileSync(hold, '', { flag: 'wx' });
+    try {
+      await edit(change);
+      await until(() => existsSync(held), 'the pending profile change');
+      const observed = await until(async () => {
+        const host = await online(environment);
+        return host && !hasStatus(host) && host;
+      }, 'retirement of the previous profile before saving');
+      check(observed);
+    } finally {
+      rmSync(hold, { force: true });
+      rmSync(held, { force: true });
+    }
+    return until(async () => {
+      const current = await online(environment);
+      return hasStatus(current) && current;
+    }, 'the replacement profile after saving');
+  };
+
+  const contextEdit = (row) => {
+    if (row.sharedContext === 'none') delete row.sharedContext;
+    else row.sharedContext = 'none';
+  };
+  const context = await whileSaving(contextEdit, (host) => {
+    assert.equal(login(snapshot()).sharedContext, original.sharedContext);
+    assert.equal(meter(host)?.epoch, previous.epoch);
+  });
+  assert.notEqual(login(snapshot()).sharedContext, original.sharedContext);
+  assert.equal(meter(context)?.epoch, previous.epoch);
+
+  const next = randomUUID();
+  const switched = await whileSaving(
+    (row, owner) => {
+      row.accountId = next;
+      owner.id = next;
+    },
+    (host) => {
+      assert.equal(login(snapshot()).accountId, original.accountId);
+      assert.equal(meter(host), undefined);
+    },
+  );
+  assert.equal(login(snapshot()).accountId, next);
+  assert.notEqual(meter(switched)?.epoch, previous.epoch);
+  await edit((row, owner) => {
+    contextEdit(row);
+    row.accountId = original.accountId;
+    owner.id = original.accountId;
+  });
+  await until(async () => {
+    const host = await online(environment);
+    return login(snapshot()).accountId === original.accountId && hasStatus(host);
+  }, 'the original account to be checked again');
+  assert.equal(calls(), 1, 'A profile edit must never dispatch another turn.');
+  console.log('Service profile checks waited for disk and kept limits on context edits only.');
 }
 
 async function queue(chat) {
@@ -871,6 +950,7 @@ try {
   );
   const chat = await exercise(install.id, connection.id);
   console.log('Remote run, typed stream, durable checkpoint, stale request and wrong host passed.');
+  await accountChanges(install.id, connection);
   const writeFailure = join(cli, 'fail-save_workspace_patch');
   writeFileSync(writeFailure, '', { flag: 'wx' });
   await queue(chat);

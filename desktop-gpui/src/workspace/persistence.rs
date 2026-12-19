@@ -45,6 +45,9 @@ impl Studio {
         }
         match event {
             InputEvent::Change => {
+                // Editing cancels a deferred send, even if Undo later
+                // restores the exact text before the read finishes.
+                self.ws_mut().pending_submit = None;
                 self.capture_draft(cx);
                 self.schedule_save(w, cx);
             }

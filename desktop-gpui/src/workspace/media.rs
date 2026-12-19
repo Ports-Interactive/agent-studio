@@ -146,6 +146,7 @@ impl Studio {
             Ok((hash, source, image)) => {
                 ws.media.remember(hash, source, cx);
                 if ws.key() == owner {
+                    ws.pending_submit = None;
                     ws.resting = false;
                 }
                 ws.attachments.entry(owner.clone()).or_default().push(image);
@@ -459,6 +460,9 @@ impl Studio {
                         "x",
                         cx,
                         move |s, _, cx| {
+                            if s.ws().key() == owner {
+                                s.ws_mut().pending_submit = None;
+                            }
                             if let Some(images) = s.ws_mut().attachments.get_mut(&owner) {
                                 images.retain(|image| image["id"] != id);
                             }

@@ -930,6 +930,7 @@ impl Studio {
             report["data"] = ws.portability.report(cx);
             report["lightChats"] = json!(ws.store.order().iter().filter(|id|ws.store.is_light(id)).count());
             report["loadingChat"] = json!(ws.store.is_light(&ws.active));
+            report["pendingSubmit"] = json!(ws.pending_submit.is_some());
             report["pc"] = ws.capacity.view.read(cx).report();
             report["repository"] = json!(ws.repos.view.read(cx).overlay_visible());
             report["repos"] = ws.repos.view.read(cx).report(cx);

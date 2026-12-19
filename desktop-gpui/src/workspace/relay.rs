@@ -532,6 +532,7 @@ impl Studio {
                 } else {
                     let replacement = ws.drafts.text(&key).to_owned();
                     if before != replacement {
+                        ws.pending_submit = None;
                         if let Some(scratch) = ws.drafts.get(&key).and_then(|d| d.scratch.clone()) {
                             ws.fresh = scratch;
                         }

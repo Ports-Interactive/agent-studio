@@ -21,8 +21,8 @@ impl Feedback {
     pub fn windows(tx: Sender<Command>, wake: std::sync::Arc<crate::windows::Wake>) -> Self {
         Self { tx, wake }
     }
-    #[cfg(target_family = "wasm")]
-    pub fn browser(tx: Sender<Command>) -> Self {
+    #[cfg(any(target_family = "wasm", target_os = "linux"))]
+    pub fn channel(tx: Sender<Command>) -> Self {
         Self { tx }
     }
     pub fn send(&self, command: Command) -> Result<(), String> {

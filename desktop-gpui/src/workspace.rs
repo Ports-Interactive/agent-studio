@@ -682,7 +682,9 @@ impl Studio {
             #[cfg(not(target_family = "wasm"))]
             Signal::Closed => {
                 self.ws_mut().sync.closed = true;
-                w.remove_window();
+                if self.release_window(w, cx) {
+                    w.remove_window();
+                }
             }
             #[cfg(not(target_family = "wasm"))]
             Signal::Disconnected => {

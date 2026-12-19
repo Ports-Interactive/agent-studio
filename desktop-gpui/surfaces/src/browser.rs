@@ -271,7 +271,7 @@ pub(super) fn start() -> Result<Surfaces, String> {
     let document = window.document().ok_or(FAILED)?;
     let (tx, rx) = async_channel::unbounded();
     let (emit, events) = async_channel::unbounded();
-    let submit = Feedback::browser(tx);
+    let submit = Feedback::channel(tx);
     let browser = Browser {
         window,
         document,

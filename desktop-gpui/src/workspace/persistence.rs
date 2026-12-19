@@ -277,14 +277,14 @@ impl Studio {
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn close_workspace(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.ws().native.is_none() || self.ws().error.is_some() {
-            return true;
+            return !self.ws().sync.closing && self.release_window(w, cx);
         }
         if self.ws().sync.closing {
             return false;
         }
         self.capture_draft(cx);
         if self.ws().recovery.disconnected() {
-            return self.may_close_disconnected(cx);
+            return self.may_close_disconnected(cx) && self.release_window(w, cx);
         }
         if self
             .ws()

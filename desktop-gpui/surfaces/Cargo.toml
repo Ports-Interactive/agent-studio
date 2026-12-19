@@ -13,6 +13,12 @@ serde_json = { version = "1", features = ["raw_value"] }
 url = "2"
 uuid = { version = "1", features = ["v4", "js"] }
 
+[target.'cfg(target_os="linux")'.dependencies]
+gtk = "0.19"
+javascriptcore-rs = "2.1"
+gdkx11 = "0.19"
+webkit2gtk = { version = "3.1", features = ["v2_40"] }
+
 [target.'cfg(windows)'.dependencies]
 wry = { version = "0.58", default-features = false }
 webview2-com = "0.39"
@@ -32,6 +38,9 @@ web-sys = { version = "0.3", features = [
     "Node", "CssStyleDeclaration", "EventTarget", "MessageEvent", "Response", "Headers",
     "CacheQueryOptions", "CacheStorage", "Url", "Navigator",
 ] }
+
+[target.'cfg(target_os="linux")'.dev-dependencies]
+x11rb = "0.13"
 
 [target.'cfg(windows)'.dev-dependencies]
 tempfile = "3"

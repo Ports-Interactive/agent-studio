@@ -7609,6 +7609,9 @@ version = "2.0.0-dev.1"
 dependencies = [
  "async-channel",
  "base64 0.22.1",
+ "gdkx11",
+ "gtk",
+ "javascriptcore-rs",
  "js-sys",
  "serde",
  "serde_json",
@@ -7617,6 +7620,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "webkit2gtk",
  "webview2-com",
  "windows 0.62.2",
  "windows-sys 0.61.2",

@@ -260,6 +260,22 @@ impl Studio {
         }
         engine.complete(id, Ok(Value::Null));
     }
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn release_window(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> bool {
+        #[cfg(target_os = "linux")]
+        if let Some(engine) = self.ws_mut().content.engine.take() {
+            self.ws_mut().sync.closing = true;
+            let closed = engine.release_x11();
+            _cx.spawn_in(_window, async move |weak, app| {
+                let _ = closed.recv().await;
+                let _ = weak.update_in(app, |_, window, _| window.remove_window());
+            })
+            .detach();
+            return false;
+        }
+        true
+    }
+
     pub(super) fn start_viewers(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.ws().content.engine.is_some() {
             return;
@@ -279,7 +295,23 @@ impl Studio {
             .and_then(|(handle, root)| Surfaces::windows(handle, root));
         #[cfg(target_family = "wasm")]
         let engine = Surfaces::browser();
-        #[cfg(not(any(windows, target_family = "wasm")))]
+        #[cfg(target_os = "linux")]
+        let engine = {
+            use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            let parent =
+                HasWindowHandle::window_handle(&*w)
+                    .ok()
+                    .and_then(|handle| match handle.as_raw() {
+                        RawWindowHandle::Xcb(h) => Some(h.window.get()),
+                        RawWindowHandle::Xlib(h) => u32::try_from(h.window).ok(),
+                        _ => None,
+                    });
+            parent
+                .zip(crate::profile_dir())
+                .ok_or_else(|| "Embedded pages require an X11 window.".to_owned())
+                .and_then(|(window, root)| Surfaces::x11(window, w.scale_factor(), root))
+        };
+        #[cfg(not(any(windows, target_os = "linux", target_family = "wasm")))]
         let engine: Result<Surfaces, String> = Err("No web renderer on this platform.".to_owned());
         let engine = match engine {
             Ok(engine) => Rc::new(engine),
@@ -338,6 +370,8 @@ impl Studio {
 
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn render_views(&mut self, args: Value, respond: async_channel::Sender<Reply>) {
+        #[cfg(not(windows))]
+        let _ = args;
         #[cfg(windows)]
         if let Some(engine) = &self.ws().content.engine {
             let key = Key::new("model-views", new_id());

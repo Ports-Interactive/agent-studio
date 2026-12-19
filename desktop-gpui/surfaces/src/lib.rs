@@ -4,6 +4,8 @@
 #[cfg(target_family = "wasm")]
 mod browser;
 mod core;
+#[cfg(target_os = "linux")]
+mod linux;
 mod request;
 mod screen_values;
 mod types;
@@ -95,6 +97,8 @@ pub struct Surfaces {
     events: Receiver<Event>,
     #[cfg(windows)]
     worker: Option<std::thread::JoinHandle<()>>,
+    #[cfg(target_os = "linux")]
+    closed: Receiver<()>,
 }
 
 impl Surfaces {
@@ -104,6 +108,13 @@ impl Surfaces {
     pub fn windows(hwnd: isize, profile: &std::path::Path) -> Result<Self, String> {
         windows::start(hwnd, profile)
     }
+    /// The XID and scale are those of the GPUI client window on the
+    /// default X display. The renderer opens its own connection.
+    #[cfg(target_os = "linux")]
+    pub fn x11(id: u32, scale: f32, profile: &std::path::Path) -> Result<Self, String> {
+        linux::start(id, scale, profile)
+    }
+
     #[cfg(target_family = "wasm")]
     pub fn browser() -> Result<Self, String> {
         browser::start()
@@ -181,10 +192,19 @@ impl Surfaces {
     pub fn complete(&self, id: u64, result: Result<Value, String>) {
         let _ = self.submit.send(Command::Complete(id, result));
     }
+    /// End X11 child use before releasing the GPUI parent. The caller
+    /// awaits this off the window callback, even during shutdown.
+    #[cfg(target_os = "linux")]
+    pub fn release_x11(&self) -> Receiver<()> {
+        let _ = self.submit.send(Command::Shutdown);
+        self.closed.clone()
+    }
     /// Dropping the controller also requests shutdown. A desktop caller can
     /// explicitly wait for child-window cleanup on a background thread.
     pub fn shutdown(self) {
         let _ = self.submit.send(Command::Shutdown);
+        #[cfg(target_os = "linux")]
+        let _ = self.closed.recv_blocking();
         #[cfg(windows)]
         {
             let mut owner = self;

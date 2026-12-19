@@ -167,7 +167,7 @@ export async function modelBundle(sources = new Set()) {
   return bundle('model', 'StudioModel', sources);
 }
 
-export async function buildSurfaces(target, native = false) {
+export async function buildSurfaces(target, native = false, embedded = false) {
   await mkdir(target, { recursive: true });
   const csp = await policies(native);
   const sources = new Set();
@@ -234,6 +234,8 @@ export async function buildSurfaces(target, native = false) {
         entries.join('\n') +
         '\n_=>None,\n}}\n',
     );
+  }
+  if (native || embedded) {
     await writeFile(join(target, 'sources.txt'), [...sources].sort().join('\n'));
   }
   return Object.keys(outputs);
@@ -241,5 +243,6 @@ export async function buildSurfaces(target, native = false) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (!process.argv[2]) throw new Error('Pass an output folder.');
-  await buildSurfaces(resolve(process.argv[2]), true);
+  const embedded = process.argv[3] === '--embedded';
+  await buildSurfaces(resolve(process.argv[2]), !embedded, embedded);
 }

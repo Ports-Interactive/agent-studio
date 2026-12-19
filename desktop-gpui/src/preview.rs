@@ -20,6 +20,7 @@ pub(super) struct Pane {
 }
 #[cfg(not(target_family = "wasm"))]
 impl Pane {
+    #[cfg(windows)]
     pub(super) fn visible_rect(&self) -> Option<(i32, i32, i32, i32)> {
         self.rect.filter(|_| self.visible)
     }

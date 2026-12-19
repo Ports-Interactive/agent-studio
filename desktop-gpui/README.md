@@ -101,6 +101,9 @@ cargo clippy --release --locked --target wasm32-unknown-unknown -- -D warnings
 node --test qa/encoding.test.mjs
 node qa/module-fallback.mjs
 node qa/module-cache.mjs
+node qa/file-picker.mjs
+node qa/scratch-reload.mjs
+node qa/scratch-reload.mjs --no-worker
 node qa/web.mjs
 ```
 
@@ -134,12 +137,18 @@ node qa/workspace-native.mjs --reading
 node qa/workspace-native.mjs --viewer-drafts
 node qa/workspace-native.mjs --remote-controls
 node qa/workspace-native.mjs --paired-content
+node qa/workspace-native.mjs --media
+node qa/workspace-native.mjs --model-formats
+node qa/workspace-native.mjs --account-credits
+node qa/workspace-native.mjs --reports
 node qa/workspace-native.mjs --gemini-acp
 node qa/workspace-native.mjs --monitors
 node qa/workspace-native.mjs --chat-collisions --renames
 node qa/workspace-native.mjs --viewer-handoff --cross-tab
 node qa/workspace-native.mjs --drawer
 ```
+
+The two media checks send generated files through the host and examine the saved metadata and the pixels presented by each application. They include an animated glTF, an embedded two-color PNG in a GLB, binary STL and ASCII FBX. The credit check stages synthetic usage records, a lost response and an idempotent retry. It spends no credits.
 
 See [questions, plans and approvals](INTERVIEW.md), [workflow checks](WORKFLOWS.md) and [the parity ledger](FEATURE-PARITY.md) for additional journeys.
 

@@ -570,7 +570,7 @@ async function paired() {
     }
     if (replyJourney && !process.argv.includes('--web-only')) {
       await replyJourney({
-        name: 'desktop', press, saved, input, shot, profile, fileButton, embeddedClick,
+        name: 'desktop', press, saved, input, shot, profile, fileButton, embeddedClick, out,
         raw: async text => assert(await desktop.type(handle, text, 15)),
         type: async text => { await press('composer-text'); await type(text); },
         state: () => frame.state,

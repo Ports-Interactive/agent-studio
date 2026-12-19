@@ -392,7 +392,7 @@ export async function exerciseViewer(desktop) {
       }
       if (replyJourney) {
         await replyJourney({
-          name, page, state, until, press: button, saved: desktop.saved, profile: desktop.profile,
+          name, page, state, until, press: button, saved: desktop.saved, profile: desktop.profile, out,
           shot: screen, type, raw: text => page.keyboard.insertText(text), relay,
         });
         assert.deepEqual(errors, []);

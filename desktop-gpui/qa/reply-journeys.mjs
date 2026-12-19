@@ -11,10 +11,12 @@ import { gallery } from './gallery.mjs';
 import { sequence } from './file-sequence.mjs';
 import { workbook } from './workbook.mjs';
 import { media } from './media.mjs';
+import { modelFormats } from './model-formats.mjs';
 import { restoreSubmit } from './restore-submit.mjs';
 const drivers = new Map([
   ['--restore-submit', restoreSubmit],
   ['--media', media],
+  ['--model-formats', modelFormats],
   ['--workbook', workbook],
   ['--file-sequence', sequence],
   ['--gallery', gallery],

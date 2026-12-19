@@ -358,6 +358,14 @@ impl Server {
             self.dynamic("gallery", "send_files", super::pages::gallery());
         } else if latest.contains("[captions]") {
             self.dynamic("iris", "send_files", super::pages::tile("iris", 0));
+        } else if latest.contains("[model-formats]") {
+            let base = super::home().join("models");
+            let files = ["Painted.glb", "Print.stl", "Spire.fbx"].map(|path| base.join(path));
+            self.dynamic(
+                "meshes",
+                "send_files",
+                json!({"id":"meshes","files":files,"caption":"The same pyramid in three formats"}),
+            );
         } else if latest.contains("[media]") {
             let base = super::home().join("media");
             let files = ["Slide.gltf", "Harbour.webm", "Morning.wav", "Evening.wav"]
@@ -789,7 +797,8 @@ impl Server {
                         return;
                     }
                     key @ ("version-two" | "published" | "screen" | "files" | "pair" | "models"
-                    | "tracks" | "gallery" | "iris" | "peach" | "jade" | "trail") => {
+                    | "tracks" | "meshes" | "gallery" | "iris" | "peach" | "jade"
+                    | "trail") => {
                         if result["success"] != true {
                             self.message(
                                 result["contentItems"][0]["text"]
@@ -805,6 +814,7 @@ impl Server {
                             "published" => "<!-- artifact:atlas -->",
                             "files" => "<!-- files:sample -->",
                             "tracks" => "<!-- files:tracks -->",
+                            "meshes" => "<!-- files:meshes -->",
                             "trail" => "<!-- files:trail -->",
                             "gallery" => "<!-- files:landscapes -->",
                             "jade" => {

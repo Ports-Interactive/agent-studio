@@ -295,7 +295,13 @@ impl Studio {
         .children(items.into_iter().map(|m| m.draw(layout)))
     }
 
-    pub(in crate::workspace) fn usage_row(&self, id: &str) -> Div {
+    pub(in crate::workspace) fn usage_row(
+        &self,
+        id: &str,
+        single: bool,
+        unavailable: Option<&str>,
+        cx: &Context<Self>,
+    ) -> Div {
         let ws = self.ws();
         let settings = Settings {
             model: String::new(),
@@ -303,31 +309,163 @@ impl Studio {
         };
         let snapshot = ws.reading(&settings);
         let snap = snapshot.as_ref();
-        let mut list = row().w_full().gap(zoom_px(14.)).flex_wrap();
-        let windows = quota::account_limits(snap, settings.provider, ws.checking(&settings));
-        if windows.is_empty() {
-            return list.child(label(
-                ws.usage_error(&settings)
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| {
-                        if snap.is_some() {
-                            "No limits reported.".into()
-                        } else {
-                            "No reading yet.".into()
-                        }
-                    }),
-                12.,
-                palette().dim,
-            ));
-        }
+        let p = palette();
+        let error = unavailable.or_else(|| ws.usage_error(&settings));
+        let loading = ws.checking(&settings) && unavailable.is_none();
+        let windows = quota::account_limits(
+            snap,
+            settings.provider,
+            error.is_none() && (loading || snap.is_none()),
+        );
         let now = millis();
-        for win in windows {
-            let pace = ws.pace(&settings, &win, snap, now);
-            list = list.child(
-                Meter::limit(&win, &pace, Density::Stacked)
-                    .draw(Density::Stacked)
-                    .min_w(ui_px(95.)),
-            );
+        let stale = error.is_some()
+            || snap.is_some_and(|s| s.kept)
+            || windows
+                .iter()
+                .any(|win| quota::is_stale(snap, win, now, ws.renewing(&settings)));
+        let state = if loading {
+            if snap.is_some() {
+                "Updating…"
+            } else {
+                "Checking usage…"
+            }
+            .to_owned()
+        } else if let Some(snapshot) = snap {
+            if stale {
+                "Last reported".to_owned()
+            } else {
+                quota::checked_label(snapshot.checked_at, now)
+            }
+        } else {
+            "No reading yet".to_owned()
+        };
+        let mut list = col().w_full().min_w_0().gap(zoom_px(10.)).child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(zoom_px(5.))
+                .child(title("Usage", 12., p.sub))
+                .child(fill_space())
+                .when(loading, |d| {
+                    d.child(spinning(self.motion, p.muted).size(control_px(12.)))
+                })
+                .child(
+                    label(state, 11.5, p.muted)
+                        .id(SharedString::from(format!("usage-state-{id}")))
+                        .role(Role::Status),
+                ),
+        );
+        let empty = windows.is_empty();
+        let mut blocks = Vec::new();
+        if unavailable.is_none() || snap.is_some() {
+            for (index, win) in windows.into_iter().enumerate() {
+                let pace =
+                    quota::quota_pace(&win, snap, now, error.is_some(), ws.renewing(&settings));
+                let meter = Meter::limit(&win, &pace, Density::Strip);
+                let description = if win.used_percent.is_some() {
+                    let rule = if pace.guide.is_some() {
+                        format!(", {}", quota::recommendation(&pace, now))
+                    } else {
+                        String::new()
+                    };
+                    format!(
+                        "{}{}{}",
+                        meter.value,
+                        rule,
+                        if stale { ", last reported" } else { "" }
+                    )
+                } else {
+                    "Checking usage".to_owned()
+                };
+                let bar = meter
+                    .draw(Density::Strip)
+                    .w_full()
+                    .flex_none()
+                    .id(SharedString::from(format!("usage-limit-{id}-{index}")))
+                    .role(Role::ProgressIndicator)
+                    .aria_min_numeric_value(0.)
+                    .aria_max_numeric_value(100.)
+                    .when_some(win.used_percent, |d, v| {
+                        d.aria_numeric_value(v.clamp(0., 100.))
+                    })
+                    .aria_label(format!("{} limit used", win.label))
+                    .aria_value(description)
+                    .aria_description(format!("{} {}", pace.detail, pace.advice));
+                let mut cell = col().min_w_0().gap(zoom_px(5.)).child(bar);
+                if win.used_percent.is_some() {
+                    let mut meta = row()
+                        .w_full()
+                        .flex_wrap()
+                        .justify_between()
+                        .gap(zoom_px(4.))
+                        .child(label(quota::reset_label(&win.resets_at, now), 11., p.muted));
+                    if let Some(amount) = pace.allowance
+                        && pace.state != PaceState::Exhausted
+                    {
+                        meta = meta.child(label(
+                            format!("Budget {}/{}", percentage(amount), pace.allowance_unit),
+                            11.,
+                            p.sub,
+                        ));
+                    }
+                    cell = cell.child(meta);
+                }
+                if pace.state == PaceState::Exhausted {
+                    cell = cell.child(label(pace.advice, 11.5, ink(pace.tone)));
+                }
+                blocks.push(cell);
+            }
+            if let Some(credits) = quota::credit_reading(settings.provider, snap) {
+                let mut cell = col()
+                    .min_w_0()
+                    .gap(zoom_px(4.))
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(zoom_px(4.))
+                            .flex_wrap()
+                            .child(label("Credits", 11.5, p.muted))
+                            .when(stale && snap.is_some(), |d| {
+                                d.child(label("Last reported", 11., p.muted))
+                            }),
+                    )
+                    .child(title(
+                        if loading && snap.is_none() {
+                            "Checking…".to_owned()
+                        } else {
+                            credits.value
+                        },
+                        13.,
+                        p.sub,
+                    ));
+                for line in credits.rows {
+                    cell = cell.child(pair(line.label, line.value));
+                }
+                blocks.push(cell);
+            }
+        }
+        let mut blocks = blocks.into_iter();
+        while let Some(first) = blocks.next() {
+            list = if single {
+                list.child(first.w_full())
+            } else {
+                list.child(
+                    row()
+                        .items_start()
+                        .w_full()
+                        .gap(zoom_px(24.))
+                        .child(first.flex_1())
+                        .child(blocks.next().unwrap_or_else(div).flex_1()),
+                )
+            };
+        }
+        if let Some(controls) = self.account_controls(id, snap, false, cx) {
+            list = list.child(controls);
+        }
+        if let Some(reason) = error {
+            list = list.child(label(reason.to_owned(), 12., p.muted));
+        } else if empty && !loading && snap.is_some_and(|s| !s.partial) {
+            list = list.child(label("No limits reported.", 12., p.muted));
         }
         list
     }
@@ -618,6 +756,9 @@ impl Studio {
             for line in credits.rows {
                 info = info.child(pair(line.label, line.value));
             }
+        }
+        if let Some(controls) = self.account_controls(ws.connection(), snap, true, cx) {
+            info = info.child(controls);
         }
         panel = panel.child(info);
         panel.child(

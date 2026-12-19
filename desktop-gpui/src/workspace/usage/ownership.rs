@@ -42,6 +42,7 @@ impl Usage {
     }
 
     pub(in crate::workspace) fn retire_login(&mut self, id: &str) {
+        self.accounts.remove(id);
         self.ownership.active.retain(|_, ticket| {
             self.pending
                 .get(ticket)

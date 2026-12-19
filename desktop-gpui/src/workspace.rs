@@ -138,6 +138,11 @@ enum Panel {
     SignIn(String),
     Templates,
     Usage,
+    ResetCredit {
+        id: String,
+        token: String,
+        usage: bool,
+    },
     Relay,
     Question(String),
     #[cfg(not(target_family = "wasm"))]

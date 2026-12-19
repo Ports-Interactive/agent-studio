@@ -8,7 +8,7 @@ mod connections;
 pub(super) struct DialogFocus {
     root: FocusHandle,
     pub(super) close: FocusHandle,
-    cancel: FocusHandle,
+    pub(super) cancel: FocusHandle,
     opener: Option<gpui::WeakFocusHandle>,
 }
 
@@ -85,6 +85,20 @@ impl Panel {
 
 impl Studio {
     pub(super) fn dismiss_panel(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.ws().resetting() {
+            return;
+        }
+        if matches!(
+            self.ws().panel,
+            Some(Panel::ResetCredit { usage: true, .. })
+        ) && self.ws().ready
+            && self.ws().page == Page::Chats
+        {
+            self.ws_mut().panel = Some(Panel::Usage);
+            self.ws().dialog_focus.close.focus(w, cx);
+            cx.notify();
+            return;
+        }
         if !self.leaving_templates() {
             return;
         }
@@ -548,6 +562,11 @@ impl Studio {
                 Panel::Effort => return self.reasoning_popover(cx),
                 Panel::Templates => return self.template_dialog(width, height, cx),
                 Panel::Usage => ("Usage", self.usage_panel(cx), 614.),
+                Panel::ResetCredit { id, token, .. } => (
+                    "Use one reset credit?",
+                    self.credit_panel(id, token, cx),
+                    406.,
+                ),
                 Panel::Relay => self.relay_panel(cx),
                 Panel::Folder => return self.folder_dialog(width, height, cx),
                 Panel::Question(id) => ("Questions", self.expanded_form(id), 620.),
@@ -568,11 +587,16 @@ impl Studio {
                 })
             })
             .id("workspace-dialog")
-            .role(if matches!(panel, Panel::Discard(..) | Panel::Remove(..)) {
-                Role::AlertDialog
-            } else {
-                Role::Dialog
-            })
+            .role(
+                if matches!(
+                    panel,
+                    Panel::Discard(..) | Panel::Remove(..) | Panel::ResetCredit { .. }
+                ) {
+                    Role::AlertDialog
+                } else {
+                    Role::Dialog
+                },
+            )
             .aria_label(heading)
             .when(matches!(panel, Panel::Remove(..)), |card| {
                 card.aria_description("This cannot be undone.")

@@ -306,7 +306,7 @@ impl Studio {
             Self::accept_panel,
         )))
     }
-    fn connection_row(&self, id: &str, narrow: bool, cx: &Context<Self>) -> Div {
+    fn connection_row(&self, id: &str, width: f32, cx: &Context<Self>) -> Div {
         let p = palette();
         let ws = self.ws();
         let Some(account) = ws.store.meta.fleet.owner(id) else {
@@ -379,23 +379,43 @@ impl Studio {
                 move |s, w, cx| s.show_panel(Panel::Account(manage.clone()), w, cx),
             ));
         let (_, color) = ws.account_ids(id);
-        let mut line = row()
+        let line = row()
             .w_full()
             .gap(zoom_px(10.))
             .child(provider_mark(account.provider.id(), color, 26.))
             .child(info);
-        if ready && !narrow {
-            line = line.child(div().flex_1().min_w_0().child(self.usage_row(id)));
-        }
-        let base = if narrow {
-            col()
-                .gap(zoom_px(8.))
-                .w_full()
-                .child(line)
-                .when(ready, |d| d.child(self.usage_row(id)))
-                .child(actions)
+        let unavailable = if ready && ws.send_route_ready(id) {
+            None
+        } else if status["offline"] == true || !ws.send_route_ready(id) {
+            Some("Computer offline.")
+        } else if status.is_null() {
+            Some("Checking…")
+        } else if ws.confirmed_missing(id) {
+            Some("Install the CLI to read usage.")
+        } else if status["auth"] == "login" {
+            Some("Sign in to read usage.")
         } else {
-            line.child(actions)
+            Some("Refresh to read usage.")
+        };
+        let controls = col()
+            .min_w_0()
+            .gap(zoom_px(8.))
+            .child(line)
+            .child(actions.flex_wrap());
+        let usage = self.usage_row(id, width < f32::from(ui_px(540.)), unavailable, cx);
+        let base = if width <= f32::from(ui_px(1000.)) {
+            col()
+                .gap(zoom_px(14.))
+                .w_full()
+                .child(controls.w_full())
+                .child(usage)
+        } else {
+            row()
+                .items_start()
+                .w_full()
+                .gap(zoom_px(24.))
+                .child(controls.w(relative(0.26)).flex_none())
+                .child(div().flex_1().min_w_0().child(usage))
         };
         if let Some(warning) = self.sharing_notice(id, cx) {
             col().w_full().gap(zoom_px(7.)).child(base).child(warning)
@@ -656,7 +676,7 @@ impl Studio {
                 card = card.children(self.overall_usage(provider, &[&env.id], width));
                 for id in ids {
                     card = card.child(
-                        self.connection_row(id, narrow, cx)
+                        self.connection_row(id, width, cx)
                             .pt(zoom_px(12.))
                             .border_t_1()
                             .border_color(rgb(p.line))

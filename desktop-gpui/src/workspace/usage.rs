@@ -6,15 +6,18 @@ use studio_usage::{
     self as quota, AccountRevision, LimitSlot, LimitWindow, ShownLimits, UsageReadings,
     UsageSnapshot, usage_key,
 };
+mod accounts;
 mod cache;
 mod changes;
 pub(super) mod continuation;
+mod credit;
 mod ownership;
 mod view;
 
 #[derive(Default)]
 pub(super) struct Usage {
     pub(super) readings: UsageReadings,
+    accounts: HashMap<String, accounts::Account>,
     plans: continuation::Plans,
     pub(super) shown: ShownLimits,
     ownership: ownership::Ownership,
@@ -65,6 +68,7 @@ impl Workspace {
         json!({"checking":self.checking(settings),"error":self.usage_error(settings).is_some(),
             "limits":windows.iter().filter(|w|w.used_percent.is_some()).count(),
             "kept":snap.as_ref().is_some_and(|v|v.kept),
+            "controls":self.control_probe(snap.as_ref()),
             "available":snap.is_some(),"credits":snap.is_some_and(|v|v.credits.is_some()),
             "live":self.usage.readings.revision(self.connection()).is_some(),
             "cache":self.usage.cache.is_some() && !self.usage.saving && !self.usage.dirty})
@@ -325,6 +329,7 @@ impl Studio {
             ws.usage.updates.insert(id.clone(), data.clone());
         }
         if changed {
+            ws.usage.accounts.remove(&id);
             ws.store.models.remove(&id);
             if local {
                 ws.statuses.insert(

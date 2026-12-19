@@ -564,6 +564,7 @@ impl Studio {
         self.sync_repository(cx);
         self.observe_administration(w, cx);
         self.sync_compaction(w, cx);
+        self.sync_account_controls(w, cx);
         #[cfg(not(target_family = "wasm"))]
         self.show_transfer(w, cx);
         // Capture only on entry from a normal page. Authentication screens,
@@ -582,6 +583,7 @@ impl Studio {
                         | Panel::Configure
                         | Panel::Administration
                         | Panel::Usage
+                        | Panel::ResetCredit { .. }
                         | Panel::Question(_)
                 )
             );

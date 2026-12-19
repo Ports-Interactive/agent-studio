@@ -6,7 +6,7 @@ const read = (path) =>
   readFileSync(new URL(path, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 const head = read('../../assets/icons/plus.svg').split('>')[0] + '>';
 const additions =
-  'rewind package flask-conical monitor-play container text-search file-pen notebook-pen component file-cog file-terminal file-spreadsheet file-archive file-lock film link sparkles users package-search camera activity columns-2 wrench fold-vertical corner-down-right external-link panel-right-open image-off file-code-corner'.split(
+  'rewind package flask-conical monitor-play container text-search file-pen notebook-pen component file-cog file-terminal file-spreadsheet file-archive file-lock film link sparkles users package-search camera activity columns-2 wrench fold-vertical corner-down-right external-link panel-right-open image-off file-code-corner sheet'.split(
     ' ',
   );
 for (const name of additions) {

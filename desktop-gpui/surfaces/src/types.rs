@@ -163,7 +163,7 @@ impl Group {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Kind {
     Image,
     Model,

@@ -5,11 +5,11 @@ use domain::gallery::{Aspect, rows};
 use serde::Deserialize as _;
 use studio_surfaces::{File, Kind};
 
-mod photos;
+mod retained;
 mod sequence;
 pub(super) use sequence::Cursor;
 
-pub(super) use photos::Photos;
+pub(super) use retained::Previews;
 
 #[derive(Clone, Hash, PartialEq, Eq)]
 struct Source {
@@ -191,6 +191,18 @@ impl Studio {
                     body = body.child(label("File unavailable.", 12., p.muted));
                     continue;
                 };
+                if matches!(file.kind(), Kind::Document | Kind::Table) {
+                    body = body.child(self.page_preview(
+                        Tile {
+                            file,
+                            slot,
+                            source: source.clone(),
+                            caption: None,
+                        },
+                        cx,
+                    ));
+                    continue;
+                }
                 let glyph = match file.kind() {
                     Kind::Model => "box",
                     Kind::Audio | Kind::Video => "play",
@@ -211,7 +223,11 @@ impl Studio {
             body = body.child(self.gallery(&images, cx));
         }
         if !joined && let Some(caption) = caption {
-            body = body.child(label(caption.to_owned(), 12., p.muted).w_full());
+            body = body.child(
+                label(caption.to_owned(), 11., p.muted)
+                    .w_full()
+                    .line_height(ui_px(16.5)),
+            );
         }
         body
     }
@@ -229,7 +245,7 @@ impl Studio {
             .min_w_0()
             .gap(zoom_px(4.))
             .p(zoom_px(4.))
-            .rounded(radius(9.))
+            .rounded(radius(6.))
             .border_1()
             .border_color(rgb(p.line))
             .bg(rgb(p.sheet));
@@ -254,12 +270,13 @@ impl Studio {
                     .flex_basis(px(0.))
                     .flex_grow(aspect)
                     .gap(zoom_px(2.))
-                    .child(self.inline_picture(tile, aspect, cx));
+                    .child(self.inline_picture(tile, aspect, true, cx));
                 if captions {
                     cell = cell.child(
-                        label(tile.caption.clone().unwrap_or_default(), 11., p.muted)
+                        label(tile.caption.clone().unwrap_or_default(), 10., p.muted)
                             .w_full()
-                            .min_h(ui_px(16.5))
+                            .line_height(ui_px(15.))
+                            .min_h(ui_px(15.))
                             .truncate(),
                     );
                 }

@@ -69,7 +69,7 @@ pub(super) struct Viewers {
     #[cfg(not(target_family = "wasm"))]
     renders: HashMap<Key, async_channel::Sender<Reply>>,
     grid: Rc<RefCell<grid::Grid>>,
-    photos: Rc<RefCell<files::Photos>>,
+    previews: Rc<RefCell<files::Previews>>,
     panes: HashMap<String, Pane>,
     modal: Option<Pane>,
     pending: HashMap<String, String>,
@@ -97,6 +97,7 @@ impl Viewers {
     /// A dismissed visual keeps only scroll/size information. A removed
     /// conversation loses all documents, including deferred route targets.
     pub(super) fn release_chat(&mut self, id: &str, removed: bool) {
+        self.previews.borrow_mut().forget(id);
         if removed {
             self.panes.remove(id);
             self.dismissed.remove(id);

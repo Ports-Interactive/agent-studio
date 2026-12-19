@@ -845,7 +845,7 @@ impl Studio {
         let ws = self.ws();
         let probe = ws.inspect.clone();
         let finish = self.finish_viewers();
-        let photos = self.photo_frame(cx);
+        let previews = self.preview_frame(cx);
         let feed = probe
             .as_ref()
             .map(|_| (self.chat().scroll.clone(), self.chat().reader.clone()));
@@ -931,7 +931,7 @@ impl Studio {
             move |_, _, window, cx| {
                 let mut report = report;
                 finish(report.as_mut());
-                photos(window,cx,report.as_mut());
+                previews(window,cx,report.as_mut());
                 if let (Some(probe), Some(mut report), Some((feed,reader))) = (probe, report, feed) {
                     report["reader"] = reader.report(window,cx);
                     let (position, max) = scroll::limits(&feed);

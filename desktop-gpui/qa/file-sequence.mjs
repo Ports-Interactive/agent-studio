@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { expect } from '@playwright/test';
-import { placed } from './position.mjs';
+import { reachFile } from './visible-file.mjs';
 import { preferences } from './preferences.mjs';
 import { scenery } from './gallery-data.mjs';
 
@@ -22,14 +22,30 @@ export async function sequence(driver) {
       45000,
     );
     assert.equal(s.outcome, 'complete');
+    if (n === 0)
+      await until(
+        s => s.reader.following && !s.reader.glide && s.feed.tail && s.viewer.pictures.loaded === 3,
+        'Loading all three pictures during send must preserve end following',
+        25000,
+      );
   }
-  const reply = saved().chats.find((c) => c.messages[0]?.blocks[0]?.text === tag).messages[5];
+  let reply;
+  await until(() => {
+    try {
+      reply = saved().chats.find((c) => c.messages[0]?.blocks[0]?.text === tag)?.messages[5];
+      return reply?.status === 'complete';
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }, 'Save the final delivery', 15000);
   const id = 'open-files-' + reply.id + '-sample-1';
   await until(
-    (s) => s.reader.following && !s.reader.glide && s.feed.tail && s.viewer.pictures.loaded > 0,
-    'Loading an image during send must preserve end following',
+    (s) =>
+      s.reader.following && !s.reader.glide && s.feed.tail &&
+      (s.viewer.pictures.loaded > 0 || s.viewer.previews.loaded > 0),
+    'Resolving visible files during send must preserve end following',
   );
-  await placed(until, id);
+  await reachFile(driver, id);
   await press(id);
   const names = [
     'View 00.png',

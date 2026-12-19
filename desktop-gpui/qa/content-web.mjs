@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { expect } from '@playwright/test';
+import { checkTinyImage, reachFile } from './visible-file.mjs';
 
 export async function content({ page, state, screen, until, button, type }) {
   const frame = () => page.frameLocator('[data-studio-surface]:visible > iframe');
@@ -93,7 +94,10 @@ export async function content({ page, state, screen, until, button, type }) {
   await send('files');
   await screen('sent-files');
   for (let i = 0; i < 4; i++) {
-    await matching(new RegExp('^open-files-.*-' + i + '$'));
+    const target = await reachFile({ page, until }, new RegExp('^open-files-.*-' + i + '$'));
+    if (i === 0) checkTinyImage(await page.screenshot({ scale: 'css' }), await state(), target);
+    if (i === 2) await screen('sent-table-preview');
+    await button(target);
     await loaded();
     switch (i) {
       case 0:

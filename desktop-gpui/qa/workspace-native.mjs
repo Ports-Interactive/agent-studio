@@ -1,5 +1,6 @@
 // Drive the actual GPUI window on an isolated Windows desktop. The helper gets a synthetic
 // home, test CLI directory and private profile. No access to the user's active window.
+import { checkTinyImage, reachFile } from './visible-file.mjs';
 import { replyJourney } from './reply-journeys.mjs';
 import { hiddenDesktop } from '../../scripts/hidden-desktop.mjs';
 import { execFileSync } from 'node:child_process';
@@ -945,8 +946,18 @@ async function content() {
       name,
       name === 'screen' ? 'screens' : name === 'files' ? 'extraSentFiles' : 'sentFiles',
     );
-    const control = name === 'screen' ? /^screen-/ : /^open-files-.*-0$/;
-    await press(control);
+    const file = target => reachFile({
+      input, until: async (...args) => { await until(...args); return frame.state; },
+    }, target);
+    if (name === 'screen') await press(/^screen-/);
+    else {
+      const control = await file(/^open-files-.*-0$/);
+      if (name === 'files') {
+        await shot('sent-files');
+        checkTinyImage(readFileSync(join(out, 'sent-files.png')), frame.state, control, frame.state.scale);
+      }
+      await press(control);
+    }
     await loaded(true);
     await shot(name);
     if (name === 'screen') await press('document-close');
@@ -956,7 +967,7 @@ async function content() {
       const files = chat.messages[1].extraSentFiles[0].files;
       assert.equal(files.length, 4);
       for (let i = 1; i < files.length; i++) {
-        await press(new RegExp('^open-files-.*-' + i + '$'));
+        await press(await file(new RegExp('^open-files-.*-' + i + '$')));
         await loaded(true);
         await shot('file-' + i);
         await fileButton();

@@ -19,6 +19,14 @@ test platform. This uses a separate Cargo manifest under `target/` and
 leaves test-only dependencies out of the production app. On Windows, also
 open Import chats via the send button and leave the pointer stationary.
 
+## Occluded content
+
+`src/elements/div.rs` lets a container with a stable ID opt into AccessKit's
+hidden flag via `aria_hidden()`. Without an explicit role the container
+takes Group so the flag applies to the subtree. The phone workflow graph
+stays mounted under an opaque chat for navigation. Its hidden controls
+are excluded from the browser accessibility tree until it is uncovered.
+
 ## Scope
 
 The import preserves `src/`, `build.rs`, `resources/`, `README.md`, `tests/`, `test_fonts/`

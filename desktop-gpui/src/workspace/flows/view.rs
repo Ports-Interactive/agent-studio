@@ -278,7 +278,17 @@ impl Studio {
                 .child(col().h_full().min_w_0().flex_1().child(view));
         } else {
             // Keep the graph mounted on phones while its chat is showing.
-            page = page.child(view).child(chat.absolute().inset_0().occlude());
+            page = page
+                .child(
+                    col()
+                        .id("covered-workflow")
+                        .aria_hidden()
+                        .size_full()
+                        .min_w_0()
+                        .min_h_0()
+                        .child(view),
+                )
+                .child(chat.absolute().inset_0().occlude());
         }
         page
     }

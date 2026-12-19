@@ -1374,6 +1374,14 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Hide this element and its descendants from assistive technology.
+    /// For content that remains laid out underneath an opaque foreground pane.
+    /// Give the container a stable id, as with other accessibility nodes.
+    fn aria_hidden(mut self) -> Self {
+        self.interactivity().aria.hidden = true;
+        self
+    }
+
     /// Set the accessible label for this element.
     fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.interactivity().aria.label = Some(label.into());
@@ -2009,6 +2017,12 @@ impl Element for Div {
         self.interactivity
             .override_role
             .filter(|role| *role != accesskit::Role::GenericContainer)
+            .or_else(|| {
+                self.interactivity
+                    .aria
+                    .hidden
+                    .then_some(accesskit::Role::Group)
+            })
     }
 
     fn write_a11y_info(&self, node: &mut accesskit::Node) {
@@ -2193,6 +2207,7 @@ impl Element for Div {
 
 #[derive(Default)]
 pub(crate) struct AriaProperties {
+    pub(crate) hidden: bool,
     pub(crate) author_id: Option<SharedString>,
     pub(crate) label: Option<SharedString>,
     pub(crate) description: Option<SharedString>,
@@ -3649,6 +3664,9 @@ impl Interactivity {
     }
 
     pub(crate) fn write_a11y_info(&self, node: &mut accesskit::Node) {
+        if self.aria.hidden {
+            node.set_hidden();
+        }
         if let Some(id) = &self.aria.author_id {
             node.set_author_id(id.to_string());
         }

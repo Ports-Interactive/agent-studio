@@ -56,6 +56,8 @@ struct Layout {
     height: f32,
     start: f32,
     gap: f32,
+    track: f32,
+    text: f32,
     caption: f32,
     line: f32,
     rows: usize,
@@ -95,14 +97,18 @@ impl Layout {
             8. * z,
             (f32::from(viewport.width) - width - 8. * z).max(8. * z),
         );
+        let small = f32::from(viewport.width) <= 650. * z;
+        let text = if small { 12. } else { 11. };
         let size = levels
             .iter()
-            .map(|level| toolbar::measure(&reasoning_name(level), 12., w) + 4. * ui)
+            .map(|level| toolbar::measure(&reasoning_name(level), text, w) + 4. * ui)
             .collect::<Vec<_>>();
         let (centers, rows) = place(width, pad, gap, &size, 3. * ui);
-        let line = 18. * ui;
-        let caption = 39. * z;
-        let height = caption + line * rows as f32 + 13. * z;
+        let line = (if small { 20. } else { 18. }) * ui;
+        let track_area = if small { 40. * z } else { 28. * z };
+        let track = 24. * z + 16. * ui + track_area * 0.5;
+        let caption = track + track_area * 0.5 + 2. * z;
+        let height = caption + line * rows as f32 + 17. * z;
         let top = (f32::from(anchor.top()) - height - 6. * z)
             .max(6. * z)
             .min((f32::from(viewport.height) - height - 6. * z).max(6. * z));
@@ -113,6 +119,8 @@ impl Layout {
             height,
             start: pad,
             gap,
+            track,
+            text,
             caption,
             line,
             rows,
@@ -310,7 +318,8 @@ impl Studio {
         let thumb = slider.sample(chosen, self.motion);
         let animate = slider.dragging.is_none() && (thumb - chosen as f32).abs() > 0.0001;
         let filled = thumb.min(count as f32) * loc.gap;
-        let track = 23. * z;
+        let track = loc.track;
+        let reached = token("accent-strong");
         let mut body = div()
             .id("reasoning-scale")
             .relative()
@@ -337,6 +346,13 @@ impl Studio {
             .border_1()
             .border_color(rgba(token_rgba("border-strong")))
             .bg(rgb(p.overlay))
+            .child(
+                label("Choose reasoning", 11., p.muted)
+                    .absolute()
+                    .left(zoom_px(14.))
+                    .top(zoom_px(11.))
+                    .line_height(ui_px(16.)),
+            )
             .when_some(ws.inspect.as_ref(), |d, probe| {
                 d.child(probe.bounds("effort-track".into()))
             })
@@ -353,6 +369,11 @@ impl Studio {
                 cx.listener(|s, e: &MouseDownEvent, w, cx| {
                     let x = f32::from(e.position.x);
                     let slider = &mut s.ws_mut().writing.slider;
+                    if f32::from(e.position.y)
+                        < slider.layout.top + slider.layout.track - 20. * zoom()
+                    {
+                        return;
+                    }
                     if let Some(f) = &slider.focus {
                         f.focus(w, cx);
                     }
@@ -363,14 +384,14 @@ impl Studio {
                     cx.stop_propagation();
                 }),
             );
-        for (length, color) in [(loc.gap * count as f32, p.strong), (filled, p.accent)] {
+        for (length, color) in [(loc.gap * count as f32, p.strong), (filled, reached)] {
             body = body.child(
                 div()
                     .absolute()
                     .left(px(loc.start - 1.))
-                    .top(px(track - 2. * z - 1.))
+                    .top(px(track - 3. * z - 1.))
                     .w(px(length))
-                    .h(zoom_px(4.))
+                    .h(zoom_px(6.))
                     .rounded_full()
                     .bg(rgb(color)),
             );
@@ -391,13 +412,13 @@ impl Studio {
             body = body.child(
                 div()
                     .absolute()
-                    .left(px(x - 3. * z - 1.))
-                    .top(px(track - 3. * z - 1.))
-                    .size(zoom_px(6.))
+                    .left(px(x - 5. * z - 1.))
+                    .top(px(track - 5. * z - 1.))
+                    .size(zoom_px(10.))
                     .rounded_full()
-                    .bg(rgb(if i <= chosen { p.accent } else { p.dim })),
+                    .bg(rgb(if i <= chosen { reached } else { p.dim })),
             );
-            let name = label(text, 12., color)
+            let name = label(text, loc.text, color)
                 .id(("level", i))
                 .absolute()
                 .left(px(center - loc.size[i] * 0.5 - 1.))
@@ -406,7 +427,7 @@ impl Studio {
                 .h(px(loc.line))
                 .text_center()
                 .whitespace_nowrap()
-                .when(i == chosen, |d| d.font_weight(FontWeight::MEDIUM))
+                .font_weight(FontWeight::MEDIUM)
                 .when_some(ws.inspect.as_ref(), |d, probe| {
                     d.child(probe.bounds(format!("level-{i}").into()))
                 })
@@ -425,18 +446,23 @@ impl Studio {
                 );
             body = body.child(name);
         }
-        body = body.child(
+        let dragging = slider.dragging.is_some();
+        let radius = if dragging { 12. } else { 10. };
+        let at = loc.start + filled;
+        let disc = |r: f32| {
             div()
                 .absolute()
-                .left(px(loc.start + filled - 10. * z - 1.))
-                .top(px(track - 10. * z - 1.))
-                .size(zoom_px(20.))
+                .left(px(at - r * z - 1.))
+                .top(px(track - r * z - 1.))
+                .size(zoom_px(r * 2.))
                 .rounded_full()
-                .bg(rgb(p.accent))
-                .border_2()
-                .border_color(rgb(p.overlay))
-                .shadow_md(),
-        );
+        };
+        if dragging {
+            body = body.child(disc(radius + 7.).bg(rgba(token_rgba("focus-glow"))));
+        }
+        body = body
+            .child(disc(radius + 3.).bg(rgb(p.overlay)))
+            .child(disc(radius).bg(rgb(reached)));
         let view = cx.weak_entity();
         let release = view.clone();
         div()

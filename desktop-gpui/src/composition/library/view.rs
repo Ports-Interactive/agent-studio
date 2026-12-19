@@ -13,9 +13,10 @@ impl Studio {
         };
         let p = palette();
         let busy = d.busy.is_some();
-        let small = width < f32::from(ui_px(520.)) || height < 430.;
-        let side = zoom_px(if small { 12. } else { 24. });
-        let gap = zoom_px(if small { 8. } else { 16. });
+        let small = width <= f32::from(zoom_px(650.));
+        let short = height < f32::from(zoom_px(430.));
+        let side = zoom_px(if small { 16. } else { 24. });
+        let gap = zoom_px(if short { 8. } else { 14. });
         let mut header = row().w_full().gap(zoom_px(6.)).flex_none();
         if d.mode != PageMode::Library {
             header = header.child(self.template_glyph(
@@ -27,7 +28,13 @@ impl Studio {
             ));
         }
         header = header
-            .child(title(d.title(), 17., p.txt).min_w_0().flex_1().truncate())
+            .child(
+                label(d.title(), if small { 16. } else { 18. }, p.txt)
+                    .font_weight(FontWeight::MEDIUM)
+                    .min_w_0()
+                    .flex_1()
+                    .truncate(),
+            )
             .child(self.template_glyph(
                 "close-panel",
                 "Close input templates",
@@ -35,9 +42,12 @@ impl Studio {
                 cx,
                 Self::dismiss_panel,
             ));
-        let mut body = col().w_full().flex_none().gap(gap).pr(zoom_px(4.));
+        let mut body = col().w_full().flex_none().gap(gap);
         let mut footer = row()
             .w_full()
+            .border_t_1()
+            .border_color(rgb(p.line))
+            .pt(zoom_px(if short { 8. } else { 16. }))
             .flex_wrap()
             .flex_none()
             .justify_end()
@@ -285,11 +295,15 @@ impl Studio {
             PageMode::Fill => {
                 if let Ok(pattern) = &d.pattern {
                     for (i, (name, field)) in pattern.names.iter().zip(&d.values).enumerate() {
-                        body = body.child(self.template_input(
-                            &format!("template-field-{i}"),
-                            name,
-                            Textarea::new(field).aria_label(name.clone()),
-                        ));
+                        body = body.child(
+                            self.template_input(
+                                &format!("template-field-{i}"),
+                                name,
+                                Textarea::new(field)
+                                    .min_h(zoom_px(64.))
+                                    .aria_label(name.clone()),
+                            ),
+                        );
                     }
                 }
                 if let Some(value) = d.result(cx) {
@@ -299,19 +313,28 @@ impl Studio {
                             .w_full()
                             .flex_none()
                             .gap(zoom_px(8.))
-                            .child(title("Message preview", 14., p.txt))
+                            .border_t_1()
+                            .border_color(rgb(p.line))
+                            .pt(zoom_px(14.))
+                            .child(
+                                label("Message preview", 11., p.muted)
+                                    .font_weight(FontWeight::MEDIUM),
+                            )
                             .child(
                                 div()
                                     .w_full()
                                     .rounded(radius(9.))
-                                    .p(zoom_px(12.))
+                                    .px(zoom_px(12.))
+                                    .py(zoom_px(10.))
                                     .border_1()
                                     .border_color(rgb(p.line))
-                                    .bg(rgb(p.layer))
-                                    .font_family(chat_font())
-                                    .text_size(chat_px(14.))
-                                    .line_height(chat_px(14.) * line_spacing())
+                                    .bg(rgba(token_rgba("hover")))
+                                    .text_size(ui_px(13.))
+                                    .line_height(ui_px(13. * 1.5))
                                     .text_color(rgb(p.txt))
+                                    .max_h(zoom_px(220.))
+                                    .id("template-preview")
+                                    .overflow_y_scroll()
                                     .child(preview),
                             ),
                     );
@@ -352,20 +375,26 @@ impl Studio {
             .bg(rgb(p.overlay))
             .shadow_xl()
             .px(side)
-            .py(if small { zoom_px(9.) } else { zoom_px(20.) })
+            .py(zoom_px(if short {
+                9.
+            } else if small {
+                16.
+            } else {
+                20.
+            }))
             .gap(gap)
             .child(header)
             .child(
                 col()
                     .id("template-list")
-                    .w_full()
+                    .mx(zoom_px(-6.))
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&d.scroll)
                     // Keep the focus outline inside the scroll clip.
-                    .px(zoom_px(4.))
-                    .py(zoom_px(5.))
+                    .px(zoom_px(6.))
+                    .py(zoom_px(6.))
                     .child(body),
             )
             .when_some(error, |layer, message| {
@@ -386,8 +415,14 @@ impl Studio {
             )
             .child(
                 div()
-                    .w(px((width - if small { 16. } else { 32. }).max(1.)).min(ui_px(640.)))
-                    .h(px((height - if small { 16. } else { 40. }).max(1.)).min(ui_px(740.)))
+                    .w(
+                        px((width - f32::from(zoom_px(if small { 24. } else { 32. }))).max(1.))
+                            .min(ui_px(640.)),
+                    )
+                    .h(
+                        px((height - f32::from(zoom_px(if small { 24. } else { 40. }))).max(1.))
+                            .min(if small { px(height) } else { ui_px(740.) }),
+                    )
                     .child(if self.motion {
                         panel
                             .with_animation(
@@ -406,7 +441,7 @@ impl Studio {
             .w_full()
             .gap(zoom_px(6.))
             .flex_none()
-            .child(title(name.to_owned(), 13., palette().sub))
+            .child(label(name.to_owned(), 12., palette().sub).font_weight(FontWeight::MEDIUM))
             .child(
                 div()
                     .w_full()

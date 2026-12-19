@@ -181,10 +181,15 @@ impl MonitorWatch {
                     .is_some_and(|(&at, after)| at <= after)
         });
         let current = self.monitored(now);
-        self.checking.len()!=size || current.len()!=before.len() || !current.iter().all(|id|before.contains(*id))
-            // Ordinary network jitter should not rescan the entire workspace.
-            // A clock change that outruns the next heartbeat does need a wake.
-            || self.next(now).is_some_and(|due|old_next.is_none_or(|old|due.saturating_add(2500)<old))
+        // Ordinary network jitter should not rescan the entire workspace.
+        // A clock change that outruns the next heartbeat does need a wake.
+        let earlier = self
+            .next(now)
+            .is_some_and(|due| old_next.is_none_or(|old| due.saturating_add(2500) < old));
+        self.checking.len() != size
+            || current.len() != before.len()
+            || !current.iter().all(|id| before.contains(*id))
+            || earlier
     }
     pub fn unheard(&mut self) -> bool {
         let changed = !self.checking.is_empty();

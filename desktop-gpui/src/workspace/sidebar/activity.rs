@@ -248,8 +248,10 @@ impl Activity {
                 format!("{} of {} plan steps complete", p.complete, p.total)
             });
         }
-        let unseen =
-            ids.iter().any(|id| ws.alerts.tracker.unseen(id)) && !state.limited && !state.monitored;
+        let unseen = ws
+            .alerts
+            .tracker
+            .shows_dot(ids, live.is_some(), state.limited);
         if unseen && live.is_none() {
             a.notes.push("New reply".into())
         }

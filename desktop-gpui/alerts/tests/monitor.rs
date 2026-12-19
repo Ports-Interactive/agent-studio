@@ -104,6 +104,40 @@ fn the_combined_badge_and_alert_wait_for_the_right_owner_then_follow_relay_time(
 }
 
 #[test]
+fn prior_update_dots_wait_for_monitor_reports_but_errors_still_need_the_reader() {
+    let mut c = live();
+    let mut other = live();
+    let mut tracker = Tracker::new(NOW);
+    let id = c.id.clone();
+    let peer = other.id.clone();
+    let group = [id.as_str(), peer.as_str()];
+    let mut signals = Signals::default();
+    tracker.observe([&c, &other], &signals, NOW);
+    // A message arrived during the turn. Keep that dot while replying.
+    Arc::make_mut(c.messages.last_mut().unwrap())
+        .extra
+        .insert("interim".into(), json!([{}]));
+    tracker.observe([&c, &other], &signals, NOW + 1);
+    assert!(tracker.shows_dot(&group, true, false));
+    assert!(!tracker.shows_dot(&[peer.as_str()], false, false));
+    end(&mut c);
+    signals.checking.insert(id.as_str());
+    tracker.observe([&c, &other], &signals, NOW + 2);
+    assert!(tracker.unseen(&id));
+    assert!(!tracker.shows_dot(&group, false, false));
+    signals.checking.clear();
+    signals.monitored.insert(peer.as_str());
+    tracker.observe([&c, &other], &signals, NOW + 3);
+    assert!(!tracker.shows_dot(&group, false, false));
+    assert!(tracker.shows_dot(&[id.as_str()], false, false));
+    Arc::make_mut(other.messages.last_mut().unwrap()).status = Status::Error;
+    tracker.observe([&c, &other], &signals, NOW + 4);
+    assert!(tracker.shows_dot(&group, false, false));
+    assert!(tracker.shows_dot(&[peer.as_str()], false, false));
+    assert!(!tracker.shows_dot(&group, false, true));
+}
+
+#[test]
 fn failure_omission_replacement_timeout_and_signout_release_only_applicable_holds() {
     let mut done = live();
     end(&mut done);

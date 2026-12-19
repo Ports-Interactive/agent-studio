@@ -107,6 +107,10 @@ async function phone(server, engine, chat, other, out, browsers) {
       window.log.length = 0;
       fixture.current.alerts = entries;
     }, entries);
+  const freshBadges = () =>
+    page.evaluate(() => {
+      for (let i = log.length - 1; i >= 0; i--) if (log[i].startsWith('badge:')) log.splice(i, 1);
+    });
   const closes = () => page.evaluate(() => log.filter((k) => k.startsWith('close:')));
   await page.goto(origin + path + '#conversation=' + chat);
   await page.waitForFunction(() => document.documentElement.dataset.ready === 'true');
@@ -155,6 +159,7 @@ async function phone(server, engine, chat, other, out, browsers) {
     latest,
     seen,
     badge,
+    freshBadges,
     open,
     blur,
     challenge,
@@ -208,6 +213,8 @@ export async function coordination(desktop) {
       assert(result.revision > revision);
     };
     const delivered = () => server.sent.filter((e) => e.notice.kind !== 'test');
+    const mark = (s, id, glyph, dot) =>
+      s.controls['nav-status/' + id + '/' + glyph + '/none/0/0/' + Number(dot)];
     await update(one, two, desk);
     await desktop.until(
       (s) => s.chats === 3 && s.alerts.pending === 3 && !s.saving,
@@ -314,7 +321,11 @@ export async function coordination(desktop) {
     await monitor(true);
     await update(monitored);
     await desktop.until(
-      (s) => s.chats === 4 && s.alerts.pending === 3 && !s.saving,
+      (s) =>
+        s.chats === 4 &&
+        s.alerts.pending === 3 &&
+        !s.saving &&
+        mark(s, monitored, 'monitor', false),
       'Hold monitored completion',
     );
     server.advance(21_000);
@@ -325,7 +336,10 @@ export async function coordination(desktop) {
     await b.badge(3);
     await monitor(false);
     await desktop.until(
-      (s) => s.alerts.pending === 4 && s.alerts.unseen.includes(monitored),
+      (s) =>
+        s.alerts.pending === 4 &&
+        s.alerts.unseen.includes(monitored) &&
+        mark(s, monitored, 'none', true),
       'Monitor released exactly once',
     );
     await a.badge(4);
@@ -347,11 +361,55 @@ export async function coordination(desktop) {
         .slice(2)
         .every((e) => e.notice.conversationId === monitored && e.notice.pendingCount === 4),
     );
+    await desktop.shot('desktop-monitor-released');
+
+    // No continuation can wake the window for a plan switched off. The
+    // badge should still track its actual reset without a chat mutation.
+    const limited = server.chat(randomUUID(), 'Limited chat');
+    const reset = Date.now() + 20_000;
+    limited.updatedAt = limited.createdAt = new Date().toISOString();
+    Object.assign(limited.messages[0], {
+      status: 'error',
+      error: 'Limit reached.',
+      createdAt: limited.createdAt,
+      usageLimit: { revision: 1, text: 'Limit reached.' },
+      autoContinue: {
+        off: true,
+        changedAt: limited.createdAt,
+        at: new Date(reset + 60_000).toISOString(),
+      },
+    });
+    await a.freshBadges();
+    await b.freshBadges();
+    const { revision } = await server.host.call('v1/state/revision');
+    const after = await server.host.call('v1/state/patch', { revision, upsert: [limited] });
+    await desktop.until(
+      (s) =>
+        s.chats === 5 && s.alerts.pending === 4 && !s.saving && mark(s, limited.id, 'limit', false),
+      'Exclude limited chat before reset',
+    );
+    await a.badge(4);
+    await b.badge(4);
+    await desktop.shot('desktop-limit-held');
+    assert(Date.now() < reset, 'The synthetic limit was observed before its reset');
+    await desktop.until(
+      (s) => s.alerts.pending === 5 && s.chats === 5 && mark(s, limited.id, 'none', true),
+      'Reset badge without a scheduled continuation',
+      35_000,
+    );
+    assert(Date.now() >= reset, 'No early badge');
+    await a.badge(5);
+    await b.badge(5);
+    assert.equal(
+      (await server.host.call('v1/state/revision')).revision,
+      after.revision,
+      'No conversation change was needed',
+    );
+    await desktop.shot('desktop-limit-reset');
     a.check();
     b.check();
-    await desktop.shot('desktop-monitor-released');
     console.log(
-      'Three foreground owners, reversed lease, simulated delivery, offline withdrawal, Monitor restart, pending badges and per-window dots passed.',
+      'Three foreground owners, reversed lease, simulated delivery, offline withdrawal, Monitor restart, pending badges, per-window dots and an idle quota reset passed.',
     );
   } finally {
     for (const browser of browsers) await browser.close();

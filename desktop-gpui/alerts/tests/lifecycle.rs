@@ -431,6 +431,48 @@ fn a_more_recent_job_status_and_limits_affect_badges_without_reading_a_chat() {
 }
 
 #[test]
+fn badge_wakes_for_a_reset_without_a_continuation_or_workspace_change() {
+    let limit = |plan: Value| {
+        let mut chat = chat();
+        let reply = last(&mut chat);
+        reply.status = Status::Error;
+        reply.extra.insert(
+            "usageLimit".into(),
+            json!({"revision":1,"text":"Limit reached."}),
+        );
+        reply.extra.insert("autoContinue".into(), plan);
+        chat
+    };
+    let off = limit(json!({"off":true,"at":iso(NOW+61_000)}));
+    let held = limit(json!({"held":true,"at":iso(NOW+70_000)}));
+    let unknown = limit(json!({"off":true}));
+    let mut tracker = Tracker::new(NOW);
+    let mut at = |delta| tracker.observe([&held, &unknown, &off], &Signals::default(), NOW + delta);
+    let waiting = at(0);
+    assert_eq!(waiting.pending, 0);
+    assert_eq!(waiting.next_wake, Some(NOW + 1_000));
+    assert_eq!(at(999).pending, 0);
+    let one = at(1_000);
+    assert_eq!(one.pending, 1);
+    assert_eq!(one.next_wake, Some(NOW + 10_000));
+    assert!(one.notices.is_empty());
+    let two = at(10_000);
+    assert_eq!(two.pending, 2);
+    assert_eq!(two.next_wake, None, "an unknown reset is not a timer");
+    assert!(two.notices.is_empty());
+
+    let comparisons = [json!({"runs":[{"conversationId":held.id},{"conversationId":off.id}]})];
+    let signals = Signals {
+        comparisons: &comparisons,
+        ..Default::default()
+    };
+    let mut rows = |delta| tracker.observe([&held, &off], &signals, NOW + delta);
+    assert_eq!(rows(0).next_wake, Some(NOW + 1_000));
+    assert_eq!(rows(1_000).pending, 0, "another member is still limited");
+    assert_eq!(rows(10_000).pending, 1);
+}
+
+#[test]
 fn stale_heartbeats_and_a_new_host_session_have_distinct_meanings() {
     let mut reports = MonitorReports::new(NOW);
     assert_eq!(reports.state("desktop", NOW, None), ReportState::Awaited);

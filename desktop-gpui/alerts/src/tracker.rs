@@ -8,7 +8,7 @@ use crate::{
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use studio_domain::{ABANDONED, COPIED, Chat, INTERRUPTED, Message, Properties, Role, Status};
-use studio_usage::at_limit;
+use studio_usage::limited_until;
 
 pub mod monitor;
 
@@ -203,6 +203,7 @@ struct Rows<'a> {
     all: HashMap<&'a str, &'a Chat>,
     quiet: HashSet<&'a str>,
     observed: HashSet<&'a str>,
+    held: HashSet<&'a str>,
 }
 
 fn members(runs: &[Value]) -> impl Iterator<Item = &str> {
@@ -214,6 +215,13 @@ impl<'a> Rows<'a> {
         let mut rows = Self::default();
         rows.all
             .extend(chats.iter().map(|chat| (chat.id.as_str(), *chat)));
+        rows.held.extend(
+            signals
+                .monitored
+                .union(&signals.checking)
+                .copied()
+                .filter(|id| rows.all.get(id).is_some_and(|chat| !failed(chat, signals))),
+        );
         if let Some(open) = signals.open.filter(|_| signals.foreground) {
             rows.observed.insert(open);
         }
@@ -248,13 +256,21 @@ impl<'a> Rows<'a> {
         rows
     }
 
-    fn pending(&self, chats: &[&Chat], signals: &Signals<'_>, now: u64) -> usize {
-        let held = |chat: &Chat| {
-            (signals.monitored.contains(chat.id.as_str())
-                || signals.checking.contains(chat.id.as_str()))
-                && !failed(chat, signals)
+    fn pending(&self, chats: &[&Chat], signals: &Signals<'_>, now: u64) -> (usize, Option<u64>) {
+        // Limit indicators can expire without a chat edit. The continuation
+        // scheduler need not be active, e.g. after "Don't continue".
+        let mut wake = None;
+        let mut at_limit = |chat: &Chat| {
+            let Some(at) = limited_until(chat).filter(|&at| at > now) else {
+                return false;
+            };
+            if at != u64::MAX {
+                wake = Some(wake.map_or(at, |previous: u64| previous.min(at)));
+            }
+            true
         };
-        chats
+        let held = |chat: &Chat| self.held.contains(chat.id.as_str());
+        let pending = chats
             .iter()
             .filter(|chat| {
                 let id = chat.id.as_str();
@@ -262,7 +278,7 @@ impl<'a> Rows<'a> {
                     return false;
                 }
                 let Some(runs) = self.comparisons.get(id) else {
-                    return needs_input(chat, signals, held(chat) || at_limit(chat, now));
+                    return needs_input(chat, signals, held(chat) || at_limit(chat));
                 };
                 if members(runs).next() != Some(id) {
                     return false;
@@ -289,14 +305,20 @@ impl<'a> Rows<'a> {
                             waiting.get_or_insert(sibling);
                         }
                     }
-                    if limited.is_none() && at_limit(sibling, now) {
-                        limited = Some(sibling);
+                    if at_limit(sibling) {
+                        limited.get_or_insert(sibling);
                     }
                 }
-                let face = waiting.or(active).or(limited).unwrap_or(chat);
-                needs_input(face, signals, monitored || at_limit(face, now))
+                let live = waiting.or(active);
+                let face = live.or(limited).unwrap_or(chat);
+                needs_input(
+                    face,
+                    signals,
+                    monitored || (live.is_none() && limited.is_some()),
+                )
             })
-            .count()
+            .count();
+        (pending, wake)
     }
 }
 
@@ -306,7 +328,7 @@ pub fn listed_pending<'a>(
     now: u64,
 ) -> usize {
     let chats = chats.into_iter().collect::<Vec<_>>();
-    Rows::new(&chats, signals).pending(&chats, signals, now)
+    Rows::new(&chats, signals).pending(&chats, signals, now).0
 }
 
 pub struct Tracker {
@@ -314,6 +336,7 @@ pub struct Tracker {
     snapshot: u64,
     runs: HashMap<String, Run>,
     unread: HashMap<String, String>,
+    held: HashSet<String>,
 }
 
 impl Tracker {
@@ -323,10 +346,18 @@ impl Tracker {
             snapshot: 0,
             runs: HashMap::new(),
             unread: HashMap::new(),
+            held: HashSet::new(),
         }
     }
     pub fn unseen(&self, id: &str) -> bool {
         self.unread.contains_key(id)
+    }
+    /// Keep interim dots while a turn runs. When it ends, wait for
+    /// the Monitor verdict from every member of the comparison.
+    pub fn shows_dot(&self, ids: &[&str], live: bool, limited: bool) -> bool {
+        !limited
+            && ids.iter().any(|&id| self.unseen(id))
+            && (live || !ids.iter().any(|id| self.held.contains(*id)))
     }
     pub fn mark_read(&mut self, id: &str) -> bool {
         self.unread.remove(id).is_some()
@@ -346,8 +377,13 @@ impl Tracker {
     ) -> Batch {
         let chats = chats.into_iter().collect::<Vec<_>>();
         let rows = Rows::new(&chats, signals);
+        self.held.clear();
+        self.held
+            .extend(rows.held.iter().copied().map(str::to_owned));
+        let (pending, next_wake) = rows.pending(&chats, signals, now);
         let mut batch = Batch {
-            pending: rows.pending(&chats, signals, now),
+            pending,
+            next_wake,
             ..Batch::default()
         };
         let ready = self.snapshot != 0;

@@ -111,6 +111,10 @@ impl Workspace {
         match (old.messages.last(), chat.messages.last()) {
             (Some(a), Some(b)) => {
                 a.get("autoContinue") != b.get("autoContinue")
+                    || (a.status == Status::Error
+                        && (a.get("usageLimit") != b.get("usageLimit")
+                            || a.get("durationMs") != b.get("durationMs")
+                            || a.created_at != b.created_at))
                     || a.id != b.id
                     || a.run_id != b.run_id
                     || a.status != b.status
@@ -259,7 +263,11 @@ impl Studio {
                 let stamp = ws.alerts.stamp.clone();
                 cx.spawn_in(w, async move |weak, app| {
                     app.background_executor()
-                        .timer(Duration::from_millis(next.saturating_sub(millis())))
+                        // Web timers take signed 32-bit milliseconds. The
+                        // actual deadline remains absolute across wakeups.
+                        .timer(Duration::from_millis(
+                            next.saturating_sub(millis()).min(i32::MAX as u64),
+                        ))
                         .await;
                     let _ = weak.update_in(app, |s, w, cx| {
                         if s.ws().alerts.stamp == stamp && s.ws().alerts.next == Some(next) {

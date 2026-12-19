@@ -107,6 +107,17 @@ function operations(child, screenId, conn) {
         { retries: 1, retryDelay: 0.2 },
       ],
       ['check', 'condition', { left: '{{count.json.count}}', op: 'greater', right: '2' }],
+      [
+        'pattern',
+        'condition',
+        {
+          left: '{{load.json.city}} / paris',
+          op: 'matches',
+          right: '^(?=P)(?<city>\\w+) / \\k<city>$',
+          ignoreCase: true,
+        },
+      ],
+      ['malformed', 'condition', { left: 'Paris', op: 'matches', right: '(?' }],
       ['brief', 'wait', { unit: 'seconds', amount: 1 }],
       ['note', 'notify', { title: 'Ready', text: '{{nested.output}}' }],
       ['finish', 'end', { output: '{{latest.output}}. {{nested.output}}.' }],
@@ -132,7 +143,11 @@ function operations(child, screenId, conn) {
       ['names', 'join', 'done'],
       ['join', 'invalid'],
       ['invalid', 'check', 'error'],
-      ['check', 'brief', 'true'],
+      ['check', 'pattern', 'true'],
+      ['pattern', 'malformed', 'true'],
+      ['pattern', 'fail', 'false'],
+      ['malformed', 'brief', 'false'],
+      ['malformed', 'fail', 'true'],
       ['check', 'fail', 'false'],
       ['brief', 'note'],
       ['note', 'finish'],
@@ -288,6 +303,8 @@ export async function operators({ relay, until, press, saved, shot, device, conn
   assert.equal(output('invalid').port, 'error');
   assert.equal(output('invalid').text, 'The value is not valid JSON.');
   assert.equal(output('check').port, 'true');
+  assert.equal(output('pattern').port, 'true');
+  assert.equal(output('malformed').port, 'false');
   assert.equal(activations('fail').length, 0);
   assert.equal(activations('brief').length, 1);
   assert(result.alerts.some((a) => a.kind === 'notify' && a.text === 'Ready: Visited Paris (3)'));

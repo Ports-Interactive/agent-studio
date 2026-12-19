@@ -134,11 +134,8 @@ impl Studio {
         let bar = row()
             .w_full()
             .flex_none()
-            .when(graph, |d| {
-                d.min_h(control_px(if phone { 56. } else { 48. }))
-                    .py(zoom_px(6.))
-            })
-            .when(!graph, |d| d.h(control_px(if phone { 56. } else { 48. })))
+            .when(graph, |d| d.min_h(Self::chat_bar_height(w)).py(zoom_px(6.)))
+            .when(!graph, |d| d.h(Self::chat_bar_height(w)))
             .pl(zoom_px(left))
             .pr(zoom_px(right))
             .gap(zoom_px(gap))

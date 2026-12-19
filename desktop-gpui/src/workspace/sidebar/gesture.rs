@@ -22,6 +22,7 @@ pub(super) struct Drawer {
     pub(super) close: FocusHandle,
     toggle: FocusHandle,
     trap: FocusHandle,
+    pub(super) short_scroll: ScrollHandle,
     swipe: Option<Swipe>,
     release: Option<Release>,
     painted: f32,
@@ -32,7 +33,15 @@ pub(super) struct Drawer {
 }
 
 fn width(w: &Window) -> f32 {
-    (f32::from(w.fully_visible_bounds().size.width) - 44.).clamp(0., 320.)
+    let width = f32::from(w.fully_visible_bounds().size.width);
+    let scale = zoom();
+    let gutter = if cfg!(target_family = "wasm") {
+        44.
+    } else {
+        // Keep all native footer controls reachable on a zoomed minimum window.
+        (width - 264. * scale).clamp(0., 44. * scale)
+    };
+    (width - gutter).clamp(0., 320. * scale)
 }
 
 impl Drawer {
@@ -41,6 +50,7 @@ impl Drawer {
             close: cx.focus_handle().tab_stop(true),
             toggle: cx.focus_handle().tab_stop(true),
             trap: cx.focus_handle(),
+            short_scroll: ScrollHandle::new(),
             swipe: None,
             release: None,
             covered: false,
@@ -121,7 +131,7 @@ impl Drawer {
         } else {
             "other"
         };
-        json!({"phase":phase,"progress":self.painted,"focus":focus,"compact":Studio::compact(w)})
+        json!({"phase":phase,"progress":self.painted,"focus":focus,"compact":Studio::drawer_layout(w)})
     }
 }
 
@@ -143,6 +153,9 @@ impl Studio {
         } else {
             drawer.toggle.clone()
         };
+        if open {
+            drawer.short_scroll.set_offset(Point::default());
+        }
         self.drawer = open;
         // The newly visible close button may not be in the last frame's
         // dispatch tree yet. Set its handle before render, just as for an
@@ -226,7 +239,7 @@ impl Studio {
         if at.is_none()
             || swipe.open != self.drawer
             || swipe.width != width(w)
-            || !Self::compact(w)
+            || !Self::drawer_layout(w)
             || !self.allow_swipe(cx)
             || cancelled
         {
@@ -277,7 +290,7 @@ impl Studio {
         w: &Window,
         cx: &Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
-        let compact = Self::compact(w);
+        let compact = Self::drawer_layout(w);
         let pinned = if cfg!(target_family = "wasm")
             && !compact
             && pinned > 0.
@@ -378,7 +391,7 @@ impl Studio {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        if !Self::compact(w) {
+        if !Self::drawer_layout(w) {
             return None;
         }
         let (open, motion) = (self.drawer, self.motion);

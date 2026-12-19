@@ -91,15 +91,28 @@ impl Studio {
         let entries = ws.navigation_rows(self.history, cx);
         let alpha = ws.entrances.sidebar.alpha;
         let [active, archived] = entries.count;
-        let compact = Self::compact(w);
-        let padding = zoom_px(if compact { 12. } else { 10. });
+        let compact = Self::drawer_layout(w);
+        let small = Self::short_desktop(w);
+        let padding = zoom_px(if small {
+            8.
+        } else if compact {
+            12.
+        } else {
+            10.
+        });
         let available = px(side) - padding * 2.;
         let tight = available < ui_px(174.);
         // A short landscape phone leaves its metered sidebar pinned. Keep
         // the surrounding chrome small, reserving 44px rows for the list.
         let short = !compact && Self::composer_phone(w);
         let mut header = row()
-            .h(zoom_px(if short { 42. } else { 52. }))
+            .h(zoom_px(if small {
+                38.
+            } else if short {
+                42.
+            } else {
+                52.
+            }))
             .mb(zoom_px(2.))
             .flex_none()
             .pl(zoom_px(if compact {
@@ -143,7 +156,7 @@ impl Studio {
         if compact {
             header = header.child(
                 self.action("close-nav", "Close conversations", cx, Self::toggle_nav)
-                    .size(zoom_px(44.))
+                    .size(zoom_px(if small { 32. } else { 44. }))
                     .justify_center()
                     .mr(zoom_px(-5.))
                     .track_focus(&ws.nav.drawer.close)
@@ -200,15 +213,29 @@ impl Studio {
             sidebox = sidebox.child(
                 row()
                     .flex_none()
-                    .h(control_px(if short {
+                    .h(control_px(if small {
+                        30.
+                    } else if short {
                         34.
                     } else if touch_controls() {
                         44.
                     } else {
                         32.
                     }))
-                    .mt(zoom_px(if short { 6. } else { 12. }))
-                    .mb(zoom_px(if short { 6. } else { 10. }))
+                    .mt(zoom_px(if small {
+                        4.
+                    } else if short {
+                        6.
+                    } else {
+                        12.
+                    }))
+                    .mb(zoom_px(if small {
+                        4.
+                    } else if short {
+                        6.
+                    } else {
+                        10.
+                    }))
                     .gap(zoom_px(8.))
                     .pl(zoom_px(10.))
                     .pr(zoom_px(4.))
@@ -252,7 +279,9 @@ impl Studio {
                 .border_1()
                 .border_color(rgb(p.line))
                 .bg(rgba(p.hover))
-                .h(control_px(if short {
+                .h(control_px(if small {
+                    30.
+                } else if short {
                     36.
                 } else if touch_controls() {
                     46.
@@ -478,7 +507,7 @@ impl Studio {
                                 }))
                                 .flex_1()
                                 .min_h_0()
-                                .mt(zoom_px(if short { 5. } else { 12. }))
+                                .mt(zoom_px(if short || small { 5. } else { 12. }))
                                 .when(!phone, |d| d.mr(zoom_px(-4.)).pr(zoom_px(11.)))
                                 .child(list)
                                 // An absolute element without an inset keeps
@@ -497,13 +526,15 @@ impl Studio {
             }
         }
         let gap = zoom_px(if compact { 2. } else { 3. });
-        let hit = if compact {
+        let hit = if compact && cfg!(target_family = "wasm") {
             ((available - gap * 3.) / 4.).clamp(px(1.), zoom_px(44.))
         } else {
             control_px(32.)
         };
         let foot = row()
-            .h(control_px(if short {
+            .h(control_px(if small {
+                40.
+            } else if short {
                 47.
             } else if touch_controls() {
                 63.
@@ -563,10 +594,42 @@ impl Studio {
             )
         });
         #[cfg(not(target_family = "wasm"))]
-        let sidebox = sidebox.children(self.update_in_sidebar(cx));
+        let updates = self.update_in_sidebar(cx);
+        #[cfg(target_family = "wasm")]
+        let updates = None::<Div>;
+        let meters = crate::capacity::meters(&ws.capacity.view, w, cx);
+        let sidebox = if small {
+            // Keep the footer pinned. At the minimum height, the remaining
+            // space can be shorter than the brand, search, tabs and a single
+            // list item. Scroll that stack, leaving the virtual list's own
+            // wheel, scrollbar and keyboard selection inside it intact.
+            let scroll = &ws.nav.drawer.short_scroll;
+            let scroller = div()
+                .id("short-navigation")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                .child(sidebox.min_h(control_px(198.)))
+                .child(col().px(padding).children(updates).children(meters));
+            col()
+                .relative()
+                .h_full()
+                .w(px(side))
+                .flex_none()
+                .bg(rgb(p.nav))
+                .child(
+                    div().relative().min_h_0().flex_1().child(scroller).child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .child(base::Scrollbar::vertical(scroll)),
+                    ),
+                )
+                .child(div().flex_none().px(padding).child(foot))
+        } else {
+            sidebox.children(updates).children(meters).child(foot)
+        };
         sidebox
-            .children(crate::capacity::meters(&ws.capacity.view, w, cx))
-            .child(foot)
             .children(crate::capacity::mail_overlay(&ws.capacity.view, cx))
             .when(!ws.workflow_mode(), |d| d.child(self.nav_gestures(cx)))
     }

@@ -45,7 +45,7 @@ pub(super) fn open(
                 return Err("Screens are unavailable in this view.".into());
             }
             s.open_shelf(w, cx);
-            if Studio::compact(w) {
+            if Studio::drawer_layout(w) {
                 s.drawer = true;
             } else {
                 s.collapsed = false;

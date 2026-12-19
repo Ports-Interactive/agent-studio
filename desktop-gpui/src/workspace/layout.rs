@@ -128,6 +128,27 @@ impl Studio {
         }
         cx.notify();
     }
+    fn low_window(w: &Window) -> bool {
+        Self::short_desktop(w) && w.fully_visible_bounds().size.height < zoom_px(230.)
+    }
+    pub(in crate::workspace) fn bar_height(w: &Window) -> Pixels {
+        zoom_px(if Self::low_window(w) {
+            36.
+        } else if Self::drawer_layout(w) {
+            48.
+        } else {
+            44.
+        })
+    }
+    pub(in crate::workspace) fn chat_bar_height(w: &Window) -> Pixels {
+        control_px(if Self::low_window(w) {
+            38.
+        } else if Self::composer_phone(w) {
+            56.
+        } else {
+            48.
+        })
+    }
     /// Between the phone drawer and the 761px card layout the sidebar
     /// is pinned and an ordinary conversation fills the rest of the window.
     pub(in crate::workspace) fn unframed_chat(w: &Window) -> bool {
@@ -135,7 +156,7 @@ impl Studio {
         width > 650. && width < 761.
     }
     pub(super) fn toggle_nav(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if Self::compact(w) {
+        if Self::drawer_layout(w) {
             self.set_drawer(!self.drawer, w, cx);
         } else {
             self.collapsed = !self.collapsed;
@@ -296,7 +317,7 @@ impl Studio {
                 cx,
             ),
             (true, "k") => {
-                if Self::compact(w) {
+                if Self::drawer_layout(w) {
                     self.drawer = true
                 } else {
                     self.collapsed = false
@@ -354,7 +375,7 @@ impl Studio {
                 .unwrap_or("New conversation"),
         };
         let mut bar = row()
-            .h(zoom_px(if compact { 48. } else { 44. }))
+            .h(Self::bar_height(w))
             // On desktop the sidebar divider already occupies four of
             // the twenty pixels between the sidebar and the title.
             .pl(if compact {
@@ -375,7 +396,7 @@ impl Studio {
                 if compact {
                     d.child(
                         self.action("open-nav", "Open conversations", cx, Self::toggle_nav)
-                            .size(zoom_px(44.))
+                            .size(zoom_px(if Self::low_window(w) { 32. } else { 44. }))
                             .justify_center()
                             .track_focus(self.nav_toggle_focus())
                             .aria_expanded(self.drawer)
@@ -418,7 +439,7 @@ impl Studio {
                 .size(zoom_px(44.)),
             );
         }
-        if compact {
+        if compact && cfg!(target_family = "wasm") {
             return bar
                 .child(
                     self.symbol(
@@ -474,7 +495,7 @@ impl Studio {
                     Tooltip::new(if glyph == "copy" { "Restore" } else { id }).build(w, cx)
                 })
                 .h_full()
-                .w(zoom_px(46.))
+                .w(zoom_px(if Self::low_window(w) { 32. } else { 46. }))
                 .rounded_none()
                 .justify_center()
                 .hover(move |d| {
@@ -570,7 +591,7 @@ impl Studio {
             f32::from(visible.size.height),
         );
         let p = palette();
-        let compact = Self::compact(w);
+        let compact = Self::drawer_layout(w);
         let side = if self.collapsed || compact {
             0.
         } else {
@@ -646,7 +667,7 @@ impl Studio {
             let grip = if side > 0. { 4. } else { 0. };
             let leading = (inset - grip).max(0.);
             let available = width - side - grip - leading - inset;
-            let high = height - inset - f32::from(zoom_px(if compact { 48. } else { 44. }));
+            let high = height - inset - f32::from(Self::bar_height(w));
             // Chat and its docked viewer are siblings. The unpainted grip
             // belongs to the gap on the window surface, outside both cards.
             let card = |d: Div| {
@@ -709,13 +730,24 @@ impl Studio {
                         .overflow_hidden()
                         .relative()
                         .child(self.chat_header(space, w, cx))
-                        .child(self.feed(
-                            space - if framed { 2. } else { 0. },
-                            width,
-                            width_doc > 0.,
-                            narrow,
-                            cx,
-                        ))
+                        .child(
+                            if Self::short_desktop(w)
+                                && ws.selected().is_none()
+                                && high < f32::from(zoom_px(270.))
+                            {
+                                // As on a very short reference window, leave the
+                                // new conversation clear of an occluded greeting.
+                                div().flex_1().min_h_0()
+                            } else {
+                                self.feed(
+                                    space - if framed { 2. } else { 0. },
+                                    width,
+                                    width_doc > 0.,
+                                    narrow,
+                                    cx,
+                                )
+                            },
+                        )
                         .child(self.editor(space, narrow, w, cx));
                     frame = frame.child(chat);
                     if width_doc > 0. {

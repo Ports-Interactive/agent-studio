@@ -27,6 +27,16 @@ fn phone_controls(width: f32, height: f32, touch: bool) -> bool {
     width <= 650. || (touch && width > height && height <= 500.)
 }
 
+// A zoomed desktop still has a hardware keyboard and a native title
+// bar. Reuse narrow geometry without changing Enter, pointer or focus
+// semantics. At the default minimum window size 300% yields 230×177.
+fn desktop_fit(width: f32, height: f32, scale: f32) -> (bool, bool) {
+    (
+        scale > 1. && width <= 650. * scale,
+        scale > 1. && height <= 380. * scale,
+    )
+}
+
 // A docked phone keyboard can leave less room than all three bars.
 // The input itself still scrolls through every line of the draft.
 fn keyboard_rows(height: f32, line: f32) -> usize {
@@ -35,7 +45,16 @@ fn keyboard_rows(height: f32, line: f32) -> usize {
 
 #[cfg(test)]
 mod geometry_tests {
-    use super::{keyboard_rows, phone_controls};
+    use super::{desktop_fit, keyboard_rows, phone_controls};
+
+    #[test]
+    fn zoomed_desktop_preserves_the_drawer_boundary_and_shortens_landscape() {
+        assert_eq!(desktop_fit(650., 390., 1.), (false, false));
+        assert_eq!(desktop_fit(1300., 761., 2.), (true, false));
+        assert_eq!(desktop_fit(1302., 760., 2.), (false, true));
+        assert_eq!(desktop_fit(1200., 760., 3.), (true, true));
+        assert_eq!(desktop_fit(690., 530., 3.), (true, true));
+    }
 
     #[test]
     fn short_keyboard_keeps_the_controls_above_the_dock() {
@@ -205,6 +224,24 @@ impl Studio {
             "stop":send.stop,"send":send.send,"steer":send.steer,"steering":send.steering
         })
     }
+    fn zoomed_desktop(w: &Window) -> (bool, bool) {
+        if cfg!(target_family = "wasm") {
+            (false, false)
+        } else {
+            let visible = w.fully_visible_bounds().size;
+            desktop_fit(visible.width.into(), visible.height.into(), zoom())
+        }
+    }
+    pub(crate) fn drawer_layout(w: &Window) -> bool {
+        Self::compact(w) || Self::zoomed_desktop(w).0
+    }
+    pub(crate) fn short_desktop(w: &Window) -> bool {
+        Self::zoomed_desktop(w).1
+    }
+    fn small_composer(w: &Window) -> bool {
+        let (narrow, short) = Self::zoomed_desktop(w);
+        narrow || short || Self::composer_phone(w)
+    }
     pub(crate) fn composer_phone(w: &Window) -> bool {
         // The safe width fixes the navigation and row layout. Use the
         // keyboard-free height for classifying a landscape phone, so raising
@@ -288,8 +325,10 @@ impl Studio {
         let height = f32::from(w.fully_visible_bounds().size.height);
         let (_, line) = Self::composer_metrics(phone);
         let line = f32::from(line);
-        let min = if phone { 1 } else { 3 };
-        let max = if Self::short_keyboard(w) {
+        let small = Self::small_composer(w);
+        let min = if small { 1 } else { 3 };
+        let short = Self::short_desktop(w);
+        let max = if Self::short_keyboard(w) || short {
             if self
                 .ws()
                 .writing
@@ -299,10 +338,17 @@ impl Studio {
             {
                 self.ws_mut().writing.keyboard_scroll = Some((self.session, ScrollHandle::new()));
             }
-            keyboard_rows(height / zoom(), line / zoom())
+            if short {
+                // Leave a readable slice of the selected reply under the header.
+                ((height / zoom() - 212.) / (line / zoom()))
+                    .floor()
+                    .clamp(1., 4.) as usize
+            } else {
+                keyboard_rows(height / zoom(), line / zoom())
+            }
         } else {
             self.ws_mut().writing.keyboard_scroll = None;
-            if phone {
+            if small {
                 4
             } else {
                 (((height * 0.5 - f32::from(zoom_px(32.) + control_px(32.))) / line)

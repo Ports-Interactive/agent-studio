@@ -325,7 +325,8 @@ impl Studio {
     fn compose_tools(&self, width: f32, phone: bool, w: &Window, cx: &mut Context<Self>) -> Div {
         let ws = self.ws();
         let p = palette();
-        let small = phone || width < f32::from(ui_px(320.));
+        let single = Self::small_composer(w);
+        let small = single || width < f32::from(ui_px(320.));
         let state = ws.send_state();
         let levels = ws.reasoning_stops(cx);
         let reserve_fast =
@@ -334,7 +335,7 @@ impl Studio {
             (0.084 * f32::from(w.fully_visible_bounds().size.width) / zoom()).clamp(32., 36.),
         );
         let model_width = small.then(|| self.compact_model_width(w, cx).max(compact));
-        let tool_width = if phone {
+        let tool_width = if single {
             let controls = 3
                 + usize::from(ws.offers_fast() || reserve_fast)
                 + ws.repos.view.read(cx).tool_count();
@@ -355,8 +356,8 @@ impl Studio {
         let target = small.then(|| size(tool_width, action_size(phone)));
         let repository = hooks::repository_controls(
             ws,
-            phone,
-            phone.then(|| size(tool_width, action_size(phone))),
+            single,
+            single.then(|| size(tool_width, action_size(phone))),
             cx,
         );
         let fast = ws.settings().flag("fastMode");
@@ -367,7 +368,13 @@ impl Studio {
             .gap_y(zoom_px(4.))
             .flex_wrap()
             // The composer column already contributes four pixels.
-            .mt(zoom_px(if Self::short_keyboard(w) { 0. } else { 4. }));
+            .mt(zoom_px(
+                if Self::short_keyboard(w) || Self::short_desktop(w) {
+                    0.
+                } else {
+                    4.
+                },
+            ));
         let fresh_flow = ws.selected().is_none()
             && ws
                 .fresh
@@ -482,7 +489,7 @@ impl Studio {
         }
         let group = row()
             .ml_auto()
-            .gap(zoom_px(if phone { 2. } else { 5. }))
+            .gap(zoom_px(if single { 2. } else { 5. }))
             .min_w_0()
             .max_w_full()
             .child(self.choice_button(
@@ -496,7 +503,7 @@ impl Studio {
             ))
             .child(
                 self.submit_button(state, phone, cx)
-                    .ml(zoom_px(if phone { 4. } else { 6. })),
+                    .ml(zoom_px(if single { 4. } else { 6. })),
             );
         line.child(group)
     }
@@ -520,11 +527,13 @@ impl Studio {
     ) -> AnyElement {
         let ws = self.ws();
         let phone = Self::composer_phone(w);
-        let keyboard = Self::short_keyboard(w);
+        let single = Self::small_composer(w);
+        let short = Self::short_desktop(w);
+        let keyboard = Self::short_keyboard(w) || short;
         let p = palette();
         let width = chat_width(
             (space
-                - f32::from(zoom_px(if phone {
+                - f32::from(zoom_px(if single {
                     2. * PHONE_INSET
                 } else if narrow {
                     24.
@@ -680,7 +689,7 @@ impl Studio {
             } else {
                 "border-strong"
             })))
-            .rounded(radius(if phone { 14. } else { 18. }))
+            .rounded(radius(if single { 14. } else { 18. }))
             .shadow_md()
             .gap(zoom_px(4.))
             .when(focus, |d| {
@@ -695,20 +704,20 @@ impl Studio {
             .when(!resting, |d| {
                 d.pt(zoom_px(if keyboard {
                     5.
-                } else if phone {
+                } else if single {
                     10.
                 } else {
                     12.
                 }))
                 .pb(zoom_px(if keyboard {
                     3.
-                } else if phone {
+                } else if single {
                     5.
                 } else {
                     10.
                 }))
-                .pl(zoom_px(if phone { 6. } else { 10. }))
-                .pr(zoom_px(if phone { 5. } else { 10. }))
+                .pl(zoom_px(if single { 6. } else { 10. }))
+                .pr(zoom_px(if single { 5. } else { 10. }))
             });
         if let Some(images) = ws.attachments.get(&key).filter(|i| !i.is_empty()) {
             frame = frame.child(
@@ -861,7 +870,7 @@ impl Studio {
             .w_full()
             .flex_none()
             .when(!keyboard, |d| d.pt(zoom_px(if phone { 8. } else { 10. })))
-            .when(!phone, |d| d.pb(zoom_px(14.)))
+            .when(!phone && !short, |d| d.pb(zoom_px(14.)))
             .when_some(ws.inspect.as_ref(), |d, probe| {
                 d.relative().child(probe.bounds("composer-area".into()))
             })
@@ -879,9 +888,18 @@ impl Studio {
                 .w_full()
                 .min_h_0()
                 .max_h_full()
+                .when(short, |d| {
+                    let visible = w.fully_visible_bounds().size.height;
+                    let header = Self::bar_height(w) + Self::chat_bar_height(w);
+                    let reading = zoom_px(if ws.selected().is_some() { 48. } else { 0. });
+                    d.max_h((visible - header - reading).max(zoom_px(60.)))
+                })
                 .flex_none()
                 .overflow_y_scroll()
                 .track_scroll(scroll)
+                .when_some(ws.inspect.as_ref(), |d, p| {
+                    d.relative().child(p.bounds("editor-scroll".into()))
+                })
                 .child(editor)
                 .into_any_element();
         }

@@ -1,6 +1,15 @@
 use super::*;
 use studio_usage as quota;
 
+// The current conversation is a destination, not a selectable listbox
+// option. Leave aria-selected for actual tabs and options.
+fn current_page(button: Stateful<Div>) -> Stateful<Div> {
+    button.a11y_synthetic_children(|tree| {
+        tree.parent_node()
+            .set_aria_current(gpui_kit::accesskit::AriaCurrent::Page)
+    })
+}
+
 pub(in crate::workspace) fn limit_mark(left: u8, size: f32) -> Div {
     let p = palette();
     let bg = div()
@@ -130,6 +139,7 @@ impl Studio {
                     cx,
                     move |s, w, cx| s.open_reminder(&open, w, cx),
                 )
+                .tab_stop(false)
                 .flex_1()
                 .min_w_0()
                 .h_full()
@@ -149,12 +159,19 @@ impl Studio {
                 ),
             )
             .child(
-                button(self.action(
-                    format!("reminder-open-{id}"),
-                    "Open",
-                    cx,
-                    move |s, w, cx| s.open_reminder(&key, w, cx),
-                ))
+                button(
+                    ws.nav.row_focus.track(
+                        self.action(
+                            format!("reminder-open-{id}"),
+                            "Open",
+                            cx,
+                            move |s, w, cx| s.open_reminder(&key, w, cx),
+                        )
+                        .when(current, current_page),
+                        id,
+                        Some(reset),
+                    ),
+                )
                 .tooltip(|w, cx| Tooltip::new("Open").build(w, cx))
                 .child(icon(
                     "message-square",
@@ -180,8 +197,9 @@ impl Studio {
                 "alarm-clock",
                 cx,
                 move |s, w, cx| {
+                    let restore = s.leaving_row(index, &again, cx);
                     s.archive_chat(&again, true, w, cx);
-                    s.after_reminder(index, w, cx)
+                    s.follow_row(restore, w, cx)
                 },
             )))
         };
@@ -191,6 +209,7 @@ impl Studio {
             "x",
             cx,
             move |s, w, cx| {
+                let restore = s.leaving_row(index, &dismiss, cx);
                 let due = s
                     .ws()
                     .store
@@ -210,30 +229,9 @@ impl Studio {
                 if due {
                     s.toggle_mark("snoozes", &dismiss, w, cx);
                 }
-                s.after_reminder(index, w, cx)
+                s.follow_row(restore, w, cx)
             },
         )))
-    }
-
-    fn after_reminder(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
-        if !self.ws().nav.keyboard {
-            return;
-        }
-        let rows = self.ws().navigation_rows(false, cx);
-        let target = rows
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| matches!(r, Entry::Reminder { .. }))
-            .min_by_key(|(n, _)| n.abs_diff(index))
-            .map(|(n, _)| n)
-            .or_else(|| {
-                rows.rows
-                    .iter()
-                    .position(|r| matches!(r, Entry::Conversation { .. } | Entry::Scratch(_)))
-            });
-        self.nav_cursor(target.unwrap_or(0), true);
-        self.ws().nav.focus.focus(w, cx);
     }
 
     pub(super) fn open_run_row(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
@@ -616,7 +614,7 @@ impl Studio {
             .action_base(format!("open-{id}"), aria, cx, move |s, w, cx| {
                 s.select_chat(&open, w, cx)
             })
-            .aria_selected(active)
+            .when(active, current_page)
             .aria_keyshortcuts(if scratch.is_some() {
                 "Shift+F10"
             } else {
@@ -700,7 +698,7 @@ impl Studio {
                 .group_hover("sidebar-chat", move |d| d.text_color(rgb(p.txt))),
         );
         let button = button.when_some(status.tick, |d, ms| d.child(motion::clock(ms, cx)));
-        let button = status.attach(button);
+        let button = nav.row_focus.track(status.attach(button), id, None);
         let mut line = row()
             .group("sidebar-chat")
             .relative()
@@ -718,19 +716,6 @@ impl Studio {
                 })
         };
         let edge = if touch { px(0.) } else { zoom_px(3.) };
-        if actions {
-            let key = id.clone();
-            line = line.child(
-                reveal(self.symbol(
-                    format!("actions-{id}"),
-                    "Conversation actions",
-                    "ellipsis",
-                    cx,
-                    move |s, w, cx| s.open_nav_menu(Panel::Chat(key.clone()), index, None, w, cx),
-                ))
-                .right(edge + if archive { width } else { px(0.) }),
-            );
-        }
         if archive {
             let key = id.clone();
             let draft = scratch.map(|d| d.updated_at);
@@ -747,11 +732,13 @@ impl Studio {
             line = line.child(
                 reveal(
                     self.action_base(format!("archive-{id}"), aria, cx, move |s, w, cx| {
+                        let restore = s.leaving_row(index, &key, cx);
                         if let Some(stamp) = draft {
                             s.discard_draft(&key, stamp, w, cx)
                         } else {
                             s.archive_chat(&key, false, w, cx)
                         }
+                        s.follow_row(restore, w, cx);
                     })
                     .justify_center()
                     .hover(move |d| d.bg(rgba(p.active)))
@@ -759,6 +746,20 @@ impl Studio {
                     .child(icon("archive", 14., p.dim)),
                 )
                 .right(edge),
+            );
+        }
+        // Match sidebar keyboard order: chat, Archive, then optional actions.
+        if actions {
+            let key = id.clone();
+            line = line.child(
+                reveal(self.symbol(
+                    format!("actions-{id}"),
+                    "Conversation actions",
+                    "ellipsis",
+                    cx,
+                    move |s, w, cx| s.open_nav_menu(Panel::Chat(key.clone()), index, None, w, cx),
+                ))
+                .right(edge + if archive { width } else { px(0.) }),
             );
         }
         base.when(pinned.is_none(), |d| {

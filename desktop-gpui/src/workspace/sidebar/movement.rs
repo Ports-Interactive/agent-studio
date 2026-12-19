@@ -150,8 +150,10 @@ impl Studio {
             meta.extra.insert("pins".into(), Value::Array(items));
         }
         let follow = key == "pins" && ws.nav.keyboard;
+        let menu = matches!(&ws.panel, Some(Panel::Chat(target)) if target == id);
         self.dismiss_panel(w, cx);
-        if follow {
+        let restored = menu && self.restore_menu_row(id, w, cx);
+        if !restored && follow {
             let rows = self.ws().navigation_rows(self.history, cx);
             if let Some(index) = rows
                 .rows

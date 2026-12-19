@@ -12,6 +12,7 @@ pub(super) struct Menu {
     anchor: Point<Pixels>,
     actions: RefCell<Vec<(String, Invoke)>>,
     selected: Option<String>,
+    pub(super) return_to_row: bool,
     keyboard: bool,
     scroll: ScrollHandle,
 }
@@ -54,8 +55,14 @@ impl Studio {
         let current = menu.index();
         let count = menu.actions.borrow().len();
         if matches!(key, "escape" | "tab") {
+            let origin = match &self.ws().panel {
+                Some(Panel::Chat(id)) => Some(id.clone()),
+                _ => None,
+            };
             self.dismiss_panel(w, cx);
-            self.ws().nav.focus.focus(w, cx);
+            if !origin.is_some_and(|id| self.restore_menu_row(&id, w, cx)) {
+                self.ws().nav.focus.focus(w, cx);
+            }
         } else if let Some(index) = next(key, current, count) {
             menu.selected = Some(menu.actions.borrow()[index].0.clone());
             menu.keyboard = true;

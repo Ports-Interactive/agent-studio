@@ -5,6 +5,7 @@ pub(in crate::workspace) struct Navigator {
     pub(super) drawer: gesture::Drawer,
     pub(in crate::workspace) mode: FocusHandle,
     pub(super) tab: FocusHandle,
+    pub(super) row_focus: follow::RowFocus,
     pub(super) scroll: [base::VirtualListScrollHandle; 2],
     pub(super) index: usize,
     pub(super) keyboard: bool,
@@ -24,6 +25,7 @@ impl Navigator {
             drawer: gesture::Drawer::new(cx),
             mode: cx.focus_handle().tab_stop(true),
             tab: cx.focus_handle().tab_stop(true),
+            row_focus: follow::RowFocus::new(cx),
             scroll: std::array::from_fn(|_| base::VirtualListScrollHandle::new()),
             index: 0,
             keyboard: false,
@@ -121,7 +123,10 @@ impl Studio {
         {
             self.ws().nav.focus.focus(w, cx);
             self.nav_cursor(index, true);
-            self.navigation_key(e, w, cx)
+            self.navigation_key(e, w, cx);
+            if matches!(self.ws().panel, Some(Panel::Chat(_))) {
+                self.ws_mut().nav.menu.return_to_row = true;
+            }
         }
     }
     pub(super) fn navigation_key(

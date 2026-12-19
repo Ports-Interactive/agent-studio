@@ -9,6 +9,7 @@ mod reveal;
 mod search;
 
 mod drag;
+mod follow;
 mod geometry;
 mod gesture;
 mod groups;

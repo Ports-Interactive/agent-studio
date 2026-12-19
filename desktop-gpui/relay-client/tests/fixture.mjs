@@ -9,6 +9,17 @@ import { once } from 'node:events';
 
 const scratch = fileURLToPath(new URL('../target/', import.meta.url));
 const loopback = '127.0.0.1';
+const restoration = {
+  'bad-session': 401,
+  'denied-session': 403,
+  'slow-session': 408,
+  'early-session': 425,
+  'busy-session': 429,
+  'unavailable-session': 503,
+  'proxy-session': 502,
+  'legacy-offline': 404,
+  'legacy-session': 404,
+};
 
 async function listen(server, port = 0) {
   server.listen(port, loopback);
@@ -70,6 +81,22 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
       dropPage = held.dropPage;
     }
     if (offline) return res.writeHead(503, { 'Content-Type': 'application/json' }).end('{}');
+    if (
+      route === 'GET /v1/state/revision' &&
+      ['interrupted-session', 'broken-rejection'].includes(fault)
+    )
+      return res
+        .writeHead(fault === 'broken-rejection' ? 401 : 200, {
+          'Content-Length': 64,
+          Connection: 'close',
+        })
+        .end('{');
+    if (route === 'GET /v1/state/revision' && Object.hasOwn(restoration, fault))
+      return res
+        .writeHead(restoration[fault])
+        .end(fault === 'proxy-session' ? '<html>Retry</html>' : '{}');
+    if (route === 'GET /v1/state' && fault === 'legacy-offline')
+      return res.writeHead(503).end('{}');
     if (req.url.startsWith('/v1/workspace-admin')) {
       if (fault === 'no-administration') return res.writeHead(404).end('{}');
       if (fault === 'administration-unavailable') return res.writeHead(503).end('{}');
@@ -338,9 +365,24 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   write({ origin: relay.origin, key: relay.key });
   const { createInterface } = await import('node:readline');
   const input = createInterface({ input: process.stdin });
+  let restoring;
   try {
     for await (const line of input) {
       if (line === 'close') break;
+      if (
+        Object.hasOwn(restoration, line) ||
+        ['interrupted-session', 'broken-rejection'].includes(line)
+      )
+        relay.fault = line;
+      if (line === 'hold-restore') restoring = relay.pauseMetadata(false, 'revision');
+      if (line === 'restoring') {
+        write(Boolean(restoring?.pending));
+        continue;
+      }
+      if (line === 'release-restore') {
+        restoring?.release();
+        restoring = undefined;
+      }
       if (line === 'restart') await relay.restart();
       if (line === 'replace') await relay.replacement(true);
       if (line === 'original') await relay.replacement(false);

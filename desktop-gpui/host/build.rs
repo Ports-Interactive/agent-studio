@@ -285,6 +285,63 @@ fn persist_paths(text: &mut String) {
     }
 }
 
+// Keep the inherited relay and its OS-protected storage intact. A temporary
+// revision failure must not turn into a full workspace read or a rejected key.
+fn relay_pairing(text: &mut String) {
+    *text = text.replace("\r\n", "\n");
+    let status = "let status = response.status();\n    let bytes = read_body(&mut response).await?;\n    Ok((status,";
+    replace_once(
+        text,
+        status,
+        r#"let status = response.status();
+    if matches!(status.as_u16(), 401 | 403 | 404) {
+        return Ok((status, None));
+    }
+    if matches!(status.as_u16(), 408 | 425 | 429 | 500..=599) {
+        return Err("Cannot reach the relay. Try again shortly.".into());
+    }
+    let bytes = read_body(&mut response).await?;
+    Ok((status,"#,
+    );
+
+    // resume() can answer from memory. The bridge verifies that connection
+    // through relay_request before syncing. Reverse proxies often send HTML
+    // or close a non-success response without a body. Only these identity
+    // statuses are decided by the headers alone, including the v1 fallback.
+    replace_once(
+        text,
+        "let status = response.status().as_u16();",
+        r#"let status = response.status().as_u16();
+    if method == "GET" && matches!(path, "v1/state/revision" | "v1/state")
+        && matches!(status, 401 | 403 | 404 | 408 | 425 | 429 | 500..=599)
+    {
+        return Ok(json!({"status": status, "body": null}));
+    }"#,
+    );
+
+    // Unit tests exercise exactly the connect/resume/disconnect functions on
+    // a temporary profile with an in-memory test backend. The original
+    // credential module and its own platform tests remain unchanged.
+    replace_once(
+        text,
+        "mod credentials;",
+        r#"mod credentials;
+#[cfg(not(test))]
+use self::credentials as pairing_store;
+#[cfg(test)]
+mod pairing_store {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/pairing_test.rs"));
+}"#,
+    );
+    for action in ["save", "load", "remove"] {
+        replace_once(
+            text,
+            &format!("credentials::{action}("),
+            &format!("pairing_store::{action}("),
+        );
+    }
+}
+
 fn mirror(from: &Path, to: &Path) {
     for entry in fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
@@ -305,6 +362,7 @@ fn mirror(from: &Path, to: &Path) {
             // An explicitly selected CLI fixture directory is exhaustive. Refuse managed
             // distributions too, since a WSL launch would bypass the native search path.
             match file.file_name().and_then(|n| n.to_str()) {
+                Some("relay.rs") if file.ends_with("src/relay.rs") => relay_pairing(&mut text),
                 Some("worktrees.rs") => repository(&mut text, false),
                 Some("wsl.rs") if file.ends_with("src/wsl.rs") => {
                     inventory_boundary(&mut text,"list");

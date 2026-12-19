@@ -4,7 +4,7 @@ param(
   [Parameter(Mandatory)][int]$Parent,
   [Parameter(Mandatory)][int]$Application,
   [Parameter(Mandatory)][long]$Window,
-  [Parameter(Mandatory)][ValidateSet('hover','wheel','reload','right','left','end','home','ctrlend','ctrlhome','escape','enter','down','up','tab','new','search','backspace','comma','selectall','altup','altdown','menu','drag')][string]$Action,
+  [Parameter(Mandatory)][ValidateSet('hover','wheel','reload','right','left','end','home','ctrlend','ctrlhome','escape','enter','down','up','tab','backtab','new','search','backspace','comma','selectall','altup','altdown','menu','drag','dragx','dragxhold','release','shiftleft','shiftright')][string]$Action,
   [int]$X=0,[int]$Y=0,[int]$Delta=0
 )
 $ErrorActionPreference='Stop'
@@ -49,20 +49,23 @@ public static class FixtureInput {
         uint id=GetWindowThreadProcessId(window,out pid);
         StringBuilder title=new StringBuilder(128);
         if(!found||id==0||pid!=application||!IsWindowVisible(window)||GetWindowText(window,title,128)==0||title.ToString()!="[GPUI workspace]") throw new Exception("Not a GPUI test window.");
-        if(key==-1){
+        if(key==-1||key==-3||key==-4||key==-5){
           SetThreadDpiAwarenessContext((IntPtr)(-4));
           Point pt=new Point{x=x,y=y};
           if(!ScreenToClient(window,ref pt))throw new Exception("No drag target.");
+          int dx=key==-1?0:delta,dy=key==-1?delta:0;
           int start=(pt.x&65535)|(pt.y<<16);
+          if(key==-5){Send(window,0x202,0,start);return;}
           Send(window,0x200,0,start);
           Thread.Sleep(75);
           Send(window,0x201,1,start);
           for(int i=1;i<=12;i++){
             Thread.Sleep(20);
-            Send(window,0x200,1,(pt.x&65535)|((pt.y+delta*i/12)<<16));
+            Send(window,0x200,1,((pt.x+dx*i/12)&65535)|((pt.y+dy*i/12)<<16));
           }
+          if(key==-4)return;
           Thread.Sleep(40);
-          Send(window,0x202,0,(pt.x&65535)|((pt.y+delta)<<16));
+          Send(window,0x202,0,((pt.x+dx)&65535)|((pt.y+dy)<<16));
           return;
         }
         if(key==0 || key==-2){
@@ -105,5 +108,5 @@ public static class FixtureInput {
   }
 }
 '@
-$keys=@{hover=-2;wheel=0;reload=82;right=39;left=37;end=35;home=36;ctrlend=35;ctrlhome=36;escape=27;enter=13;down=40;up=38;tab=9;new=78;search=70;backspace=8;comma=188;selectall=65;altup=38;altdown=40;menu=121;drag=-1}
-[FixtureInput]::Input($Parent,$Application,[IntPtr]$Window,$X,$Y,$Delta,$keys[$Action],$Action -in @('reload','new','search','comma','selectall','ctrlend','ctrlhome'),$Action -in @('altup','altdown'),$Action -eq 'menu')
+$keys=@{hover=-2;wheel=0;reload=82;right=39;left=37;end=35;home=36;ctrlend=35;ctrlhome=36;escape=27;enter=13;down=40;up=38;tab=9;backtab=9;new=78;search=70;backspace=8;comma=188;selectall=65;altup=38;altdown=40;menu=121;drag=-1;dragx=-3;dragxhold=-4;release=-5;shiftleft=37;shiftright=39}
+[FixtureInput]::Input($Parent,$Application,[IntPtr]$Window,$X,$Y,$Delta,$keys[$Action],$Action -in @('reload','new','search','comma','selectall','ctrlend','ctrlhome'),$Action -in @('altup','altdown'),$Action -in @('menu','backtab','shiftleft','shiftright'))

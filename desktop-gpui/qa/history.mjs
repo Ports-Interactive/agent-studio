@@ -31,7 +31,7 @@ export async function seedHistory({ press, until, send, saved }) {
     }
   }
 }
-export async function history({ press, until, shot, state, saved, page, name }) {
+export async function history({ press, until, shot, state, saved, page, name, input }) {
   const recorded = findChat(saved, '[history]'),
     team = findChat(saved, '[delegation]');
   const key = (s, kind) =>
@@ -98,6 +98,64 @@ export async function history({ press, until, shot, state, saved, page, name }) 
   await open('Group');
   await open('Agent');
   await wait('CloseAgent');
+  await wait('AgentCloseFocus');
+  if (page) {
+    const frame = await state();
+    const controls = frame.controls;
+    assert(!controls['docked-panel'] && !controls['resize-document'], 'Phone uses a single panel');
+    const [x, y, w, h] = controls['agent-drawer'];
+    assert(
+      Math.abs(x) < 1 &&
+        Math.abs(y) < 1 &&
+        Math.abs(frame.width - w) < 1 &&
+        Math.abs(frame.height - h) < 1,
+      'Narrow drawer covers the window',
+    );
+    await wait('AgentFocus');
+    await page.keyboard.press('Tab');
+    await wait('AgentScrollFocus');
+    await shot('history-agent-focus');
+    await page.keyboard.press('Shift+Tab');
+    await wait('AgentCloseFocus');
+    await page.keyboard.press('Shift+Tab');
+    await until(
+      (s) => key(s, 'AgentFocus') && !key(s, 'AgentCloseFocus'),
+      'Shift Tab wraps inside the drawer',
+    );
+    await page.keyboard.press('Tab');
+    await wait('AgentCloseFocus');
+    await page.keyboard.press('Escape');
+    await until(
+      (s) => !key(s, 'CloseAgent') && !s.controls['agent-drawer'],
+      'Escape closes the drawer',
+    );
+    await open('Agent');
+    await wait('AgentCloseFocus');
+  } else {
+    const { checkCards } = await import('../src/scroll/dock.mjs');
+    const { panel: first } = checkCards(await state());
+    const artifact = (await state()).viewer.width;
+    await press('resize-document');
+    await until((s) => !s.drag, 'Focus the sub-agent resize handle');
+    input('left');
+    await until(
+      (s) => s.controls['resize-document-focus'] && s.controls['docked-panel']?.[2] > first[2] + 8,
+      'Resize the sub-agent dock from the keyboard',
+    );
+    const { panel: resized } = checkCards(await state());
+    assert.equal(
+      (await state()).viewer.width,
+      artifact,
+      'An agent resize leaves the artifact width alone',
+    );
+    await select(recorded);
+    assert(!(await state()).controls['docked-panel'], 'Panel belongs to its chat');
+    await select(team);
+    await wait('CloseAgent');
+    const { panel: restored } = checkCards(await state());
+    assert(Math.abs(resized[2] - restored[2]) < 1, 'Restore agent width on return');
+    assert(!key(await state(), 'AgentCloseFocus'), 'An already docked panel does not take focus');
+  }
   await shot('history-agent');
   await open('CloseAgent');
   await until((s) => !key(s, 'CloseAgent') && key(s, 'Agent'), 'Close without collapsing work');

@@ -539,7 +539,7 @@ async function paired() {
     if(process.argv.includes('--history')){
       const {seedHistory,history}=await import('./history.mjs');
       await seedHistory({press,until,send,saved});
-      await history({press,until,shot,state:()=>frame.state,saved});
+      await history({press,until,shot,state:()=>frame.state,saved,input});
     }
     if (process.argv.includes('--titles') && !process.argv.includes('--web-only')) {
       const {titles}=await import('./titles.mjs');
@@ -815,6 +815,8 @@ async function content() {
   const atlas = await tool('artifact', 'artifacts');
   const original = await loaded();
   assert(frame.state.viewer.docked);
+  const { checkCards, resizeCards } = await import('../src/scroll/dock.mjs');
+  checkCards(frame.state);
   await shot('artifact-beside');
   const downloads = join(profile, 'exports');
   const exports = () =>
@@ -879,6 +881,10 @@ async function content() {
   await until((s) => !s.drag, 'Focus the document resize handle');
   input('left');
   await until((s) => s.viewer.width && s.viewer.frames[0]?.[2] > width, 'Resize to the left');
+  await resizeCards({
+    state: () => frame.state, input, until, shot,
+    image: (name) => PNG.sync.read(readFileSync(join(out, name + '.png'))),
+  });
   const preferred = frame.state.viewer.width;
   assert(!JSON.stringify(saved().meta).includes('artifact-panel-width'));
   await press('document-mode');

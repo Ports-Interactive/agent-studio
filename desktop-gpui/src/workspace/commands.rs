@@ -266,51 +266,6 @@ impl Studio {
             }),
         );
     }
-    pub(super) fn sign_in(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(provider) = self.ws().provider(id) else {
-            return;
-        };
-        let id = id.to_owned();
-        self.ws_mut()
-            .signing
-            .insert(id.clone(), json!({"connectionId":id,"phase":"starting"}));
-        self.show_panel(Panel::SignIn(id.clone()), w, cx);
-        self.request(
-            "open_sign_in",
-            json!({"provider":provider,"connectionId":id}),
-            w,
-            cx,
-            move |s, result, w, cx| match result {
-                Ok(data) if !data.is_null() => s.sign_in_event(data, w, cx),
-                Ok(_) => {
-                    s.ws_mut().signing.remove(&id);
-                    s.check_account(id, w, cx);
-                }
-                Err(e) => {
-                    s.ws_mut().signing.remove(&id);
-                    s.warn(e, cx);
-                }
-            },
-        );
-    }
-    pub(super) fn sign_in_event(&mut self, state: Value, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = state["connectionId"].as_str().map(str::to_owned) else {
-            return;
-        };
-        if self.ws().provider(&id).is_none() {
-            return;
-        }
-        let phase = state["phase"].as_str().unwrap_or_default().to_owned();
-        if self.ws().signing.get(&id).is_some_and(|prior| {
-            prior["id"] == state["id"] && prior["phase"] != "waiting" && phase == "waiting"
-        }) {
-            return;
-        }
-        self.ws_mut().signing.insert(id.clone(), state);
-        if phase == "connected" {
-            self.check_account(id, w, cx);
-        }
-    }
     pub(super) fn host_event(
         &mut self,
         name: &str,

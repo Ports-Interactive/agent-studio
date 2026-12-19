@@ -175,98 +175,6 @@ impl Studio {
         }
         details
     }
-    pub(super) fn sign_in_code(
-        &mut self,
-        connection: String,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(view) = self.ws().signing.get(&connection) else {
-            return;
-        };
-        if view["phase"] != "waiting" || view["code"] != true {
-            return;
-        }
-        let code = self.ws().key_field.read(cx).value();
-        if code.trim().is_empty() {
-            return;
-        }
-        let args = json!({"id":view["id"],"code":code.trim()});
-        self.discard_secret(w, cx);
-        self.request("sign_in_code", args, w, cx, move |s, r, w, cx| match r {
-            Ok(view) => s.sign_in_event(view, w, cx),
-            Err(e) => s.warn(e, cx),
-        });
-    }
-    pub(super) fn sign_in_view(&self, connection: &str, cx: &Context<Self>) -> Div {
-        let p = palette();
-        let ws = self.ws();
-        let state = ws.signing.get(connection).unwrap_or(&Value::Null);
-        let phase = state["phase"].as_str().unwrap_or("failed");
-        let caption = state["detail"]
-            .as_str()
-            .or_else(|| state["error"].as_str())
-            .unwrap_or(match phase {
-                "starting" => "Opening sign-in…",
-                "waiting" => "Waiting for sign-in…",
-                "connected" => "Checking account…",
-                "cancelled" => "Cancelled",
-                _ => "Could not open sign-in.",
-            });
-        let mut content =
-            col()
-                .w_full()
-                .gap(zoom_px(12.))
-                .child(label(caption.to_owned(), 13., p.sub));
-        if phase == "waiting" {
-            if let Some(url) = state["url"]
-                .as_str()
-                .filter(|u| u.starts_with("https://"))
-                .map(str::to_owned)
-            {
-                content = content.child(self.pill(
-                    "open-auth",
-                    "Open sign-in page",
-                    false,
-                    cx,
-                    move |_, _, cx| cx.open_url(&url),
-                ));
-            }
-            if let Some(code) = state["userCode"].as_str() {
-                content = content.child(title(code.to_owned(), 18., p.txt));
-            }
-            if state["code"] == true {
-                content = content
-                    .child(self.input_box(&ws.key_field, "Sign-in code"))
-                    .child(self.pill("signin-code", "Submit code", true, cx, Self::accept_panel));
-            }
-            let args = json!({"id":state["id"]});
-            content =
-                content.child(
-                    self.pill("cancel-login", "Cancel", false, cx, move |s, w, cx| {
-                        s.request(
-                            "cancel_sign_in",
-                            args.clone(),
-                            w,
-                            cx,
-                            |s, r, w, cx| match r {
-                                Ok(_) => s.dismiss_panel(w, cx),
-                                Err(e) => s.warn(e, cx),
-                            },
-                        );
-                    }),
-                );
-        } else if phase == "failed" || phase == "cancelled" {
-            let id = connection.to_owned();
-            content =
-                content.child(
-                    self.pill("retry-login", "Retry", true, cx, move |s, w, cx| {
-                        s.sign_in(&id, w, cx)
-                    }),
-                );
-        }
-        content
-    }
     fn connection_row(&self, id: &str, narrow: bool, cx: &Context<Self>) -> Div {
         let p = palette();
         let ws = self.ws();
@@ -302,7 +210,7 @@ impl Studio {
                     }),
                 )
             })
-            .when(ws.local(id), |d| {
+            .when(ws.can_sign_in(id), |d| {
                 d.child(self.pill(
                     format!("sign-in-{id}"),
                     if waiting { "Sign in" } else { "Open sign-in" },

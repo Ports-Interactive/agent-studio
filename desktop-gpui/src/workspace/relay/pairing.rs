@@ -20,10 +20,13 @@ impl Workspace {
 }
 impl Studio {
     pub(in crate::workspace) fn discard_secret(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let signing = matches!(self.ws().panel, Some(Panel::SignIn(_)));
         let field = cx.new(|cx| {
-            InputState::new(w, cx)
-                .masked(true)
-                .placeholder("Enter your private workspace key")
+            InputState::new(w, cx).masked(true).placeholder(if signing {
+                "Sign-in code"
+            } else {
+                "Enter your private workspace key"
+            })
         });
         cx.subscribe_in(&field, w, |s, _, event: &InputEvent, w, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
@@ -81,6 +84,7 @@ impl Studio {
         cx.notify();
     }
     fn unpair(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.ws_mut().cancel_login_sessions();
         let result = self.ws().link.send(Command::Disconnect);
         if let Err(e) = result {
             self.warn(e, cx);

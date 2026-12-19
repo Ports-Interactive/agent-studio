@@ -23,6 +23,7 @@ mod dates;
 mod flows;
 mod interviews;
 mod layout;
+mod logins;
 mod media;
 mod messages;
 #[cfg(not(target_family = "wasm"))]
@@ -167,6 +168,7 @@ pub(super) struct Workspace {
     alerts: notifications::Alerts,
     clis: HashMap<Provider, Value>,
     signing: HashMap<String, Value>,
+    logins: logins::Logins,
     connection_focus: String,
     page: Page,
     panel: Option<Panel>,
@@ -241,6 +243,7 @@ impl Workspace {
             alerts: notifications::Alerts::default(),
             clis: HashMap::new(),
             signing: HashMap::new(),
+            logins: Default::default(),
             connection_focus: String::new(),
             page: Page::Chats,
             panel: None,

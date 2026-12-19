@@ -99,7 +99,7 @@ impl Workspace {
             "manage_repository" => "repository",
             "undo_files" => "undoFiles",
             "release_conversation" => "release",
-            "open_sign_in" => "signIn",
+            "sign_in" => "signIn",
             "sign_in_code" => "signInCode",
             _ => return Err("This action requires the desktop app.".into()),
         };
@@ -285,6 +285,7 @@ impl Studio {
             Event::Connection { phase, detail } => {
                 let ws = self.ws_mut();
                 if matches!(phase, Phase::SigningOut | Phase::Disconnected) {
+                    ws.cancel_login_sessions();
                     ws.link.binding = None;
                     ws.link.computers.clear();
                     #[cfg(target_family = "wasm")]
@@ -607,7 +608,7 @@ impl Studio {
             }
             Event::RequestEvent { id, event } => {
                 if event["phase"].is_string() {
-                    self.sign_in_event(event, w, cx);
+                    self.remote_login_event(&id, event, w, cx);
                 } else {
                     self.signal(Signal::App(id, event), w, cx);
                 }

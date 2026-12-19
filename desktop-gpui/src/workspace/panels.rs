@@ -40,6 +40,9 @@ impl Studio {
         self.stop_scroll();
         self.overlay_focus.focus(w, cx);
         self.ws_mut().panel = Some(panel.clone());
+        if matches!(panel, Panel::SignIn(_) | Panel::Relay) {
+            self.discard_secret(w, cx);
+        }
         if let Some(initial) = initial {
             self.ws().field.update(cx, |f, cx| {
                 f.set_value(initial, w, cx);

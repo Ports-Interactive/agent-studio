@@ -763,6 +763,7 @@ impl Studio {
             "questions":ws.selected().and_then(Conversation::running).map_or(0,|m|m.list("questions").iter().filter(|v|v["status"]=="pending").count())
         }));
         let report = report.map(|mut report| {
+            report["login"] = ws.sign_in_report();
             report["comparison"] = json!(ws.comparison_grid().map(|cmp| cmp.runs.len()));
             report["contexts"] = ws
                 .sources

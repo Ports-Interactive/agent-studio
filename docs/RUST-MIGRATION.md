@@ -12,6 +12,8 @@ The Rust side reaches Tauri in 324 places in 42 files, through `AppHandle`. Put 
 
 **Done when:** the core builds and runs its tests without Tauri.
 
+**Done** (2026-12-19): the core is `src-tauri/core` (`agent-studio-core`), with no Tauri among its dependencies. What it asks of the window goes through `App` and `Interface` (`src-tauri/core/src/app.rs`); the window's crate keeps the commands until ticket 11.
+
 ## 2. Let Rust own the chats
 
 The window loads, changes and saves the chats today. Make Rust the only one that does, with the window showing them and asking for changes.

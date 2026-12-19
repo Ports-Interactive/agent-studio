@@ -1,7 +1,8 @@
 ---
 paths:
   - "src/lib/{notifications,desktop-notifications}.ts"
-  - "src-tauri/src/{notifications,badges}.rs"
+  - "src-tauri/core/src/notifications.rs"
+  - "src-tauri/src/{alerts,badges}.rs"
   - "relay/push.ts"
   - "src/service-worker.ts"
   - "src/lib/components/{DesktopNotifications,PushNotifications}.svelte"

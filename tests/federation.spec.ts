@@ -295,7 +295,7 @@ async function host(
             localStorage.setItem('fixture-sync', JSON.stringify(w.studioCheckpoint(before, args)));
             return;
           }
-          // This computer's own workflow store (src-tauri/src/workflow_files.rs).
+          // This computer's own workflow store (src-tauri/core/src/workflow_files.rs).
           if (command.startsWith('workflow_file_')) {
             const files: Record<string, string> = JSON.parse(
               localStorage.getItem('fixture-workflow-files') ?? '{}',

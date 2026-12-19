@@ -100,14 +100,16 @@ describe('release versions', () => {
     const next = nextVersion(before, 'minor');
     setVersion(root, next);
     expect(currentVersion(root)).toBe(next);
-    expect(Object.values(readVersions(root)).flat()).toHaveLength(6);
+    expect(Object.values(readVersions(root)).flat()).toHaveLength(7);
     for (const [index, path] of paths.entries()) {
       const text = readFileSync(join(root, path), 'utf8');
       const lines = text.split('\n');
       const previous = original[index].split('\n');
       expect(lines).toHaveLength(previous.length);
       const changed = lines.filter((line, number) => line !== previous[number]);
-      expect(changed.length).toBe(path === 'package-lock.json' ? 2 : 1);
+      expect(changed.length).toBe(
+        path === 'package-lock.json' || path === 'src-tauri/Cargo.lock' ? 2 : 1,
+      );
       for (const line of changed) expect(line).toContain(next);
       expect(text.includes('\r\n')).toBe(index % 2 === 1);
     }

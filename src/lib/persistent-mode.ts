@@ -13,7 +13,7 @@ import type { ChatSettings, Conversation, Message } from './domain.ts';
 /** What the mode is called among the levels. */
 export const persistentName = 'Persistent';
 
-/** The operation of the record that stands for a rest (src-tauri/src/protocol/activity.rs). */
+/** The operation of the record that stands for a rest (src-tauri/core/src/protocol/activity.rs). */
 export const restOperation = 'rest';
 /** Whether a call is a rest of the reply's own agent, or of one of its sub-agents. */
 export const isRest = (tool: Pick<ToolActivity, 'operation'>) => tool.operation === restOperation;

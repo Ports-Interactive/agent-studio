@@ -34,7 +34,7 @@
   // its own groups and screens, and the screens in no group. A computer's or a group's
   // New group, a screen's or a group's menu (right click, Shift+F10, or a held touch) and a drag
   // with the mouse or a pen move screens and groups into groups; the computer that keeps them
-  // keeps the groups (src-tauri/src/screens/groups.rs).
+  // keeps the groups (src-tauri/core/src/screens/groups.rs).
   let {
     sections,
     groups,

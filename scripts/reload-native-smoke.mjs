@@ -1,5 +1,5 @@
 // Opt-in real Codex replies in an isolated native app: a reload of the window stops nothing
-// (src-tauri/src/reply_feed.rs). A reply running a shell command keeps running through the reload
+// (src-tauri/core/src/reply_feed.rs). A reply running a shell command keeps running through the reload
 // and ends in the reloaded window, and a reply waiting on a question is answered there; the chats
 // stay in Active. Keys sent through CDP never reach WebView2's accelerator handling (page_guard.rs
 // sees none, yet the browser reloads for them), so this driver reloads with `Page.reload`.

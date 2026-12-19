@@ -4,7 +4,7 @@ const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 
 /**
  * Where a reply's time went, as the computer that ran it measured it while it ran
- * (src-tauri/src/protocol/time_spent.rs): milliseconds by what the reply waited on, each moment
+ * (src-tauri/core/src/protocol/time_spent.rs): milliseconds by what the reply waited on, each moment
  * counted once. Kinds are plain names, so one a later release adds reaches this one, which shows
  * it with the rest (src/lib/time-report.ts). Times, counts, note ids and the titles of the plan's
  * steps, which the reply saves anyway: nothing it said or ran.

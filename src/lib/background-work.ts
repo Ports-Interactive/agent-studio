@@ -54,7 +54,7 @@ const hostRunSchema = z.object({
   elapsedMs: z.number().int().min(0).max(31_536_000_000),
 });
 // What the turns a chat's CLI began by itself since its last reply did, which no reply records
-// (`OwnTurns` in src-tauri/src/background_work.rs).
+// (`OwnTurns` in src-tauri/core/src/background_work.rs).
 const ownTurnsSchema = z.object({
   running: z.boolean(),
   requested: z.string().optional(),

@@ -9,7 +9,7 @@ at most.
 
 The model is `src/lib/comparisons.ts`, the view `src/lib/components/ComparisonView.svelte`, the
 composer's run picker `CompareRuns.svelte`, the confirmation of Apply and Remove
-`ComparisonDialog.svelte`, and the worktrees `src-tauri/src/worktrees.rs`.
+`ComparisonDialog.svelte`, and the worktrees `src-tauri/core/src/worktrees.rs`.
 
 ## Starting one
 

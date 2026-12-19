@@ -53,7 +53,7 @@ const answer = (text: string, model: string): Message => ({
 describe('messages another chat sent', () => {
   it('reads in a run request as the computer records what the session received', () => {
     // The computer's binding knows such a message by how it begins (sessions.rs).
-    const rust = readFileSync('src-tauri/src/providers/sessions.rs', 'utf8');
+    const rust = readFileSync('src-tauri/core/src/providers/sessions.rs', 'utf8');
     const constant = rust.match(/pub\(crate\) const PEER_MESSAGE: &str = "([^"]*)";/)?.[1];
     expect(constant?.replaceAll('\\n', '\n')).toBe(peerMessage);
     expect(peerHistory({ name: 'Builder' }, 'Done')).toBe(
@@ -141,7 +141,7 @@ describe('reports of background work that began a turn', () => {
   };
 
   it('read in a run request as the computer records what the session received', () => {
-    const rust = readFileSync('src-tauri/src/providers/sessions.rs', 'utf8');
+    const rust = readFileSync('src-tauri/core/src/providers/sessions.rs', 'utf8');
     const constant = rust.match(/pub\(crate\) const REPORT_MESSAGE: &str = "([^"]*)";/)?.[1];
     expect(constant?.replaceAll('\\n', '\n')).toBe(reportMessage);
     expect(reportHistory('Done')).toBe(`${reportMessage}{"text":"Done"}`);

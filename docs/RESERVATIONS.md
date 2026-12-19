@@ -19,7 +19,7 @@ repository's landing turn (requested 2026-11-24, artifacts/time-backfill/agent-t
 merge, one pipeline and one push (requested 2026-11-27, below). A measurement of GPU work alone
 reserves only that (`scope: "gpu"`), and other chats' builds and headless tests run on beside it.
 
-The native broker is `src-tauri/src/reservations.rs`, with `reservations/tools.rs` (the agents'
+The native broker is `src-tauri/core/src/reservations.rs`, with `reservations/tools.rs` (the agents'
 tools and the gate), `reservations/light.rs` (light commands), `reservations/machine.rs`
 (measuring the computer), `reservations/jobs.rs` (which chat a process belongs to),
 `reservations/programs.rs` (programs chats left running, and stopping them, with
@@ -514,7 +514,7 @@ train** lands the branches queued together instead (requested 2026-11-27, `reser
 A chat's work may hold something of a project's for longer than a reply, such as bluevox's claim on
 a built worktree of its pool, which its next tasks build in (requested 2026-11-26: "Agent Studio
 knows when a chat is closed"). Every Windows chat CLI starts with a folder of its own in its
-environment, `AGENT_STUDIO_LEASE` (app data `leases/<chat>`, `src-tauri/src/leases.rs`), where a
+environment, `AGENT_STUDIO_LEASE` (app data `leases/<chat>`, `src-tauri/core/src/leases.rs`), where a
 project's scripts write what the chat holds: bluevox's `Tools/Claim-Worktree.ps1` leaves a lease file
 there beside its claim, and treats a claim whose lease file is gone as no claim. Agent Studio
 removes the folder when the chat is closed, moved to History or deleted (`release_conversation` with
@@ -573,7 +573,7 @@ Agents coordinate by themselves, so the user is asked only about the user's own 
   Claude Code's own SendMessage, which its ListAgents finds (requested 2026-12-07, after a chat
   asked to write to another did so and the user "didn't saw the animation playing, neither saw on
   the receiving chat that they received a message, only that they sent one back";
-  `src-tauri/src/reservations/peers.rs`). Each Claude session takes such messages on a pipe of
+  `src-tauri/core/src/reservations/peers.rs`). Each Claude session takes such messages on a pipe of
   its own, which its `init` line names (`messaging_socket_path`), so what each chat's CLI
   prints tells which session is the chat's, which chat a SendMessage call wrote to (its `to`: a
   session's name, looked up in the CLI's `sessions` folder, of which Agent Studio reads the
@@ -653,7 +653,7 @@ workflows aware of the reservations? It should"; docs/WORKFLOWS.md).
   the end of a reply still running), whose leases, turns and cars go then; an orchestrator's chat
   and a chat of yours a dynamic workflow wrote to keep theirs.
 - **Its commands.** A Command step's command, a Watch trigger's look and a Screen action step's
-  action run as jobs of the screens' runner (`src-tauri/src/screens/jobs.rs`), which wait at the
+  action run as jobs of the screens' runner (`src-tauri/core/src/screens/jobs.rs`), which wait at the
   gate before they start (`jobs::Gate`, `reservations::Ticket`) under an id of their own in a
   chat's place: `workflow:<run or workflow>:<job>`, or `screen:<screen>:<job>` for a screen's
   action. A light one runs at once; any other waits while a measurement holds the computer, and a

@@ -24,7 +24,7 @@ async function recordReleases(page: Page) {
     native.invoke = async (command: string, args: any) => {
       if (command === 'release_conversation') {
         w.released.push(args.conversationId);
-        // A closed chat lets go of what its work held too (src-tauri/src/leases.rs).
+        // A closed chat lets go of what its work held too (src-tauri/core/src/leases.rs).
         if (args.closed) w.closedChats.push(args.conversationId);
         return;
       }

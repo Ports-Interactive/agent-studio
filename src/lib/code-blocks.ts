@@ -3,7 +3,7 @@
 // languages a console runs, decides where a console can open, and acts on a click.
 //
 // Run opens a console window on the computer the chat runs on, in the chat's folder, and runs
-// the block there (`src-tauri/src/console.rs`). It is offered only in the desktop window of
+// the block there (`src-tauri/core/src/console.rs`). It is offered only in the desktop window of
 // that computer and only for languages a console runs as they are written; every block copies.
 
 import type { Conversation } from './domain';

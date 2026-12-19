@@ -3,11 +3,11 @@ paths:
   - "src/lib/{activity,activity-groups,tool-output,tool-presentation,file-changes,plans,reasoning,proposed-plans}.ts"
   - "src/lib/tool-output-images.svelte.ts"
   - "src/lib/components/{ToolActivity,ToolResult,ToolResultImage,ToolIcon,FileChanges,DiffTable,ReplyFooter,PlanPanel,RunningReplyTime,MessageView}.svelte"
-  - "src-tauri/src/protocol/{activity,hooks,reasoning,file_changes,plan}.rs"
-  - "src-tauri/src/protocol/activity/**"
-  - "src-tauri/src/tool_output.rs"
-  - "src-tauri/src/tool_output/**"
-  - "src-tauri/src/context/hooks.rs"
+  - "src-tauri/core/src/protocol/{activity,hooks,reasoning,file_changes,plan}.rs"
+  - "src-tauri/core/src/protocol/activity/**"
+  - "src-tauri/core/src/tool_output.rs"
+  - "src-tauri/core/src/tool_output/**"
+  - "src-tauri/core/src/context/hooks.rs"
 ---
 
 # Work history and the reply footer

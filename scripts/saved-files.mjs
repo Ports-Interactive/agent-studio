@@ -1,6 +1,6 @@
 // What the app saved in its data folder, whole: the workspace and the sync checkpoint list their
 // conversations, and a folder beside each holds every one of them in a file of its own
-// (src-tauri/src/chat_files.rs). Releases up to 1.5.0 kept the conversations in the two files.
+// (src-tauri/core/src/chat_files.rs). Releases up to 1.5.0 kept the conversations in the two files.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 

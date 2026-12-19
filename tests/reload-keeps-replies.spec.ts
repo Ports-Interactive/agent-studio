@@ -3,7 +3,7 @@ import { mockDesktop } from './desktop-helper';
 
 // A reload of the window used to stop every running reply and move every chat to History, as an
 // app start does (2026-10-19). The app now runs replies on through a reload, and the reloaded
-// window follows each one again (src-tauri/src/reply_feed.rs).
+// window follows each one again (src-tauri/core/src/reply_feed.rs).
 
 const saved = (page: Page) =>
   page.evaluate(() => JSON.parse(localStorage.getItem('test-workspace') ?? 'null'));

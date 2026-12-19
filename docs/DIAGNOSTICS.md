@@ -127,19 +127,19 @@ showed **This response was interrupted when the app closed.** once the app start
 What the app does now:
 
 - **A refused allocation waits for memory.** On Windows the app's allocator
-  (`src-tauri/src/memory.rs`, installed by `main.rs`) asks again after pauses growing from 5 ms
+  (`src-tauri/core/src/memory.rs`, installed by `main.rs`) asks again after pauses growing from 5 ms
   to a second, for up to a minute, while Windows grows its page file or another program lets
   memory go, and only then lets the refusal stand. A request larger than all the memory Windows
   can promise fails at once. Each wait is kept as a `memoryWait` report once it ends.
 - **Saves no longer take memory in proportion to the workspace.** The host keeps the
   conversations of its last write as their JSON text (`StorageState.saved` in `lib.rs`), moves
   them into the next file rather than copying them, and writes the file straight to disk, as it
-  does the sync checkpoint (`src-tauri/src/sync_state.rs`). A conversation the page sent is
+  does the sync checkpoint (`src-tauri/core/src/sync_state.rs`). A conversation the page sent is
   checked as a whole parse would check it (`readable`: read as raw JSON, text lets a lone
   surrogate escape through, which the next start of the app would refuse) and written as it
   came. The file is the same, byte for byte. Since 2026-12-07 the host keeps none of them in
   memory: each conversation has a file of its own, and a save writes those that changed
-  (`src-tauri/src/chat_files.rs`).
+  (`src-tauri/core/src/chat_files.rs`).
 
 ## What happened on 2026-10-23
 
@@ -225,7 +225,7 @@ What the app does now:
   so a page whose calls stopped while its window was minimized or in the tray is repaired once the
   window comes back.
 - A reply's events stay five minutes after its end, not one (`KEPT_AFTER_END` in
-  `src-tauri/src/reply_feed.rs`): a page that went silent as a reply ended could not save that
+  `src-tauri/core/src/reply_feed.rs`): a page that went silent as a reply ended could not save that
   end, and finding and repairing it takes longer than a minute.
 - A server's page is not repaired this way (its server restarts after five silent minutes), nor a
   page whose async runtime does not answer, which the report names as the error.
@@ -260,7 +260,7 @@ What the app does now:
 - **No saved file crosses between the page and the app as one text.** The app opens the
   workspace and the sync checkpoint for the page: everything but the conversations, which the
   page reads as lists of about 16 MB, and a save or checkpoint write of more than one list sends
-  them ahead in calls of that size (`src-tauri/src/parts.rs`, `src/lib/saved-parts.ts`).
+  them ahead in calls of that size (`src-tauri/core/src/parts.rs`, `src/lib/saved-parts.ts`).
 - **The first save of a start sends what the start changed.** The app has the other conversations
   as they are saved, so that save is a patch: the chats the start moved to History and the replies
   it found interrupted.
@@ -374,7 +374,7 @@ panic's message and place. Its reservations end, and its time and file changes a
 any failed turn. A panic in a window's request answers its call with the same error, and blocking
 work a reply or request started answers its handle with the panic, which the caller already turns
 into its error. A panic in the work the app keeps running, such as the watchdog or the
-reservations gate, still ends the app (`src-tauri/src/panics.rs`). Each panic writes a `panic`
+reservations gate, still ends the app (`src-tauri/core/src/panics.rs`). Each panic writes a `panic`
 report (below).
 
 ## Reports and dumps
@@ -470,7 +470,7 @@ thread waits in.
   through `postMessage`. On 2026-10-11 both ways passed with Codex. The same driver on the build
   before this change failed the reply with **This conversation is already responding**, and
   storing an image after the move failed with **Send the image bytes**.
-- `src-tauri/src/memory.rs` tests: a refused allocation is asked again until granted, the refusal
+- `src-tauri/core/src/memory.rs` tests: a refused allocation is asked again until granted, the refusal
   stands once its patience runs out, every wait since the last report is counted, a request past
   all the memory Windows can promise never waits, and blocks are the system allocator's. A
   scratch program compiled with `memory.rs` inside a job object limited to 512 MB recreated the
@@ -478,7 +478,7 @@ thread waits in.
   failed`; with the app's allocator the request waited 2.4 seconds, until a thread let the 400 MB
   go, and the program went on with one wait reported. `watchdog.rs` writes the `memoryWait`
   report.
-- `src-tauri/src/panics.rs` tests: a reply's work ends as it returns, its panic becomes its error,
+- `src-tauri/core/src/panics.rs` tests: a reply's work ends as it returns, its panic becomes its error,
   and a reply's work inside another's ends with its error while the outer goes on. In a process
   of its own with the app's hook, a panic in a reply's work ends that reply with its message and
   place and the process goes on, and so does a panic in blocking work the reply started, whose

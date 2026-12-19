@@ -7,7 +7,7 @@ import { installation, largeWorkspace } from './large-workspace';
 import { mockAppCalls } from './desktop-helper';
 
 // A desktop whose app keeps every chat whole in a file of its own and hands the window each
-// without the work of its replies (src-tauri/src/light.rs, src/lib/kept-work.ts), paired with a
+// without the work of its replies (src-tauri/core/src/light.rs, src/lib/kept-work.ts), paired with a
 // real relay. Whatever the window saves or syncs, no reply's recorded work may go missing: on
 // 2026-12-07 that work was 851 of the 878 MB the window held. See docs/PERFORMANCE.md.
 const token = 'synthetic-light-desktop-relay-key-for-browser-checks';

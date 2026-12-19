@@ -33,7 +33,7 @@ export function formatReplyTime(durationMs: number): string {
 
 // claude-opus-5-5 reads as Opus 5.5 and claude-haiku-4-5-20251001 as Haiku 4.5, without a
 // provider prefix (us.anthropic.), snapshot date or context suffix ([1m]), as the Claude
-// catalog names them in src-tauri/src/models.rs.
+// catalog names them in src-tauri/core/src/models.rs.
 function claudeModelName(id: string): string | undefined {
   const base = id.split(/[[@:]/)[0];
   const start = base.indexOf('claude-');

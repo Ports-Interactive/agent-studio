@@ -99,14 +99,14 @@ message content blocks ← normalized events ← JSONL decoder
 
 - `src/lib/domain.ts`: versioned workspace schema, migration, per-chat settings, remembered choices, and content blocks.
 - `src/lib/components/ChoicePicker.svelte`: styled HTML selectors with keyboard navigation.
-- `src-tauri/src/models.rs`: CLI model discovery and supported reasoning levels.
+- `src-tauri/core/src/models.rs`: CLI model discovery and supported reasoning levels.
 - `src/lib/transport.ts`: desktop boundary; replace it with an authenticated backend transport to enable browser chat later.
 - `src/lib/components/MessageView.svelte`: HTML presentation; sanitized Markdown and structured status.
-- `src-tauri/src/providers.rs`: CLI detection, authentication launching, process arguments, input validation.
-- `src-tauri/src/protocol.rs`: provider JSONL to normalized text/activity/usage events.
-- `src-tauri/src/runner.rs`: streaming, deadlines, cancellation, and process cleanup.
-- `src-tauri/src/titles.rs`: bounded first-message title generation and the small-model policy.
-- `src-tauri/src/folder_icons.rs` and `src/lib/folder-icons.json`: folder icon choice from the shared icon catalog.
+- `src-tauri/core/src/providers.rs`: CLI detection, authentication launching, process arguments, input validation.
+- `src-tauri/core/src/protocol.rs`: provider JSONL to normalized text/activity/usage events.
+- `src-tauri/core/src/runner.rs`: streaming, deadlines, cancellation, and process cleanup.
+- `src-tauri/core/src/titles.rs`: bounded first-message title generation and the small-model policy.
+- `src-tauri/core/src/folder_icons.rs` and `src/lib/folder-icons.json`: folder icon choice from the shared icon catalog.
 - `src/lib/account-colors.ts` and `src/lib/components/AccountMark.svelte`: each account's color, how accounts take one, and how devices agree on it.
 - `src/lib/account-balance.ts`: which account a new chat starts on when new chats are balanced between accounts.
 
@@ -120,7 +120,7 @@ Prerequisites: Node.js, Rust, and the [Tauri platform prerequisites](https://v2.
 
 ```powershell
 npm run verify
-cargo fmt --manifest-path src-tauri/Cargo.toml --check
+cargo fmt --manifest-path src-tauri/Cargo.toml --all --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml
 npm run tauri build -- --bundles nsis --no-sign

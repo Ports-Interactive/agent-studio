@@ -1,8 +1,8 @@
 ---
 paths:
   - "src/lib/folders.ts"
-  - "src-tauri/src/{folders,standalone}.rs"
-  - "src-tauri/src/folders-*.sh"
+  - "src-tauri/core/src/{folders,standalone}.rs"
+  - "src-tauri/core/src/folders-*.sh"
   - "src/lib/components/FolderBrowser.svelte"
 ---
 

@@ -8,7 +8,7 @@ import { join } from 'node:path';
  * that carry conversations send their arguments as the bytes of their JSON (src/lib/chat-bytes.ts,
  * src-tauri/src/sent.rs): `studioCallArguments` reads them back. A checkpoint write may carry only
  * the conversations that changed beside the order of them all, which the app completes from the
- * checkpoint it replaces (src-tauri/src/sync_state.rs): `studioCheckpoint` does the same.
+ * checkpoint it replaces (src-tauri/core/src/sync_state.rs): `studioCheckpoint` does the same.
  *
  * With `verify`, each copy of a conversation the page syncs and saves is checked against a full
  * parse of it (src/lib/chat-snapshots.ts), and a copy that differs fails the run
@@ -184,7 +184,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
             return JSON.parse(localStorage.getItem('test-pc-history') ?? '[]');
           if (command === 'pc_settings')
             return JSON.parse(localStorage.getItem('test-pc-settings') ?? '{"lullMinutes":3}');
-          // This computer's CPU, memory and GPU (src-tauri/src/resources.rs): the reading a test
+          // This computer's CPU, memory and GPU (src-tauri/core/src/resources.rs): the reading a test
           // sets, with its history and details only when asked; none where it sets none.
           if (command === 'resource_usage') {
             (held.resourceAsks ??= []).push(args);
@@ -197,7 +197,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
               ...(args.details ? { details } : {}),
             };
           }
-          // What chats no longer open held here goes as the app starts (src-tauri/src/leases.rs).
+          // What chats no longer open held here goes as the app starts (src-tauri/core/src/leases.rs).
           if (command === 'prune_leases') {
             (held.prunedLeases ??= []).push(args.open);
             return 0;
@@ -206,7 +206,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
             localStorage.setItem('test-pc-settings', JSON.stringify(args.settings));
             return args.settings;
           }
-          // Where this computer keeps new worktrees (src-tauri/src/worktrees.rs): a folder the
+          // Where this computer keeps new worktrees (src-tauri/core/src/worktrees.rs): a folder the
           // user chose, where the app makes one of its own, or app data.
           const worktreesInAppData = 'C:\\Users\\test\\AppData\\Local\\agent-studio\\worktrees';
           if (command === 'worktree_folder')
@@ -309,7 +309,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
             }
             return behavior;
           }
-          // Shut down when chats finish (src-tauri/src/shutdown.rs). The watch outlives a reload, as
+          // Shut down when chats finish (src-tauri/core/src/shutdown.rs). The watch outlives a reload, as
           // in the app; a test lists the chats the app runs in `test-shutdown-running`, and each
           // shutdown it asks for in `test-shutdowns`.
           if (['shutdown_watch', 'set_shutdown_watch', 'shut_down_computer'].includes(command)) {
@@ -352,7 +352,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
           }
           if (command === 'relay_resume') return null;
           if (command === 'plugin:window|is_maximized') return false;
-          // This computer's workflow store (src-tauri/src/workflow_files.rs), kept across reloads,
+          // This computer's workflow store (src-tauri/core/src/workflow_files.rs), kept across reloads,
           // taking only the names the app takes.
           if (command.startsWith('workflow_file_')) {
             if (
@@ -508,7 +508,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
                       ? '/home/test/.local/bin/' + id
                       : null,
             }));
-          // A comparison's worktrees (src-tauri/src/worktrees.rs): tests read `worktreeCalls`,
+          // A comparison's worktrees (src-tauri/core/src/worktrees.rs): tests read `worktreeCalls`,
           // `test-worktree-error` fails making them and `test-worktree-changes` is what a run changed.
           if (
             [
@@ -538,7 +538,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
               );
             return null;
           }
-          // The repository of a new chat's folder (src-tauri/src/worktrees/): none unless a test
+          // The repository of a new chat's folder (src-tauri/core/src/worktrees/): none unless a test
           // gives `test-repository`. Tests read `repositoryCalls`, fail a request with
           // `test-repository-errors[op]`, hold it while `holdRepository` names it until
           // `releaseRepository()`, and say what a switch answers (`test-switched`, by what becomes
@@ -759,7 +759,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
             return JSON.parse(localStorage.getItem('test-workspace') ?? 'null');
           // The app opens the workspace for the page: everything but its conversations, which
           // the page then reads a few at a time and the app keeps for the saves that follow to
-          // complete from (src-tauri/src/parts.rs). Earlier versions come whole.
+          // complete from (src-tauri/core/src/parts.rs). Earlier versions come whole.
           if (command === 'open_workspace') {
             const saved = JSON.parse(localStorage.getItem('test-workspace') ?? 'null');
             if (saved?.version !== 3 || !Array.isArray(saved.conversations))
@@ -968,7 +968,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
                 (job: any) => job.screen === screen && job.record.state === 'running',
               ).length;
             // The groups the Screens tab files screens in, kept beside them as the computer
-            // keeps them (src-tauri/src/screens/groups.rs); `test-old-screen-host` answers as
+            // keeps them (src-tauri/core/src/screens/groups.rs); `test-old-screen-host` answers as
             // a release before groups did, and `refuseScreenGroups` refuses each change.
             const known: { groups: any[]; members: Record<string, string> } = JSON.parse(
               localStorage.getItem('test-screen-groups') ?? '{"groups":[],"members":{}}',
@@ -1675,7 +1675,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
             });
             return;
           }
-          // Replies the app ran on through a reload of the window (src-tauri/src/reply_feed.rs).
+          // Replies the app ran on through a reload of the window (src-tauri/core/src/reply_feed.rs).
           // A test lists them in `test-live-runs`, each with the `events` `follow_run` replays and
           // the `end` it answers with; without one, the follower waits for `endFollowed(runId,
           // end)`, and `emitFollowed(runId, event)` sends it more meanwhile.
@@ -1686,7 +1686,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
               job: !!run.job,
               ended: !!run.ended,
               // A reply that took over a turn its chat's parked CLI began for another chat's
-              // message, or for its background work's report (src-tauri/src/peer_replies.rs).
+              // message, or for its background work's report (src-tauri/core/src/peer_replies.rs).
               ...(run.peer ? { peer: run.peer } : {}),
               ...(run.report ? { report: run.report } : {}),
             }));

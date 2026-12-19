@@ -5,7 +5,7 @@ import type { ScreenGroup, ScreenGroups, ScreenRequest, ScreenSummary } from './
  * The Screens tab as a tree (requested 2026-11-24: "allow to group screens (so I can group the
  * unreal editor screens, the edvisor screens, etc), I think may be interesting to have
  * subdivisions as well (tree)"). Each computer keeps its groups beside its screens
- * (src-tauri/src/screens/groups.rs); here they become, under each computer, its groups by name,
+ * (src-tauri/core/src/screens/groups.rs); here they become, under each computer, its groups by name,
  * each holding its own groups and then its screens, newest first, and the screens in no group.
  */
 

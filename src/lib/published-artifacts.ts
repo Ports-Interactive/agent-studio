@@ -4,7 +4,7 @@ import { z } from 'zod';
  * An artifact a Claude reply published to claude.ai, or opened there, with Claude Code's own
  * Artifact tools (requested 2026-10-21): its id, link and title as the CLI reported them, never
  * the page. The reply shows it as a card that opens it on claude.ai, and keeps each artifact at
- * its latest revision (`src-tauri/src/providers/published_artifacts.rs`). Kept apart from the
+ * its latest revision (`src-tauri/core/src/providers/published_artifacts.rs`). Kept apart from the
  * window's modules so the relay can load it.
  */
 // claude.ai's own link of an artifact: a short id, or the full one under /code.

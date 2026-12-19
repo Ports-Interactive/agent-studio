@@ -1,5 +1,5 @@
 // A desktop window that holds its chats light: the app reads each without the work of its replies
-// (src-tauri/src/light.rs), keeps that work in the chat's file, and puts it back into what the
+// (src-tauri/core/src/light.rs), keeps that work in the chat's file, and puts it back into what the
 // window saves. On 2026-12-07 the window held 878 MB of chats, 851 of them that work, in a page of
 // 3.95 GB.
 import { beforeEach, expect, it, vi } from 'vitest';

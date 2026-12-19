@@ -4,7 +4,7 @@ import { sharedChatSchema, sharedMeta, sharedWorkspace } from './sync';
 import type { SignInView } from './sign-in';
 
 // A computer's sign-ins opened from another device travel through the relay's jobs
-// (src-tauri/src/sign_in.rs): the page and code to that device, a pasted code back.
+// (src-tauri/core/src/sign_in.rs): the page and code to that device, a pasted code back.
 const native = vi.hoisted(() => ({
   invoke: vi.fn(),
   listeners: new Map<string, (event: { payload: unknown }) => void>(),

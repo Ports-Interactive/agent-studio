@@ -1,8 +1,8 @@
 ---
 paths:
-  - "src-tauri/src/wsl.rs"
-  - "src-tauri/src/wsl-*.sh"
-  - "src-tauri/src/folders-wsl.sh"
+  - "src-tauri/core/src/wsl.rs"
+  - "src-tauri/core/src/wsl-*.sh"
+  - "src-tauri/core/src/folders-wsl.sh"
 ---
 
 # WSL distributions

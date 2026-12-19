@@ -28,7 +28,7 @@ A completed proposal is a valid reply even without a final agent message. Earlie
 
 ## Gemini
 
-A Gemini chat selects Antigravity's own `plan` mode with `session/set_mode` over the Agent Client Protocol (`src-tauri/src/providers/gemini_acp.rs`), where Build selects `accept-edits`. In plan mode Antigravity changes nothing in the project: it writes its plan for review as an artifact of its own, `implementation_plan.md` in its `brain` folder, through a tool call whose `ArtifactMetadata.RequestFeedback` is set, then asks in prose whether to go on (probed with agy 1.5.28 on 2026-12-10). The reply shows that artifact's content as its **Proposed plan** (`ProposedPlans::acp`), complete once the call completed. Nothing approves it: to have the plan carried out, choose Build and send a message.
+A Gemini chat selects Antigravity's own `plan` mode with `session/set_mode` over the Agent Client Protocol (`src-tauri/core/src/providers/gemini_acp.rs`), where Build selects `accept-edits`. In plan mode Antigravity changes nothing in the project: it writes its plan for review as an artifact of its own, `implementation_plan.md` in its `brain` folder, through a tool call whose `ArtifactMetadata.RequestFeedback` is set, then asks in prose whether to go on (probed with agy 1.5.28 on 2026-12-10). The reply shows that artifact's content as its **Proposed plan** (`ProposedPlans::acp`), complete once the call completed. Nothing approves it: to have the plan carried out, choose Build and send a message.
 
 ## Verification
 

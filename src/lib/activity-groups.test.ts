@@ -566,7 +566,7 @@ describe('activity groups', () => {
   });
 
   it('names messages between chats on this computer by who sent them and who they went to', () => {
-    // src-tauri/src/reservations.rs: a reply that read another chat's message shows it.
+    // src-tauri/core/src/reservations.rs: a reply that read another chat's message shows it.
     const received = tool('studio-message:ui:1', {
       name: 'Message from another chat',
       operation: 'receivedMessage',
@@ -599,7 +599,7 @@ describe('activity groups', () => {
   });
 
   it('says a reply waits for a workflow run it started, and what its other workflow calls did', () => {
-    // src-tauri/src/protocol/activity.rs names Agent Studio's workflow calls.
+    // src-tauri/core/src/protocol/activity.rs names Agent Studio's workflow calls.
     const wait = tool('wait', { name: 'Wait for a workflow run', operation: 'workflowWait' });
     expect(liveAction(wait, 'running')).toEqual({
       icon: 'workflow',

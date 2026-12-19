@@ -104,7 +104,7 @@ const later = () => vi.setSystemTime(Date.now() + 61_000);
 /**
  * The checkpoint the host holds after a save: the value it was sent whole, or that value with
  * the conversations `order` names, each as sent in `upsert` or else as the checkpoint before
- * held it (src-tauri/src/sync_state.rs).
+ * held it (src-tauri/core/src/sync_state.rs).
  */
 function writtenCheckpoint(
   before: unknown,
@@ -478,7 +478,7 @@ it("sends a job's question at once and its other events shortly after they arriv
 });
 
 // A reply another device asked for runs on here while this window reloads
-// (src-tauri/src/reply_feed.rs). `held` is how the relay answers for its request now.
+// (src-tauri/core/src/reply_feed.rs). `held` is how the relay answers for its request now.
 async function reloadedHost(
   held: (job: Record<string, unknown>) => unknown,
   followReply?: (runId: string) => void,

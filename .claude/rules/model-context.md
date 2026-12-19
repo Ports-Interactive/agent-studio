@@ -1,8 +1,8 @@
 ---
 paths:
-  - "src-tauri/src/context.rs"
-  - "src-tauri/src/context/**"
-  - "src-tauri/src/{plugins,mcp,native_instructions}.rs"
+  - "src-tauri/core/src/context.rs"
+  - "src-tauri/core/src/context/**"
+  - "src-tauri/core/src/{plugins,mcp,native_instructions}.rs"
   - "src/lib/{context,plugins,mcp,instruction-size}.ts"
   - "src/lib/instruction-dismissals.svelte.ts"
   - "src/lib/components/{ModelContext,NativeInstructions,McpManagement,PluginManagement}.svelte"

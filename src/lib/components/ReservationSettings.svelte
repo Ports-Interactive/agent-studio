@@ -5,7 +5,7 @@
   import { readPcSettings, savePcSettings, type PcSettings } from '$lib/transport';
 
   // How long a measurement waits for a moment when no other chat runs heavy work before it
-  // holds their new work (src-tauri/src/reservations.rs, `Settings`).
+  // holds their new work (src-tauri/core/src/reservations.rs, `Settings`).
   const choices = [0, 1, 2, 3, 5, 10, 15, 30];
   const name = (minutes: number) =>
     minutes === 0 ? 'At once' : `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;

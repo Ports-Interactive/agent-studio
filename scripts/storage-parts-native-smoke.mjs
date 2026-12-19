@@ -1,6 +1,6 @@
 // Opt-in: a real build of the app reads and saves its workspace and its sync checkpoint a few
-// megabytes at a time (src-tauri/src/parts.rs, src/lib/saved-parts.ts), whatever their size, and
-// keeps each conversation in a file of its own (src-tauri/src/chat_files.rs). On 2026-11-13 a 465 MB
+// megabytes at a time (src-tauri/core/src/parts.rs, src/lib/saved-parts.ts), whatever their size, and
+// keeps each conversation in a file of its own (src-tauri/core/src/chat_files.rs). On 2026-11-13 a 465 MB
 // workspace, loaded as one text and written back as one by the first save of every start, filled
 // the page's memory, and the window loaded again in a loop; by 2026-12-07 each save wrote 914 MB for
 // the few that had changed.

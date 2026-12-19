@@ -1,0 +1,50 @@
+[package]
+name = "agent-studio-core"
+version.workspace = true
+description = "What Agent Studio does, without the interface that shows it"
+authors = ["Vinicius Portela <vinicius.portela.stm@gmail.com>"]
+edition = "2021"
+
+# Builds and runs its tests without Tauri (docs/RUST-MIGRATION.md, ticket 1): what it asks of the
+# interface it runs under goes through `App` (src/app.rs), which the desktop window's crate
+# implements with Tauri.
+
+[lib]
+name = "agent_studio_core"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+regex = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+toml = "0.9"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "fs", "process", "io-util", "time", "sync", "macros", "net"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tempfile = "3"
+uuid = { version = "1", features = ["v4", "v5", "serde"] }
+base64 = "0.22"
+sha2 = "0.10"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+calamine = "0.37"
+csv = "1.4"
+encoding_rs = "0.8"
+# The app's folders, located as Tauri locates them (src/app.rs). Tauri uses these versions.
+dirs = "6"
+http = "1"
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+# Workbooks built for the spreadsheet tests, with the features calamine reads them with.
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_System_Com", "Win32_System_IO", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_Memory", "Win32_System_Power", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_Performance", "Win32_System_RemoteDesktop", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Accessibility", "Win32_System_StationsAndDesktops"] }
+# DXGI's names of the GPUs (resources/gpu.rs).
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dxgi", "Win32_System_Com"] }
+winreg = "0.55"

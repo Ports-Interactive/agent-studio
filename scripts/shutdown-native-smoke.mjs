@@ -1,6 +1,6 @@
 // Native smoke of Shut down when chats finish (docs/BACKGROUND.md) on Windows, against a debug
 // build, which records the shutdown it is asked for in shutdown-dry-run.txt instead of turning the
-// computer off (src-tauri/src/shutdown.rs). Never run it against a release build.
+// computer off (src-tauri/core/src/shutdown.rs). Never run it against a release build.
 //
 //   npm run build
 //   CARGO_TARGET_DIR=<scratch>/shutdown-qa-target npx tauri build --debug --no-bundle --config scripts/native-shutdown.tauri.json

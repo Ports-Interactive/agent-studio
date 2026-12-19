@@ -351,7 +351,7 @@ const createdWorktreesSchema = z.object({
 });
 /**
  * Has this computer make a git worktree for each run of a comparison in a project folder, from
- * one snapshot of the folder (src-tauri/src/worktrees.rs, docs/COMPARISONS.md).
+ * one snapshot of the folder (src-tauri/core/src/worktrees.rs, docs/COMPARISONS.md).
  */
 export async function createComparisonWorktrees(
   environmentId: string,
@@ -430,7 +430,7 @@ const installedFontsSchema = z.array(z.object({ family: z.string().min(1), mono:
 /** The fonts installed on this computer, by family. */
 export const installedFonts = async (): Promise<InstalledFont[]> =>
   installedFontsSchema.parse(await invoke('installed_fonts'));
-// Shut down when chats finish (src/lib/shutdown-watch.ts, src-tauri/src/shutdown.rs).
+// Shut down when chats finish (src/lib/shutdown-watch.ts, src-tauri/core/src/shutdown.rs).
 const shutdownStatusSchema = z.object({ armed: z.boolean(), running: z.array(z.string()) });
 export type ShutdownStatus = z.infer<typeof shutdownStatusSchema>;
 /** Whether this computer turns off once its chats finish, and the chats whose replies it runs. */
@@ -498,7 +498,7 @@ export function setShownTogether(chats: (id: string) => readonly string[]) {
 }
 let notificationViewId = '';
 let notificationViewRevision = 0;
-/** This desktop app runs as a server, with no one at its window (`src-tauri/src/server.rs`). */
+/** This desktop app runs as a server, with no one at its window (`src-tauri/core/src/server.rs`). */
 const serverHost = () => !!runtime?.installation.server;
 function foregroundConversation(): string | undefined {
   // A server's window is never read: a chat it shows must not hold back or close phone alerts.
@@ -896,7 +896,7 @@ export const holdsLightPages = () => lightPages;
 /** Whether the relay holds this message, so this device may leave its recorded work out. */
 export const relayHolds = (messageId: string) => relayHeld.has(messageId);
 // Whether this window holds its conversations light, as the Viewer does, with this computer's app
-// keeping the work of every reply in the conversation's file (src-tauri/src/light.rs). Almost all
+// keeping the work of every reply in the conversation's file (src-tauri/core/src/light.rs). Almost all
 // of a workspace is that work, 851 of 878 MB on 2026-12-07, in chats nobody has open, and the
 // window held all of it several times over (docs/PERFORMANCE.md). Decided as the workspace is
 // read: an app that reads conversations light, and a workspace it can take apart. The window
@@ -1040,7 +1040,7 @@ const CHECKPOINT_INTERVAL = 60_000;
 const LIGHTEN_CHECKPOINT_AFTER = 15_000;
 // The conversations of the baseline that changed since the checkpoint was last written. A write
 // sends those, with the order of them all, and this computer's app keeps the others as they are
-// saved (src-tauri/src/sync_state.rs): the checkpoint holds every conversation, and sending all
+// saved (src-tauri/core/src/sync_state.rs): the checkpoint holds every conversation, and sending all
 // 86 MB of it blocked the page for half a second or more once a minute while a reply ran
 // (docs/PERFORMANCE.md). `undefined` when the others are not known to be saved, so the next write
 // sends everything.
@@ -1227,7 +1227,7 @@ export function watchBackgroundWork(listener: (event: BackgroundWorkEvent) => vo
   };
 }
 // Replies this computer's chat processes begin by themselves for messages other chats sent them
-// after their replies ended (src-tauri/src/peer_replies.rs), which the window adds to their chats
+// after their replies ended (src-tauri/core/src/peer_replies.rs), which the window adds to their chats
 // and follows. Viewers have no host process of their own and see them as the chats sync.
 export function watchPeerReplies(listener: (reply: PeerReply) => void) {
   if (!desktop()) return () => {};
@@ -1250,7 +1250,7 @@ export function watchPeerReplies(listener: (reply: PeerReply) => void) {
     unlisten();
   };
 }
-// Reservations of this computer for performance measurements (src-tauri/src/reservations.rs).
+// Reservations of this computer for performance measurements (src-tauri/core/src/reservations.rs).
 // Viewers have no host of their own.
 export function watchPcReservations(listener: (snapshot: PcSnapshot) => void) {
   if (!desktop()) return () => {};
@@ -1292,7 +1292,7 @@ export async function readPcHistory(): Promise<{
 
 /**
  * This computer's CPU, memory and GPU now and how much of each is Agent Studio's
- * (src-tauri/src/resources.rs), with the totals of the last minutes and who uses what when asked;
+ * (src-tauri/core/src/resources.rs), with the totals of the last minutes and who uses what when asked;
  * desktop only, and nothing where the app cannot read its computer.
  */
 export async function readResourceUsage(
@@ -4482,7 +4482,7 @@ export async function appSession(): Promise<
 const needsWholeWorkspace = 'The whole workspace is needed to save this change.';
 /**
  * The desktop host's answer to a save that names work its files do not hold as the save expects
- * (src-tauri/src/light.rs), followed by the ids of those conversations.
+ * (src-tauri/core/src/light.rs), followed by the ids of those conversations.
  */
 const needsSavedWork = 'These chats must be saved whole:';
 /**
@@ -4725,7 +4725,7 @@ export async function runAgent(
   );
 }
 /**
- * A reply this computer runs that this window may follow (src-tauri/src/reply_feed.rs): a window
+ * A reply this computer runs that this window may follow (src-tauri/core/src/reply_feed.rs): a window
  * that reloads takes up again each reply its document saved as running.
  */
 export type LiveRun = {
@@ -4868,7 +4868,7 @@ export async function releaseConversation(
 /**
  * The user moved a chat to History, which closes it: the computer that runs it releases its
  * parked CLI process and lets go of what the chat's work held (its lease folder,
- * src-tauri/src/leases.rs), asked through a relay job from another device. History moves
+ * src-tauri/core/src/leases.rs), asked through a relay job from another device. History moves
  * arriving by sync close nothing, since another desktop's startup sends them too.
  */
 export async function closeConversation(conversationId: string, connectionId?: string) {
@@ -4886,7 +4886,7 @@ export async function releaseChatProcess(conversationId: string, connectionId?: 
   await routed('release', { conversationId, connectionId }, connectionId);
 }
 /**
- * Lets go of what chats no longer open held on this computer (src-tauri/src/leases.rs): every
+ * Lets go of what chats no longer open held on this computer (src-tauri/core/src/leases.rs): every
  * lease folder but those of `open`, the chats still open, as it starts.
  */
 export async function pruneLeases(open: string[]): Promise<number> {
@@ -5090,7 +5090,7 @@ export async function watchSignIns(update: (view: SignInView) => void): Promise<
 }
 /**
  * Opens a console window on this computer, in the chat's folder, and runs one code block of a
- * reply there (`src-tauri/src/console.rs`). A console opens only where it is seen, so a chat
+ * reply there (`src-tauri/core/src/console.rs`). A console opens only where it is seen, so a chat
  * another computer runs has no Run. Resolves with the name of the shell that opened.
  */
 export async function runInConsole(

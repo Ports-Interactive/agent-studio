@@ -27,7 +27,7 @@ pub(crate) const NOT_DRAWING: Duration = Duration::from_secs(60);
 /// The records `diagnostics/` keeps.
 pub(crate) const KEEP_RECORDS: usize = 10;
 /// How a record's file name ends.
-pub(crate) const RECORD: &str = "-windowMinutes.json";
+pub(crate) const RECORD: &str = crate::diagnostics::RECORD;
 
 /// What the page says of itself with a check-in.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -91,7 +91,7 @@ pub struct Sample {
 }
 
 fn as_time<S: Serializer>(at: &u64, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(&crate::watchdog::rfc3339(*at))
+    serializer.serialize_str(&crate::diagnostics::rfc3339(*at))
 }
 
 /// Why a record was written.
@@ -426,7 +426,7 @@ mod tests {
     fn records_name_their_reason_and_leave_out_what_was_not_said() {
         let record = Record {
             kind: "windowMinutes",
-            written_at: crate::watchdog::rfc3339(0),
+            written_at: crate::diagnostics::rfc3339(0),
             reason: Reason::NotDrawing,
             version: "1.0.0".into(),
             process_id: 1,

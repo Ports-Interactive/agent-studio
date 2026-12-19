@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { mockDesktop } from './desktop-helper';
 import { initialWorkspace } from '../src/lib/domain';
 
-// This computer's CPU, memory and GPU at the foot of the sidebar (src-tauri/src/resources.rs,
+// This computer's CPU, memory and GPU at the foot of the sidebar (src-tauri/core/src/resources.rs,
 // src/lib/resource-usage.ts): Agent Studio's part of each apart from everything else, and who uses
 // what in its details.
 const GB = 2 ** 30;

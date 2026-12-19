@@ -274,10 +274,11 @@ impl Reader {
         last: String,
         running: bool,
         motion: bool,
+        restoring: bool,
     ) -> impl IntoElement + use<> {
         let reader = self.clone();
         canvas(
-            move |_, _, _| reader.measure(&last, running, motion),
+            move |_, _, _| reader.measure(&last, running, motion, restoring),
             |_, refresh, w, _| {
                 if refresh {
                     w.request_animation_frame()
@@ -288,7 +289,7 @@ impl Reader {
         .inset_0()
     }
 
-    fn measure(&self, last: &str, running: bool, motion: bool) -> bool {
+    fn measure(&self, last: &str, running: bool, motion: bool, restoring: bool) -> bool {
         let list = &self.list;
         let bounds = list.viewport_bounds();
         let height = f32::from(bounds.size.height);
@@ -329,13 +330,23 @@ impl Reader {
             repaint = true;
         }
 
-        // Keep the top region steady through a late hydration, a panel
-        // resize or a disclosure. Deliberate input always takes precedence.
-        let anchor = if r.parked.is_none() && hand.is_none() && !list.is_scrollbar_dragging() {
-            held.as_ref().or(r.place.as_ref())
-        } else {
-            None
-        };
+        // A relay projection still has the answer but its work history is
+        // replaced by a loading line. An identical part ID now occupies a
+        // different position. Preserve the full page's landmark until the
+        // real layout returns. A user gesture still owns the new location.
+        let pending = restoring
+            && r.place.is_some()
+            && held.is_none()
+            && hand.is_none()
+            && !interrupted
+            && !list.is_scrollbar_dragging()
+            && !r.follows(list);
+        let anchor =
+            if !pending && r.parked.is_none() && hand.is_none() && !list.is_scrollbar_dragging() {
+                held.as_ref().or(r.place.as_ref())
+            } else {
+                None
+            };
         let correction = anchor.and_then(|place| place.correction(&page, height));
         if let Some((delta, _)) = correction
             && delta.abs() >= 0.5
@@ -401,7 +412,8 @@ impl Reader {
             repaint = true;
         }
         let adjusted = (range + r.gap - was_gap).max(0.);
-        if hand != Some(false)
+        if !pending
+            && hand != Some(false)
             && r.gap == 0.
             && held.is_none()
             && !r.follows(list)

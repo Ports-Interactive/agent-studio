@@ -405,6 +405,7 @@ impl Studio {
                 chat.messages.last().unwrap().id.clone(),
                 running,
                 self.motion,
+                ws.loading.contains(&chat.id) && ws.store.is_light(&chat.id),
             ));
         root.child(gpui_kit::base::ElementExt::contain_text_selection(
             surface,

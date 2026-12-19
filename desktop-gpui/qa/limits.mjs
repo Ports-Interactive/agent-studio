@@ -44,6 +44,29 @@ export async function limits({ profile, shot, send, press, type, start, shutdown
   assert(saved().meta.snoozes.some((e) => e.conversationId === held && e.lastMessageId === second));
   await press('nav-add');
   await until((s) => !s.messages, 'New conversation again');
+  await send('Plain reminder');
+  await until(
+    (s) => !s.running && !s.saving && s.messages === 2 && s.outcome === 'complete',
+    'Finish a chat without a limit',
+  );
+  const plain = saved().chats.find((c) => c.messages[0].blocks[0].text === 'Plain reminder').id;
+  await press('actions-' + plain);
+  await press('snoozes');
+  await until((s) => !s.panel && !s.saving && !s.controls['open-' + plain], 'Snooze plain chat');
+  assert(saved().meta.snoozes.some((e) => e.conversationId === plain));
+  await press('nav-add');
+  await until((s) => !s.messages, 'Create chat for dismissal');
+  const [dismiss] = await limit('Dismiss');
+  await press('actions-' + dismiss);
+  await press('snoozes');
+  await until(
+    (s) => !s.panel && !s.saving && !s.controls['open-' + dismiss],
+    'Hold until dismissal',
+  );
+  assert.equal(get(dismiss).messages[1].autoContinue.held, true);
+  assert(saved().meta.snoozes.some((e) => e.conversationId === dismiss));
+  await press('nav-add');
+  await until((s) => !s.messages, 'Create chat to resume');
   const [active] = await limit('Resume');
   await press('composer-text');
   await type('Keep this draft');
@@ -55,7 +78,11 @@ export async function limits({ profile, shot, send, press, type, start, shutdown
     const path = realpathSync(join(profile, 'chats', entry.file));
     assert.equal(dirname(path), realpathSync(join(profile, 'chats')));
     const chat = JSON.parse(readFileSync(path));
-    assert([active, held, off].includes(chat.id));
+    if (chat.id === plain) {
+      assert.equal(chat.messages[1].autoContinue, undefined);
+      continue;
+    }
+    assert([active, held, off, dismiss].includes(chat.id));
     chat.messages[1].autoContinue.at = new Date(Date.now() - 2000).toISOString();
     const data = Buffer.from(JSON.stringify(chat));
     entry.bytes = data.length;
@@ -75,22 +102,52 @@ export async function limits({ profile, shot, send, press, type, start, shutdown
   assert.equal(resumed.messages[2].blocks[0].text, 'Continue where you left off.');
   assert.equal(get(off).messages.length, 2);
   assert.equal(get(held).messages.length, 2);
-  await until(
-    (s) => s.controls['reminder-resume-' + held] && s.controls['reminder-open-' + held],
-    'Show due reset and snooze at the top of Active',
-  );
+  let ready;
+  await until((s) => {
+    ready = s;
+    return (
+      s.controls['reminder-resume-' + held] &&
+      s.controls['reminder-open-' + held] &&
+      s.controls['reminder-open-' + plain] &&
+      s.controls['dismiss-limit-' + dismiss]
+    );
+  }, 'Show distinct due resets and the ordinary snooze at the top of Active');
+  for (const id of [held, dismiss]) {
+    assert(ready.controls['reminder-limit-' + id]);
+    assert(!ready.controls['again-' + id]);
+    assert(!ready.controls['reminder-chat-' + id]);
+  }
+  assert(ready.controls['again-' + plain]);
+  assert(!ready.controls['reminder-resume-' + plain]);
   await shot('continued');
+  await press('dismiss-limit-' + dismiss);
+  await until(
+    (s) =>
+      !s.saving &&
+      !s.controls['reminder-open-' + dismiss] &&
+      !s.controls['reminder-chat-' + dismiss],
+    'Dismissing a reset also clears its due snooze',
+  );
+  assert.equal(get(dismiss).messages[1].autoContinue.off, true);
+  assert(!saved().meta.snoozes.some((e) => e.conversationId === dismiss));
+  await press('reminder-open-' + plain);
+  await until(
+    (s) => s.messages === 2 && s.outcome === 'complete' && s.controls['again-' + plain],
+    'Opening a plain reminder preserves Snooze again',
+  );
+  await press('again-' + plain);
+  await until(
+    (s) =>
+      !s.saving && !s.controls['reminder-open-' + plain] && s.controls['reminder-resume-' + held],
+    'Snooze again without erasing another limit reminder',
+  );
+  assert(saved().meta.snoozes.some((e) => e.conversationId === plain));
   await press('reminder-open-' + held);
   await until(
     (s) => s.controls['continue-' + second] && s.controls['reminder-open-' + held],
     'Open from reminder without clearing it',
   );
-  await press('again-' + held);
-  await until(
-    (s) =>
-      !s.saving && !s.controls['reminder-open-' + held] && s.controls['reminder-resume-' + held],
-    'Snooze again without erasing the limit reminder',
-  );
+  assert(saved().meta.snoozes.some((e) => e.conversationId === held));
   await press('History');
   await press('open-' + held);
   await until((s) => s.controls['continue-' + second], 'Show held reset');
@@ -112,8 +169,8 @@ export async function limits({ profile, shot, send, press, type, start, shutdown
     'Restore after second restart',
   );
   assert.deepEqual(
-    [get(active), get(held), get(off)].map((c) => c.messages.length),
-    [4, 4, 2],
+    [get(active), get(held), get(off), get(plain), get(dismiss)].map((c) => c.messages.length),
+    [4, 4, 2, 2, 2],
   );
   console.log(
     'Planned limit, cancellation, held reminder, manual and automatic continuation, two restarts, draft preservation passed',

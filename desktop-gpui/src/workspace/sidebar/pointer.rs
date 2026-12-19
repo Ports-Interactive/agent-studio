@@ -10,7 +10,13 @@ use std::{cell::Cell, rc::Rc};
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::PointerEvent;
 
-const EVENTS: [&str; 4] = ["pointerdown", "pointermove", "pointerup", "pointercancel"];
+const EVENTS: [&str; 5] = [
+    "pointerdown",
+    "pointermove",
+    "pointerup",
+    "pointercancel",
+    "lostpointercapture",
+];
 
 pub(super) struct Pointer {
     sample: Rc<Cell<Option<Position>>>,
@@ -58,7 +64,13 @@ impl Pointer {
                 owned.set(false);
                 ended.set(false);
             }
-            if matches!(e.type_().as_str(), "pointercancel" | "pointerup") {
+            // A browser can lose capture without an up or pointercancel.
+            // End our own claim before GPUI cancels the pan. Implicit
+            // release after an ordinary up already has finger == None.
+            if matches!(
+                e.type_().as_str(),
+                "pointercancel" | "pointerup" | "lostpointercapture"
+            ) {
                 finger = None;
                 if owned.replace(false) && e.type_() == "pointerup" {
                     ended.set(!cancelled);

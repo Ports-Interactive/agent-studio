@@ -62,7 +62,7 @@ async function fingers(page, name) {
   const cdp = name === 'chromium' && (await page.context().newCDPSession(page));
   const points = new Map();
   const touch = async (event, x, y, id = 1) => {
-    const ending = event === 'cancel' || event === 'up';
+    const ending = event === 'cancel' || event === 'up' || event === 'lost';
     const point = ending ? points.get(id) : { x, y, id };
     if (ending) points.delete(id);
     else points.set(id, point);
@@ -76,7 +76,7 @@ async function fingers(page, name) {
       await page.evaluate(
         ({ event, point }) => {
           document.querySelector('canvas').dispatchEvent(
-            new PointerEvent('pointer' + event, {
+            new PointerEvent(event === 'lost' ? 'lostpointercapture' : 'pointer' + event, {
               bubbles: true,
               cancelable: true,
               pointerType: 'touch',
@@ -86,7 +86,7 @@ async function fingers(page, name) {
               clientX: point.x,
               clientY: point.y,
               button: event === 'move' ? -1 : 0,
-              buttons: event === 'up' || event === 'cancel' ? 0 : 1,
+              buttons: event === 'up' || event === 'cancel' || event === 'lost' ? 0 : 1,
             }),
           );
         },
@@ -523,6 +523,22 @@ export async function drawer({
     await follow(244 - span);
     await touch('cancel');
     await rest(false);
+
+    // A browser may lose capture before either up or pointercancel.
+    // Synthesize that sequence on both engines and reuse the pointer ID.
+    // Keeping the old drawer claim would swallow the fresh tap.
+    const synthetic = await fingers(page, 'synthetic');
+    await synthetic.drag([6, 520], [250, 520]);
+    await follow(244 - span);
+    await synthetic.touch('lost');
+    const reset = await rest(false);
+    const [tx, ty, tw, th] = reset.controls['open-nav'];
+    await synthetic.touch('down', tx + tw / 2, ty + th / 2);
+    await synthetic.touch('up');
+    await rest(true, (s) => at(s).focus === 'close');
+    await button('close-nav');
+    await rest(false, (s) => at(s).focus === 'toggle');
+
     await drag([6, 520], [250, 520]);
     await follow(244 - span);
     await touch('down', 248, 451, 2);

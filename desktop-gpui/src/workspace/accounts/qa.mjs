@@ -177,7 +177,11 @@ export async function manageFleet(driver) {
   );
   await choose('label-' + label.id);
   await press('connect-' + computer.id);
-  await until((s) => s.accounts.linking && s.controls['add-account'], 'Reuse the detached account');
+  const add = await until(
+    (s) => s.accounts.linking && s.controls['add-account'],
+    'Reuse the detached account',
+  );
+  if (page) assert(!add.controls['use-terminal-login'], 'The Viewer cannot grant a terminal login');
   await shot('add');
   await press('add-account');
   await until(

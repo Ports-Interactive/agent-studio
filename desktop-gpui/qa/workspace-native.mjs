@@ -60,6 +60,11 @@ const cli = realpathSync(join(dir, 'cli'));
 assert.ok(existsSync(join(profile, '.studio-qa')));
 assert.equal(profile, join(dir, 'profile'));
 assert.equal(cli, join(dir, 'cli'));
+const terminalLogin = process.argv.includes('--terminal-login') && await import('../src/workspace/accounts/terminal.mjs');
+if (terminalLogin) {
+  assert(!fixture && !historyData && !process.argv.includes('--web-only'), 'Requires a new local terminal fixture');
+  terminalLogin.stage(profile);
+}
 const fleet = process.argv.includes('--fleet') && await import('../src/workspace/accounts/qa.mjs');
 if (fleet) {
   assert(!fixture && !historyData, 'Requires a new CLI fixture');
@@ -265,7 +270,7 @@ async function start() {
     if (frame.state.error) return;
   } else {
     // Device history adds a fifth account from a different Claude organization.
-    const expectedAccounts = revision === 'device' ? 5 : 4;
+    const expectedAccounts = terminalLogin ? terminalLogin.expected(profile) : revision === 'device' ? 5 : 4;
     await until((s) => s.ready && s.available === expectedAccounts && s.models > 0, 'Detect the isolated accounts');
   }
   await desktop.activate(handle);
@@ -600,6 +605,14 @@ async function paired() {
       await nativeInventory({ press, shot, saved, input, profile, start, shutdown, state: () => frame.state,
         until: async (...args) => { await until(...args); return frame.state; } });
       if (process.argv.includes('--native-only')) return;
+    }
+    if (terminalLogin) {
+      await terminalLogin.exercise({
+        press, shot, saved, send, input, profile, start, shutdown, state: () => frame.state,
+        until: async (...args) => { await until(...args); return frame.state; },
+        type: (text) => desktop.type(handle, text, 18),
+      });
+      return;
     }
     if (fleet && !process.argv.includes('--web-only')) {
       await fleet.manageFleet({
@@ -1364,7 +1377,7 @@ try {
     process.argv.includes('--contexts') ||
     process.argv.includes('--titles') ||
     process.argv.includes('--accounts') ||
-    inventory || fleet || about ||
+    inventory || terminalLogin || fleet || about ||
     portability ||
     process.argv.includes('--history') ||
     process.argv.includes('--screens') ||
@@ -1548,6 +1561,7 @@ try {
         '--titles',
         '--accounts',
         '--fleet',
+        '--terminal-login',
         '--inventory',
         '--cli-updates',
         '--about',

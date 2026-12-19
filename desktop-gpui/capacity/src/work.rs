@@ -52,6 +52,34 @@ pub struct Mark {
     pub title: String,
 }
 
+/// Other sidebar states compete for one activity glyph. The envelope,
+/// plan count, answer marker and timer have their own positions.
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+pub struct RowState {
+    pub asking: bool,
+    pub compacting: bool,
+    pub snoozed: bool,
+    pub limited: bool,
+    pub monitored: bool,
+    pub resting: bool,
+}
+impl RowState {
+    pub fn broker_mark(self, marks: &[Mark]) -> Option<&Mark> {
+        if self.asking || self.compacting || self.snoozed || self.limited {
+            return None;
+        }
+        if let Some(active) = marks.iter().find(|mark| match mark.kind {
+            MarkKind::Reserving => mark.measuring == Some(true),
+            MarkKind::Waiting | MarkKind::Turn => false,
+            _ => true,
+        }) {
+            return Some(active);
+        }
+        let standing = marks.first()?;
+        (!(self.monitored || self.resting && standing.kind == MarkKind::Turn)).then_some(standing)
+    }
+}
+
 impl Task {
     pub fn kind(&self) -> Kind {
         match (self.weight, self.run) {

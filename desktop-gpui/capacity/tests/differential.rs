@@ -69,6 +69,50 @@ fn verify(cases: Vec<(Value, Value)>) {
         compare(&format!("{}[{index}]", case["case"]), value, expected);
     }
 }
+#[test]
+fn one_activity_glyph_preserves_status_precedence() {
+    use studio_capacity::{Mark, MarkKind::*, RowState};
+    let states = (0..64)
+        .map(|bits| RowState {
+            asking: bits & 1 != 0,
+            compacting: bits & 2 != 0,
+            snoozed: bits & 4 != 0,
+            limited: bits & 8 != 0,
+            monitored: bits & 16 != 0,
+            resting: bits & 32 != 0,
+        })
+        .collect::<Vec<_>>();
+    let mut cases = vec![];
+    for kinds in [
+        vec![],
+        vec![Waiting],
+        vec![Turn],
+        vec![Reserving],
+        vec![Reserving, Game],
+        vec![Turn, Tests, Train],
+        vec![Waiting, Build, Turn],
+    ] {
+        for measuring in [false, true] {
+            let marks = kinds
+                .iter()
+                .map(|&kind| Mark {
+                    kind,
+                    measuring: (kind == Reserving).then_some(measuring),
+                    title: format!("{kind:?}"),
+                })
+                .collect::<Vec<_>>();
+            let expected = states
+                .iter()
+                .map(|row| row.broker_mark(&marks))
+                .collect::<Vec<_>>();
+            cases.push((
+                json!({"case":"glyph","rows":states,"marks":marks}),
+                json!(expected),
+            ));
+        }
+    }
+    verify(cases)
+}
 fn snapshot_case(raw: Value, now: u64) -> (Value, Value) {
     let names = names();
     let mut ids = names.chats.keys().map(String::as_str).collect::<Vec<_>>();
@@ -88,6 +132,51 @@ fn snapshot_case(raw: Value, now: u64) -> (Value, Value) {
         json!({"case":"snapshot","raw":raw,"ids":ids,"now":now}),
         actual.unwrap_or_default(),
     )
+}
+#[test]
+fn sidebar_delivery_matches_the_original_wire_in_both_directions_and_for_clipped_rows() {
+    use studio_capacity::flight::{End, Flight};
+    let mut cases = vec![];
+    let send = Some(End::row(31.2, 25.2, 87.5, 32., 80., 720.));
+    let read = Some(End::row(10.4, 10.4, 530., 32., 80., 720.));
+    let above = Some(End::row(18., 12., 20., 32., 80., 720.));
+    let below = Some(End::row(38., 31., 900., 32., 80., 720.));
+    let end = |e: Option<End>| {
+        e.map(|e| json!({"x":e.point.x,"y":e.point.y,"shown":e.shown,"left":e.left}))
+    };
+    let fine = |x: f64| (x * 1_000. + 0.5).floor() / 1_000.;
+    for ratio in [0., 1., 1.25, 1.5, 2., 3.] {
+        for (a, b) in [
+            (send, read),
+            (read, send),
+            (send, above),
+            (below, read),
+            (send, send),
+            (above, below),
+            (None, read),
+            (send, None),
+            (None, None),
+        ] {
+            let actual=Flight::new(a,b,ratio,2.).map(|f|{
+                let mut head=vec![];
+                for ms in (0..f.arrives).step_by(4).chain([f.arrives,f.arrives+180]){
+                    let p=f.frame(ms as f64);
+                    head.push([fine(p.head.x),fine(p.head.y),fine(p.opacity)])
+                }
+                assert!(f.frame(0.).points.is_empty());
+                let path=f.frame(f.arrives as f64).points;
+                assert!(path.len()>=2);
+                assert_eq!(f.frame(f.arrives as f64+240.).points.len(),path.len());
+                assert!(f.frame(f.total as f64).points.is_empty());
+                json!({"arrives":f.arrives,"line":f.line,"total":f.total,"lands":f.lands,"head":head})
+            });
+            cases.push((
+                json!({"case":"flight","from":end(a),"to":end(b),"ratio":ratio}),
+                actual.unwrap_or_default(),
+            ));
+        }
+    }
+    verify(cases)
 }
 #[test]
 fn live_projection_across_phases_tasks_train_slots_and_broken_extensions() {

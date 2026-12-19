@@ -8,6 +8,7 @@ mod history;
 mod hold;
 mod presentation;
 pub use presentation::*;
+pub mod flight;
 pub mod shutdown;
 mod snapshot;
 pub use controller::*;

@@ -68,6 +68,16 @@ pub fn recover(
     server: bool,
 ) -> Result<(Vec<String>, Vec<Value>), String> {
     let runs = call(host, "live_runs", json!({}))?;
+    recover_snapshot(store, environment, server, runs, |id| saved_chat(host, id))
+}
+
+fn recover_snapshot(
+    store: &mut Store,
+    environment: &str,
+    server: bool,
+    runs: Value,
+    mut read: impl FnMut(&str) -> Result<Chat, String>,
+) -> Result<(Vec<String>, Vec<Value>), String> {
     let attached: HashSet<(&str, &str)> = runs
         .as_array()
         .ok_or("Invalid reply feed.")?
@@ -85,6 +95,10 @@ pub fn recover(
         let mut chat = store.get(&id).expect("pending").clone();
         let fallback = chat.settings.connection_id.clone();
         let location = chat.location.as_ref().map(|l| l.target().to_owned());
+        // Recover can change only a pending title, or clean an orphaned
+        // reply before a completed one. In either case the next queued
+        // message still follows that successful reply.
+        let awaiting_reply = chat.messages.last().is_some_and(|m| m.running());
         let changed = chat.recover(|message| {
             let connection = message
                 .settings
@@ -103,7 +117,7 @@ pub fn recover(
                 .is_some_and(|run| attached.contains(&(id.as_str(), run)))
         });
         if changed {
-            if chat.running().is_none() {
+            if awaiting_reply && chat.running().is_none() {
                 store.hold(&id);
             }
             *store.edit(&id).expect("pending") = chat;
@@ -119,7 +133,7 @@ pub fn recover(
         for run in active {
             if attached.contains(&(id.as_str(), &run)) {
                 if store.is_light(&id) {
-                    store.hydrate(saved_chat(host, &id)?)?;
+                    store.hydrate(read(&id)?)?;
                 }
                 store.follow(&id, &run)?;
                 follow.push(run);
@@ -270,6 +284,65 @@ pub fn save(client: &Client, writer: &mut PatchWriter, patch: &Patch) -> Result<
 mod tests {
     use super::*;
     use studio_domain::new_id;
+
+    #[test]
+    fn interrupted_naming_must_not_hold_the_queue_of_a_successful_turn() {
+        use studio_domain::{Input, Message, QueueOwner, Settings, Status};
+
+        // Metadata generation can still be running when the reply completes.
+        // A crash at this point leaves the title pending in both cases.
+        for status in [Status::Complete, Status::Running] {
+            let mut store = Store::default();
+            let desktop = new_id();
+            let mut chat = Chat::new(Settings::default(), None, 1);
+            let id = chat.id.clone();
+            chat.title = "First message".into();
+            chat.extra.insert("titleStatus".into(), json!("pending"));
+            chat.messages
+                .push(Message::user(chat.title.clone(), 1).into());
+            let mut reply = Message::reply(chat.settings.clone(), 2);
+            reply.status = status;
+            chat.messages.push(reply.into());
+            store.load(chat, vec![]).unwrap();
+            let item = store
+                .enqueue(&id, Input::from("Follow up"), &desktop, 3)
+                .unwrap();
+            let run = |s: &mut Store| {
+                recover_snapshot(s, &desktop, false, json!([]), |_| {
+                    panic!("Unexpected conversation read")
+                })
+                .unwrap()
+            };
+            assert_eq!(run(&mut store), (vec![], vec![]));
+            let saved = store.get(&id).unwrap();
+            assert_eq!(saved.string("titleStatus"), "fallback");
+            assert_eq!(saved.title, "First message");
+            assert_eq!(saved.messages.len(), 2);
+            let interrupted = status == Status::Running;
+            assert_eq!(
+                saved.messages[1].status,
+                if interrupted {
+                    Status::Cancelled
+                } else {
+                    Status::Complete
+                }
+            );
+            assert_eq!(store.queue(&id).next().unwrap().flag("held"), interrupted);
+            let actions = store.queue_actions(|_| QueueOwner::All);
+            assert!(actions.hold.is_empty());
+            assert_eq!(
+                actions.send,
+                if interrupted {
+                    vec![]
+                } else {
+                    vec![(id, item)]
+                }
+            );
+            let revision = store.revision();
+            run(&mut store);
+            assert_eq!(store.revision(), revision);
+        }
+    }
 
     #[test]
     fn server_recovers_only_positively_identified_local_turns() {

@@ -311,6 +311,14 @@ async function shutdown() {
   await click(frame.state.width - 21, 22);
   await waitClosed();
 }
+async function interrupt() {
+  assert(!fixture && dir === join(out, 'workspace'), 'Requires a new disposable profile');
+  assert(pid && frame.state.pid === pid && !(await closed()));
+  assert.equal(realpathSync(exe), join(out, 'studio-gpui.exe'));
+  // This PID belongs to the copy launched on our private desktop by start().
+  process.kill(pid);
+  await waitClosed();
+}
 async function waitClosed() {
   const end = Date.now() + 10000;
   while (Date.now() < end) {
@@ -621,7 +629,12 @@ async function paired() {
       await history({press,until,shot,state:()=>frame.state,saved,input});
     }
     if (process.argv.includes('--titles') && !process.argv.includes('--web-only')) {
-      const {titles}=await import('./titles.mjs');
+      const {titles, interruptedTitle}=await import('./titles.mjs');
+      if (process.argv.includes('--interrupted-title')) {
+        assert(process.argv.includes('--native-only'), 'The interruption test requires a local window');
+        await interruptedTitle({ profile, until, interrupt, start, saved, send, shot, press });
+        return;
+      }
       await titles({name:'desktop', press, until, saved, send, shot,
         state:()=>frame.state, type:text=>desktop.type(handle,text,18)});
       if (process.argv.includes('--native-only')) return;
@@ -749,15 +762,7 @@ async function paired() {
       return;
     }
     if (process.argv.includes('--interruptions')) {
-      assert(!fixture && dir === join(out, 'workspace'), 'Requires a new disposable profile');
       const { interruptions } = await import('./unclaimed.mjs');
-      const interrupt = async () => {
-        assert(pid && frame.state.pid === pid && !(await closed()));
-        assert.equal(realpathSync(exe), join(out, 'studio-gpui.exe'));
-        // This PID belongs to the copy launched on our private desktop by start().
-        process.kill(pid);
-        await waitClosed();
-      };
       await interruptions({ relay, profile, send, type, press, until, saved, shot,
         interrupt, start, pair: pairDesktop, shutdown });
       return;

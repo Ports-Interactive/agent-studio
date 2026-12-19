@@ -1,5 +1,78 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
+
+// Lose the disposable window with a title still in flight. Reproduce the
+// on-disk instant between the completed reply and queue reconciliation.
+export async function interruptedTitle({ profile, until, interrupt, start, saved, send, shot, press }) {
+  const prompt = '[interrupted-title] A new orchard';
+  const text = 'Continue taking notes';
+  const waiting = join(profile, '.naming');
+  assert(!existsSync(waiting));
+  assert(existsSync(join(profile, '.studio-qa')));
+  try {
+    await send(prompt);
+    await until(
+      (s) => s.outcome === 'complete' && !s.saving && s.naming === 1 && existsSync(waiting),
+      'Complete the reply during the title request',
+    );
+    await shot('naming-in-flight');
+    await interrupt();
+  } finally {
+    if (existsSync(waiting)) unlinkSync(waiting);
+  }
+  const disk = saved();
+  assert.equal(disk.chats.length, 1);
+  const [chat] = disk.chats;
+  assert.equal(chat.titleStatus, 'pending');
+  assert.equal(chat.messages[1].status, 'complete');
+  assert.equal(chat.title, prompt);
+  const conn = disk.meta.fleet.connections.find((c) => c.id === chat.settings.connectionId);
+  assert(conn?.environmentId);
+  const filename = join(profile, 'workspace.json');
+  assert.equal(realpathSync(filename), filename);
+  const manifest = JSON.parse(readFileSync(filename, 'utf8'));
+  assert(!manifest.rest.queuedMessages?.length);
+  manifest.rest.queuedMessages = [
+    { id: randomUUID(), conversationId: chat.id, text, from: conn.environmentId, at: new Date().toISOString() },
+  ];
+  writeFileSync(filename, JSON.stringify(manifest));
+
+  await start();
+  await until((s) => {
+    if (!s.ready || s.saving || s.running) return false;
+    const persisted = saved();
+    return !persisted.meta.queuedMessages?.length && persisted.chats[0].messages.length === 4;
+  }, 'Dispatch the queued follow-up in the background');
+  let active = false;
+  await until((s) => {
+    active = Boolean(s.controls['open-' + chat.id]);
+    return active || s.controls['nav-empty'];
+  }, 'Show replies from this launch or the previous one');
+  if (!active) await press('History');
+  await press('open-' + chat.id);
+  await until(
+    (s) => !s.saving && s.messages === 4 && s.outcome === 'complete' && !s.naming && !s.running,
+    'Resume the queued message after an interrupted title',
+  );
+  const next = saved();
+  assert.equal(next.chats.length, 1);
+  const [after] = next.chats;
+  assert.equal(after.id, chat.id);
+  assert.equal(after.titleStatus, 'fallback');
+  assert.equal(after.title, prompt);
+  assert.equal(after.titleSource, undefined);
+  assert.equal(after.messages.length, 4);
+  assert.deepEqual(after.messages.slice(0, 2), chat.messages);
+  assert.equal(after.messages[2].blocks[0].text, text);
+  assert.equal(after.messages[3].status, 'complete');
+  assert(!next.meta.queuedMessages?.length);
+  assert(!existsSync(waiting), 'The window must not regenerate the interrupted title');
+  await shot('naming-recovered');
+  console.log('Interrupted title fell back, preceding turn unchanged, queued follow-up ran once');
+}
 
 // The synthetic CLI speaks the restricted "exec" protocol over pipes. The
 // production host parses the title. Viewer changes travel over a real relay.

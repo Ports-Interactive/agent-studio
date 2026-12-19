@@ -36,6 +36,15 @@ pub(super) fn run(args: &[String]) {
         panic!("Unexpected background request")
     };
     record("CODEX_HOME", json!({"method":method}));
+    if prompt.contains("[interrupted-title]") {
+        // Let the driver interrupt exactly this private process after the
+        // concurrent answer is durable. No dependence on CLI startup time.
+        let waiting = root.parent().unwrap().join(".naming");
+        std::fs::write(&waiting, b"waiting").unwrap();
+        while waiting.exists() {
+            std::thread::sleep(std::time::Duration::from_millis(80));
+        }
+    }
     if prompt.contains("[slow-title]") {
         std::thread::sleep(std::time::Duration::from_secs(4));
     }

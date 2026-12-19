@@ -36,7 +36,7 @@ export async function desktopLifecycle({ relay, press, saved, shot, raw, until }
     );
   const attempt = async (key, success) => {
     await press('relay-configure');
-    await until((s) => s.panel && s.controls['relay-key'], 'Show desktop pairing fields');
+    const before = await until((s) => s.panel && s.controls['relay-key'], 'Show desktop pairing fields');
     const prior = relay.counts.get('GET /v1/state/revision') ?? 0;
     await raw(relay.origin);
     await press('relay-key');
@@ -45,6 +45,7 @@ export async function desktopLifecycle({ relay, press, saved, shot, raw, until }
     if (success) return connected();
     await until(
       (s) =>
+        s.sync.pairField !== before.sync.pairField &&
         relay.counts.get('GET /v1/state/revision') > prior &&
         s.relay === 'Disconnected' &&
         s.panel &&

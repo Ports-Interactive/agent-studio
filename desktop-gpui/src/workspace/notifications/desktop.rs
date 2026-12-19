@@ -17,13 +17,16 @@ impl System {
 
 impl Studio {
     pub(super) fn start_delivery(&mut self, _w: &mut Window, _cx: &mut Context<Self>) {
-        let enabled = self.ws().inspect.is_none()
+        let enabled = self.ws().native.as_ref().is_some_and(|host| !host.server)
+            && self.ws().inspect.is_none()
             && native::installed_verification().is_none()
             && std::env::var_os("STUDIO_GPUI_TEST_CLI_DIR").is_none();
         self.ws_mut().alerts.platform.desktop = Desktop::new(enabled);
     }
     pub(in crate::workspace) fn alert_foreground(&self, w: &Window) -> bool {
-        self.visible_workspace(w) && w.is_window_active()
+        self.ws().native.as_ref().is_some_and(|host| !host.server)
+            && self.visible_workspace(w)
+            && w.is_window_active()
     }
     pub(super) fn deliver_alerts(&mut self, batch: Batch, w: &mut Window, cx: &mut Context<Self>) {
         let ws = self.ws_mut();

@@ -385,6 +385,11 @@ impl Studio {
                 if phase != Phase::Connected {
                     ws.pending_submit = None;
                 }
+                let reports_changed = match phase {
+                    Phase::SigningOut | Phase::Disconnected => ws.alerts.reports.forget(millis()),
+                    Phase::Reconnecting => ws.alerts.reports.unheard(),
+                    _ => false,
+                };
                 if matches!(phase, Phase::SigningOut | Phase::Disconnected) {
                     ws.cancel_login_sessions();
                     ws.reset_administration();
@@ -415,18 +420,32 @@ impl Studio {
                 if matches!(phase, Phase::SigningOut | Phase::Disconnected) {
                     self.rebind_screens(w, cx);
                 }
+                if reports_changed {
+                    self.observe_alerts(w, cx);
+                    cx.notify();
+                }
                 let ws = self.ws_mut();
                 if ws.link.phase == Some(phase) && ws.link.detail == detail {
                     return Ok(());
                 }
+                let returning = ws.link.phase == Some(Phase::Reconnecting);
                 ws.link.phase = Some(phase);
                 ws.link.detail = detail;
                 if phase == Phase::Connected {
                     ws.settle_work(cx);
+                    // A heartbeat attempted while offline does not establish
+                    // ownership or withdraw notices read on another device.
+                    if returning {
+                        self.read_alerts(true, w, cx);
+                    }
                     self.reconcile_queues(w, cx);
                 }
             }
             Event::SyncStatus(status) => {
+                if status.problem.is_some() && self.ws_mut().alerts.reports.unheard() {
+                    self.observe_alerts(w, cx);
+                    cx.notify();
+                }
                 self.relay_sync_status(status, cx);
                 return Ok(());
             }
@@ -499,6 +518,17 @@ impl Studio {
                     ws.link.unclaimed.observe(chat);
                     ws.work.history.update(cx, |h, _| h.invalidate(&chat.id));
                 }
+                let now = millis();
+                let checks = if first {
+                    vec![]
+                } else {
+                    upsert
+                        .iter()
+                        .filter_map(|c| {
+                            studio_alerts::Completion::incoming(ws.store.get(&c.id), c, now)
+                        })
+                        .collect::<Vec<_>>()
+                };
                 let alerts = meta.is_some()
                     || !remove.is_empty()
                     || upsert.iter().any(|c| ws.changes_alert(c));
@@ -538,6 +568,15 @@ impl Studio {
                     !cfg!(target_family = "wasm"),
                 )?;
                 receipt.applied(&ws.store);
+                for check in checks {
+                    if ws
+                        .store
+                        .get(&check.chat)
+                        .is_some_and(|chat| check.matches(chat))
+                    {
+                        ws.monitor_completion(&check.chat, now);
+                    }
+                }
                 // A live reducer can skip a poll just before its final save.
                 // Keep the downloaded body outside Store until that exact
                 // editor correction arrives. A new base, navigation or delete
@@ -745,22 +784,8 @@ impl Studio {
                 }
                 let ws = self.ws_mut();
                 let mut map = HashMap::new();
-                let before = ws
-                    .alerts
-                    .reports
-                    .monitored(millis())
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect::<HashSet<_>>();
+                let reports_changed = ws.hear_monitors(&items);
                 for env in items {
-                    if env.online && env.environment_id != ws.environment {
-                        ws.alerts.reports.hear(
-                            &env.environment_id,
-                            env.monitoring.iter().map(String::as_str),
-                            env.seen_at,
-                            env.start.as_deref(),
-                        );
-                    }
                     map.insert(env.environment_id.clone(), env);
                 }
                 let mut updates = Vec::new();
@@ -813,8 +838,7 @@ impl Studio {
                         ws.workflow_catalog(cx)
                     }
                 }
-                let current = ws.alerts.reports.monitored(millis());
-                if before.len() != current.len() || !current.iter().all(|id| before.contains(*id)) {
+                if reports_changed {
                     self.observe_alerts(w, cx);
                     cx.notify();
                 }

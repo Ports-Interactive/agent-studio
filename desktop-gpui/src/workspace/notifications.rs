@@ -1,7 +1,9 @@
 //! Notification state belongs to a window and to a single signed-in workspace.
 //! Delivery never waits for a host, remote device or browser on the frame path.
 use super::*;
-use studio_alerts::{HEARTBEAT_MS, MonitorReports, Router, Signals, Target, Tracker, View};
+use studio_alerts::{
+    HEARTBEAT_MS, Heartbeat, MonitorWatch, Router, Signals, Target, Tracker, View,
+};
 
 #[cfg(not(target_family = "wasm"))]
 mod desktop;
@@ -12,7 +14,7 @@ mod web;
 pub(super) struct Alerts {
     pub(super) tracker: Tracker,
     pub(super) pending: usize,
-    pub(super) reports: MonitorReports,
+    pub(super) reports: MonitorWatch,
     router: Router,
     lease: View,
     next: Option<u64>,
@@ -32,7 +34,7 @@ impl Default for Alerts {
         Self {
             tracker: Tracker::new(now),
             pending: 0,
-            reports: MonitorReports::new(now),
+            reports: MonitorWatch::new(now),
             router: Router::default(),
             lease: View::default(),
             next: None,
@@ -54,6 +56,44 @@ impl Workspace {
                 .flows
                 .as_ref()
                 .is_none_or(|f| !f.active || f.view.read(cx).chat_open())
+    }
+
+    pub(super) fn monitor_completion(&mut self, id: &str, now: u64) {
+        if !self.link.connected() {
+            return;
+        }
+        let Some(chat) = self.store.get(id) else {
+            return;
+        };
+        let connection = chat
+            .messages
+            .last()
+            .and_then(|m| m.settings.as_ref())
+            .and_then(|s| s.connection_id.as_deref())
+            .or(chat.settings.connection_id.as_deref());
+        // Desktop conversations predating per-account settings belong here.
+        if !cfg!(target_family = "wasm") && connection.is_none_or(|id| self.local(id)) {
+            return;
+        }
+        let fleet = &self.store.meta.fleet;
+        let host = connection
+            .and_then(|id| fleet.connection(id))
+            .map(|c| fleet.host_of(&c.environment_id));
+        self.alerts.reports.completes(chat, host, now);
+    }
+
+    pub(super) fn hear_monitors(&mut self, peers: &[studio_bridge::Presence]) -> bool {
+        self.alerts.reports.hear(
+            peers.iter().map(|p| Heartbeat {
+                id: &p.environment_id,
+                online: p.online,
+                at: p.seen_at,
+                start: p.start.as_deref(),
+                monitoring: &p.monitoring,
+            }),
+            &self.environment,
+            millis(),
+        )
     }
 
     // A text delta can change a long message many times per frame. Only changes
@@ -167,21 +207,31 @@ impl Studio {
         let foreground = self.alert_foreground(w);
         let now = millis();
         let ws = self.ws_mut();
+        ws.alerts.reports.prune(now, |id| ws.store.get(id));
+        let mut hidden = HashSet::new();
+        let mut assistants = HashSet::new();
+        if let Some(flow) = &ws.flows {
+            let view = flow.view.read(cx);
+            for id in view.hidden_chats() {
+                hidden.insert(id);
+                if view
+                    .chat_role(id)
+                    .is_some_and(|r| r.assistant && !r.isolated)
+                {
+                    assistants.insert(id);
+                }
+            }
+            hidden.extend(flow.starting.iter().map(String::as_str));
+        }
         let signals = Signals {
+            checking: ws.alerts.reports.checking(),
+            single: ws.comparison_grid().is_none(),
+            assistants,
+            hidden,
             open: ws.visible_conversation(cx).then_some(ws.active.as_str()),
             foreground,
             mute: ws.alerts.platform.muted(),
             comparisons: ws.store.meta.list("comparisons"),
-            hidden: ws
-                .flows
-                .iter()
-                .flat_map(|f| {
-                    f.view
-                        .read(cx)
-                        .hidden_chats()
-                        .chain(f.starting.iter().map(String::as_str))
-                })
-                .collect(),
             monitored: ws
                 .alerts
                 .reports
@@ -191,9 +241,19 @@ impl Studio {
                 .collect(),
             ..Signals::default()
         };
-        let batch = ws.alerts.tracker.observe(ws.store.chats(), &signals, now);
+        let mut batch = ws.alerts.tracker.observe(ws.store.chats(), &signals, now);
         ws.alerts.pending = batch.pending;
-        if ws.alerts.next != batch.next_wake {
+        batch.next_wake = batch
+            .next_wake
+            .into_iter()
+            .chain(ws.alerts.reports.next(now))
+            .min();
+        // A renewed heartbeat can move the deadline out. Wake once at the
+        // original time and recheck instead of spawning overlapping timers.
+        if batch
+            .next_wake
+            .is_some_and(|next| ws.alerts.next.is_none_or(|old| next < old))
+        {
             ws.alerts.next = batch.next_wake;
             if let Some(next) = batch.next_wake {
                 let stamp = ws.alerts.stamp.clone();

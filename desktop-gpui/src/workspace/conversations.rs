@@ -741,6 +741,9 @@ impl Studio {
             return;
         };
         if status == Status::Complete {
+            if task.remote {
+                ws.monitor_completion(&owner, millis());
+            }
             if let Some(state) = ws.statuses.get_mut(&task.connection)
                 && state.is_object()
             {

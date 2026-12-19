@@ -98,38 +98,7 @@ impl Studio {
                 .child(crate::workflows::welcome(v, cx));
         }
         if ws.selected().is_none_or(|c| c.messages.is_empty()) {
-            let account = ws.account_color();
-            let accent = self.accent;
-            return root.items_center().justify_center().child(appear(
-                col()
-                    .items_center()
-                    .child(
-                        center()
-                            .size(control_px(64.))
-                            .rounded(radius(18.))
-                            .bg(rgb(p.layer))
-                            .child(provider_mark(ws.settings().provider.id(), account, 52.)),
-                    )
-                    .child(
-                        label(
-                            format!("A conversation with {}", ws.agent_label()),
-                            12.,
-                            p.muted,
-                        )
-                        .mt(zoom_px(14.)),
-                    )
-                    .child(
-                        title(
-                            "What’s on your mind?",
-                            if compact { 23. } else { 28. },
-                            p.txt,
-                        )
-                        .line_height(ui_px(36.))
-                        .mt(zoom_px(5.)),
-                    ),
-                ("welcome", self.session),
-                self.motion && accent != p.bg,
-            ));
+            return root.items_center().justify_center().child(self.chat_welcome(compact));
         }
         let entity = cx.entity();
         let state = &self.chat().scroll;

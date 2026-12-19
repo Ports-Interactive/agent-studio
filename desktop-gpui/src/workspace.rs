@@ -101,7 +101,6 @@ enum Page {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Panel {
-    Accounts,
     Effort,
     Chat(String),
     Order(String),
@@ -114,7 +113,6 @@ enum Panel {
     Account(String),
     SignIn(String),
     Templates,
-    Computers,
     Usage,
     Resources,
     Relay,
@@ -176,7 +174,6 @@ pub(super) struct Workspace {
     panel: Option<Panel>,
     field: Entity<InputState>,
     key_field: Entity<InputState>,
-    folder: Value,
     forms: interviews::Book,
     content: content::Viewers,
     flows: Option<flows::Flows>,
@@ -254,7 +251,6 @@ impl Workspace {
             key_field,
             active: String::new(),
             fresh: Scratch::default(),
-            folder: Value::Null,
             forms: Default::default(),
             content: Default::default(),
             flows: None,

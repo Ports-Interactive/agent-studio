@@ -340,117 +340,6 @@ impl Studio {
         let _ = w;
         bar
     }
-    pub(super) fn chat_header(&self, compact: bool, cx: &Context<Self>) -> Div {
-        let ws = self.ws();
-        let p = palette();
-        let settings = ws.settings();
-        let fleet = &ws.store.meta.fleet;
-        let connection = fleet.connection(ws.connection());
-        let device = connection
-            .and_then(|c| fleet.environment(&c.environment_id))
-            .or_else(|| fleet.environment(&ws.environment));
-        let computer = device.map_or_else(|| "Computer".into(), |e| e.name.clone());
-        let folder = ws
-            .location()
-            .filter(|v| !v.path.is_empty())
-            .map(|v| {
-                v.path
-                    .trim_end_matches(['\\', '/'])
-                    .rsplit(['\\', '/'])
-                    .next()
-                    .unwrap_or_default()
-                    .to_owned()
-            })
-            .unwrap_or_else(|| "Standalone".into());
-        let agent = ws.agent_label();
-        let mut bar = row()
-            .h(control_px(if compact { 43. } else { 48. }))
-            .gap(zoom_px(if compact { 1. } else { 7. }))
-            .px(zoom_px(if compact { 6. } else { 16. }))
-            .w_full()
-            .flex_none()
-            .border_b_1()
-            .border_color(rgb(p.line));
-        for (i, (name, glyph, panel)) in [
-            (computer, "laptop", Panel::Computers),
-            (folder, "message-circle", Panel::Folder),
-            (agent, "bot", Panel::Accounts),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if i > 0 && !compact {
-                bar = bar.child(
-                    div()
-                        .w(px(1.))
-                        .h(control_px(18.))
-                        .bg(rgb(p.line))
-                        .flex_none(),
-                );
-            }
-            let control = self
-                .action(
-                    format!("location-{i}"),
-                    name.clone(),
-                    cx,
-                    move |s, w, cx| s.show_panel(panel.clone(), w, cx),
-                )
-                .flex_shrink(1.)
-                .min_w_0()
-                .max_w(ui_px(if compact {
-                    120.
-                } else if i == 2 {
-                    280.
-                } else {
-                    220.
-                }))
-                .h(control_px(32.))
-                .gap(zoom_px(6.))
-                .px(zoom_px(if compact { 4. } else { 8. }))
-                .when(i != 2 || ws.account_color().is_none(), |d| {
-                    d.child(icon(glyph, 15., p.muted))
-                })
-                .when(i == 2 && ws.account_color().is_some(), |d| {
-                    d.child(provider_mark(
-                        settings.provider.id(),
-                        ws.account_color(),
-                        20.,
-                    ))
-                })
-                .child(
-                    label(name, if compact { 12. } else { 13. }, p.txt)
-                        .truncate()
-                        .min_w_0(),
-                )
-                .when(!compact, |d| d.child(icon("chevron-down", 12., p.dim)));
-            bar = bar.child(control);
-        }
-        let conversion = ws
-            .workflow_view()
-            .filter(|_| !ws.workflow_mode())
-            .and_then(|v| crate::workflows::conversion(v, &ws.store.snapshot(&ws.active)?, cx));
-        bar.child(fill_space())
-            .children(conversion)
-            .children(self.flow_close(cx))
-            .when(!ws.connection().is_empty(), |d| {
-                d.child(self.context_button(cx))
-            })
-            .when(!compact && ws.selected().is_some(), |d| {
-                d.child(
-                    self.symbol("go-first", "First message", "arrow-up", cx, |s, _, _| {
-                        s.chat().scroll.pause_following_tail();
-                        s.chat().scroll.scroll_to_reveal_item(0);
-                    }),
-                )
-            })
-            .child(self.symbol(
-                "chat-settings",
-                "Chat settings",
-                "sliders-horizontal",
-                cx,
-                |s, w, cx| s.show_panel(Panel::Configure, w, cx),
-            ))
-    }
     fn notice(&self, text: &str, retry: bool, cx: &Context<Self>) -> Div {
         let p = palette();
         row()
@@ -581,7 +470,7 @@ impl Studio {
                         .h_full()
                         .overflow_hidden()
                         .relative()
-                        .child(self.chat_header(narrow, cx))
+                        .child(self.chat_header(space, w, cx))
                         .child(self.feed(space, narrow, cx))
                         .child(self.editor(space, narrow, w, cx));
                     frame = frame.child(row().flex_1().min_h_0().w_full().child(chat).when(
@@ -807,27 +696,6 @@ impl Studio {
 }
 
 impl Workspace {
-    pub(super) fn agent_label(&self) -> String {
-        let settings = self.settings();
-        let provider = settings.provider.name();
-        let fleet = &self.store.meta.fleet;
-        if let Some(connection) = fleet.connection(self.connection())
-            && let Some(account) = fleet.account(&connection.account_id)
-            && fleet
-                .connections
-                .iter()
-                .filter(|c| {
-                    c.environment_id == connection.environment_id
-                        && self.provider(&c.id) == Some(account.provider)
-                })
-                .nth(1)
-                .is_some()
-        {
-            format!("{provider} · {}", account.name)
-        } else {
-            provider.to_owned()
-        }
-    }
     pub(super) fn account_color(&self) -> Option<&str> {
         let owner = self.store.meta.fleet.owner(self.connection())?;
         let connection = self.store.meta.fleet.connection(self.connection())?;

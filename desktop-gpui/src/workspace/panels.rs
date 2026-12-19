@@ -1,7 +1,6 @@
 use super::*;
 
 mod connections;
-mod folder;
 
 impl Studio {
     pub(super) fn dismiss_panel(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -34,7 +33,6 @@ impl Studio {
             Panel::Account(id) => ws.store.meta.fleet.owner(id).map(|a| a.name.clone()),
             Panel::Configure => Some(ws.settings().instructions.clone()),
             Panel::Relay => Some(ws.relay_origin()),
-            Panel::Folder => Some(String::new()),
             _ => None,
         };
         self.stop_scroll();
@@ -51,15 +49,7 @@ impl Studio {
             });
         }
         match panel {
-            Panel::Folder if self.ws().selected().is_none() => {
-                let path = self
-                    .ws()
-                    .location()
-                    .map(|l| l.path.clone())
-                    .unwrap_or_default();
-                self.browse(path, w, cx);
-            }
-            Panel::Accounts => self.refresh_accounts(w, cx),
+            Panel::Folder => self.open_browser(w, cx),
             Panel::Usage => self.refresh_readings(false, w, cx),
             Panel::Effort => self.open_reasoning(w, cx),
             Panel::Templates => self.open_templates(w, cx),
@@ -91,7 +81,6 @@ impl Studio {
                 return self.connect_account(env, provider, &value, w, cx);
             }
             Some(Panel::SignIn(id)) => return self.sign_in_code(id, w, cx),
-            Some(Panel::Folder) => return self.open_folder_value(value, w, cx),
             Some(Panel::Discard(id, stamp)) => self.discard_draft(&id, stamp, w, cx),
             Some(Panel::Remove(id, runs)) => {
                 self.ws_mut().update_comparisons();
@@ -340,8 +329,6 @@ impl Studio {
                 .child(save())
         };
         let (heading, content, wide) = match panel {
-            Panel::Accounts => ("Agent", self.account_options(false, cx), 400.),
-            Panel::Computers => ("Computer", self.account_options(true, cx), 400.),
             Panel::Account(id) => ("Manage account", self.account_details(id, cx), 448.),
             Panel::Add(provider, env) => (
                 "Add account",
@@ -424,10 +411,9 @@ impl Studio {
                 let details = label("Desktop only.", 13., p.muted);
                 ("Resources", details, 540.)
             }
-            Panel::Folder => ("Choose a folder", self.folder_view(width, cx), 794.),
+            Panel::Folder => return self.folder_dialog(width, height, cx),
             Panel::Question(id) => ("Questions", self.expanded_form(id), 620.),
         };
-        let manage = matches!(panel, Panel::Folder);
         let card = col()
             .relative()
             .occlude()
@@ -456,7 +442,6 @@ impl Studio {
                     .min_h_0()
                     .w_full()
                     .overflow_y_scroll()
-                    .when(manage, |d| d.h(px((height - 134.).clamp(120., 540.))))
                     .child(content),
             );
         center()

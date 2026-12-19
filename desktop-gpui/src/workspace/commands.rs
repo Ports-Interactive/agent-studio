@@ -188,7 +188,8 @@ impl Studio {
         }
         if current
             || self.ws().page == Page::Connections
-            || matches!(self.ws().panel, Some(Panel::Accounts | Panel::Usage))
+            || self.ws().agent_picker_open(cx)
+            || self.ws().panel == Some(Panel::Usage)
         {
             self.poll_usage(self.ws().usage_settings(&id), false, None, w, cx);
         }

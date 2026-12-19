@@ -437,6 +437,7 @@ impl Studio {
                 } else {
                     if new {
                         s.generate_title(&run, w, cx);
+                        s.choose_folder_icon(&run.chat.id, w, cx);
                     }
                     s.dispatch(run_id, Some(run), w, cx);
                 }

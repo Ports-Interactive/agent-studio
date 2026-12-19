@@ -195,7 +195,7 @@ impl Studio {
                 .child(if worker {
                     self.worker_header(cx)
                 } else {
-                    self.chat_header(narrow, cx)
+                    self.chat_header(room, w, cx)
                 })
                 .child(self.feed(room, narrow, cx));
             if !worker {

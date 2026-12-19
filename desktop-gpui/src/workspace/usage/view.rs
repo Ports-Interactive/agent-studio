@@ -285,8 +285,24 @@ impl Studio {
         }
         list
     }
-    pub(in crate::workspace) fn picker_limits(&self, id: &str) -> Option<Div> {
-        self.picker_quota(id, None, true)
+    fn listed_limits(
+        &self,
+        settings: &Settings,
+        reading: Option<&UsageSnapshot>,
+    ) -> Vec<LimitWindow> {
+        let ws = self.ws();
+        let Some(id) = settings.connection_id.as_deref() else {
+            return vec![];
+        };
+        let ready = ws.authenticated(id);
+        let awaiting = !ready && ws.local(id) && ws.status(id).is_null();
+        if reading.is_none() && !ready && !awaiting {
+            return vec![];
+        }
+        let failed = ws.usage_error(settings).is_some() || (!ready && !awaiting);
+        let pending = ws.checking(settings) || ((ready || awaiting) && reading.is_none());
+        let expected = ws.usage.shown.expected(settings.provider, id);
+        quota::visible_limits(reading, settings, pending && !failed, expected.as_deref())
     }
     pub(in crate::workspace) fn agent_columns<'a>(
         &self,
@@ -294,14 +310,14 @@ impl Studio {
     ) -> Vec<LimitSlot> {
         let ws = self.ws();
         let mut slots = HashSet::new();
-        for id in accounts.filter(|id| ws.authenticated(id)) {
+        for id in accounts {
             let settings = Settings {
                 model: String::new(),
                 ..ws.usage_settings(id)
             };
             let reading = ws.reading(&settings);
             slots.extend(
-                ws.limits_for(&settings, reading.as_ref())
+                self.listed_limits(&settings, reading.as_ref())
                     .iter()
                     .map(quota::limit_slot),
             );
@@ -324,7 +340,7 @@ impl Studio {
         };
         let reading = ws.reading(&settings);
         let snap = reading.as_ref();
-        let visible = ws.limits_for(&settings, snap);
+        let visible = self.listed_limits(&settings, snap);
         if visible.is_empty() {
             return None;
         }

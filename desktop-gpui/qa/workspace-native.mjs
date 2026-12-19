@@ -451,9 +451,11 @@ async function paired() {
   const groups = process.argv.includes('--sidebar-groups');
   const relay = await pwaFixture(groups ? { answer: 60_000 } : undefined);
   try {
-    if (process.argv.includes('--model-snapshot') && !process.argv.includes('--web-only')) {
-      const { snapshot } = await import('./model-snapshot.mjs');
-      await snapshot({
+    if ((process.argv.includes('--model-snapshot') || process.argv.includes('--own-turns')) && !process.argv.includes('--web-only')) {
+      const journey = process.argv.includes('--own-turns')
+        ? (await import('./own-turns.mjs')).ownTurns
+        : (await import('./model-snapshot.mjs')).snapshot;
+      await journey({
         name: 'desktop', press, saved, input, shot, profile,
         type: async text => { await press('composer-text'); await type(text); },
         state: () => frame.state,
@@ -1187,6 +1189,7 @@ try {
     process.argv.includes('--instructions') || process.argv.includes('--compaction') ||
     process.argv.includes('--idle-compact') || process.argv.includes('--queue') || process.argv.includes('--takeover') ||
     process.argv.includes('--persistent') || process.argv.includes('--model-snapshot') ||
+    process.argv.includes('--own-turns') ||
     process.argv.includes('--viewer-handoff') ||
     process.argv.includes('--folders') ||
     process.argv.includes('--composition') ||
@@ -1375,6 +1378,7 @@ try {
         '--takeover',
         '--persistent',
         '--model-snapshot',
+        '--own-turns',
         '--administration',
         '--sync-recovery',
         '--relay-lifecycle',

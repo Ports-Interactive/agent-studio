@@ -321,9 +321,11 @@ export async function exerciseViewer(desktop) {
         assert.deepEqual(errors, []);
         continue;
       }
-      if (process.argv.includes('--model-snapshot')) {
-        const { snapshot } = await import('./model-snapshot.mjs');
-        await snapshot({
+      if (process.argv.includes('--model-snapshot') || process.argv.includes('--own-turns')) {
+        const journey = process.argv.includes('--own-turns')
+          ? (await import('./own-turns.mjs')).ownTurns
+          : (await import('./model-snapshot.mjs')).snapshot;
+        await journey({
           name, page, state, until, press: button, saved: desktop.saved, profile: desktop.profile,
           shot: screen, type,
         });

@@ -43,6 +43,7 @@ fn auth(action: &str) {
     }
 }
 
+#[derive(Clone)]
 struct Session {
     session: String,
     mode: String,
@@ -235,6 +236,11 @@ impl Session {
             self.finish("Received the pending report.");
             return;
         }
+        if text.contains("[parked-mail]") {
+            self.finish("Waiting for the other session.");
+            self.clone().incoming();
+            return;
+        }
         if text.contains("[background-handoff]") {
             let task = id();
             record(
@@ -259,6 +265,53 @@ impl Session {
             return self.request_approval();
         }
         self.finish("Claude answer");
+    }
+
+    // Only the private journey process watches this directory. The driver
+    // releases each event after an observed transition on the real window.
+    fn incoming(self) {
+        let mailbox = id();
+        let root = super::home().parent().unwrap().join("tmp");
+        record(
+            CONFIG,
+            json!({"method":"armed","mailbox":mailbox,"session":self.session}),
+        );
+        std::thread::spawn(move || {
+            let wait = |step: &str| {
+                let path = root.join(format!("{mailbox}-{step}"));
+                while !path.is_file() {
+                    std::thread::sleep(std::time::Duration::from_millis(60));
+                }
+            };
+            let peer = id();
+            let report = id();
+            wait("peer");
+            record(
+                CONFIG,
+                json!({"method":"peer","session":self.session,"id":peer}),
+            );
+            send(json!({
+                "type":"user","uuid":peer,"parent_tool_use_id":null,"session_id":self.session,
+                "isReplay":true,"isSynthetic":true,"message":{"role":"user","content":"The parcel arrived."},
+                "origin":{"kind":"peer","msg_id":id(),"name":"Parcel desk","body":"The parcel arrived."}
+            }));
+            self.assistant("Reading the note from the desk.");
+            wait("answer");
+            self.finish("The parcel is here.");
+            wait("report");
+            record(
+                CONFIG,
+                json!({"method":"report","session":self.session,"id":report}),
+            );
+            send(json!({
+                "type":"assistant","uuid":report,"parent_tool_use_id":null,"session_id":self.session,
+                "message":{"role":"assistant","id":id(),"model":self.model,
+                    "content":[{"type":"text","text":"The new timetable is ready."}],
+                    "usage":{"input_tokens":15,"output_tokens":3}}
+            }));
+            wait("finish");
+            self.finish("The next train leaves tonight.");
+        });
     }
 
     fn finish(&self, text: &str) {

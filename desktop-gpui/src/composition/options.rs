@@ -69,6 +69,11 @@ fn print_name(name: &str) -> &str {
         .and_then(|s| s.trim_start().strip_prefix('·'))
         .map_or(name, str::trim_start)
 }
+fn model_name(choice: Option<&Choice>) -> &str {
+    choice.map_or("CLI default", |c| {
+        c.mark.as_deref().unwrap_or_else(|| print_name(&c.name))
+    })
+}
 fn face(icon: AnyElement, label_text: &str, open: bool, small: bool) -> AnyElement {
     if small {
         return icon;
@@ -164,6 +169,7 @@ impl Menus {
         })
         .detach();
         let model = cx.new(|cx| {
+            let mark_probe = ws.inspect.clone();
             let mut picker = Picker::new("Model", w, cx)
                 .width(288.)
                 .caption("Choose model")
@@ -178,9 +184,7 @@ impl Menus {
                     .into_any_element()
                 })
                 .render_adaptive_trigger(move |choice, open, small| {
-                    let name = choice.map_or("CLI default", |c| {
-                        c.mark.as_deref().unwrap_or_else(|| print_name(&c.name))
-                    });
+                    let name = model_name(choice);
                     let mark = if has_model_print(name, provider.id()) {
                         model_mark(
                             name,
@@ -192,6 +196,9 @@ impl Menus {
                                 MarkShape::Chip
                             },
                         )
+                        .when_some(mark_probe.as_ref(), |d, p| {
+                            d.child(p.bounds("model-art".into()))
+                        })
                         .into_any_element()
                     } else {
                         icon("cpu", 16., palette().muted).into_any_element()
@@ -320,6 +327,11 @@ impl Studio {
             .model
             .update(cx, |p, cx| p.show(w, cx));
         Ok(())
+    }
+    pub(super) fn compact_model_width(&self, w: &Window, cx: &App) -> Pixels {
+        let menus = self.ws().writing.menus.as_ref().expect("Composer choices");
+        let name = model_name(menus.model.read(cx).selected());
+        crate::appearance::badge_width(name, menus.provider.id(), w)
     }
     pub(super) fn choice_button(
         &self,

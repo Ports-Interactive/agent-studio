@@ -65,14 +65,14 @@ fn fast_tip(ws: &Workspace) -> String {
 fn action_size(phone: bool) -> Pixels {
     if phone { zoom_px(44.) } else { control_px(32.) }
 }
-fn tool_width(inside: f32, count: usize, steer: bool) -> f32 {
-    // Leave the three actions together beside Send. The remaining touch
-    // targets share space down to 28px, then wrap the group as a whole.
-    let send = 44. + 4. + 34. + 2. + 34. + 2.;
-    let steer = if steer { 34. } else { 0. };
-    ((inside - send - steer) / count.max(1) as f32 - 2.)
-        .floor()
-        .clamp(28., 44.)
+fn tool_width(inside: f32, count: usize, steer: f32, model: f32, reasoning: f32) -> f32 {
+    // Model, Reasoning and Send always stay together. Below the 1.x
+    // 27px basis, let that whole group wrap, then give the tools back
+    // the space it released. Steer keeps its own slot on the first row.
+    let send = 44. + 4. + model + 2. + reasoning + 2.;
+    let each = |free: f32| (free / count.max(1) as f32 - 2.).floor();
+    let all = each(inside - send - steer);
+    if all < 27. { each(inside - steer) } else { all }.clamp(27., 44.)
 }
 fn tool_size(b: Stateful<Div>, width: Pixels, phone: bool) -> Stateful<Div> {
     b.w(width).h(action_size(phone)).flex_none()
@@ -204,7 +204,7 @@ impl Studio {
     }
     fn level_button(
         &self,
-        small: bool,
+        compact_width: Option<Pixels>,
         phone: bool,
         levels: &[&str],
         cx: &Context<Self>,
@@ -247,12 +247,12 @@ impl Studio {
                 16.,
                 p.muted,
             ));
-        if !small {
+        let Some(width) = compact_width else {
             return button
                 .px(zoom_px(7.))
                 .child(label(caption, 13., p.txt))
                 .child(icon("chevron-down", 12., p.dim));
-        }
+        };
         if level > 0 && !persistent {
             let marks = levels
                 .iter()
@@ -277,7 +277,7 @@ impl Studio {
             );
         }
         button
-            .w(zoom_px(34.))
+            .w(width)
             .flex_none()
             .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
     }
@@ -289,6 +289,9 @@ impl Studio {
         let levels = ws.reasoning_stops(cx);
         let reserve_fast =
             !ws.store.models.contains_key(ws.connection()) && ws.authenticated(ws.connection());
+        let compact =
+            zoom_px((0.084 * f32::from(w.viewport_size().width) / zoom()).clamp(32., 36.));
+        let model_width = small.then(|| self.compact_model_width(w, cx).max(compact));
         let tool_width = if phone {
             let controls = 3
                 + usize::from(ws.offers_fast() || reserve_fast)
@@ -296,7 +299,13 @@ impl Studio {
             zoom_px(tool_width(
                 width / f32::from(zoom_px(1.)) - 14.,
                 controls,
-                state.show_steer,
+                if state.show_steer {
+                    f32::from(control_px(32.)) / zoom() + 2.
+                } else {
+                    0.
+                },
+                f32::from(model_width.unwrap_or(compact)) / zoom(),
+                f32::from(compact) / zoom(),
             ))
         } else {
             action_size(false)
@@ -434,11 +443,11 @@ impl Studio {
             .max_w_full()
             .child(self.choice_button(
                 true,
-                small.then(|| size(zoom_px(34.), action_size(phone))),
+                model_width.map(|width| size(width, action_size(phone))),
                 cx,
             ))
             .child(dim(
-                self.level_button(small, phone, &levels, cx),
+                self.level_button(small.then_some(compact), phone, &levels, cx),
                 levels.len() > 1 && options::offer_model(ws, cx),
             ))
             .child(
@@ -746,11 +755,34 @@ mod tests {
     use super::tool_width;
 
     #[test]
+    fn version_and_text_scale_share_the_touch_row_with_steer() {
+        for width in [320., 360., 375., 390., 430., 480.] {
+            for count in 3..=6 {
+                for model in [32., 62., 82.] {
+                    for steer in [0., 34.] {
+                        let space = width - 20. - 14.;
+                        let level = (0.084_f32 * width).clamp(32., 36.);
+                        let tool = tool_width(space, count, steer, model, level);
+                        let tools = (tool + 2.) * count as f32 + steer;
+                        let send = 44. + 4. + model + 2. + level + 2.;
+                        assert!((27.0..=44.).contains(&tool));
+                        assert!(tools <= space);
+                        assert!(
+                            tools + send <= space
+                                || (27. + 2.) * count as f32 + steer + send > space
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn phone_keeps_send_group_together_and_uses_available_space() {
         for width in [320., 360., 375., 390., 430., 480.] {
             for (count, steer) in [(3, false), (4, true), (5, false), (6, false)] {
                 let space = width - 20. - 14.;
-                let tool = tool_width(space, count, steer);
+                let tool = tool_width(space, count, if steer { 34. } else { 0. }, 34., 34.);
                 let used = (tool + 2.) * count as f32 + 120. + if steer { 34. } else { 0. };
                 assert!((28.0..=44.).contains(&tool));
                 if width == 320. && count == 6 {

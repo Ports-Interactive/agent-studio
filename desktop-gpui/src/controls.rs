@@ -22,12 +22,19 @@ pub enum ButtonKind {
 /// Shape short interface labels in the selected face and scale. Reuse GPUI's
 /// text system so layout decisions match the text drawn on each platform.
 pub(crate) fn text_width(text: &str, size: f32, w: &Window) -> f32 {
+    text_width_at_weight(text, size, FontWeight::NORMAL, w)
+}
+
+pub(crate) fn text_width_at_weight(text: &str, size: f32, weight: FontWeight, w: &Window) -> f32 {
     if text.is_empty() {
         return 0.;
     }
     let run = TextRun {
         len: text.len(),
-        font: font(interface_font()),
+        font: Font {
+            weight,
+            ..font(interface_font())
+        },
         color: rgb(palette().txt).into(),
         background_color: None,
         underline: None,

@@ -104,6 +104,34 @@ async function fingers(page, name) {
   return { drag, touch };
 }
 
+function composerGeometry(s, phone) {
+  geometry(s, ['plan-mode', 'attach-image', 'templates', 'model', 'effort', 'submit']);
+  const [x, y, width, height] = s.controls.model;
+  const art = s.controls['model-art'];
+  assert(art, 'Versioned fixture has a model print');
+  const [left, top, w, h] = art;
+  assert(
+    left >= x - 1 && left + w <= x + width + 1 && top >= y - 1 && top + h <= y + height + 1,
+    'Keep the print and version inside Model ' + JSON.stringify({ art, model: s.controls.model }),
+  );
+  if (!phone) return;
+  assert(w >= 56 && h >= 31 && height === 44, 'Preserve the full compact print and version');
+  const [effort, , level] = s.controls.effort;
+  assert(
+    effort - left - w >= 1 && level >= 32 && level <= 36.5,
+    'Reasoning has its own touch target beside the badge',
+  );
+  assert(
+    Math.abs(y - s.controls.templates[1]) <= 1,
+    'Keep the three tools and a versioned model on one line',
+  );
+  console.log(
+    'Phone editor',
+    s.width,
+    JSON.stringify({ art, model: s.controls.model, effort: s.controls.effort }),
+  );
+}
+
 function geometry(s, keys) {
   const boxes = [];
   for (const key of keys) {
@@ -227,7 +255,7 @@ export async function drawer({
       (s) => s.controls['composer-text'] && s.controls['plan-mode'],
       'Touch to expand',
     );
-    geometry(up, ['plan-mode', 'attach-image', 'templates', 'model', 'effort', 'submit']);
+    composerGeometry(up, true);
     assert(up.reader.height >= 95, 'Expanded one-line editor leaves conversation space');
     assert.equal(up.controls['submit'][3], 44);
     await shot('landscape-editor');
@@ -315,7 +343,7 @@ export async function drawer({
     await shot('chat');
     if (s.controls.expand) await button('expand');
     const expanded = await wait('plan-mode');
-    geometry(expanded, ['plan-mode', 'attach-image', 'templates', 'model', 'effort', 'submit']);
+    composerGeometry(expanded, mobile);
     await shot('editor');
     if (inline) {
       await button('chat-settings');

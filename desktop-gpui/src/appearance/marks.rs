@@ -117,6 +117,25 @@ pub fn has_model_print(name: &str, provider: &str) -> bool {
     parts(name, provider).0.is_some()
 }
 
+const VERSION_PADDING: f32 = 5.5;
+/// Keep a versioned composer mark completely inside its tap target. The
+/// print scales with controls and the version with the selected text face.
+pub(crate) fn badge_width(name: &str, provider: &str, w: &Window) -> Pixels {
+    match parts(name, provider) {
+        (None, _) => control_px(16.),
+        (Some(_), None) => control_px(32.),
+        (Some(_), Some(version)) => {
+            control_px(32.)
+                + zoom_px(2. * VERSION_PADDING)
+                + px(crate::controls::text_width_at_weight(
+                    version,
+                    12.,
+                    FontWeight::SEMIBOLD,
+                    w,
+                ))
+        }
+    }
+}
 fn glyph(mark: &'static str, color: u32, side: f32) -> Div {
     // DirectWrite can select emoji for the asterisk. The web font has
     // neither the asterisk nor the four-point star in its bundled subset.
@@ -240,7 +259,7 @@ pub fn model_mark(name: &str, provider: &str, account: Option<&str>, shape: Mark
             number.pt(zoom_px(3.)).pb(zoom_px(4.)).px(zoom_px(2.))
         } else {
             number
-                .px(zoom_px(5.5))
+                .px(zoom_px(VERSION_PADDING))
                 .when(shape == MarkShape::Pill, |d| d.flex_1())
         };
         body = body.child(number);

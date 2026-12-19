@@ -436,7 +436,8 @@ async function pairDesktop(relay) {
 async function paired() {
   const { pwaFixture } = await import('../relay-client/tests/fixture.mjs');
   const { exerciseViewer } = await import('./workspace-web.mjs');
-  const relay = await pwaFixture();
+  const groups = process.argv.includes('--sidebar-groups');
+  const relay = await pwaFixture(groups ? { answer: 60_000 } : undefined);
   try {
     if (process.argv.includes('--instructions') && !process.argv.includes('--web-only')) {
       const { instructions } = await import('./instructions.mjs');
@@ -563,7 +564,17 @@ async function paired() {
         until: async (...args) => { await until(...args); return frame.state; } });
       if (process.argv.includes('--native-only')) return;
     }
-    if (process.argv.includes('--sidebar')) {
+    if (groups) {
+      const { nativeGroups } = await import('../src/workspace/sidebar/groups.mjs');
+      const fixture = await nativeGroups({
+        service: relay, press, input, shot, saved,
+        type: (value) => desktop.type(handle, value, 18),
+        until: async (...args) => { await until(...args); return frame.state; },
+      });
+      if (!process.argv.includes('--native-only')) {
+        await exerciseViewer({ relay, out, until, press, send, saved, shot, groups: fixture });
+      }
+    } else if (process.argv.includes('--sidebar')) {
       const { nativeSidebar } = await import('../src/workspace/sidebar/journey.mjs');
       await nativeSidebar({
         press, send, saved, shot, input, state: () => frame.state,
@@ -1093,6 +1104,7 @@ try {
     process.argv.includes('--alerts') ||
     process.argv.includes('--paired-limits') ||
     process.argv.includes('--sidebar') ||
+    process.argv.includes('--sidebar-groups') ||
     process.argv.includes('--navigation') ||
     process.argv.includes('--usage') ||
     process.argv.includes('--paired') ||
@@ -1266,6 +1278,7 @@ try {
         '--alerts',
         '--paired-limits',
         '--sidebar',
+        '--sidebar-groups',
         '--navigation',
         '--usage',
         '--paired',

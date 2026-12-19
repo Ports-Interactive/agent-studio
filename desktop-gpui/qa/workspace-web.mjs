@@ -428,6 +428,12 @@ export async function exerciseViewer(desktop) {
         console.log(name, 'persisted Markdown, Unicode code copy and console exclusion passed');
         continue;
       }
+      if (process.argv.includes('--sidebar-groups')) {
+        const { viewerGroups } = await import('../src/workspace/sidebar/groups.mjs');
+        await viewerGroups({ desktop, page, button, until, screen, name });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--sidebar')) {
         const { viewerSidebar } = await import('../src/workspace/sidebar/journey.mjs');
         await viewerSidebar({ desktop, page, button, until, screen, state, name });

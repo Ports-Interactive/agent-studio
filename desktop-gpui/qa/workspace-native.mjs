@@ -1151,6 +1151,7 @@ try {
   } else if (
     balance || viewerRevisions || process.argv.includes('--administration') || process.argv.includes('--sync-recovery') ||
     process.argv.includes('--relay-lifecycle') ||
+    process.argv.includes('--relay-jobs') ||
     process.argv.includes('--instructions') || process.argv.includes('--compaction') ||
     process.argv.includes('--idle-compact') || process.argv.includes('--queue') || process.argv.includes('--takeover') ||
     process.argv.includes('--persistent') ||
@@ -1342,6 +1343,7 @@ try {
         '--administration',
         '--sync-recovery',
         '--relay-lifecycle',
+        '--relay-jobs',
         '--portability',
         '--screens',
         '--reports',

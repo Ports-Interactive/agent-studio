@@ -46,6 +46,7 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
   let offline = initiallyOffline;
   let fault = '';
   let pauseMeta;
+  let runs;
   const counts = new Map();
   const gateway = webServer ?? createServer();
   gateway.on('request', async (req, res) => {
@@ -77,6 +78,38 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
       return res.writeHead(404).end('{}');
     if (fault === 'hold-sync' && route === 'GET /v1/state/manifest')
       return res.writeHead(503).end('{}');
+    let posted;
+    let loseReply = false;
+    if (runs && route === 'POST /v1/jobs') {
+      // Instrument only explicitly opted-in synthetic job tests. Keep run
+      // identifiers so background discovery cannot consume a failure intended
+      // for Run, without retaining any request or response content.
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      posted = Buffer.concat(chunks);
+      const { method, id } = JSON.parse(posted);
+      if (method === 'run') {
+        runs.push(id);
+        if (fault === 'reject-run') {
+          fault = '';
+          return res.writeHead(503).end('{}');
+        }
+        if (fault === 'lose-run') {
+          fault = '';
+          loseReply = true;
+        }
+      }
+    }
+    if (route.startsWith('POST /v1/jobs/') && route.endsWith('/cancel')) {
+      if (fault === 'reject-cancel') {
+        fault = '';
+        return res.writeHead(503).end('{}');
+      }
+      if (fault === 'lose-cancel') {
+        fault = '';
+        loseReply = true;
+      }
+    }
     if (fault === 'conflict' && route === 'POST /v1/state/patch') {
       fault = '';
       // Another local writer advances the real relay's revision while a patch is in flight.
@@ -110,6 +143,7 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
       },
       (response) => {
         if (
+          loseReply ||
           (fault === 'lose-draft' && route === 'POST /v1/drafts/write') ||
           (fault === 'lose-workflow' && route.startsWith('PUT /v1/workflows/'))
         ) {
@@ -138,7 +172,8 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
       if (!res.headersSent) res.writeHead(503);
       res.end();
     });
-    req.pipe(upstream);
+    if (posted) upstream.end(posted);
+    else req.pipe(upstream);
   });
   const origin =
     'http://' +
@@ -157,6 +192,10 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
     },
     set fault(value) {
       fault = value;
+    },
+    observeRuns() {
+      runs = [];
+      return runs;
     },
     // Stop a single targeted poll without blocking the other client or the
     // relay worker. A test can now queue a save against the previous revision.

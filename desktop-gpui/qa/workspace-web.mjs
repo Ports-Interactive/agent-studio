@@ -302,6 +302,12 @@ export async function exerciseViewer(desktop) {
         'Receive fleet',
       );
       await screen('welcome');
+      if (process.argv.includes('--relay-jobs')) {
+        const { remoteJobs } = await import('../src/administration/qa/jobs.mjs');
+        await remoteJobs({ relay, name, desktop, press: button, shot: screen, until, type });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--persistent')) {
         const { persistent }=await import('./persistent.mjs');
         await persistent({name,page,state,until,press:button,saved:desktop.saved,profile:desktop.profile,shot:screen,

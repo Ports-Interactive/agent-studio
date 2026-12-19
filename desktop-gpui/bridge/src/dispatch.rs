@@ -16,9 +16,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-#[cfg(not(target_family = "wasm"))]
-use studio_relay::Job;
-use studio_relay::{Error, EventCursor, JobStatus, Relay, Replica, job_target};
+use studio_relay::{Error, EventCursor, Job, JobStatus, Relay, Replica, job_target};
 
 #[cfg(not(target_family = "wasm"))]
 mod host;
@@ -298,7 +296,7 @@ async fn remote(
         let changed = if let Some(job) = first.take() {
             Ok(job)
         } else if ticket.signal.cancelled.swap(false, Ordering::AcqRel) {
-            relay.cancel(&op.id).await
+            stop_job(gate, relay, &op.id).await
         } else {
             relay.job(&op.id).await
         };
@@ -328,6 +326,40 @@ async fn remote(
             Err(e) => return Err(remote_error(gate, e)),
         }
         sleep(700).await;
+    }
+}
+
+/// A lost acknowledgement is ambiguous. Observe the same job until a
+/// definitive response arrives. Never repost a cancellation automatically.
+async fn stop_job(gate: &Gate, relay: &Relay, id: &str) -> studio_relay::Result<Job> {
+    let problem = match relay.cancel(id).await {
+        Ok(job) => return Ok(job),
+        Err(error) if error.session_ended() => return Err(error),
+        Err(error) => error,
+    };
+    if problem.transient() {
+        gate.post(Action::Failed(problem));
+    }
+    loop {
+        if !gate.active() || !relay.is_connected() {
+            return Err(Error::SignedOut);
+        }
+        match relay.job(id).await {
+            Ok(job) => {
+                if !job.cancel && !job.status.terminal() {
+                    gate.emit(BridgeEvent::CancelFailed {
+                        id: id.into(),
+                        error: format!("{problem} Try stopping it again."),
+                    });
+                }
+                return Ok(job);
+            }
+            Err(error) if error.transient() => {
+                gate.post(Action::Failed(error));
+                sleep(700).await;
+            }
+            Err(error) => return Err(error),
+        }
     }
 }
 
@@ -361,14 +393,19 @@ pub(crate) fn cancel(
             if let Err(e) =
                 crate::native::call(&client, "cancel_run", serde_json::json!({"runId":id})).await
             {
-                gate.emit(BridgeEvent::Error(e));
+                gate.emit(BridgeEvent::CancelFailed { id, error: e });
             }
             return;
         }
-        if let Some(relay) = relay
-            && let Err(error) = relay.cancel(&id).await
-        {
-            gate.emit(BridgeEvent::Error(remote_error(&gate, error)));
+        let result = match relay {
+            Some(relay) => stop_job(&gate, &relay, &id).await,
+            None => Err(Error::SignedOut),
+        };
+        if let Err(error) = result {
+            gate.emit(BridgeEvent::CancelFailed {
+                id,
+                error: remote_error(&gate, error),
+            });
         }
     })
 }

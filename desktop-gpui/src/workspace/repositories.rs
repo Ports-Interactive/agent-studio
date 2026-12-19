@@ -919,6 +919,30 @@ impl Studio {
             }
         }
     }
+    pub(super) fn remote_cancel_failed(
+        &mut self,
+        run: &str,
+        error: String,
+        cx: &mut Context<Self>,
+    ) {
+        let ws = self.ws_mut();
+        if let Some(task) = ws.running.get_mut(run) {
+            let Some(chat) = ws.store.owner(run) else {
+                return;
+            };
+            if !task.remote
+                || !task.stopping
+                || ws.store.get(chat).and_then(|row| row.active_run()) != Some(run)
+            {
+                return;
+            }
+            task.stopping = false;
+            if let Some(group) = ws.repos.index.of(chat) {
+                ws.repos.deleting.remove(&group.id);
+            }
+        }
+        self.warn(error, cx);
+    }
     fn cancel_delete_failed(
         &mut self,
         group: &str,

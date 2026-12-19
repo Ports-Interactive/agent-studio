@@ -107,7 +107,7 @@ async function tab(ctx, origin) {
   const phase = (value) => wait('phase', (e) => e.value === value);
   const access = (write = false) =>
     page.evaluate((write) => window.view.administration(write), write);
-  return { page, act, wait, phase, access };
+  return { page, act, wait, phase, access, pending };
 }
 
 async function check(engine) {
@@ -526,6 +526,40 @@ async function check(engine) {
     assert(joined(rebuilt));
     assert.equal(rebuilt.upsert.length, ids.length);
     await restored.page.close();
+    // Make one rejected submit and one accepted submit whose acknowledgement
+    // is interrupted. A held provider lets us independently lose and reject Stop.
+    const attempts = server.observeRuns();
+    const run = async (text) => {
+      const next = { ...original, id: randomUUID(), messages: [], title: 'Cancellation' };
+      return e.act({
+        op: 'run',
+        rows: [...rebuilt.upsert, next],
+        meta: rebuilt.meta,
+        preferences,
+        chat: next.id,
+        text,
+      });
+    };
+    server.fault = 'reject-run';
+    const denied = await run('Rejected');
+    assert.ok((await e.wait('finished', (item) => item.id === denied)).result.Err);
+    await assert.rejects(writer.call('v1/jobs/' + denied), /404/);
+    server.fault = 'lose-run';
+    const held = await run('[hold] Cancellation');
+    await host.wait('follow', (item) => item.id === held);
+    server.fault = 'reject-cancel';
+    await e.act({ op: 'cancel', id: held });
+    await e.wait('cancelFailed', (item) => item.id === held);
+    const running = await writer.call('v1/jobs/' + held);
+    assert.equal(running.status, 'running');
+    assert.equal(running.cancel, false);
+    server.fault = 'lose-cancel';
+    await e.act({ op: 'cancel', id: held });
+    assert.equal((await e.wait('finished', (item) => item.id === held)).result.Ok, 'cancelled');
+    assert.equal((await host.wait('finished', (item) => item.id === held)).status, 'cancelled');
+    assert(!e.pending.some((item) => item.kind === 'cancelFailed' && item.id === held));
+    assert.deepEqual(attempts, [denied, held]);
+    assert.equal(server.counts.get('POST /v1/jobs/' + held + '/cancel'), 2);
     const deletes = server.counts.get('DELETE /v1/browser-session') || 0;
     await e.page.evaluate(() => {
       window.view.act(JSON.stringify({ op: 'flush' }));

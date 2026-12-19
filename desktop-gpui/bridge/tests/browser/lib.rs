@@ -91,7 +91,9 @@ impl Viewer {
                 if args["op"] == "run" {
                     let run = store.start(
                         args["chat"].as_str().ok_or("Missing chat")?,
-                        Some(Input::from("CLI TEST MESSAGE 1")),
+                        Some(Input::from(
+                            args["text"].as_str().unwrap_or("CLI TEST MESSAGE 1"),
+                        )),
                         RunOptions::default(),
                         millis(),
                     )?;
@@ -194,6 +196,7 @@ impl Viewer {
             E::DraftsSaved(revision) => json!({"kind":"draftsSaved","revision":revision}),
             E::Full(chat) => json!({"kind":"full","chat":chat}),
             E::HydrationFailed { id, error } => json!({"kind":"failed","id":id,"message":error}),
+            E::CancelFailed { id, .. } => json!({"kind":"cancelFailed","id":id}),
             E::RunEvent { run_id, event } => json!({"kind":"event","id":run_id,"event":event}),
             E::Finished { run_id, result } => {
                 json!({"kind":"finished","id":run_id,"result":result})

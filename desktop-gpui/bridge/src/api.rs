@@ -155,6 +155,12 @@ pub enum BridgeEvent {
         run_id: String,
         result: Result<Value, String>,
     },
+    /// The stop request failed and the original operation is still active.
+    /// Retain the same run and allow another explicit cancellation.
+    CancelFailed {
+        id: String,
+        error: String,
+    },
     RequestEvent {
         id: String,
         event: Value,

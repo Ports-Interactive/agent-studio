@@ -686,6 +686,7 @@ impl Studio {
             Event::Finished { run_id, result } => {
                 self.signal(Signal::Finished(run_id, result), w, cx)
             }
+            Event::CancelFailed { id, error } => self.remote_cancel_failed(&id, error, cx),
             Event::RequestEvent { id, event } => {
                 if event["phase"].is_string() {
                     self.remote_login_event(&id, event, w, cx);

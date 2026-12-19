@@ -342,7 +342,10 @@ impl Work {
                 _=self.ticket.signal.changed.notified()=>{
                     if self.ticket.signal.cancelled.swap(false,Ordering::AcqRel)
                         && let Err(cause)=self.cancel(&method).await{
-                        self.gate.local(BridgeEvent::Error(cause));
+                        self.gate.local(BridgeEvent::CancelFailed {
+                            id: self.ticket.id.clone(),
+                            error: cause,
+                        });
                     }
                 }
             }

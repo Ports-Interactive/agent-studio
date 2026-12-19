@@ -51,8 +51,38 @@ export async function warnings({ out, press, shot, saved, input, state, until, t
   try {
     assert.deepEqual(await local(), []);
     stage(userFile, 50000);
+    // Only observe the estimate operator, never capture text input or
+    // replace the raster. The current Geist subset lacks this glyph.
+    if (page) await page.evaluate(() => {
+      const originals = [];
+      window.estimateInk = 0;
+      for (const ctx of [globalThis.CanvasRenderingContext2D, globalThis.OffscreenCanvasRenderingContext2D]) {
+        if (!ctx) continue;
+        const fill = ctx.prototype.fillText;
+        originals.push(() => { ctx.prototype.fillText = fill; });
+        ctx.prototype.fillText = function (text, ...args) {
+          const result = fill.call(this, text, ...args);
+          if (text === '≈' && !this.canvas.isConnected) {
+            const { width, height } = this.canvas;
+            const { data } = this.getImageData(0, 0, width, height);
+            for (let n = 3; n < data.length; n += 4) {
+              if (data[n]) window.estimateInk++;
+            }
+          }
+          return result;
+        };
+      }
+      window.restoreCanvas = () => originals.forEach((restore) => restore());
+    });
     await inspect(1, false);
     await shot('context-large');
+    if (page) {
+      const ink = await page.evaluate(() => {
+        window.restoreCanvas();
+        return window.estimateInk;
+      });
+      assert(ink > 0, 'The fallback canvas must paint the estimate operator');
+    }
     const before = await close(1);
     if (!before.draft) {
       await press('composer-text');

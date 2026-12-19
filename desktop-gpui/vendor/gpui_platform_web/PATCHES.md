@@ -2,6 +2,12 @@
 
 This directory contains the Rust sources, published Cargo manifest and Apache 2.0 license of gpui_platform_web 0.3.0. The upstream package records [revision 531fd5d](https://github.com/zed-industries/gpui/tree/531fd5df2f7fb9c6f8406f885c5254dfa5755ba9) and its registry checksum is `2d7d976cfb355527f06b3b5733649b0f0403dbf4187b8fb4c28bd2ce835cf5fa`. Cargo uses this copy via the application manifest’s patch section. The desktop platform is unchanged.
 
+## Mathematical symbols
+
+The default web fonts lack some operators, including ≈ before a Model context estimate. `src/canvas_fallback.rs` admits an independent Unicode math symbol to the extended fallback policy after checking emoji presentation. Only a missing glyph reaches the browser. Combining sequences and printable ASCII stay with the original shaping path.
+
+Windows WebKit has no OffscreenCanvas in the test harness. `src/canvas_text.rs` falls back to a detached document canvas for measure and raster operations, using the same font configuration and pixel extraction. The canvas is never added to the page. `tests/web_text.rs` includes the classifier tests in the desktop suite. Run the paired `--contexts --warnings` check for the drawn estimate.
+
 ## Preserve replacement text
 
 The hidden textarea mirrors a window around a GPUI selection. The old input listener trimmed a common prefix and suffix from the changed text, then replaced the entire selection with that shortened value. Selecting all of `{"not":"a theme"}` and inserting a theme beginning with `{"name"` lost the three characters `{"n` in Chromium. Diffing individual UTF-16 code units could also split emoji.

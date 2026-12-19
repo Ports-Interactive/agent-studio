@@ -146,6 +146,7 @@ features = [
     "DataTransfer",
     "DataTransferItem",
     "DataTransferItemList",
+    "CanvasRenderingContext2d",
     "Document",
     "DomRect",
     "DragEvent",

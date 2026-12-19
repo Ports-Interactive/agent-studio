@@ -1,3 +1,4 @@
+//! Agent Studio also handles individual mathematical symbols. See PATCHES.md.
 //! Eligibility only for independent, horizontal Canvas fallback of a complete
 //! extended grapheme. Callers must still check whether bundled shaping supplies
 //! the requested glyph and presentation; eligibility alone does not override it.
@@ -22,7 +23,7 @@ pub enum CanvasFontFallback {
     /// Use Canvas for eligible emoji, including missing text-presentation symbols.
     #[default]
     Emoji,
-    /// Also allow approximate independent rendering of eligible horizontal CJK text.
+    /// Also allow independent rendering of eligible horizontal CJK and math symbols.
     EmojiAndCjk,
 }
 
@@ -62,11 +63,22 @@ pub fn classify_canvas_fallback(grapheme: &str) -> Option<CanvasFallback> {
             is_emoji: false,
             emoji_presentation: false,
         })
-    } else {
-        classify_emoji(grapheme).map(|emoji_presentation| CanvasFallback {
+    } else if let Some(emoji_presentation) = classify_emoji(grapheme) {
+        Some(CanvasFallback {
             is_emoji: true,
             emoji_presentation,
         })
+    } else {
+        // Geist's web subset omits operators like ≈ in the token estimate.
+        // Only replace a missing, standalone symbol. Never split a combined
+        // expression or override a loaded font or emoji presentation.
+        let mut chars = grapheme.chars();
+        let base = chars.next()?;
+        (chars.next().is_none() && base.general_category() == GeneralCategory::MathSymbol)
+            .then_some(CanvasFallback {
+                is_emoji: false,
+                emoji_presentation: false,
+            })
     }
 }
 
@@ -277,6 +289,18 @@ mod tests {
                     "{text:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn math_fallback_keeps_symbol_and_cluster_boundaries() {
+        for text in ["≈", "∞", "∑", "≤", "∈", "≠"] {
+            let glyph = classify_canvas_fallback(text).expect("standalone math symbol");
+            assert!(!glyph.is_emoji && !glyph.emoji_presentation);
+            assert!(CanvasFontFallback::EmojiAndCjk.allows(glyph.is_emoji));
+        }
+        for text in ["≈\u{301}", "≤1", "∈\u{338}", "+", "=", "\u{338}"] {
+            assert_eq!(classify_canvas_fallback(text), None, "{text}");
         }
     }
 

@@ -1420,6 +1420,7 @@ try {
     assert(!fixture && !historyData, 'Requires a new synthetic workspace');
     const { nativeAccess } = await import('./native-access.mjs');
     await nativeAccess({ env, profile, out, pid, handle, input, shot, press, until,
+      raw: text => desktop.type(handle, text, 18),
       focused: async () => (await desktop.focused(handle)).some(w => w.window === handle),
       state: () => frame.state });
   } else if (process.argv.includes('--window')) {

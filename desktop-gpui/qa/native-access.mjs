@@ -23,6 +23,7 @@ const labels = [
   'Maximize window',
   'Close window',
   'Send message',
+  'Save template',
   'Appearance',
   'Close',
   'Cancel',
@@ -274,6 +275,22 @@ export async function nativeAccess(driver) {
     named(restored, 'Folder', 'ComboBox').focused,
     'Escape returns focus to the folder picker',
   );
+  // An unclosed placeholder invalidates the template even though the
+  // editor is still editable. The same button must recover on correction.
+  await press('templates');
+  await press('template-new');
+  await press('template-name');
+  assert(await driver.raw('Keyboard fixture'));
+  await press('template-body');
+  assert(await driver.raw('Plan {{topic'));
+  const incomplete = named(await observe('Unclosed field'), 'Save template');
+  assert.equal(incomplete.enabled, false, 'Unavailable template reports disabled through UIA');
+  assert(await driver.raw('}}'));
+  const complete = named(await observe('Closed field'), 'Save template');
+  assert(complete.enabled && complete.invoke, 'Correcting the template restores UIA activation');
+  await press('template-cancel');
+  await press('template-close');
+  await until((s) => !s.panel && s.controls.templates, 'Close template editor without saving');
   console.log(
     'Native AccessKit labels, InvokePattern, focus, modal isolation, Escape and caption map passed',
   );

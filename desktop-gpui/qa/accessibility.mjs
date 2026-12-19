@@ -263,6 +263,39 @@ async function test(engine) {
     }
     console.log(name, 'drawer, keyboard traversal, search, visible transcript and Escape passed');
 
+    await activate(button('Templates'));
+    await activate(button('New template'));
+    await focusInput('Template name');
+    await page.keyboard.insertText('Keyboard fixture');
+    await focusInput('Template text');
+    await page.keyboard.insertText('Plan {{topic');
+    const save = button('Save template');
+    const checkSave = async (enabled) => {
+      await wait(save);
+      await page.waitForFunction(
+        (enabled) => {
+          const control = document.querySelector('#gpui-accessibility [aria-label="Save template"]');
+          return !!control && (control.getAttribute('aria-disabled') !== 'true') === enabled;
+        },
+        enabled,
+      );
+      assert.equal(await save.isEnabled(), enabled);
+      const ax = await inspect();
+      if (ax)
+        assert(
+          ax.some((n) => n.name === 'Save template' && !n.disabled === enabled),
+          'The template action exposes its current availability in Chromium AX',
+        );
+    };
+    await checkSave(false);
+    await page.keyboard.insertText('}}');
+    await checkSave(true);
+    await activate(button('Cancel'));
+    await wait(button('New template'));
+    await page.keyboard.press('Escape');
+    await wait(open);
+    console.log(name, 'an incomplete template disables Save until corrected');
+
     await activate(open, 'click');
     const workflows = async () => {
       await activate(role('tab', 'Workflow'));

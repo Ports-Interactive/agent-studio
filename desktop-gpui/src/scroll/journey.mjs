@@ -1,7 +1,8 @@
 // Run only from workspace-native.mjs on its private desktop and loopback
 // relay. All authoring here belongs to a synthetic second computer.
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { setTimeout as pause } from 'node:timers/promises';
 import { testDevice } from '../../relay-client/tests/fixture.mjs';
 import { largeWorkspace } from '../../../tests/large-workspace.ts';
@@ -122,6 +123,35 @@ export async function seedReading(relay) {
     row('user', 'Two stops left.', 0),
     ...Array.from({ length: 6 }, (_, i) => pair('Local ' + i, 0)).flat(),
   ]);
+  // A genuine referenced image beside the first selectable line. All bytes
+  // and identifiers belong to this disposable, loopback-only test relay.
+  const image = await readFile(new URL('../../../static/icons/icon-192.png', import.meta.url));
+  const hash = createHash('sha256').update(image).digest('hex');
+  const origin = new URL(relay.origin);
+  assert.equal(origin.hostname, '127.0.0.1');
+  assert.equal(origin.protocol, 'http:');
+  const uploaded = await fetch(new URL('/v1/images/' + hash, origin), {
+    method: 'PUT',
+    body: image,
+    redirect: 'error',
+    headers: {
+      authorization: 'Bearer ' + relay.key,
+      'content-type': 'image/png',
+      'x-environment-id': peer.environment,
+      'x-studio-images': '1',
+    },
+  });
+  assert.equal(uploaded.status, 200, 'Store the synthetic transfer image');
+  assert.equal((await uploaded.json()).hash, hash);
+  code.messages[0].images = [
+    {
+      id: randomUUID(),
+      hash,
+      name: 'Station-map.png',
+      mediaType: 'image/png',
+      bytes: image.length,
+    },
+  ];
   const archived = largeWorkspace().conversations.map((c) => {
     c.id = randomUUID();
     c.archived = true;
@@ -147,7 +177,7 @@ export async function seedReading(relay) {
   };
 }
 
-export async function reading({ fixture: f, name, page, until, input, press, shot, send }) {
+export async function reading({ fixture: f, name, page, until, input, press, shot, send, type }) {
   const mobile = Boolean(page);
   if (page)
     await page.evaluate(() => {
@@ -437,7 +467,7 @@ export async function reading({ fixture: f, name, page, until, input, press, sho
     );
   }
   await shot('reading-follow');
-  if (page) await selectAcrossRows({ page, until, select, key, shot, f, name });
+  if (page) await selectAcrossRows({ page, until, select, key, shot, f, name, type });
   else await selectVisibleRows({ f, select, key, until, input, shot });
   if (page) {
     const { rotation } = await import('./rotation.mjs');

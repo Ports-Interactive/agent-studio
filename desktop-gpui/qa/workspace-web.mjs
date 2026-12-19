@@ -544,7 +544,7 @@ export async function exerciseViewer(desktop) {
       if (desktop.reading) {
         const { reading } = await import('../src/scroll/journey.mjs');
         await reading({
-          fixture: desktop.reading, page, name, until, press: button, shot: screen,
+          fixture: desktop.reading, page, name, until, press: button, shot: screen, type,
           send: async (prompt) => { await type(prompt); await button('submit'); },
         });
         assert.deepEqual(errors, []);

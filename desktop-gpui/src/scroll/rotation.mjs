@@ -4,10 +4,10 @@
 import assert from 'node:assert/strict';
 
 async function mirror(page) {
+  if (process.platform !== 'win32' || page.context().browser()?.browserType().name() !== 'webkit') {
+    throw Error('This diagnostic is exclusive to Windows Playwright WebKit');
+  }
   await page.evaluate(() => {
-    if (!navigator.platform.startsWith('Win') || navigator.vendor !== 'Apple Computer, Inc.') {
-      throw Error('This diagnostic is exclusive to Windows Playwright WebKit');
-    }
     const canvas = document.querySelector('canvas');
     const gl = canvas.getContext('webgl2');
     if (!gl) throw Error('WebGL2 required for the resize diagnostic');

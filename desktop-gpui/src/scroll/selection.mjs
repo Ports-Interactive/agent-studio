@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout as pause } from 'node:timers/promises';
 
-export async function selectAcrossRows({ page, until, press, select, key, shot, f, name }) {
+export async function selectAcrossRows({ page, until, select, key, shot, f, name, type }) {
   await page.evaluate(() => {
     window.readingCopies = [];
     Object.defineProperty(navigator, 'clipboard', {
@@ -71,10 +71,110 @@ export async function selectAcrossRows({ page, until, press, select, key, shot, 
     await page.keyboard.press('Escape');
     await until((s) => !s.reader.selected, 'Escape clears the transcript selection');
   }
+  async function dragPastEdge() {
+    const first = await edge('Home', 0);
+    const a = point(first, 0);
+    const [x, y, w, h] = first.reader.bounds;
+    await page.mouse.move(...a);
+    await page.mouse.down();
+    let reached;
+    try {
+      await page.mouse.move(a[0] + 22, a[1], { steps: 4 });
+      await until((s) => s.reader.selected, 'Start an edge drag');
+      await page.mouse.move(x + w * 0.6, y + h + 14, { steps: 9 });
+      const detached = await until(
+        (s) => s.feed.first >= 2 && s.reader.selected,
+        'Drag scrolls past the initial prompt',
+      );
+      reached = await until(
+        (s) => s.feed.first > detached.feed.first + 1 && s.reader.selected,
+        'A stationary pointer keeps selecting past the edge',
+      );
+    } finally {
+      await page.mouse.up();
+    }
+    await pause(300);
+    const released = await state();
+    assert(released.feed.first >= reached.feed.first);
+    const value = await copied();
+    assert(
+      value.includes('Station 2. The sampling station was quiet.'),
+      'Retain a full answer between the two endpoints',
+    );
+    await pause(400);
+    assert(
+      Math.abs((await state()).feed.position - released.feed.position) < 2,
+      'Mouse-up stops selection scrolling',
+    );
+    await page.keyboard.press('Escape');
+    await until((s) => !s.reader.selected, 'Release the edge selection');
+  }
+
+  async function touchSelect() {
+    if (name !== 'chromium') return;
+    const session = await page.context().newCDPSession(page);
+    try {
+      const first = await edge('Home', 0);
+      const a = point(first, 0);
+      const b = point(
+        await until((s) => point(s, 1, true), 'The first answer is selectable'),
+        1,
+        true,
+      );
+      const touch = (type, point) =>
+        session.send('Input.dispatchTouchEvent', {
+          type,
+          touchPoints: point ? [{ x: point[0], y: point[1], id: 1 }] : [],
+        });
+      await touch('touchStart', [a[0] + 12, a[1]]);
+      try {
+        await until((s) => s.reader.selected, 'Long press chooses a word', 6500);
+        for (let i = 1; i <= 6; i++) {
+          await touch('touchMove', [
+            a[0] + 12 + ((b[0] - a[0] - 12) * i) / 6,
+            a[1] + ((b[1] - a[1]) * i) / 6,
+          ]);
+          await pause(48);
+        }
+      } finally {
+        await touch('touchEnd');
+      }
+      await pause(260);
+      const after = await until(
+        (s) => s.reader.selected,
+        'Text selection persists after a touch drag',
+      );
+      assert(
+        Math.abs(after.feed.position - first.feed.position) < 2,
+        'Long press drag selects instead of panning',
+      );
+      await shot('reading-touch');
+      const value = await copied();
+      assert(
+        value.includes('measurements for station 1.') && value.includes('Station 1.'),
+        'Touch range spans prompt and answer',
+      );
+      await page.keyboard.press('Escape');
+      await until((s) => !s.reader.selected, 'Dismiss the editing menu and clear selection');
+    } finally {
+      await session.detach();
+    }
+  }
   await select(f.long);
   await selectFromTo('Home', 'End');
+  await dragPastEdge();
+  console.log(name, 'Edge selection crossed rows');
+  await touchSelect();
+  if (name === 'chromium') console.log(name, 'Touch selection crossed rows');
   await selectFromTo('End', 'Home');
   await select(f.code);
+  const attachment = f.code.messages[0].images[0];
+  await edge('Home', 0);
+  await until(
+    (s) => s.pictures > 0 && s.controls['image-' + attachment.id],
+    'Actual image beside the first selectable line',
+  );
+  await shot('reading-image');
   const first = await edge('Home', 0);
   const a = point(first, 0);
   await page.mouse.move(...a);
@@ -100,8 +200,15 @@ export async function selectAcrossRows({ page, until, press, select, key, shot, 
   ])
     assert(value.includes(line), 'Skipped adjacent turns must not be paired or dropped');
   assert(!value.includes('hidden-image') && !value.includes('**') && !value.includes('~~~'));
+  assert(!value.includes(attachment.hash) && !value.includes(attachment.name));
   await select(f.latest);
   assert(!(await state()).reader.selected, 'Selections belong to the selected chat');
+  const composer = 'Transfer from a local train';
+  await type(composer);
+  await page.keyboard.press('Control+a');
+  assert.equal(await copied(), composer, 'Composer selection owns its own clipboard');
+  await page.keyboard.press('Backspace');
+  await until((s) => !s.draft, 'Remove the test draft');
   console.log(
     name,
     'virtual forward/backward selection, Markdown, code, image exclusion and Escape passed',

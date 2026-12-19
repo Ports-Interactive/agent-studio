@@ -3,33 +3,42 @@
 // and pointer moving off before release, as in tests/motion.spec.ts.
 import assert from 'node:assert/strict';
 
+import { createRequire } from 'node:module';
+const { PNG } = createRequire(import.meta.url)('playwright-core/lib/utilsBundle');
+
 async function glyphRadius(page, box) {
   const [x, y, w, h] = box;
-  const clip = { x: x + w / 2 - 12, y: y + h / 2 - 7, width: 24, height: 14 };
-  const png = await page.screenshot({ clip });
-  return page.evaluate(async (data) => {
-    const image = new Image();
-    image.src = 'data:image/png;base64,' + data;
-    await image.decode();
-    const canvas = document.createElement('canvas');
-    const { width, height } = image;
-    canvas.width = width;
-    canvas.height = height;
-    const brush = canvas.getContext('2d');
-    brush.drawImage(image, 0, 0);
-    const rgba = brush.getImageData(0, 0, width, height).data;
+  const viewport = page.viewportSize();
+  // WebKit on Windows returns CSS-sized captures in phone emulation even with
+  // a larger drawing buffer. Its screenshot clip uses another coordinate space.
+  // Read actual presented pixels and calibrate against the current viewport.
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const { width, height, data } = PNG.sync.read(await page.screenshot());
+    const sx = width / viewport.width,
+      sy = height / viewport.height;
+    const x0 = Math.round((x + w / 2 - 12) * sx),
+      y0 = Math.round((y + h / 2 - 7) * sy);
+    const x1 = Math.round((x + w / 2 + 12) * sx),
+      y1 = Math.round((y + h / 2 + 7) * sy);
+    assert(x0 >= 0 && x1 <= width && y0 >= 0 && y1 <= height, 'Visible grip');
+    const green = (i, j) => data[4 * (j * width + i) + 1];
+    const bg = green(x0, y0);
     let n = 0,
       s = 0,
       s2 = 0;
-    for (let i = 0; i < rgba.length; i += 4) {
-      const v = Math.max(0, rgba[i + 1] - rgba[1] - 2),
-        x = (i / 4) % width;
-      n += v;
-      s += x * v;
-      s2 += x * x * v;
+    for (let j = y0; j < y1; j++) {
+      for (let i = x0; i < x1; i++) {
+        const v = Math.max(0, green(i, j) - bg - 2),
+          dx = (i - x0) / sx;
+        n += v;
+        s += dx * v;
+        s2 += dx * dx * v;
+      }
     }
-    return n ? Math.sqrt(s2 / n - (s / n) ** 2) : 0;
-  }, png.toString('base64'));
+    if (n) return Math.sqrt(s2 / n - (s / n) ** 2);
+    await page.waitForTimeout(280);
+  }
+  return 0;
 }
 
 export async function exerciseMotion({ page, until, shot, tail, send }) {
@@ -56,6 +65,7 @@ export async function exerciseMotion({ page, until, shot, tail, send }) {
         'Unchanged tap target while pressed',
       );
       const ratio = held / atRest;
+      console.log('Ellipsis', JSON.stringify({ box, reduced, atRest, held, ratio }));
       assert(
         reduced ? Math.abs(ratio - 1) < 0.024 : ratio > 0.86 && ratio < 0.99,
         'Expected ' + (reduced ? 'steady' : 'pressed') + ' ellipsis, actual ratio ' + ratio,

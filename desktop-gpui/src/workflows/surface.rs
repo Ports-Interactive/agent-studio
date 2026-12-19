@@ -839,7 +839,7 @@ impl Render for Surface {
                     .enumerate()
                     .filter(|(_, c)| visible.intersects(c.bounds()))
                     .map(|(i, card)| {
-                        self.card_view(card, visible, cx)
+                        self.card_view(card, i, visible, cx)
                             .children(self.marks.item("card", i))
                     }),
             );

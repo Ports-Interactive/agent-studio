@@ -132,9 +132,13 @@ impl Workspace {
             return;
         };
         view.update(cx, |v, cx| {
-            for chat in items {
-                if !self.store.is_light(&chat.id) {
-                    v.set_chat(chat.clone(), !self.repos.index.listed(&chat.id), cx)
+            for item in items {
+                // The run document and its workers arrive on independent
+                // feeds. A missing worker can show up later as a projection.
+                // Use the version the store accepted, including newer edits
+                // that may have overtaken this save or poll.
+                if let Some(chat) = self.store.snapshot(&item.id) {
+                    v.set_chat(chat, !self.repos.index.listed(&item.id), cx)
                 }
             }
         });
@@ -175,7 +179,21 @@ impl Studio {
             }
         })
         .detach();
-        cx.observe(&view, |_, _, cx| cx.notify()).detach();
+        cx.observe(&view, |s, view, cx| {
+            let ws = s.ws();
+            if ws.workflow_view().is_some_and(|current| current == &view)
+                && ws
+                    .workflow_notice
+                    .as_ref()
+                    .is_some_and(|(id, _, _)| s.showing_run(id, cx))
+            {
+                // The alert can arrive one index update before the new run.
+                // Consume only the matching banner, leaving other runs alone.
+                s.ws_mut().workflow_notice = None;
+            }
+            cx.notify();
+        })
+        .detach();
         #[cfg(not(target_family = "wasm"))]
         if let Err(e) = service.send(Action::Sync(ws.store.seed())) {
             self.warn(e, cx);
@@ -308,6 +326,15 @@ impl Studio {
         })
         .detach();
     }
+    fn showing_run(&self, run_id: &str, cx: &App) -> bool {
+        let ws = self.ws();
+        ws.page == Page::Chats
+            && ws.workflow_mode()
+            && !ws.screen_open()
+            && ws
+                .workflow_view()
+                .is_some_and(|v| v.read(cx).run_id() == Some(run_id))
+    }
     fn workflow_alert(
         &mut self,
         run_id: String,
@@ -315,19 +342,24 @@ impl Studio {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.ws().workflow_mode()
-            && self
-                .ws()
-                .workflow_view()
-                .is_some_and(|v| v.read(cx).run_id() == Some(&run_id))
-            && self.alert_foreground(w)
-        {
+        let visible = self.showing_run(&run_id, cx);
+        if visible && self.alert_foreground(w) {
             return;
         }
         #[cfg(not(target_family = "wasm"))]
         self.notify_workflow(&run_id, json!(&alert), w, cx);
-        self.ws_mut().workflow_notice = Some((run_id, alert.title, alert.text));
-        cx.notify();
+        // An incoming index carries recent receipts from other devices,
+        // even for runs that were already complete when this viewer joined.
+        // Keep foreground notices for subsequent changes to known runs.
+        if !visible
+            && self
+                .ws()
+                .workflow_view()
+                .is_some_and(|v| v.read(cx).summary(&run_id).is_some())
+        {
+            self.ws_mut().workflow_notice = Some((run_id, alert.title, alert.text));
+            cx.notify();
+        }
     }
     fn flow_event(&mut self, e: Event, w: &mut Window, cx: &mut Context<Self>) {
         match e {
@@ -435,10 +467,9 @@ impl Studio {
         let Some(view) = ws.workflow_view().cloned() else {
             return;
         };
-        if ws.store.is_light(id) {
-            self.hydrate(id.into(), cx);
-            return;
-        }
+        // Playback reads the reply text, questions and form metadata, all
+        // retained in a light chat. Opening the conversation itself still
+        // loads its complete history through activate_selection.
         view.update(cx, |v, cx| match ws.store.snapshot(id) {
             Some(chat) => v.set_chat(chat, !ws.repos.index.listed(id), cx),
             None => v.chat_unavailable(id, cx),

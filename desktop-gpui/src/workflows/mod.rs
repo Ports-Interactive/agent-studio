@@ -139,7 +139,30 @@ struct Page {
 struct PageSize {
     width: f32,
     side: Option<f32>,
-    drag: Option<(f32, f32)>,
+    touched: bool,
+    grip: FocusHandle,
+    drag: Option<PanelDrag>,
+}
+#[derive(Clone, Copy)]
+struct PanelDrag {
+    origin: f32,
+    width: f32,
+    previous: Option<f32>,
+}
+impl PageSize {
+    fn cancel(&mut self) -> bool {
+        if let Some(drag) = self.drag.take() {
+            self.side = drag.previous;
+            return true;
+        }
+        false
+    }
+}
+#[derive(Clone, Copy, Default)]
+struct RunPicker {
+    count: usize,
+    active: bool,
+    motion: bool,
 }
 pub struct Workflows {
     marks: probe::Marks,
@@ -175,6 +198,7 @@ pub struct Workflows {
     modal_fields: Fields,
     scroll: ScrollHandle,
     list: Entity<Picker>,
+    run_picker: std::rc::Rc<std::cell::Cell<RunPicker>>,
     welcome_focus: [FocusHandle; 2],
     error: String,
     service_error: String,
@@ -186,19 +210,53 @@ impl Workflows {
         let sidebar = cx.new(|cx| Sidebar::new(w, cx));
         let surface = cx.new(Surface::new);
         let conversion = cx.new(navigation::Convert::new);
+        let run_picker = std::rc::Rc::new(std::cell::Cell::new(RunPicker::default()));
+        let face = run_picker.clone();
+        let mark = run_picker.clone();
         let list = cx.new(|cx| {
             Picker::new("Runs", w, cx)
+                .width(320.)
                 .align_end(true)
                 .placeholder("Runs")
                 .fallback_to_first(false)
                 .heading("Search runs")
                 .searchable(true)
-                .render_trigger(|_, _| {
+                .render_leading(move |choice| {
+                    let p = palette();
+                    let glyph = choice.icon.unwrap_or("circle-stop");
+                    let tint = match glyph {
+                        "circle-play" => {
+                            return spinning(mark.get().motion, p.accent_text).into_any_element();
+                        }
+                        "message-circle-question-mark" | "circle-pause" => p.orange,
+                        "circle-check" => p.green,
+                        "circle-x" => p.alert,
+                        _ => p.muted,
+                    };
+                    icon(glyph, 15., tint).into_any_element()
+                })
+                .render_trigger(move |selected, open| {
+                    let p = palette();
+                    let state = face.get();
+                    let caption = selected
+                        .map_or_else(|| format!("Runs · {}", state.count), |c| c.name.to_string());
                     row()
                         .gap(zoom_px(6.))
-                        .child(icon("clock", 15., palette().sub))
-                        .child(label("Runs", 13., palette().txt))
-                        .child(icon("chevron-down", 13., palette().muted))
+                        .max_w(ui_px(184.))
+                        .min_w_0()
+                        .map(|d| {
+                            if state.active {
+                                d.child(spinning(state.motion, p.accent_text).size(control_px(15.)))
+                            } else {
+                                d.child(icon("rotate-ccw-clock", 15., p.sub))
+                            }
+                        })
+                        .child(label(caption, 13., p.txt).min_w_0().truncate())
+                        .child(icon(
+                            if open { "chevron-up" } else { "chevron-down" },
+                            13.,
+                            p.muted,
+                        ))
                         .into_any_element()
                 })
         });
@@ -221,8 +279,15 @@ impl Workflows {
             },
         )
         .detach();
+        cx.subscribe(&list, |s, _, _: &controls::Opened, cx| {
+            // Refresh elapsed times on demand, even after a long period
+            // with no change to the run or the workspace index.
+            s.update_runs(cx);
+        })
+        .detach();
         cx.subscribe_in(&list, w, |s, _, event: &Picked, w, cx| {
-            s.open(&event.id, w, cx)
+            s.navigate(&event.id, true, w, cx);
+            s.show(cx)
         })
         .detach();
         let store = Store::device();
@@ -238,12 +303,13 @@ impl Workflows {
                 {
                     s.prefs = Preferences(value);
                 }
-                if s.size.side.is_none()
+                if !s.size.touched
+                    && s.size.drag.is_none()
                     && let Ok(Some(value)) = width
                 {
                     s.size.side = value
                         .as_f64()
-                        .filter(|n| n.is_finite() && *n > 0.)
+                        .filter(|n| n.is_finite() && *n >= 300.)
                         .map(|n| n as f32);
                 }
                 cx.notify();
@@ -263,6 +329,8 @@ impl Workflows {
             size: PageSize {
                 width: 0.,
                 side: None,
+                touched: false,
+                grip: cx.focus_handle(),
                 drag: None,
             },
             drafts: HashMap::new(),
@@ -288,6 +356,7 @@ impl Workflows {
             modal_fields: Fields::default(),
             scroll: ScrollHandle::new(),
             list,
+            run_picker,
             welcome_focus: [cx.focus_handle(), cx.focus_handle()],
             error: String::new(),
             service_error: String::new(),
@@ -315,6 +384,25 @@ impl Workflows {
     }
     pub fn current(&self) -> Option<&WorkflowSummary> {
         self.summary(&self.page.id)
+    }
+    pub fn page_title<'a>(&'a self, active: Option<&'a Chat>) -> &'a str {
+        if self.chat_open()
+            && let Some(chat) = active
+            && self.page.chat.as_ref() == Some(&chat.id)
+            && self.chat_role(&chat.id).is_some_and(|r| r.read_only)
+        {
+            return &chat.title;
+        }
+        if let Some(summary) = self.current() {
+            return &summary.title;
+        }
+        if !self.page.root.is_empty() {
+            return "Workflow";
+        }
+        match self.page.scratch {
+            Some(Kind::Dynamic) => "New dynamic workflow",
+            _ => "New workflow",
+        }
     }
     pub fn document_id(&self) -> Option<&str> {
         (!self.page.root.is_empty()).then_some(&self.page.root)

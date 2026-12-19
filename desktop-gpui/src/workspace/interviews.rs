@@ -571,16 +571,25 @@ impl Studio {
                     self.chat_size,
                     self.motion && m.running(),
                 );
-                out.push(div().w_full().min_w_0().child(interview::proposed_plan(
-                    SharedString::from(id),
-                    text,
-                    plan["complete"] == true,
-                    m.running(),
-                    plan["truncated"] == true,
-                )));
+                out.push(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .when_some(self.ws().inspect.as_ref(), |d, probe| {
+                            d.relative().child(probe.bounds("proposed-plan".into()))
+                        })
+                        .child(interview::proposed_plan(
+                            SharedString::from(id),
+                            text,
+                            plan["complete"] == true,
+                            m.running(),
+                            plan["truncated"] == true,
+                        )),
+                );
             }
         }
         if !m.list("proposedPlans").is_empty()
+            && !self.ws().worker_for(owner, cx)
             && self
                 .ws()
                 .store
@@ -601,7 +610,9 @@ impl Studio {
                         true,
                         cx,
                         move |s, w, cx| {
-                            if s.ws().active != id && !s.comparison_visible(&id) {
+                            if s.ws().worker_for(&id, cx)
+                                || s.ws().active != id && !s.comparison_visible(&id)
+                            {
                                 return;
                             }
                             match s.check_send(&id).and_then(|_| {

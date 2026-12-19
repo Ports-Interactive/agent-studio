@@ -31,7 +31,7 @@ impl Data {
             by_card,
         }
     }
-    fn count(&self, filter: Option<&str>) -> usize {
+    pub(super) fn count(&self, filter: Option<&str>) -> usize {
         filter.map_or(self.entries.len(), |id| {
             self.by_card.get(id).map_or(0, Vec::len)
         })
@@ -89,6 +89,9 @@ impl Default for Playback {
     }
 }
 impl Playback {
+    pub fn has_requests(&self) -> bool {
+        !self.waiting.is_empty()
+    }
     pub fn hide(&self, cx: &mut App) {
         for e in self.forms.values() {
             e.update(cx, |v, cx| v.close(cx))
@@ -184,7 +187,16 @@ impl Playback {
         cx: &mut Context<Workflows>,
     ) {
         self.sync = false;
-        self.waiting.clear();
+        // A prior long answer can leave the next question below the
+        // current scroll offset. Preserve the offset while editing the
+        // same request, reset it only when the leading request changes.
+        let previous = self.waiting.drain(..).find_map(|item| {
+            if let Waiting::Form(id) = item {
+                Some(id)
+            } else {
+                None
+            }
+        });
         for (index, q) in data
             .run
             .questions
@@ -253,6 +265,16 @@ impl Playback {
                 }
             }
         }
+        let first = self.waiting.iter().find_map(|item| {
+            if let Waiting::Form(id) = item {
+                Some(id)
+            } else {
+                None
+            }
+        });
+        if first != previous.as_ref() {
+            self.at.set_offset(point(px(0.), px(0.)));
+        }
         let left: HashSet<_> = self
             .waiting
             .iter()
@@ -275,10 +297,7 @@ impl Playback {
     }
 }
 fn span(start: &str, end: Option<&str>) -> String {
-    let now = end
-        .and_then(|e| e.parse::<jiff::Timestamp>().ok())
-        .map_or_else(millis, |t| t.as_millisecond().max(0) as u64);
-    elapsed(start, now)
+    labels::duration(start, end, millis())
 }
 fn heading_bar(name: &str) -> Div {
     row()
@@ -392,8 +411,8 @@ impl Workflows {
             .gap(zoom_px(8.))
             .rounded(radius(10.))
             .border_1()
-            .border_color(rgb(p.strong))
-            .bg(rgb(p.layer))
+            .border_color(rgba(token_rgba("accent-border")))
+            .bg(rgba(token_rgba("accent-soft")))
             .when(!caption.is_empty(), |d| {
                 d.child(heading(caption.to_owned(), 13., p.txt))
             })
@@ -404,11 +423,17 @@ impl Workflows {
             ))
             .child(buttons)
     }
-    fn waiting(&self, data: &Data, cx: &Context<Self>) -> Option<Stateful<Div>> {
+    fn waiting(&self, data: &Data, short: bool, cx: &Context<Self>) -> Option<Stateful<Div>> {
         if self.playback.waiting.is_empty() {
             return None;
         }
-        let mut body = col().w_full().gap(zoom_px(9.)).p(zoom_px(10.));
+        let mut body = col()
+            .w_full()
+            .flex_none()
+            .gap(zoom_px(8.))
+            .px(zoom_px(14.))
+            .py(zoom_px(12.));
+        let mut worker = 0;
         for item in &self.playback.waiting {
             match item {
                 Waiting::Form(key) => {
@@ -418,19 +443,30 @@ impl Workflows {
                 }
                 Waiting::Agent(id, name) => {
                     let key = id.clone();
-                    body =
-                        body.child(
-                            heading_bar(name).child(
+                    body = body.child(
+                        row()
+                            .w_full()
+                            .min_w_0()
+                            .gap(zoom_px(8.))
+                            .child(
+                                heading(name.clone(), 12., palette().sub)
+                                    .min_w_0()
+                                    .flex_1()
+                                    .truncate(),
+                            )
+                            .child(
                                 glyph_button(
                                     SharedString::from(format!("asks-{key}")),
-                                    "Open chat",
+                                    format!("Open the chat of {name}"),
                                     "message-square",
                                 )
+                                .children(self.marks.item("worker", worker))
                                 .on_click(cx.listener(
                                     move |_, _, _, cx| cx.emit(Event::OpenChat(key.clone())),
                                 )),
                             ),
-                        );
+                    );
+                    worker += 1;
                 }
                 Waiting::Confirmation(i) => {
                     if let Some(q) = data.run.questions.get(*i) {
@@ -446,10 +482,11 @@ impl Workflows {
                 .aria_label("Waiting for you")
                 .relative()
                 .w_full()
-                // A typical three-option question with free text and actions
-                // fills most of a short desktop panel as well as a phone.
-                // Keep the remaining history independently scrollable.
-                .max_h(relative(0.8))
+                // Reserve room for the run overview and timeline. A long
+                // interview scrolls independently of both.
+                .max_h(relative(if short { 0.85 } else { 0.55 }))
+                .bg(rgba(token_rgba("warning-soft")).opacity(0.45))
+                .children(self.marks.at("waiting"))
                 .flex_none()
                 .border_b_1()
                 .border_color(rgb(palette().line))
@@ -457,6 +494,8 @@ impl Workflows {
                     div()
                         .id("workflow-response-scroll")
                         .w_full()
+                        .max_h_full()
+                        .relative()
                         .min_h_0()
                         .track_scroll(&self.playback.at)
                         .overflow_y_scroll()
@@ -467,6 +506,7 @@ impl Workflows {
     }
     pub(super) fn history_panel(
         &mut self,
+        narrow: bool,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -478,7 +518,8 @@ impl Workflows {
         let filter = self.page.pane.selected();
         self.playback.count(1 + data.count(filter), filter);
         let mut header = heading_bar("History")
-            .px(zoom_px(12.))
+            .pl(zoom_px(14.))
+            .pr(zoom_px(8.))
             .py(zoom_px(8.))
             .flex_none();
         if let Some(key) = filter {
@@ -500,25 +541,32 @@ impl Workflows {
             header = header.child(
                 command(
                     "clear-filter",
-                    "Clear history filter",
+                    "Show the whole history",
                     ButtonKind::Secondary,
                 )
                 .gap(zoom_px(5.))
                 .min_h(control_px(28.))
                 .px(zoom_px(7.))
-                .child(label(name.to_owned(), 12., p.sub).truncate())
+                .min_w_0()
+                .children(self.marks.at("clear-filter"))
+                .child(label(name.to_owned(), 12., p.sub).min_w_0().truncate())
                 .child(icon("x", 13., p.sub))
                 .on_click(cx.listener(|s, _, _, cx| s.panel(Pane::History(None), cx))),
             );
         }
         let header = header.child(
             glyph_button("close-history", "Close the history", "x")
+                .size(control_px(32.))
                 .children(self.marks.at("close-history"))
                 .on_click(cx.listener(|s, _, _, cx| s.panel(Pane::Closed, cx))),
         );
+        let short = w.viewport_size().height < control_px(580.);
+        let compact = narrow && !self.playback.has_requests();
         let entity = cx.entity();
         let rows = gpui_kit::list(self.playback.scroll.clone(), move |index, _, cx| {
-            entity.update(cx, |s, cx| s.history_row(index, cx).into_any_element())
+            entity.update(cx, |s, cx| {
+                s.history_row(index, compact, cx).into_any_element()
+            })
         })
         .size_full();
         let history = div()
@@ -534,17 +582,19 @@ impl Workflows {
                 .min_h_0()
                 .overflow_hidden()
                 .bg(rgb(p.sheet))
-                .rounded(radius(11.))
+                .rounded(radius(12.))
                 .border_1()
                 .border_color(rgb(p.line))
                 .child(header)
                 .child(rule())
-                .children(self.waiting(&data, cx))
+                .relative()
+                .children(self.marks.at("history-sheet"))
+                .children(self.waiting(&data, short, cx))
                 .child(history)
                 .into_any_element(),
         )
     }
-    fn history_row(&mut self, index: usize, cx: &mut Context<Self>) -> Div {
+    fn history_row(&mut self, index: usize, compact: bool, cx: &mut Context<Self>) -> Div {
         let Some(data) = self.data.clone() else {
             return div();
         };
@@ -558,7 +608,12 @@ impl Workflows {
         let expanded = self.playback.opened.contains(&entry.id);
         let id = entry.id.clone();
         let card = entry.card.clone();
-        let entry_time = local_time(&entry.at, millis(), self.catalog.timezone());
+        let running = entry.state == cards::State::Running;
+        let entry_time = if running {
+            span(&entry.at, None)
+        } else {
+            local_time(&entry.at, millis(), self.catalog.timezone())
+        };
         if let Some(step) = entry.activation(&data.run) {
             for output in [step.input.as_ref(), step.output.as_ref()]
                 .into_iter()
@@ -573,51 +628,62 @@ impl Workflows {
             self.need_chat(chat, cx);
         }
         let detail = entry.line(&data.run, |id| self.chats.get(id).map(AsRef::as_ref));
-        let mut description = col().min_w_0().flex_1().gap(zoom_px(2.)).child(
+        let mut description = col().min_w_0().flex_1().child(
             row()
-                .gap(zoom_px(5.))
-                .child(icon(glyph(&entry.icon), 13., p.sub))
-                .child(
-                    label(entry.title.clone(), 13., p.txt)
-                        .font_weight(FontWeight::MEDIUM)
-                        .min_w_0()
-                        .truncate(),
-                )
+                .gap(zoom_px(6.))
+                .child(label(entry.title.clone(), 12., p.sub).min_w_0().truncate())
                 .when_some(entry.item, |d, item| {
                     d.child(label(format!("Item {item}"), 11., p.muted))
                 })
                 .when(entry.again > 0, |d| d.child(label("Again", 11., p.muted))),
         );
         if !detail.is_empty() {
-            description = description.child(label(detail.into_owned(), 12., p.sub).truncate());
+            let tint = if entry.state == cards::State::Failed {
+                p.alert
+            } else {
+                p.muted
+            };
+            description = description.child(label(detail.into_owned(), 11., tint).truncate());
         }
         let button = command(("timeline", number), entry.title.clone(), ButtonKind::Quiet)
             .w_full()
             .aria_expanded(expanded)
-            .gap(zoom_px(7.))
-            .p(zoom_px(8.))
+            .children(self.marks.item("entry", number))
+            .when(expanded, |d| {
+                d.children(self.marks.item("expanded", number))
+            })
+            .gap(zoom_px(if compact { 4. } else { 8. }))
+            .p(zoom_px(if compact { 3. } else { 6. }))
+            .min_h(control_px(34.))
             .justify_start()
+            .items_start()
             .child(
-                label((number + 1).to_string(), 11., p.muted)
-                    .min_w(ui_px(20.))
+                label((number + 1).to_string(), 11., p.dim)
+                    .w(ui_px(22.))
+                    .text_right()
                     .flex_none(),
             )
-            .child(description)
-            .child(label(entry_time, 11., p.muted).flex_none())
-            .child(ui::status_mark(
-                entry.state,
-                control_px(14.),
-                !cx.reduce_motion(),
-            ))
-            .child(icon(
-                if expanded {
-                    "chevron-down"
+            .child(icon(glyph(&entry.icon), 13., p.muted).mt(ui_px(2.)))
+            .map(|d| {
+                let stamp =
+                    label(entry_time, 11., if running { p.accent_text } else { p.dim }).flex_none();
+                if compact {
+                    d.child(description.child(stamp))
                 } else {
-                    "chevron-right"
-                },
-                12.,
-                p.muted,
-            ))
+                    d.child(description).child(stamp)
+                }
+            })
+            .child(
+                center()
+                    .size(control_px(13.))
+                    .mt(ui_px(2.))
+                    .flex_none()
+                    .child(ui::status_mark(
+                        entry.state,
+                        control_px(13.),
+                        !cx.reduce_motion(),
+                    )),
+            )
             .on_click(cx.listener(move |s, _, _, cx| {
                 if !s.playback.opened.remove(&id) {
                     s.playback.opened.insert(id.clone());
@@ -628,7 +694,11 @@ impl Workflows {
                 s.playback.scroll.remeasure();
                 cx.notify();
             }));
-        let mut body = col().w_full().px(zoom_px(7.)).pb(zoom_px(4.)).child(button);
+        let mut body = col()
+            .w_full()
+            .px(zoom_px(8.))
+            .when(index == 1, |d| d.pt(zoom_px(10.)))
+            .child(button);
         if expanded {
             body = body.child(self.details(&data, entry, cx))
         }
@@ -683,15 +753,48 @@ impl Workflows {
     fn overview(&self, data: &Data, cx: &Context<Self>) -> Div {
         let run = &data.run;
         let p = palette();
-        let mut body = col().gap(zoom_px(9.)).w_full().min_w_0().p(zoom_px(13.));
+        let mut body = col()
+            .gap(zoom_px(8.))
+            .w_full()
+            .min_w_0()
+            .px(zoom_px(14.))
+            .py(zoom_px(12.))
+            .border_b_1()
+            .border_color(rgb(p.line));
         if let Some(mission) = &run.mission {
             body = body.child(self.long("goal".into(), &mission.text, true, cx));
         }
         for (i, (name, value)) in run.inputs.iter().enumerate() {
-            body = body.child(fields::group(
-                name,
-                self.long(format!("input-{i}"), value, false, cx),
-            ));
+            if value.contains('\n') || value.chars().nth(36).is_some() {
+                body = body.child(fields::group(
+                    name,
+                    self.long(format!("input-{i}"), value, false, cx),
+                ));
+            } else {
+                body = body.child(
+                    row()
+                        .w_full()
+                        .items_start()
+                        .min_w_0()
+                        .gap(zoom_px(12.))
+                        .child(
+                            label(name.clone(), 11., p.muted)
+                                .max_w(relative(0.45))
+                                .min_w_0(),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .text_size(ui_px(11.))
+                                .text_color(rgb(p.txt))
+                                .child(SelectableText::new(
+                                    SharedString::from(format!("history-input-{i}")),
+                                    value.clone(),
+                                )),
+                        ),
+                );
+            }
         }
         if !run.active()
             && let Some(output) = &run.output
@@ -707,24 +810,27 @@ impl Workflows {
         let start = local_time(&run.started_at, millis(), self.catalog.timezone());
         let duration = span(&run.started_at, run.ended_at.as_deref());
         let driver = dialog::driver_summary(&self.catalog, &run.driver);
-        let mut meta = row().w_full().gap(zoom_px(7.)).child(
+        let mut meta = row().w_full().flex_wrap().gap(zoom_px(4.)).child(
             label(
                 join([start.as_str(), duration.as_str(), driver.as_str()]),
-                12.,
+                11.,
                 p.muted,
             )
-            .flex_1()
             .min_w_0(),
         );
         if run.active() && self.catalog.drivers().next().is_some() {
             meta = meta.child(
-                glyph_button("run-driver", "Where it runs", "laptop").on_click(cx.listener(
-                    |s, _, w, cx| {
+                command("run-driver", "Change where it runs", ButtonKind::Quiet)
+                    .text_color(rgb(p.accent_text))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(ui_px(11.))
+                    .child("Change")
+                    .children(self.marks.at("change-driver"))
+                    .on_click(cx.listener(|s, _, w, cx| {
                         if let Some(data) = &s.data {
                             s.dialog(Dialog::RunDriver(data.run.driver.clone()), w, cx)
                         }
-                    },
-                )),
+                    })),
             );
         }
         body = body.child(meta);

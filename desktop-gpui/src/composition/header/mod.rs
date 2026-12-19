@@ -120,14 +120,27 @@ impl Studio {
         let phone = Self::composer_phone(w);
         let narrow = space <= f32::from(ui_px(650.));
         let pad = if narrow { 6. } else { 16. };
+        let graph = self.ws().workflow_mode();
+        let (left, right, gap) = if graph {
+            if phone { (8., 6., 6.) } else { (14., 12., 6.) }
+        } else {
+            (pad, pad, 8.)
+        };
         let (actions, width) = self.header_actions(space, phone, w, cx);
-        let room = (space - width - f32::from(zoom_px(pad * 2. + 8.))).max(1.);
+        let room =
+            (space - width - f32::from(zoom_px(left + right + if graph { gap * 2. } else { gap })))
+                .max(1.);
         let bar = row()
             .w_full()
             .flex_none()
-            .h(control_px(if phone { 56. } else { 48. }))
-            .px(zoom_px(pad))
-            .gap(zoom_px(8.))
+            .when(graph, |d| {
+                d.min_h(control_px(if phone { 56. } else { 48. }))
+                    .py(zoom_px(6.))
+            })
+            .when(!graph, |d| d.h(control_px(if phone { 56. } else { 48. })))
+            .pl(zoom_px(left))
+            .pr(zoom_px(right))
+            .gap(zoom_px(gap))
             .border_b_1()
             .border_color(rgb(p.line))
             .child(menus.buttons(self, room, phone, w, cx))

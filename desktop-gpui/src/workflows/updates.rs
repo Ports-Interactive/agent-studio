@@ -91,7 +91,8 @@ impl Workflows {
     pub(super) fn update_runs(&self, cx: &mut Context<Self>) {
         let now = millis();
         let zone = self.catalog.timezone();
-        let options = self
+        let mut live = false;
+        let options: Vec<_> = self
             .registry
             .runs
             .get(&self.page.root)
@@ -99,17 +100,52 @@ impl Workflows {
             .flatten()
             .filter_map(|id| self.summary(id))
             .map(|s| {
+                let status = s.status.as_deref().unwrap_or_default();
+                let (state, mark) = if s.questions > 0 {
+                    ("Waiting for you", "message-circle-question-mark")
+                } else {
+                    let icon = match status {
+                        "running" => "circle-play",
+                        "paused" => "circle-pause",
+                        "completed" => "circle-check",
+                        "failed" => "circle-x",
+                        _ => "circle-stop",
+                    };
+                    (labels::run_status(status), icon)
+                };
+                live |= s.active();
+                let trigger = s
+                    .trigger
+                    .as_deref()
+                    .filter(|&t| t != "manual")
+                    .and_then(|kind| {
+                        studio_workflow::TRIGGERS
+                            .iter()
+                            .find_map(|&(id, text)| (kind == id).then_some(text))
+                    });
+                let duration = s
+                    .created_at
+                    .as_deref()
+                    .filter(|_| s.active() || s.ended_at.is_some())
+                    .map(|start| labels::duration(start, s.ended_at.as_deref(), now));
                 Choice::new(
                     s.id.clone(),
                     labels::local_time(registry::started(s), now, zone),
                 )
+                .icon(mark)
                 .detail(labels::join([
-                    labels::run_status(s.status.as_deref().unwrap_or_default()),
-                    s.trigger.as_deref().unwrap_or_default(),
+                    state,
+                    duration.as_deref().unwrap_or_default(),
+                    trigger.unwrap_or_default(),
                 ]))
                 .attention(s.questions > 0)
             })
             .collect();
+        self.run_picker.set(RunPicker {
+            count: options.len(),
+            active: live,
+            motion: !cx.reduce_motion(),
+        });
         self.list
             .update(cx, |p, cx| p.set_options(options, &self.page.id, cx));
     }

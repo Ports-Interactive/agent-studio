@@ -347,8 +347,7 @@ impl Studio {
             Page::Chats if ws.screen_open() => "Screens",
             Page::Chats if ws.workflow_mode() => ws
                 .workflow_view()
-                .and_then(|v| v.read(cx).current())
-                .map_or("New workflow", |s| s.title.as_str()),
+                .map_or("New workflow", |v| v.read(cx).page_title(ws.selected())),
             Page::Chats => ws
                 .selected()
                 .map(|c| c.title.as_str())
@@ -636,7 +635,13 @@ impl Studio {
                         d.relative().child(p.bounds("window-title".into()))
                     }),
             );
-            let framed = !compact && (self.ws().page != Page::Chats || !Self::unframed_chat(w));
+            // The workflow canvas and the chat it owns each draw their
+            // own frame. Keep the area between them available to the grip.
+            let graph = self.ws().page == Page::Chats
+                && self.ws().workflow_mode()
+                && !self.ws().screen_open();
+            let framed =
+                !compact && !graph && (self.ws().page != Page::Chats || !Self::unframed_chat(w));
             let inset = if framed { f32::from(zoom_px(12.)) } else { 0. };
             let grip = if side > 0. { 4. } else { 0. };
             let leading = (inset - grip).max(0.);

@@ -6,6 +6,7 @@ impl Surface {
     pub(super) fn card_view(
         &self,
         card: &Card,
+        index: usize,
         visible: Rect,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
@@ -226,6 +227,7 @@ impl Surface {
                         )
                         .size(u(24.))
                         .flex_none()
+                        .children(self.marks.link(index, i))
                         .child(icon(icon_key, 13., p.muted).size(u(13.)))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |_, _, _, cx| {

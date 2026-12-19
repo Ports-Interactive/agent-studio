@@ -13,6 +13,11 @@ impl Marks {
     pub fn item(&self, kind: &'static str, i: usize) -> Option<AnyElement> {
         self.0.as_ref().map(|mark| mark(format!("flow-{kind}-{i}")))
     }
+    pub fn link(&self, card: usize, row: usize) -> Option<AnyElement> {
+        self.0
+            .as_ref()
+            .map(|mark| mark(format!("flow-worker-link-{card}-{row}")))
+    }
     pub fn picker(&self, picker: Picker) -> Picker {
         if let Some(mark) = self.0.clone() {
             picker.inspect_options(move |i, _| mark(format!("flow-option-{i}")))
@@ -92,6 +97,7 @@ impl Workflows {
             "status":state,
             "dynamic":run.is_some_and(|r|r.mode=="dynamic"),
             "activations":run.map_or(0,|r|r.activations.len()),
+            "entries":self.data.as_ref().map_or(0,|d|d.count(self.page.pane.selected())),
             "questions":run.map_or(0,|r|r.questions.iter().filter(|q|q.status=="pending").count()),
             "answers":run.map_or(0,|r|r.questions.iter().filter(|q|q.status=="answered").count()),
         })

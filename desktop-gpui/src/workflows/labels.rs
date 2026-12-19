@@ -288,6 +288,23 @@ pub(super) fn icon_key(node: &WorkflowNode) -> String {
         node_spec(&node.kind).map_or("step", |s| s.kind).into()
     }
 }
+pub(super) fn duration(start: &str, end: Option<&str>, now: u64) -> String {
+    let parse = |s: &str| {
+        s.parse::<jiff::Timestamp>()
+            .ok()
+            .map(|v| v.as_millisecond())
+    };
+    let Some(start) = parse(start) else {
+        return String::new();
+    };
+    let Some(end) = end.map_or_else(|| i64::try_from(now).ok(), parse) else {
+        return String::new();
+    };
+    if end < start {
+        return String::new();
+    }
+    studio_usage::format_reply_time(end.abs_diff(start))
+}
 pub(super) fn local_time(at: &str, now: u64, zone: &str) -> String {
     let Ok(time) = at.parse::<jiff::Timestamp>() else {
         return String::new();
@@ -306,6 +323,18 @@ pub(super) fn local_time(at: &str, now: u64, zone: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn run_durations_use_live_or_recorded_clocks_and_skip_bad_snapshots() {
+        let start = "1970-01-01T00:00:00Z";
+        assert_eq!(duration(start, None, 4250), "4.3s");
+        assert_eq!(
+            duration(start, Some("1970-01-01T00:01:04Z"), 99_000),
+            "1m 4s"
+        );
+        assert_eq!(duration(start, Some("1969-12-31T23:59:59Z"), 40), "");
+        assert_eq!(duration(start, Some("not yet"), 4500), "");
+        assert_eq!(duration("invalid", None, 4500), "");
+    }
     #[test]
     fn schedule_and_time_labels_use_requested_clock() {
         assert_eq!(

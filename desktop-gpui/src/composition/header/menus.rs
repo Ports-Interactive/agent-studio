@@ -352,8 +352,18 @@ impl Menus {
         let width = room / f32::from(zoom_px(1.));
         // Keep the selected computer, its state and the folder legible
         // together. The action menu stays fixed beside the touch scroller.
-        let scroll = phone && offline;
-        let gap = if scroll || width < 360. { 3. } else { 6. };
+        // A graph card wraps the worker's fixed settings so its full model
+        // and reasoning remain readable without a composer.
+        let graph = app.ws().workflow_mode();
+        let worker = app.ws().worker(cx);
+        let scroll = phone && offline && !graph;
+        let gap = if graph {
+            2.
+        } else if scroll || width < 360. {
+            3.
+        } else {
+            6.
+        };
         // Three triggers and two one-pixel separators leave four gaps.
         // The optional badge adds a fifth gap. Reserve its actual text in
         // the selected face so the row never ellipsizes the state itself.
@@ -378,7 +388,21 @@ impl Menus {
         let extra = if phone { 70. } else { 60. };
         let desired =
             labels.map(|label| (label / zoom() + extra).min(f32::from(ui_px(237.)) / zoom()));
-        let widths = if scroll {
+        let widths = if graph {
+            std::array::from_fn(|index| {
+                let cap = if phone {
+                    150.
+                } else if index == 2 {
+                    280.
+                } else {
+                    220.
+                };
+                let separator = [0., 7., 13.][index];
+                (labels[index] / zoom() + extra)
+                    .min(f32::from(ui_px(cap)) / zoom())
+                    .min((width - separator).max(1.))
+            })
+        } else if scroll {
             labels.map(|label| (label / zoom() + 66.).min(f32::from(ui_px(150.)) / zoom()))
         } else {
             fit(left, desired)
@@ -402,7 +426,7 @@ impl Menus {
                     cx.notify();
                 }
             });
-            if i != 0 {
+            if i != 0 && !graph {
                 row = row.child(
                     div()
                         .w(px(1.))
@@ -423,7 +447,24 @@ impl Menus {
                         })
                 })
                 .child(list.picker.clone());
-            row = row.child(trigger);
+            if graph && i != 0 {
+                let (margin, height) = if i == 2 { (6., 20.) } else { (3., 16.) };
+                row = row.child(
+                    crate::appearance::row()
+                        .flex_none()
+                        .child(
+                            div()
+                                .w(px(1.))
+                                .mx(zoom_px(margin))
+                                .h(control_px(height))
+                                .bg(rgb(p.strong))
+                                .flex_none(),
+                        )
+                        .child(trigger),
+                );
+            } else {
+                row = row.child(trigger);
+            }
             if i == 0
                 && let Some(size) = badge
             {
@@ -444,6 +485,14 @@ impl Menus {
                         }),
                 );
             }
+        }
+        if worker {
+            for setting in app.worker_levels(phone, cx) {
+                row = row.child(setting);
+            }
+        }
+        if graph {
+            return row.flex_wrap().gap_y(zoom_px(2.));
         }
         if !scroll {
             return row;

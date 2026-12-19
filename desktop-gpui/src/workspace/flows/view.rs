@@ -183,39 +183,86 @@ impl Studio {
             }),
         )
     }
-    pub(in crate::workspace) fn worker_header(&self, cx: &Context<Self>) -> Div {
+    fn worker_footer(&self, cx: &Context<Self>) -> Stateful<Div> {
         let ws = self.ws();
-        let home = ws
-            .workflow_view()
-            .and_then(|v| v.read(cx).chat_role(&ws.active)?.home.clone());
+        let view = ws.workflow_view().map(|v| v.read(cx));
+        let role = view.and_then(|v| v.chat_role(&ws.active));
+        let summary = role.and_then(|r| view?.summary(&r.document_id));
+        let active = role
+            .and_then(|r| view?.summary(r.run_id.as_deref()?))
+            .or(summary);
+        let home = role
+            .and_then(|r| r.home.as_ref())
+            .filter(|id| ws.store.get(id).is_some())
+            .cloned();
         let p = palette();
-        row()
-            .h(control_px(46.))
+        let mut bar = row()
+            .id("owned-by-workflow")
+            .role(Role::Note)
+            .relative()
+            .min_w_0()
             .flex_none()
-            .w_full()
+            .min_h(control_px(44.))
+            .mx(zoom_px(12.))
+            .mb(zoom_px(12.))
             .px(zoom_px(12.))
-            .gap(zoom_px(9.))
-            .border_b_1()
+            .py(zoom_px(8.))
+            .gap(zoom_px(8.))
+            .rounded(radius(12.))
+            .border_1()
             .border_color(rgb(p.line))
-            .when_some(home, |d, id| {
-                d.child(self.symbol(
-                    "workflow-home",
-                    "Back to chat",
-                    "arrow-left",
-                    cx,
-                    move |s, w, cx| s.select_chat(&id, w, cx),
-                ))
-            })
-            .child(
-                title(
-                    ws.selected().map(|c| c.title.clone()).unwrap_or_default(),
-                    13.,
-                    p.txt,
-                )
+            .bg(rgb(p.sheet))
+            .when_some(ws.inspect.as_ref(), |d, probe| {
+                d.child(probe.bounds("workflow-owned".into()))
+            });
+        if let Some(id) = home {
+            let label = if summary.is_some_and(|s| s.kind == "definition") {
+                "Assistant"
+            } else {
+                "Orchestrator"
+            };
+            bar = bar.child(
+                self.action("workflow-home", label, cx, move |s, w, cx| {
+                    if s.ws()
+                        .workflow_view()
+                        .and_then(|v| v.read(cx).chat_role(&s.ws().active))
+                        .is_some_and(|r| r.read_only && r.home.as_ref() == Some(&id))
+                        && s.ws().store.get(&id).is_some()
+                    {
+                        s.select_chat(&id, w, cx);
+                    }
+                })
+                .flex_none()
+                .h(control_px(30.))
+                .gap(zoom_px(4.))
+                .px(zoom_px(7.))
+                .child(icon("arrow-left", 14., p.sub))
+                .child(title(label, 13., p.sub)),
+            );
+        } else {
+            let glyph = if active.is_some_and(|s| s.mode.as_deref() == Some("dynamic")) {
+                "target"
+            } else {
+                "workflow"
+            };
+            bar = bar.child(icon(glyph, 15., p.accent_strong));
+        }
+        bar.child(
+            row()
                 .flex_1()
-                .truncate(),
-            )
-            .children(self.flow_close(cx))
+                .min_w_0()
+                .gap(zoom_px(3.))
+                .child(label("Part of", 12., p.sub).flex_none())
+                .child(
+                    title(
+                        active.map_or_else(|| "a workflow".into(), |s| s.title.clone()),
+                        13.,
+                        p.sub,
+                    )
+                    .min_w_0()
+                    .truncate(),
+                ),
+        )
     }
     pub(in crate::workspace) fn flow_page(
         &mut self,
@@ -230,11 +277,16 @@ impl Studio {
         let loading = flow.focus.is_some();
         let wide = f32::from(w.viewport_size().width) > f32::from(zoom_px(760.))
             && available > f32::from(zoom_px(620.));
-        let split_room = (available - f32::from(zoom_px(16.))).max(1.);
+        let left = if self.collapsed {
+            zoom_px(12.)
+        } else {
+            (zoom_px(12.) - px(4.)).max(px(0.))
+        };
+        let split_room = (available - f32::from(left + zoom_px(16.))).max(1.);
         let room = if wide {
             flow.split.width(split_room)
         } else {
-            available
+            (available - f32::from(zoom_px(16.))).max(1.)
         };
         let mut page = row()
             .relative()
@@ -257,7 +309,10 @@ impl Studio {
             .relative()
             .flex_none()
             .overflow_hidden()
-            .bg(rgb(p.bg));
+            .bg(rgb(p.bg))
+            .border_1()
+            .border_color(rgb(p.line))
+            .rounded(radius(12.));
         if loading {
             chat = chat
                 .items_center()
@@ -267,14 +322,16 @@ impl Studio {
         } else {
             let narrow = room < f32::from(control_px(580.));
             let worker = self.ws().worker(cx);
-            chat = chat
-                .child(if worker {
-                    self.worker_header(cx)
-                } else {
-                    self.chat_header(room, w, cx)
-                })
-                .child(self.feed(room, f32::from(w.viewport_size().width), wide, narrow, cx));
-            if !worker {
+            chat = chat.child(self.chat_header(room, w, cx)).child(self.feed(
+                room,
+                f32::from(w.viewport_size().width),
+                wide,
+                narrow,
+                cx,
+            ));
+            if worker {
+                chat = chat.child(self.worker_footer(cx));
+            } else {
                 chat = self
                     .file_target(chat, cx)
                     .child(self.editor(room, narrow, w, cx));
@@ -283,9 +340,14 @@ impl Studio {
         if wide {
             page = page
                 .child(
-                    chat.rounded(radius(12.))
-                        .border_r_1()
-                        .border_color(rgb(p.line)),
+                    div()
+                        .h_full()
+                        .w(px(room))
+                        .flex_none()
+                        .ml(left)
+                        .pt(zoom_px(4.))
+                        .pb(zoom_px(12.))
+                        .child(chat.shadow_md()),
                 )
                 .child(self.split_control(split_room, cx))
                 .child(col().h_full().min_w_0().flex_1().child(view));
@@ -301,7 +363,16 @@ impl Studio {
                         .min_h_0()
                         .child(view),
                 )
-                .child(chat.absolute().inset_0().occlude());
+                .child(
+                    div()
+                        .absolute()
+                        .top(zoom_px(4.))
+                        .bottom(zoom_px(8.))
+                        .left(zoom_px(8.))
+                        .right(zoom_px(8.))
+                        .occlude()
+                        .child(chat.shadow_lg()),
+                );
         }
         page
     }

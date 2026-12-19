@@ -208,6 +208,35 @@ impl Studio {
             cx.notify();
         }))
     }
+    // A run's worker has no composer. Reuse the same disabled triggers in
+    // the chat toolbar, including the provider's model mark and level name.
+    pub(super) fn worker_levels(&self, phone: bool, cx: &mut Context<Self>) -> [Div; 2] {
+        let levels = self.ws().reasoning_stops(cx);
+        let fixed = |inside: AnyElement| {
+            row()
+                .max_w_full()
+                .min_w_0()
+                .flex_none()
+                .gap(zoom_px(3.))
+                .pl(zoom_px(3.))
+                .child(
+                    div()
+                        .w(px(1.))
+                        .h(control_px(16.))
+                        .bg(rgb(palette().strong))
+                        .flex_none(),
+                )
+                .child(inside)
+        };
+        [
+            fixed(
+                self.choice_button(true, None, cx)
+                    .max_w(ui_px(if phone { 150. } else { 220. }))
+                    .into_any_element(),
+            ),
+            fixed(dim(self.level_button(None, phone, &levels, cx), false).into_any_element()),
+        ]
+    }
     fn level_button(
         &self,
         compact_width: Option<Pixels>,

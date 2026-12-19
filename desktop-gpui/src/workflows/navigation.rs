@@ -435,7 +435,7 @@ impl Workflows {
         self.modal_busy = None;
         self.return_focus = None;
         self.scroll = ScrollHandle::new();
-        self.size.drag = None;
+        self.size.cancel();
         self.list.update(cx, |p, cx| p.dismiss(cx));
         self.surface.update(cx, |s, cx| s.clear(cx));
         self.conversion.update(cx, |s, cx| s.dismiss(cx));

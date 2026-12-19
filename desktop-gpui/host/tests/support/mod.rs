@@ -15,12 +15,20 @@ pub fn stage(dir: &Path) {
         fs::read_dir(dir).unwrap().next().is_none(),
         "CLI directory must be empty"
     );
+    // Do not pin Cargo's linker output while another product journey uses
+    // the staged CLI on Windows. Keep the three fixture aliases inexpensive.
+    let mut primary: Option<std::path::PathBuf> = None;
     for name in ["codex", "claude", "agy"] {
         let path = dir.join(format!("{name}{}", env::consts::EXE_SUFFIX));
         assert!(!path.exists(), "refuse to replace a fixture");
-        fs::hard_link(env::current_exe().unwrap(), &path)
-            .or_else(|_| fs::copy(env::current_exe()?, &path).map(|_| ()))
-            .unwrap();
+        if let Some(source) = &primary {
+            fs::hard_link(source, &path)
+                .or_else(|_| fs::copy(source, &path).map(|_| ()))
+                .unwrap();
+        } else {
+            fs::copy(env::current_exe().unwrap(), &path).unwrap();
+            primary = Some(path);
+        }
     }
 }
 

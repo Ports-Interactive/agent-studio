@@ -133,7 +133,7 @@ pub fn offers(fleet: &Fleet, env: &str, provider: Provider) -> bool {
     })
 }
 
-fn login(state: Option<&Value>) -> Option<&str> {
+pub(crate) fn login(state: Option<&Value>) -> Option<&str> {
     let state = state.filter(|v| v["auth"] == "ready" && v["checkFailed"] != true)?;
     state["account"]
         .as_str()

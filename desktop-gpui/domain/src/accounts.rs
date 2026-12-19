@@ -4,6 +4,8 @@ use crate::{Account, Connection, Environment, Fields, Fleet, Meta, Provider, new
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
+mod labels;
+
 pub const COLORS: [&str; 10] = [
     "red", "orange", "yellow", "green", "teal", "blue", "violet", "pink", "brown", "gray",
 ];
@@ -94,6 +96,7 @@ pub struct AccountEdit {
     pub color: &'static str,
     original_color: Option<Value>,
     named: Vec<String>,
+    links: Vec<Connection>,
 }
 impl AccountEdit {
     pub fn new(meta: &Meta, connection: &str) -> Result<Self, String> {
@@ -133,6 +136,7 @@ impl AccountEdit {
             connection: connection.into(),
             elsewhere,
             here: own.iter().map(|c| c.id.clone()).collect(),
+            links: f.account_connections(&account.id).cloned().collect(),
             account,
             color,
             original_color,
@@ -154,9 +158,7 @@ impl AccountEdit {
         if !COLORS.contains(&color) {
             return Err("Choose an account color.".into());
         }
-        if Self::new(meta, &self.connection)? != *self {
-            return Err("This account changed. Reopen Manage account.".into());
-        }
+        self.check(meta)?;
         if meta
             .extra
             .get("accountColors")
@@ -238,6 +240,7 @@ pub struct Change {
     color: Option<(String, Option<Value>, Value)>,
     added: Option<Connection>,
     removed: Option<(usize, Connection)>,
+    label: Option<Box<labels::Removal>>,
 }
 
 impl Change {
@@ -315,6 +318,9 @@ impl Change {
         Ok((draft, id))
     }
     pub fn rollback(self, meta: &mut Meta) {
+        if let Some(label) = self.label {
+            label.restore(meta);
+        }
         if let Some((id, before, after)) = self.color
             && color_for(meta, &id) == Some(&after)
         {
@@ -328,6 +334,9 @@ impl Change {
             && f.connection(&c.id).is_none()
             && f.account(&c.account_id).is_some()
             && f.environment(&c.environment_id).is_some()
+            && !f.connections.iter().any(|current| {
+                current.environment_id == c.environment_id && current.account_id == c.account_id
+            })
         {
             f.connections.insert(index.min(f.connections.len()), c);
         }
@@ -425,6 +434,82 @@ mod tests {
             json!([{"accountId":"shared","color":"future-pink"}]),
         );
         meta
+    }
+    #[test]
+    fn dangling_account_labels_can_be_reused_edited_or_removed_and_restored() {
+        let mut meta = fixture();
+        let id = "shared";
+        assert!(AccountEdit::unassigned(&meta, id).is_err());
+        assert!(
+            AccountEdit::new(&meta, "a")
+                .unwrap()
+                .remove_label(&mut meta)
+                .is_err()
+        );
+        meta.fleet.connections.clear();
+        let edit = AccountEdit::unassigned(&meta, id).unwrap();
+        edit.apply(&mut meta, "Recovery", "blue", true, "2026-12-14T12:00:00Z")
+            .unwrap();
+        assert_eq!(meta.fleet.account(id).unwrap().name, "Recovery");
+        assert!(edit.remove_label(&mut meta).is_err());
+        let edit = AccountEdit::unassigned(&meta, id).unwrap();
+        let old = json!(meta);
+        let change = edit.remove_label(&mut meta).unwrap();
+        assert!(meta.fleet.account(id).is_none());
+        assert!(color_for(&meta, id).is_none());
+        assert_eq!(
+            meta.preferences["distributionAccounts"]["wsl"],
+            json!(["a"])
+        );
+        assert_eq!(meta.preferences["balanceExcluded"], json!([]));
+        change.rollback(&mut meta);
+        assert_eq!(json!(meta), old);
+        let (attempt, _) =
+            Change::connect(&mut meta, "win", Some(id), "", Provider::Codex, false).unwrap();
+        assert!(edit.remove_label(&mut meta).is_err());
+        attempt.rollback(&mut meta);
+        let change = edit.remove_label(&mut meta).unwrap();
+        meta.preferences["balanceExcluded"] = json!(["another"]);
+        change.rollback(&mut meta);
+        assert_eq!(meta.preferences["balanceExcluded"], json!(["another"]));
+        assert_eq!(meta.fleet.account(id).unwrap().name, "Recovery");
+    }
+
+    #[test]
+    fn separate_by_default_only_with_disjoint_known_logins_and_detect_stale_links() {
+        let mut meta = fixture();
+        let edit = AccountEdit::new(&meta, "b").unwrap();
+        let mut logins = json!({
+            "a":{"auth":"ready","account":"  one@example.invalid "},
+            "c":{"auth":"ready","account":"two@example.invalid"}
+        });
+        assert!(!edit.rename_together(|id| &logins[id]));
+        logins["b"] = logins["c"].clone();
+        assert!(edit.rename_together(|id| &logins[id]));
+        logins["b"]["checkFailed"] = json!(true);
+        assert!(!edit.rename_together(|id| &logins[id]));
+        logins["c"]["auth"] = json!("unknown");
+        assert!(edit.rename_together(|id| &logins[id]));
+        logins["c"]["auth"] = json!("login");
+        assert!(edit.rename_together(|id| &logins[id]));
+        logins["c"] = json!({"auth":"ready","account":"one@example.invalid"});
+        assert!(edit.rename_together(|id| &logins[id]));
+        meta.fleet.connections[2].profile = "existing".into();
+        assert!(edit.apply(&mut meta, "Changed", "gray", true, "").is_err());
+        assert_eq!(meta.fleet.account("shared").unwrap().name, "Day");
+    }
+
+    #[test]
+    fn disconnect_rollback_never_duplicates_a_reconnected_label() {
+        let mut meta = fixture();
+        let old = meta.fleet.connections[2].clone();
+        let change = Change::disconnect(&mut meta, &old).unwrap();
+        let (_, replacement) =
+            Change::connect(&mut meta, "alt", Some("shared"), "", Provider::Codex, false).unwrap();
+        change.rollback(&mut meta);
+        assert_eq!(meta.fleet.connections.len(), 3);
+        assert!(meta.fleet.connection("c").is_none());
+        assert!(meta.fleet.connection(&replacement).is_some());
     }
     #[test]
     fn name_splits_keep_codex_lending_and_revert_without_losing_other_edits() {

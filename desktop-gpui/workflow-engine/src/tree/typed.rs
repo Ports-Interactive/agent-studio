@@ -53,6 +53,10 @@ impl WorkflowValue {
     pub(crate) fn to_json(&self) -> Value {
         copy(self)
     }
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn nested(&self) -> bool {
+        self.0.nested
+    }
     pub fn compact(&self) -> String {
         format(self, Style::Compact)
     }

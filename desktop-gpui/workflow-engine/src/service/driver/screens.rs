@@ -73,6 +73,27 @@ pub(in crate::service) fn outcome(whole: &Value, timeout: u64) -> Result<StepOut
     })
 }
 
+pub(super) fn load(mut answer: Value, key: &str) -> Result<Option<crate::WorkflowValue>, String> {
+    let invalid = "This screen's data is unreadable.";
+    match answer.get_mut("values").ok_or(invalid)? {
+        Value::Object(map) => Ok(map.remove(key).map(Into::into)),
+        Value::String(text) => {
+            // Avoid materializing unrelated keys in a second tree.
+            let values: std::collections::BTreeMap<String, &serde_json::value::RawValue> =
+                serde_json::from_str(text).map_err(|_| invalid)?;
+            values
+                .get(key)
+                .map(|raw| {
+                    crate::tree::read(raw.get())
+                        .map(Into::into)
+                        .map_err(|_| invalid.to_owned())
+                })
+                .transpose()
+        }
+        _ => Err(invalid.into()),
+    }
+}
+
 impl Driver {
     pub(super) fn begin_screen(
         &mut self,
@@ -139,14 +160,22 @@ impl Driver {
                 } else {
                     Value::String(text.clone())
                 };
-                let request =
-                    json!({"op":"save","id":screen,"key":render(&c["key"]),"value":value});
+                let value = crate::WorkflowValue::from(value);
+                let mut request = json!({"op":"save","id":screen,"key":render(&c["key"])});
+                // The host pipe takes Value, whose parser and drop recurse.
+                // Only internal copies of a nested value travel as text.
+                if value.nested() {
+                    request["encoded"] = true.into();
+                    request["value"] = value.compact().into();
+                } else {
+                    request["value"] = value.to_json();
+                }
                 (
                     request,
                     StepOp::Save {
                         output: StepOutput {
                             text: Some(text),
-                            json: Some(value.into()),
+                            json: Some(value),
                             ..Default::default()
                         },
                     },

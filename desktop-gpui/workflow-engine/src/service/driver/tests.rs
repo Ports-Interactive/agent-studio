@@ -120,6 +120,13 @@ impl Scene {
         Driver::new(new_id(), run, 1, self.now)
     }
     fn tick(&self, d: &mut Driver) {
+        self.tick_wire(d);
+        let copy: WorkflowRun = studio_domain::decode(json!(d.run)).unwrap();
+        assert_eq!(copy, d.run);
+    }
+    // The store serializes typed runs directly. Exercise this route even
+    // when a step result cannot be represented by the old Value fixture.
+    fn tick_wire(&self, d: &mut Driver) {
         d.tick(&Host::new(
             &self.world,
             &self.local,
@@ -127,7 +134,8 @@ impl Scene {
             self.now,
         ));
         d.run.validate().unwrap();
-        let copy: WorkflowRun = studio_domain::decode(json!(d.run)).unwrap();
+        let text = serde_json::to_string(&d.run).unwrap();
+        let copy: WorkflowRun = serde_json::from_str(&text).unwrap();
         assert_eq!(copy, d.run);
     }
     fn take(&self, d: &mut Driver, method: &str) -> (String, Value) {
@@ -694,6 +702,52 @@ fn indexed_serial_loops_share_no_step_outputs_between_iterations() {
         serde_json::from_str::<Value>(&d.run.output.unwrap()).unwrap(),
         json!(["Sword made", "Shield made"])
     );
+}
+
+#[test]
+fn nested_screen_data_is_saved_and_loaded_without_recursing_the_host_pipe() {
+    let s = Scene::new();
+    let screen = new_id();
+    let nested = format!("{}42{}", "[".repeat(512), "]".repeat(512));
+    let raw = format!(r#"{{"nested":{nested},"name":"real"}}"#);
+    let mut d=s.run(&[
+        ("start","start",json!({})),
+        ("write","screenData",json!({"op":"save","environmentId":s.local,"screenId":screen,"key":"stored","json":true,"value":raw})),
+        ("read","screenData",json!({"op":"load","environmentId":s.local,"screenId":screen,"key":"stored"})),
+        ("end","end",json!({"output":"{{read.json.name}}"})),
+    ],&[("start","write","out"),("write","read","out"),("read","end","out")]);
+    s.tick_wire(&mut d);
+    let (id, save) = s.take(&mut d, "screens");
+    assert_eq!(save["request"]["encoded"], true);
+    let saved = save["request"]["value"].as_str().unwrap();
+    assert!(saved.contains(&nested));
+    d.answer(&id, Ok(json!({})));
+    s.tick_wire(&mut d);
+    let (id, read) = s.take(&mut d, "screens");
+    assert_eq!(read["request"]["op"], "load");
+    let values = format!(r#"{{"stored":{saved}}}"#);
+    d.answer(&id, Ok(json!({"values":values})));
+    s.tick_wire(&mut d);
+    assert_eq!(d.run.output.as_deref(), Some("real"));
+    assert_eq!(
+        d.run.activations[2]
+            .output
+            .as_ref()
+            .unwrap()
+            .json
+            .as_ref()
+            .unwrap()
+            .compact(),
+        saved
+    );
+    assert!(
+        screens::load(json!({"values":values}), "absent")
+            .unwrap()
+            .is_none()
+    );
+    assert!(screens::load(json!({"values":values.replace("42]", "42,]")}), "stored").is_err());
+    assert!(screens::load(json!({"values":"[]"}), "stored").is_err());
+    assert!(screens::load(json!(null), "stored").is_err());
 }
 
 #[test]

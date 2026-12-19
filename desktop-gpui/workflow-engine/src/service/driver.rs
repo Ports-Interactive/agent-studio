@@ -281,15 +281,14 @@ impl Driver {
                 self.finish(host, index, output, "out");
             }
             StepOp::Load { key } => {
-                let answer = result?;
-                let value = answer["values"].get(&key).cloned();
-                let text = value.as_ref().map(value_text).unwrap_or_default();
+                let value = screens::load(result?, &key)?;
+                let text = value.as_deref().map(value_text).unwrap_or_default();
                 self.finish(
                     host,
                     index,
                     StepOutput {
                         text: Some(text),
-                        json: value.map(Into::into),
+                        json: value,
                         ..Default::default()
                     },
                     "out",

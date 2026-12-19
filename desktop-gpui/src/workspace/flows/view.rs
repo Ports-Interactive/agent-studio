@@ -22,6 +22,7 @@ impl Studio {
         let ws = self.ws();
         let active = ws.workflow_mode();
         let small = available <= ui_px(250.6);
+        let tiny = available <= ui_px(200.2);
         let mut tabs = row()
             .flex_1()
             .min_w_0()
@@ -29,8 +30,9 @@ impl Studio {
             .id("nav-modes")
             .role(Role::TabList)
             .aria_label("Mode")
-            .border_b_1()
-            .border_color(rgb(p.line));
+            .gap(zoom_px(if tiny { 2. } else { 4. }))
+            .mt(px(1.))
+            .mb(px(-1.));
         for (flow, id, name) in [
             (false, "nav-agent", "Agent"),
             (true, "nav-workflow", "Workflow"),
@@ -71,7 +73,13 @@ impl Studio {
                 .min_w_0()
                 .h_full()
                 .justify_center()
-                .gap(zoom_px(if small { 3. } else { 5. }))
+                .gap(zoom_px(if tiny {
+                    4.
+                } else if small {
+                    6.
+                } else {
+                    7.
+                }))
                 .when(!small, |d| {
                     d.child(icon(
                         if flow { "workflow" } else { "bot" },
@@ -80,8 +88,11 @@ impl Studio {
                     ))
                 })
                 .rounded_none()
-                .when(selected, |d| {
-                    d.border_b_2().border_color(rgb(p.accent_strong))
+                .border_b_2()
+                .border_color(if selected {
+                    rgb(p.accent_strong)
+                } else {
+                    rgba(0)
                 })
                 .child(
                     label(name, 12., if selected { p.txt } else { p.muted })
@@ -145,7 +156,9 @@ impl Studio {
         row()
             .w_full()
             .flex_none()
-            .gap(zoom_px(if small { 2. } else { 4. }))
+            .gap(zoom_px(4.))
+            .border_b_1()
+            .border_color(rgba(token_rgba("border")))
             .h(control_px(if touch_controls() { 45. } else { 38. }))
             .child(tabs)
             .child(

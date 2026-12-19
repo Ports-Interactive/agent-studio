@@ -79,14 +79,15 @@ impl Studio {
         // the surrounding chrome small, reserving 44px rows for the list.
         let short = !compact && Self::composer_phone(w);
         let mut header = row()
-            .h(zoom_px(if short { 44. } else { 54. }))
+            .h(zoom_px(if short { 42. } else { 52. }))
+            .mb(zoom_px(2.))
             .flex_none()
             .pl(zoom_px(if compact {
                 6.
             } else if tight {
-                5.
+                4.
             } else {
-                10.
+                8.
             }))
             .when(cfg!(target_family = "wasm") && tight, |d| {
                 d.mr(zoom_px(-6.))
@@ -98,17 +99,24 @@ impl Studio {
                 .window_control_area(WindowControlArea::Drag)
                 .h_full()
                 .flex_1()
-                .child(mark(16., self.accent))
-                .child(title("agent", 15., p.txt).ml(zoom_px(if tight { 7. } else { 10. })))
-                .child(label("studio", 15., p.muted))
+                .font_family(SANS)
+                .child(mark(18., p.accent_strong))
+                .child(
+                    tight_label("agent", 15., p.txt)
+                        .font_weight(FontWeight(650.))
+                        .ml(zoom_px(if tight { 7. } else { 10. })),
+                )
+                .child(tight_label("studio", 15., p.muted))
                 .when(cfg!(target_family = "wasm"), |v| {
                     v.child(
                         label("Viewer", 10., p.muted)
-                            .ml(zoom_px(if tight { 6. } else { 9. }))
+                            .ml(zoom_px(if tight { 6. } else { 10. }))
+                            .font_weight(FontWeight::MEDIUM)
                             .rounded_full()
                             .px(zoom_px(if tight { 4. } else { 6. }))
+                            .py(zoom_px(1.))
                             .border_1()
-                            .border_color(rgb(p.line)),
+                            .border_color(rgba(token_rgba("border-strong"))),
                     )
                 }),
             );
@@ -176,12 +184,13 @@ impl Studio {
                     }))
                     .mt(zoom_px(if short { 6. } else { 12. }))
                     .mb(zoom_px(if short { 6. } else { 10. }))
-                    .gap(zoom_px(6.))
-                    .px(zoom_px(9.))
+                    .gap(zoom_px(8.))
+                    .pl(zoom_px(10.))
+                    .pr(zoom_px(4.))
                     .rounded(radius(8.))
-                    .bg(rgb(p.sheet))
+                    .bg(rgba(p.hover))
                     .border_1()
-                    .border_color(rgb(p.line))
+                    .border_color(rgba(token_rgba("border")))
                     .when_some(ws.inspect.as_ref(), |d, probe| {
                         d.relative().child(probe.bounds("nav-search".into()))
                     })
@@ -190,7 +199,10 @@ impl Studio {
                         div().flex_1().min_w_0().child(
                             Input::new(&search)
                                 .appearance(false)
-                                .with_size(ControlSize::Size(ui_px(13.)))
+                                .bordered(false)
+                                .with_size(ControlSize::Size(ui_px(12.)))
+                                .p_0()
+                                .text_size(ui_px(12.))
                                 .aria_label(search_label),
                         ),
                     )

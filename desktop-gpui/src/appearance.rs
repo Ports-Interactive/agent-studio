@@ -15,8 +15,8 @@ pub use colors::mix_oklab;
 pub(crate) use device::prepare_device;
 pub(crate) use editor::Appearance;
 pub(crate) use fonts::frame::{append_frame_fonts, frame_font_rules};
-pub(crate) use marks::badge_width;
 pub use marks::{MarkShape, account_color, has_model_print, model_mark, provider_mark};
+pub(crate) use marks::{badge_width, welcome_mark};
 pub(crate) use settings::MeterStyle;
 pub use tokens::*;
 include!(concat!(env!("OUT_DIR"), "/icons.rs"));
@@ -76,6 +76,16 @@ pub fn label(t: impl Into<SharedString>, sz: f32, color: u32) -> Div {
 }
 pub fn title(t: impl Into<SharedString>, sz: f32, color: u32) -> Div {
     label(t, sz, color).font_weight(FontWeight::SEMIBOLD)
+}
+/// The fixed welcome headings and two halves of the wordmark use
+/// --tracking-tighter. Keep the current interface font unless overridden.
+pub(crate) fn tight_label(t: &'static str, sz: f32, color: u32) -> Div {
+    let size = ui_px(sz);
+    div()
+        .text_size(size)
+        .line_height(size * 1.48)
+        .text_color(rgb(color))
+        .child(StyledText::new(t).with_tracking(size * -0.022))
 }
 pub fn modal_actions() -> Div {
     row()

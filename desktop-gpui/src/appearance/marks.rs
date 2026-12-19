@@ -136,7 +136,7 @@ pub(crate) fn badge_width(name: &str, provider: &str, w: &Window) -> Pixels {
         }
     }
 }
-fn glyph(mark: &'static str, color: u32, side: f32) -> Div {
+fn glyph(mark: &'static str, color: u32, side: f32, large: bool) -> Div {
     // DirectWrite can select emoji for the asterisk. The web font has
     // neither the asterisk nor the four-point star in its bundled subset.
     let symbol = match mark {
@@ -148,11 +148,20 @@ fn glyph(mark: &'static str, color: u32, side: f32) -> Div {
         return center().size(px(side)).child(
             svg()
                 .data(embedded(name).expect("Bundled provider symbol"))
-                .size(px(side * 0.56))
+                // The large Claude text asterisk fills about 22px of a
+                // 30px em. Other tiles keep their smaller glyph metrics.
+                .size(px(side
+                    * if large && name == "claude-text" {
+                        0.42
+                    } else {
+                        0.56
+                    }))
                 .text_color(rgb(color)),
         );
     }
-    let size = if side <= 21. {
+    let size = if large {
+        f32::from(zoom_px(30.))
+    } else if side <= 21. {
         side * 0.67
     } else {
         side * 0.58
@@ -162,7 +171,11 @@ fn glyph(mark: &'static str, color: u32, side: f32) -> Div {
         .font_family(SANS)
         .text_size(px(size))
         .line_height(px(side))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(if large {
+            FontWeight::NORMAL
+        } else {
+            FontWeight::MEDIUM
+        })
         .text_color(rgb(color))
         .child(mark)
 }
@@ -180,7 +193,7 @@ fn ink(color: u32) -> u32 {
 pub fn provider_mark(provider: &str, account: Option<&str>, size: f32) -> Div {
     let (mark, tint) = identity(provider);
     let (foreground, background) = account
-        .map(|name| (palette().bg, (account_color(name) << 8) | 255))
+        .map(|name| (token("text-inverse"), (account_color(name) << 8) | 255))
         .unwrap_or_else(|| (ink(tint), (tint << 8) | 28));
     let side = f32::from(zoom_px(size));
     center()
@@ -194,7 +207,38 @@ pub fn provider_mark(provider: &str, account: Option<&str>, size: f32) -> Div {
         } else {
             6.
         }))
-        .child(glyph(mark, foreground, side))
+        .when(size >= 50. && account.is_none(), |d| {
+            d.border_1().border_color(rgba((tint << 8) | 61))
+        })
+        .child(glyph(mark, foreground, side, size >= 50.))
+}
+
+/// The welcome halo is outside the colored tile. Using an opaque fill
+/// behind a translucent provider mark would also tint the tile itself.
+pub(crate) fn welcome_mark(provider: &str, account: Option<&str>) -> Div {
+    let ring = match account {
+        Some(color) => (account_color(color) << 8) | 36,
+        None => (identity(provider).1 << 8) | 13,
+    };
+    let shade = |y, blur, opacity| BoxShadow {
+        color: rgba(opacity).into(),
+        offset: point(px(0.), zoom_px(y)),
+        blur_radius: zoom_px(blur),
+        spread_radius: px(0.),
+        inset: false,
+    };
+    let shadows = if palette().dark {
+        vec![shade(6., 16., 0x47), shade(1., 3., 0x3d)]
+    } else {
+        vec![shade(4., 14., 0x12), shade(1., 3., 0x0f)]
+    };
+    center()
+        .size(zoom_px(64.))
+        .flex_none()
+        .rounded(radius(12.) + zoom_px(6.))
+        .border(zoom_px(6.))
+        .border_color(rgba(ring))
+        .child(provider_mark(provider, account, 52.).shadow(shadows))
 }
 /// Supplying an account color adds the sidebar's account frame. Other shapes
 /// retain only the model identity, as in the picker and reply headings.
@@ -233,7 +277,7 @@ pub fn model_mark(name: &str, provider: &str, account: Option<&str>, shape: Mark
         }
         art = art.child(print);
     } else {
-        art = art.child(glyph(mark, color, f32::from(side)));
+        art = art.child(glyph(mark, color, f32::from(side), false));
     }
     let mut body = center()
         .relative()

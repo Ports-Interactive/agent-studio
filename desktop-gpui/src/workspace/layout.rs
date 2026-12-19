@@ -356,7 +356,19 @@ impl Studio {
         };
         let mut bar = row()
             .h(zoom_px(if compact { 48. } else { 44. }))
-            .pl(zoom_px(if compact { 2. } else { 8. }))
+            // On desktop the sidebar divider already occupies four of
+            // the twenty pixels between the sidebar and the title.
+            .pl(if compact {
+                zoom_px(2.)
+            } else if self.collapsed {
+                zoom_px(8.)
+            } else {
+                zoom_px(20.) - px(4.)
+            })
+            .when(
+                compact || (ws.page == Page::Chats && Self::unframed_chat(w)),
+                |d| d.bg(rgb(p.bg)),
+            )
             .w_full()
             .flex_none()
             .gap(zoom_px(if compact { 6. } else { 4. }))

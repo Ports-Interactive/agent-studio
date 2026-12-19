@@ -158,27 +158,34 @@ impl Studio {
             col()
                 .max_w_full()
                 .px(zoom_px(12.))
+                // Reserve the same end gutter as the desktop transcript.
+                .when(cfg!(windows) && !compact, |d| d.pr(zoom_px(22.)))
                 .items_center()
                 .text_center()
                 .when_some(ws.inspect.as_ref(), |d, p| {
                     d.relative().child(p.bounds("chat-welcome".into()))
                 })
                 .child(
-                    center()
-                        .size(zoom_px(64.))
-                        .rounded(radius(18.))
-                        .bg(rgb(p.layer))
-                        .child(provider_mark(provider.id(), account, 52.)),
+                    welcome_mark(provider.id(), account)
+                        .id("welcome-provider")
+                        .aria_hidden(),
                 )
                 .child(
                     label(format!("A conversation with {name}"), 12., p.muted)
+                        .font_weight(FontWeight::MEDIUM)
                         .mt(zoom_px(14.))
                         .max_w_full(),
                 )
                 .child(
-                    title(heading, if compact { 22. } else { 28. }, p.txt)
-                        .line_height(ui_px(if compact { 30. } else { 36. }))
-                        .mt(zoom_px(5.)),
+                    tight_label(heading, if compact { 22. } else { 28. }, p.txt)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .line_height(ui_px(if compact { 27.5 } else { 35. }))
+                        .max_w_full()
+                        .mt(zoom_px(8.))
+                        .id("welcome-heading")
+                        .role(Role::Heading)
+                        .aria_label(heading)
+                        .aria_level(1),
                 ),
             ws.entrances.welcome.alpha,
         )

@@ -197,19 +197,22 @@ export async function stream({
   // The CDP swipe deliberately leaves the reader above the end. In 1.x
   // and GPUI sending from there preserves the reading position. Return
   // explicitly before bringing the host online, which moves the button.
-  if (id.startsWith('chromium-')) {
-    const jump = gpui
-      ? role('Jump to latest').first()
-      : page.locator('button[aria-label="Jump to latest"]');
-    await jump.waitFor({ timeout: 9000 });
-    await pause(900);
+  const jump = gpui
+    ? role('Jump to latest').first()
+    : page.locator('button[aria-label="Jump to latest"]');
+  const follow = async (expected) => {
     if (gpui) await tap(jump);
     else await jump.tap({ timeout: 15000 });
     await jump.waitFor({ state: 'hidden', timeout: 9000 });
     await edit('Message');
-    await page.waitForFunction((prompt) => document.activeElement?.value === prompt, one.prompt, {
+    await page.waitForFunction((prompt) => document.activeElement?.value === prompt, expected, {
       timeout: 9000,
     });
+  };
+  if (id.startsWith('chromium-')) {
+    await jump.waitFor({ timeout: 9000 });
+    await pause(900);
+    await follow(one.prompt);
   }
   const host = executor(device, one.chat.settings.connectionId);
   const send = async (task, index) => {
@@ -228,8 +231,16 @@ export async function stream({
     // computer comes online. Tap the settled control on the phone.
     await pause(460);
     assert(await button.isEnabled());
-    // Start at the same position in each chat. A restored position above
-    // the end is supposed to stay put on send and is tested separately.
+    // On WebKit the second chat may restore an earlier reading position
+    // when the compact composer expands. Capture this before deliberately
+    // going to the end. Never correct a missed follow after sending.
+    if (await jump.isVisible()) {
+      console.log(id, 'above the end before sending', task.tag);
+      answer[task.tag + 'RestoredAboveEnd'] = true;
+      await shot('before-jump-' + task.tag);
+      await follow(task.prompt);
+      assert(await button.isEnabled());
+    }
     assert.equal(
       await page.locator('[aria-label="Jump to latest"]').count(),
       0,

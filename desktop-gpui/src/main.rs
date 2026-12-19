@@ -1014,6 +1014,11 @@ impl Render for Studio {
 /// events handled by Windows already toggle the caption area, but direct
 /// GPUI button activation (including keyboard input) needs a restore path.
 fn toggle_zoom(w: &Window) {
+    #[cfg(not(target_family = "wasm"))]
+    if w.is_fullscreen() {
+        w.toggle_fullscreen();
+        return;
+    }
     #[cfg(windows)]
     if w.is_maximized() {
         use windows_sys::Win32::UI::WindowsAndMessaging::{SW_NORMAL, ShowWindowAsync};

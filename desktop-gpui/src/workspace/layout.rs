@@ -532,7 +532,17 @@ impl Studio {
         #[cfg(not(target_family = "wasm"))]
         {
             root = root
-                .capture_key_down(cx.listener(|s, _: &KeyDownEvent, _, _| s.ws().recovery.input()))
+                .capture_key_down(cx.listener(|s, event: &KeyDownEvent, w, cx| {
+                    s.ws().recovery.input();
+                    let key = &event.keystroke;
+                    if key.key == "f11" && key.modifiers == Modifiers::default() {
+                        if !event.is_held {
+                            w.toggle_fullscreen();
+                        }
+                        cx.stop_propagation();
+                        w.prevent_default();
+                    }
+                }))
                 .on_scroll(cx.listener(|s, _: &ScrollEvent, _, _| s.ws().recovery.input()));
         }
         let agents = self.ws().agent_open(cx);
@@ -874,6 +884,8 @@ impl Studio {
             {
                 report["appUpdate"] = ws.app_updates_report(cx);
                 report["recovery"]=self.recovery_report();
+                report["fullscreen"]=json!(w.is_fullscreen());
+                report["maximized"]=json!(w.is_maximized());
             }
             report["accounts"]=json!({"saving":ws.accounts.saving,"color":ws.accounts.color,"linking":ws.accounts.link.is_some(),"error":ws.accounts.error.is_some(),"count":ws.store.meta.fleet.connections.len(),"colors":ws.store.meta.list("accountColors").len()});
             report["comparison"] = json!(ws.comparison_grid().map(|cmp| cmp.runs.len()));

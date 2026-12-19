@@ -3,6 +3,9 @@
 use super::*;
 use studio_host::TerminalPermissions;
 const HOME: &str = "terminal-test-home";
+#[cfg(windows)]
+#[path = "gemini.rs"]
+mod antigravity;
 #[path = "imports.rs"]
 mod imports;
 #[path = "transfer.rs"]
@@ -138,6 +141,8 @@ pub(super) fn journey() {
             "{provider} {events:?}"
         );
     }
+    #[cfg(windows)]
+    antigravity::exercise(&host, &root, &workspace, &gemini);
     imports::catalog(&host, &root, &workspace, &codex, &managed, &claude);
     parked(&host, &root, &workspace, &codex, &owner, &managed);
     retire_tickets(&host, &root, &workspace, &codex, &owner, &claude);

@@ -46,9 +46,17 @@ A delegated login can resume its own native chat without granting access to the 
 
 An exact match is required for the session, input, account, folder and active desktop permission. The offer is single use and in memory. A restart, changed input or revoked login discards it. Any partial answer, different session, tool activity or ambiguous refusal follows the ordinary provider error path. Nothing retries or replays on its own.
 
+### Antigravity sessions
+
+A successful ACP resume may omit its session ID. Explicit rejection of the requested session as missing retains the 1.x recovery path. A login request, quota limit, transient or unknown error, mismatched ID or malformed reply leaves the prior binding in place and sends no prompt. Retrying after the problem clears can still resume that binding.
+
+Antigravity keeps its own conversation files. An explicit account change starts a new native session and shows the saved-message notice. Switching back continues from the latest saved messages. Neither operation reads a private transcript.
+
 ### Verification
 
 The isolated host journey runs both directions with synthetic Codex rollouts. It checks truncated files, conflicting contents, a second rollout for the same ID under another date, hard links, prefix boundaries, revocation, selecting a different account during approval, duplicate answers, a foreign command port, cancellation, restoring a grant and declining the copy. It also verifies that an empty private Claude shadow does not trigger a reset, that a selected Claude transcript is read from the correct test home, and that a genuinely missing managed transcript still triggers the normal replay.
+
+The Windows terminal journey also sends synthetic ACP refusals, malformed results, a successful resume with no ID, an explicit missing session and a round trip through another Gemini account. It checks the binding file and the exact session, prompt and profile recorded by each CLI.
 
 The import journey plants a shadow sessions directory and checks that an ordinary listing starts no terminal process. It also uses the host's managed and device import paths, confirms the selected CLI's exact fork ID and rollout on disk, moves the source and tests a missing retained copy.
 

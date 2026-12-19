@@ -9,6 +9,8 @@ use std::{
     process,
 };
 
+mod resume;
+
 pub fn run(args: &[String]) {
     if super::installed() || super::terminal_login() {
         assert!(env::var_os("AGY_CLI_FORCE_FILE_TOKEN_STORAGE").is_none());
@@ -140,6 +142,12 @@ impl Agent {
                 if super::installed() {
                     assert_eq!(params["mcpServers"], json!([]));
                 }
+                if method == "session/resume"
+                    && super::terminal_login()
+                    && resume::simulated(&self.root, rpc, params, &mut self.session)
+                {
+                    return;
+                }
                 if method == "session/resume" {
                     self.session = params["sessionId"].as_str().unwrap().to_owned();
                 }
@@ -173,11 +181,22 @@ impl Agent {
                     .rev()
                     .find_map(|block| block["text"].as_str())
                     .unwrap_or("");
+                let prior = params["prompt"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .rev()
+                    .skip(1)
+                    .any(|block| {
+                        block["text"]
+                            .as_str()
+                            .is_some_and(|text| text.contains("CLI TEST MESSAGE 1"))
+                    });
                 let steer = self.prompt.is_some();
                 record_at(
                     &self.root,
                     json!({"method":method,"session":self.session,"steer":steer,
-                    "receivedInitial":last.contains("CLI TEST MESSAGE 1")}),
+                    "receivedPrior":prior,"receivedInitial":last.contains("CLI TEST MESSAGE 1")}),
                 );
                 if steer {
                     self.finish("end_turn");

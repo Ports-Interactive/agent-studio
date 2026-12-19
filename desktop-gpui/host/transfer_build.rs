@@ -26,6 +26,8 @@ pub(super) fn mirror(file: &Path, text: &mut String) {
                         });
                     } else if session.transcript_missing {"#,
         );
+    } else if file.ends_with("src/providers/gemini_acp.rs") {
+        antigravity(text);
     } else if file.ends_with("src/context.rs") {
         *text = text.replace("\r\n", "\n");
         let signature = "pub(crate) async fn wsl_paths(\n    distribution: &str,\n    profile: &crate::profiles::Profile,\n    provider: &str,\n) -> Result<ContextPaths, String> {";
@@ -110,6 +112,20 @@ pub(super) fn sessions(text: &mut String) {
         text,
         "        if let Some(cut) = self.cut.take() {",
         "        self.prepare_recovery(app,request,cancel,channel).await?;\n        if let Some(cut) = self.cut.take() {",
+    );
+    // Antigravity keeps conversations inside its own profile. Switching
+    // never transfers a private transcript, but the history boundary is visible.
+    replace_once(
+        text,
+        r#"if request.agent.provider == "gemini" {
+            self.transfer_from = None;
+            self.switched_account = false;
+            return Ok(());"#,
+        r#"if request.agent.provider == "gemini" {
+            self.transfer_from = None;
+            self.switched_account = false;
+            self.saved_only = true;
+            return Ok(());"#,
     );
     // Resolve identity first. Do not probe the private shadow directory as
     // a stand-in for the terminal account's projects or sessions.
@@ -275,4 +291,36 @@ fn refusal_probe(text: &mut String) {
             ),
         );
     }
+}
+
+// Keep the upstream loop, quota messages, error text, notifications and
+// genuine lost-session recovery. A new ACP error branch needs review.
+fn antigravity(text: &mut String) {
+    *text = text.replace("\r\n", "\n");
+    replace_once(
+        text,
+        r#"if step == Step::Resume {
+                            if let Some(native) = request.native_session.as_mut() {
+                                native.resume_refused();"#,
+        r#"if step == Step::Resume && value.get("result").is_none() && request.native_session.as_ref()
+                            .is_some_and(|native| session_missing(error,native.id())) {
+                            if let Some(native) = request.native_session.as_mut() {
+                                native.resume_refused();"#,
+    );
+    replace_once(text,"if step == Step::Prompt {\n                            if let Some(text) = quota(error) {",
+        "if matches!(step,Step::Prompt|Step::Resume) {\n                            if let Some(text) = quota(error) {");
+    // Antigravity accepts a session/resume result without a sessionId.
+    // Reject an absent result or an explicitly malformed ID before bind.
+    replace_once(
+        text,
+        r#"let result = &value["result"];
+                    pending = match step {"#,
+        r#"let result = &value["result"];
+                    if step==Step::Resume && (!result.is_object() || result.get("sessionId").is_some_and(|id| !id.is_string())) {
+                        process.healthy=false;
+                        return Err("Antigravity did not confirm the session. Try again.".into());
+                    }
+                    pending = match step {"#,
+    );
+    text.push_str("\ninclude!(concat!(env!(\"CARGO_MANIFEST_DIR\"),\"/src/terminal/transfer/antigravity.rs\"));\n");
 }

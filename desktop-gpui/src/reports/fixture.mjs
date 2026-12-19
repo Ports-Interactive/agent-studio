@@ -67,7 +67,7 @@ export function reportFixture(now = referenceClock) {
       const createdAt = new Date(start).toISOString();
       const settings = { provider, connectionId, model, reasoning: '', instructions: '' };
       const point = (checkedAt, usedPercent) => ({
-        checkedAt: checkedAt / 1000,
+        checkedAt: Math.floor(checkedAt / 1000),
         windows: [{ id: 'weekly', label: 'Weekly', usedPercent, resetsAt: at(37, 8) / 1000 }],
         balance: null,
         extraUsed: null,

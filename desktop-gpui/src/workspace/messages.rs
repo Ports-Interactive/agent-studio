@@ -629,24 +629,32 @@ impl Studio {
         let workflow = m.string("sentBy") == "workflow";
         let sender = m.get("fromChat");
         if !sender.is_object() && !workflow {
-            let mut bubble = col().w_full().gap(zoom_px(4.)).child(self.bubble(
-                &m.id,
-                turn,
-                text,
-                m.list("images"),
-                cx,
-            ));
+            let mut bubble = col()
+                .group("human-message")
+                .w_full()
+                .gap(zoom_px(4.))
+                .child(self.bubble(&m.id, turn, text, m.list("images"), cx));
             if ws.active == turn.chat.id && studio_revisions::human(m) && !ws.worker(cx) {
                 let id = m.id.clone();
                 let disabled = !ws.can_revise(turn.chat);
-                bubble = bubble.child(row().w_full().justify_end().child(self.history_action(
-                    format!("rewind-{}", m.id),
-                    "Rewind here",
-                    "rewind",
-                    disabled,
-                    cx,
-                    move |s, w, cx| s.rewind_here(&id, w, cx),
-                )));
+                bubble = bubble.child(
+                    row().w_full().justify_end().child(
+                        self.history_action(
+                            format!("rewind-{}", m.id),
+                            "Rewind here",
+                            "rewind",
+                            disabled,
+                            cx,
+                            move |s, w, cx| s.rewind_here(&id, w, cx),
+                        )
+                        .when(!touch_controls(), |d| {
+                            let opacity = if disabled { 0.5 } else { 1. };
+                            d.opacity(0.)
+                                .group_hover("human-message", move |d| d.opacity(opacity))
+                                .focus_visible(|d| crate::controls::focus_ring(d.opacity(1.)))
+                        }),
+                    ),
+                );
             }
             return bubble;
         }
@@ -973,7 +981,14 @@ impl Studio {
     ) -> Div {
         let Turn { chat, message, .. } = turn;
         let p = palette();
-        let mut controls = row().min_w_0().w_full().flex_wrap().gap(zoom_px(4.));
+        let mut controls = row()
+            .min_w_0()
+            .w_full()
+            .flex_wrap()
+            .group("reply-controls")
+            .gap_x(zoom_px(6.))
+            .gap_y(zoom_px(2.));
+        let mut shortcut = None;
         let requests = self.expand_interviews(&chat.id, message, cx);
         let expanded = reply.usage_open;
         if message.running() {
@@ -1007,36 +1022,73 @@ impl Studio {
             let elapsed = duration
                 .map(studio_usage::format_reply_time)
                 .unwrap_or_else(|| "Time not recorded".into());
-            let time = format!("{elapsed} · {total}");
+            let limits = self
+                .ws()
+                .reports
+                .as_ref()
+                .zip(message.run_id.as_ref())
+                .map(|(r, id)| studio_usage::limit_totals(r.estimates.run(id)))
+                .unwrap_or_default();
+            let mut description = format!("{elapsed}, {total}");
+            let mut summary = row()
+                .flex_wrap()
+                .min_w_0()
+                .gap_x(zoom_px(10.))
+                .gap_y(zoom_px(4.))
+                .child(label(elapsed, 11., if expanded { p.txt } else { p.muted }))
+                .child(label(total, 11., p.dim));
+            for limit in limits {
+                let text = format!("{} {}", limit.label, limit.value());
+                description.push_str(", ");
+                description.push_str(&text);
+                let title = limit.title().map_or_else(
+                    || limit.name(true),
+                    |extra| format!("{} · {extra}", limit.name(true)),
+                );
+                summary = summary.child(
+                    label(text, 11., p.dim)
+                        .id(SharedString::from(limit.key()))
+                        .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx)),
+                );
+            }
             let id = chat.id.clone();
             let msg = message.id.clone();
             controls = controls.child(
-                self.action(format!("time-{msg}"), time.clone(), cx, move |s, _, cx| {
-                    s.ws()
-                        .work
-                        .history
-                        .update(cx, |v, cx| v.toggle_usage(&id, &msg, cx));
-                })
+                self.action(
+                    format!("time-{msg}"),
+                    "Reply time, usage and cost",
+                    cx,
+                    move |s, _, cx| {
+                        s.ws()
+                            .work
+                            .history
+                            .update(cx, |v, cx| v.toggle_usage(&id, &msg, cx));
+                    },
+                )
+                .aria_description(description)
                 .aria_expanded(expanded)
-                .h(control_px(25.))
-                .gap(zoom_px(4.))
-                .px(zoom_px(3.))
+                .min_h(control_px(26.))
+                .gap(zoom_px(6.))
+                .ml(-zoom_px(6.))
+                .pl(zoom_px(6.))
+                .pr(zoom_px(8.))
+                .py(zoom_px(3.))
+                .when(expanded, |d| d.bg(rgba(p.hover)))
                 .child(icon(
                     if expanded {
                         "chevron-up"
                     } else {
                         "chevron-down"
                     },
-                    12.,
+                    13.,
                     p.dim,
                 ))
-                .child(icon("clock", 13., p.muted))
                 .max_w_full()
-                .child(label(time, 11., p.muted).min_w_0()),
+                .child(summary),
             );
             let id = chat.id.clone();
             let msg = message.id.clone();
-            controls = controls.child(
+            shortcut = Some(
                 self.symbol(
                     format!("time-report-{msg}"),
                     "Time report",
@@ -1044,10 +1096,17 @@ impl Studio {
                     cx,
                     move |s, w, cx| s.show_times(&id, Some(msg.clone()), w, cx),
                 )
-                .size(control_px(26.)),
+                .size(control_px(26.))
+                .when(!touch_controls(), |d| {
+                    d.opacity(0.)
+                        .group_hover("reply-controls", |d| d.opacity(1.))
+                        .focus_visible(|d| crate::controls::focus_ring(d.opacity(1.)))
+                }),
             );
         }
-        controls = controls.children(std::mem::take(&mut reply.toggles));
+        controls = controls
+            .children(std::mem::take(&mut reply.toggles))
+            .children(shortcut);
         let mut result = col()
             .w_full()
             .min_w_0()
@@ -1055,11 +1114,17 @@ impl Studio {
             .child(controls)
             .children(reply.panel.take());
         if expanded {
-            result = result.child(self.reply_usage(turn, reply.missing_times, cx));
+            result = result.child(self.reply_usage(turn, reply, cx));
         }
         result
     }
-    fn reply_usage(&self, turn: Turn<'_>, missing: usize, _cx: &Context<Self>) -> Div {
+    fn reply_usage(
+        &self,
+        turn: Turn<'_>,
+        reply: &crate::history::Reply,
+        cx: &Context<Self>,
+    ) -> Div {
+        let missing = reply.missing_times;
         let Turn { chat, message, .. } = turn;
         let p = palette();
         let mut body = col()
@@ -1087,6 +1152,16 @@ impl Studio {
         if !message.string("executionLabel").is_empty() {
             entry("Account", message.string("executionLabel").to_owned());
         }
+        entry(
+            "Total AI time",
+            reply
+                .duration_ms
+                .map(|ms| {
+                    let prefix = if missing > 0 { "≥ " } else { "" };
+                    format!("{prefix}{}", studio_usage::format_reply_time(ms))
+                })
+                .unwrap_or_else(|| "Not recorded".to_string()),
+        );
         if missing != 0 {
             entry("Times unavailable", missing.to_string());
         }
@@ -1188,14 +1263,32 @@ impl Studio {
                 entry("Account extra usage", format!("{extra:+.2} {currency}"));
             }
         }
-        body.children(entries)
-            .when(session || cumulative && usage["costUsd"].is_number(), |d| {
-                d.child(label(
-                    "The chat total includes earlier replies.",
-                    11.,
-                    p.muted,
-                ))
-            })
+        let breakdown = ready.and_then(Result::ok).map(|receipt| {
+            let id = chat.id.clone();
+            let msg = message.id.clone();
+            let open = self.action(
+                format!("reply-report-{msg}"),
+                "Open report",
+                cx,
+                move |s, w, cx| s.show_times(&id, Some(msg.clone()), w, cx),
+            );
+            crate::reports::reply_breakdown(&receipt.time, turn.compact, open)
+        });
+        col()
+            .w_full()
+            .min_w_0()
+            .gap(zoom_px(6.))
+            .children(breakdown)
+            .child(body.children(entries).when(
+                session || cumulative && usage["costUsd"].is_number(),
+                |d| {
+                    d.child(label(
+                        "The chat total includes earlier replies.",
+                        11.,
+                        p.muted,
+                    ))
+                },
+            ))
     }
 }
 

@@ -70,13 +70,36 @@ pub enum ReportEvent {
     Error { id: u64, message: String },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+/// Only the summary needed in an expanded footer crosses back to the UI.
+/// Leave the full time ledger and call details on the worker.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReplyBreakdown {
+    pub elapsed: u64,
+    pub requests: Option<String>,
+    pub detailed: bool,
+    pub parts: Vec<crate::TimePart>,
+}
+
+impl ReplyBreakdown {
+    fn read(message: &Arc<Message>) -> Self {
+        let report = time_report(std::slice::from_ref(message), None);
+        Self {
+            elapsed: report.ms,
+            requests: (report.requests > 0).then(|| crate::requests_text(&report)),
+            detailed: report.has_details(),
+            parts: report.parts,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Receipt {
     pub tokens: crate::ReplyTokens,
     pub cost_usd: Option<f64>,
+    pub time: Box<ReplyBreakdown>,
 }
 
-fn receipt(id: u64, chat: &Chat, reply_id: &str) -> ReportEvent {
+fn receipt(id: u64, chat: &Chat, reply_id: &str, timed: Option<&Arc<Message>>) -> ReportEvent {
     use studio_domain::{Properties, Provider};
     let Some(index) = chat
         .messages
@@ -106,7 +129,11 @@ fn receipt(id: u64, chat: &Chat, reply_id: &str) -> ReportEvent {
     let cost_usd = own.or_else(|| usage["costUsd"].as_f64());
     ReportEvent::Receipt {
         id,
-        receipt: Receipt { tokens, cost_usd },
+        receipt: Receipt {
+            tokens,
+            cost_usd,
+            time: Box::new(ReplyBreakdown::read(timed.unwrap_or(message))),
+        },
     }
 }
 

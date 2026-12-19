@@ -2,6 +2,8 @@ use super::*;
 use ui::{px_of, text_px};
 
 mod body;
+mod brief;
+pub(crate) use brief::reply_breakdown;
 mod calls;
 mod rows;
 mod timeline;

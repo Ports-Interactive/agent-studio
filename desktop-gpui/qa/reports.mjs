@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { sharedSchema } from '../../src/lib/sync.ts';
 import { reportFixture } from '../src/reports/fixture.mjs';
 import { exerciseReports } from '../src/reports/journey.mjs';
+import { scroller } from './scroll.mjs';
 
 export function addReports(profile) {
   const file = join(profile, 'workspace.json');
@@ -12,6 +14,8 @@ export function addReports(profile) {
   assert.equal(index.chats.length, 0);
   mkdirSync(join(profile, 'chats'), { recursive: true });
   const { workspace, chatId, replyId } = reportFixture(Date.now());
+  // Validate with the actual 1.x relay before pairing the disposable desktop.
+  sharedSchema.parse(workspace);
   for (const [key, list] of Object.entries(workspace.fleet)) index.rest.fleet[key].push(...list);
   for (const chat of workspace.conversations) {
     const file = chat.id + '.1.json';
@@ -139,5 +143,52 @@ export async function reports({ sample, until, press, state, click, input, shot,
     clipboard,
     keyboard: mobile ? undefined : (key) => input(key),
   });
-  console.log(name || 'Windows', 'Cost and Time reports passed');
+  // Expand a real recorded response after closing the standalone dialog.
+  // Disclosure layout may push its upper controls outside the viewport.
+  const scrollChat = scroller({
+    state: async () => ({ controls: { chat: (await state()).reader.bounds } }),
+    page,
+    input,
+  }, 'chat');
+  const reveal = async (control) => {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const [, y, , h] = await rect(control);
+      const [, top, , height] = (await state()).reader.bounds;
+      if (y >= top && y + h < top + height) return;
+      await scrollChat(y - top - height * 0.18);
+    }
+    assert.fail('Could not reveal ' + control);
+  };
+  await reveal('time-' + replyId);
+  await point('time-' + replyId, 0.5, 0.5);
+  const summary = 'reply-report-' + replyId;
+  await until((s) => s.controls[summary] && s.controls['work-Receipt-' + replyId],
+    'Open the timing breakdown and receipt for one response');
+  await reveal(summary);
+  // Opening keeps the user's reading position. Read down to the last
+  // timing row, keeping Open report and every share in view together.
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const [, bottom] = await rect('work-Receipt-' + replyId);
+    const [, top, , height] = (await state()).reader.bounds;
+    if (bottom < top + height) break;
+    await scrollChat(bottom - top - height + 30);
+  }
+  const [, top, , height] = (await state()).reader.bounds;
+  assert((await rect(summary))[1] >= top, 'Open report visible');
+  assert((await rect('work-Receipt-' + replyId))[1] < top + height, 'Time shares visible');
+  await shot('time-breakdown');
+  if (page) {
+    const group = page.getByRole('group', { name: 'Time by what the agent waited on' });
+    await group.first().waitFor();
+    const rows = await group.first().textContent();
+    assert(rows.includes('Commands · 6m 0s · 60%') && rows.includes('Thinking · 2m 30s · 25%'),
+      'Expected command and thinking time and shares: ' + rows);
+  }
+  await point(summary, 0.5, 0.5);
+  await until((s) => !s.reports?.busy && s.reports?.time?.ms === 600000 &&
+    !s.reports.time.whole && s.reports.time.parts === 5, 'The summary opens this exact response');
+  await press('report-close');
+  await until((s) => s.reports?.page === 'Closed' && s.controls[summary],
+    'The expanded response survives closing the full report');
+  console.log(name || 'Windows', 'Cost, inline time and full time reports passed');
 }

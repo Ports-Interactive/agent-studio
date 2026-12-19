@@ -44,13 +44,13 @@ impl Accounting {
         &self,
         chat: &str,
         message: &str,
-    ) -> Option<Result<studio_usage::Receipt, &str>> {
+    ) -> Option<Result<&studio_usage::Receipt, &str>> {
         self.receipts
             .get(chat)?
             .get(message)?
             .result
             .as_ref()
-            .map(|r| r.as_ref().copied().map_err(String::as_str))
+            .map(|r| r.as_ref().map_err(String::as_str))
     }
 }
 impl Workspace {

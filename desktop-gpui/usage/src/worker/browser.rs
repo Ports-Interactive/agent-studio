@@ -209,9 +209,15 @@ impl Identity {
                     .await
             }
             ReportAction::Inspect { id, chat, reply_id } => {
-                // The chat already lives on the worker. Only projected deltas
-                // cross the boundary when a just-finished reply is inspected.
+                // Keep the compact ledger incremental. Only the opened
+                // reply supplies additional timing facts and tool records.
                 self.edit(batch, &chat).await?;
+                if let Some(item) = chat.messages.iter().find(|m| m.id == reply_id) {
+                    batch.push(Frame::Time(None)).await?;
+                    for frame in project::message(item, 0, true) {
+                        batch.push(frame).await?;
+                    }
+                }
                 batch
                     .finish(Frame::Inspect {
                         id,

@@ -5,6 +5,7 @@ mod charts;
 mod cost;
 mod probe;
 mod time;
+pub(crate) use time::reply_breakdown;
 mod ui;
 
 use crate::{

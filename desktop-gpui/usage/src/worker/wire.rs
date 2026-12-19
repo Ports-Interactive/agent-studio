@@ -328,10 +328,18 @@ impl ReportEndpoint {
                 chat_id,
                 reply_id,
             } => {
-                if self.edit.is_some() || self.time.is_some() {
+                if self.edit.is_some() {
                     return Err(BAD.into());
                 }
-                receipt(id, self.compact.get(&chat_id).ok_or(BAD)?, &reply_id)
+                let timing = self.time.take();
+                let timed = match timing.as_ref().map(|t| t.messages.as_slice()) {
+                    None => None,
+                    Some([item]) if item.id == reply_id && item.role == Role::Assistant => {
+                        Some(item)
+                    }
+                    _ => return Err(BAD.into()),
+                };
+                receipt(id, self.compact.get(&chat_id).ok_or(BAD)?, &reply_id, timed)
             }
             Frame::ReadTime(id) => {
                 let input = self.time.take().ok_or(BAD)?;

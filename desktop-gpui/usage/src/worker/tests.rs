@@ -100,15 +100,63 @@ fn projection_keeps_costs_without_prompt_text_credentials_or_tool_output() {
     };
     let ReportEvent::Receipt {
         receipt: expected, ..
-    } = receipt(7, &chat, reply)
+    } = receipt(7, &chat, reply, None)
     else {
         panic!()
     };
     assert_eq!(expected, actual);
     assert_eq!(actual.tokens.input, Some(20));
     assert_eq!(actual.cost_usd, Some(0.9));
+    assert_eq!(actual.time.elapsed, 123000);
+    assert_eq!(actual.time.parts.len(), 2);
+    assert!(actual.time.detailed);
+
+    let mut detail = chat.messages[1].clone();
+    let ledger = Arc::make_mut(&mut detail)
+        .extra
+        .get_mut("timeSpent")
+        .unwrap();
+    ledger["requests"] = json!(12);
+    ledger["retries"] = json!(1);
+    let mut selected = vec![Frame::Time(None)];
+    selected.extend(project::message(&detail, 0, true));
+    selected.push(Frame::Inspect {
+        id: 12,
+        chat_id: chat.id.clone(),
+        reply_id: reply.clone(),
+    });
+    let wire = serde_json::to_string(&selected).unwrap();
+    assert!(!wire.contains("excluded"));
+    let data = endpoint.exchange(&wire).unwrap();
+    assert!(!data.contains("cargo test"));
+    let (
+        ReportEvent::Receipt {
+            id: 12,
+            receipt: detailed,
+        },
+        false,
+    ) = serde_json::from_str::<(ReportEvent, bool)>(&data).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        detailed.time.requests.as_deref(),
+        Some("12 model requests, 1 retried")
+    );
+    assert_eq!(detailed.time.parts, actual.time.parts);
+    selected.pop();
+    selected.push(Frame::Inspect {
+        id: 13,
+        chat_id: chat.id.clone(),
+        reply_id: "another".into(),
+    });
+    assert!(
+        endpoint
+            .exchange(&serde_json::to_string(&selected).unwrap())
+            .is_err()
+    );
     assert!(matches!(
-        receipt(8, &chat, "absent"),
+        receipt(8, &chat, "absent", None),
         ReportEvent::Error { id: 8, .. }
     ));
     let mut frames = vec![Frame::Time(None)];

@@ -39,6 +39,17 @@ The regular composer submits two messages. A synthetic Claude CLI keeps both str
 
 Only during a performance reservation, add `--measure` to record `delivery.json`. First and last marker timings start before the driver releases a held delta and end after the first matching window capture. They include the CLI's 4 ms signal polling interval and capture time. The background return also requires the correct chat header and starts at the sidebar click. The streaming interval covers both bursts, ending before the last marker. It includes the two synthetic child processes and excludes the external driver.
 
+For the corresponding phone journey use both installed browser engines from Playwright. Omit `--long` for the shorter thread or pass `--reverse` to launch GPUI first. Each client has a separate workspace and a real disposable 1.x relay.
+
+```powershell
+node qa/baselines/web.mjs --stream
+node qa/baselines/web.mjs --stream --long --reverse
+```
+
+The pages must keep the draft while the computer is offline and allow sending when its heartbeat arrives. After a Chromium swipe the driver explicitly returns to the end before the host appears. Each PWA submits two real jobs from separate projects. A synthetic computer checks routing, holds each reply open while its clock advances, sends 24 cumulative updates with three samples each and releases distinct end markers. The driver checks both active views, both completed views and every character in both authoritative relay records. No real provider runs here.
+
+With a reservation, adding `--measure` records browser delivery in `browsers.json`. Arrival starts immediately before the response PUT or the return tap. It ends two animation callbacks after the marker appears in the visible log, including the observer and relay overhead. These observations are separate from the native capture timings. Use the standard series below for ordinary idle and switching comparisons.
+
 ## Measure
 
 Set the name from the Windows journey in that same console.

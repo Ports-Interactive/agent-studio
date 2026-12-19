@@ -8,6 +8,7 @@ import { chromium, webkit } from 'playwright';
 import { publicFiles, servePublic } from '../../../relay/web.ts';
 import { fixture, pwaFixture, testDevice } from '../../relay-client/tests/fixture.mjs';
 import { phone, phoneOptions } from '../phone.mjs';
+import { stream } from './web-delivery.mjs';
 import { idleDetail } from './idle.mjs';
 import { watchPaint } from './watch-paint.mjs';
 import { measure, meter } from './sample.mjs';
@@ -208,6 +209,22 @@ async function journey(engine, gpui) {
     await open(sample.target, 'return');
     await draft('sample');
     if (cdp) record.swipe = await swipe(page, cdp, shot);
+    if (switches.includes('--stream')) {
+      record.delivery = await stream({
+        page,
+        gpui,
+        device,
+        sample,
+        tap,
+        role,
+        shot,
+        edit,
+        open,
+        controller,
+        pid: server.process().pid,
+        id,
+      });
+    }
     assert.deepEqual(errors, []);
     console.log(id, 'switched and restored');
     if (measure) record.total = { ...wire.total };

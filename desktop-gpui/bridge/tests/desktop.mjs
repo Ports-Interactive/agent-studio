@@ -28,8 +28,12 @@ export async function desktop(server, executable) {
   const ended = once(child, 'exit');
   const lines = createInterface({ input: child.stdout });
   const pending = [];
+  let cursor = 0;
+  let ready = 0;
   lines.on('line', (line) => {
     const event = JSON.parse(line);
+    Object.defineProperty(event, 'sequence', { value: ++cursor });
+    if (event.kind === 'ready') ready++;
     if (event.kind !== 'presence') pending.push(event);
   });
   function send(value) {
@@ -64,6 +68,8 @@ export async function desktop(server, executable) {
       close,
       wait,
       pair,
+      cursor: () => cursor,
+      readyCount: () => ready,
       read: async (chat) => {
         send({ op: 'read', chat });
         return wait('read');

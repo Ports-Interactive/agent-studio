@@ -145,6 +145,12 @@ mod platform {
                 let command = match message["op"].as_str().unwrap_or_default() {
                     "stop" => break,
                     "logout" => C::Disconnect,
+                    "cancel-restore" => {
+                        controller.send(C::Disconnect).unwrap();
+                        assert!(controller.sessions().try_recv().unwrap().is_none());
+                        print(json!({"kind":"retired"}));
+                        continue;
+                    }
                     "restore" => C::Restore,
                     op @ ("alter" | "resolve" | "instructions") => {
                         // At this point the temporary test installation holds one

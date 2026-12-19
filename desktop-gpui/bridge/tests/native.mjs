@@ -215,20 +215,57 @@ try {
   assert.equal(after.fleet.accounts[0].name, 'Remote edit');
   assert.equal(after.codexInstructions, 'Remote instructions');
   assert.equal(after.claudeInstructions, 'Local instructions');
+  const phaseAfter = (sequence, value) =>
+    peer.wait('phase', (event) => event.sequence > sequence && event.value === value);
+  let checkpoint = peer.cursor();
   peer.send({ op: 'restore' });
   await peer.wait('ready');
+  await phaseAfter(checkpoint, 'Connected');
   assert.equal(await confirm(), true);
   server.offline = true;
+  checkpoint = peer.cursor();
   peer.send({ op: 'restore' });
-  await peer.wait('phase', (s) => s.value === 'Restoring');
-  await peer.wait('phase', (s) => s.value === 'Reconnecting');
+  await phaseAfter(checkpoint, 'Restoring');
+  await phaseAfter(checkpoint, 'Reconnecting');
   server.offline = false;
   await peer.wait('ready');
-  await peer.wait('phase', (s) => s.value === 'Connected');
-  peer.send({ op: 'logout' });
-  await peer.wait('phase', (s) => s.value === 'Disconnected');
+  await phaseAfter(checkpoint, 'Connected');
+  // Hold the automatic retry in flight. The actor receives its answer only
+  // after the UI has retired that generation and queued an explicit logout.
+  const admitted = peer.readyCount();
+  checkpoint = peer.cursor();
+  server.fault = 'unavailable-session';
   peer.send({ op: 'restore' });
-  await peer.wait('phase', (s) => s.value === 'Disconnected');
+  await phaseAfter(checkpoint, 'Reconnecting');
+  const recheck = server.pauseMetadata(false, 'revision');
+  server.fault = 'normal';
+  try {
+    await until(() => recheck.pending, 'deferred session recheck');
+    peer.send({ op: 'cancel-restore' });
+    await peer.wait('retired');
+    await access('retired');
+  } finally {
+    recheck.release();
+  }
+  await phaseAfter(checkpoint, 'Disconnected');
+  assert.equal(peer.readyCount(), admitted, 'a stale retry did not open a session');
+  await access('retired');
+  checkpoint = peer.cursor();
+  peer.send({ op: 'restore' });
+  await phaseAfter(checkpoint, 'Disconnected');
+  assert.equal(peer.readyCount(), admitted, 'the explicit disconnect removed the pairing');
+  checkpoint = peer.cursor();
+  peer.pair();
+  await peer.wait('ready');
+  await phaseAfter(checkpoint, 'Connected');
+  assert.equal(peer.readyCount(), admitted + 1);
+  await access('visible');
+  checkpoint = peer.cursor();
+  peer.send({ op: 'logout' });
+  await phaseAfter(checkpoint, 'Disconnected');
+  checkpoint = peer.cursor();
+  peer.send({ op: 'restore' });
+  await phaseAfter(checkpoint, 'Disconnected');
   await access('retired');
   console.log(
     'Passed native bridge with 1.x relay, GPUI host, isolated Codex fixture, disk sync, draft receipts, job checks, restart and outage.',

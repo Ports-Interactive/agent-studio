@@ -104,6 +104,8 @@ fn pairing_error(message: String) -> Error {
         text if text.contains("not accepted") || text.contains("rejected") => Error::IncorrectKey,
         text if text.contains("at least 32") => Error::InvalidKey,
         text if text.contains("HTTPS") || text.contains("relay address") => Error::InvalidOrigin,
+        "Relay response interrupted" => Error::Network,
+        "Relay returned an invalid response" => Error::InvalidResponse,
         text if text.contains("relay")
             && (text.contains("connect")
                 || text.contains("reach")
@@ -114,6 +116,36 @@ fn pairing_error(message: String) -> Error {
         }
         text if text.contains("stalled") => Error::Stalled,
         _ => Error::Storage,
+    }
+}
+
+#[test]
+fn only_transient_identity_failures_should_schedule_restoration() {
+    for (message, expected, retry) in [
+        (
+            "Cannot reach the relay. Try again shortly.",
+            Error::Network,
+            true,
+        ),
+        ("Cannot connect to the relay.", Error::Network, true),
+        ("Relay response interrupted", Error::Network, true),
+        ("Relay response stalled", Error::Stalled, true),
+        ("Relay rejected the connection.", Error::IncorrectKey, false),
+        (
+            "This installation belongs to a different private workspace.",
+            Error::Replaced,
+            false,
+        ),
+        ("Cannot save workspace binding", Error::Storage, false),
+        (
+            "Relay returned an invalid response",
+            Error::InvalidResponse,
+            false,
+        ),
+    ] {
+        let failure = pairing_error(message.into());
+        assert_eq!(failure, expected);
+        assert_eq!(failure.transient(), retry);
     }
 }
 

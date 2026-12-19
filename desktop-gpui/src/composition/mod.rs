@@ -19,6 +19,29 @@ use self::mentions::References;
 use super::*;
 use crate::controls::{Choice, Picked, Picker};
 
+// Keep the transcript readable on a phone in landscape. In the reference,
+// 844×390 leaves only the reply footer visible with a three-line composer.
+// A touch screen this short keeps its pinned sidebar but uses the one-line
+// composer, Enter for a newline, and the larger collapsed action-menu button.
+fn phone_controls(width: f32, height: f32, touch: bool) -> bool {
+    width <= 650. || (touch && width > height && height <= 500.)
+}
+
+#[cfg(test)]
+mod geometry_tests {
+    use super::phone_controls;
+    #[test]
+    fn a_landscape_phone_retains_the_phone_editor() {
+        assert!(phone_controls(390., 844., true));
+        assert!(phone_controls(844., 390., true));
+        assert!(phone_controls(932., 430., true));
+        assert!(phone_controls(650., 844., false));
+        assert!(!phone_controls(651., 844., true));
+        assert!(!phone_controls(844., 390., false));
+        assert!(!phone_controls(1024., 768., true));
+    }
+}
+
 /// State whose owner is the verified workspace. The input itself belongs to
 /// the shell. Drop its observer and all suggestions along with this state on
 /// sign-out, including a later sign-in to the same workspace.
@@ -166,8 +189,14 @@ impl Studio {
             "stop":send.stop,"send":send.send,"steer":send.steer,"steering":send.steering
         })
     }
-    pub(super) fn composer_phone(w: &Window) -> bool {
-        cfg!(target_family = "wasm") && f32::from(w.viewport_size().width) <= 650.
+    pub(crate) fn composer_phone(w: &Window) -> bool {
+        let viewport = w.viewport_size();
+        cfg!(target_family = "wasm")
+            && phone_controls(
+                viewport.width.into(),
+                viewport.height.into(),
+                touch_controls(),
+            )
     }
     pub(super) fn setup_composer(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !self.ws().ready || self.ws().sync.closing || self.ws().active.is_empty() {
@@ -238,6 +267,15 @@ impl Studio {
         };
         let size = (phone, min, max);
         if self.ws().writing.geometry != Some(size) {
+            // Rotation from a larger tablet layout should respect an editor
+            // the user is already typing into. Otherwise rest the composer.
+            if phone
+                && self.ws().writing.geometry.is_some_and(|g| !g.0)
+                && self.ws().selected().is_some()
+                && !self.compose.focus_handle(cx).is_focused(w)
+            {
+                self.ws_mut().resting = true;
+            }
             self.ws_mut().writing.geometry = Some(size);
             self.compose.update(cx, |e, cx| {
                 e.set_submit_on_enter(!phone, cx);

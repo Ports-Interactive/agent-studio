@@ -146,7 +146,7 @@ struct Studio {
 }
 impl Studio {
     fn compact(w: &Window) -> bool {
-        cfg!(target_family = "wasm") && f32::from(w.viewport_size().width) < 700.
+        cfg!(target_family = "wasm") && f32::from(w.viewport_size().width) <= 650.
     }
     fn chat(&self) -> &Chat {
         &self.chats[self.selected]
@@ -306,7 +306,7 @@ impl Studio {
         });
     }
     fn focus(&self, w: &mut Window, cx: &mut Context<Self>) {
-        if Self::compact(w) {
+        if Self::compact(w) || (self.workspace.is_some() && Self::composer_phone(w)) {
             self.overlay_focus.focus(w, cx);
         } else {
             self.compose.update(cx, |d, cx| d.focus(w, cx));

@@ -322,6 +322,7 @@ impl Studio {
                 ws.link.detail = detail;
                 if phase == Phase::Connected {
                     ws.settle_work(cx);
+                    self.reconcile_queues(w, cx);
                 }
             }
             Event::SyncStatus(status) => {
@@ -497,6 +498,7 @@ impl Studio {
                 }
                 self.reconcile_flow(w, cx);
                 self.reconcile_interviews(w, cx);
+                self.reconcile_queues(w, cx);
                 if alerts && !first {
                     self.restore_limits(w, cx);
                     self.read_alerts(false, w, cx);
@@ -592,10 +594,11 @@ impl Studio {
                 }
                 let dirty = map.len() != ws.link.computers.len()
                     || map.iter().any(|(id, p)| {
-                        ws.link
-                            .computers
-                            .get(id)
-                            .is_none_or(|old| old.online != p.online || old.features != p.features)
+                        ws.link.computers.get(id).is_none_or(|old| {
+                            old.online != p.online
+                                || old.features != p.features
+                                || old.queues != p.queues
+                        })
                     });
                 ws.link.computers = map;
                 if dirty || !updates.is_empty() {
@@ -619,6 +622,9 @@ impl Studio {
                 }
                 let ws = self.ws_mut();
                 if updates.is_empty() {
+                    if dirty {
+                        self.reconcile_queues(w, cx);
+                    }
                     return Ok(());
                 }
                 ws.statuses.extend(updates);
@@ -627,6 +633,7 @@ impl Studio {
                     for id in refresh {
                         self.account_info(id, w, cx);
                     }
+                    self.reconcile_queues(w, cx);
                 }
             }
             Event::Full(chat) => {

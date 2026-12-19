@@ -252,29 +252,34 @@ impl Workspace {
             _ => {}
         }
     }
-    pub(in crate::workspace) fn return_item(&mut self, id: &str, input: Submission) -> String {
+    pub(in crate::workspace) fn return_items(
+        &mut self,
+        id: &str,
+        items: &[domain::Queued],
+    ) -> String {
         let key = format!("chat:{id}");
-        let value = match (self.drafts.text(&key), input.text.as_str()) {
-            ("", value) | (value, "") => value.to_owned(),
-            (old, value) => format!("{value}\n\n{old}"),
-        };
+        let value = items
+            .iter()
+            .map(|item| item.text.trim())
+            .chain([self.drafts.text(&key).trim()])
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
         let mut details = domain::Fields::new();
         if let Some(chat) = self.store.get(id) {
             let scope = mentions::scope(&chat.settings, chat.location.as_ref(), &key);
             let mut refs = References::read(self.drafts.get(&key), &scope, &value);
-            refs.merge(
-                &input.mentions,
-                input.mention_connection_id.is_some()
-                    && input.mention_connection_id == chat.settings.connection_id,
-            );
+            for item in items.iter().rev() {
+                refs.merge(item.list("mentions"), item.mentions_fit(chat));
+            }
             refs.retain(&value);
             details = refs.details(&scope);
         }
-        if !input.images.is_empty() {
+        if items.iter().any(|item| !item.list("images").is_empty()) {
             self.attachments
                 .entry(key.clone())
                 .or_default()
-                .splice(0..0, input.images);
+                .splice(0..0, items.iter().flat_map(|q| q.list("images")).cloned());
         }
         self.drafts
             .set_with_details(&key, value.clone(), None, details, millis());
@@ -501,7 +506,7 @@ impl Studio {
         if !steer && (!state.direct || elsewhere) {
             let from = ws.environment.clone();
             input.text = input.text.trim().into();
-            match self.ws_mut().store.enqueue(&id, input, &from, millis()) {
+            match self.ws_mut().store.queue_input(&id, input, &from, millis()) {
                 Ok(_) => self.consume(&key, w, cx),
                 Err(e) => self.writing_error(e, cx),
             }

@@ -41,6 +41,7 @@ mod persistence;
 mod portability;
 mod probe;
 mod prose;
+mod queue;
 mod relay;
 mod repositories;
 mod revisions;
@@ -581,6 +582,7 @@ impl Studio {
                 self.work_loaded(&id, hydrated.is_ok(), w, cx);
                 self.ws().work.history.update(cx, |h, _| h.invalidate(&id));
                 if hydrated.is_ok() {
+                    self.reconcile_queues(w, cx);
                     self.ws_mut().track_limit(&id);
                     self.check_limits(w, cx);
                 }

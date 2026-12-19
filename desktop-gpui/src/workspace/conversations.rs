@@ -166,7 +166,9 @@ impl Studio {
         self.drawer = false;
         self.session = self.session.wrapping_add(1);
         self.refresh_rows(false);
-        self.set_composer(draft, w, cx);
+        if !self.restore_held(w, cx) {
+            self.set_composer(draft, w, cx);
+        }
         self.read_alerts(false, w, cx);
         #[cfg(not(target_family = "wasm"))]
         self.window_heartbeat(w);
@@ -244,6 +246,7 @@ impl Studio {
         self.capture_draft(cx);
         self.update_hint(w, cx);
         if changed || changed_model {
+            self.reconcile_queues(w, cx);
             self.check_limits(w, cx);
         }
         self.flush(w, cx);
@@ -641,7 +644,7 @@ impl Studio {
             Ok(_) => (Status::Error, Some("Unknown reply outcome.".to_owned())),
             Err(e) => (Status::Error, Some(e)),
         };
-        let Some(owner) = ws.store.finish(
+        let Some(owner) = ws.store.finish_message(
             run_id,
             status,
             error.as_deref(),
@@ -665,15 +668,7 @@ impl Studio {
             state["auth"] = json!("login");
         }
         if status != Status::Complete {
-            let mine = ws
-                .store
-                .queue(&owner)
-                .filter(|q| q.from == ws.environment)
-                .map(|q| q.id.clone())
-                .collect::<Vec<_>>();
-            for item in mine.iter().rev() {
-                self.take_back(item, w, cx);
-            }
+            self.reconcile_queues(w, cx);
         }
         if status == Status::Error {
             self.ws_mut().plan_limit(&owner, cx);
@@ -713,51 +708,10 @@ impl Studio {
                     s.poll_usage(settings, true, None, w, cx);
                 }
                 if status == Status::Complete {
-                    s.send_next(&owner, w, cx);
+                    s.reconcile_queues(w, cx);
                 }
                 s.advance_comparison(&owner, w, cx);
             }),
         );
-    }
-    pub(super) fn send_next(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
-        if self.check_send(id).is_err()
-            || self
-                .ws()
-                .store
-                .get(id)
-                .is_none_or(|c| c.running().is_some())
-        {
-            return;
-        }
-        let Some(item) = self
-            .ws()
-            .store
-            .queue(id)
-            .find(|q| !q.flag("held"))
-            .map(|q| q.id.clone())
-        else {
-            return;
-        };
-        let options = self.ws().flow_options(id, cx);
-        match self
-            .ws_mut()
-            .store
-            .start_queued_with(&item, options, millis())
-        {
-            Ok(run) => self.start_send(run, false, w, cx),
-            Err(e) => self.warn(e, cx),
-        }
-    }
-    pub(super) fn take_back(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
-        let ws = self.ws_mut();
-        let Some(item) = ws.store.unqueue(id) else {
-            return;
-        };
-        let key = format!("chat:{}", item.conversation_id);
-        let value = ws.return_item(&item.conversation_id, Submission::from(&item));
-        if ws.key() == key {
-            self.set_composer(value, w, cx);
-        }
-        self.flush(w, cx);
     }
 }

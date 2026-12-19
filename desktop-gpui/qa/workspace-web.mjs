@@ -302,6 +302,12 @@ export async function exerciseViewer(desktop) {
         'Receive fleet',
       );
       await screen('welcome');
+      if (process.argv.includes('--queue')) {
+        const { queuedMessages } = await import('./queue.mjs');
+        await queuedMessages({desktop, page, name, type, button, until, state, screen});
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (process.argv.includes('--compaction')) {
         const { compaction } = await import('./compaction.mjs');
         await compaction({ name, page, state, until, press:button, saved:desktop.saved, shot:screen,

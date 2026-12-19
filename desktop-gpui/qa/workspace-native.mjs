@@ -611,7 +611,7 @@ async function paired() {
     } else if (process.argv.includes('--workflow')) {
       const { exerciseWorkflows } = await import('./workflow-journey.mjs');
       await exerciseWorkflows({ relay, out, until, press, shot });
-    } else await exerciseViewer({ relay, out, until, press, send, saved, shot, navigation, sample, historyData, project, balance });
+    } else await exerciseViewer({ relay, out, until, press, type, send, saved, shot, navigation, sample, historyData, project, balance });
     if (accounts && !process.argv.includes('--web-only')) await accounts.unlinkAccount(session);
   } finally {
     await relay.close();
@@ -1108,7 +1108,7 @@ try {
   } else if (
     balance || viewerRevisions || process.argv.includes('--administration') || process.argv.includes('--sync-recovery') ||
     process.argv.includes('--instructions') || process.argv.includes('--compaction') ||
-    process.argv.includes('--idle-compact') ||
+    process.argv.includes('--idle-compact') || process.argv.includes('--queue') ||
     process.argv.includes('--folders') ||
     process.argv.includes('--composition') ||
     process.argv.includes('--contexts') ||
@@ -1289,6 +1289,7 @@ try {
         '--instructions',
         '--compaction',
         '--idle-compact',
+        '--queue',
         '--administration',
         '--sync-recovery',
         '--portability',

@@ -97,22 +97,6 @@ impl Workspace {
             && self.sync.drafted == self.drafts.revision()
             && workflow.is_none_or(|v| !v.busy()))
     }
-    fn queue_here(&self, chat: &Conversation, item: &domain::Queued) -> bool {
-        if item.flag("held") {
-            return false;
-        }
-        let fleet = &self.store.meta.fleet;
-        let host = chat
-            .settings
-            .connection_id
-            .as_deref()
-            .and_then(|id| fleet.connection(id))
-            .map(|c| fleet.host_of(&c.environment_id))
-            .or_else(|| chat.location.as_ref().map(|l| fleet.host_of(l.target())));
-        host == Some(&self.environment)
-            || item.from == self.environment
-                && host.is_none_or(|env| self.link.computers.get(env).is_some_and(|p| !p.queues))
-    }
     // The host list includes replies served here for other computers. The
     // local map adds starts which are still waiting for their durable save.
     fn pc_waiting(&self, running: &[String], cx: &App) -> Waiting {
@@ -161,7 +145,7 @@ impl Workspace {
             .filter_map(|item| {
                 self.store
                     .get(&item.conversation_id)
-                    .filter(|c| self.queue_here(c, item))
+                    .filter(|c| self.queue_owner(c).sends(item))
                     .map(|c| c.id.as_str())
             })
             .collect::<HashSet<_>>();

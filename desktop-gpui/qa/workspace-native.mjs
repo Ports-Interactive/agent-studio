@@ -59,6 +59,11 @@ assert.ok(existsSync(join(profile, '.studio-qa')));
 assert.equal(profile, join(dir, 'profile'));
 assert.equal(cli, join(dir, 'cli'));
 const inventory = process.argv.includes('--inventory');
+const cliUpdates = process.argv.includes('--cli-updates') && await import('../src/workspace/providers/updates/qa.mjs');
+if (cliUpdates) {
+  assert(!fixture && !inventory && !storageCase, 'CLI checks require a new dedicated QA profile');
+  cliUpdates.stage(profile, cli);
+}
 if (inventory) {
   assert(!fixture, 'Requires a fresh inventory test profile');
   const { stageInventory } = await import('../src/workspace/providers/qa.mjs');
@@ -1108,6 +1113,9 @@ try {
     await storage.exercise({ profile, press, until, saved, shot, input, type, start, shutdown, paired,
       raw: text => desktop.type(handle, text, 18),
       state: () => frame.state });
+  } else if (cliUpdates) {
+    await cliUpdates.journey({ cli, profile, press, shot, input, start, shutdown,
+      until: async (...args) => { await until(...args); return frame.state; } });
   } else if (repositoryCase) {
     const tests = await import('./repositories.mjs');
     const driver = {
@@ -1343,6 +1351,7 @@ try {
         '--titles',
         '--accounts',
         '--inventory',
+        '--cli-updates',
         '--history',
         '--instructions',
         '--compaction',

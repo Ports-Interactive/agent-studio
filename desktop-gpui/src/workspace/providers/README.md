@@ -14,3 +14,13 @@ node qa/workspace-native.mjs --debug --inventory
 ```
 
 The native journey checks running and stopped distributions, a failed inspection, a rejected Windows shim, install refusal and retry, two borrowed accounts, disconnect, refresh and restart. The second command also pairs the desktop with the local 1.x relay and verifies the narrow viewer in Chromium and WebKit. It checks management and the absence of remote install and managed Add actions. QA profiles deliberately refuse WSL login, folder and execution requests. These checks do not establish actual WSL process behavior, paid provider authentication, network installation or physical-device support.
+
+## CLI updates
+
+The native Settings card follows `CliUpdates.svelte` and `cli-updates.ts`. The worker emits `studio-cli-update` snapshots. Each completed update invalidates only that provider’s model lists on that computer. The next check reads the installation again. Older replies cannot replace a newer status event.
+
+```powershell
+node qa/workspace-native.mjs --debug --cli-updates
+```
+
+This test writes settings only inside its new disposable profile. The normal check and settings commands publish scripted installation outcomes behind the host fixture guard. The driver verifies all three switches, the Claude policy notice, a failed check, a successful retry, matching model refreshes, duplicate snapshots and restart. It never runs an installer or contacts a release channel. See `host/README.md` for package eligibility.

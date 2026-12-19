@@ -73,6 +73,11 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"
 ] }
 
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Security", "Win32_System_StationsAndDesktops", "Win32_System_DataExchange"
+] }
+
 [profile.release]
 debug = 0
 incremental = true

@@ -34,6 +34,10 @@ cargo run --release --locked -- --demo
 cargo run --release --locked -- "Sample conversation.json"
 ```
 
+## Isolated Windows clipboard check
+
+Run `cargo run --locked --release -p studio-gpui --example private-clipboard` on a Windows test machine that allows a new window station. It requires a separate, noninteractive station and checks its identity before writing text or an image. A hidden desktop by itself still shares the user's clipboard. The check stops before opening a clipboard when the OS rejects station creation, including error 183 for an existing default station and error 5 for a named station. Treat that result as unverified.
+
 ## Live provider verification
 
 Use this only with permission to consume the local terminal login's quota. From `desktop-gpui` on Windows, build the opt-in binary and run only the requested provider checks. Claude also accepts `--haiku` after the consent flag. Omit it for the default model.

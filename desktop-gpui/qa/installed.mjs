@@ -132,6 +132,10 @@ async function start() {
   // Verification never starts a relay bridge or a connection loop.
   assert.equal(state.relay, null);
   report.auth = state.auth || (state.available === 1 ? 'ready' : 'unverified');
+  // Other startup services can report a warning before discovery finishes.
+  // A test that requires a named model must never fall through to CLI default.
+  if (haiku && report.auth === 'ready')
+    await until('Claude catalog', (s) => s.models > 0, 60000);
   report.models = state.models;
   console.log(provider, 'CLI readiness', report.auth, 'catalog size', state.models);
   if (report.auth !== 'ready') throw Error('CLI login is not available.');
@@ -154,7 +158,19 @@ async function close() {
   if (handle && state && alive()) {
     const [x, y, width, height] = state.controls.Close;
     await click(x + width / 2, y + height / 2);
-    while (alive()) await pause(120);
+    const at = Date.now();
+    let requested = false;
+    while (alive()) {
+      await pause(120);
+      if (requested || Date.now() - at < 3000 || !alive()) continue;
+      const next = JSON.parse(readFileSync(geometry, 'utf8'));
+      // A modal can consume the first click without closing the window.
+      // Only request a normal OS close on this test's idle, saved window.
+      if (next.pid === pid && !next.running && !next.saving) {
+        requested = true;
+        windowInput('close');
+      }
+    }
   }
   pid = handle = undefined;
   report.closed = true;
@@ -174,6 +190,32 @@ const schema = JSON.stringify({
   required: ['word', 'count'],
   additionalProperties: false,
 });
+function windowInput(action, px = 0, py = 0, dy = 0) {
+  execFileSync(
+    join(test.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-File',
+      join(cwd, 'qa/window-input.ps1'),
+      '-Parent',
+      String(process.pid),
+      '-Application',
+      String(pid),
+      '-Window',
+      String(handle),
+      '-Action',
+      action,
+      '-X',
+      String(px),
+      '-Y',
+      String(py),
+      '-Delta',
+      String(dy),
+    ],
+    { windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] },
+  );
+}
 function controls() {
   return preferences({
     press,
@@ -184,30 +226,7 @@ function controls() {
         window.x + (window.width - state.width * state.scale) / 2 + x * state.scale,
       );
       const py = Math.round(window.y + y * state.scale);
-      execFileSync(
-        join(test.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-File',
-          join(cwd, 'qa/window-input.ps1'),
-          '-Parent',
-          String(process.pid),
-          '-Application',
-          String(pid),
-          '-Window',
-          String(handle),
-          '-Action',
-          action,
-          '-X',
-          String(px),
-          '-Y',
-          String(py),
-          '-Delta',
-          String(dy),
-        ],
-        { windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] },
-      );
+      windowInput(action, px, py, dy);
     },
   });
 }
@@ -253,7 +272,31 @@ async function compactChat() {
     'manual compaction',
     (s) => s.panel && s.compaction.manual && s.controls['compact-now'],
   );
-  await controls().tap('compact-now', true);
+  // The usage rows can finish loading after the dialog is mounted.
+  // Click once after the visible control stops moving.
+  const picker = controls();
+  let previous;
+  await until('stable compaction action', (s) => {
+    const current = s.controls['compact-now'];
+    if (!s.panel || !current || !s.compaction.manual) return false;
+    const sample = JSON.stringify([current, s.controls['panel-scroll']]);
+    if (!previous || sample !== previous.sample) {
+      previous = { sample, at: Date.now() };
+      return false;
+    }
+    return Date.now() - previous.at > 400;
+  });
+  await picker.show('compact-now', true);
+  const visible = await until('visible compaction action', (s) => {
+    const rect = s.controls['compact-now'];
+    const clip = s.controls['panel-scroll'];
+    if (!rect || !clip || !s.compaction.manual) return false;
+    const [, y, , h] = rect;
+    return y + h / 2 > clip[1] && y + h / 2 < clip[1] + clip[3];
+  });
+  const [x, y, width, height] = visible.controls['compact-now'];
+  console.log(provider, 'compact control', x, y, width, height, visible.controls['panel-scroll']);
+  await click(x + width / 2, y + height / 2);
   await until(
     'compact',
     (s) => s.messages === 6 && !s.panel && !s.running && !s.saving && s.outcome !== 'running',

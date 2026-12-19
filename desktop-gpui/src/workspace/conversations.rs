@@ -1,5 +1,8 @@
 use super::*;
 
+mod pending;
+pub(super) use pending::PendingSubmit;
+
 impl Workspace {
     pub(super) fn settings_at_location(&self, location: &domain::Location) -> Settings {
         self.store
@@ -120,6 +123,7 @@ impl Studio {
         let ws = self.ws_mut();
         ws.fresh = fresh.unwrap_or_default();
         ws.fresh.settings.get_or_insert(settings);
+        ws.pending_submit = None;
         ws.active = id.clone();
         ws.hydrated.selected(&id);
         ws.media.preview = None;
@@ -336,6 +340,14 @@ impl Studio {
             images,
             ..Default::default()
         };
+        // The relay can briefly replace the selected conversation by a
+        // projection as its last reply arrives. Do not run commands, upload
+        // or consume the draft before its saved messages are restored.
+        if ws.store.is_light(&id) && ws.active_run().is_none() {
+            self.wait_for_submission(id, input, steer, cx);
+            return;
+        }
+        self.ws_mut().pending_submit = None;
         let Some((mut input, options)) = self.prepare_submission(input, steer, w, cx) else {
             return;
         };

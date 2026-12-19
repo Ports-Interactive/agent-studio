@@ -87,6 +87,7 @@ impl Studio {
             self.exit_reports(w, cx)
         }
         if page != previous && previous == Page::Chats {
+            self.ws_mut().pending_submit = None;
             self.hide_interviews(cx);
         }
         if previous == Page::Settings && page != previous {

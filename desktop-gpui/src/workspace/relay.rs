@@ -335,6 +335,9 @@ impl Studio {
         match event {
             Event::Connection { phase, detail } => {
                 let ws = self.ws_mut();
+                if phase != Phase::Connected {
+                    ws.pending_submit = None;
+                }
                 if matches!(phase, Phase::SigningOut | Phase::Disconnected) {
                     ws.cancel_login_sessions();
                     ws.reset_administration();

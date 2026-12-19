@@ -16,7 +16,7 @@ impl Workspace {
         )
     }
 
-    fn queue_connected(&self, id: &str) -> bool {
+    pub(super) fn queue_connected(&self, id: &str) -> bool {
         self.store
             .get(id)
             .and_then(|chat| chat.settings.connection_id.as_deref())

@@ -184,6 +184,7 @@ pub(super) struct Workspace {
     running: HashMap<String, Task>,
     handoffs: queue::Handoffs,
     loading: HashSet<String>,
+    pending_submit: Option<conversations::PendingSubmit>,
     hydrated: storage::Hydrated,
     statuses: HashMap<String, Value>,
     reports: Option<accounting::Accounting>,
@@ -271,6 +272,7 @@ impl Workspace {
             running: HashMap::new(),
             handoffs: Default::default(),
             loading: HashSet::new(),
+            pending_submit: None,
             hydrated: Default::default(),
             statuses: HashMap::new(),
             reports: None,
@@ -615,6 +617,7 @@ impl Studio {
                     self.ws_mut().track_limit(&id);
                     self.check_limits(w, cx);
                 }
+                self.finish_pending_submit(&id, hydrated.is_ok(), w, cx);
                 match hydrated {
                     Err(e) => self.warn(e, cx),
                     Ok(()) => {

@@ -38,7 +38,8 @@ pub(super) fn xml(code: &str, out: &mut Ranges) {
             continue;
         }
         let name = &code[start..i];
-        out.push((start..i, Tint::Type));
+        let doctype = bytes[start - 1] == b'!' && name.eq_ignore_ascii_case("doctype");
+        out.push(((if doctype { start - 2 } else { start })..i, Tint::Type));
         while i < bytes.len() && !matches!(bytes[i], b'>' | b'<') {
             let b = bytes[i];
             if b.is_ascii_whitespace() || b"=?/".contains(&b) {
@@ -57,11 +58,14 @@ pub(super) fn xml(code: &str, out: &mut Ranges) {
                 {
                     i += 1;
                 }
-                out.push((start..i, Tint::Number));
+                out.push((start..i, if doctype { Tint::Keyword } else { Tint::Number }));
             }
         }
         if bytes.get(i) != Some(&b'>') {
             continue;
+        }
+        if doctype {
+            out.push((i..i + 1, Tint::Type));
         }
         i += 1;
         if !closing

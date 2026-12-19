@@ -102,6 +102,32 @@ fn streams_incomplete_strings_and_preserves_the_next_source_token() {
     }
 }
 #[test]
+fn markup_meta_names_and_style_values_follow_the_reference_palette() {
+    use Tint::{Keyword, Number, Type};
+    // highlight.js XML (common), including the embedded CSS grammar.
+    let source =
+        "<!doctype html>\n<style>html { font: 16px Georgia, serif; } svg { width: 100%; }</style>";
+    assert_eq!(
+        words(source, "html"),
+        [
+            ("<!doctype", Type),
+            ("html", Keyword),
+            (">", Type),
+            ("style", Type),
+            ("html", Keyword),
+            ("font", Number),
+            ("16px", Number),
+            ("svg", Keyword),
+            ("width", Number),
+            ("100%", Number),
+            ("style", Type)
+        ]
+    );
+    for (i, _) in source.char_indices() {
+        words(&source[..i], "html");
+    }
+}
+#[test]
 fn rust_binding_colors_follow_the_reference_in_streamed_snippets() {
     use Tint::{Comment, Keyword, Number, Type};
     assert_eq!(

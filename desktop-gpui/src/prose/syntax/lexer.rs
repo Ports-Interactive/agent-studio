@@ -194,6 +194,7 @@ pub(super) fn scan(code: &str, lang: &Language, out: &mut Ranges, base: usize) {
     let mut declaration = false;
     let mut prev = None;
     let mut in_tag = false;
+    let mut css_value = false;
     let mut binding: Option<std::ops::Range<usize>> = None;
     while i < code.len() {
         let from = i;
@@ -333,7 +334,8 @@ pub(super) fn scan(code: &str, lang: &Language, out: &mut Ranges, base: usize) {
             1
         } else if b.is_ascii_digit() {
             tag = Some(Number);
-            number(text)
+            let len = number(text);
+            len + usize::from(css && bytes.get(len) == Some(&b'%'))
         } else if word_char(b) {
             let dash = css || matches!(mode, "powershell" | "yaml" | "ini");
             let end = bytes
@@ -361,6 +363,7 @@ pub(super) fn scan(code: &str, lang: &Language, out: &mut Ranges, base: usize) {
             if declaration {
                 kind = Some(Title);
             } else if property {
+                css_value = css;
                 kind = Some(Number);
             } else if mode == "powershell" && word.contains('-')
                 || mode == "rust" && next == Some(b'!') && !after.starts_with("!=")
@@ -385,7 +388,7 @@ pub(super) fn scan(code: &str, lang: &Language, out: &mut Ranges, base: usize) {
                     kind = Some(Title);
                 } else if b.is_ascii_uppercase() && has_c {
                     kind = Some(Type);
-                } else if css {
+                } else if css && !css_value {
                     kind = Some(Keyword);
                 }
             }
@@ -412,6 +415,9 @@ pub(super) fn scan(code: &str, lang: &Language, out: &mut Ranges, base: usize) {
             tag = kind;
             end
         } else {
+            if css && matches!(b, b';' | b'{' | b'}') {
+                css_value = false;
+            }
             if script {
                 if b == b'<'
                     && bytes

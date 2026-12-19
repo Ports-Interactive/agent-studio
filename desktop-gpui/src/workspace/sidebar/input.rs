@@ -20,10 +20,10 @@ pub(in crate::workspace) struct Navigator {
 impl Navigator {
     pub(in crate::workspace) fn new(cx: &App) -> Self {
         Self {
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             drawer: gesture::Drawer::new(cx),
-            mode: cx.focus_handle(),
-            tab: cx.focus_handle(),
+            mode: cx.focus_handle().tab_stop(true),
+            tab: cx.focus_handle().tab_stop(true),
             scroll: std::array::from_fn(|_| base::VirtualListScrollHandle::new()),
             index: 0,
             keyboard: false,

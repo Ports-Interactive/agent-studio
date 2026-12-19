@@ -226,6 +226,10 @@ impl Studio {
                     })
                     .role(Role::Tab)
                     .aria_selected(current)
+                    .aria_description(match count {
+                        1 => "1 conversation".to_owned(),
+                        _ => format!("{count} conversations"),
+                    })
                     .when(current, |b| b.track_focus(&ws.nav.tab))
                     .tab_stop(current)
                     .h_full()

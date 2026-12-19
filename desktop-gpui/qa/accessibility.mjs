@@ -112,10 +112,20 @@ async function test(engine) {
     let received;
     page.on('response', (response) => {
       if (response.url().endsWith('/workflows/list') && response.ok()) {
-        received ??= response.json().then(
-          (manifest) => manifest.docs.some((doc) => doc.id === seeded.id),
-          () => false,
+        const reading = response.json().then(
+          (manifest) => {
+            const match = manifest.docs.some((doc) => doc.id === seeded.id);
+            console.log(name, 'Workflow list', response.status(), manifest.docs.length, match);
+            return match;
+          },
+          (error) => {
+            const reason = ['evicted', 'No resource', 'body is unavailable', 'preflight', 'failed', 'closed']
+              .find((word) => error.message.includes(word));
+            console.log(name, 'Workflow response unavailable', error.name, reason ?? 'unknown');
+            return false;
+          },
         );
+        received ??= reading;
       }
     });
     await page.goto(relay.origin);

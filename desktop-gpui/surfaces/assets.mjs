@@ -193,6 +193,7 @@ export async function buildSurfaces(target, native = false) {
     await font('geist', 'Geist Variable'),
     await font('geist-mono', 'Geist Mono Variable'),
     await read('desktop-gpui/surfaces/viewer/style.css'),
+    await read('desktop-gpui/surfaces/viewer/audio.css'),
   ].join('\n');
   const pages = {
     'surface-preview.html': protectedHtml(bootstrap, csp['surface-preview.html']),

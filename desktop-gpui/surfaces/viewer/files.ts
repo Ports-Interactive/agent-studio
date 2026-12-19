@@ -226,7 +226,7 @@ export function create(
         : kinds[0] === 'video' ? file.width && file.height ? file.width / file.height : 16/9
         : 16/10;
       const extra = (selector: string) => Math.max(0,...Array.from(grid.querySelectorAll<HTMLElement>(selector),node=>node.offsetHeight));
-      const stage = kinds[0] === 'audio' ? Math.max(extra('.audio'),48)
+      const stage = kinds[0] === 'audio' ? Math.max(extra('.audio-box'), 48)
         : (width-4*(columns-1))/columns/aspect;
       const body = kinds[0]==='model' && !comparison ? Math.max(stage,220) : stage;
       const height = Math.ceil((body+extra('.pane-caption')+(comparison?2:0))*rows+4*(rows-1)+controls.offsetHeight+(controls.offsetHeight?4:0));
@@ -244,12 +244,14 @@ export function create(
       sizing.disconnect();
       cancelAnimationFrame(sizingFrame);
     }, {once:true});
+    const scrim = (target: EventTarget | null) => target === root ||
+      (target instanceof HTMLElement && target.hasAttribute('data-scrim'));
     let pressed = false;
     root.addEventListener('pointerdown', e => {
-      pressed = !inline && e.target === root && e.button === 0;
+      pressed = !inline && scrim(e.target) && e.button === 0;
     });
     root.addEventListener('pointerup', e => {
-      if (pressed && e.target === root) close();
+      if (pressed && !inline && scrim(e.target)) close();
       pressed = false;
     });
     root.addEventListener('pointercancel', () => { pressed = false; });

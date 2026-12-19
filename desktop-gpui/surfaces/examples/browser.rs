@@ -84,6 +84,12 @@ impl Browser {
                 json!({"kind":"scroll","surface":key.id,"places":places})
             }
             Event::Lighting { mode } => json!({"kind":"lighting","mode":mode}),
+            Event::Playback { key, playing } => {
+                json!({"kind":"playback","surface":key.id,"playing":playing})
+            }
+            Event::Duration { key, seconds } => {
+                json!({"kind":"duration","surface":key.id,"seconds":seconds})
+            }
             Event::Expand { key } => json!({"kind":"expand","surface":key.id}),
             Event::ReadPast { key, pixels, wheel } => {
                 json!({"kind":"readPast","surface":key.id,"pixels":pixels,"wheel":wheel})

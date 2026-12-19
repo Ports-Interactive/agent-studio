@@ -78,6 +78,9 @@ impl Studio {
         // A released child is recreated by the engine on its next placement.
         let mut grid = views.grid.borrow_mut();
         grid.focus = None;
+        if grid.playing.as_ref().is_some_and(|key| key.chat != id) {
+            grid.playing = None;
+        }
         for (key, slot) in &mut grid.slots {
             if key.chat != id {
                 slot.bounds = None;

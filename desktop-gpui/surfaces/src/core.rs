@@ -136,6 +136,10 @@ enum IncomingMessage {
         mode: Lighting,
     },
     Playing,
+    Paused,
+    Duration {
+        seconds: f64,
+    },
     Adjacent {
         forward: bool,
     },
@@ -488,20 +492,29 @@ impl<F: Factory> Controller<F> {
                 self.set_lighting(mode);
                 self.emit(Event::Lighting { mode });
             }
-            Playing
-                if slot.ready
-                    && slot.bounds.is_some()
-                    && matches!(&*slot.content,Content::Files{ group, selected, .. } if group.files[*selected].kind() == crate::Kind::Audio) =>
+            Duration { seconds }
+                if slot.initialized
+                    && slot.content.audio()
+                    && seconds.is_finite()
+                    && seconds > 0. =>
             {
-                // A second sound takes over without changing either position.
+                self.emit(Event::Duration { key, seconds });
+            }
+            Paused if slot.initialized && slot.content.audio() => {
+                self.emit(Event::Playback {
+                    key,
+                    playing: false,
+                });
+            }
+            Playing if slot.ready && slot.bounds.is_some() && slot.content.audio() => {
+                // Pause even an offscreen sound. A late Stop from that player
+                // cannot release the new owner's renderer.
                 for (other, entry) in &self.slots {
-                    if *other != key
-                        && entry.initialized
-                        && matches!(&*entry.content,Content::Files{ group, selected, .. } if group.files[*selected].kind() == crate::Kind::Audio)
-                    {
+                    if *other != key && entry.initialized && entry.content.audio() {
                         let _ = entry.send(Message::Pause);
                     }
                 }
+                self.emit(Event::Playback { key, playing: true });
             }
             Adjacent { forward }
                 if slot.bounds.is_some() && slot.content.at_group_edge(forward) =>

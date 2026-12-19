@@ -45,6 +45,7 @@ pub(super) struct Slot {
     pub error: Option<String>,
     pub loaded: bool,
     pub height: Option<f32>,
+    pub duration: Option<u64>,
     pub places: Vec<Scroll>,
     pub selected: Option<usize>,
     pub bounds: Option<Region>,
@@ -58,6 +59,7 @@ pub(super) struct Grid {
     painted: HashSet<Key>,
     dormant: std::collections::VecDeque<Key>,
     pub focus: Option<Key>,
+    pub playing: Option<Key>,
 }
 impl Grid {
     fn place(&mut self, engine: &Surfaces, doc: Rc<Document>, bounds: Region) {
@@ -116,6 +118,13 @@ impl Grid {
             engine.place(key, bounds);
         }
     }
+    pub fn playback(&mut self, key: Key, playing: bool) {
+        if playing {
+            self.playing = Some(key);
+        } else if self.playing.as_ref() == Some(&key) {
+            self.playing = None;
+        }
+    }
     pub fn end(&mut self, engine: &Surfaces) {
         self.dormant.retain(|k| {
             !self.painted.contains(k) && self.slots.get(k).is_some_and(|slot| slot.doc.is_some())
@@ -136,7 +145,14 @@ impl Grid {
         // All painted panes remain live. Keep geometry after eviction so
         // scrolling back to a dormant card doesn't move the reader.
         while self.dormant.len() > 8 {
-            if let Some(key) = self.dormant.pop_front()
+            let Some(idle) = self
+                .dormant
+                .iter()
+                .position(|key| Some(key) != self.playing.as_ref())
+            else {
+                break;
+            };
+            if let Some(key) = self.dormant.remove(idle)
                 && let Some(slot) = self.slots.get_mut(&key)
             {
                 engine.close(&key);
@@ -167,6 +183,14 @@ impl Studio {
                 let grid = grid.borrow();
                 let target = &mut report["viewer"];
                 target["visible"] = json!(grid.visible.len());
+                target["playing"] = json!(
+                    grid.playing.as_ref().and_then(|key| grid
+                        .slots
+                        .get(key)?
+                        .doc
+                        .as_ref()
+                        .map(|doc| &doc.title))
+                );
                 target["loaded"] = json!(
                     grid.visible
                         .iter()
@@ -277,8 +301,21 @@ impl Studio {
 }
 #[cfg(test)]
 mod tests {
-    use super::region;
+    use super::{Grid, Key, region};
     use gpui_kit::{Bounds, point, px, size};
+    #[test]
+    fn a_late_pause_never_releases_the_new_sound() {
+        let mut grid = Grid::default();
+        let first = Key::new("c", "one");
+        let next = Key::new("c", "two");
+        grid.playback(first.clone(), true);
+        grid.playback(next.clone(), true);
+        grid.playback(first, false);
+        assert_eq!(grid.playing.as_ref(), Some(&next));
+        grid.playback(next, false);
+        assert!(grid.playing.is_none());
+    }
+
     #[test]
     fn clip_does_not_change_document_width() {
         let full = region(Bounds::new(

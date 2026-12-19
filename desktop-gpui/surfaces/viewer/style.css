@@ -139,7 +139,6 @@ header,
 .toolbar,
 .choices,
 .tabs,
-.audio,
 .pane-tools {
   display: flex;
   align-items: center;
@@ -183,15 +182,13 @@ header > * {
 .position,
 .caption,
 .pane-label,
-.scale,
-.audio time {
+.scale {
   font-size: var(--text-xs);
   color: var(--viewer-text-muted);
 }
 .detail,
 .position,
-.scale,
-.audio time {
+.scale {
   flex: none;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -384,12 +381,6 @@ header > * {
 }
 .inline .framed .toolbar {
   padding: 0;
-}
-.inline .audio {
-  width: 100%;
-  border: 0;
-  padding: 4px;
-  gap: 4px;
 }
 .framed .choices {
   display: inline-flex;
@@ -785,20 +776,6 @@ video {
   padding: 0.4em;
   border-top: 1px solid var(--border);
 }
-.audio {
-  width: min(100% - 2em, 40em);
-  padding: 0.9em;
-  gap: 0.8em;
-  border-radius: var(--radius-xl);
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-}
-.audio input {
-  flex: 1;
-  min-width: 0;
-  cursor: pointer;
-  accent-color: var(--accent);
-}
 .play-media {
   position: absolute;
   width: var(--control-lg);
@@ -806,10 +783,6 @@ video {
   background: var(--surface-3);
 }
 @media (max-width: 520px) {
-  .audio {
-    gap: 0.25em;
-    padding: 0.4em;
-  }
   .toolbar {
     padding: 0.4em 0.55em;
   }

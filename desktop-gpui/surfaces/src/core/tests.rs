@@ -206,6 +206,55 @@ fn only_a_visible_media_card_can_expand_and_reposition_the_reader() {
 }
 
 #[test]
+fn hidden_sounds_can_finish_but_cannot_interrupt_the_playing_sound() {
+    let (mut controller, events) = new();
+    let first = Key::new("c", "audio");
+    let sound = mount(&mut controller, &first, media("one", "audio/wav").unwrap());
+    let movie = mount(
+        &mut controller,
+        &Key::new("c", "video"),
+        media("one", "video/webm").unwrap(),
+    );
+    for session in [&sound, &movie] {
+        send(&mut controller, session, json!({"type":"ready"}));
+        assert!(matches!(events.try_recv(), Ok(Event::Ready { .. })));
+    }
+    for seconds in [-1., 0.] {
+        send(
+            &mut controller,
+            &sound,
+            json!({"type":"duration","seconds":seconds}),
+        );
+    }
+    send(
+        &mut controller,
+        &movie,
+        json!({"type":"duration","seconds":16}),
+    );
+    send(&mut controller, &movie, json!({"type":"playing"}));
+    assert!(events.is_empty());
+    send(
+        &mut controller,
+        &sound,
+        json!({"type":"duration","seconds":185.5}),
+    );
+    assert!(
+        matches!(events.try_recv(),Ok(Event::Duration{key,seconds}) if key==first && seconds==185.5)
+    );
+    send(&mut controller, &sound, json!({"type":"playing"}));
+    assert!(matches!(events.try_recv(),Ok(Event::Playback{key,playing:true}) if key==first));
+    controller.handle(Command::Place(first.clone(), None));
+    assert!(matches!(
+        events.try_recv(),
+        Ok(Event::Focus { focused: false, .. })
+    ));
+    send(&mut controller, &sound, json!({"type":"playing"}));
+    assert!(events.is_empty());
+    send(&mut controller, &sound, json!({"type":"paused"}));
+    assert!(matches!(events.try_recv(),Ok(Event::Playback{key,playing:false}) if key==first));
+}
+
+#[test]
 fn starting_audio_pauses_another_player_and_never_an_unrelated_view() {
     let (mut controller, _) = new();
     let start = |c: &mut Test, id: &str, kind: &str| {

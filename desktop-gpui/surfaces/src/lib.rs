@@ -47,6 +47,15 @@ pub enum Event {
     Lighting {
         mode: Lighting,
     },
+    /// Only playing sounds are protected from idle renderer eviction.
+    Playback {
+        key: Key,
+        playing: bool,
+    },
+    Duration {
+        key: Key,
+        seconds: f64,
+    },
     Expand {
         key: Key,
     },

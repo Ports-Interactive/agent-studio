@@ -402,6 +402,9 @@ impl Content {
     pub(crate) fn contains_models(&self) -> bool {
         matches!(self, Self::Files{group,..} if group.files.iter().any(|file|file.kind()==Kind::Model))
     }
+    pub(crate) fn audio(&self) -> bool {
+        matches!(self, Self::Files { group, selected, .. } if group.files[*selected].kind() == Kind::Audio)
+    }
     pub(crate) fn has_model(&self) -> bool {
         matches!(self, Self::Files{ group, selected, .. } if
             if group.compare { group.files.iter().any(|file| file.kind()==Kind::Model) }

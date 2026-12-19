@@ -113,13 +113,16 @@ export async function media(driver) {
   await shot('recordings');
   if (!page) {
     await embeddedClick(x + 18, y + h / 2);
+    await until((s) => s.viewer.playing === names[2], 'Native WAV playing');
     await pause(650);
     await embeddedClick(x + w * 0.85, y + h / 2);
     await pause(450);
     await shot('seek');
     await expand(2);
     await shot('recording');
+    assert.equal((await state()).viewer.playing, names[2]);
     await close(2);
+    assert.equal((await state()).viewer.playing, names[2]);
     await shot('after-seek');
   } else {
     const audio = (i) => card(i).locator('audio');
@@ -150,6 +153,13 @@ export async function media(driver) {
       await expect(audio(2)).toHaveJSProperty('duration', 185);
       const slider = card(2).getByRole('slider', { name: 'Position' });
       await slider.focus();
+      await page.keyboard.press('Space');
+      await expect(audio(2)).toHaveJSProperty('paused', true);
+      await expect(slider).toHaveAttribute('aria-valuetext', / of 3:05$/);
+      await page.keyboard.press('PageUp');
+      await expect.poll(() => audio(2).evaluate((a) => a.currentTime)).toBeGreaterThan(18);
+      await page.keyboard.press('Space');
+      await expect(audio(2)).toHaveJSProperty('paused', false);
       await page.keyboard.press('End');
       await page.keyboard.press('ArrowLeft');
       await expect.poll(() => audio(2).evaluate((a) => a.currentTime)).toBeGreaterThan(170);
@@ -168,7 +178,18 @@ export async function media(driver) {
       await expect(audio(3)).toHaveJSProperty('paused', false);
       await expect(audio(2)).toHaveJSProperty('paused', true);
       assert((await audio(2).evaluate((a) => a.currentTime)) >= 179.9);
+      await until(s => s.viewer.playing === names[3], 'Take over playback');
+      // A player outside the painted window may keep sounding. Its frame
+      // and source must be the same when the card returns.
+      const track = await audio(3).evaluate(a => [a.src, a.currentTime]);
+      await expand(2);
+      await pause(350);
+      assert.equal((await state()).viewer.playing, names[3]);
+      await close(2);
+      await expect(audio(3)).toHaveJSProperty('src', track[0]);
+      await expect.poll(() => audio(3).evaluate(a => a.currentTime)).toBeGreaterThan(track[1]);
       await card(3).getByRole('button', { name: 'Pause' }).tap();
+      await until(s => !s.viewer.playing, 'Pause the second recording');
     }
   }
   await show(1);
@@ -234,6 +255,15 @@ export async function media(driver) {
     await pause(450);
   } else await margin(-400);
   await show(0);
+  // At desktop width the stage can be taller than the entire reading
+  // viewport. Position its bottom bar so both actions and scene are visible.
+  const reveal = Date.now();
+  for (;;) {
+    const s = await until((s) => !s.reader.glide && s.reader.height > 0, 'Read the new stage bounds');
+    if (active(s, 0)?.bounds[3] > 150) break;
+    assert(Date.now() - reveal < 18000, 'Reveal the model using the conversation gutter');
+    await margin(-180);
+  }
   await until((s) => active(s, 0)?.bounds[3] > 150, 'Expose the actual model stage');
   if (page) {
     const clip = card(0).getByRole('combobox', { name: 'Animation' });
@@ -253,6 +283,30 @@ export async function media(driver) {
     }
   } else await pause(750);
   await shot('animated-card');
+  if (name === 'chromium') {
+    const touch = await page.context().newCDPSession(page);
+    const stage = await card(0).locator('.model-canvas canvas').boundingBox();
+    const before = await state();
+    const [, top, , span] = before.reader.bounds;
+    const last = Math.min(top + span, stage.y + stage.height) - 8;
+    assert(last - Math.max(stage.y, top) > 89);
+    const move = (type, delta) => touch.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: type === 'touchEnd' ? [] : [{ x: stage.x + stage.width / 2, y: last - delta, id: 1 }],
+    });
+    await move('touchStart', 0);
+    for (let i = 1; i <= 10; i++) await move('touchMove', i * 8);
+    await pause(150);
+    await move('touchEnd', 80);
+    await touch.detach();
+    await pause(400);
+    const after = await state();
+    const moved = after.feed.position - before.feed.position;
+    const expectPixels = Math.min(80, before.feed.max - before.feed.position);
+    console.log('Swipe across a moving model frame', moved, 'expected', expectPixels);
+    assert(expectPixels > 60 && Math.abs(moved - expectPixels) < 3);
+  }
+  await show(0);
   await expand(0);
   if (page && name === 'chromium') {
     await expect(card(0).getByRole('combobox', { name: 'Animation' })).toHaveText('Return');

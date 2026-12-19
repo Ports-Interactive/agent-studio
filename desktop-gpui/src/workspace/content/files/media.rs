@@ -86,12 +86,13 @@ impl Studio {
         let p = palette();
         let key = media.key();
         let views = &self.ws().content;
-        let (focused, height, cached) = {
+        let (focused, height, duration, cached) = {
             let grid = views.grid.borrow();
             let slot = grid.slots.get(&key);
             (
                 grid.focus.as_ref() == Some(&key),
                 slot.and_then(|slot| slot.height),
+                slot.and_then(|slot| slot.duration),
                 slot.and_then(|slot| slot.doc.clone())
                     .filter(|doc| doc.data.inline() && doc.media.as_ref() == Some(&media)),
             )
@@ -118,6 +119,16 @@ impl Studio {
         };
         let head = doc.title.clone();
         let mut hint = crate::history::file_size(file.bytes);
+        if let Some(seconds) = duration {
+            let hours = seconds / 3600;
+            let minutes = seconds / 60 % 60;
+            let rest = seconds % 60;
+            hint = if hours > 0 {
+                format!("{hours}:{minutes:02}:{rest:02} · {hint}")
+            } else {
+                format!("{minutes}:{rest:02} · {hint}")
+            };
+        }
         if let Some((_, format)) = file.name.rsplit_once('.')
             && !format.is_empty()
         {

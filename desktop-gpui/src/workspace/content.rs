@@ -111,6 +111,9 @@ impl Viewers {
         }
         let mut grid = self.grid.borrow_mut();
         grid.visible.retain(|key| key.chat != id);
+        if grid.playing.as_ref().is_some_and(|key| key.chat == id) {
+            grid.playing = None;
+        }
         if grid.focus.as_ref().is_some_and(|key| key.chat == id) {
             grid.focus = None;
         }
@@ -375,6 +378,20 @@ impl Studio {
                     }
                 })
                 .detach();
+            }
+            Event::Playback { key, playing } => {
+                if self.ws().active == key.chat {
+                    self.ws().content.grid.borrow_mut().playback(key, playing);
+                    cx.notify();
+                }
+            }
+            Event::Duration { key, seconds } => {
+                if let Some(slot) = self.ws().content.grid.borrow_mut().slots.get_mut(&key)
+                    && slot.duration != Some(seconds as u64)
+                {
+                    slot.duration = Some(seconds as u64);
+                    cx.notify();
+                }
             }
             Event::Expand { key } => {
                 if let Some(card) = self.active_card(&key) {

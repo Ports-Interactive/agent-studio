@@ -259,7 +259,7 @@ The [RunEvent union](../src/lib/domain.ts#L499) has 30 variants handled by [acti
   - [MCP ${action.toLowerCase()} sends no form content](../tests/elicitations.spec.ts#L238)
   - [provider cancellation removes pending MCP inputs and a stopped reply cannot restore them](../tests/elicitations.spec.ts#L246)
   - [paired Viewer fetches private MCP input from its owning host without persisting it](../tests/elicitations.spec.ts#L264)
-- [tests/federation.spec.ts](../tests/federation.spec.ts) · B02, B22, E02, E07
+- [tests/federation.spec.ts](../tests/federation.spec.ts) · B02, B22, E02, E07, E16
   - [shared account context is explicit, scoped, cancellable and saved across reloads](../tests/federation.spec.ts#L14)
   - [Connections shows separate account quotas, refresh progress, and retained readings on failure](../tests/federation.spec.ts#L598)
   - [computers discover existing logins and keep additional accounts in contextual dialogs](../tests/federation.spec.ts#L734)
@@ -543,7 +543,7 @@ The [RunEvent union](../src/lib/domain.ts#L499) has 30 variants handled by [acti
   - [a video plays in the reply, and the viewer takes it up where it stood](../tests/shown-files.spec.ts#L243)
   - [a sound plays in its card, and the viewer shows the same player](../tests/shown-files.spec.ts#L279)
   - [a sound that cannot play says so, and its player fits a phone @webkit](../tests/shown-files.spec.ts#L361)
-- [tests/shutdown-watch.spec.ts](../tests/shutdown-watch.spec.ts) · H09
+- [tests/shutdown-watch.spec.ts](../tests/shutdown-watch.spec.ts) · E16, H09
   - [the power button waits for running chats, counts down once they finish, and Cancel keeps the computer on](../tests/shutdown-watch.spec.ts#L9)
   - [a reply that begins during the countdown ends it, and Shut down now turns the computer off](../tests/shutdown-watch.spec.ts#L51)
   - [a watch left on goes on after the window reloads, and a refused shutdown says why](../tests/shutdown-watch.spec.ts#L79)
@@ -1903,7 +1903,7 @@ The [RunEvent union](../src/lib/domain.ts#L499) has 30 variants handled by [acti
   - [expects an account’s own, else what its agent’s other accounts showed](../src/lib/shown-limits.test.ts#L24)
   - [writes only changes, and forgets connections the workspace no longer holds](../src/lib/shown-limits.test.ts#L46)
   - [ignores what it cannot read and keeps going without storage](../src/lib/shown-limits.test.ts#L58)
-- [src/lib/shutdown-watch.test.ts](../src/lib/shutdown-watch.test.ts) · H09
+- [src/lib/shutdown-watch.test.ts](../src/lib/shutdown-watch.test.ts) · E16, H09
   - [counts replies running here, queued messages behind a running reply and continuations](../src/lib/shutdown-watch.test.ts#L55)
   - [waits for a limit that resets within five hours, and never for a chat held for the user](../src/lib/shutdown-watch.test.ts#L85)
   - [waits for a continuation whose time is not known yet](../src/lib/shutdown-watch.test.ts#L110)
@@ -2085,7 +2085,7 @@ The [RunEvent union](../src/lib/domain.ts#L499) has 30 variants handled by [acti
   - [gives files, searches, images, edits and connected tools their own icons](../src/lib/tool-presentation.test.ts#L106)
   - [gives each edited file the icon of its type](../src/lib/tool-presentation.test.ts#L178)
   - [highlights file content by its extension](../src/lib/tool-presentation.test.ts#L224)
-- [src/lib/transport.test.ts](../src/lib/transport.test.ts)
+- [src/lib/transport.test.ts](../src/lib/transport.test.ts) · E16
   - [invalidates host skill inventories after Viewer plugin mutations, including uncertain failures](../src/lib/transport.test.ts#L127)
   - [ends a read whose result the relay refuses with the reason, not an expiry](../src/lib/transport.test.ts#L279)
   - [answers reads of the tables, documents and videos it keeps for other devices from its store](../src/lib/transport.test.ts#L307)
@@ -2204,7 +2204,7 @@ The [RunEvent union](../src/lib/domain.ts#L499) has 30 variants handled by [acti
 - [src/lib/visualizations.test.ts](../src/lib/visualizations.test.ts) · D16
   - [persists and merges multiple visuals and stale events through a relay checkpoint without replaying tool activity](../src/lib/visualizations.test.ts#L29)
   - [rejects paths, duplicates, empty sources and user-message events, never a size or count](../src/lib/visualizations.test.ts#L71)
-- [src/lib/vps-update.test.ts](../src/lib/vps-update.test.ts)
+- [src/lib/vps-update.test.ts](../src/lib/vps-update.test.ts) · E16
   - [reads the signed Windows installer from the latest release](../src/lib/vps-update.test.ts#L569)
   - [rejects drafts, unversioned tags, missing installers and unsafe URLs](../src/lib/vps-update.test.ts#L580)
   - [reads the releases installed apps update from](../src/lib/vps-update.test.ts#L597)
@@ -2510,7 +2510,7 @@ The [RunEvent union](../src/lib/domain.ts#L499) has 30 variants handled by [acti
 - [scripts/elicitation-native-smoke.mjs](../scripts/elicitation-native-smoke.mjs)
 - [scripts/fable-strip-native-smoke.mjs](../scripts/fable-strip-native-smoke.mjs)
 - [scripts/fast-fallback-native-smoke.mjs](../scripts/fast-fallback-native-smoke.mjs)
-- [scripts/federation-native-smoke.mjs](../scripts/federation-native-smoke.mjs) · B02, B22, E02, E07
+- [scripts/federation-native-smoke.mjs](../scripts/federation-native-smoke.mjs) · B02, B22, E02, E07, E16
 - [scripts/file-changes-native-smoke.mjs](../scripts/file-changes-native-smoke.mjs) · D08
 - [scripts/folder-icons-native-smoke.mjs](../scripts/folder-icons-native-smoke.mjs) · A13
 - [scripts/folder-selection-native-smoke.mjs](../scripts/folder-selection-native-smoke.mjs)

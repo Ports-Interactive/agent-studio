@@ -32,6 +32,7 @@ A phase is ready when its journeys work in the integrated application, including
 
 - Extend the first provider path to Claude Code and Gemini ACP with their actual capability differences. Implement independent accounts, scoped authentication and installation checks, usage, balancing, compaction, context, plugins, MCP, skills, native imports and recovery.
 - Implement remote execution through the unchanged relay. Keep ownership, CAS revisions, conflict copies, light conversations, draft exchange, private workspaces and image verification consistent. Test interruptions, reconnection, expiry, tab changes and offline hosts with isolated peers. Keep a browser a controller.
+- Include the 1.x unattended server mode. Preserve its isolated service configuration, reauthentication, server heartbeat, CLI checks and process supervision. Distinguish an unattended host from a foreground window in relay leases, read markers, exit and update policy. Validate against disposable files and local peers.
 - Implement notifications and foreground communication, WSL discovery and management, native dialogs, diagnostics, tray, startup, resource accounting and controlled background operation. Keep updater compatibility checks offline.
 
 ## 5. Cover complex surfaces

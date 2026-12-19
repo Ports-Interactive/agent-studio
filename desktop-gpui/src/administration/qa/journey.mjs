@@ -203,10 +203,24 @@ export async function administration({
     await open('workspace-create');
     await dialog('Closed');
     await screen('warning');
+    // Keep the outage active during the multi-swipe trip back to the warning.
+    // A scheduled access check can otherwise remove the retry control in flight.
+    await reveal('workspace-check');
+    await check((a) => a.unavailable && !a.refreshing, 'Retry is enabled');
+    const before = relay.counts.get('GET /' + path) || 0;
+    await press('workspace-check');
+    await check(
+      (a) =>
+        a.unavailable &&
+        !a.verified &&
+        !a.refreshing &&
+        (relay.counts.get('GET /' + path) || 0) > before,
+      'Manual retry still reports the outage',
+    );
   } finally {
     relay.fault = '';
   }
-  await open('workspace-check');
+  await press('workspace-check');
   await check((a) => !a.unavailable && a.verified && !a.refreshing, 'Manual access recovery');
   await manage(member.workspace.id);
   await press('workspace-role');

@@ -284,10 +284,12 @@ impl Studio {
                 fn write_text(text: &str) -> Result<js_sys::Promise, JsValue>;
             }
             let session = self.ws().instance.clone();
-            let result = write_text(key);
+            // Install a rejection handler before yielding the gesture. WebKit
+            // can report a denied clipboard write before GPUI polls its task.
+            let result = write_text(key).map(wasm_bindgen_futures::JsFuture::from);
             cx.spawn(async move |weak, app| {
                 let copied = match result {
-                    Ok(promise) => wasm_bindgen_futures::JsFuture::from(promise).await.is_ok(),
+                    Ok(pending) => pending.await.is_ok(),
                     Err(_) => false,
                 };
                 let _ = weak.update(app, |s, cx| {

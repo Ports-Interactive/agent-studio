@@ -344,6 +344,9 @@ impl Server {
                     "tasks":[{"id":"note","title":"Write a route summary"}]
                 }),
             );
+        } else if latest.contains("[workflow-assignment]") {
+            let (key, tool, args) = super::workflow::first();
+            self.dynamic(key, tool, args);
         } else if latest.contains("[workflow]") {
             self.ask(
                 "workflow",
@@ -740,6 +743,19 @@ impl Server {
                         };
                         self.message(&format!("Ready.\n\n{marker}"), "final_answer");
                         self.end("completed");
+                        return;
+                    }
+                    step if step.starts_with("library-") => {
+                        let text = result["contentItems"][0]["text"].as_str().unwrap_or("");
+                        if result["success"] != true {
+                            self.message(text, "commentary");
+                            self.end("failed");
+                        } else if let Some((key, tool, args)) = super::workflow::next(step, text) {
+                            self.dynamic(key, tool, args);
+                        } else {
+                            self.message("Museum: Today. Train route saved.", "final_answer");
+                            self.end("completed");
+                        }
                         return;
                     }
                     step if step.starts_with("coord-") => {

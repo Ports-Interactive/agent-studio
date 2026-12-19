@@ -131,6 +131,10 @@ export async function dynamic({ relay, out, until, press, send, saved, shot }) {
   assert.match(relay.origin, /^http:\/\/127\.0\.0\.1:\d+$/);
   const device = testDevice(relay);
   const connection = codex(saved().meta);
+  if (process.argv.includes('--tools-flow')) {
+    const { tools } = await import('./workflow-tools.mjs');
+    return tools({ relay, out, until, press, send, saved, shot, device, conn: connection });
+  }
   await press('nav-workflow');
   await until(
     (s) => s.workflows?.scratch && s.controls['flow-kind-1'] && s.auth === 'ready',

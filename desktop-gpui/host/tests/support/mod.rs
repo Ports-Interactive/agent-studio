@@ -175,3 +175,4 @@ mod claude;
 mod codex;
 mod gemini;
 pub mod pages;
+mod workflow;

@@ -1375,6 +1375,12 @@ try {
       await until(s => Math.abs(s.width - 690) < 1 && Math.abs(s.height - 530) < 1, 'Minimum desktop');
     } : undefined;
     await exercise(revision,historyData,{profile, state:()=>frame.state, saved, press, until, shot, type, input, narrow});
+  } else if (process.argv.includes('--accessibility')) {
+    assert(!fixture && !historyData, 'Requires a new synthetic workspace');
+    const { nativeAccess } = await import('./native-access.mjs');
+    await nativeAccess({ env, profile, out, pid, handle, input, shot, press, until,
+      focused: async () => (await desktop.focused(handle)).some(w => w.window === handle),
+      state: () => frame.state });
   } else if (process.argv.includes('--window')) {
     await windowJourney();
   } else if (process.argv.includes('--workflow-chat')) {
@@ -1649,6 +1655,7 @@ try {
         '--usage',
         '--paired',
         '--images',
+        '--accessibility',
         '--window',
         '--forms',
         '--limits',

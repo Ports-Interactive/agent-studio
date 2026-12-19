@@ -118,11 +118,17 @@ pub fn has_model_print(name: &str, provider: &str) -> bool {
 }
 
 fn glyph(mark: &'static str, color: u32, side: f32) -> Div {
-    // DirectWrite can choose the green emoji even with a text variation selector.
-    if mark.starts_with('✳') {
+    // DirectWrite can select emoji for the asterisk. The web font has
+    // neither the asterisk nor the four-point star in its bundled subset.
+    let symbol = match mark {
+        "✳\u{fe0e}" => Some("claude-text"),
+        "✦" => Some("gemini-text"),
+        _ => None,
+    };
+    if let Some(name) = symbol {
         return center().size(px(side)).child(
             svg()
-                .data(embedded("claude-text").expect("Claude text symbol"))
+                .data(embedded(name).expect("Bundled provider symbol"))
                 .size(px(side * 0.56))
                 .text_color(rgb(color)),
         );

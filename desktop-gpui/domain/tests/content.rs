@@ -50,6 +50,43 @@ fn place_recorded_content_once_at_standalone_markers() {
 }
 
 #[test]
+fn latest_file_revision_keeps_first_placement_across_all_compatibility_fields() {
+    let mut m = Message::reply(Settings::default(), 1);
+    m.extra.insert(
+        "sentFiles".into(),
+        json!([{"id":"graph","revision":1},{"id":"tie","revision":4}]),
+    );
+    m.extra.insert(
+        "extraSentFiles".into(),
+        json!([{"id":"graph","revision":2},{"id":"other","revision":7}]),
+    );
+    m.extra.insert(
+        "laterSentFiles".into(),
+        json!([{"id":"other","revision":6},{"id":"graph","revision":3},{"id":"tie","revision":4}]),
+    );
+    assert_eq!(
+        answer(&m, ""),
+        [
+            Part::Record("laterSentFiles", 1),
+            Part::Record("sentFiles", 1),
+            Part::Record("extraSentFiles", 1)
+        ]
+    );
+    let mut delivery = Delivery::new(&m);
+    assert_eq!(
+        delivery.sent("<!-- files:graph -->"),
+        [Part::Record("laterSentFiles", 1)]
+    );
+    assert_eq!(
+        delivery.finish("<!-- files:other -->\n\n<!-- files:graph -->", false),
+        [
+            Part::Record("extraSentFiles", 1),
+            Part::Record("sentFiles", 1)
+        ]
+    );
+}
+
+#[test]
 fn messages_sent_during_a_reply_share_placement_with_its_answer() {
     let mut m = Message::reply(Settings::default(), 1);
     m.extra

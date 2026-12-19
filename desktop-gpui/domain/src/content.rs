@@ -245,9 +245,23 @@ impl Delivery {
                     continue;
                 };
                 let key = format!("{kind}:{id}");
-                if let std::collections::hash_map::Entry::Vacant(v) = records.entry(key.clone()) {
-                    v.insert(Part::Record(field, index));
-                    order.push(key);
+                use std::collections::hash_map::Entry;
+                match records.entry(key.clone()) {
+                    Entry::Vacant(v) => {
+                        v.insert(Part::Record(field, index));
+                        order.push(key);
+                    }
+                    // A revision may change the media kind and move between
+                    // compatibility fields. Keep first placement, latest data.
+                    Entry::Occupied(mut v) if kind == "files" => {
+                        if let Part::Record(from, at) = *v.get()
+                            && row["revision"].as_u64()
+                                > message.list(from)[at]["revision"].as_u64()
+                        {
+                            v.insert(Part::Record(field, index));
+                        }
+                    }
+                    _ => {}
                 }
             }
         }

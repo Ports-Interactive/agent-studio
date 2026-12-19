@@ -301,6 +301,19 @@ export async function exerciseViewer(desktop) {
         'Receive fleet',
       );
       await screen('welcome');
+      if (desktop.balance) {
+        const { runBalance } = await import('../src/workspace/balancing/qa/journey.mjs');
+        await runBalance({ fixture:desktop.balance, press:button, until, state, shot:screen,
+          saved:desktop.saved, type, page });
+        assert.deepEqual(errors, []);
+        continue;
+      }
+      if (desktop.project) {
+        const { viewerProject } = await import('./repositories.mjs');
+        await viewerProject({desktop, page, state, name, until, press:button, shot:screen, type});
+        assert.deepEqual(errors, []);
+        continue;
+      }
       if (desktop.historyData) {
         const { viewerRevision } = await import('./revisions.mjs');
         await viewerRevision({ desktop, state, shot: screen, press: button, name, until, type });

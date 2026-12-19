@@ -60,6 +60,20 @@ if (process.argv.includes('--titles')) {
   assert(!fixture, 'Requires a fresh isolated profile');
   writeFileSync(join(profile, '.fixture-metadata'), '1', {flag:'wx'});
 }
+let balance;
+if (process.argv.includes('--balance')) {
+  assert(!fixture, 'Account balancing requires a fresh QA profile');
+  const { stageBalance } = await import('../src/workspace/balancing/qa/journey.mjs');
+  balance = stageBalance(profile);
+}
+const repositoryCase = process.argv.find((arg) =>
+  /^--repositories=(checkout|serial|parallel|viewer|busy)$/.test(arg))?.split('=')[1];
+let project;
+if (repositoryCase) {
+  assert(!fixture, 'Git tests require a fresh QA profile');
+  const { createProject } = await import('../host/project.mjs');
+  project = await createProject(profile);
+}
 const checkCapacity = process.argv.includes('--capacity');
 if (checkCapacity) {
   assert(!fixture, 'Capacity requires a fresh isolated profile');
@@ -451,6 +465,13 @@ async function paired() {
         state:()=>frame.state, type:text=>desktop.type(handle,text,18)});
       if (process.argv.includes('--native-only')) return;
     }
+    if (balance && !process.argv.includes('--web-only')) {
+      const { runBalance } = await import('../src/workspace/balancing/qa/journey.mjs');
+      await runBalance({ fixture: balance, press, shot, saved, type, input,
+        state: () => frame.state,
+        until: async (...args) => { await until(...args); return frame.state; } });
+      if (process.argv.includes('--native-only')) return;
+    }
     const accounts = process.argv.includes('--accounts') && await import('./accounts.mjs');
     const session = accounts && {
       press, shot, saved, input, send, profile, state: () => frame.state,
@@ -503,7 +524,7 @@ async function paired() {
     } else if (process.argv.includes('--workflow')) {
       const { exerciseWorkflows } = await import('./workflow-journey.mjs');
       await exerciseWorkflows({ relay, out, until, press, shot });
-    } else await exerciseViewer({ relay, out, until, press, send, saved, shot, navigation, sample, historyData });
+    } else await exerciseViewer({ relay, out, until, press, send, saved, shot, navigation, sample, historyData, project, balance });
     if (accounts && !process.argv.includes('--web-only')) await accounts.unlinkAccount(session);
   } finally {
     await relay.close();
@@ -944,7 +965,22 @@ try {
   await start();
   await shot('welcome');
   if (process.argv.includes('--start') || process.argv.includes('--window')) await secondInstance();
-  if (checkCapacity) {
+  if (repositoryCase) {
+    const tests = await import('./repositories.mjs');
+    const driver = {
+      profile, project, saved, shot, type, input, press, key: input,
+      state: () => frame.state, raw: text => desktop.type(handle, text, 18),
+      until: async (test, label, ms = 12000) => {
+        await until(test, label, ms);
+        return frame.state;
+      },
+    };
+    if (['checkout','busy'].includes(repositoryCase)) await tests[repositoryCase](driver);
+    else {
+      await tests.comparison(driver, repositoryCase);
+      if (repositoryCase === 'viewer') await paired();
+    }
+  } else if (checkCapacity) {
     const { capacity } = await import('./capacity.mjs');
     await capacity({ profile, state: () => frame.state, press, until, type, input, shot });
   } else if (revision) {
@@ -979,7 +1015,7 @@ try {
   } else if (process.argv.includes('--images')) {
     await attachments();
   } else if (
-    viewerRevisions ||
+    balance || viewerRevisions ||
     process.argv.includes('--folders') ||
     process.argv.includes('--composition') ||
     process.argv.includes('--contexts') ||
@@ -1144,7 +1180,7 @@ try {
   }
   await shutdown();
   if (
-    !checkCapacity && !revision && !viewerRevisions && !process.argv.some((arg) =>
+    !balance && !repositoryCase && !checkCapacity && !revision && !viewerRevisions && !process.argv.some((arg) =>
       [
         '--start',
         '--folders',

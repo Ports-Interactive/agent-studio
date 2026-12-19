@@ -199,10 +199,11 @@ impl Block {
                 fn write_text(text: &str) -> Result<js_sys::Promise, JsValue>;
             }
             // Start synchronously while the gesture still authorizes clipboard access.
-            let operation = write_text(&self.text);
+            // Observe immediate rejection before handing off to the executor.
+            let operation = write_text(&self.text).map(wasm_bindgen_futures::JsFuture::from);
             cx.spawn(async move |weak, cx| {
                 let copied = match operation {
-                    Ok(promise) => wasm_bindgen_futures::JsFuture::from(promise).await.is_ok(),
+                    Ok(promise) => promise.await.is_ok(),
                     Err(_) => false,
                 };
                 let _ = weak.update(cx, |state, cx| {

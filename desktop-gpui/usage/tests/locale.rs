@@ -51,6 +51,8 @@ fn windows_icu_and_intl_agree_on_dates_and_hour_cycles() {
                 Weekday,
                 MonthDay,
                 WeekdayMonthDay,
+                ShortWeekdayMonthDay,
+                ShortWeekdayYearMonthDay,
                 ShortMonth,
                 MonthYear,
                 YearMonthDay,

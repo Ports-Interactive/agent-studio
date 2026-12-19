@@ -644,7 +644,7 @@ impl Studio {
             }
             return bubble;
         }
-        let sent = ws.calendar.time(&m.created_at);
+        let sent = ws.calendar.message_time(&m.created_at);
         let mut head = row().w_full().gap(zoom_px(9.)).min_w_0();
         let mut show_text = true;
         let mut detail = col().flex_1().min_w_0().gap(zoom_px(5.));

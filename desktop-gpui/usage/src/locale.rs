@@ -18,6 +18,8 @@ pub enum DateStyle {
     Weekday,
     MonthDay,
     WeekdayMonthDay,
+    ShortWeekdayMonthDay,
+    ShortWeekdayYearMonthDay,
     ShortMonth,
     MonthYear,
     YearMonthDay,
@@ -81,9 +83,11 @@ impl DateLabels {
                 // Windows can ship older punctuation. British and Australian
                 // weekday headings match the browser's day-first spelling.
                 #[cfg(windows)]
-                let label = if style == DateStyle::WeekdayMonthDay
-                    && matches!(self.locale.as_str(), "en-GB" | "en-AU")
-                {
+                let label = if matches!(
+                    (style, self.locale.as_str()),
+                    (DateStyle::WeekdayMonthDay, "en-GB" | "en-AU")
+                        | (DateStyle::ShortWeekdayMonthDay, "en-GB")
+                ) {
                     label.replacen(", ", " ", 1)
                 } else {
                     label
@@ -161,6 +165,15 @@ fn fallback(locale: &str, at: &Zoned, style: DateStyle) -> String {
             Weekday => weekday.into(),
             MonthDay => format!("{day} de {short}."),
             WeekdayMonthDay => format!("{weekday}, {day} de {short}."),
+            ShortWeekdayMonthDay | ShortWeekdayYearMonthDay => {
+                let weekday = weekday.chars().take(3).collect::<String>();
+                let day = format!("{weekday}., {day} de {short}.");
+                if style == ShortWeekdayYearMonthDay {
+                    format!("{day} de {}", at.year())
+                } else {
+                    day
+                }
+            }
             ShortMonth => format!("{short}."),
             MonthYear => format!("{month} de {}", at.year()),
             YearMonthDay => format!("{day} de {short}. de {}", at.year()),
@@ -178,6 +191,8 @@ fn fallback(locale: &str, at: &Zoned, style: DateStyle) -> String {
             Weekday => "%A",
             MonthDay => "%b %-d",
             WeekdayMonthDay => "%A, %b %-d",
+            ShortWeekdayMonthDay => "%a, %b %-d",
+            ShortWeekdayYearMonthDay => "%a, %b %-d, %Y",
             ShortMonth => "%b",
             MonthYear => "%B %Y",
             YearMonthDay => "%b %-d, %Y",
@@ -245,6 +260,8 @@ mod platform {
                 Weekday => "EEEE",
                 MonthDay => "MMMd",
                 WeekdayMonthDay => "EEEEMMMd",
+                ShortWeekdayMonthDay => "EEEMMMd",
+                ShortWeekdayYearMonthDay => "yEEEMMMd",
                 ShortMonth => "MMM",
                 MonthYear => "yMMMM",
                 YearMonthDay => "yMMMd",
@@ -349,6 +366,15 @@ mod platform {
                 Weekday => &[("weekday", "long")],
                 MonthDay => &[("month", "short"), ("day", "numeric")],
                 WeekdayMonthDay => &[("weekday", "long"), ("month", "short"), ("day", "numeric")],
+                ShortWeekdayMonthDay => {
+                    &[("weekday", "short"), ("month", "short"), ("day", "numeric")]
+                }
+                ShortWeekdayYearMonthDay => &[
+                    ("weekday", "short"),
+                    ("month", "short"),
+                    ("day", "numeric"),
+                    ("year", "numeric"),
+                ],
                 ShortMonth => &[("month", "short")],
                 MonthYear => &[("month", "long"), ("year", "numeric")],
                 YearMonthDay => &[("month", "short"), ("day", "numeric"), ("year", "numeric")],

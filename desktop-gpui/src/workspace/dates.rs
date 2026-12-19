@@ -50,6 +50,12 @@ impl Calendar {
             .map(|date| self.dates.zoned(&date, DateStyle::Time))
             .unwrap_or_default()
     }
+    pub(super) fn message_time(&self, iso: &str) -> String {
+        domain::timestamp(iso)
+            .and_then(|ms| self.local(ms))
+            .map(|date| self.dates.zoned(&date, DateStyle::PaddedTime))
+            .unwrap_or_default()
+    }
     pub(super) fn within(&self, start: &str, iso: Option<&str>) -> String {
         let Some(when) = iso
             .and_then(domain::timestamp)
@@ -57,7 +63,7 @@ impl Calendar {
         else {
             return String::new();
         };
-        let time = self.dates.zoned(&when, DateStyle::Time);
+        let time = self.dates.zoned(&when, DateStyle::PaddedTime);
         if domain::timestamp(start)
             .and_then(|ms| self.local(ms))
             .is_some_and(|d| d.date() != when.date())
@@ -75,8 +81,10 @@ impl Calendar {
             0 => "Today".to_owned(),
             1 => "Yesterday".to_owned(),
             2..=6 => self.dates.zoned(date, DateStyle::Weekday),
-            _ if date.year() == now.year() => self.dates.zoned(date, DateStyle::WeekdayMonthDay),
-            _ => self.dates.zoned(date, DateStyle::YearMonthDay),
+            _ if date.year() == now.year() => {
+                self.dates.zoned(date, DateStyle::ShortWeekdayMonthDay)
+            }
+            _ => self.dates.zoned(date, DateStyle::ShortWeekdayYearMonthDay),
         }
     }
     pub(super) fn session_title(&self, ms: u64, now: u64, with_time: bool) -> String {
@@ -180,6 +188,27 @@ mod tests {
         assert!(calendar.new_day(&chat, 0, prior).is_none());
         assert!(calendar.time("").is_empty());
         assert_eq!(calendar.next_day(prior), timestamp("2026-12-18T03:00:00Z"));
+    }
+
+    #[test]
+    fn chat_hours_and_history_headings_use_their_own_locale_fields() {
+        let calendar = Calendar {
+            zone: TimeZone::get("America/Sao_Paulo").unwrap(),
+            dates: DateLabels::new("pt-BR"),
+            boundary: Default::default(),
+        };
+        let time = "2026-09-20T09:00:00Z";
+        let ms = timestamp(time).unwrap();
+        let past = timestamp("2026-09-29T09:00:00Z").unwrap();
+        let next = timestamp("2027-01-02T09:00:00Z").unwrap();
+        assert_eq!(calendar.message_time(time), "06:00");
+        assert_eq!(calendar.within(time, Some(time)), "06:00");
+        assert_eq!(calendar.session_title(ms, past, false), "dom., 20 de set.");
+        assert_eq!(
+            calendar.session_title(ms, next, false),
+            "dom., 20 de set. de 2026"
+        );
+        assert_eq!(calendar.session_title(ms, ms, false), "Today");
     }
 
     #[test]

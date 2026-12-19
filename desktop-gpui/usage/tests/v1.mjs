@@ -57,6 +57,8 @@ function oracle(test) {
         { weekday: 'long' },
         { month: 'short', day: 'numeric' },
         { weekday: 'long', month: 'short', day: 'numeric' },
+        { weekday: 'short', month: 'short', day: 'numeric' },
+        { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' },
         { month: 'short' },
         { month: 'long', year: 'numeric' },
         { month: 'short', day: 'numeric', year: 'numeric' },

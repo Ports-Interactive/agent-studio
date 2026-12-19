@@ -71,7 +71,15 @@ export async function reachFile(driver, target) {
       return id;
     }
     await scroller(
-      { page, input, state: async () => ({ controls: { chat: (await read()).reader.bounds } }) },
+      { page, input, state: async () => {
+        // Use a clear patch of the reading surface when a native player or a
+        // sandbox covers its centre. Interactive frames get their own tests.
+        const {reader, viewer} = await read();
+        const [x, y, width, height] = reader.bounds;
+        const over = viewer.cards?.some(({bounds:[l,t,w,h]}) =>
+          l <= x+width/2 && x+width/2 < l+w && t <= y+height/2 && y+height/2 < t+h);
+        return { controls: { chat: [x, y, over ? 20 : width, height] } };
+      } },
       'chat',
     )(center - top - span / 2);
   }

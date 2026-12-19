@@ -39,6 +39,7 @@ impl Workspace {
             connection: connection.to_owned(),
             page: None,
             location: None,
+            media: None,
         }))
     }
 }
@@ -115,6 +116,7 @@ impl Studio {
                                 data: Content::visual(source),
                                 page: None,
                                 location: None,
+                                media: None,
                             });
                             let height = self
                                 .ws()

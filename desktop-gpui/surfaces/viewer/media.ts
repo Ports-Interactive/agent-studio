@@ -70,6 +70,10 @@ export function media(mount: Mount, kind: 'audio' | 'video') {
     }
     return;
   }
+  // Keep the same player through the move into the full viewer and back.
+  // A sibling audio card can pause this element without resetting its position.
+  player.hidden = true;
+  player.addEventListener('play', () => api.emit({type:'playing'}), {signal});
   const bar = element('div', 'audio');
   bar.dataset.ownKeys = '';
   const current = element('time', '', '0:00');
@@ -113,5 +117,5 @@ export function media(mount: Mount, kind: 'audio' | 'video') {
     seek();
   };
   bar.append(playPause, current, scrub, duration, mute);
-  stage.replaceChildren(bar);
+  stage.replaceChildren(player, bar);
 }

@@ -150,6 +150,33 @@ impl Studio {
         }
     }
 
+    /// Embedded comparison, 3D and media surfaces return unconsumed motion
+    /// in logical pixels. A touch gesture has its own cadence, like a trackpad.
+    pub(crate) fn scroll_feed_pixels(
+        &mut self,
+        pixels: f32,
+        wheel: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (top, max) = limits(&self.chat().scroll);
+        if max <= 0. || !pixels.is_finite() || pixels == 0. {
+            return;
+        }
+        self.chat().reader.interrupt();
+        self.chat().reader.intent(pixels > 0., max);
+        if wheel && self.motion {
+            self.glide.push(pixels, top, max, Instant::now());
+            w.request_animation_frame();
+        } else {
+            self.glide.cancel();
+            self.chat()
+                .scroll
+                .set_offset_from_scrollbar(point(px(0.), px(-(top + pixels).clamp(0., max))));
+        }
+        cx.notify();
+    }
+
     pub(crate) fn scroll_feed_key(&mut self, name: &str, shift: bool) -> bool {
         let chat = self.chat();
         let (top, max) = limits(&chat.scroll);

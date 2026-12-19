@@ -152,6 +152,7 @@ export async function picture(mount: Mount) {
     else if (event.key === '-') adjust(0.8);
     else if (event.key === '0' || event.key === 'Home') reset();
     else if (event.key === '1') adjust(1 / view.scale);
+    else if (event.key === 'Enter' && mount.inline()) api.emit({type:'expand'});
     else if (event.key === 'Enter') toggle(center());
     else return;
     event.preventDefault();
@@ -210,6 +211,8 @@ export async function picture(mount: Mount) {
         if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(end.y - first.y))
           mount.select(dx < 0 ? 1 : -1);
       }
+    } else if (comparison && mount.inline()) {
+      api.emit({type:'expand'});
     } else if (!comparison && !zoom.onImage(view, first, size) && !zoom.onImage(view, end, size)) {
       api.emit({ type: 'close' });
     } else if (event.pointerType === 'touch') {

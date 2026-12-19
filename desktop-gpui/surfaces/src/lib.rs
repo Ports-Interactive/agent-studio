@@ -42,6 +42,14 @@ pub enum Event {
         key: Key,
         places: Vec<Scroll>,
     },
+    Expand {
+        key: Key,
+    },
+    ReadPast {
+        key: Key,
+        pixels: f32,
+        wheel: bool,
+    },
     AdjacentGroup {
         key: Key,
         forward: bool,

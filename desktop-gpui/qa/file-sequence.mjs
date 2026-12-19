@@ -134,7 +134,8 @@ export async function sequence(driver) {
   await shot('sequence-last');
   await action('Close');
   await until(
-    (s) => !s.viewer.modal && !s.viewer.visible && s.controls[id],
+    (s) => !s.viewer.modal && !s.viewer.files &&
+      s.viewer.visible === s.viewer.cards.length && s.controls[id],
     'Close the whole conversation viewer',
   );
   await newChat();

@@ -25,6 +25,10 @@ impl Browser {
         let content = match kind {
             "artifact" => Content::artifact(input),
             "visual" => Content::visual(input),
+            "inline" => Content::card(
+                "desk",
+                serde_json::from_value(decode(input)?).map_err(|_| "Invalid group")?,
+            )?,
             "files" => Content::files("desk", decode(input)?, 0)?,
             "compare" => Content::compare("desk", decode(input)?)?,
             "screen" => Content::screen("desk", decode(input)?, json!({"count":1}), "powershell")?,
@@ -78,6 +82,10 @@ impl Browser {
             }
             Event::Scroll { key, places } => {
                 json!({"kind":"scroll","surface":key.id,"places":places})
+            }
+            Event::Expand { key } => json!({"kind":"expand","surface":key.id}),
+            Event::ReadPast { key, pixels, wheel } => {
+                json!({"kind":"readPast","surface":key.id,"pixels":pixels,"wheel":wheel})
             }
             Event::AdjacentGroup { key, forward } => {
                 json!({"kind":"adjacent","surface":key.id,"forward":forward})

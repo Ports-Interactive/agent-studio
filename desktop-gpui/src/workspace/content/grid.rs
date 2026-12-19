@@ -77,6 +77,7 @@ pub(super) struct Grid {
     pub slots: HashMap<Key, Slot>,
     pub visible: HashSet<Key>,
     painted: HashSet<Key>,
+    dormant: std::collections::VecDeque<Key>,
     pub focus: Option<Key>,
 }
 impl Grid {
@@ -90,13 +91,20 @@ impl Grid {
             .doc
             .as_ref()
             .is_none_or(|old| !Rc::ptr_eq(old, &doc) && !old.data.same_page(&doc.data));
+        let presenting = changed
+            && slot
+                .doc
+                .as_ref()
+                .is_some_and(|old| old.data.same_card(&doc.data));
         // Update request routing even if the web document is still current.
         slot.doc = Some(doc.clone());
         if changed {
             let opened = engine.open(key.clone(), doc.data.clone());
             slot.error = opened.err();
-            slot.loaded = false;
-            slot.bounds = None;
+            if !presenting {
+                slot.loaded = false;
+                slot.bounds = None;
+            }
             slot.selected = None;
             if !slot.places.is_empty() {
                 engine.set_scroll(key, slot.places.clone());
@@ -106,7 +114,7 @@ impl Grid {
             return;
         }
         let visual = matches!(doc.data, Content::Visual { .. });
-        if visual || matches!(doc.data, Content::Screen { .. }) {
+        if visual || matches!(doc.data, Content::Screen { .. } | Content::Files { .. }) {
             let look = style(visual);
             if changed || slot.look.as_ref() != Some(&look) {
                 if let Err(e) = engine.set_look(key, look.clone()) {
@@ -123,13 +131,34 @@ impl Grid {
         }
     }
     pub fn end(&mut self, engine: &Surfaces) {
+        self.dormant.retain(|k| {
+            !self.painted.contains(k) && self.slots.get(k).is_some_and(|slot| slot.doc.is_some())
+        });
         for key in self.visible.difference(&self.painted) {
             engine.hide(key);
             if let Some(slot) = self.slots.get_mut(key) {
                 slot.bounds = None;
+                if slot.doc.as_ref().is_some_and(|doc| doc.data.can_embed()) {
+                    self.dormant.push_back(key.clone());
+                }
             }
             if self.focus.as_ref() == Some(key) {
                 self.focus = None;
+            }
+        }
+        // Bound *idle renderer* memory independently of the number of files.
+        // All painted panes remain live. Keep geometry after eviction so
+        // scrolling back to a dormant card doesn't move the reader.
+        while self.dormant.len() > 8 {
+            if let Some(key) = self.dormant.pop_front()
+                && let Some(slot) = self.slots.get_mut(&key)
+            {
+                engine.close(&key);
+                slot.doc = None;
+                slot.loaded = false;
+                slot.error = None;
+                slot.selected = None;
+                slot.look = None;
             }
         }
         std::mem::swap(&mut self.visible, &mut self.painted);
@@ -165,6 +194,11 @@ impl Studio {
                             && item.error.is_some())
                         .count()
                 );
+                target["cards"]=json!(grid.visible.iter().filter_map(|k|{
+                    let slot=grid.slots.get(k)?;
+                    let doc=slot.doc.as_ref().filter(|d|d.data.inline())?;
+                    Some(json!({"name":doc.title,"loaded":slot.loaded,"bounds":slot.bounds?.visible_rect()?,"focused":grid.focus.as_ref()==Some(k)}))
+                }).collect::<Vec<_>>());
                 target["frames"] = json!(
                     grid.visible
                         .iter()
@@ -193,7 +227,11 @@ impl Studio {
             .borrow()
             .slots
             .get(&doc.key)
-            .filter(|slot| slot.doc.as_ref() == Some(&doc))
+            .filter(|slot| {
+                slot.doc.as_ref().is_some_and(|old| {
+                    Rc::ptr_eq(old, &doc) || old.data.same_card(&doc.data) || *old == doc
+                })
+            })
             .map(|slot| (slot.error.clone(), slot.loaded))
             .unwrap_or_default();
         if let Some(error) = error {

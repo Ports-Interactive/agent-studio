@@ -18,11 +18,10 @@ impl Viewers {
         if let Some(slot) = grid.slots.get_mut(key) {
             // A visualization also owns the frame in its message. A screen
             // stays alive while its jobs and page state belong to this window.
-            if slot
-                .doc
-                .as_ref()
-                .is_some_and(|d| matches!(d.data, Content::Visual { .. } | Content::Screen { .. }))
-            {
+            if slot.doc.as_ref().is_some_and(|d| {
+                d.data.can_embed()
+                    || matches!(d.data, Content::Visual { .. } | Content::Screen { .. })
+            }) {
                 return;
             }
             if let Some(engine) = &self.engine {

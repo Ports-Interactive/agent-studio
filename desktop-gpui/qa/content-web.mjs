@@ -30,7 +30,10 @@ export async function content({ page, state, screen, until, button, type }) {
     if ((await state()).viewer.files)
       await frame().getByRole('button', { name: 'Close', exact: true }).tap();
     else await button('document-close');
-    await until((s) => !s.viewer.modal && !s.viewer.visible && !s.viewer.cover, 'Close viewer');
+    const s = await until((s) => !s.viewer.modal && !s.viewer.files && !s.viewer.cover &&
+      s.viewer.visible === s.viewer.cards.length, 'Only inline cards remain after closing the viewer');
+    await expect(page.locator('[data-studio-surface]:visible > iframe')).toHaveCount(s.viewer.cards.length);
+    if (s.viewer.cards.length) await expect(frame().locator('main.inline')).toBeVisible();
   };
   const send = async (name) => {
     if ((await state()).messages || (await state()).draft) await button('mobile-new');
@@ -121,15 +124,33 @@ export async function content({ page, state, screen, until, button, type }) {
     await close();
   }
   await send('compare');
-  await matching(/^open-files-/);
+  await loaded(false);
+  const card = () => frame().locator('main.inline');
+  await expect(card().locator('img.picture')).toHaveCount(2, { timeout: 20000 });
+  await expect(card().getByRole('radio',{name:'Synced'})).toBeChecked();
+  await screen('compare-card');
+  await card().locator('.surface-image').first().tap();
   await loaded();
   await expect(frame().locator('img.picture')).toHaveCount(2, { timeout: 20000 });
   await frame().getByRole('button', { name: 'Zoom in', exact: true }).tap();
   await frame().getByRole('radio', { name: 'Free' }).tap();
   await screen('compare-images');
   await close();
+  await loaded(false);
+  await expect(card().getByRole('radio',{name:'Free'})).toBeChecked();
+  await expect(card().locator('.surface-image.zoomed')).toHaveCount(2);
+  await card().getByRole('button', {name:'Reset views'}).tap();
+  await expect(card().locator('.surface-image.zoomed')).toHaveCount(0);
+  await card().locator('.surface-image').first().focus();
+  await page.keyboard.press('Enter');
+  await loaded();
+  await expect(frame().getByRole('radio',{name:'Free'})).toBeChecked();
+  await close();
   await send('models');
-  await matching(/^open-files-/);
+  await loaded(false);
+  await expect(card().locator('.model-canvas canvas,img.turn')).toHaveCount(2, { timeout: 45000 });
+  await screen('models-card');
+  await button(await reachFile({page,until},/^open-files-/));
   await loaded();
   await expect(frame().locator('.model-canvas canvas,img.turn')).toHaveCount(2, { timeout: 45000 });
   await screen('compare-models');

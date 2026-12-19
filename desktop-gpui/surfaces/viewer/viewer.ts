@@ -21,7 +21,7 @@ type Content =
       values: Record<string, unknown>;
       shell: 'powershell' | 'bash';
     }
-  | { kind: 'files'; group: SentFiles; selected: number; sequence?: [number, number] };
+  | { kind: 'files'; group: SentFiles; inline: boolean; selected: number; sequence?: [number, number] };
 type Presentation = {
   type: 'display';
   content: Content;
@@ -34,6 +34,8 @@ type Message =
   | Presentation
   | Response
   | { type: 'appearance'; look: Look }
+  | { type: 'pause' }
+  | { type: 'fileView'; inline: boolean; sequence: [number, number] | null }
   | { type: 'visibility'; visible: boolean };
 type Webview = {
   postMessage(data: string): void;
@@ -249,6 +251,7 @@ async function present(message: Presentation) {
       message.content.group,
       message.content.selected,
       message.content.sequence,
+      message.content.inline,
     );
     files.visible(visible);
     ready();
@@ -261,6 +264,16 @@ function command(text: unknown) {
   switch (message.type) {
     case 'display':
       void present(message).catch(error);
+      break;
+    case 'fileView':
+      if (page?.content.kind === 'files') {
+        page.content.inline = message.inline;
+        page.content.sequence = message.sequence ?? undefined;
+        files?.present(message.inline, page.content.sequence);
+      }
+      break;
+    case 'pause':
+      files?.pause();
       break;
     case 'visibility':
       visible = message.visible;
@@ -299,6 +312,7 @@ if (valid) {
   native?.addEventListener('message', (event) => command(event.data));
   addEventListener('pagehide', () => files?.destroy());
   addEventListener('keydown', (event) => {
+    if (page?.content.kind === 'files' && page.content.inline) return;
     if (visible && event.key === 'Escape' && !event.defaultPrevented) emit({ type: 'close' });
   });
   emit({ type: 'hello' });

@@ -799,11 +799,13 @@ async function fileButton(action = "Close") {
 }
 async function content() {
   const hidden = async () => {
-    await until((s) => !s.viewer.visible && !s.viewer.modal, 'Dismiss viewer');
+    await until((s) => !s.viewer.files && !s.viewer.modal &&
+      s.viewer.visible === s.viewer.cards.length, 'Dismiss viewer');
+    const cards = frame.state.viewer.cards;
     // Native children are owned by a separate STA. The GPUI probe reports
     // its latest placement request, so confirm actual disposal independently.
     const end = Date.now() + 5000;
-    while ((await desktop.children(handle)).some((w) => w.visible && w.class === 'WRY_WEBVIEW')) {
+    while ((await desktop.children(handle)).filter((w) => w.visible && w.class === 'WRY_WEBVIEW').length !== cards.length) {
       assert(Date.now() < end, 'Closed viewer still intercepts input');
       await pause(20);
     }
@@ -958,6 +960,11 @@ async function content() {
     if (name === 'screen') await press(/^screen-/);
     else {
       const control = await file(/^open-files-.*-0$/);
+      if (name === 'compare' || name === 'models') {
+        await loaded(false);
+        assert.equal(frame.state.viewer.cards.length, 1);
+        await shot(name+'-card');
+      }
       if (name === 'files') {
         await shot('sent-files');
         checkTinyImage(readFileSync(join(out, 'sent-files.png')), frame.state, control, frame.state.scale);

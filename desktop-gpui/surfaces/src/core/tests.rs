@@ -102,6 +102,91 @@ fn mount(cx: &mut Test, key: &Key, content: Content) -> Session {
     session
 }
 
+fn media(host: &str, media_type: &str) -> Result<Content, String> {
+    Content::card(
+        host,
+        serde_json::from_value(json!({
+            "runId":"4fc7a82f-992d-4b5b-9ce1-55b607d981d1","toolId":"clip",
+            "files":[{"name":"Sample","index":4,"mediaType":media_type,"bytes":4200}]
+        }))
+        .unwrap(),
+    )
+}
+
+#[test]
+fn only_a_visible_media_card_can_expand_and_reposition_the_reader() {
+    assert!(media("one", "text/markdown").is_err());
+    let (mut controller, events) = new();
+    let key = Key::new("c", "model");
+    let card = media("one", "model/obj").unwrap();
+    let session = mount(&mut controller, &key, card.clone());
+    let scroll = json!({"type":"readPast","pixels":-15.0,"wheel":false});
+    let open = json!({"type":"expand"});
+    send(&mut controller, &session, open.clone());
+    assert!(events.is_empty());
+    send(&mut controller, &session, json!({"type":"ready"}));
+    assert!(matches!(events.try_recv(), Ok(Event::Ready { .. })));
+    send(&mut controller, &session, scroll.clone());
+    assert!(matches!(
+        events.try_recv(),
+        Ok(Event::ReadPast {
+            pixels: -15.,
+            wheel: false,
+            ..
+        })
+    ));
+    send(&mut controller, &session, open.clone());
+    assert!(matches!(events.try_recv(), Ok(Event::Expand { .. })));
+    let expanded = card.clone().in_sequence(5, 7).unwrap();
+    controller.handle(Command::Open(key.clone(), Box::new(expanded)));
+    assert_eq!(
+        last(&controller, &key),
+        json!({"type":"fileView","sequence":[5,7],"inline":false})
+    );
+    send(&mut controller, &session, scroll.clone());
+    send(&mut controller, &session, open.clone());
+    assert!(events.is_empty());
+    controller.handle(Command::Open(key.clone(), Box::new(card)));
+    assert_eq!(
+        last(&controller, &key),
+        json!({"type":"fileView","sequence":null,"inline":true})
+    );
+    assert_eq!(controller.factory.mounted.len(), 1);
+    controller.handle(Command::Place(key.clone(), None));
+    assert!(matches!(
+        events.try_recv(),
+        Ok(Event::Focus { focused: false, .. })
+    ));
+    send(&mut controller, &session, scroll);
+    send(&mut controller, &session, open);
+    assert!(events.is_empty());
+    controller.handle(Command::Place(key.clone(), Some(Bounds::new(1, 2, 50, 70))));
+    controller.handle(Command::Open(
+        key,
+        Box::new(media("two", "model/obj").unwrap()),
+    ));
+    assert_eq!(controller.factory.mounted.len(), 2);
+    assert!(!controller.current(&session));
+}
+
+#[test]
+fn starting_audio_pauses_another_player_and_never_an_unrelated_view() {
+    let (mut controller, _) = new();
+    let start = |c: &mut Test, id: &str, kind: &str| {
+        let k = Key::new("c", id);
+        let session = mount(c, &k, media("one", kind).unwrap());
+        send(c, &session, json!({"type":"ready"}));
+        (k, session)
+    };
+    let (key, _) = start(&mut controller, "first", "audio/wav");
+    let (movie, _) = start(&mut controller, "movie", "video/mp4");
+    let (other, session) = start(&mut controller, "next", "audio/wav");
+    send(&mut controller, &session, json!({"type":"playing"}));
+    assert_eq!(last(&controller, &key), json!({"type":"pause"}));
+    assert_ne!(last(&controller, &other), json!({"type":"pause"}));
+    assert_ne!(last(&controller, &movie), json!({"type":"pause"}));
+}
+
 #[test]
 fn a_real_slot_waits_for_bounds_and_authenticated_ready_before_displaying() {
     let (mut cx, events) = new();

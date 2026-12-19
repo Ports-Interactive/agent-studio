@@ -87,6 +87,11 @@ enum Message<'a> {
     Appearance {
         look: &'a Look,
     },
+    FileView {
+        inline: bool,
+        sequence: Option<[usize; 2]>,
+    },
+    Pause,
     Visibility {
         visible: bool,
     },
@@ -116,6 +121,12 @@ enum IncomingMessage {
     Scroll {
         places: Vec<Scroll>,
     },
+    Expand,
+    ReadPast {
+        pixels: f32,
+        wheel: bool,
+    },
+    Playing,
     Adjacent {
         forward: bool,
     },
@@ -412,7 +423,8 @@ impl<F: Factory> Controller<F> {
             Height { height }
                 if height.is_finite()
                     && height >= 0.
-                    && matches!(&*slot.content, Content::Visual { .. }) =>
+                    && (matches!(&*slot.content, Content::Visual { .. })
+                        || slot.content.inline()) =>
             {
                 self.emit(Event::Height { key, height });
             }
@@ -424,6 +436,33 @@ impl<F: Factory> Controller<F> {
             {
                 slot.scroll = places.clone();
                 self.emit(Event::Scroll { key, places });
+            }
+            Expand if slot.ready && slot.bounds.is_some() && slot.content.inline() => {
+                self.emit(Event::Expand { key });
+            }
+            ReadPast { pixels, wheel }
+                if slot.ready
+                    && slot.bounds.is_some()
+                    && slot.content.inline()
+                    && pixels.is_finite()
+                    && pixels != 0. =>
+            {
+                self.emit(Event::ReadPast { key, pixels, wheel });
+            }
+            Playing
+                if slot.ready
+                    && slot.bounds.is_some()
+                    && matches!(&*slot.content,Content::Files{ group, selected, .. } if group.files[*selected].kind() == crate::Kind::Audio) =>
+            {
+                // A second sound takes over without changing either position.
+                for (other, entry) in &self.slots {
+                    if *other != key
+                        && entry.initialized
+                        && matches!(&*entry.content,Content::Files{ group, selected, .. } if group.files[*selected].kind() == crate::Kind::Audio)
+                    {
+                        let _ = entry.send(Message::Pause);
+                    }
+                }
             }
             Adjacent { forward }
                 if slot.bounds.is_some() && slot.content.at_group_edge(forward) =>
@@ -481,7 +520,20 @@ impl<F: Factory> Controller<F> {
                     return true;
                 }
                 if let Some(slot) = self.slots.get_mut(&key) {
-                    if !slot.content.same_page(&content) {
+                    if slot.content.same_card(&content) {
+                        slot.content = content;
+                        if slot.initialized
+                            && let Content::Files {
+                                inline, sequence, ..
+                            } = &*slot.content
+                            && let Err(message) = slot.send(Message::FileView {
+                                inline: *inline,
+                                sequence: *sequence,
+                            })
+                        {
+                            self.fail(key, message);
+                        }
+                    } else if !slot.content.same_page(&content) {
                         slot.content = content;
                         slot.scroll.clear();
                         self.reload(&key);

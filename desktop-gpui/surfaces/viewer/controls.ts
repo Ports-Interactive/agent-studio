@@ -8,7 +8,12 @@ export type API = {
   loadModel(): Promise<void>;
   stream?: string;
 };
-export type FileBrowser = { visible(show: boolean): void; destroy(): void };
+export type FileBrowser = {
+  visible(show: boolean): void;
+  present(inline: boolean, sequence?: [number, number]): void;
+  pause(): void;
+  destroy(): void;
+};
 export type Mount = {
   api: API;
   slot: number;
@@ -18,6 +23,7 @@ export type Mount = {
   signal: AbortSignal;
   sync: PaneSync;
   comparison: boolean;
+  inline(): boolean;
   select(delta: number): void;
   retry(): void;
   visible(): boolean;

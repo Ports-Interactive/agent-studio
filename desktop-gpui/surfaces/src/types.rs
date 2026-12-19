@@ -253,6 +253,7 @@ pub enum Content {
         environment: String,
         group: Group,
         selected: usize,
+        inline: bool,
         /// Offset and total in the conversation. Other groups, their account
         /// identifiers and host locations stay out of the renderer.
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -355,6 +356,7 @@ impl Content {
             environment: environment.into(),
             group,
             selected,
+            inline: false,
             sequence: None,
         };
         files.validate()?;
@@ -367,15 +369,61 @@ impl Content {
             environment: environment.into(),
             group,
             selected: 0,
+            inline: false,
             sequence: None,
         };
         files.validate()?;
         Ok(files)
     }
+    /// Only a comparison or a single media file may also be embedded in a reply.
+    /// The renderer never receives records for unrelated cards.
+    pub fn card(environment: &str, group: Group) -> Result<Self, String> {
+        let content = Self::Files {
+            environment: environment.to_owned(),
+            group,
+            selected: 0,
+            sequence: None,
+            inline: true,
+        };
+        content.validate()?;
+        Ok(content)
+    }
+    pub fn can_embed(&self) -> bool {
+        matches!(self, Self::Files { group, .. } if group.compare ||
+            matches!(&group.files[..], [file] if matches!(file.kind(),Kind::Model|Kind::Audio|Kind::Video)))
+    }
+    pub fn inline(&self) -> bool {
+        matches!(self, Self::Files { inline: true, .. })
+    }
+    /// A change of presentation preserves the mounted player, WebGL context,
+    /// gesture state and comparison mode. Record identity and bytes still match.
+    pub fn same_card(&self, next: &Self) -> bool {
+        match (self, next) {
+            (
+                Self::Files {
+                    environment,
+                    group,
+                    selected,
+                    ..
+                },
+                Self::Files {
+                    environment: e,
+                    group: g,
+                    selected: s,
+                    ..
+                },
+            ) => self.can_embed() && environment == e && group == g && selected == s,
+            _ => false,
+        }
+    }
     pub fn in_sequence(mut self, first: usize, total: usize) -> Result<Self, String> {
-        let Self::Files { sequence, .. } = &mut self else {
+        let Self::Files {
+            sequence, inline, ..
+        } = &mut self
+        else {
             return Err("Only files have a position.".into());
         };
+        *inline = false;
         *sequence = Some([first, total]);
         self.validate()?;
         Ok(self)
@@ -424,7 +472,9 @@ impl Content {
                 group,
                 selected,
                 sequence,
+                inline,
             } if !environment.is_empty()
+                && (!inline || self.can_embed() && sequence.is_none())
                 && sequence.is_none_or(|[start, total]| {
                     let count = if group.compare { 1 } else { group.files.len() };
                     start.checked_add(count).is_some_and(|end| end <= total)

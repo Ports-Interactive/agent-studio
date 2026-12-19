@@ -1,4 +1,6 @@
 import {
+  chatColumns,
+  paneAspect,
   comparisonDetail,
   comparisonName,
   PaneSync,
@@ -23,6 +25,7 @@ import {
   type Mount,
 } from './controls';
 import { picture } from './image';
+import { participate } from './inline';
 import { media } from './media';
 import { model } from './model-pane';
 import { table } from './table';
@@ -127,10 +130,11 @@ export function create(
   group: SentFiles,
   selected: number,
   sequence?: [number, number],
+  inline = false,
 ): FileBrowser {
   const { files } = group;
   const comparison = group.compare === true;
-  const [offset, total] = sequence ?? [0, comparison ? 1 : files.length];
+  let [offset, total] = sequence ?? [0, comparison ? 1 : files.length];
   const panes = new Map<string, SyncedPane>();
   const sync = new PaneSync(panes);
   const models = new Map<number, Model>();
@@ -138,11 +142,12 @@ export function create(
   const opened = new AbortController();
   let drawing = new AbortController();
   let active = true;
+  let arrange = () => {};
   let lighting: Lighting = 'studio';
 
   function move(by: number) {
     const index = selected + by;
-    if (!active || index + offset < 0 || index + offset >= total) return;
+    if (inline || !active || index + offset < 0 || index + offset >= total) return;
     if (comparison || index < 0 || index >= files.length) {
       api.emit({ type: 'adjacent', forward: by > 0 });
       return;
@@ -172,10 +177,9 @@ export function create(
         ]
           .filter(Boolean)
           .join(' · ');
-    const position = total > 1 ? offset + selected + 1 + ' of ' + total : '';
     const line = element('div', 'file-line');
-    line.append(title, element('span', 'detail', detail));
-    if (position) line.append(element('span', 'position', position));
+    const position = element('span','position');
+    line.append(title, element('span', 'detail', detail), position);
     label.setAttribute('aria-live','polite');
     label.append(line);
     if (group.caption) label.append(element('div', 'caption', group.caption));
@@ -183,30 +187,44 @@ export function create(
     const exit = icon('close', 'Close', close);
     exit.classList.add('exit');
     top.append(label, exit);
-    root.classList.toggle('stepping', total > 1);
-    root.setAttribute('role','dialog');
     root.setAttribute('aria-label', title.textContent);
     root.tabIndex = -1;
-    root.append(top);
-    if (total > 1) {
-      const back = icon('back', 'Previous file', () => move(-1));
-      back.disabled = offset + selected === 0;
-      back.classList.add('step','previous');
-      const next = icon('next', 'Next file', () => move(1));
-      next.disabled = offset + selected === total - 1;
-      next.classList.add('step','next');
-      root.append(back,next);
-    }
+    const back = icon('back', 'Previous file', () => move(-1));
+    const next = icon('next', 'Next file', () => move(1));
+    back.classList.add('step','previous');
+    next.classList.add('step','next');
+    root.append(top, back, next);
+    participate(root,api,()=>inline,drawing.signal);
     const singleImage = !comparison && fileKind(file) === 'image';
     root.classList.toggle('view-image', singleImage);
+    let sentHeight = 0;
     const sizing = new ResizeObserver(() => {
-      if (root.isConnected) root.style.setProperty('--heading', top.clientHeight+'px');
+      if (!root.isConnected) return;
+      root.style.setProperty('--heading', top.clientHeight+'px');
+      // Compute from width and natural tool heights only. A clipped frame keeps
+      // its actual width even when only a strip of the card is being painted.
+      const width = root.clientWidth;
+      if (!inline || !width) return;
+      const columns = width <= 520 ? card.narrow : card.wide;
+      const rows = Math.ceil(slots.length / columns);
+      const aspect = comparison ? paneAspect(files)
+        : kinds[0] === 'video' ? file.width && file.height ? file.width / file.height : 16/9
+        : 16/10;
+      const extra = (selector: string) => Math.max(0,...Array.from(grid.querySelectorAll<HTMLElement>(selector),node=>node.offsetHeight));
+      const stage = kinds[0] === 'audio' ? Math.max(extra('.audio'),48)
+        : (width-4*(columns-1))/columns/aspect;
+      const height = Math.ceil((stage+extra('.pane-label')+extra('.pane-tools'))*rows+4*(rows-1)+controls.offsetHeight);
+      if (height > 0 && height !== sentHeight) {
+        sentHeight = height;
+        api.emit({type:'height', height});
+      }
     });
     sizing.observe(top);
+    sizing.observe(root);
     drawing.signal.addEventListener('abort', () => sizing.disconnect(), { once:true });
     let pressed = false;
     root.addEventListener('pointerdown', e => {
-      pressed = e.target === root && e.button === 0;
+      pressed = !inline && e.target === root && e.button === 0;
     });
     root.addEventListener('pointerup', e => {
       if (pressed && e.target === root) close();
@@ -214,10 +232,24 @@ export function create(
     });
     root.addEventListener('pointercancel', () => { pressed = false; });
     const grid = element('div', 'panes');
-    const shape = viewerColumns(slots.length);
-    grid.style.setProperty('--wide', String(shape.wide));
-    grid.style.setProperty('--tall', String(shape.tall));
+    const full = viewerColumns(slots.length);
+    const card = chatColumns(slots.length);
+    arrange = () => {
+      root.setAttribute('role', inline ? 'group' : 'dialog');
+      root.classList.toggle('inline', inline);
+      root.classList.toggle('stepping', !inline && total > 1);
+      top.hidden = inline;
+      next.hidden = back.hidden = position.hidden = inline || total <= 1;
+      back.disabled = offset + selected === 0;
+      next.disabled = offset + selected === total - 1;
+      position.textContent = offset + selected + 1 + ' of ' + total;
+      grid.style.setProperty('--wide', String(inline ? card.wide : full.wide));
+      grid.style.setProperty('--tall', String(inline ? card.narrow : full.tall));
+      if (root.isConnected) root.style.setProperty('--heading', top.clientHeight + 'px');
+    };
+    arrange();
     const controls = element('div', 'toolbar');
+    sizing.observe(controls);
     const kinds = slots.map((slot) => fileKind(files[slot]));
     if (comparison && new Set(kinds).size < slots.length) {
       options(controls, 'Views', ['Free', 'Synced'], Number(sync.synced), (index) =>
@@ -271,6 +303,10 @@ export function create(
       pane.append(stage);
       if (comparison) pane.append(tools);
       grid.append(pane);
+      if (comparison) {
+        sizing.observe(tools);
+        sizing.observe(pane.firstElementChild!);
+      }
       const mount: Mount = {
         api,
         file,
@@ -280,6 +316,7 @@ export function create(
         comparison,
         signal: drawing.signal,
         sync,
+        inline: () => inline,
         select: move,
         retry: draw,
         register: (control) => panes.set(String(slot), control),
@@ -322,6 +359,14 @@ export function create(
     { signal: opened.signal },
   );
   return {
+    present(embedded, place) {
+      inline = embedded;
+      [offset, total] = place ?? [0, comparison ? 1 : files.length];
+      arrange();
+    },
+    pause() {
+      document.querySelector('audio')?.pause();
+    },
     visible(show) {
       active = show;
       visible.forEach((update) => update(show));

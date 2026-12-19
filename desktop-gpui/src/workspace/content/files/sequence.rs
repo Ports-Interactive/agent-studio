@@ -6,6 +6,7 @@ struct Stop {
     source: Source,
     first: usize,
     width: usize,
+    separate: bool,
 }
 
 #[derive(Clone)]
@@ -13,10 +14,21 @@ pub(in crate::workspace::content) struct Cursor {
     stops: Rc<[Stop]>,
     total: usize,
     at: usize,
+    single: Option<usize>,
 }
 
 impl Cursor {
     fn step(mut self, forward: bool) -> Option<(Self, usize)> {
+        if let Some(slot) = self.single {
+            let next = if forward {
+                slot.checked_add(1)
+            } else {
+                slot.checked_sub(1)
+            };
+            if let Some(index) = next.filter(|index| *index < self.stops[self.at].width) {
+                return Some((self, index));
+            }
+        }
         self.at = if forward {
             self.at.checked_add(1)?
         } else {
@@ -27,19 +39,36 @@ impl Cursor {
         Some((self, index))
     }
 
-    fn show(self, studio: &mut Studio, slot: usize, w: &mut Window, cx: &mut Context<Studio>) {
+    fn show(mut self, studio: &mut Studio, slot: usize, w: &mut Window, cx: &mut Context<Studio>) {
         let entry = &self.stops[self.at];
         let source = &entry.source;
         let Some(group) = source.locate(studio.ws()) else {
             studio.warn("The file has changed.", cx);
             return;
         };
+        // A player has its own instance even in a mixed delivery. The server
+        // identifies its bytes by file.index, independently of this array slot.
+        // Ordinary galleries still navigate in one viewer without remounts.
+        if slot >= entry.width {
+            studio.warn("The file has changed.", cx);
+            return;
+        }
+        self.single = entry.separate.then_some(slot);
         let data = if group["compare"] == true {
             Content::compare(&source.environment, group.clone())
+        } else if entry.separate {
+            Content::files(
+                &source.environment,
+                json!({
+                    "runId":source.run, "toolId":source.tool, "files":[&group["files"][slot]],
+                    "caption":group.get("caption"),
+                }),
+                0,
+            )
         } else {
             Content::files(&source.environment, group.clone(), slot)
         }
-        .and_then(|data| data.in_sequence(entry.first, self.total));
+        .and_then(|data| data.in_sequence(entry.first + self.single.unwrap_or(0), self.total));
         let data = match data {
             Ok(data) => data,
             Err(e) => {
@@ -47,10 +76,15 @@ impl Cursor {
                 return;
             }
         };
-        let key = Key::new(
-            &source.chat,
-            format!("{}:files:{}", source.message, source.id),
-        );
+        let media = data
+            .can_embed()
+            .then(|| Media::new(Rc::new(source.clone()), slot));
+        let key = media.as_ref().map(Media::key).unwrap_or_else(|| {
+            Key::new(
+                &source.chat,
+                format!("{}:files:{}", source.message, source.id),
+            )
+        });
         let title = group["files"][slot]["name"]
             .as_str()
             .unwrap_or("File")
@@ -63,6 +97,7 @@ impl Cursor {
                 data,
                 page: None,
                 location: None,
+                media,
             }),
             true,
             w,
@@ -88,6 +123,7 @@ struct Placement {
     group: String,
     revision: u64,
     width: usize,
+    separate: bool,
 }
 
 fn ordered(rows: Vec<(usize, Arc<Message>)>) -> Vec<Placement> {
@@ -103,7 +139,14 @@ fn ordered(rows: Vec<(usize, Arc<Message>)>) -> Vec<Placement> {
             } else {
                 files.len()
             };
+            let separate = group["compare"] != true
+                && files.iter().any(|raw| {
+                    File::deserialize(raw).is_ok_and(|item| {
+                        matches!(item.kind(), Kind::Model | Kind::Video | Kind::Audio)
+                    })
+                });
             items.push(Placement {
+                separate,
                 at,
                 message: message.id.clone(),
                 field,
@@ -140,6 +183,7 @@ impl Source {
                 source,
                 first: total,
                 width: item.width,
+                separate: item.separate,
             });
             total += item.width;
         }
@@ -147,6 +191,7 @@ impl Source {
             stops: stops.into(),
             total,
             at: current?,
+            single: None,
         })
     }
 

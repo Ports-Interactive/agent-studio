@@ -317,6 +317,7 @@ impl Studio {
                 data,
                 page: None,
                 location: Some(location),
+                media: None,
             }),
             true,
             w,

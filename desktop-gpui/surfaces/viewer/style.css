@@ -342,6 +342,35 @@ header > * {
     max-width: 100%;
   }
 }
+.files.inline {
+  padding: 0;
+  background: var(--surface-1);
+  color: var(--text);
+  touch-action: none;
+}
+.inline .toolbar {
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px 0;
+  background: transparent;
+  border: 0;
+  min-width: 0;
+}
+.inline.comparison .toolbar {
+  order: -1;
+}
+.inline .choices {
+  background: var(--surface-2);
+}
+.inline .audio {
+  width: 100%;
+  border: 0;
+  padding: 4px;
+  gap: 4px;
+}
+.inline .pane-label {
+  font-size: var(--text-2xs);
+}
 .choices {
   border-radius: var(--radius-md);
   padding: 2px;
@@ -376,6 +405,21 @@ header > * {
   display: flex;
   flex-direction: column;
   background: var(--bg);
+}
+.inline.comparison .panes {
+  background: transparent;
+  gap: 4px;
+  grid-auto-rows: minmax(0, 1fr);
+  grid-template-columns: repeat(var(--wide), minmax(0, 1fr));
+}
+@media (max-width: 520px) {
+  .inline.comparison .panes {
+    grid-template-columns: repeat(var(--tall), minmax(0, 1fr));
+  }
+}
+.inline .pane {
+  border-radius: var(--radius-xs);
+  overflow: hidden;
 }
 .pane-label {
   flex: none;

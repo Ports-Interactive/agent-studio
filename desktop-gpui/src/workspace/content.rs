@@ -25,6 +25,7 @@ struct Document {
     connection: String,
     data: Content,
     page: Option<Artifact>,
+    media: Option<files::Media>,
     location: Option<domain::Location>,
 }
 impl Document {
@@ -35,6 +36,7 @@ impl Document {
             connection: String::new(),
             data: Content::artifact(page.source.to_string()),
             page: Some(page),
+            media: None,
             location: None,
         })
     }
@@ -307,6 +309,23 @@ impl Studio {
         }
         let _ = respond.try_send(Err("The model renderer is unavailable.".into()));
     }
+    fn active_card(&self, key: &Key) -> Option<files::Media> {
+        let ws = self.ws();
+        let views = &ws.content;
+        if ws.page != Page::Chats
+            || ws.active != key.chat
+            || views.modal.is_some()
+            || views.cover
+            || self.drawer
+            || ws.panel.is_some()
+            || !views.grid.borrow().visible.contains(key)
+        {
+            return None;
+        }
+        let doc = views.document(key)?;
+        doc.data.inline().then(|| doc.media.clone()).flatten()
+    }
+
     fn viewer_event(
         &mut self,
         engine: Rc<Surfaces>,
@@ -327,6 +346,16 @@ impl Studio {
             Event::Failure { key: None, message } => self.warn(message, cx),
             Event::Action { key, id, action } => self.viewer_action(engine, key, id, action, w, cx),
             Event::AdjacentGroup { key, forward } => self.adjacent_group(&key, forward, w, cx),
+            Event::Expand { key } => {
+                if let Some(card) = self.active_card(&key) {
+                    card.expand(self, w, cx);
+                }
+            }
+            Event::ReadPast { key, pixels, wheel } => {
+                if self.active_card(&key).is_some() {
+                    self.scroll_feed_pixels(pixels, wheel, w, cx);
+                }
+            }
             Event::Close { key } => self.close_document(&key, true, w, cx),
             Event::External { key, url } => {
                 if self.ws().active == key.chat {
@@ -352,10 +381,12 @@ impl Studio {
             }
             Event::Focus { key, focused } => {
                 let mut grid = self.ws().content.grid.borrow_mut();
-                if focused {
+                if focused && grid.focus.as_ref() != Some(&key) && grid.visible.contains(&key) {
                     grid.focus = Some(key);
-                } else if grid.focus.as_ref() == Some(&key) {
+                    cx.notify();
+                } else if !focused && grid.focus.as_ref() == Some(&key) {
                     grid.focus = None;
+                    cx.notify();
                 }
             }
             Event::Height { key, height } => {

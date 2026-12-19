@@ -5,7 +5,9 @@ use domain::gallery::{Aspect, rows};
 use serde::Deserialize as _;
 use studio_surfaces::{File, Kind};
 
+mod media;
 mod retained;
+pub(super) use media::Media;
 mod sequence;
 pub(super) use sequence::Cursor;
 
@@ -156,14 +158,7 @@ impl Studio {
             };
             caption = record["caption"].as_str().filter(|s| !s.is_empty());
             if record["compare"] == true {
-                body = body.child(self.record_line(
-                    source.control(0),
-                    format!("Compare {} files", files.len()),
-                    "git-compare",
-                    String::new(),
-                    cx,
-                    move |s, w, cx| source.open(s, 0, w, cx),
-                ));
+                body = body.child(self.media_preview(Media::new(source, 0), record, None, cx));
                 continue;
             }
             for (slot, raw) in files.iter().enumerate() {
@@ -203,11 +198,16 @@ impl Studio {
                     ));
                     continue;
                 }
-                let glyph = match file.kind() {
-                    Kind::Model => "box",
-                    Kind::Audio | Kind::Video => "play",
-                    _ => "file-text",
-                };
+                if matches!(file.kind(), Kind::Model | Kind::Video | Kind::Audio) {
+                    body = body.child(self.media_preview(
+                        Media::new(source.clone(), slot),
+                        record,
+                        Some(file),
+                        cx,
+                    ));
+                    continue;
+                }
+                let glyph = "file-text";
                 let source = source.clone();
                 body = body.child(self.record_line(
                     source.control(slot),

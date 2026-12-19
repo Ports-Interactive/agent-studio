@@ -243,6 +243,8 @@ pub(super) struct Workspace {
 
 impl Workspace {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Studio>) -> Self {
+        #[cfg(not(target_family = "wasm"))]
+        w.scope_accessibility_to_visible_surface();
         let field = cx.new(|cx| InputState::new(w, cx));
         let key_field = cx.new(|cx| {
             InputState::new(w, cx)

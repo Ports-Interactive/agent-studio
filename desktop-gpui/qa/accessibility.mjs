@@ -220,8 +220,23 @@ async function test(engine) {
     await focusInput(searchName);
     await searchText('axb');
     await page.keyboard.press('Control+a');
+    // "axb" can itself have no results. Establish a positive result before
+    // replacing the query so the prior status cannot satisfy the new wait.
+    await page.keyboard.insertText(sample.title);
+    await searchText(sample.title);
+    await wait(button(new RegExp('^' + sample.title + '(,|$)')));
+    assert.equal(await role('status', 'No matches').count(), 0);
+    await page.keyboard.press('Control+a');
     await page.keyboard.insertText('unmatched-question-79281');
+    await searchText('unmatched-question-79281');
     await wait(role('status', 'No matches'));
+    await page.evaluate(async () => {
+      for (let i = 0; i < 5; i++) {
+        await new Promise(requestAnimationFrame);
+        const rows = document.querySelectorAll('[role="status"][aria-label="No matches"]');
+        if (rows.length !== 1) throw Error('Lost the current empty result');
+      }
+    });
     const active = role('tab', 'Active');
     await active.focus();
     await focused('Active');

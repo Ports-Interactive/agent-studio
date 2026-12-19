@@ -41,7 +41,7 @@ public static class NativeAccess {
 
     public sealed class Control {
         public string name, role;
-        public bool focusable, focused, visible, enabled, invoke;
+        public bool focusable, focused, visible, enabled, invoke, expandable, expanded;
         public double x,y,width,height;
     }
     public sealed class Report {
@@ -93,19 +93,23 @@ public static class NativeAccess {
             // No text, value or password patterns. Emit only known labels,
             // state bits, control types and geometry from the fixture.
             if(!allowed.Contains(name))continue;
-            object invoker;
+            object invoker, disclosure;
             var rectangle=c.BoundingRectangle;
             bool invoke=node.TryGetCurrentPattern(InvokePattern.Pattern,out invoker);
+            bool expandable=node.TryGetCurrentPattern(ExpandCollapsePattern.Pattern,out disclosure);
+            bool expanded=expandable && ((ExpandCollapsePattern)disclosure).Current.ExpandCollapseState==
+                ExpandCollapseState.Expanded;
             report.controls.Add(new Control {
                 name=name, role=c.ControlType.ProgrammaticName,
                 focusable=c.IsKeyboardFocusable, focused=c.HasKeyboardFocus,
                 visible=!c.IsOffscreen && !rectangle.IsEmpty,
-                enabled=c.IsEnabled, invoke=invoke,
+                enabled=c.IsEnabled, invoke=invoke, expandable=expandable, expanded=expanded,
                 x=rectangle.IsEmpty?0:rectangle.X,y=rectangle.IsEmpty?0:rectangle.Y,
                 width=rectangle.IsEmpty?0:rectangle.Width,height=rectangle.IsEmpty?0:rectangle.Height,
             });
             if(action!="read" && name==target && (c.ControlType==ControlType.Button ||
-                    action=="focus" && c.ControlType==ControlType.TabItem)) {
+                    action=="focus" && c.ControlType==ControlType.TabItem ||
+                    (action=="expand" || action=="collapse") && c.ControlType==ControlType.ComboBox)) {
                 if(found!=null || !c.IsEnabled || c.IsOffscreen || rectangle.IsEmpty)
                     throw new InvalidOperationException("Ambiguous or unavailable action.");
                 found=node;
@@ -115,6 +119,11 @@ public static class NativeAccess {
         if(found==null)throw new InvalidOperationException("Missing action.");
         if(action=="focus")found.SetFocus();
         else if(action=="invoke")((InvokePattern)found.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+        else if(action=="expand" || action=="collapse") {
+            var pattern=(ExpandCollapsePattern)found.GetCurrentPattern(ExpandCollapsePattern.Pattern);
+            if(action=="expand")pattern.Expand();
+            else pattern.Collapse();
+        }
         else throw new ArgumentException("Unknown action.");
     }
 

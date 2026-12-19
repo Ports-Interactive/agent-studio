@@ -24,6 +24,10 @@ const labels = [
   'Close window',
   'Send message',
   'Save template',
+  'Reply time, usage and cost',
+  'Time report',
+  'Files edited 0',
+  'Fork from here',
   'Appearance',
   'Close',
   'Cancel',
@@ -240,6 +244,15 @@ export async function nativeAccess(driver) {
     (s) => s.page === 'Chats' && !s.panel && s.controls['location-1'],
     'Leave Connections',
   );
+  // UI Automation sends Expand/Collapse for a stateful disclosure.
+  // It never requests Invoke for this control.
+  const closed = named(run('expand', 'Folder'), 'Folder', 'ComboBox');
+  assert(closed.expandable && !closed.expanded && !closed.invoke);
+  await until((s) => s.controls['project-browse'], 'UIA Expand opens the folder picker', 5500);
+  const open = named(run('collapse', 'Folder'), 'Folder', 'ComboBox');
+  assert(open.expandable && open.expanded && !open.invoke);
+  await until((s) => !s.controls['project-browse'], 'UIA Collapse closes the folder picker', 5500);
+  assert(!named(run(), 'Folder', 'ComboBox').expanded);
   await press('location-1');
   await until((s) => s.controls['project-browse'], 'Folder list opens');
   const menu = await observe('Folder popover');

@@ -59,6 +59,29 @@ Run `cargo test --test native_access` and on Windows also
 upstream handles modal precedence, popovers, clipping and stale actions on
 these tests. The browser keeps its independent DOM projection.
 
+## Native disclosures
+
+Windows UI Automation reports ExpandCollapse for a button or combo box
+with an expanded state. In AccessKit Windows 0.35.3 these controls omit
+Invoke. Their provider sends Expand or Collapse, which GPUI's built-in
+Click handling never receives. The unpatched native journey stopped at
+“UIA Expand opens the folder picker” even though clicking the button
+worked.
+
+While native accessibility is active, `Interactivity` in
+`src/elements/div.rs` supplies a missing Expand or Collapse handler for
+the current state of an enabled clickable disclosure. It preserves
+explicit handlers and reuses keyboard activation on the exact target.
+Repeated requests in one frame cannot toggle it twice. The existing
+modal projection filters its listeners. Web access continues through
+the semantic DOM bridge.
+
+`node qa/tooltip.mjs` covers state transitions, read-only and disabled
+nodes, and explicit handlers. `node qa/workspace-native.mjs --accessibility`
+uses ExpandCollapsePattern on the folder picker before repeating the
+pointer and keyboard path. The native appearance journey checks the
+buttons and disclosures of a reply at 300% zoom.
+
 ## Disabled controls
 
 The opt-in `aria_disabled(bool)` property on Div preserves the supplied role,

@@ -91,6 +91,52 @@ mod availability;
 use gpui::{Div, Role, Stateful, Toggled};
 use std::{cell::Cell, rc::Rc};
 
+struct Disclosures {
+    observed: Rc<Cell<[u8; 7]>>,
+}
+
+impl Render for Disclosures {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        use gpui::AccessibleAction::{Click, Collapse, Expand};
+        div().size_full().children((0..7usize).map(|i| {
+            let observed = self.observed.clone();
+            div()
+                .id(i)
+                .role(Role::Button)
+                .aria_label("Details")
+                .when(i != 4, |d| d.aria_expanded(i == 1))
+                .when(i != 3, |d| d.on_click(|_, _, _| {}))
+                .when(i == 2, |d| d.aria_disabled(true))
+                .when(i == 5, |d| {
+                    d.on_a11y_action(Expand, |_, _, _| {})
+                        .on_a11y_action(Collapse, |_, _, _| {})
+                })
+                .when(i == 6, |d| d.aria_hidden())
+                .a11y_synthetic_children(move |tree| {
+                    let node = tree.parent_node();
+                    let mut actions = observed.get();
+                    actions[i] = u8::from(node.supports_action(Click))
+                        | (u8::from(node.supports_action(Expand)) << 1)
+                        | (u8::from(node.supports_action(Collapse)) << 2);
+                    observed.set(actions);
+                })
+                .size(px(25.))
+        }))
+    }
+}
+
+#[test]
+fn disclosures_offer_only_valid_accessibility_transitions() {
+    let mut app = TestAppContext::single();
+    let observed = Rc::new(Cell::new([99; 7]));
+    let actual = observed.clone();
+    let (_, cx) = app.add_window_view(move |_, _| Disclosures { observed: actual });
+    cx.simulate_accessibility_activation();
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    // Closed, open, disabled, read-only, plain, custom both ways, hidden.
+    assert_eq!(observed.get(), [3, 5, 0, 0, 1, 7, 1]);
+}
+
 struct Updating {
     first: FocusHandle,
     last: FocusHandle,

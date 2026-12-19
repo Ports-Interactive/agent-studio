@@ -2740,6 +2740,15 @@ impl Interactivity {
                                                 );
                                             }
 
+                                            #[cfg(not(target_family = "wasm"))]
+                                            if window.a11y.is_active()
+                                                && let Some(id) = global_id
+                                                && let Some(action) = self.disclosure_action()
+                                            {
+                                                self.register_disclosure(
+                                                    id, action, hitbox, window,
+                                                );
+                                            }
                                             self.paint_mouse_listeners(
                                                 hitbox,
                                                 element_state.as_mut(),
@@ -3728,6 +3737,49 @@ impl Interactivity {
         style
     }
 
+    // A native disclosure is offered through ExpandCollapse instead of
+    // Invoke on Windows. Advertise only the currently applicable transition,
+    // preserving custom listeners (including controls with a separate popup).
+    #[cfg(not(target_family = "wasm"))]
+    fn disclosure_action(&self) -> Option<accesskit::Action> {
+        if self.aria.disabled || self.aria.hidden || self.click_listeners.is_empty() {
+            return None;
+        }
+        let action = if self.aria.expanded? {
+            accesskit::Action::Collapse
+        } else {
+            accesskit::Action::Expand
+        };
+        (!self.a11y_action_listeners.iter().any(|(a, _)| *a == action)).then_some(action)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn register_disclosure(
+        &self,
+        id: &GlobalElementId,
+        action: accesskit::Action,
+        hitbox: &Hitbox,
+        window: &mut Window,
+    ) {
+        // Use keyboard activation on this exact control. A simulated click at
+        // its center can reach an overlapping popup or a different scroll row.
+        let event = ClickEvent::Keyboard(KeyboardClickEvent {
+            button: KeyboardButton::Enter,
+            bounds: hitbox.bounds,
+        });
+        let mut callbacks = Some(self.click_listeners.clone());
+        window.on_a11y_action(id.accesskit_node_id(), action, move |_, window, cx| {
+            // Coalesce duplicate requests arriving before the next frame
+            // publishes the new state. A redraw also re-arms rejected actions.
+            if let Some(callbacks) = callbacks.take() {
+                for listener in callbacks {
+                    listener(&event, window, cx);
+                }
+                window.refresh();
+            }
+        });
+    }
+
     pub(crate) fn write_a11y_info(&self, node: &mut accesskit::Node) {
         if self.aria.hidden {
             node.set_hidden();
@@ -3801,6 +3853,10 @@ impl Interactivity {
         }
         if !self.click_listeners.is_empty() {
             node.add_action(accesskit::Action::Click);
+            #[cfg(not(target_family = "wasm"))]
+            if let Some(action) = self.disclosure_action() {
+                node.add_action(action);
+            }
         }
         if self.tracked_focus_handle.is_some() || self.focusable {
             node.add_action(accesskit::Action::Focus);

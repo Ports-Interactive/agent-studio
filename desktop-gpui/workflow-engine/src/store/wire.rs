@@ -148,6 +148,17 @@ mod tests {
             .unwrap();
         let current = read.docs[0].doc.clone();
         assert!(current.valid());
+        assert_eq!(crate::WorkflowDoc::from_json(&record).unwrap(), current);
+        for invalid in [
+            record.replace("true]", "true,]"),
+            record.replace(id, "incorrect"),
+            record.replace("\"kind\":", "\"kind\":\"run\",\"kind\":"),
+            record.replace("\"revision\":7,", ""),
+            format!("{record}[]"),
+            record[..record.len() - 1].to_string(),
+        ] {
+            assert!(crate::WorkflowDoc::from_json(&invalid).is_err());
+        }
         assert!(
             serde_json::from_str::<Record>(&record.replace("\"kind\":", "\"missingField\":"))
                 .is_err()

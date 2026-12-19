@@ -43,6 +43,54 @@ fn complete(order: Vec<String>, docs: Vec<Value>) -> (Value, Vec<u8>, usize) {
 }
 
 #[test]
+fn workflow_sections_are_complete_and_deep_values_round_trip_with_chat_content() {
+    use serde_json::value::RawValue;
+    let nested = format!("{}42{}", "[".repeat(8192), "]".repeat(8192));
+    let docs = format!(r#"[{{"id":"flow","body":{{"output":{nested}}}}}]"#);
+    let input =
+        format!(r#"{{"docs":{docs},"events":{{"flow":[{{"seq":1}}]}},"leases":"private"}}"#);
+    let (mut archive, mut bytes) =
+        Archive::start_encoded(metadata(), Some(&input), vec!["ok".into()]).unwrap();
+    bytes.extend(archive.push(chat("ok")).unwrap());
+    assert_eq!(archive.finish().unwrap(), 0);
+    bytes.extend(FOOTER);
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Read {
+        workflow_store: Workflows,
+        conversations: Vec<Value>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Workflows {
+        docs: Box<RawValue>,
+        events: Value,
+    }
+    let restored: Read = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(restored.workflow_store.docs.get(), docs);
+    assert_eq!(restored.workflow_store.events["flow"][0]["seq"], 1);
+    assert_eq!(restored.conversations[0]["messages"][0]["id"], "q");
+    let chat = parse(&bytes[..]).unwrap();
+    assert_eq!(chat[0].messages[1].text, "Second");
+    assert_eq!(chat[0].removed.len(), 1);
+    let preview = studio_portability::parse_text(&bytes[..]).unwrap();
+    assert_eq!(preview[0].messages[0].text, "First");
+    assert!(!std::str::from_utf8(&bytes).unwrap().contains("private"));
+    for bad in [
+        r#"{"docs":[]}"#,
+        r#"{"docs":[],"events":[]}"#,
+        r#"{"docs":[],"docs":[],"events":{}}"#,
+        r#"{"events":{}}"#,
+        r#"{"events":{},"docs":[],"events":{}}"#,
+        r#"{"docs":{},"events":{}}"#,
+        &input.replace("42]", "42,]"),
+        &input.replace("42]", "42}"),
+        &format!("{input}{{}}"),
+    ] {
+        assert!(Archive::start_encoded(metadata(), Some(bad), vec![]).is_err());
+    }
+}
+
+#[test]
 fn portable_fields_only_and_recorded_user_content_is_not_redacted() {
     let ids = vec!["b".into(), "a".into()];
     let (export, bytes, missing) = complete(ids, vec![chat("b"), chat("a")]);

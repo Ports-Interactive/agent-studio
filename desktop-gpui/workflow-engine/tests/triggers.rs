@@ -356,6 +356,29 @@ mod platform {
             leaf = &leaf[0];
         }
         assert_eq!(leaf, 42);
+        // The portable archive preserves every document with its body.
+        // Check that a saved nested worker result reconstructs the exact
+        // typed run and matches the event sequence, without recursive Value.
+        #[derive(serde::Deserialize)]
+        struct Section<'a> {
+            #[serde(borrow)]
+            docs: Vec<&'a serde_json::value::RawValue>,
+            events: std::collections::BTreeMap<String, Vec<WorkflowEvent>>,
+        }
+        let encoded = store.export_all().await.unwrap().compact();
+        let Section { docs, events } = serde_json::from_str(&encoded).unwrap();
+        let mut found = false;
+        for item in docs {
+            let doc = WorkflowDoc::from_json(item.get()).unwrap();
+            if doc.id == nested_watch {
+                assert!(!found);
+                assert_eq!(doc.run().unwrap(), watch_result);
+                assert!(!events[&nested_watch].is_empty());
+                assert!(WorkflowDoc::from_json(&item.get()[..item.get().len() - 1]).is_err());
+                found = true;
+            }
+        }
+        assert!(found);
         for kind in ["chat", "usage", "workflow", "computer"] {
             assert!(app.runs(kind).is_empty(), "{kind} fired on startup");
         }

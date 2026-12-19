@@ -290,12 +290,49 @@ impl Archive {
         workflows: Option<Value>,
         order: Vec<String>,
     ) -> Result<(Self, Vec<u8>), String> {
-        let head = metadata(index, workflows)?;
+        Self::header(metadata(index, workflows)?, None, order)
+    }
+
+    /// A workflow can contain command results nested much deeper than a
+    /// conversation index. Keep those validated JSON sections intact and
+    /// discard private service fields before appending the conversation list.
+    pub fn start_encoded(
+        index: Value,
+        workflows: Option<&str>,
+        order: Vec<String>,
+    ) -> Result<(Self, Vec<u8>), String> {
+        Self::header(metadata(index, None)?, workflows, order)
+    }
+    fn header(
+        head: Value,
+        workflows: Option<&str>,
+        order: Vec<String>,
+    ) -> Result<(Self, Vec<u8>), String> {
         let mut opening = serde_json::to_vec_pretty(&head).map_err(|_| INVALID)?;
         if !opening.ends_with(b"\n}") || order.iter().collect::<HashSet<_>>().len() != order.len() {
             return Err(INVALID.into());
         }
         opening.truncate(opening.len() - 2);
+        if let Some(text) = workflows {
+            #[derive(serde::Deserialize)]
+            struct Sections<'a> {
+                #[serde(borrow)]
+                docs: &'a serde_json::value::RawValue,
+                #[serde(borrow)]
+                events: &'a serde_json::value::RawValue,
+            }
+            let failure = "Workflow export is incomplete.";
+            let sections: Sections<'_> = serde_json::from_str(text).map_err(|_| failure)?;
+            let (docs, events) = (sections.docs.get(), sections.events.get());
+            if !docs.starts_with('[') || !events.starts_with('{') {
+                return Err(failure.into());
+            }
+            opening.extend_from_slice(b",\n  \"workflowStore\": {\n    \"docs\": ");
+            opening.extend_from_slice(docs.as_bytes());
+            opening.extend_from_slice(b",\n    \"events\": ");
+            opening.extend_from_slice(events.as_bytes());
+            opening.extend_from_slice(b"\n  }");
+        }
         opening.extend_from_slice(b",\n  \"conversations\": [");
         Ok((
             Self {

@@ -74,7 +74,7 @@ impl Session {
 pub struct Export {
     pub session: Session,
     pub snapshot: Patch,
-    pub workflows: Option<Value>,
+    pub workflows: Option<studio_workflow::WorkflowValue>,
     #[cfg(not(target_family = "wasm"))]
     pub client: Client,
 }
@@ -126,9 +126,9 @@ impl Export {
             return Err("Workflows unavailable. Try again.".into());
         }
         let index = serde_json::to_value(&self.snapshot.index).map_err(|_| "Invalid workspace.")?;
-        let (mut writer, header) = Archive::start(
+        let (mut writer, header) = Archive::start_encoded(
             index,
-            self.workflows.take(),
+            self.workflows.take().map(|w| w.compact()).as_deref(),
             std::mem::take(&mut self.snapshot.order),
         )?;
         #[cfg(not(target_family = "wasm"))]

@@ -77,6 +77,11 @@ impl fmt::Debug for WorkflowValue {
         f.debug_struct("WorkflowValue").finish_non_exhaustive()
     }
 }
+impl PartialEq<Value> for WorkflowValue {
+    fn eq(&self, other: &Value) -> bool {
+        crate::store::exact_equal(self, other)
+    }
+}
 impl PartialEq for WorkflowValue {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0) || crate::store::exact_equal(self, other)

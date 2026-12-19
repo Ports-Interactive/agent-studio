@@ -126,7 +126,8 @@ impl WorkflowService {
     /// awaits its result only after flushing other workspace changes.
     pub fn export(
         &self,
-    ) -> impl std::future::Future<Output = Result<Option<serde_json::Value>, String>> + use<> {
+    ) -> impl std::future::Future<Output = Result<Option<crate::WorkflowValue>, String>> + use<>
+    {
         let generation = self.generation.clone();
         let original = generation.load(Ordering::Acquire);
         let (tx, rx) = async_channel::bounded(1);

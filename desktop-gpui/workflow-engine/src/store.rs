@@ -89,6 +89,19 @@ impl WriteResponse {
     }
 }
 
+impl WorkflowDoc {
+    /// Read a record from the public workflowStore.docs array or its
+    /// corresponding local file. Decode the opaque body independently of
+    /// the call stack, even when a later envelope field is malformed.
+    pub fn from_json(text: &str) -> Result<Self, String> {
+        const INVALID: &str = "Invalid workflow document.";
+        let doc = serde_json::from_str::<wire::Record>(text)
+            .map_err(|_| INVALID)?
+            .document();
+        doc.valid().then_some(doc).ok_or_else(|| INVALID.into())
+    }
+}
+
 enum Backend {
     Remote(Relay),
     #[cfg(not(target_family = "wasm"))]
@@ -113,7 +126,7 @@ impl WorkflowStore {
     /// Never expose a second writable store to a caller.
     pub(crate) fn export_task(
         &self,
-    ) -> impl std::future::Future<Output = Result<Value, String>> + use<> {
+    ) -> impl std::future::Future<Output = Result<crate::WorkflowValue, String>> + use<> {
         let mut reader = Self(match &self.0 {
             Backend::Remote(relay) => Backend::Remote(relay.clone()),
             #[cfg(not(target_family = "wasm"))]
@@ -124,10 +137,10 @@ impl WorkflowStore {
 
     /// Same format as the public 1.x workflow export. Live leases, local
     /// checkpoints and document sequence cursors stay with the service.
-    pub async fn export_all(&mut self) -> Result<Value, String> {
+    pub async fn export_all(&mut self) -> Result<crate::WorkflowValue, String> {
         let ids: Vec<_> = self.list(0).await?.docs.into_iter().map(|d| d.id).collect();
         if ids.is_empty() {
-            return Ok(serde_json::json!({"docs":[],"events":{}}));
+            return Ok(serde_json::json!({"docs":[],"events":{}}).into());
         }
         let after = ids.iter().map(|id| (id.clone(), 0)).collect();
         let read = self.read(&ids, &after).await?;
@@ -154,7 +167,21 @@ impl WorkflowStore {
         if !missing.is_empty() {
             return Err("The workflow list changed. Try again.".into());
         }
-        Ok(serde_json::json!({"docs":docs,"events":read.events}))
+        // All identities and cursors have been checked. Move each opaque
+        // body into the export once. Avoid recursive Value serialization
+        // and a second copy of the complete history.
+        let mut result = serde_json::json!({"events":read.events});
+        result["docs"] = Value::Array(
+            docs.into_iter()
+                .map(|mut doc| {
+                    let body = doc.body.take();
+                    let mut item = serde_json::json!(doc);
+                    item["body"] = body;
+                    item
+                })
+                .collect(),
+        );
+        Ok(result.into())
     }
 
     pub fn remote(relay: Relay) -> Result<Self, String> {

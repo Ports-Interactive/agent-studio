@@ -63,6 +63,7 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
   let runs;
   let signIns;
   let methods;
+  let contextChecks;
   const counts = new Map();
   const gateway = webServer ?? createServer();
   gateway.on('request', async (req, res) => {
@@ -134,6 +135,7 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
       (runs ||
         signIns ||
         methods ||
+        contextChecks ||
         fault === 'lose-login' ||
         pauseMeta?.route === 'steer-response' ||
         pauseMeta?.route === 'screen-list-response') &&
@@ -147,6 +149,21 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
       posted = Buffer.concat(chunks);
       const { method, id, args } = JSON.parse(posted);
       methods?.push(method);
+      if (contextChecks && method === 'context' && args?.op === 'checkContextChange') {
+        const check = contextChecks;
+        check.attempts++;
+        if (args.connectionId !== check.target || Object.hasOwn(args, 'model'))
+          check.wrongTarget = true;
+        if (check.attempts === 1) {
+          // Simulate a pre-extension peer on the first check. Change a
+          // single byte of the operation, preserving the request length.
+          // The inherited 1.x command now handles this actual relay job.
+          const key = '"op":"checkContextChange"';
+          const offset = posted.indexOf(key);
+          if (offset < 0) throw Error('Missing synthetic context operation');
+          posted[offset + key.indexOf('check')] = 0x78;
+        }
+      }
       if (
         method === 'steer' &&
         pauseMeta?.route === 'steer-response' &&
@@ -358,6 +375,10 @@ export async function fixture({ serve, answer = 1, initiallyOffline = false, web
     observeMethods() {
       methods = [];
       return methods;
+    },
+    legacyContextOnce(target) {
+      contextChecks = { target, attempts: 0, wrongTarget: false };
+      return contextChecks;
     },
     observeSignIns() {
       signIns = [];

@@ -184,7 +184,7 @@ export async function workflowRun({ until, press, shot }, approved) {
   );
   await shot('workflow-ask');
   await press('flow-answer-0');
-  await press('flow-submit-answers');
+  await press('flow-submit-answers-ready');
   const choice = approved ? 'flow-approve' : 'flow-reject';
   await wait(
     (w, c) => w.questions === 1 && w.answers === 1 && c[choice],

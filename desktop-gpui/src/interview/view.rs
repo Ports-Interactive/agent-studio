@@ -427,11 +427,14 @@ impl Interview {
         text_button(id, text, style)
             .flex_none()
             .when_some(self.probe.as_ref(), |d, mark| {
-                d.child(mark(if id == "send" {
-                    "submit-answers".into()
+                if id == "send" {
+                    d.child(mark("submit-answers".into()))
+                        .when(self.state.editable() && enabled, |d| {
+                            d.child(mark("submit-answers-ready".into()))
+                        })
                 } else {
-                    format!("interview-{id}")
-                }))
+                    d.child(mark(format!("interview-{id}")))
+                }
             })
             .map(|d| {
                 if self.state.editable() && enabled {

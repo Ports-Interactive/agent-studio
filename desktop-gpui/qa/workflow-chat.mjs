@@ -165,7 +165,7 @@ async function runMission({ until, press, send, saved, shot, device, connection,
   );
   await shot('workflow-dynamic-ask');
   await press('flow-answer-0');
-  await press('flow-submit-answers');
+  await press('flow-submit-answers-ready');
   await until(
     (s) =>
       s.workflows?.dynamic &&

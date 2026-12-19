@@ -88,7 +88,7 @@ export async function tools({ relay, out, until, press, send, saved, shot, devic
       }
       await shot('workflow-tools-' + mode);
       await press('flow-answer-0');
-      await press('flow-submit-answers');
+      await press('flow-submit-answers-ready');
       await until(
         (s) =>
           s.workflows?.status === 'completed' &&

@@ -4,6 +4,13 @@
 //! reply runs on and keeps what it reports, each event in the place its first report took and at
 //! its latest report, and the reloaded window follows it with `follow_run`, which replays those
 //! events, forwards the rest as they come and answers with the reply's end.
+//!
+//! Each event takes the next number of its reply, and what a window receives says the number of
+//! the newest event it then holds (requested 2026-12-19, after a Codex reply showed the same two
+//! running rows for 13 hours while it made 20,079 more calls). A window whose events stopped
+//! arriving while its reply is ahead follows it again from that number (`src/lib/reply-feed.ts`),
+//! so a message that never reached it costs a moment rather than the rest of the reply: Tauri's
+//! channel delivers its messages in order and waits for good for one that never comes.
 use crate::protocol::RunEvent;
 use std::{
     collections::HashMap,
@@ -12,8 +19,24 @@ use std::{
 };
 use tokio::sync::watch;
 
+/// What a window receives of a reply in one message: events in the order the reply reported
+/// them, and the number of the reply's newest event it holds once it applied them.
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Delivery {
+    pub events: Vec<RunEvent>,
+    pub seq: u64,
+}
+
 /// How a reply's events reach the window following it.
-pub type Window = Arc<dyn Fn(RunEvent) -> Result<(), String> + Send + Sync>;
+pub type Window = Arc<dyn Fn(Delivery) -> Result<(), String> + Send + Sync>;
+
+/// How many events a window that follows a reply again receives in one message. Each message is
+/// a script posted to the window thread, and Windows keeps at most 10,000 posted messages for a
+/// thread (`USERPostMessageLimit`): replaying 14,708 events one by one ran past it on 2026-12-19,
+/// the post that failed had taken its place in the channel's order already, and the window waited
+/// for it from then on while every later event piled up in its memory.
+const REPLAY_BATCH: usize = 256;
 /// A reply's end, as `run_agent` answers it.
 pub type End = Result<String, String>;
 
@@ -46,6 +69,9 @@ pub struct LiveRun {
     pub peer: Option<crate::peer_replies::PeerTurn>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report: Option<crate::peer_replies::ReportTurn>,
+    /// The number of the newest event the reply reported, which a window that holds less and
+    /// hears nothing follows it again from.
+    pub seq: u64,
 }
 
 pub struct Feed {
@@ -59,10 +85,13 @@ pub struct Feed {
 
 #[derive(Default)]
 struct State {
-    events: Vec<RunEvent>,
+    /// Each event at its latest report, with that report's number.
+    events: Vec<(u64, RunEvent)>,
     /// Where each event that a later report replaces took its place.
     places: HashMap<String, usize>,
     window: Option<Window>,
+    /// The number of the newest event: each event the reply reports takes the next one.
+    seq: u64,
 }
 
 /// Where an event goes among those a reply reported.
@@ -181,6 +210,7 @@ impl Feeds {
                 ended: feed.end.borrow().is_some(),
                 peer: feed.begun.as_ref().and_then(|b| b.peer()).cloned(),
                 report: feed.begun.as_ref().and_then(|b| b.report()).cloned(),
+                seq: lock(&feed.state).seq,
             })
             .collect();
         live.sort_by(|a, b| a.run_id.cmp(&b.run_id));
@@ -233,29 +263,36 @@ impl Feeds {
 
 impl Feed {
     /// Sends an event to the window following the reply, keeping it for a window that reloads.
-    /// A window that no longer takes events is let go: the reply runs on whatever happens to it.
+    /// A window that no longer takes events is let go: the reply runs on whatever happens to it,
+    /// and the window, whose channel then waits for the event it missed, follows it again once it
+    /// finds the reply ahead of it.
     pub fn send(&self, event: RunEvent) -> Result<(), String> {
         let mut state = lock(&self.state);
+        state.seq += 1;
+        let seq = state.seq;
         if let Some(window) = &state.window {
-            if window(event.clone()).is_err() {
+            let delivery = Delivery {
+                events: vec![event.clone()],
+                seq,
+            };
+            if window(delivery).is_err() {
                 state.window = None;
             }
         }
-        state.keep(event);
+        state.keep(seq, event);
         Ok(())
     }
 
-    /// Follows the reply from `window`: replays what it reported, forwards the rest, and answers
-    /// with its end. A later follower takes its place.
-    pub async fn follow(&self, window: Window) -> End {
+    /// Follows the reply from `window`: sends what it reported after the number `after`, or all
+    /// of it, forwards the rest, and answers with its end. A later follower takes its place. A
+    /// window that missed part of what was sent again is not fed, since its channel waits for
+    /// that part: it follows again from what it holds.
+    pub async fn follow(&self, window: Window, after: Option<u64>) -> End {
         {
             let mut state = lock(&self.state);
-            for event in &state.events {
-                if window(event.clone()).is_err() {
-                    break;
-                }
+            if state.replay(&window, after) {
+                state.window = Some(window);
             }
-            state.window = Some(window);
         }
         let mut end = self.end.subscribe();
         let answer = end
@@ -268,39 +305,87 @@ impl Feed {
 
     #[cfg(test)]
     fn kept(&self) -> Vec<RunEvent> {
-        lock(&self.state).events.clone()
+        lock(&self.state)
+            .events
+            .iter()
+            .map(|(_, event)| event.clone())
+            .collect()
     }
 }
 
 impl State {
-    fn keep(&mut self, event: RunEvent) {
+    fn keep(&mut self, seq: u64, event: RunEvent) {
         match place(&event) {
             Place::Kept(key) => match self.places.get(&key) {
-                Some(&index) => self.events[index] = event,
+                Some(&index) => self.events[index] = (seq, event),
                 None => {
                     self.places.insert(key, self.events.len());
-                    self.events.push(event);
+                    self.events.push((seq, event));
                 }
             },
-            Place::Added => self.events.push(event),
+            Place::Added => self.events.push((seq, event)),
             Place::Dropped => {}
         }
+    }
+
+    /// Sends `window` each kept event whose latest report came after the number `after`, in
+    /// their places and in batches, the last saying the number of the newest event; with nothing
+    /// newer, only that number. A number this reply never reached, or none, sends everything.
+    /// False once a send failed.
+    fn replay(&self, window: &Window, after: Option<u64>) -> bool {
+        let after = after.filter(|after| *after <= self.seq).unwrap_or(0);
+        let newer: Vec<&RunEvent> = self
+            .events
+            .iter()
+            .filter(|(seq, _)| *seq > after)
+            .map(|(_, event)| event)
+            .collect();
+        if newer.is_empty() {
+            let delivery = Delivery {
+                events: Vec::new(),
+                seq: self.seq,
+            };
+            return window(delivery).is_ok();
+        }
+        let batches = newer.chunks(REPLAY_BATCH);
+        let last = batches.len() - 1;
+        for (index, batch) in batches.enumerate() {
+            let delivery = Delivery {
+                events: batch.iter().map(|event| (*event).clone()).collect(),
+                // Only the whole replay brings the window up to the reply's newest event.
+                seq: if index == last { self.seq } else { after },
+            };
+            if window(delivery).is_err() {
+                return false;
+            }
+        }
+        true
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    /// What a window received: its events, and each message's size and number.
+    type Received = (Arc<Mutex<Vec<RunEvent>>>, Arc<Mutex<Vec<(usize, u64)>>>);
 
     fn recorder() -> (Window, Arc<Mutex<Vec<RunEvent>>>) {
+        let (window, (seen, _)) = numbered();
+        (window, seen)
+    }
+
+    fn numbered() -> (Window, Received) {
         let seen = Arc::new(Mutex::new(Vec::new()));
-        let into = seen.clone();
-        let window: Window = Arc::new(move |event| {
-            lock(&into).push(event);
+        let messages = Arc::new(Mutex::new(Vec::new()));
+        let (into, sizes) = (seen.clone(), messages.clone());
+        let window: Window = Arc::new(move |delivery: Delivery| {
+            lock(&sizes).push((delivery.events.len(), delivery.seq));
+            lock(&into).extend(delivery.events);
             Ok(())
         });
-        (window, seen)
+        (window, (seen, messages))
     }
 
     fn text(value: &str) -> RunEvent {
@@ -379,12 +464,13 @@ mod tests {
                 ended: false,
                 peer: None,
                 report: None,
+                seq: 2,
             }]
         );
         let (second, seen_second) = recorder();
         let follower = {
             let feed = feed.clone();
-            tokio::spawn(async move { feed.follow(second).await })
+            tokio::spawn(async move { feed.follow(second, None).await })
         };
         tokio::task::yield_now().await;
         while lock(&seen_second).len() < 2 {
@@ -412,7 +498,7 @@ mod tests {
         let (later, seen) = recorder();
         let feed = feeds.get("run").unwrap();
         assert_eq!(
-            feed.follow(later.clone()).await,
+            feed.follow(later.clone(), None).await,
             Err("The provider failed".into())
         );
         assert_eq!(texts(&lock(&seen)), ["text Done"]);
@@ -429,7 +515,7 @@ mod tests {
         let (first, _) = recorder();
         let following = {
             let (feed, first) = (feed.clone(), first.clone());
-            tokio::spawn(async move { feed.follow(first).await })
+            tokio::spawn(async move { feed.follow(first, None).await })
         };
         tokio::task::yield_now().await;
         while lock(&feed.state).window.is_none() {
@@ -442,7 +528,10 @@ mod tests {
         assert!(feeds.live()[0].ended, "the next window still takes the end");
         let (second, seen) = recorder();
         feed.send(text("late")).unwrap();
-        assert_eq!(feed.follow(second.clone()).await, Ok("complete".into()));
+        assert_eq!(
+            feed.follow(second.clone(), None).await,
+            Ok("complete".into())
+        );
         assert_eq!(texts(&lock(&seen)), ["text late"]);
         feeds.release(&feed, &second);
         assert!(feeds.live().is_empty());
@@ -475,7 +564,10 @@ mod tests {
         // Its end waits for the window that follows it, which hears what it reported.
         feeds.finish(&feed, Ok("complete".into()));
         let (window, seen) = recorder();
-        assert_eq!(feed.follow(window.clone()).await, Ok("complete".into()));
+        assert_eq!(
+            feed.follow(window.clone(), None).await,
+            Ok("complete".into())
+        );
         assert_eq!(texts(&lock(&seen)), ["text Thanks"]);
         feeds.release(&feed, &window);
         assert!(feeds.live().is_empty());
@@ -531,5 +623,124 @@ mod tests {
         assert!(lock(&feed.state).window.is_none());
         assert!(feed.send(text("ab")).is_ok());
         assert_eq!(texts(&feed.kept()), ["text ab"]);
+    }
+
+    #[test]
+    fn each_event_takes_the_next_number_and_a_window_follows_again_from_what_it_holds() {
+        let feeds = Feeds::default();
+        let (window, (_, live)) = numbered();
+        let feed = feeds.open("run", None, false, window);
+        for event in [
+            progress("p1", 0, "Reading"),
+            text("Hello"),
+            progress("p2", 0, "Writing"),
+            progress("p1", 1, "Read the files"),
+            RunEvent::SkillsChanged,
+        ] {
+            feed.send(event).unwrap();
+        }
+        // Every event takes a number, those never kept included.
+        assert_eq!(*lock(&live), [(1, 1), (1, 2), (1, 3), (1, 4), (1, 5)]);
+        assert_eq!(feeds.live()[0].seq, 5);
+        let state = lock(&feed.state);
+        // A window that holds everything up to 2 receives what changed since, in its places.
+        let (again, (seen, messages)) = numbered();
+        assert!(state.replay(&again, Some(2)));
+        assert_eq!(texts(&lock(&seen)), ["p1 Read the files", "p2 Writing"]);
+        assert_eq!(*lock(&messages), [(2, 5)]);
+        // One that holds everything hears only how far the reply is.
+        let (current, (seen, messages)) = numbered();
+        assert!(state.replay(&current, Some(5)));
+        assert!(lock(&seen).is_empty());
+        assert_eq!(*lock(&messages), [(0, 5)]);
+        // A number this reply never reached takes everything again, as a reloaded window does.
+        for after in [None, Some(99)] {
+            let (whole, (seen, messages)) = numbered();
+            assert!(state.replay(&whole, after));
+            assert_eq!(
+                texts(&lock(&seen)),
+                ["p1 Read the files", "text Hello", "p2 Writing"]
+            );
+            assert_eq!(*lock(&messages), [(3, 5)]);
+        }
+    }
+
+    #[test]
+    fn a_long_reply_is_sent_again_in_few_messages() {
+        // 2026-12-19: a reply of 14,708 kept events replayed one per message ran past the 10,000
+        // messages Windows keeps posted for the window thread, and its window waited for the one
+        // that failed from then on.
+        let feeds = Feeds::default();
+        let (window, _) = recorder();
+        let feed = feeds.open("run", None, false, window);
+        for index in 0..15_000 {
+            feed.send(progress(&format!("p{index}"), 0, "Working"))
+                .unwrap();
+        }
+        let (again, (seen, messages)) = numbered();
+        assert!(lock(&feed.state).replay(&again, None));
+        assert_eq!(lock(&seen).len(), 15_000);
+        let messages = lock(&messages);
+        assert_eq!(messages.len(), 15_000usize.div_ceil(REPLAY_BATCH));
+        assert!(messages.len() < 100);
+        // The window holds the newest event only once the last message has come.
+        let (last, firsts) = messages.split_last().unwrap();
+        assert!(firsts
+            .iter()
+            .all(|&(size, seq)| size == REPLAY_BATCH && seq == 0));
+        assert_eq!(last.1, 15_000);
+    }
+
+    #[tokio::test]
+    async fn a_window_that_missed_part_of_the_replay_is_not_fed_and_follows_again() {
+        let feeds = Arc::new(Feeds::default());
+        let (window, _) = recorder();
+        let feed = feeds.open("run", None, false, window);
+        for index in 0..(REPLAY_BATCH + 10) {
+            feed.send(progress(&format!("p{index}"), 0, "Working"))
+                .unwrap();
+        }
+        feeds.detach_all();
+        // The second message of the replay never reaches the window.
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let broken: Window = Arc::new(move |_| match counted.fetch_add(1, Ordering::SeqCst) {
+            1 => Err("The window thread's queue is full".into()),
+            _ => Ok(()),
+        });
+        let following = {
+            let (feed, broken) = (feed.clone(), broken.clone());
+            tokio::spawn(async move { feed.follow(broken, None).await })
+        };
+        while calls.load(Ordering::SeqCst) < 2 {
+            tokio::task::yield_now().await;
+        }
+        tokio::task::yield_now().await;
+        assert!(lock(&feed.state).window.is_none());
+        // What the reply reports later goes to no window whose channel waits for a lost message.
+        feed.send(text("Later")).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        // Following again from what it holds sends the rest and feeds the window from then on.
+        let (again, (seen, messages)) = numbered();
+        let refollowed = {
+            let (feed, again) = (feed.clone(), again.clone());
+            tokio::spawn(async move { feed.follow(again, Some(0)).await })
+        };
+        while lock(&feed.state).window.is_none() {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(lock(&seen).len(), REPLAY_BATCH + 11);
+        assert_eq!(
+            lock(&messages).last(),
+            Some(&(11, REPLAY_BATCH as u64 + 11))
+        );
+        feed.send(text("Done")).unwrap();
+        assert_eq!(lock(&messages).last(), Some(&(1, REPLAY_BATCH as u64 + 12)));
+        feeds.finish(&feed, Ok("complete".into()));
+        // Both calls answer with the reply's end.
+        assert_eq!(following.await.unwrap(), Ok("complete".into()));
+        assert_eq!(refollowed.await.unwrap(), Ok("complete".into()));
+        feeds.release(&feed, &again);
+        assert!(feeds.live().is_empty());
     }
 }

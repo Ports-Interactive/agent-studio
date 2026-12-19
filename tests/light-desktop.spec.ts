@@ -300,7 +300,10 @@ async function desktop(page: Page) {
               const channel = args.onEvent.id;
               let index = 0;
               const emit = (message: unknown) =>
-                callbacks.get(channel)?.({ message, index: index++ });
+                callbacks.get(channel)?.({
+                  message: { events: [message], seq: index + 1 },
+                  index: index++,
+                });
               emit({ kind: 'activity', text: 'Working' });
               w.emitEvent = emit;
               return new Promise((resolve) => (w.finishReply = () => resolve('complete')));

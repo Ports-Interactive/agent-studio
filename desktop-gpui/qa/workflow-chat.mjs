@@ -19,6 +19,10 @@ export async function worker({ relay, out, until, press, saved, shot }) {
     const { drafts } = await import('./workflow-drafts.mjs');
     return drafts({ relay, out, until, saved, device, conn });
   }
+  if (process.argv.includes('--operators')) {
+    const { operators } = await import('./workflow-operators.mjs');
+    return operators({ relay, until, press, saved, shot, device, conn });
+  }
   if (process.argv.includes('--reviews')) {
     const { reviewRequests } = await import('./workflow-reviews.mjs');
     return reviewRequests({ relay, out, until, press, saved, shot, device, conn });

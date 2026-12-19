@@ -139,8 +139,12 @@ export async function swipe(page, cdp, shot) {
     await touch('touchMove', y);
     await pause(12);
   }
+  // End with a controlled stop. Lifting while the finger is moving can
+  // start a fling and swallow the next tap even on stationary content.
+  // Keep the original 225 ms observation after the last move on both PWAs.
+  await pause(180);
   await touch('touchEnd');
-  await pause(225);
+  await pause(45);
   const frames = await page.evaluate(() => {
     const probe = window.pairedJourney;
     if (probe.frame) cancelAnimationFrame(probe.frame);

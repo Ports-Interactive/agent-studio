@@ -201,8 +201,26 @@ export async function stream({
     ? role('Jump to latest').first()
     : page.locator('button[aria-label="Jump to latest"]');
   const follow = async (expected) => {
-    if (gpui) await tap(jump);
-    else await jump.tap({ timeout: 15000 });
+    // Svelte changes native scroll position while the conversation settles.
+    // Wait for stationary geometry before the single touch on its return control.
+    if (!gpui) {
+      await page.waitForFunction(
+        () => {
+          const chat = document.querySelector('.chat-scroll');
+          if (!chat) return false;
+          const here = [chat.scrollTop, chat.clientHeight, chat.scrollHeight].join('/');
+          const motion = (window.pairedJourney.jumpMotion ??= {});
+          motion.same = motion.position === here ? motion.same + 1 : 0;
+          motion.position = here;
+          if (motion.same < 6) return false;
+          delete window.pairedJourney.jumpMotion;
+          return true;
+        },
+        undefined,
+        { timeout: 9000 },
+      );
+    }
+    await tap(jump);
     await jump.waitFor({ state: 'hidden', timeout: 9000 });
     await edit('Message');
     await page.waitForFunction((prompt) => document.activeElement?.value === prompt, expected, {

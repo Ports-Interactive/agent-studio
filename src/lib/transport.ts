@@ -2152,10 +2152,15 @@ async function acceptRelay(url: string, generation: number, restoring = false) {
     return generation === relayGeneration;
   }
   const current = () => generation === relayGeneration;
-  // The app syncs the chats itself where it answers its first poll: the window then holds no
-  // baseline, and takes in what the sync saves.
+  // The app syncs the chats itself where it says so, and its first poll then says whether the relay
+  // has per-conversation revisions: the window then holds no baseline, and takes in what the sync
+  // saves. An app that does not know the question, as the browser tests' mocks, answers otherwise.
   appSyncs = false;
-  const outcome = await appPoll(false);
+  const syncs = await invoke<unknown>('app_syncs_chats').then(
+    (answer) => answer === true,
+    () => false,
+  );
+  const outcome = syncs ? await appPoll(false) : undefined;
   if (!current()) return false;
   if (outcome) {
     appSyncs = true;

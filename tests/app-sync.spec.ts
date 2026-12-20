@@ -135,7 +135,9 @@ async function desktop(page: Page, phone?: string) {
                 else store.chats.set(chat.id, chat);
               return JSON.stringify(args.changes ?? []).length;
             }
-            // The app syncs: its poll's outcome, and its saved copies for the window to take.
+            // The app syncs: it says so, then its poll's outcome and its saved copies to take.
+            case 'app_syncs_chats':
+              return true;
             case 'relay_sync': {
               if (w.phoneChat) {
                 w.syncSaved(w.phoneChat);

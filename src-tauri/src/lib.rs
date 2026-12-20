@@ -1340,6 +1340,12 @@ async fn change_workspace(app: Core, request: tauri::ipc::Request<'_>) -> Result
     })
     .await
 }
+/// Whether this app syncs the chats with the relay itself (relay_sync.rs), which a window asks
+/// before leaving the sync to it.
+#[tauri::command]
+async fn app_syncs_chats() -> Result<bool, String> {
+    crate::panics::caught(async move { Ok(true) }).await
+}
 /// Polls the relay now, after any poll under way: the app syncs this computer's chats itself
 /// (relay_sync.rs). `urgent` sends what changed without waiting for a chat's turn.
 #[tauri::command]
@@ -2554,6 +2560,7 @@ pub fn run() {
             stage_workspace_changes,
             save_workspace,
             change_workspace,
+            app_syncs_chats,
             relay_sync,
             adopt_chats,
             store_chat_image,

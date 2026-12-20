@@ -639,10 +639,9 @@ async fn chats_sync_through_the_real_relay() {
     let mut archived = first.clone();
     archived["archived"] = true.into();
     for (app, chat) in [(&desktop, &later), (&server, &archived)] {
-        let mut index =
-            crate::with_workspace(app, |root, held| workspace_file::read_whole(root, held))
-                .unwrap()
-                .unwrap();
+        let mut index = crate::with_workspace(app, workspace_file::read_whole)
+            .unwrap()
+            .unwrap();
         index.as_object_mut().unwrap().remove("conversations");
         let asked = changes::Asked {
             index,
@@ -685,9 +684,8 @@ async fn real_chats_sync_whole_to_a_new_computer() {
     let relay = RealRelay::start();
     // The copy, without its own checkpoint, which names another relay anyway.
     let copy = tempfile::tempdir().unwrap();
-    for name in ["workspace.json"] {
-        std::fs::copy(Path::new(&real).join(name), copy.path().join(name)).unwrap();
-    }
+    let list = "workspace.json";
+    std::fs::copy(Path::new(&real).join(list), copy.path().join(list)).unwrap();
     for folder in ["chats", "images"] {
         let target = copy.path().join(folder);
         std::fs::create_dir_all(&target).unwrap();

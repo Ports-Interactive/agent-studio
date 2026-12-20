@@ -161,24 +161,38 @@ try {
   await until('the workspace', loaded);
   const installation = await page.invoke('get_installation');
   place = { computerId: installation.computerId, environmentId: installation.id, path: '' };
-  // What the page asks of the app from here on: each call is a request to the app's ipc origin.
-  let calls = [];
+  // What the page asks of the app, pairing included: each call is a request to the app's ipc
+  // origin, watched again on each page the window loads.
+  const calls = [];
+  const named = [];
   const watchCalls = async () => {
-    calls = [];
-    page.on('Network.requestWillBeSent', ({ request }) => {
+    const watched = page;
+    watched.on('Network.requestWillBeSent', ({ requestId, request }) => {
+      // Each call is preceded by its preflight, which carries nothing.
+      if (request.method === 'OPTIONS') return;
       const command = /^http:\/\/ipc\.localhost\/([^?]+)/.exec(request.url)?.[1];
       if (!command) return;
       const name = decodeURIComponent(command);
-      // A call that carries conversations sends its arguments as bytes (src/lib/chat-bytes.ts).
-      const body =
+      if (name !== 'relay_request') return void calls.push(name);
+      // A call that carries conversations sends its arguments as bytes (src/lib/chat-bytes.ts),
+      // and one too large to come with the event is asked for.
+      const inline =
         request.postData ??
         (request.postDataEntries ?? [])
           .map((entry) => Buffer.from(entry.bytes ?? '', 'base64').toString('utf8'))
           .join('');
-      const path = name === 'relay_request' ? (/"path":"([^"]+)"/.exec(body)?.[1] ?? '?') : '';
-      calls.push(path ? `${name} ${path}` : name);
+      const at = calls.push(name) - 1;
+      const path = (body) => /"path":"([^"]+)"/.exec(body)?.[1];
+      if (path(inline)) calls[at] = `${name} ${path(inline)}`;
+      else
+        named.push(
+          watched
+            .cdp('Network.getRequestPostData', { requestId })
+            .then(({ postData }) => (calls[at] = `${name} ${path(postData) ?? '?'}`))
+            .catch(() => (calls[at] = `${name} ?`)),
+        );
     });
-    await page.cdp('Network.enable');
+    await watched.cdp('Network.enable', { maxPostDataSize: 1 << 20 });
   };
   await watchCalls();
 
@@ -204,8 +218,9 @@ try {
   );
   await page.button('Pair & sync');
   await until('the first sync', () => page.evaluate(() => /Synced /.test(document.body.innerText)));
+  assert.equal(await page.invoke('app_syncs_chats'), true, 'the app syncs the chats itself');
   const outcome = await page.invoke('relay_sync', { urgent: false });
-  assert.equal(typeof outcome?.left, 'number', 'the app syncs the chats itself');
+  assert.equal(typeof outcome?.left, 'number', 'its poll answers');
   report.appSyncs = true;
   log('paired; the app syncs');
   await page.button('Close').catch(() => {});
@@ -310,11 +325,18 @@ try {
   log('a deletion made in the window reached the relay');
 
   // The window synced nothing itself: no read or write of the relay's chats or the checkpoint.
-  await until('a poll of the window', () => calls.includes('relay_sync'), 15_000);
-  const own = calls.filter((call) =>
-    /^(open_sync_state|save_sync_state|read_checkpoint_chats|unsynced_chats|relay_request v1\/state(\/(manifest|chats|patch|meta))?)$/.test(
-      call,
-    ),
+  const polls = calls.filter((call) => call === 'relay_sync').length;
+  await until(
+    'a poll of the window',
+    () => calls.filter((call) => call === 'relay_sync').length > polls,
+    15_000,
+  );
+  await Promise.all(named);
+  assert(!calls.includes('relay_request ?'), 'every relay call is named');
+  const own = calls.filter(
+    (call) =>
+      /sync_state|^unsynced_chats$/.test(call) ||
+      /^relay_request v1\/state(\?|\/(manifest|chats|patch|meta)|$)/.test(call),
   );
   assert.deepEqual(own, [], 'the window left the sync to its app');
   assert(calls.includes('relay_sync'), 'the window asked the app to sync');

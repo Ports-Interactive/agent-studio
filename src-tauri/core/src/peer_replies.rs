@@ -314,6 +314,7 @@ fn begin(
     );
     let mut request = template.clone();
     request.run_id = run_id.clone();
+    let account = crate::sends::Account::of(&request, connection_id.clone());
     let (app, profile) = (app.clone(), profile.clone());
     let chat = conversation.to_string();
     let (conversation, text) = (conversation.to_string(), begun.text().to_owned());
@@ -347,9 +348,7 @@ fn begin(
             ),
         )
         .await;
-        let runs = app.state::<crate::runner::Runs>();
-        runs.forget(&run_id);
-        runs.2.finish(&feed, result);
+        crate::sends::finish(&app, &account, &feed, result);
     });
     true
 }

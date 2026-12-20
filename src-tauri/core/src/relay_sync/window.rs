@@ -1,15 +1,15 @@
 //! What the window holds of the chats the sync changed, so that a change it asks for meanwhile is
 //! merged with the sync's rather than written over it.
 //!
-//! The window still changes chats itself until ticket 5 moves sends here (the app records replies,
-//! reply_record.rs): it keeps each chat as it last read or sent it, and asks for what changed since
-//! (chats.rs). When the
-//! sync saves a chat over that copy, the window's next change of it builds on a copy that is gone.
-//! So the sync keeps the copy the window builds on until the window takes the new one
-//! (`adopted`), and a change the window asks for meanwhile is applied to that copy and merged with
-//! what is saved by the sync's own rules, as two devices' changes are. The same goes for the
-//! chats the sync added or removed, which the window's order of its chats does not know of, and
-//! for the replicated settings, which come with every change it asks for.
+//! The window still changes chats itself, though the app records their replies (reply_record.rs) and
+//! sends their messages (sends.rs): it keeps each chat as it last read or sent it, and asks for what
+//! changed since (chats.rs). When the sync saves a chat over that copy, or the app sends a message by
+//! itself in it, the window's next change of it builds on a copy that is gone. So the sync keeps the
+//! copy the window builds on until the window takes the new one (`adopted`), and a change the window
+//! asks for meanwhile is applied to that copy and merged with what is saved by the sync's own rules,
+//! as two devices' changes are. The same goes for the chats the sync added or removed, which the
+//! window's order of its chats does not know of, and for the replicated settings, which come with
+//! every change it asks for.
 use super::{chats, json::same, settings};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};

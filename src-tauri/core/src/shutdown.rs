@@ -293,6 +293,9 @@ async fn shut_down(app: App) -> Result<Outcome, String> {
     if !running(&app).is_empty() {
         return Ok(Outcome::Running);
     }
+    // Nothing the app sends by itself begins meanwhile, and what is due goes if the computer stays
+    // on.
+    let _paused = crate::sends::pause(&app);
     // Parked CLIs end as a terminal ends them, so none is cut off while it saves a renewed login,
     // and screens' jobs record that they stopped.
     crate::release_for_shutdown(&app).await;

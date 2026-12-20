@@ -134,6 +134,11 @@ export class ChatCalls {
     for (const id of told) delete this.unheard[id];
     if (told.length) this.keep();
   }
+  /** Puts back what a starter was to hear and did not, as while another reply of it began first. */
+  owe(runs: Record<string, string>) {
+    for (const [id, run] of Object.entries(runs)) this.unheard[id] ??= run;
+    this.keep();
+  }
 
   /**
    * Whether an idle starter is told of a chat by itself: one at work for it, or one that ended

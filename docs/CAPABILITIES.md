@@ -188,7 +188,7 @@ An agent can start another chat and go on with what it brings, with no workflow 
 ### How the answer comes back
 
 - While the starting agent's reply goes on, `chat_wait` holds its call until the chats it waits for have ended, however long that takes, and returns all they wrote. Waiting costs no requests to the model. Your message, or another chat's, ends the wait early.
-- An agent that ends its reply first is woken: once a chat it started has ended, its chat goes on by itself with a reply to what that chat wrote, under a line naming it (**Review of the diff** finished). Several that ended meanwhile come together. Until then the chat has not finished, so nothing alerts and no dot shows.
+- An agent that ends its reply first is woken: once a chat it started has ended, its chat goes on by itself with a reply to what that chat wrote, under a line naming it (**Review of the diff** finished). Several that ended meanwhile come together, and when another reply of the chat began first, they come after it. Until then the chat has not finished, so nothing alerts and no dot shows.
 - It is told all the chat wrote since its own last message there, the part before a usage limit and what it answered you included, and how it ended: finished, failed with the error, or stopped at a usage limit, with when that resets and that another account can go on.
 - Nothing wakes it over a chat you stopped, and nothing wakes a chat in History, one whose last reply failed or was stopped, one you rewound and have not gone on with, one whose account cannot answer now, or one with a message of yours waiting to be sent, which goes first. Its agent still reads those chats when it asks.
 

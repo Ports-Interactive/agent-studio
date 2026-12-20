@@ -535,9 +535,13 @@ describe('what comes back by itself', () => {
       { chatId: review, name: 'Review', result: 'complete' },
       { chatId: asset, name: 'Asset', result: 'error' },
     ]);
+    const owed = { ...calls.unheard };
     calls.heard(due.chats.map((c) => c.id));
     expect(calls.due(ready)).toEqual([]);
     expect(calls.reports(on.host.conversation(review)!)).toBe(false);
+    // Back among what it has yet to hear, when the message that told it did not go.
+    calls.owe(owed);
+    expect(calls.due(ready)[0].chats.map((c) => c.id)).toEqual([review, asset]);
   });
   it('keeps what a wait brought for an agent that no longer waited', async () => {
     await calls.answer(request('chat_wait', { chats: [review] }));

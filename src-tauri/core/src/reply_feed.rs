@@ -84,6 +84,9 @@ pub struct Feed {
     /// The reply's record in its chat, which each event goes into before it goes to a window
     /// (reply_record.rs), so no window holds more of the reply than the app.
     record: std::sync::OnceLock<Arc<crate::reply_record::Record>>,
+    /// What the app does as the reply takes over the process of one that waited for background work:
+    /// its message joins the chat then (sends.rs).
+    joins: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 #[derive(Default)]
@@ -168,9 +171,16 @@ impl Feeds {
             }),
             end: watch::Sender::new(None),
             record: std::sync::OnceLock::new(),
+            joins: Mutex::default(),
         });
         lock(&self.0).insert(run_id.into(), feed.clone());
         feed
+    }
+
+    /// Starts keeping what the reply `run_id` reports, which the app sent itself (sends.rs): a window
+    /// follows it once it holds the chat's message and its reply.
+    pub fn open_sent(&self, run_id: &str, conversation: String) -> Arc<Feed> {
+        self.unfollowed(run_id, conversation, None)
     }
 
     /// Starts keeping what the reply `run_id` reports before any window follows it: a reply
@@ -182,14 +192,24 @@ impl Feeds {
         conversation: String,
         begun: crate::peer_replies::Begun,
     ) -> Arc<Feed> {
+        self.unfollowed(run_id, conversation, Some(begun))
+    }
+
+    fn unfollowed(
+        &self,
+        run_id: &str,
+        conversation: String,
+        begun: Option<crate::peer_replies::Begun>,
+    ) -> Arc<Feed> {
         let feed = Arc::new(Feed {
             run_id: run_id.into(),
             conversation: Some(conversation),
             job: false,
-            begun: Some(begun),
+            begun,
             state: Mutex::default(),
             end: watch::Sender::new(None),
             record: std::sync::OnceLock::new(),
+            joins: Mutex::default(),
         });
         lock(&self.0).insert(run_id.into(), feed.clone());
         feed
@@ -226,6 +246,11 @@ impl Feeds {
         lock(&self.0).get(run_id).cloned()
     }
 
+    /// Forgets a reply that never began, which no window follows.
+    pub fn forget(&self, feed: &Arc<Feed>) {
+        self.remove(feed);
+    }
+
     fn remove(&self, feed: &Arc<Feed>) {
         let mut feeds = lock(&self.0);
         if feeds
@@ -250,16 +275,19 @@ impl Feeds {
 
     /// The reply ended with `end`. A window following it has its end through its own call, so
     /// its events stay only a while, for a reload before that window saved the end; a reply
-    /// no window follows keeps them until one does. Called from the reply's own task.
+    /// no window follows keeps them until one does, unless the app saved it in its chat itself
+    /// (reply_record.rs), which every window that opens later reads: without a window, as on a
+    /// server, every reply would otherwise be kept for good. Called from the reply's own task.
     pub fn finish(self: &Arc<Self>, feed: &Arc<Feed>, end: End) {
         feed.end.send_replace(Some(end));
-        if lock(&feed.state).window.is_none() {
+        let recorded = feed.record.get().is_some();
+        if !recorded && lock(&feed.state).window.is_none() {
             return;
         }
         let (feeds, feed) = (self.clone(), feed.clone());
         tokio::spawn(async move {
             tokio::time::sleep(KEPT_AFTER_END).await;
-            if lock(&feed.state).window.is_some() {
+            if recorded || lock(&feed.state).window.is_some() {
                 feeds.remove(&feed);
             }
         });
@@ -272,6 +300,24 @@ impl Feed {
         let _ = self.record.set(record);
     }
 
+    /// The reply's record, once the app records it.
+    pub fn recorded(&self) -> Option<Arc<crate::reply_record::Record>> {
+        self.record.get().cloned()
+    }
+
+    pub fn run_id(&self) -> &str {
+        &self.run_id
+    }
+
+    pub fn conversation(&self) -> Option<&str> {
+        self.conversation.as_deref()
+    }
+
+    /// Does `join` as the reply takes over the process of one that waited for background work.
+    pub fn joining(&self, join: impl FnOnce() + Send + 'static) {
+        *lock(&self.joins) = Some(Box::new(join));
+    }
+
     /// Sends an event to the window following the reply, keeping it for a window that reloads,
     /// once the reply's record took it. A window that no longer takes events is let go: the reply
     /// runs on whatever happens to it, and the window, whose channel then waits for the event it
@@ -279,6 +325,12 @@ impl Feed {
     pub fn send(&self, event: RunEvent) -> Result<(), String> {
         if let Some(record) = self.record.get() {
             record.event(&event);
+        }
+        if matches!(event, RunEvent::TakeOver) {
+            let join = lock(&self.joins).take();
+            if let Some(join) = join {
+                join();
+            }
         }
         let mut state = lock(&self.state);
         state.seq += 1;

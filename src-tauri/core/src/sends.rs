@@ -1,0 +1,524 @@
+//! The app starts every reply this computer runs (docs/RUST-MIGRATION.md, ticket 5): the messages
+//! the user sends, the ones queued behind a running reply (queue.rs), and the chats it goes on with
+//! by itself, after a usage limit (limits.rs), before a prompt cache expires (idle.rs) and as a
+//! comparison's run before it ends.
+//!
+//! The window did all of it: it added the message to the chat, made the run request from its copy of
+//! the chat, and kept the timers, so a queued message waited for good with no window open. Now the
+//! app adds the message and the reply that answers it to the chat as it is saved, in one save with
+//! the queue it leaves, makes the request from that chat (letter.rs, request.rs) and runs the reply,
+//! which it records as it goes (reply_record.rs). An interface asks for a send (`send`), which
+//! answers at once, and follows the reply like any other it finds in the chat (reply_feed.rs). Of one
+//! the app sends by itself it hears as of a chat the sync saved, and then that a reply began
+//! (`BEGAN`).
+//!
+//! What another device asks for through the relay still comes as a request it made itself
+//! (`requested`), until ticket 6.
+pub mod accounts;
+pub mod idle;
+pub mod letter;
+pub mod limits;
+pub mod places;
+pub mod queue;
+pub mod request;
+mod watch;
+
+#[cfg(test)]
+mod differential_tests;
+#[cfg(test)]
+mod tests;
+
+pub use watch::{keep_sending, pause, Pause, WorkflowChats};
+
+use crate::{
+    chats,
+    providers::{sessions::STALE_HISTORY, RunRequest},
+    reply_feed::{Feed, Window},
+    runner::{Runs, BUSY},
+    workspace_file::Edited,
+    App,
+};
+use letter::{Composed, Letter, Standing};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
+
+/// Workspace-wide instructions Claude chats have until Settings changes them
+/// (`defaultClaudeInstructions` in src/lib/claude-instructions.ts, whose test compares the two).
+pub const CLAUDE_INSTRUCTIONS: &str = include_str!("sends/claude-instructions.txt");
+/// What the window hears as the app begins a reply by itself: the chat and the reply's run.
+pub const BEGAN: &str = "studio-reply";
+/// What it hears when a queued message waits although the reply before it is idle, and why.
+const WAITS_ON: &str = "studio-queued-waits";
+const NOT_SAVED: &str = "This chat is not saved on this computer.";
+
+/// What the app keeps of the messages it sends, for its life.
+#[derive(Default)]
+pub struct Sends {
+    pub accounts: accounts::Accounts,
+    watch: watch::Watch,
+}
+
+impl Sends {
+    /// Looks now at what waits to be sent.
+    pub fn wake(&self) {
+        self.watch.wake();
+    }
+}
+
+/// A message an interface asks the app to send.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Ask {
+    pub conversation_id: String,
+    /// The user's message as the chat keeps it: none answers the chat's last message again.
+    #[serde(default)]
+    pub message: Option<Value>,
+    /// The ids the reply takes, which the interface shows it by until the app has it.
+    pub reply_id: String,
+    pub run_id: String,
+    #[serde(default)]
+    pub at: Option<String>,
+    /// The model's name as the interface shows it.
+    #[serde(default)]
+    pub model_name: Option<String>,
+    #[serde(default)]
+    pub compact: bool,
+    #[serde(default)]
+    pub goal: Option<Value>,
+    #[serde(default)]
+    pub review: Option<Value>,
+    #[serde(default)]
+    pub mission: Option<Value>,
+    #[serde(default)]
+    pub workflow_assistant: bool,
+    #[serde(default)]
+    pub rewound: bool,
+}
+
+/// What became of it.
+#[derive(Clone, Debug, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Answer {
+    /// The chat holds it, and its reply runs.
+    Sent {
+        /// The message as the chat keeps it, when the ask brought one the chat lacked.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        message: Option<Value>,
+        reply: Value,
+    },
+    /// Another reply of the chat runs, which the app may have begun itself: nothing was sent.
+    Busy,
+}
+
+/// Why a send did not go.
+#[derive(Debug, PartialEq)]
+enum Unsent {
+    Busy,
+    /// The chat is no longer as it was when the app decided to send by itself.
+    Changed,
+    Failed(String),
+}
+
+/// Whether what the app decided from a chat holds for the chat as it ends now, and the workspace
+/// beside it.
+type Still = Box<dyn FnOnce(&Standing, &Map<String, Value>) -> bool + Send>;
+
+/// What a send of the app's own depends on, checked again as the chat is saved.
+struct Own {
+    /// The queued message it is, which leaves the queue in the same save.
+    queued: Option<String>,
+    still: Still,
+}
+
+fn now_iso() -> String {
+    crate::diagnostics::rfc3339(crate::diagnostics::now_ms())
+}
+
+/// Sends a message an interface asks for: adds it and its reply to the chat, starts the reply and
+/// answers, while the reply runs on. The interface follows it by its run.
+pub async fn send(app: &App, ask: Ask) -> Result<Answer, String> {
+    for id in [&ask.conversation_id, &ask.reply_id, &ask.run_id] {
+        uuid::Uuid::parse_str(id).map_err(|_| "This message could not be read.")?;
+    }
+    let letter = Letter {
+        message: ask.message,
+        reply_id: ask.reply_id,
+        run_id: ask.run_id,
+        at: ask.at.unwrap_or_else(now_iso),
+        model_name: ask.model_name,
+        compact: ask.compact,
+        goal: ask.goal,
+        review: ask.review,
+        mission: ask.mission,
+        assistant: ask.workflow_assistant,
+        rewound: ask.rewound,
+        ..Letter::default()
+    };
+    match deliver(app, &ask.conversation_id, letter, None).await {
+        Ok(made) => Ok(Answer::Sent {
+            message: made.message,
+            reply: made.reply,
+        }),
+        Err(Unsent::Busy) => Ok(Answer::Busy),
+        Err(Unsent::Changed) => Err(NOT_SAVED.into()),
+        Err(Unsent::Failed(error)) => Err(error),
+    }
+}
+
+/// Makes of the chat what a letter sends it, as it is saved.
+fn compose(
+    app: &App,
+    chat: &str,
+    index: &Map<String, Value>,
+    letter: &Letter,
+) -> Result<Composed, String> {
+    let sends = app.state::<Sends>();
+    letter::compose(chat, index, letter, &|provider, connection, model| {
+        sends.accounts.name(provider, connection, model)
+    })
+}
+
+/// What a send made, for whoever asked for it.
+struct Delivered {
+    message: Option<Value>,
+    reply: Value,
+}
+
+/// Adds a letter's message and the reply that answers it to the chat, and starts the reply.
+async fn deliver(
+    app: &App,
+    chat: &str,
+    letter: Letter,
+    own: Option<Own>,
+) -> Result<Delivered, Unsent> {
+    let runs = app.state::<Runs>();
+    let run_id = letter.run_id.clone();
+    let cancel = CancellationToken::new();
+    runs.reserve(&run_id, chat, cancel.clone())
+        .map_err(|error| {
+            if error == BUSY {
+                Unsent::Busy
+            } else {
+                Unsent::Failed(error)
+            }
+        })?;
+    // A window that reloads from here on finds the reply among those this app runs, so it never
+    // takes the chat's running reply for an interrupted one.
+    let feed = runs.2.open_sent(&run_id, chat.into());
+    let unsent = |unsent: Unsent| {
+        runs.forget(&run_id);
+        runs.2.forget(&feed);
+        Err(unsent)
+    };
+    let told = own.is_some();
+    let handle = app.clone();
+    let made = chats::change_own(app, Some(chat), told, move |text, index| {
+        let mut left = None;
+        if let Some(own) = own {
+            let standing = Standing::of(text).ok_or(request::UNREADABLE)?;
+            if !(own.still)(&standing, index) {
+                return Ok((Edited::default(), None));
+            }
+            left = own
+                .queued
+                .and_then(|queued| queue::without(index, &[&queued]));
+        }
+        let made = compose(&handle, text, index, &letter)?;
+        let edited = Edited {
+            text: Some(letter::joined(
+                text,
+                made.message.as_ref(),
+                &made.reply,
+                &letter.at,
+                letter.idle,
+            )?),
+            index: left,
+        };
+        Ok((edited, Some(made)))
+    })
+    .await;
+    let made = match made {
+        Ok(Some(Some(made))) => made,
+        Ok(Some(None)) => return unsent(Unsent::Changed),
+        Ok(None) => return unsent(Unsent::Failed(NOT_SAVED.into())),
+        Err(error) => return unsent(Unsent::Failed(error)),
+    };
+    crate::reply_record::publish_now(app);
+    let Composed {
+        message,
+        reply,
+        request,
+        connection,
+    } = made;
+    crate::runtime::spawn(run_sent(
+        app.clone(),
+        chat.to_owned(),
+        request,
+        connection,
+        feed,
+        cancel,
+    ));
+    if told {
+        began(app, chat, &run_id);
+    }
+    Ok(Delivered { message, reply })
+}
+
+/// Tells the window that a reply the app sent by itself runs in a chat it already heard changed.
+fn began(app: &App, chat: &str, run_id: &str) {
+    let _ = app.emit(
+        BEGAN,
+        serde_json::json!({"conversationId": chat, "runId": run_id}),
+    );
+}
+
+/// Runs a reply the chat holds already, once the one before it has let go of its process.
+async fn run_sent(
+    app: App,
+    chat: String,
+    request: RunRequest,
+    connection: Option<String>,
+    feed: Arc<Feed>,
+    cancel: CancellationToken,
+) {
+    let account = Account::of(&request, connection.clone());
+    app.state::<Sends>().watch.asked(&request);
+    // A panic ends this reply alone, which says so, as one of the reply itself does (panics.rs).
+    let ready = crate::panics::caught(async {
+        let runs = app.state::<Runs>();
+        runs.stopped(&request.run_id, &chat).await?;
+        profile(&app, &request, connection.as_deref())
+    })
+    .await;
+    let result = match ready {
+        Ok(profile) => {
+            run(
+                app.clone(),
+                profile,
+                request,
+                connection,
+                feed.clone(),
+                cancel,
+            )
+            .await
+        }
+        // It never reached its CLI: the chat's reply says why.
+        Err(error) => {
+            if let Some(record) = crate::reply_record::start(&app, &request, &feed) {
+                record.end(&Err(error.clone())).await;
+            }
+            Err(error)
+        }
+    };
+    finish(&app, &account, &feed, result);
+}
+
+/// Runs a reply under its account's profile, which the app records in its chat (reply_record.rs).
+async fn run(
+    app: App,
+    profile: crate::profiles::Profile,
+    request: RunRequest,
+    connection: Option<String>,
+    feed: Arc<Feed>,
+    cancel: CancellationToken,
+) -> Result<String, String> {
+    #[cfg(test)]
+    if let Some(stage) = app.try_state::<tests::Stage>() {
+        return stage.run(&app, request, &feed, cancel).await;
+    }
+    let reply = crate::runner::run(app, request, feed, cancel, connection);
+    crate::profiles::scope(profile, reply).await
+}
+
+/// The account profile a request runs under, its folder and settings checked.
+fn profile(
+    app: &App,
+    request: &RunRequest,
+    connection: Option<&str>,
+) -> Result<crate::profiles::Profile, String> {
+    request.validate()?;
+    crate::folders::validate_chat(app, request.location.as_ref(), connection)?;
+    let mut profile = crate::profiles::resolve(app, &request.agent.provider, connection)?;
+    profile.folder_distribution = request
+        .location
+        .as_ref()
+        .map(|location| crate::folders::environment_distribution(app, &location.environment_id))
+        .transpose()?
+        .flatten();
+    Ok(profile)
+}
+
+/// The account a reply ran on.
+pub struct Account {
+    provider: String,
+    connection: Option<String>,
+}
+
+impl Account {
+    pub fn of(request: &RunRequest, connection: Option<String>) -> Self {
+        Self {
+            provider: request.agent.provider.clone(),
+            connection,
+        }
+    }
+}
+
+/// A reply of this computer's ended, whoever asked for it: its place is free, the window that
+/// follows it hears its end, and what its chat waited to send goes.
+pub fn finish(app: &App, account: &Account, feed: &Arc<Feed>, result: Result<String, String>) {
+    let runs = app.state::<Runs>();
+    runs.forget(feed.run_id());
+    runs.2.finish(feed, result.clone());
+    crate::prune_chat_images(app);
+    let Some(sends) = app.try_state::<Sends>() else {
+        return;
+    };
+    let connection = account.connection.as_deref();
+    match &result {
+        Ok(status) if status == "complete" => {
+            sends.accounts.found(&account.provider, connection, true)
+        }
+        Err(error) if error.contains("login needs attention") => {
+            sends.accounts.found(&account.provider, connection, false)
+        }
+        _ => {}
+    }
+    if let Some(chat) = feed.conversation() {
+        sends.watch.ended(chat, feed.run_id());
+    }
+}
+
+/// A running reply's CLI is idle while background work it waits for goes on (`wait` numbers that
+/// stretch), or works again: the chat's next queued message goes to it at once (queue.rs).
+pub fn waits(app: &App, chat: &str, run: &str, wait: Option<u64>) {
+    if let Some(sends) = app.try_state::<Sends>() {
+        sends.watch.waits(chat, run, wait);
+    }
+}
+
+/// Chats changed here, by a window or by the sync, and perhaps the workspace's settings, which hold
+/// the queued messages: something of theirs may have come to send.
+pub fn changed(app: &App, chats: &[String], settings: bool) {
+    if let Some(sends) = app.try_state::<Sends>() {
+        sends.watch.changed(chats, settings);
+    }
+}
+
+/// The chats the window's workflows work in (docs/WORKFLOWS.md), which never go on by themselves,
+/// and which of them orchestrate a mission or assist with a static workflow. The app goes on with
+/// chats by itself once it knows them.
+pub fn workflow_chats(app: &App, chats: WorkflowChats) {
+    app.state::<Sends>().watch.workflows(chats);
+}
+
+/// Holds queued messages for an interface that takes them back, so that nobody sends one meanwhile,
+/// and answers those it held: one already sent, or on its way to a reply that only waits for
+/// background work, stays with its chat.
+pub async fn hold_queued(app: &App, ids: Vec<String>) -> Result<Vec<String>, String> {
+    let handle = app.clone();
+    let held = chats::change_own(app, None, true, move |_, index| {
+        let ids: std::collections::HashSet<String> = {
+            let sends = handle.state::<Sends>();
+            let waiting = queue::by_chat(index);
+            let there = waiting
+                .values()
+                .flatten()
+                .filter_map(|message| crate::relay_sync::json::id(message));
+            there
+                .filter(|id| ids.iter().any(|asked| asked == id) && !sends.watch.going(id))
+                .map(str::to_owned)
+                .collect()
+        };
+        let edited = Edited {
+            text: None,
+            index: queue::held(index, &ids),
+        };
+        Ok((edited, ids.into_iter().collect()))
+    })
+    .await?;
+    crate::reply_record::publish_now(app);
+    Ok(held.unwrap_or_default())
+}
+
+/// Runs a request an interface made itself: of a chat whose message another device sent through the
+/// relay (`job`), or of a window that does not know that the app sends. `document` is the window's
+/// document that asked: a reload before the reply joins those a window follows refuses it.
+pub async fn requested(
+    app: App,
+    request: RunRequest,
+    connection: Option<String>,
+    job: bool,
+    document: u64,
+    window: Window,
+) -> Result<String, String> {
+    let runs = app.state::<Runs>();
+    request.validate()?;
+    // A request from an app older than the image store carries its images inline: keep them
+    // and send references on, as every other request does.
+    let request = if request
+        .messages
+        .iter()
+        .flat_map(|message| &message.images)
+        .any(|image| image.data.is_some())
+    {
+        let root = crate::chat_images::root(&app)?;
+        crate::panics::spawn_blocking(move || {
+            let mut request = request;
+            crate::chat_images::store_request(&root, &mut request).map(|_| request)
+        })
+        .await
+        .map_err(|_| "Cannot keep the images of this message")??
+    } else {
+        request
+    };
+    // A request from a window or device that has not received a later rewind or file Undo
+    // must not continue the replaced history. A newer request may arrive before sync does.
+    if let Some(id) = &request.conversation_id {
+        if let Some(conversation) = crate::saved_conversation(&app, id).await {
+            if conversation.history_revision.as_u64().unwrap_or(0) > request.history_revision {
+                return Err(STALE_HISTORY.into());
+            }
+        }
+    }
+    let profile = profile(&app, &request, connection.as_deref())?;
+    let cancel = CancellationToken::new();
+    runs.begin(
+        &request.run_id,
+        request.conversation_id.as_deref(),
+        cancel.clone(),
+        request
+            .take_over
+            .as_ref()
+            .map(|target| target.run_id.as_str()),
+    )
+    .await?;
+    // What the reply reports outlives the window's document: a reload follows it again.
+    let feed = runs.open_feed(
+        document,
+        &request.run_id,
+        request.conversation_id.clone(),
+        job,
+        window,
+    )?;
+    let account = Account::of(&request, connection.clone());
+    if let Some(sends) = app.try_state::<Sends>() {
+        sends.watch.asked(&request);
+    }
+    let result = run(
+        app.clone(),
+        profile,
+        request,
+        connection,
+        feed.clone(),
+        cancel,
+    )
+    .await;
+    finish(&app, &account, &feed, result.clone());
+    result
+}

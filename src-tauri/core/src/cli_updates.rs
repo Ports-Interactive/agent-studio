@@ -196,6 +196,12 @@ fn key(provider: &str, environment_id: &str) -> String {
 }
 
 fn record(app: &App, status: Status) {
+    // An updated CLI can name newer models by the same aliases.
+    if status.phase == Phase::Updated {
+        if let Some(sends) = app.try_state::<crate::sends::Sends>() {
+            sends.accounts.forget_names();
+        }
+    }
     app.state::<CliUpdates>()
         .lock()
         .statuses

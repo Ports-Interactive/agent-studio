@@ -389,6 +389,23 @@ pub fn message_problem(message: &Value) -> Option<String> {
     message_rules(message).map(str::to_owned)
 }
 
+/// A message as the window's schema parses it, or `None` where that schema or the message's own
+/// rules refuse it.
+pub fn message(message: &Value) -> Option<Value> {
+    const HELD: [&str; 5] = ["id", "role", "blocks", "status", "createdAt"];
+    let fields = message.as_object()?;
+    if HELD.iter().any(|name| !fields.contains_key(*name)) || message_problem(message).is_some() {
+        return None;
+    }
+    let rules = &schemas().as_ref().ok()?.fields;
+    Some(Value::Object(
+        fields
+            .iter()
+            .filter_map(|(name, value)| Some((name.clone(), rules.get(name)?.parsed(value))))
+            .collect(),
+    ))
+}
+
 /// What names an item of a list, for telling whether one is named twice.
 type Key<'a> = &'a dyn Fn(&Value) -> Option<String>;
 
@@ -560,6 +577,23 @@ mod tests {
         let mut other = reply;
         other["steering"] = json!([{"id": "d0000000-0000-4000-8000-000000000000", "text": "x", "runId": CHAT, "sequence": 1}]);
         assert!(conversation_problem(&chat(json!([other]))).is_some());
+    }
+
+    #[test]
+    fn a_message_is_taken_as_the_window_parses_it() {
+        let said = json!({
+            "id": MESSAGE, "role": "user", "blocks": [{"type": "markdown", "text": "Hi", "later": 1}],
+            "status": "complete", "createdAt": "2026-12-20T00:00:00.000Z", "laterField": {"any": 1},
+        });
+        let taken = message(&said).unwrap();
+        assert_eq!(taken["blocks"], json!([{"type": "markdown", "text": "Hi"}]));
+        assert!(taken.get("laterField").is_none());
+        let mut undated = said.clone();
+        undated.as_object_mut().unwrap().remove("createdAt");
+        assert!(message(&undated).is_none());
+        let mut unnamed = said;
+        unnamed["id"] = "no-id".into();
+        assert!(message(&unnamed).is_none());
     }
 
     #[test]

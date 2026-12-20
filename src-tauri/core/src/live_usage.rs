@@ -128,6 +128,15 @@ impl LiveUsage {
             })
             .unwrap_or_default()
     }
+    /// What an account's chats last reported of it.
+    pub fn latest(&self, connection: &str, provider: &str) -> Option<Update> {
+        self.updates
+            .lock()
+            .ok()?
+            .get(connection)
+            .filter(|update| update.snapshot.provider == provider)
+            .cloned()
+    }
     /// What a line of this profile's chat process changes about its account.
     fn observe(&self, profile: &Profile, provider: &str, value: &Value, at: u64) -> Option<Update> {
         if self.own_sign_in(profile, value) {

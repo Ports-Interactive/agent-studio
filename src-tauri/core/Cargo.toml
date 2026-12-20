@@ -17,6 +17,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 regex = "1"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+# When a usage limit resets, in the time zone the provider names (sends/limits.rs). It brings the
+# zones on Windows, which has none of its own under their names.
+jiff = "0.2"
 toml = "0.9"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "fs", "process", "io-util", "time", "sync", "macros", "net"] }
 tokio-util = { version = "0.7", features = ["rt"] }

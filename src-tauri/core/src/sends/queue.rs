@@ -1,0 +1,294 @@
+//! The messages written while a reply still runs (`queuedMessages`), which the app sends once that
+//! reply ends, by the rules of src/lib/queue.ts: the window followed them until ticket 5 of
+//! docs/RUST-MIGRATION.md, and still lists each chat's queue, adds to it and takes messages back.
+//! Change both together.
+use crate::relay_sync::json::{get, list, same_opt, text, truthy};
+use serde_json::{Map, Value};
+use std::collections::{HashMap, HashSet};
+
+/// The workspace's field that holds every chat's queued messages.
+pub const FIELD: &str = "queuedMessages";
+
+/// Each chat's queued messages, in the order they were queued (`queuesByChat`).
+pub fn by_chat(index: &Map<String, Value>) -> HashMap<String, Vec<Value>> {
+    let mut messages: Vec<&Value> = index
+        .get(FIELD)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .collect();
+    messages.sort_by_key(|message| (text(message, "at"), text(message, "id")));
+    let mut queues: HashMap<String, Vec<Value>> = HashMap::new();
+    for message in messages {
+        if let Some(chat) = text(message, "conversationId") {
+            queues
+                .entry(chat.to_owned())
+                .or_default()
+                .push(message.clone());
+        }
+    }
+    queues
+}
+
+/// The workspace's settings without these queued messages, as they are sent, or none when it holds
+/// none of them.
+pub fn without(index: &Map<String, Value>, ids: &[&str]) -> Option<Map<String, Value>> {
+    let queue = index.get(FIELD)?.as_array()?;
+    let kept: Vec<Value> = queue
+        .iter()
+        .filter(|message| !text(message, "id").is_some_and(|id| ids.contains(&id)))
+        .cloned()
+        .collect();
+    (kept.len() != queue.len()).then(|| with(index, kept))
+}
+
+/// The workspace's settings with these queued messages held, which wait for someone to take them
+/// back, or none when none of them still goes by itself.
+pub fn held(index: &Map<String, Value>, ids: &HashSet<String>) -> Option<Map<String, Value>> {
+    let queue = index.get(FIELD)?.as_array()?;
+    let mut changed = false;
+    let messages: Vec<Value> = queue
+        .iter()
+        .map(|message| {
+            let mut message = message.clone();
+            if text(&message, "id").is_some_and(|id| ids.contains(id)) && !is_held(&message) {
+                message["held"] = true.into();
+                changed = true;
+            }
+            message
+        })
+        .collect();
+    changed.then(|| with(index, messages))
+}
+
+fn with(index: &Map<String, Value>, messages: Vec<Value>) -> Map<String, Value> {
+    let mut index = index.clone();
+    index.insert(FIELD.into(), Value::Array(messages));
+    index
+}
+
+/// Whether the workspace still queues this message and lets it go by itself.
+pub fn waits(index: &Map<String, Value>, id: &str) -> bool {
+    index
+        .get(FIELD)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|message| text(message, "id") == Some(id) && !is_held(message))
+}
+
+pub fn is_held(message: &Value) -> bool {
+    truthy(message.get("held"))
+}
+
+/// Whether a queued message's mentions may go with the chat's account (`mentionsFit`).
+pub fn mentions_fit(message: &Value, connection: Option<&str>) -> bool {
+    list(message, "mentions").is_empty()
+        || get(message, "mentionConnectionId").and_then(Value::as_str) == connection
+}
+
+/// What a chat's queue does now.
+#[derive(Debug, PartialEq)]
+pub enum Step {
+    /// The reply it waited for completed: its oldest message goes.
+    Send(Box<Value>),
+    /// That reply stopped or failed, or mentions were chosen for another account: these messages
+    /// wait for the device that queued each to take it back.
+    Hold(HashSet<String>),
+    Wait,
+}
+
+/// What a chat's queue does now (`queueStep`), from its oldest message still waiting: `last` is the
+/// chat's last message, `connection` the account its next message goes to.
+pub fn step(
+    last: Option<&Value>,
+    connection: Option<&str>,
+    waiting: &[Value],
+    running: bool,
+) -> Step {
+    let open: Vec<&Value> = waiting.iter().filter(|message| !is_held(message)).collect();
+    let ids = |messages: &[&Value]| {
+        messages
+            .iter()
+            .filter_map(|message| text(message, "id"))
+            .map(str::to_owned)
+            .collect()
+    };
+    if open.is_empty() || running {
+        return Step::Wait;
+    }
+    let completed = last.is_some_and(|last| {
+        text(last, "role") == Some("assistant") && text(last, "status") == Some("complete")
+    });
+    if !completed {
+        return Step::Hold(ids(&open));
+    }
+    let misfit: Vec<&Value> = open
+        .iter()
+        .copied()
+        .filter(|message| !mentions_fit(message, connection))
+        .collect();
+    if !misfit.is_empty() {
+        return Step::Hold(ids(&misfit));
+    }
+    Step::Send(Box::new(open[0].clone()))
+}
+
+/// Whether a running reply of a chat with `settings` gives its process to the next message while it
+/// waits for background work (`takeOverTarget`): a Claude reply of the same account and launch
+/// settings, since other settings need a process of their own, which would end that work.
+pub fn hands_over(reply: &Value, settings: &Value) -> bool {
+    text(reply, "role") == Some("assistant")
+        && text(reply, "status") == Some("running")
+        && text(reply, "runId").is_some()
+        && !truthy(reply.get("compact"))
+        && get(reply, "settings").is_some_and(|ran| {
+            text(ran, "provider") == Some("claude") && same_process(ran, settings)
+        })
+}
+
+/// Whether a Claude reply with `next` settings keeps the process of one with `previous` ones
+/// (`sameProcess`): the model and thinking budget change in the running process.
+fn same_process(previous: &Value, next: &Value) -> bool {
+    let flag = |settings: &Value, name: &str| truthy(settings.get(name));
+    let written = |settings: &Value, name: &str| text(settings, name).unwrap_or("").to_owned();
+    [
+        "provider",
+        "connectionId",
+        "reasoning",
+        "fastMode",
+        "autoCompactTokens",
+    ]
+    .iter()
+    .all(|name| same_opt(previous.get(*name), next.get(*name)))
+        && flag(previous, "planMode") == flag(next, "planMode")
+        && ["fallbackModel", "outputSchema"]
+            .iter()
+            .all(|name| written(previous, name) == written(next, name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn queued(id: &str, chat: &str, at: &str) -> Value {
+        json!({"id": id, "conversationId": chat, "text": id, "from": "pc", "at": at})
+    }
+    fn index(messages: &[Value]) -> Map<String, Value> {
+        let Value::Object(index) = json!({"version": 3, "queuedMessages": messages}) else {
+            unreachable!()
+        };
+        index
+    }
+    fn ids(found: &[&str]) -> HashSet<String> {
+        found.iter().map(|id| id.to_string()).collect()
+    }
+
+    #[test]
+    fn each_chat_has_its_own_queue_in_the_order_it_was_written() {
+        let index = index(&[
+            queued("b", "one", "2026-12-20T10:00:01.000Z"),
+            queued("z", "two", "2026-12-20T10:00:00.000Z"),
+            queued("a", "one", "2026-12-20T10:00:00.000Z"),
+        ]);
+        let queues = by_chat(&index);
+        let names: Vec<_> = queues["one"].iter().map(|m| m["id"].clone()).collect();
+        assert_eq!(names, ["a", "b"]);
+        assert_eq!(queues["two"].len(), 1);
+        assert!(by_chat(&Map::new()).is_empty());
+        let sent = without(&index, &["a"]).unwrap();
+        assert_eq!(by_chat(&sent)["one"].len(), 1);
+        assert!(!waits(&sent, "a") && waits(&sent, "b"));
+        assert!(without(&index, &["other"]).is_none());
+        let kept = held(&index, &ids(&["a", "b"])).unwrap();
+        assert!(!waits(&kept, "a") && waits(&kept, "z"));
+        assert!(held(&kept, &ids(&["a"])).is_none());
+    }
+
+    #[test]
+    fn the_oldest_message_goes_once_the_reply_it_waited_for_completed() {
+        let waiting = [queued("a", "c", "1"), queued("b", "c", "2")];
+        let reply = |status: &str| json!({"role": "assistant", "status": status});
+        let next = |last: &Value, running: bool| step(Some(last), None, &waiting, running);
+        assert_eq!(
+            next(&reply("complete"), false),
+            Step::Send(Box::new(waiting[0].clone()))
+        );
+        assert_eq!(next(&reply("complete"), true), Step::Wait);
+        for status in ["cancelled", "error"] {
+            assert_eq!(next(&reply(status), false), Step::Hold(ids(&["a", "b"])));
+        }
+        assert_eq!(
+            next(&json!({"role": "user", "status": "complete"}), false),
+            Step::Hold(ids(&["a", "b"]))
+        );
+        assert_eq!(
+            step(None, None, &waiting, false),
+            Step::Hold(ids(&["a", "b"]))
+        );
+        assert_eq!(step(Some(&reply("complete")), None, &[], false), Step::Wait);
+        let mut kept = waiting.clone();
+        kept[0]["held"] = true.into();
+        assert_eq!(
+            step(Some(&reply("complete")), None, &kept, false),
+            Step::Send(Box::new(waiting[1].clone()))
+        );
+    }
+
+    #[test]
+    fn mentions_chosen_for_another_account_wait_for_their_writer() {
+        let mut message = queued("a", "c", "1");
+        message["mentions"] = json!([{"kind": "file", "name": "a", "path": "/a", "token": "@a"}]);
+        message["mentionConnectionId"] = "one".into();
+        let done = json!({"role": "assistant", "status": "complete"});
+        let waiting = [message.clone(), queued("b", "c", "2")];
+        assert_eq!(
+            step(Some(&done), Some("two"), &waiting, false),
+            Step::Hold(ids(&["a"]))
+        );
+        assert_eq!(
+            step(Some(&done), Some("one"), &waiting, false),
+            Step::Send(Box::new(message))
+        );
+    }
+
+    #[test]
+    fn a_waiting_reply_hands_over_only_to_the_settings_its_process_serves() {
+        let settings = json!({"provider": "claude", "connectionId": "one", "model": "opus", "reasoning": "high", "instructions": ""});
+        let reply =
+            json!({"role": "assistant", "status": "running", "runId": "r", "settings": settings});
+        assert!(hands_over(&reply, &settings));
+        let with = |name: &str, value: Value| {
+            let mut next = settings.clone();
+            next[name] = value;
+            next
+        };
+        // The model and thinking budget change in the running process.
+        assert!(hands_over(&reply, &with("model", json!("sonnet"))));
+        assert!(hands_over(&reply, &with("maxThinkingTokens", json!(4000))));
+        assert!(hands_over(&reply, &with("planMode", json!(false))));
+        for (name, value) in [
+            ("connectionId", json!("two")),
+            ("reasoning", json!("max")),
+            ("planMode", json!(true)),
+            ("fastMode", json!(false)),
+            ("fallbackModel", json!("haiku")),
+            ("outputSchema", json!("{}")),
+            ("autoCompactTokens", json!(1)),
+        ] {
+            assert!(!hands_over(&reply, &with(name, value)), "{name}");
+        }
+        let changed = |name: &str, value: Value| {
+            let mut reply = reply.clone();
+            reply[name] = value;
+            reply
+        };
+        assert!(!hands_over(&changed("compact", json!(true)), &settings));
+        assert!(!hands_over(
+            &changed("status", json!("complete")),
+            &settings
+        ));
+        assert!(!hands_over(&changed("settings", Value::Null), &settings));
+    }
+}

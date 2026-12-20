@@ -174,6 +174,15 @@ impl Records {
         }
     }
 
+    /// Saves what the running reply `run` recorded until now, for a message that takes it over and
+    /// reads it as it stands (sends.rs).
+    pub(crate) async fn flush(&self, run: &str) {
+        let record = lock(&self.running).get(run).cloned();
+        if let Some(record) = record {
+            record.save().await;
+        }
+    }
+
     /// Whether the chat `chat` holds a reply this app records or recorded.
     pub fn holds(&self, chat: &str) -> bool {
         lock(&self.recorded).contains_key(chat)
@@ -335,8 +344,12 @@ impl Record {
 
     /// An event of the reply, as its window receives it.
     pub fn event(self: &Arc<Self>, event: &RunEvent) {
-        if let Ok(event) = serde_json::to_value(event) {
-            self.take(event, false);
+        if let Ok(value) = serde_json::to_value(event) {
+            self.take(value, false);
+        }
+        // A queued message may go to a reply that only waits for background work (sends.rs).
+        if let RunEvent::BackgroundWait { wait } = event {
+            crate::sends::waits(&self.app, &self.chat, &self.run, *wait);
         }
     }
 
@@ -407,7 +420,7 @@ impl Record {
     }
 
     /// Saves the message into its chat, if it changed and the chat holds it.
-    async fn save(self: &Arc<Self>) {
+    pub(crate) async fn save(self: &Arc<Self>) {
         let _one = self.saving.lock().await;
         let record = self.clone();
         let started = Instant::now();
@@ -545,7 +558,7 @@ fn now() -> String {
 
 /// Asks the sync to send what changed now, for a reply's question, a message to the reader or
 /// its end, which the window asked the relay for at once.
-fn publish_now(app: &App) {
+pub(crate) fn publish_now(app: &App) {
     let linked = app
         .try_state::<crate::relay::Relay>()
         .is_some_and(|relay| relay.link().is_some());

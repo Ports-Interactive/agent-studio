@@ -19,7 +19,8 @@ entry adds what those pickers hold now, or runs it once more when it is there al
 has its count (− and +, ×N; at 0 it goes), so a comparison of three models, of one model at three
 reasoning levels, or of one model five times, takes a few clicks. One at a time starts each
 run once the one before it ended, for comparisons of time where runs side by side would slow each
-other's builds and tests; by default they all start at once. Send needs two runs or more.
+other's builds and tests; the app starts it itself, so a comparison goes on with no window
+(`next_run` in `src-tauri/core/src/sends/watch.rs`). By default they all start at once. Send needs two runs or more.
 
 Each run is a chat of its own, made with the comparison: the same message (text and images), its
 own settings and account, and the computer and folder the new chat chose. Nothing else differs:

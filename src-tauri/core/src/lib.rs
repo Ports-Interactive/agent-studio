@@ -48,6 +48,7 @@ pub mod runner;
 pub mod runtime;
 pub mod saved;
 pub mod screens;
+pub mod sends;
 pub mod sent;
 pub mod server;
 pub mod shared_context;
@@ -98,6 +99,7 @@ pub fn manage_states(app: &App) {
     app.manage(relay::Relay::default());
     app.manage(relay_sync::Sync::default());
     app.manage(reply_record::Records::default());
+    app.manage(sends::Sends::default());
     app.manage(usage::UsageState::default());
     app.manage(live_usage::LiveUsage::default());
     app.manage(background_work::Registry::default());

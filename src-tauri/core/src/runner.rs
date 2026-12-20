@@ -16,6 +16,11 @@ use tokio_util::sync::CancellationToken;
 /// A request a document asked for just before the window reloaded, which no document follows.
 pub const RELOADED: &str =
     "This response was interrupted when the app reloaded. Retry from the current window.";
+/// Another reply of the conversation runs, and nobody stopped it.
+pub const BUSY: &str = "This conversation is already responding. Stop it or wait for it to finish.";
+const STOPPING: &str = "The previous response is still stopping. Try again in a moment.";
+/// How long a reply waits for the one before it, stopped, to let go of its process.
+const STOPPING_WAIT: Duration = Duration::from_secs(20);
 /// A reply or file Undo this app owns, with the conversation it belongs to.
 pub struct Run {
     pub conversation: Option<String>,
@@ -76,7 +81,7 @@ impl Runs {
         after: Option<&str>,
     ) -> Result<(), String> {
         let generation = self.1.load(Ordering::SeqCst);
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        let deadline = tokio::time::Instant::now() + STOPPING_WAIT;
         loop {
             {
                 let mut active = self.0.lock().map_err(|_| "Run registry lock failed")?;
@@ -108,10 +113,7 @@ impl Runs {
                     .values()
                     .any(|run| same(run) && !run.cancel.is_cancelled())
                 {
-                    return Err(
-                        "This conversation is already responding. Stop it or wait for it to finish."
-                            .into(),
-                    );
+                    return Err(BUSY.into());
                 }
                 if !active.values().any(same) {
                     active.insert(
@@ -125,12 +127,73 @@ impl Runs {
                 }
             }
             if tokio::time::Instant::now() >= deadline {
-                return Err(
-                    "The previous response is still stopping. Try again in a moment.".into(),
-                );
+                return Err(STOPPING.into());
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+
+    /// Admits a reply the app sends (sends.rs) at once, or refuses it (`BUSY`) while another of the
+    /// conversation runs. One that was stopped may still be letting go of its process, which
+    /// `stopped` waits for, so nobody else is admitted between the two.
+    pub fn reserve(
+        &self,
+        id: &str,
+        conversation: &str,
+        cancel: CancellationToken,
+    ) -> Result<(), String> {
+        let mut active = self.0.lock().map_err(|_| "Run registry lock failed")?;
+        let runs = |run: &Run| {
+            run.conversation.as_deref() == Some(conversation) && !run.cancel.is_cancelled()
+        };
+        if active.contains_key(id) || active.values().any(runs) {
+            return Err(BUSY.into());
+        }
+        active.insert(
+            id.into(),
+            Run {
+                conversation: Some(conversation.into()),
+                cancel,
+            },
+        );
+        Ok(())
+    }
+
+    /// Waits until the replies of the conversation before the reserved reply `id` have let go of
+    /// their processes.
+    pub async fn stopped(&self, id: &str, conversation: &str) -> Result<(), String> {
+        let deadline = tokio::time::Instant::now() + STOPPING_WAIT;
+        loop {
+            let left = self
+                .0
+                .lock()
+                .map_err(|_| "Run registry lock failed")?
+                .iter()
+                .any(|(other, run)| {
+                    other != id && run.conversation.as_deref() == Some(conversation)
+                });
+            if !left {
+                return Ok(());
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(STOPPING.into());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// The runs of a conversation now, each with whether it was stopped.
+    pub fn of(&self, conversation: &str) -> Vec<(String, bool)> {
+        self.0
+            .lock()
+            .map(|active| {
+                active
+                    .iter()
+                    .filter(|(_, run)| run.conversation.as_deref() == Some(conversation))
+                    .map(|(id, run)| (id.clone(), run.cancel.is_cancelled()))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Admits the reply `id` that takes over a turn the conversation's parked CLI began by itself

@@ -229,6 +229,16 @@ import {
 } from './light-chats';
 import { withSavedWork } from './kept-work';
 import {
+  begunReplySchema,
+  createWithheld,
+  queuedWaitsSchema,
+  sendAnswerSchema,
+  type BegunReply,
+  type SendAnswer,
+  type SendAsk,
+  type WorkflowChats,
+} from './app-sends';
+import {
   initialWorkspace,
   providerIds,
   restoreWorkspace,
@@ -1718,10 +1728,16 @@ export async function abandonedReplies(
       if (deadRunHere((fleet ??= runtime.fleet()), conversation, message))
         found.push({ conversation, message });
     }
+  // One this computer's app began by itself runs here before this window follows it.
+  const runs =
+    appSends && found.length
+      ? new Set((await liveRuns()).filter((run) => !run.ended).map((run) => run.runId))
+      : undefined;
   const checked = new Set<string>();
   const abandoned: { conversationId: string; messageId: string }[] = [];
   for (const { conversation, message } of found) {
     const runId = message.runId!;
+    if (runs?.has(runId)) continue;
     checked.add(runId);
     const job = await relayRaw('GET', `v1/jobs/${runId}`);
     if (generation !== relayGeneration) return [];
@@ -4679,6 +4695,10 @@ export async function loadWorkspace(
 ): Promise<Workspace> {
   const saved = desktop() ? await readSavedWorkspace() : undefined;
   if (!saved?.value) return initialWorkspace();
+  // A reply the app began by itself while the chats were read runs on as well.
+  if (appSends)
+    for (const run of await liveRuns().catch((): LiveRun[] => []))
+      if (!live.some((known) => known.runId === run.runId)) live.push(run);
   const following = new Set(live.map((run) => run.runId));
   const changed = new Set<string>();
   // A restarted server interrupts only the replies it ran; other computers' replies run on. A
@@ -4816,6 +4836,83 @@ export async function askRecordsReplies(): Promise<boolean> {
     () => false,
   );
   return appRecords;
+}
+// Whether this computer's app starts the replies of its chats itself, as it says by answering
+// `app_sends_messages` (src-tauri/core/src/sends.rs, docs/RUST-MIGRATION.md): the window then asks it
+// to send (`sendMessage`), and leaves it what its chats wait to send. An app that does not know the
+// question, as the browser tests' mocks, leaves sending to the window.
+let appSends = false;
+/** Whether this computer's app starts the replies of its chats, rather than this window. */
+export const appSendsMessages = () => appSends;
+/** Asks this computer's app whether it starts the replies of its chats. */
+export async function askSendsMessages(): Promise<boolean> {
+  appSends = false;
+  if (!desktop()) return false;
+  appSends = await invoke<unknown>('app_sends_messages').then(
+    (answer) => answer === true,
+    () => false,
+  );
+  return appSends;
+}
+const withheld = createWithheld();
+/**
+ * Leaves these messages of a chat, which the app is asked to add, out of this window's changes of
+ * it, or with none named no longer does (src/lib/app-sends.ts).
+ */
+export function withholdMessages(chatId: string, messageIds?: Iterable<string>) {
+  if (messageIds) withheld.hold(chatId, messageIds);
+  else withheld.release(chatId);
+}
+/**
+ * Asks this computer's app to add a message and the reply that answers it to a chat as it is saved,
+ * and to start the reply, which the window then follows by its run (`followRun`).
+ */
+export async function sendMessage(ask: SendAsk): Promise<SendAnswer> {
+  return sendAnswerSchema.parse(await invoke<unknown>('send_message', { ask }));
+}
+/**
+ * Holds queued messages for this window to take back, and returns those it held: one the app sent
+ * meanwhile is in its chat.
+ */
+export async function holdQueuedHere(ids: string[]): Promise<string[]> {
+  return z.array(z.string()).parse(await invoke<unknown>('hold_queued', { ids }));
+}
+/** Tells this computer's app which chats this window's workflows work in. */
+export async function tellWorkflowChats(chats: WorkflowChats): Promise<void> {
+  if (appSends) await invoke('workflow_chats', { chats });
+}
+/**
+ * Hears the replies this computer's app begins by itself, whose chats it saved already, and why a
+ * queued message waits for a reply that only waits for background work.
+ */
+export function watchBegunReplies(
+  began: (reply: BegunReply) => void,
+  waits: (conversationId: string, reason: string) => void,
+): () => void {
+  if (!desktop()) return () => {};
+  let stopped = false;
+  const stops: (() => void)[] = [];
+  const hear = (event: string, receive: (payload: unknown) => void) =>
+    void listen<unknown>(event, ({ payload }) => {
+      if (!stopped) receive(payload);
+    })
+      .then((stop) => {
+        if (stopped) stop();
+        else stops.push(stop);
+      })
+      .catch(() => {});
+  hear('studio-reply', (payload) => {
+    const read = begunReplySchema.safeParse(payload);
+    if (read.success) began(read.data);
+  });
+  hear('studio-queued-waits', (payload) => {
+    const read = queuedWaitsSchema.safeParse(payload);
+    if (read.success) waits(read.data.conversationId, read.data.reason);
+  });
+  return () => {
+    stopped = true;
+    for (const stop of stops) stop();
+  };
 }
 // The replies of each chat that the app records as they run: a change of the chat leaves each out
 // once the app holds it, since the app holds it as it records it.
@@ -4957,7 +5054,8 @@ export async function saveWorkspace(
             })();
       const changes = (function* () {
         for (const each of made) {
-          const change = changeOf(each, reach === 'whole');
+          // Without the messages the app was asked to add, which its answer brings.
+          const change = changeOf(withheld.without(each), reach === 'whole');
           if (change) yield change;
         }
       })();

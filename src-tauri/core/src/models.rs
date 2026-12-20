@@ -43,6 +43,20 @@ pub struct ModelInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     persistent_detail: Option<String>,
 }
+impl ModelInfo {
+    /// What the CLI knows the model by, and what it calls it.
+    pub(crate) fn named(&self) -> (&str, &str) {
+        (&self.id, &self.name)
+    }
+    #[cfg(test)]
+    pub(crate) fn of(id: &str, name: &str) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            ..Self::default()
+        }
+    }
+}
 /// The reasoning effort Codex names its Persistent mode by, in its catalog and in a turn.
 pub const PERSISTENT: &str = "persistent";
 /// A line a CLI's catalog gives to show, when it holds nothing but text.
@@ -192,7 +206,7 @@ fn without_context(model: &str) -> &str {
 /// a provider prefix (`us.anthropic.`), snapshot date or context suffix (`[1m]`). Any other
 /// ID, such as a gateway's own model, keeps its spelling. `formatModelName` in
 /// `src/lib/replies.ts` names reported models the same way.
-fn claude_name(model: &str) -> String {
+pub(crate) fn claude_name(model: &str) -> String {
     let named = || {
         let base = model.split(['[', '@', ':']).next()?;
         let mut parts: Vec<&str> = base[base.find("claude-")? + "claude-".len()..]

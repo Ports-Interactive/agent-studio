@@ -977,6 +977,94 @@ it('counts and alerts over HTTP by what computers say of their monitors, never b
   await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
   expect(JSON.parse(send.mock.calls[2][1]).conversationId).toBe(swept.conversations[0].id);
 });
+it('leaves the end of a started chat to the chat that started it, and alerts for what it asks', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'studio-push-started-'));
+  const token = 'synthetic-notification-pairing-key';
+  const send = vi.fn(async (_subscription: unknown, _payload: string) => {});
+  let time = Date.now();
+  const server = createRelay({ directory, token, pushSender: send, now: () => time });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  cleanup.push(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const actor = crypto.randomUUID();
+  const pair = await fetch(url + '/v1/browser-session', {
+    method: 'POST',
+    headers: { origin: url },
+    body: JSON.stringify({ token, environmentId: actor }),
+  });
+  const phone = {
+    cookie: pair.headers.get('set-cookie')!.split(';')[0],
+    origin: url,
+    'x-environment-id': actor,
+  };
+  const body = JSON.stringify(subscription());
+  expect((await fetch(url + '/v1/push', { method: 'PUT', headers: phone, body })).status).toBe(200);
+  const computer = { authorization: `Bearer ${token}`, 'x-environment-id': crypto.randomUUID() };
+  const write = async (change: (value: ReturnType<typeof workspace>) => void) => {
+    const state = await (await fetch(url + '/v1/state', { headers: computer })).json();
+    change(state.workspace);
+    const sent = JSON.stringify({ revision: state.revision, workspace: state.workspace });
+    const put = { method: 'PUT', headers: computer, body: sent };
+    expect((await fetch(url + '/v1/state', put)).status).toBe(200);
+  };
+  // What reached the phone once the hold for a computer passed.
+  const alerted = async () => {
+    time += 20_001;
+    await write(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return send.mock.calls.splice(0).map((call) => {
+      const { conversationId, kind, pendingCount } = JSON.parse(call[1]);
+      return { conversationId, kind, pendingCount };
+    });
+  };
+  const starter = workspace('running').conversations[0];
+  const asked = (status: Message['status'] = 'complete', more: Partial<Message> = {}) => {
+    const chat = workspace(status).conversations[0];
+    const { id, runId, ...reply } = chat.messages[0];
+    return {
+      ...chat,
+      startedBy: { chatId: starter.id },
+      messages: [
+        {
+          ...reply,
+          id: crypto.randomUUID(),
+          role: 'user' as const,
+          status: 'complete' as const,
+          senders: [{ chatId: starter.id, name: starter.title }],
+        },
+        { ...reply, id, runId, ...more },
+      ],
+    };
+  };
+  await write((value) => value.conversations.push(starter, asked()));
+  expect(await alerted()).toEqual([]);
+  const question = {
+    id: crypto.randomUUID(),
+    revision: 1,
+    status: 'pending' as const,
+    questions: [
+      { id: 'q', header: 'Scope', question: 'Which part?', multiSelect: false, options: [] },
+    ],
+  };
+  const asking = asked('running', { questions: [question] });
+  await write((value) => value.conversations.push(asking));
+  expect(await alerted()).toEqual([
+    { conversationId: asking.id, kind: 'attention', pendingCount: 1 },
+  ]);
+  // Once its starter is put away nobody goes on with it, so its end is news.
+  const put = asked();
+  await write((value) => {
+    value.conversations.find((c) => c.id === starter.id)!.archived = true;
+    value.conversations.push(put);
+  });
+  expect(await alerted()).toEqual([
+    expect.objectContaining({ conversationId: put.id, kind: 'complete' }),
+  ]);
+});
 it('drops a saved alert it cannot read instead of refusing the whole file', async () => {
   const f = fixture();
   f.service.changed(emptyShared(), workspace('complete'));

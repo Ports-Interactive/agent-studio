@@ -831,6 +831,26 @@ describe('real HTTP relay', () => {
     });
     expect(await held()).toMatchObject({ archived: true, worktree });
   });
+  it('keeps which chat started a chat when an app that does not know of it uploads the chat', async () => {
+    const f = await fixture();
+    const starter = conversation('Fix the login');
+    const plain = conversation('Review the fix');
+    const startedBy = { chatId: starter.id, runId: crypto.randomUUID() };
+    const senders = [{ chatId: starter.id, name: 'Fix the login' }];
+    const work = { ...plain, startedBy, messages: [{ ...plain.messages[0], senders }] };
+    await f.call('PUT', 'state', {
+      revision: 0,
+      workspace: { ...emptyShared(), conversations: [starter, work] },
+    });
+    const held = async () =>
+      (await f.call('GET', 'state')).body.workspace.conversations.find(
+        (c: { id: string }) => c.id === work.id,
+      );
+    expect(await held()).toMatchObject({ startedBy, messages: [{ senders }] });
+    const patch = { revision: 1, upsert: [{ ...plain, title: 'Renamed there' }] };
+    expect((await f.call('POST', 'state/patch', patch)).status).toBe(200);
+    expect(await held()).toMatchObject({ title: 'Renamed there', startedBy });
+  });
   it('keeps a chat in Persistent mode, and what its agent said, when an app before it uploads the chat', async () => {
     const f = await fixture();
     const settings = {

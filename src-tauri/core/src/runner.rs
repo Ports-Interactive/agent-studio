@@ -1401,8 +1401,9 @@ async fn take_turn(
                     process.healthy = false; break Err(send_failed.into());
                 }
                 steering.insert(delivery.input.id.clone(), delivery);
-                // The CLI reads it once the running call returns: a wait for a workflow run ends.
-                questions.as_ref().unwrap().workflow.end_waits(crate::providers::workflow_calls::WAIT_INTERRUPTED);
+                // The CLI reads it once the running call returns: a wait for a workflow run or
+                // for chats its agent started ends.
+                questions.as_ref().unwrap().workflow.end_waits(crate::providers::workflow_calls::Writer::User, None);
             },
             Some(delivery) = async { match workflow_rx { Some(rx) => rx.recv().await, None => std::future::pending().await } }, if !interrupting => {
                 let q = &questions.as_ref().unwrap().workflow;
@@ -1719,8 +1720,7 @@ async fn take_turn(
             _ = async { match mail.as_mut() { Some(mail) => mail.arrives().await, None => std::future::pending().await } }, if only_waits && !interrupting => {
                 let Some(messages) = mail.as_ref().and_then(|mail| mail.take()) else { continue };
                 if waiting.take().is_none() {
-                    let text = format!("{}\n\n{messages}", crate::providers::workflow_calls::WAIT_ENDED_BY_MESSAGE);
-                    questions.as_ref().unwrap().workflow.end_waits(&text);
+                    questions.as_ref().unwrap().workflow.end_waits(crate::providers::workflow_calls::Writer::Chat, Some(&messages));
                     continue;
                 }
                 // The idle CLI begins a turn with it, after which the reply waits on.

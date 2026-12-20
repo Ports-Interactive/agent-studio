@@ -902,7 +902,7 @@ test('a run a chat starts works in the background under that chat: it alerts onl
   await expect(page.getByLabel('Message', { exact: true })).toHaveCount(0);
 });
 
-test('Settings chooses what lies under rows: everything, the chats of workflows alone, or nothing', async ({
+test('Settings chooses what lies under rows: everything, the chats alone, or nothing', async ({
   page,
 }) => {
   // Requested 2026-12-20: "Also have a option to disable this (keep as is today) or to show only
@@ -960,8 +960,8 @@ test('Settings chooses what lies under rows: everything, the chats of workflows 
     await choice.getByRole('radio', { name, exact: true }).click();
     await expect(choice.getByRole('radio', { name, exact: true })).toBeChecked();
   };
-  // Workflows: the run's chat stays under the chat, its sub-agent leaves.
-  await choose('Workflows');
+  // Chats: the run's chat stays under the chat, its sub-agent leaves.
+  await choose('Chats');
   await expect(rows).toHaveText([/^Quarter logs · Art/]);
   await expect.poll(saved).toMatchObject({ subchats: 'workflows' });
   // Off: nothing lies under any row, and the run, working in the background for the chat, leads

@@ -731,23 +731,28 @@ pub fn conflict_copy(conversation: &Value) -> Value {
     Value::Object(copy)
 }
 
-/// `sameWorktree`: copies of one chat, each with the worktree any of them names.
-fn same_worktree<'a>(copies: [Copy<'a>; 3]) -> [Copy<'a>; 3] {
-    let Some(worktree) = copies
-        .iter()
-        .flatten()
-        .find_map(|copy| get(copy, "worktree").filter(|w| truthy(Some(w))).cloned())
-    else {
-        return copies;
-    };
-    copies.map(|copy| match copy {
-        Some(copy) if !truthy(copy.get("worktree")) => {
-            let mut filled = object(&copy);
-            filled.insert("worktree".into(), worktree.clone());
-            Some(Cow::Owned(Value::Object(filled)))
-        }
-        other => other,
-    })
+/// `sameOrigin`: copies of one chat, each with what any of them names that never changes of where
+/// it came from: the worktree it works in and the chat that started it.
+fn same_origin<'a>(copies: [Copy<'a>; 3]) -> [Copy<'a>; 3] {
+    ["worktree", "startedBy"]
+        .into_iter()
+        .fold(copies, |copies, field| {
+            let Some(known) = copies
+                .iter()
+                .flatten()
+                .find_map(|copy| get(copy, field).filter(|v| truthy(Some(v))).cloned())
+            else {
+                return copies;
+            };
+            copies.map(|copy| match copy {
+                Some(copy) if !truthy(copy.get(field)) => {
+                    let mut filled = object(&copy);
+                    filled.insert(field.into(), known.clone());
+                    Some(Cow::Owned(Value::Object(filled)))
+                }
+                other => other,
+            })
+        })
 }
 
 /// `samePersistence` in src/lib/persistent-mode.ts: copies of one chat, each with the Persistent
@@ -885,7 +890,7 @@ pub fn merge(
             l.get(key).map(|&at| Cow::Borrowed(local[at])),
             r.get(key).map(|&at| Cow::Borrowed(remote[at])),
         ];
-        let [before, left, right] = same_persistence(same_worktree(copies));
+        let [before, left, right] = same_persistence(same_origin(copies));
         let (before, left, right) = (before.as_deref(), left.as_deref(), right.as_deref());
         if let (Some(left_copy), Some(received_here)) = (left, options.received) {
             if !same_opt(left, right) && received_here(key) {

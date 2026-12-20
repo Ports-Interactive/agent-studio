@@ -1953,6 +1953,7 @@ async fn another_chats_message_ends_a_wait_for_a_workflow_run() {
         connection_id: None,
         mission: None,
         emit: Arc::new(move |call| tx.send(call.tool.clone()).unwrap()),
+        reads: None,
     };
     let (reply, _events) = read_by(&broker, first, process, Some(workflow));
     assert_eq!(asked.recv().await.as_deref(), Some("workflow_status"));
@@ -1970,8 +1971,10 @@ async fn another_chats_message_ends_a_wait_for_a_workflow_run() {
         .as_str()
         .unwrap();
     assert!(
-        text.starts_with(crate::providers::workflow_calls::WAIT_ENDED_BY_MESSAGE)
-            && text.contains("(not the user): Main moved."),
+        text.starts_with(&crate::providers::workflow_calls::wait_interrupted(
+            "workflow_status",
+            crate::providers::workflow_calls::Writer::Chat
+        )) && text.contains("(not the user): Main moved."),
         "{text}"
     );
     process.kill().await;

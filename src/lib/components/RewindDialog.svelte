@@ -16,7 +16,7 @@
   // A message another chat sent, or a report of background work, is no message of the user's to
   // return to the composer.
   const yours = (m: Conversation['messages'][number]) =>
-    m.role === 'user' && !m.fromChat && !m.fromWork;
+    m.role === 'user' && !m.fromChat && !m.fromWork && !m.senders;
   let selected = $state(untrack(() => conversation.messages.findLast(yours)?.id ?? ''));
   let busy = $state(false);
   let error = $state('');

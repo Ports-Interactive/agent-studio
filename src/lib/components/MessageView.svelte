@@ -70,6 +70,7 @@
   import ProposedPlan from './ProposedPlan.svelte';
   import ImplementPlan from './ImplementPlan.svelte';
   import ElicitationForm from './ElicitationForm.svelte';
+  import StartedChats, { type StartedCard } from './StartedChats.svelte';
   import { artifactKey, messageArtifacts, recordArtifact, type Artifact } from '$lib/artifacts';
   import type { ScreenCard } from '$lib/screens';
   import type { PublishedArtifact } from '$lib/published-artifacts';
@@ -109,8 +110,11 @@
     openScreen,
     openPage,
     implementPlan,
+    startedChats = [],
   }: {
     message: Message;
+    /** The chats this reply's agent started (src/lib/started-chats.ts). */
+    startedChats?: readonly StartedCard[];
     /** Questions Claude is still writing in this reply, which this window heard. */
     questionDrafts?: QuestionDraft[];
     agent: ChatSettings;
@@ -284,13 +288,23 @@
   };
   // The chat that sent a message from another chat, when it is here to open, and its name: the
   // chat's title, else the name its session went by.
+  const from = $derived(message.fromChat ?? message.senders?.[0]);
   const senderChat = $derived.by(() => {
-    const id = message.fromChat?.chatId;
+    const id = from?.chatId;
     return id && holdChats?.opens(id) ? id : undefined;
   });
-  const sender = $derived(
-    senderChat ? holdChats!.title(senderChat) : message.fromChat?.name || 'Another chat',
+  const sender = $derived(senderChat ? holdChats!.title(senderChat) : from?.name || 'Another chat');
+  // Chats this chat's agent started that ended, whose replies it goes on with below: a quiet line
+  // for each, since the chat itself shows what it wrote.
+  const ended = $derived(
+    message.role === 'user' ? (message.senders?.filter((s) => s.result) ?? []) : [],
   );
+  const endings = {
+    complete: 'finished',
+    error: 'failed',
+    cancelled: 'stopped',
+    limited: 'stopped at a usage limit',
+  };
   // What was written a moment ago fades in: a message just sent, the reply it starts, a steer
   // the reply just took. What a chat already holds when it opens shows at once, and so does a
   // message from a computer whose clock is far from this one's.
@@ -575,9 +589,10 @@
   {#if message.status === 'cancelled' && !message.error}<p class="muted small">
       Response stopped.
     </p>{/if}
-  {#if artifacts.length || message.screens?.length || message.publishedArtifacts?.length}<div
+  {#if artifacts.length || message.screens?.length || message.publishedArtifacts?.length || startedChats.length}<div
       class="response-extras"
     >
+      {#if startedChats.length}<StartedChats chats={startedChats} />{/if}
       {#if message.publishedArtifacts?.length}<div
           class="response-screens"
           aria-label="Artifacts on claude.ai"
@@ -680,9 +695,10 @@
     message.sentBy !== 'limit' &&
     !message.idleCompact &&
     !message.fromChat &&
+    !message.senders &&
     !message.fromWork}
   class:continued={message.role === 'user' &&
-    (message.sentBy === 'limit' || !!message.idleCompact || !!message.fromWork)}
+    (message.sentBy === 'limit' || !!message.idleCompact || !!message.fromWork || ended.length > 0)}
   class:entering={fresh(message.createdAt)}
   data-testid="message"
   data-message-id={message.id}
@@ -724,9 +740,25 @@
     <p class="reply-switch work-report" data-testid="work-report">
       <Icon size={13} aria-hidden="true" /><span>{text}</span>
     </p>
-  {:else if message.role === 'user' && message.fromChat}
-    <!-- A message another chat's agent sent this chat, which its agent answers below
-         (src/lib/peer-replies.ts). -->
+  {:else if ended.length}
+    <!-- Chats its agent started brought their replies, which its agent goes on with below
+         (src/lib/started-chats.ts). -->
+    <div class="reply-switch work-report ended-chats" data-testid="ended-chats">
+      {#each ended as chat (chat.chatId)}<p>
+          <Mail size={13} aria-hidden="true" /><span
+            >{#if holdChats?.opens(chat.chatId)}<button
+                type="button"
+                class="text-button"
+                onclick={() => holdChats?.open(chat.chatId)}>{holdChats.title(chat.chatId)}</button
+              >{:else}{chat.name || 'A chat'}{/if}
+            {endings[chat.result ?? 'complete']}</span
+          >
+        </p>{/each}
+    </div>
+  {:else if message.role === 'user' && (message.fromChat || message.senders)}
+    <!-- A message another chat's agent sent this chat, which its agent answers below: one of its
+         own accord (src/lib/peer-replies.ts), or the agent that started this chat
+         (src/lib/started-chats.ts). -->
     <div class="message-avatar workflow-avatar"><Mail size={15} aria-hidden="true" /></div>
     <div class="message-content">
       <div class="message-heading">
@@ -1001,6 +1033,27 @@
   .work-report > :global(svg) {
     flex: none;
     margin-top: calc((1lh - 13px) / 2);
+  }
+  .ended-chats {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+  .ended-chats p {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin: 0;
+  }
+  .ended-chats p > :global(svg) {
+    flex-shrink: 0;
+    align-self: center;
+  }
+  .ended-chats .text-button {
+    padding: 0;
+    font-size: inherit;
+    white-space: normal;
+    text-align: left;
   }
   .work-report span {
     min-width: 0;

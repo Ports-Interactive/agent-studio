@@ -2,7 +2,8 @@ import { z } from 'zod';
 import type { Conversation } from './domain.ts';
 import { jsonEqual } from './json-equal.ts';
 import { atLimit, type LimitedChat } from './limit-resets.ts';
-import { failedLast, pendingChatCount } from './notifications.ts';
+import { asksReader, failedLast, pendingChatCount } from './notifications.ts';
+import { startedRows, withStarted, worksForStarter } from './started-chats.ts';
 
 /**
  * A comparison (docs/COMPARISONS.md): one task sent as several runs, each a chat of its own with
@@ -233,10 +234,16 @@ export function monitoredRows<C extends Chat>(
 /**
  * The pending count (`pendingChatCount`) of the chats the chat lists show: each comparison once,
  * none of `hidden`, the chats of workflows, none that Monitors keep at work (`monitored`) and none
- * a usage limit holds back at `now` (`limitedUntil`). The sidebar, the app's icon and phone pushes
- * all show it (requested 2026-12-01, after the icon also counted every chat a workflow had started).
+ * a usage limit holds back at `now` (`limitedUntil`). A chat counts once with the chats its agent
+ * started (src/lib/started-chats.ts): for itself, or for one of them that asks the user something or
+ * answered them, never for one that did its work for the chat. The sidebar, the app's icon and phone
+ * pushes all show it (requested 2026-12-01, after the icon also counted every chat a workflow had
+ * started).
  */
-export function listedPendingCount<C extends Chat & Pick<Conversation, 'archived' | 'messages'>>(
+export function listedPendingCount<
+  C extends Chat &
+    Pick<Conversation, 'archived' | 'messages' | 'startedBy'> & { createdAt?: string },
+>(
   chats: readonly C[],
   list: readonly Comparison[] | undefined,
   hidden: ReadonlySet<string>,
@@ -245,11 +252,32 @@ export function listedPendingCount<C extends Chat & Pick<Conversation, 'archived
   now = Date.now(),
 ): number {
   const rows = monitoredRows(chats, list, monitored, runStatuses);
-  return pendingChatCount(
-    listedChats(hidden.size ? chats.filter((c) => !hidden.has(c.id)) : chats, list),
-    runStatuses,
-    (c) => rows.has(c.id) || limited(c, now),
-  );
+  const held = (c: C) => rows.has(c.id) || limited(c, now);
+  const left = withStarted(hidden, chats);
+  const listed = listedChats(left.size ? chats.filter((c) => !left.has(c.id)) : chats, list);
+  const index = comparisonIndex(list);
+  const { under, hosts } = startedRows(listed, (id) => !left.has(id), {
+    row: (id) => {
+      const comparison = index.get(id);
+      return comparison ? leadChat(comparison) : id;
+    },
+  });
+  if (!hosts.size) return pendingChatCount(listed, runStatuses, held);
+  const byId = new Map(listed.map((c) => [c.id, c]));
+  const pending = (c: C) => pendingChatCount([c], runStatuses, held) > 0;
+  return listed.filter(
+    (c) =>
+      !hosts.has(c.id) &&
+      (pending(c) ||
+        under.get(c.id)?.some((id) => {
+          const started = byId.get(id);
+          return (
+            !!started &&
+            pending(started) &&
+            (asksReader(started, runStatuses) || !worksForStarter(started))
+          );
+        })),
+  ).length;
 }
 /**
  * The chats a list shows, with each comparison as one: its first run's chat, read as the whole

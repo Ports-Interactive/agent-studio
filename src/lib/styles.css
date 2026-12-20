@@ -1302,7 +1302,7 @@ pre {
 }
 /* A chat whose reply finished while you were reading elsewhere ends its row with a green dot
    until you open it. */
-.conversation-item .conversation-finished {
+:is(.conversation-item, .subchat-item) .conversation-finished {
   flex: none;
   width: 8px;
   height: 8px;
@@ -1380,7 +1380,7 @@ pre {
 /* A chat whose usage limit holds it back shows how much of that wait is left until it goes on or
    its limit resets (requested 2026-12-16), as the card of the reply that stopped does
    (LimitMark.svelte). */
-.conversation-item .conversation-limited {
+:is(.conversation-item, .subchat-item) .conversation-limited {
   flex: none;
   color: var(--warning);
 }
@@ -1590,6 +1590,29 @@ pre {
 .subchat-item:hover {
   background: var(--hover);
   color: var(--text);
+}
+/* A chat another's agent started offers Move to history at its row's end as any chat's row does. */
+.subchat-row {
+  position: relative;
+  display: flex;
+}
+.subchat-row:hover > .conversation-archive,
+.subchat-item:focus-visible + .conversation-archive {
+  opacity: 1;
+}
+.subchat-row.archivable:hover > .subchat-item,
+.subchat-row.archivable > .subchat-item:focus-visible,
+.subchat-row.archivable:has(> .conversation-archive:focus-visible) > .subchat-item {
+  padding-right: calc(8px + 24px * var(--control-scale));
+}
+@media (hover: none) {
+  .subchat-row.archivable > .subchat-item {
+    padding-right: calc(8px + 24px * var(--control-scale));
+  }
+}
+/* Those in History, beside the ones in use, show once the reader asks. */
+.subchat-more:not(:hover) {
+  color: var(--text-muted);
 }
 .subchat-item.idle:not(.current, :hover) {
   color: var(--text-muted);
@@ -4006,6 +4029,13 @@ pre {
     opacity: 1;
   }
   .sidebar .conversation-row > :is(.conversation-item, .scratch-item):not(:last-child) {
+    padding-right: 44px;
+  }
+  /* A row that can be put away is as tall as its button. */
+  .sidebar .subchat-row > .subchat-item {
+    min-height: 44px;
+  }
+  .sidebar .subchat-row.archivable > .subchat-item {
     padding-right: 44px;
   }
   .snoozed-actions button {

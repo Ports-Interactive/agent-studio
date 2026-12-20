@@ -9,10 +9,13 @@ const fromNames = (names: string) => (names ? names.split(',') : []);
 
 /**
  * The chats Monitors keep at work (src/lib/monitored-chats.ts) as a window knows them: this
- * computer's, as its app lists them, and other computers', as their heartbeats last said.
+ * computer's, as its app lists them, and other computers', as their heartbeats last said. A chat
+ * whose reply ended while chats its agent started still work for it has not finished either, and
+ * goes on by itself once they bring something (src/lib/chat-calls.ts).
  */
 export class MonitorWatch {
   #work: () => Record<string, HostBackgroundWork>;
+  #awaiting: () => Iterable<string>;
   #reports = new MonitorReports();
   #elsewhere = $state('');
   // Chats whose reply another computer completed, until its heartbeat, which a device reads after
@@ -20,7 +23,7 @@ export class MonitorWatch {
   #completed = new SvelteSet<string>();
   #here = $derived.by(() => {
     const work = this.#work();
-    return named(Object.keys(work).filter((id) => work[id].monitored));
+    return named([...Object.keys(work).filter((id) => work[id].monitored), ...this.#awaiting()]);
   });
   /** All of them, as one text that changes when they do. */
   readonly names = $derived(
@@ -30,9 +33,16 @@ export class MonitorWatch {
   /** Those another computer's Monitors keep at work. */
   readonly elsewhere: ReadonlySet<string> = $derived(new Set(fromNames(this.#elsewhere)));
 
-  /** `work` is what the app lists of this computer's chats. */
-  constructor(work: () => Record<string, HostBackgroundWork>) {
+  /**
+   * `work` is what the app lists of this computer's chats, and `awaiting` its chats that go on once
+   * chats they started have ended.
+   */
+  constructor(
+    work: () => Record<string, HostBackgroundWork>,
+    awaiting: () => Iterable<string> = () => [],
+  ) {
     this.#work = work;
+    this.#awaiting = awaiting;
   }
   /** Whether they keep the chat at work, or nothing while another computer has yet to say. */
   keeps = (id: string) => (this.#completed.has(id) ? undefined : this.chats.has(id));

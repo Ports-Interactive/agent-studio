@@ -693,6 +693,17 @@ const namedForms: Record<string, Forms> = {
     'Started a dynamic workflow',
     'Dynamic workflow',
   ],
+  // The chats its agent starts (src-tauri/core/src/providers/chat_calls.rs).
+  'Start a chat': ['Starting the chat', 'Started the chat', 'Start of the chat'],
+  'Wait for chats': ['Waiting for its chats', 'Waited for its chats', 'Wait for its chats'],
+  'List started chats': ['Listing its chats', 'Listed its chats', 'List of its chats'],
+  'Read a chat': ['Reading a chat', 'Read a chat', 'Read of a chat'],
+  'Stop a chat': ['Stopping a chat', 'Stopped a chat', 'Stop of a chat'],
+  'List accounts and models': [
+    'Listing accounts and models',
+    'Listed accounts and models',
+    'List of accounts and models',
+  ],
 };
 const iconForms: Partial<Record<ToolIconKey, Forms>> = {
   monitor: ['Watching', 'Watched', 'Watch'],

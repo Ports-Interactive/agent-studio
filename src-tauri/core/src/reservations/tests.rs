@@ -664,6 +664,19 @@ async fn a_message_ends_a_wait_and_says_where_the_computer_stands() {
     assert!(broker.deliver("ui").is_none());
 }
 
+/// A message for a chat that is not replying goes to the window, which sends it to one the asking
+/// chat started (`workflow_calls::Session::for_idle_chat`).
+#[tokio::test]
+async fn only_a_replying_chat_reads_messages_here() {
+    let broker = broker_with(vec![], None);
+    assert!(!broker.reads("ui"));
+    broker.run_started("run-ui", "ui");
+    assert!(broker.reads("ui") && broker.reads(" \"ui\" "));
+    assert!(!broker.reads("nobody"));
+    broker.run_ended("run-ui");
+    assert!(!broker.reads("ui"));
+}
+
 /// Messages chats send each other show in the window until their readers read them, so the
 /// sidebar can show each travel from its sender's row to its reader's (requested 2026-12-06).
 #[tokio::test]

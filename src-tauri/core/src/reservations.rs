@@ -1699,6 +1699,16 @@ impl Broker {
         })
     }
 
+    /// Whether the chat `name` names takes messages now: one that replies on this computer reads
+    /// them with its next tool call (`message`), and a job of a workflow or a screen never does,
+    /// which `message` says. Any other chat takes one only as its next message, which the window
+    /// sends to a chat the asking one started (`providers::chat_calls`).
+    pub fn reads(&self, name: &str) -> bool {
+        self.resolve(name).is_ok_and(|chat| {
+            is_job(&chat) || self.lock().runs.values().any(|r| r.conversation == chat)
+        })
+    }
+
     /// Whether a message waits for `conversation` to read it.
     fn has_mail(&self, conversation: &str) -> bool {
         let mut state = self.lock();

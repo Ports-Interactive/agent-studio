@@ -1,4 +1,5 @@
 import { type Conversation } from './domain';
+import { hasStarterInstructions } from './started-chats';
 
 // A fork ends at a finished reply. Never copy the user input or partial output
 // belonging to an in-flight turn, even when later malformed history exists.
@@ -53,6 +54,11 @@ export function forkConversation(source: Conversation, messageId?: string): Conv
     }
   }
   const now = new Date().toISOString();
+  const settings = structuredClone(
+    messageId ? (source.messages[end].settings ?? source.settings) : source.settings,
+  );
+  // A copy of a chat an agent started is the user's own, whose answers go back to nobody.
+  if (hasStarterInstructions(settings.instructions)) settings.instructions = '';
   return {
     id: crypto.randomUUID(),
     forked: true,
@@ -60,9 +66,7 @@ export function forkConversation(source: Conversation, messageId?: string): Conv
     forkedFrom: [source.id, ...(source.forkedFrom ?? [])],
     title: `${source.title} (fork)`,
     titleStatus: 'generated',
-    settings: structuredClone(
-      messageId ? (source.messages[end].settings ?? source.settings) : source.settings,
-    ),
+    settings,
     ...(source.location ? { location: structuredClone(source.location) } : {}),
     // Both chats go on in the source's worktree, which goes once neither is left.
     ...(source.worktree ? { worktree: structuredClone(source.worktree) } : {}),

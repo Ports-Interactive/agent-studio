@@ -121,7 +121,7 @@ Its replies read one line about it from the computer's own record, never from th
 made from as it is unless the user asks otherwise.
 
 A fork works in its source's worktree. `worktree` never changes, so a copy of the chat that comes
-back without it, through an older relay or app, gets it back (`sameWorktree` in `src/lib/sync.ts`,
+back without it, through an older relay or app, gets it back (`sameOrigin` in `src/lib/sync.ts`,
 and the relay's own).
 
 ## Removing one

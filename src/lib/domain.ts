@@ -61,6 +61,7 @@ import { pinsSchema } from './pins.ts';
 import { sidebarOrderSchema } from './sidebar-order.ts';
 import { comparisonsSchema } from './comparisons.ts';
 import { chatWorktreeSchema } from './chat-worktrees.ts';
+import { sendersSchema, startedBySchema } from './started-by.ts';
 import {
   workflowSchema,
   workflowProgressSchema,
@@ -351,6 +352,10 @@ export const messageSchema = z
     // agent answered in a reply of its own (src/lib/peer-replies.ts): a Monitor's event or end, or
     // a background command's end, which its text names.
     fromWork: fromWorkSchema.optional(),
+    // The chats whose agents wrote this message: the one that started this chat, or ones this
+    // chat's agent started, with what came of them (src/lib/started-chats.ts). Agent Studio sent it
+    // as it sends the user's, so it is replayed as theirs.
+    senders: sendersSchema.optional(),
   })
   .refine(
     (message) =>
@@ -402,6 +407,8 @@ export const conversationSchema = z.object({
   location: locationSchema.optional(),
   // The git worktree it works in, whose folder its location names.
   worktree: chatWorktreeSchema.optional(),
+  // The chat whose agent started it, under whose row the lists show it (src/lib/started-chats.ts).
+  startedBy: startedBySchema.optional(),
   archived: z.boolean().optional(),
   settings: chatSettingsSchema,
   title: z.string(),

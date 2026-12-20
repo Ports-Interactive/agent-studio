@@ -102,6 +102,7 @@
     Workflow,
     Target,
     History as HistoryIcon,
+    CornerDownRight,
     SearchX,
     Flag,
     Columns3,
@@ -281,6 +282,20 @@
   } from '$lib/workflow-model';
   import { noSubchats, placeSubchats, type PlacedRun, type Subchat } from '$lib/subchats';
   import {
+    endsForStarter,
+    runForStarter,
+    startedFrom,
+    startedRows,
+    starters,
+    standing,
+    withStarted,
+    worksForStarter,
+    type Sender,
+  } from '$lib/started-chats';
+  import { ChatCalls, endedSenders, type ChatCallsState } from '$lib/chat-calls';
+  import { reportsOf, type ChatHost, type StartSpec } from '$lib/chat-tools';
+  import type { StartedCard } from '$lib/components/StartedChats.svelte';
+  import {
     DYNAMIC_FROM_CHAT,
     ORCHESTRATOR_INSTRUCTIONS,
     STATIC_FROM_CHAT,
@@ -299,6 +314,7 @@
     notifyWorkflow,
     runScreenAction,
     saveScreenData,
+    answerWorkflowCall,
     startWorkflowCommand,
     stopScreenJob,
     workflowCommandOutcome,
@@ -777,12 +793,14 @@
   let locationGeneration = 0;
   let settingsRevision = 0;
   let collapsedGroups = $state<Record<string, boolean>>({});
-  // Rows whose sub-chats are folded away (requested 2026-12-20), by `chat:`, `run:` or
-  // `workflow:` and the row's id, kept in this window like folded folders.
-  let foldedSubchats = $state<Record<string, true>>({});
-  function foldSubchats(key: string) {
-    if (foldedSubchats[key]) delete foldedSubchats[key];
-    else foldedSubchats[key] = true;
+  // Rows whose sub-chats the reader folded away or unfolded (requested 2026-12-20), by `chat:`,
+  // `run:` or `workflow:` and the row's id, kept in this window like folded folders, and those
+  // whose sub-chats in History show beside the ones in use.
+  let foldedSubchats = $state<Record<string, boolean>>({});
+  let earlierSubchats = $state<Record<string, true>>({});
+  function foldSubchats(key: string, folded: boolean) {
+    foldedSubchats[key] = folded;
+    if (folded) delete earlierSubchats[key];
   }
   let conversationScope = $state<'active' | 'history' | 'screens'>('active');
   // Screens (docs/SCREENS.md): each computer keeps its own and lists them when asked. This window
@@ -833,12 +851,24 @@
       if (runShown(summary.id) && windowFocused()) return;
       void notifyWorkflow(summary.id, alert);
     },
+    chatCall: (call) => chatCalls.answer(call),
+    startedChats: () => workspace.conversations.flatMap((c) => (worksForStarter(c) ? [c.id] : [])),
   });
-  // A workflow's chats stay with their workflow, and a comparison's later runs with its first.
+  // The chats agents start with chat_start, as this computer follows them for the chats that
+  // started them (src/lib/chat-calls.ts, docs/CAPABILITIES.md).
+  const chatCallsState = $state<ChatCallsState>({ waits: [], unheard: {} });
+  const chatCalls = new ChatCalls({
+    state: chatCallsState,
+    host: () => (loaded && installation ? startHost : undefined),
+    answer: answerWorkflowCall,
+  });
+  // A workflow's chats, with those their agents started, stay with their workflow, and a
+  // comparison's later runs with its first.
+  const workflowChats = $derived(withStarted(workflows.chats, workspace.conversations));
   const hiddenChats = $derived(
     workspace.comparisons?.length
-      ? new Set([...workflows.chats, ...laterRuns(workspace.comparisons)])
-      : workflows.chats,
+      ? new Set([...workflowChats, ...laterRuns(workspace.comparisons)])
+      : workflowChats,
   );
   // Comparisons by the chats of their runs (src/lib/comparisons.ts, docs/COMPARISONS.md).
   const comparisonsByChat = $derived(comparisonIndex(workspace.comparisons));
@@ -1461,6 +1491,7 @@
     delete subagentViews[chat];
     replyOpens.forget(chat);
     recalls.delete(chat);
+    chatCalls.heard([chat]);
   }
   // Conversations whose reply this window is stopping.
   let stopping = $state<Record<string, boolean>>({});
@@ -2859,7 +2890,7 @@
   const recent = $derived(
     // A workflow's chats stay with their workflow, and a comparison is listed as one chat.
     listedChats(workspace.conversations, workspace.comparisons)
-      .filter((c) => !workflows.chats.has(c.id))
+      .filter((c) => !workflowChats.has(c.id))
       .filter((c) =>
         `${c.title} ${providers[c.settings.provider].name} ${c.location?.path ?? ''} ${c.worktree?.folder ?? ''} ${computers.find((computer) => computer.id === (c.location ? locationComputerId(c.location) : ''))?.name ?? ''}`
           .toLowerCase()
@@ -2888,9 +2919,39 @@
   const pinsByChat = $derived(pinIndex(workspace.pins));
   // Where chats, folders and computers were moved by hand.
   const sidebarPlaces = $derived(orderIndex(workspace.sidebarOrder));
+  // Chats agents started lie under the row of the chat they were started for, but for pinned ones,
+  // which stand among the pins (src/lib/started-chats.ts). With nothing listed under rows
+  // (Settings → Appearance), each has a row of its own.
+  const startedPlaces = $derived.by(() => {
+    if (appearance.settings.subchats === 'off') return startedRows([], () => false);
+    const listed = new Set(recent.map((c) => c.id));
+    return startedRows(workspace.conversations, (id) => listed.has(id), {
+      alone: (id) => pinsByChat.has(id) || hiddenChats.has(id),
+      row: rowChat,
+    });
+  });
+  /** The chat whose row stands for a chat: a comparison's first run for each of its runs. */
+  const rowChat = (id: string) => {
+    const compared = comparisonsByChat.get(id);
+    return compared ? leadChat(compared) : id;
+  };
+  const noStarted: Conversation[] = [];
+  /** The chats a row lists under it as started for its chat, the oldest first. */
+  const startedUnder = (id: string): Conversation[] =>
+    startedPlaces.under.get(id)?.flatMap((chat) => conversationsById.get(chat) ?? []) ?? noStarted;
+  /** Whether a chat's running reply waits for the user's answer. */
+  const asksNow = (c: Conversation) => standing(c) === 'asking';
+  const topChats = $derived(
+    startedPlaces.hosts.size ? recent.filter((c) => !startedPlaces.hosts.has(c.id)) : recent,
+  );
+  /** The chats agents started for a chat and for those, the oldest first. */
+  const startedOf = (id: string) =>
+    startedFrom(id, starters(workspace.conversations)).flatMap(
+      (chat) => conversationsById.get(chat) ?? [],
+    );
   const conversationGroups = $derived(
     groupConversations(
-      recent,
+      topChats,
       workspace.fleet,
       installation,
       sidebarScratches,
@@ -2967,7 +3028,10 @@
     (activeId === c.id || (!!activeComparison && leadChat(activeComparison) === c.id));
   // The chats Monitors keep at work, which have not finished though their replies completed
   // (src/lib/monitored-chats.ts), and as their rows name them.
-  const monitored = new MonitorWatch(() => hostBackground);
+  const monitored = new MonitorWatch(
+    () => hostBackground,
+    () => awaitingStarted,
+  );
   const monitoredList = $derived(
     monitoredRows(workspace.conversations, workspace.comparisons, monitored.chats),
   );
@@ -3229,7 +3293,8 @@
       acting = false;
     for (const id of compared ? compared.runs.map((run) => run.conversationId) : [c.id]) {
       const work = hostBackground[id];
-      if (!work) running += Number(monitored.elsewhere.has(id));
+      // One that awaits chats its agent started, whose rows show them, has no monitor of its own.
+      if (!work) running += Number(monitored.elsewhere.has(id) && !workingFor.has(id));
       else running += work.runs.filter((run) => run.kind === 'monitor').length;
       acting ||= !!work?.monitored;
     }
@@ -3689,6 +3754,75 @@
   // workflow's.
   const conversationsById = $derived(new Map(workspace.conversations.map((c) => [c.id, c])));
   const noAgents: WorkingSubagent[] = [];
+  // Chats at work now for the chat whose agent started them, by that chat.
+  const workingFor = $derived.by(() => {
+    const ids = new Set<string>();
+    for (const c of workspace.conversations)
+      if (c.startedBy && !c.startedBy.apart && conversationRunning(c) && chatCalls.reports(c))
+        ids.add(c.startedBy.chatId);
+    return ids;
+  });
+  /**
+   * Whether a chat whose reply ended goes on by itself once a chat its agent started has ended
+   * (src/lib/chat-calls.ts): one this computer runs, in use, whose last reply completed and
+   * whose account can answer now. A chat of a workflow's run is the workflow's to send on, and one
+   * the user stopped or put away waits for them.
+   */
+  function mayWake(c: Conversation) {
+    const last = c.messages.at(-1);
+    return (
+      desktop() &&
+      !c.archived &&
+      last?.role === 'assistant' &&
+      last.status === 'complete' &&
+      !neverWoken(c.id) &&
+      chatHost(c) === installation?.id &&
+      readyToSend(c) &&
+      !exhaustedUntil(
+        snapshotFor(usageSnapshots, { ...c.settings, model: '' }),
+        c.settings,
+        Date.now(),
+      )
+    );
+  }
+  // The chats the open chat's agent started, by the run of the reply that did, which shows them, and
+  // the chat whose agent started the open one.
+  const startedCards = $derived.by(() => {
+    const cards = new Map<string, StartedCard[]>();
+    const started = active
+      ? workspace.conversations.filter((c) => c.startedBy?.chatId === activeId)
+      : [];
+    for (const c of started.sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+      const reply = c.messages.findLast((m) => m.role === 'assistant' && !m.idleCompact);
+      const now = standing(c);
+      const card: StartedCard = {
+        id: c.id,
+        title: c.title,
+        standing: now,
+        since: Date.parse(reply?.createdAt ?? ''),
+        ...(now === 'limited' && reply ? { wait: limitWait(reply, c.settings.provider) } : {}),
+        ...rowUses(c, reply?.status === 'running' ? reply : undefined),
+        open: () => openConversation(c),
+      };
+      const run = c.startedBy?.runId ?? '';
+      cards.set(run, [...(cards.get(run) ?? []), card]);
+    }
+    return cards;
+  });
+  const activeStarter = $derived(conversationsById.get(active?.startedBy?.chatId ?? ''));
+  const neverWoken = (id: string) => workflows.readOnly(id) || !!workflows.missionOf(id);
+  // Chats that have not finished though their own reply ended: chats their agent started still work
+  // for them, or ended a moment ago.
+  const awaitingStarted = $derived.by(() => {
+    const waiting = new Set<string>();
+    for (const c of workspace.conversations) {
+      const by = c.startedBy;
+      if (!by || by.apart || waiting.has(by.chatId) || !chatCalls.reports(c)) continue;
+      const starter = conversationsById.get(by.chatId);
+      if (starter && mayWake(starter)) waiting.add(starter.id);
+    }
+    return waiting;
+  });
   const subchatPlaces = $derived.by(() => {
     const runs: PlacedRun[] = [];
     // The Workflow mode's rows, saved workflows and dynamic workflows of their own, as the
@@ -3701,7 +3835,10 @@
       runs.push({
         id: s.id,
         mode: s.mode,
-        chats: ownedChats(s),
+        chats:
+          workflowChats.size > workflows.chats.size
+            ? ownedChats(s).flatMap((id) => [id, ...startedOf(id).map((c) => c.id)])
+            : ownedChats(s),
         ...(s.parent ? { parent: s.parent } : {}),
         ...(caller ? { caller } : {}),
         ...(s.definitionId ? { definitionId: s.definitionId } : {}),
@@ -4117,8 +4254,11 @@
     const connection = workspace.fleet.connections.find((c) => c.id === connectionId);
     return workspace.fleet.accounts.find((a) => a.id === connection?.accountId)?.name ?? '';
   };
-  /** Deletes the chats a deleted run started, as deleting each would. */
-  async function deleteWorkflowChats(ids: string[]) {
+  /** Deletes the chats a deleted run started, with those their agents started. */
+  const deleteWorkflowChats = (owned: string[]) =>
+    deleteChats([...new Set(owned.flatMap((id) => [id, ...startedOf(id).map((c) => c.id)]))]);
+  /** Deletes these chats as deleting each would; `leave` opens a new chat for an open one. */
+  async function deleteChats(ids: string[], leave = true) {
     const gone = new Set(ids);
     for (const conversation of workspace.conversations.filter((c) => gone.has(c.id))) {
       const reply = conversation.messages.find((m) => m.status === 'running');
@@ -4137,7 +4277,7 @@
     }
     const deleted = workspace.conversations.filter((c) => gone.has(c.id));
     workspace.conversations = workspace.conversations.filter((c) => !gone.has(c.id));
-    if (activeId && gone.has(activeId)) newChat();
+    if (leave && activeId && gone.has(activeId)) newChat();
     // Where the window holds its chats light, a save that names none would have the app read
     // every chat's file. The order a save names tells which chats went, and a sync takes those
     // its baseline holds and this window does not for deleted here.
@@ -4400,6 +4540,163 @@
         ];
       }),
   };
+  // What the tools agents start chats with read and do here (src/lib/chat-tools.ts).
+  const accountExhausted = (provider: ProviderId, connectionId: string, model: string) =>
+    exhaustedUntil(
+      snapshotFor(usageSnapshots, { provider, model: '', connectionId }),
+      { provider, model },
+      Date.now(),
+    );
+  const startHost: ChatHost = {
+    self: () => workflowHost.self(),
+    now: () => Date.now(),
+    conversation: (id) => conversationsById.get(id),
+    conversations: () => workspace.conversations,
+    computers: () => workflowHost.computers(),
+    accounts: () => workflowHost.accounts(),
+    usage: (connectionId, provider) => workflowHost.usage(connectionId, provider),
+    connections: (location, provider) =>
+      locationConnections(workspace.fleet, location, provider).map((c) => ({
+        id: c.id,
+        name: accountNameOf(c.id),
+      })),
+    newAccount(provider, location, model, starter) {
+      const here = locationConnections(workspace.fleet, location, provider);
+      // With balancing on, new chats start on the least used account; without it on the one last
+      // chosen, which for the starter's own provider is the starter's.
+      const chosen = workspace.preferences.balanceAccounts
+        ? undefined
+        : (here.find((c) => c.id === starter)?.id ?? preferredConnection(provider, location));
+      const answers =
+        !!chosen &&
+        !accountExhausted(provider, chosen, model) &&
+        workflowReadiness(
+          { provider, model, reasoning: '', instructions: '', connectionId: chosen },
+          location,
+        ).ready;
+      return answers
+        ? chosen
+        : (workflowLeastUsed(provider, location, model) ?? chosen ?? here[0]?.id);
+    },
+    remembered(provider, model) {
+      const settings = settingsFor(workspace.preferences, provider);
+      return model === undefined
+        ? { model: settings.model, reasoning: settings.reasoning }
+        : { model, reasoning: workspace.preferences.reasoningByProvider[provider]?.[model] ?? '' };
+    },
+    async models(provider, connectionId) {
+      const known = await catalogOf(provider, connectionId);
+      return {
+        listed: !!known,
+        models: (known ?? fallbackModels)[provider].map((m) => ({
+          id: m.id,
+          name: m.name,
+          levels: m.reasoningLevels,
+        })),
+      };
+    },
+    readiness: workflowReadiness,
+    async freshUsage(ids) {
+      const due = workspace.fleet.connections.flatMap((c) => {
+        const provider = workspace.fleet.accounts.find((a) => a.id === c.accountId)?.provider;
+        if (!provider || !ids.includes(c.id)) return [];
+        const settings = { provider, model: '', connectionId: c.id };
+        const read = snapshotFor(usageSnapshots, settings);
+        const recent = !!read && !read.kept && Date.now() - read.checkedAt * 1000 < 180_000;
+        return recent ? [] : [settings];
+      });
+      await within(Promise.all(due.map((settings) => refreshUsage(settings))), 20_000);
+    },
+    neverWoken,
+    start: startForAgent,
+    async send(id, text, from, settings) {
+      const conversation = conversationsById.get(id);
+      if (!conversation) throw new Error('That chat is no longer here.');
+      const now = new Date().toISOString();
+      if (conversation.archived) conversation.archived = false;
+      endRewind(conversation);
+      conversation.settings = settings;
+      const senders = [{ chatId: from.id, name: from.title }];
+      addUserMessage(conversation, { text, images: [], senders }, now);
+      beginWorkflowReply(conversation, now);
+      if (activeId === id) void scrollToEnd(true);
+    },
+    stop: (id) => workflowHost.stopChat(id),
+  };
+  /** The models an account's CLI lists, asked again at most every five minutes, or none known. */
+  async function catalogOf(provider: ProviderId, connectionId?: string) {
+    const settings = { ...settingsFor(workspace.preferences, provider), connectionId };
+    const cached = modelCache.get(modelScopeKey(settings));
+    if (cached) return cached.catalog;
+    if (!canQueryConnection(connectionId, provider)) return undefined;
+    return (await within(requestModels(settings), 15_000).catch(() => undefined)) ?? undefined;
+  }
+  /** Starts a chat for an agent of another (src/lib/chat-tools.ts), and its first reply. */
+  async function startForAgent(spec: StartSpec) {
+    const starter = conversationsById.get(spec.startedBy.chatId);
+    const now = new Date().toISOString();
+    const location = spec.location ? insideDistribution(workspace.fleet, spec.location) : undefined;
+    workspace.conversations.unshift({
+      id: spec.id,
+      settings: withStartingSize(spec.settings, workspace.autoCompactDefaults),
+      ...(location ? { location: { ...location } } : {}),
+      ...(spec.worktree ? { worktree: $state.snapshot(spec.worktree) } : {}),
+      startedBy: spec.startedBy,
+      title: spec.title,
+      titleStatus: 'fallback',
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+    });
+    const conversation = workspace.conversations.find((c) => c.id === spec.id)!;
+    const senders = [{ chatId: spec.startedBy.chatId, name: starter?.title ?? '' }];
+    addUserMessage(conversation, { text: spec.text, images: [], senders }, now);
+    beginWorkflowReply(conversation, now);
+  }
+  // The replies at work for chats this computer runs, whichever computer runs the replies.
+  $effect(() => {
+    if (!loaded || !desktop()) return;
+    for (const c of workspace.conversations) {
+      const starter = runForStarter(c) && conversationsById.get(c.startedBy!.chatId);
+      if (starter && chatHost(starter) === installation?.id) untrack(() => chatCalls.follow(c));
+    }
+  });
+  // A chat_wait answers once none of the chats it waits for replies any more.
+  $effect(() => {
+    for (const wait of chatCalls.waits) {
+      const working = wait.chats.some((id) => {
+        const chat = conversationsById.get(id);
+        return !!chat && conversationRunning(chat);
+      });
+      if (!working) untrack(() => void chatCalls.settle(wait));
+    }
+  });
+  /**
+   * Wakes each chat whose own reply ended and whose agent has not heard what chats it started
+   * brought: it goes on with their replies as its next message. What the user queued goes first.
+   */
+  function wakeStarters() {
+    if (!loaded || !desktop()) return;
+    const ready = (c: Conversation) =>
+      mayWake(c) &&
+      canSendQueued(c) &&
+      !takingOver[c.id] &&
+      !queued[c.id]?.some((message) => !message.held);
+    const due = chatCalls.due(ready);
+    if (due.length)
+      untrack(() => {
+        for (const { starter, chats } of due) {
+          const now = new Date().toISOString();
+          const text = reportsOf(startHost, chats);
+          chatCalls.heard(chats.map((c) => c.id));
+          endRewind(starter);
+          addUserMessage(starter, { text, images: [], senders: endedSenders(chats) }, now);
+          beginWorkflowReply(starter, now);
+          if (activeId === starter.id) void scrollToEnd(true);
+        }
+      });
+  }
+  $effect(wakeStarters);
   const workflowPickers = $derived<WorkflowPickers>({
     computers: computers.flatMap((view) =>
       view.environments[0]
@@ -4560,9 +4857,11 @@
     setQuietChats(
       () => {
         // The runs of a comparison end quietly but the last, which announces them all.
-        const list = workspace.comparisons;
-        if (!list?.length) return workflows.chats;
-        const quiet = new Set(workflows.chats);
+        const quiet = new Set(workflowChats);
+        // A chat that did its work for the chat whose agent started it is that chat's news.
+        for (const c of workspace.conversations)
+          if (endsForStarter(c, (id) => conversationsById.get(id))) quiet.add(c.id);
+        const list = workspace.comparisons ?? [];
         for (const comparison of list)
           for (const run of comparison.runs)
             if (quietRun(run.conversationId, workspace.conversations, list, monitored.chats))
@@ -4777,6 +5076,7 @@
     const continuePoll = setInterval(() => {
       continueLimitedChats();
       compactIdleChats();
+      wakeStarters();
     }, 15_000);
     // Replies other devices asked for that ran on through a reload wait this long for the relay
     // to take their requests up again, then end here on their own.
@@ -4804,6 +5104,8 @@
           desktop() && !installation?.server
             ? await appSession().catch(() => undefined)
             : undefined;
+        // The chats whose end their starters have yet to hear of outlive a reload of the window.
+        chatCalls.restore(!!started?.reloaded || live.length > 0);
         // Legacy chats retain a stable owning computer when the workspace is synchronized.
         for (const conversation of workspace.conversations) {
           // Start each app session with a clean Active list without changing chat recency. A
@@ -4967,6 +5269,8 @@
               if (!preserveInitialNotification) notificationTarget = undefined;
               collapsedGroups = {};
               foldedSubchats = {};
+              earlierSubchats = {};
+              chatCalls.restore(false);
               query = '';
               notice = '';
               screenShelves = {};
@@ -5781,7 +6085,9 @@
       return untrack(() => resources.start());
   });
   function openRewind(messageId?: string) {
-    if (!active?.messages.some((m) => m.role === 'user' && !m.fromChat && !m.fromWork)) {
+    if (
+      !active?.messages.some((m) => m.role === 'user' && !m.fromChat && !m.fromWork && !m.senders)
+    ) {
       historyError = 'There are no messages to rewind.';
       return;
     }
@@ -6476,6 +6782,29 @@
     if (!active && unlistedModel(models, selectedSettings.provider, selectedSettings.model))
       changeSettings({ ...selectedSettings, model: '', reasoning: '' });
   }
+  /** Asks an account's CLI for its models, once for everything that asks meanwhile. */
+  function requestModels(settings: ChatSettings): Promise<ModelCatalog> {
+    const key = modelScopeKey(settings);
+    let request = modelRequests.get(key);
+    if (!request) {
+      // A newly created connection must reach native storage before its catalog is queried.
+      request = saveQueue
+        .then(() => {
+          if (!canQueryConnection(settings.connectionId, settings.provider))
+            throw new Error('The selected connection is unavailable.');
+          return loadModels(settings);
+        })
+        .then((catalog) => {
+          modelCache.set(key, { catalog, checkedAt: Date.now() });
+          return catalog;
+        })
+        .finally(() => {
+          modelRequests.delete(key);
+        });
+      modelRequests.set(key, request);
+    }
+    return request;
+  }
   async function refreshModels(force = true) {
     const generation = ++modelGeneration;
     if ((!active && !selectedLocation) || !canQueryConnection(selectedSettings.connectionId)) {
@@ -6493,25 +6822,7 @@
     }
     modelsLoading = true;
     try {
-      let request = modelRequests.get(key);
-      if (!request) {
-        // A newly created connection must reach native storage before its catalog is queried.
-        request = saveQueue
-          .then(() => {
-            if (!canQueryConnection(selected.connectionId, selected.provider))
-              throw new Error('The selected connection is unavailable.');
-            return loadModels(selected);
-          })
-          .then((catalog) => {
-            modelCache.set(key, { catalog, checkedAt: Date.now() });
-            return catalog;
-          })
-          .finally(() => {
-            modelRequests.delete(key);
-          });
-        modelRequests.set(key, request);
-      }
-      const catalog = await request;
+      const catalog = await requestModels(selected);
       if (generation === modelGeneration && key === modelScopeKey(selectedSettings)) {
         models = catalog;
         leaveUnlistedModel();
@@ -7633,15 +7944,23 @@
     // A comparison's row is its first run's chat read as the whole comparison: every run moves.
     const c = heldChat(row.id) ?? row;
     const comparison = comparisonsByChat.get(c.id);
-    const moved = comparison
+    const chats = comparison
       ? comparison.runs.flatMap((run) => heldChat(run.conversationId) ?? [])
       : [c];
+    // The chats their agents started go along.
+    const moved = [
+      ...chats,
+      ...chats.flatMap((chat) => startedOf(chat.id).filter((started) => !started.archived)),
+    ];
     if (!loaded || c.archived || moved.some(conversationRunning)) return;
-    const open = c.id === activeId;
+    const open = moved.some((chat) => chat.id === activeId);
+    // A chat started for another gives way to it.
+    const host = conversationsById.get(startedPlaces.hosts.get(c.id) ?? '');
+    const listed = startedRows(workspace.conversations, (id) => !hiddenChats.has(id)).hosts;
     const unfiltered = () =>
       groupConversations(
         workspace.conversations
-          .filter((other) => !other.archived)
+          .filter((other) => !other.archived && !listed.has(other.id))
           .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
         workspace.fleet,
         installation,
@@ -7652,7 +7971,8 @@
         sidebarPlaces,
       );
     const next = open
-      ? (nextActiveConversation(conversationGroups, c.id) ??
+      ? (host ??
+        nextActiveConversation(conversationGroups, c.id) ??
         (query ? nextActiveConversation(unfiltered(), c.id) : undefined))
       : undefined;
     for (const chat of moved) {
@@ -8082,6 +8402,14 @@
       : undefined;
   }
   function revealConversation(c: Conversation) {
+    // A chat listed under another's row shows there, unfolded.
+    const host = conversationsById.get(startedPlaces.hosts.get(c.id) ?? '');
+    if (host) {
+      foldSubchats(`chat:${host.id}`, false);
+      if (c.archived) earlierSubchats[`chat:${host.id}`] = true;
+      revealConversation(host);
+      return;
+    }
     conversationScope = c.archived ? 'history' : 'active';
     const location = conversationLocation(c, workspace.fleet, installation);
     // Active lists chats by computer, History by the app session they were last used in.
@@ -8248,9 +8576,13 @@
     void readDeletionWork(menuConversation);
     closeConversationMenu();
   }
-  async function readDeletionWork({ id, worktree, location }: Conversation) {
+  async function readDeletionWork(chat: Conversation) {
+    const { id, worktree, location } = chat;
     deletionWork = null;
-    if (!worktree?.id || !location || worktreeChats(worktree.id).length > 1) return;
+    if (!worktree?.id || !location) return;
+    // It stays while a chat that is not deleted with this one works in it.
+    const gone = new Set([id, ...deletedWith(chat).map((c) => c.id)]);
+    if (worktreeChats(worktree.id).some((c) => !gone.has(c.id))) return;
     deletionWork = { chat: id };
     const held = await inspectWorktree(location.environmentId, worktree.id).catch(() => undefined);
     if (deletion?.id === id) deletionWork = { chat: id, ...(held ? { held } : { unknown: true }) };
@@ -8294,6 +8626,29 @@
       },
     };
   }
+  /** The chats that go with one that is deleted: those agents started for it, or for its runs. */
+  const deletedWith = (c: Conversation) =>
+    (comparisonsByChat.get(c.id)?.runs.map((run) => run.conversationId) ?? [c.id]).flatMap(
+      startedOf,
+    );
+  /** Forgets where the lists had deleted chats: their snoozes, pins and places. */
+  function forgetPlaces(ids: string[]) {
+    for (const id of ids) {
+      if (snoozesByChat.has(id)) {
+        workspace.snoozes = withoutSnooze($state.snapshot(workspace.snoozes), id, heldChat);
+        marks.meta();
+      }
+      if (pinsByChat.has(id)) {
+        workspace.pins = withoutPin($state.snapshot(workspace.pins), id);
+        marks.meta();
+      }
+      if (sidebarPlaces.chats.has(id) || sidebarPlaces.pinned.has(id)) {
+        const order = withoutRanks($state.snapshot(workspace.sidebarOrder), 'chats', [id]);
+        workspace.sidebarOrder = withoutRanks(order, 'pinned', [id]);
+        marks.meta();
+      }
+    }
+  }
   async function remove() {
     if (deletion?.type === 'draft' && !deleting) {
       discardScratch(deletion.id);
@@ -8312,7 +8667,17 @@
     const discard =
       deletionWork?.chat === target.id && !!deletionWork.held && !!lostWork(deletionWork.held);
     const compared = comparisonsByChat.get(target.id);
+    const started = deletedWith(target);
     try {
+      // The chats agents started for it go first.
+      if (started.length) {
+        forgetPlaces(started.map((c) => c.id));
+        await deleteChats(
+          started.map((c) => c.id),
+          false,
+        );
+      }
+      if (session !== workspaceSession) return;
       // A comparison goes whole: its other runs first, its first run's chat below.
       if (compared) await deleteComparisonRuns(compared, target.id, session);
       if (session !== workspaceSession) return;
@@ -8327,19 +8692,7 @@
       if (session !== workspaceSession) return;
       workspace.conversations = workspace.conversations.filter((c) => c.id !== target.id);
       // Its snooze and its pin go with it.
-      if (snoozesByChat.has(target.id)) {
-        workspace.snoozes = withoutSnooze($state.snapshot(workspace.snoozes), target.id, heldChat);
-        marks.meta();
-      }
-      if (pinsByChat.has(target.id)) {
-        workspace.pins = withoutPin($state.snapshot(workspace.pins), target.id);
-        marks.meta();
-      }
-      if (sidebarPlaces.chats.has(target.id) || sidebarPlaces.pinned.has(target.id)) {
-        const order = withoutRanks($state.snapshot(workspace.sidebarOrder), 'chats', [target.id]);
-        workspace.sidebarOrder = withoutRanks(order, 'pinned', [target.id]);
-        marks.meta();
-      }
+      forgetPlaces([target.id]);
       // The saved order leaves it out, and a sync sees it gone from the baseline.
       await persistChat(target.id);
       if (session !== workspaceSession) return;
@@ -8353,7 +8706,7 @@
       forgetDraft(draftKey.chat(target.id));
       rewoundDrafts.delete(target.id);
       forgetChat(target.id);
-      if (activeId === target.id) {
+      if (activeId === target.id || started.some((c) => c.id === activeId)) {
         composerDraftKey = '';
         newChat();
       }
@@ -9370,6 +9723,7 @@
     input: Pick<QueuedMessage, 'text' | 'skills' | 'mentions'> & {
       images: StoredImage[];
       sentBy?: Message['sentBy'];
+      senders?: Sender[];
     },
     now: string,
   ) {
@@ -9426,6 +9780,7 @@
     input: Pick<QueuedMessage, 'text' | 'skills' | 'mentions'> & {
       images: StoredImage[];
       sentBy?: Message['sentBy'];
+      senders?: Sender[];
     },
     now: string,
   ): Message {
@@ -9433,6 +9788,7 @@
       id: crypto.randomUUID(),
       role: 'user',
       ...(input.sentBy ? { sentBy: input.sentBy } : {}),
+      ...(input.senders?.length ? { senders: input.senders } : {}),
       ...(input.skills?.length ? { skills: input.skills } : {}),
       ...(input.mentions?.length ? { mentions: input.mentions } : {}),
       blocks: [
@@ -10038,7 +10394,9 @@
     return (
       !!workspace.preferences.idleCompactTokens &&
       drivesContinue(conversation) &&
-      !comparisonsByChat.has(conversation.id)
+      !comparisonsByChat.has(conversation.id) &&
+      // One that did its work for the chat that started it is seldom gone on with.
+      !worksForStarter(conversation)
     );
   }
   // Idle chats compacting now, so each starts once.
@@ -10401,9 +10759,18 @@
     subchatsShown === 'off'
       ? noSubchats
       : (subchatPlaces.byChat.get(c.id) ?? noSubchats)}{@const agents =
-    runningReply && subchatsShown === 'all' ? workingSubagents(c.messages) : noAgents}{@const nested = subchats.length > 0 || agents.length > 0}{@const folded =
-    nested && !!foldedSubchats[`chat:${c.id}`]}{@const archivable =
-    !c.archived && !conversationRunning(c)}
+    runningReply && subchatsShown === 'all'
+      ? workingSubagents(c.messages)
+      : noAgents}{@const started = startedUnder(c.id)}{@const nested =
+    subchats.length > 0 || agents.length > 0 || started.length > 0}{@const folded =
+    nested &&
+    (foldedSubchats[`chat:${c.id}`] ??
+      !(
+        subchats.length ||
+        agents.length ||
+        started.some((sub) => !sub.archived)
+      ))}{@const asksBelow = folded ? started.filter(asksNow) : []}{@const archivable =
+    !c.archived && !conversationRunning(c) && !started.some(conversationRunning)}
   <!-- What works for the chat lies under its row (src/lib/subchats.ts), moving with it. -->
   <div class="conversation-entry" data-order={c.id}>
   <div class="conversation-row" class:nested class:folded class:archivable>
@@ -10436,12 +10803,18 @@
           longPressedConversation = undefined;
         } else openConversation(c);
       }}
-      title={[c.title, ...(compared ? [`${compared.runs.length} runs`] : []), ...notes].join(' · ')}
-      aria-label={notes.length || compared
+      title={[
+        c.title,
+        ...(compared ? [`${compared.runs.length} runs`] : []),
+        ...notes,
+        ...asksBelow.map((sub) => `${sub.title} waits for you`),
+      ].join(' · ')}
+      aria-label={notes.length || compared || asksBelow.length
         ? [
             c.title,
             ...(compared ? [`comparison of ${compared.runs.length} runs`] : []),
             ...notes.map((note) => note.toLowerCase()),
+            ...asksBelow.map((sub) => `${sub.title} waits for you`),
           ].join(', ')
         : undefined}
       ><ChatUses
@@ -10492,7 +10865,7 @@
           class="conversation-working"
         />{/if}{#if plan}<small class="conversation-plan" aria-hidden="true"
           >{plan.count}/{plan.total}</small
-        >{/if}{#if asking}<i class="conversation-waiting" aria-hidden="true"
+        >{/if}{#if asking || asksBelow.length}<i class="conversation-waiting" aria-hidden="true"
           ><MessageCircleQuestionMark size={14} aria-hidden="true" /></i
         >{:else if icon?.kind === 'resting'}<Moon
           size={14}
@@ -10511,36 +10884,41 @@
         title="Move to history"
         aria-label={`Move ${c.title} to history`}
         onclick={(event) => archiveRow(event, c)}><Archive size={14} aria-hidden="true" /></button
-      >{/if}{#if nested}{@render subchatToggle(`chat:${c.id}`, c.title)}{/if}
+      >{/if}{#if nested}{@render subchatToggle(`chat:${c.id}`, c.title, folded)}{/if}
   </div>
-  {#if nested && !folded}{@render subchatRows(subchats, c.title, agents, c)}{/if}
+  {#if nested && !folded}{@render subchatRows(subchats, c.title, agents, c, started)}{/if}
   </div>
 {/snippet}
 
 <!-- A row with rows under it folds them away with a chevron at its end, as a folder does
      (requested 2026-12-20). -->
-{#snippet subchatToggle(key: string, owner: string)}<button
+{#snippet subchatToggle(key: string, owner: string, folded: boolean)}<button
     class="subchat-toggle"
     title="Sub-chats"
     aria-label={`${owner}: sub-chats`}
-    aria-expanded={!foldedSubchats[key]}
-    onclick={() => foldSubchats(key)}
-    ><ChevronRight
-      size={12}
-      class={foldedSubchats[key] ? '' : 'expanded-chevron'}
-      aria-hidden="true"
-    /></button
+    aria-expanded={!folded}
+    onclick={() => foldSubchats(key, !folded)}
+    ><ChevronRight size={12} class={folded ? '' : 'expanded-chevron'} aria-hidden="true" /></button
   >{/snippet}
 
 <!-- The rows under a chat or workflow (requested 2026-12-20): the sub-agents its running reply
-     runs and the chats of the runs in progress it started or holds, each opening where it is shown
-     (src/lib/subchats.ts). A run none of whose chats has started stands in their place. -->
+     runs, the chats its agent started (src/lib/started-chats.ts) and the chats of the runs in
+     progress it started or holds, each opening where it is shown (src/lib/subchats.ts). A run none
+     of whose chats has started stands in their place. Started chats in History show once the reader
+     asks, unless nothing else is there. -->
 {#snippet subchatRows(
   items: readonly Subchat[],
   owner: string,
   agents: readonly WorkingSubagent[] = noAgents,
   chat?: Conversation,
-)}<ul class="subchats" aria-label={`${owner}: sub-chats`}>
+  started: readonly Conversation[] = noStarted,
+)}{@const inUse = started.filter((sub) => !sub.archived)}{@const earlier =
+    started.length - inUse.length}{@const all =
+    !!chat &&
+    (!!earlierSubchats[`chat:${chat.id}`] || !(items.length || agents.length || inUse.length))}<ul
+    class="subchats"
+    aria-label={`${owner}: sub-chats`}
+  >
     {#each agents as agent (`${agent.messageId}:${agent.id}`)}{@const shown =
         !!chat &&
         chatShown(chat) &&
@@ -10566,6 +10944,86 @@
             >{:else}<Spinner size={14} class="conversation-running" />{/if}</button
         >
       </li>{/each}
+    {#each all ? started : inUse as sub (sub.id)}{@const reply = sub.messages.find(
+        (m) => m.status === 'running',
+      )}{@const asking = !!reply && awaitingAnswer(reply)}{@const limited =
+        !reply && atLimit(sub, limitNow)}{@const finished =
+        !reply &&
+        !limited &&
+        !!finishedChats[sub.id] &&
+        !endsForStarter(sub, (id) => conversationsById.get(id))}{@const uses = rowUses(
+        sub,
+        reply,
+      )}{@const shown = chatShown(sub)}{@const began = reply
+        ? Date.parse(reply.createdAt)
+        : NaN}{@const notes = [
+        ...(asking ? ['Waiting for you'] : []),
+        ...(limited ? limitNotes(sub, Date.now()) : []),
+        ...(finished ? ['New reply'] : []),
+      ]}{@const archivable = !sub.archived && !conversationRunning(sub)}<li
+        class="subchat-row"
+        class:archivable
+      >
+        <button
+          class="subchat-item"
+          class:current={shown}
+          class:idle={!reply}
+          aria-current={shown ? 'page' : undefined}
+          aria-describedby={`subchat-uses-${sub.id}`}
+          aria-haspopup="menu"
+          data-subchat={sub.id}
+          title={[sub.title, ...notes].join(' · ')}
+          aria-label={notes.length
+            ? [sub.title, ...notes.map((note) => note.toLowerCase())].join(', ')
+            : undefined}
+          oncontextmenu={(event) => openConversationMenu(event, sub.id)}
+          onkeydown={(event) => {
+            if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
+              openConversationMenu(event, sub.id);
+          }}
+          onpointerdown={(event) => startTouchMenu(event, sub.id)}
+          onpointermove={moveTouchMenu}
+          onpointerup={cancelTouchMenu}
+          onpointercancel={cancelTouchMenu}
+          onclick={(event) => {
+            if (longPressedConversation === sub.id) {
+              event.preventDefault();
+              longPressedConversation = undefined;
+            } else openConversation(sub);
+          }}
+          ><ChatUses
+            id={`subchat-uses-${sub.id}`}
+            mark={uses.mark}
+            color={uses.color}
+            label={uses.label}
+          /><span>{sub.title}</span>{#if limited}<LimitMark
+              wait={limitWait(sub.messages[sub.messages.length - 1], sub.settings.provider)}
+              class="conversation-limited"
+            />{:else if asking}<i class="conversation-waiting" aria-hidden="true"
+              ><MessageCircleQuestionMark size={14} aria-hidden="true" /></i
+            >{:else if reply}{#if Number.isFinite(began)}<span
+                class="conversation-running"
+                aria-hidden="true">{toolElapsed(Math.max(0, clock.now - began))}</span
+              >{:else}<Spinner size={14} class="conversation-running" />{/if}{/if}{#if finished}<i
+              class="conversation-finished"
+              aria-hidden="true"
+            ></i>{/if}</button
+        >{#if archivable}<button
+            class="conversation-archive"
+            title="Move to history"
+            aria-label={`Move ${sub.title} to history`}
+            onclick={() => archiveConversation(sub, true)}
+            ><Archive size={14} aria-hidden="true" /></button
+          >{/if}
+      </li>{/each}{#if earlier && !all}<li>
+        <button
+          class="subchat-item subchat-more"
+          onclick={() => chat && (earlierSubchats[`chat:${chat.id}`] = true)}
+          ><HistoryIcon size={13} class="subchat-icon" aria-hidden="true" /><span
+            >{earlier} in History</span
+          ></button
+        >
+      </li>{/if}
     {#each items as item (item.id)}{#if item.kind === 'chat'}{@const sub = conversationsById.get(
           item.id,
         )}{#if sub}{@const reply = sub.messages.find((m) => m.status === 'running')}{@const asking =
@@ -10876,6 +11334,7 @@
               >{#if subchats.length}{@render subchatToggle(
                   `workflow:${summary.id}`,
                   summary.title,
+                  folded,
                 )}{/if}</div>
               {#if subchats.length && !folded}{@render subchatRows(subchats, summary.title)}{/if}
             </li>{:else}<li>
@@ -11067,7 +11526,7 @@
                         class="conversation-running"
                         aria-hidden="true">{toolElapsed(Math.max(0, clock.now - started))}</span
                       >{:else}<Spinner size={14} class="conversation-running" />{/if}</button
-                  >{#if subchats.length}{@render subchatToggle(`run:${s.id}`, s.title)}{/if}
+                  >{#if subchats.length}{@render subchatToggle(`run:${s.id}`, s.title, folded)}{/if}
                 </div>
                 {#if subchats.length && !folded}{@render subchatRows(subchats, s.title)}{/if}
               {/each}
@@ -11468,6 +11927,17 @@
                 >Back to comparison</button
               >
             </div>{/if}
+          {#if active && activeStarter}{@const starter = activeStarter}<div
+              class="workflow-banner starter-banner"
+              role="note"
+            >
+              <CornerDownRight size={14} aria-hidden="true" /><span
+                >{active.startedBy?.apart ? 'Started by' : 'Sub-chat of'}
+                <strong>{starter.title}</strong></span
+              ><button class="text-button" onclick={() => openConversation(starter)}
+                >Open chat</button
+              >
+            </div>{/if}
           <div
             class="chat-toolbar"
             class:larger-text={appearance.textScale > 1.1}
@@ -11795,7 +12265,11 @@
                     continuation={i === active.messages.length - 1
                       ? continuationOf(active, m)
                       : undefined}
-                    rewind={m.role === 'user' && !m.fromChat && !m.fromWork && !readOnlyChat
+                    rewind={m.role === 'user' &&
+                    !m.fromChat &&
+                    !m.fromWork &&
+                    !m.senders &&
+                    !readOnlyChat
                       ? () => openRewind(m.id)
                       : undefined}
                     undoEdits={!readOnlyChat && m.runId && m.fileChanges?.edits.length
@@ -11817,6 +12291,7 @@
                           active &&
                           openPage(active.id, card, (m.settings ?? active.settings).connectionId)
                       : undefined}
+                    startedChats={m.runId ? startedCards.get(m.runId) : undefined}
                     implementPlan={!readOnlyChat &&
                     !activeRunning &&
                     implementablePlan(active, m) &&
@@ -12772,9 +13247,15 @@
         <p>
           “{deletion.name}” will be removed from this workspace. This cannot be undone.
         </p>{/if}
-      {#if deletingConversation && conversationRunning(deletingConversation)}<p>
-          Its running reply will be stopped first.
-        </p>{/if}
+      {#if deletingConversation}{@const along = deletedWith(deletingConversation)}{#if along.length}<p>
+            {along.length === 1
+              ? 'Its sub-chat goes with it.'
+              : `Its ${along.length} sub-chats go with it.`}
+          </p>{/if}{#if conversationRunning(deletingConversation)}<p>
+            Its running reply will be stopped first.
+          </p>{:else if along.some(conversationRunning)}<p>
+            Running replies will be stopped first.
+          </p>{/if}{/if}
       {#if deletionWork && deletionWork.chat === deletion.id && !deletionWork.unknown}{@const held =
           deletionWork.held}{@const lost = held && lostWork(held)}<p role="status">
           {#if !held}Checking its worktree…{:else}Its worktree will be removed{lost

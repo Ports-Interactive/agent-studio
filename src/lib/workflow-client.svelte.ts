@@ -46,9 +46,11 @@ import {
   backgroundRun,
   mayContinue,
   nodeConfig,
+  ownedChats,
   readDefinition,
   readRun,
   runActive,
+  runCaller,
   runOwnsChat,
   startsByItself,
   triggerLabels,
@@ -155,15 +157,6 @@ const MISSING_MS = 60_000;
 const CONTROL_WAIT_MS = 20_000;
 const CONTROL_LOOK_MS = 1_000;
 
-/**
- * The chats a summary says belong to its workflow or run. A store older than 2026-12-01 lists
- * apart the chats an Agent step of a static run kept yours, which belong to their run now too.
- */
-const ownedChats = (summary: WorkflowSummary) =>
-  summary.kind === 'run' && summary.mode !== 'dynamic' && summary.listed.length
-    ? [...summary.conversations, ...summary.listed]
-    : summary.conversations;
-
 /** How long a lease lasts, and how often its driver renews it. */
 const LEASE_MS = 60_000;
 const RENEW_MS = 15_000;
@@ -266,6 +259,16 @@ export class WorkflowClient {
     if (summary.background !== undefined) return summary.background;
     const run = this.knownRun(summary.id);
     return run ? backgroundRun(run) : !!summary.parent;
+  }
+  /**
+   * The chat whose agent started a run (`runCaller`). A store older than 2026-12-20 leaves that
+   * out of its summaries: a run this page drives or follows answers from its own copy.
+   */
+  caller(summary: WorkflowSummary): string | undefined {
+    if (summary.kind !== 'run') return undefined;
+    if (summary.caller) return summary.caller;
+    const run = this.knownRun(summary.id);
+    return run ? runCaller(run) : undefined;
   }
   /** Keeps a chat a run is starting out of the chat lists before its run is written. */
   own(conversationId: string) {

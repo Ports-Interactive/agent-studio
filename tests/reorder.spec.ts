@@ -85,7 +85,10 @@ test('chats and folders move by dragging and keep their places @webkit', async (
   await expect(folderRows(page)).toHaveText(['Third chat', 'Second chat', 'First chat']);
   // Dragged to the top, the last chat lands there without opening.
   await drag(page, row(page, 'First chat'), row(page, 'Third chat'), 'above', async () => {
-    await expect(row(page, 'First chat').locator('xpath=..')).toHaveClass(/order-lifted/);
+    // The row lifts with what lies under it (src/lib/subchats.ts).
+    await expect(row(page, 'First chat').locator('xpath=ancestor::*[@data-order][1]')).toHaveClass(
+      /order-lifted/,
+    );
     await page.screenshot({ path: 'artifacts/reorder/dragging.png', animations: 'disabled' });
   });
   await expect(folderRows(page)).toHaveText(['First chat', 'Third chat', 'Second chat']);

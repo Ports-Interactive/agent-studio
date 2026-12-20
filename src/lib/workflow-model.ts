@@ -947,6 +947,9 @@ export const summarySchema = z.object({
   // A run that works in the background (`backgroundRun`); stores older than 2026-12-01 leave it
   // out.
   background: z.boolean().optional(),
+  // The chat whose agent started a run with workflow_run or dynamic_start, under whose row the
+  // sidebar shows the run's chats; stores older than 2026-12-20 leave it out.
+  caller: z.string().optional(),
 });
 export type WorkflowSummary = z.infer<typeof summarySchema>;
 export type SummaryTrigger = WorkflowSummary['triggers'][number];
@@ -993,6 +996,23 @@ export function backgroundRun(run: {
 export function automaticRun(run: { createdBy?: unknown }): boolean {
   const by = (run.createdBy as { kind?: unknown } | undefined)?.kind;
   return by === 'trigger' || by === 'schedule';
+}
+
+/**
+ * The chats a summary says belong to its workflow or run. A store older than 2026-12-01 lists
+ * apart the chats an Agent step of a static run kept yours, which belong to their run now too.
+ */
+export const ownedChats = (summary: WorkflowSummary) =>
+  summary.kind === 'run' && summary.mode !== 'dynamic' && summary.listed.length
+    ? [...summary.conversations, ...summary.listed]
+    : summary.conversations;
+
+/** The chat whose agent started a run with a tool call (workflow_run, dynamic_start), if one did. */
+export function runCaller(run: { createdBy?: unknown }): string | undefined {
+  const by = run.createdBy as { kind?: unknown; conversationId?: unknown } | undefined;
+  return by?.kind === 'agent' && typeof by.conversationId === 'string' && by.conversationId
+    ? by.conversationId
+    : undefined;
 }
 
 /**
@@ -1104,6 +1124,7 @@ export function summarize(doc: WorkflowDoc): WorkflowSummary {
   const session = sessions.filter((s) => !s?.endedAt).at(-1) ?? sessions.at(-1);
   const continueOn = ids(driver.continueOn);
   const trigger = text((body.trigger as { kind?: unknown } | undefined)?.kind);
+  const caller = runCaller(body);
   return {
     ...base,
     title: text(body.title) || 'Workflow',
@@ -1130,6 +1151,7 @@ export function summarize(doc: WorkflowDoc): WorkflowSummary {
     ...(trigger ? { trigger } : {}),
     ...(body.pending === true ? { pending: true } : {}),
     ...(text(parent.runId) ? { parent: text(parent.runId) } : {}),
+    ...(caller ? { caller } : {}),
     background: backgroundRun(body),
     alerts: list(body.alerts)
       .map((alert) => alertSchema.safeParse(alert).data)

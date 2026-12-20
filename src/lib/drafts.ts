@@ -1,15 +1,15 @@
 import { z } from 'zod';
 import { chatSettingsSchema, locationSchema, type ChatLocation, type ChatSettings } from './domain';
-import { storedImage, storedImageSchema, type DraftImage } from './images';
+import { storedImage, storedImageSchema, type DraftImage, type StoredImage } from './images';
 import { hasMention, mentionSchema, retainMentions, type Mention } from './mentions';
 
 /**
  * Unsent composer content for one conversation, or for one scratch chat. Drafts are saved on this
  * device and, through the relay's drafts store (relay/drafts.ts), shown by every device of the
  * workspace (requested 2026-12-10: "Can you show the drafts on the PWA/visualizer as well?"), but
- * never added to the workspace or its exports. Attached images are saved with a draft on the
- * device that attached them (requested 2026-12-20: "I noticed that the draft doesn't keep the
- * attached image when I close and reopen the app, can you fix that?"), and never sent.
+ * never added to the workspace or its exports. Attached images are part of it, saved with it
+ * (requested 2026-12-20: "I noticed that the draft doesn't keep the attached image when I close and
+ * reopen the app, can you fix that?") and, asked the same day, shown by the other devices too.
  */
 export type Draft = {
   text: string;
@@ -108,8 +108,10 @@ const savedDraftSchema = z
     scratch: savedScratchSchema.optional(),
     updatedAt: stamp,
     // When the version of it was written that the relay was last known to hold, from which what
-    // was written here since tells itself apart (src/lib/draft-exchange.ts).
+    // was written here since tells itself apart (src/lib/draft-exchange.ts), and the images it
+    // named, by id.
     shared: stamp.optional(),
+    sharedImages: z.array(z.string().uuid()).min(1).optional().catch(undefined),
   })
   .refine((draft) => draft.text !== '' || !!draft.images);
 export type SavedDraft = z.infer<typeof savedDraftSchema>;
@@ -123,11 +125,13 @@ export type SavedDrafts = { version: 1; drafts: SavedDraft[]; cleared?: ClearedD
 /** A draft set or cleared in this window, applied over the copy saved on this device. */
 export type DraftChange = { at: number; draft?: SavedDraft; shared?: number };
 /**
- * A draft as the relay keeps it: what a device saves of it but its images, or the time it was
- * cleared.
+ * A draft as the devices exchange it: what a device saves of it, or the time it was cleared. One
+ * without `images` comes from an app that knows of none in drafts, and says nothing of them.
  */
-export type DraftEntry =
-  Omit<SavedDraft, 'shared' | 'images'> | { key: string; updatedAt: number; cleared: true };
+export type DraftEntry = (
+  | Omit<SavedDraft, 'shared' | 'sharedImages' | 'images'>
+  | { key: string; updatedAt: number; cleared: true }
+) & { images?: StoredImage[] };
 
 const clearedSchema = z.object({
   key: z.string(),
@@ -159,6 +163,23 @@ export function mergeDrafts(before: string | undefined, theirs: string, mine: st
   if (mine.includes(theirs.trim())) return mine;
   return follow(theirs, mine);
 }
+/**
+ * A draft's images after two devices changed it before either saw what the other did. `before`
+ * names those both had, unless this one no longer knows. One that either attached stays, theirs
+ * first, and one that either removed, or sent, goes.
+ */
+export function mergeDraftImages(
+  before: readonly string[] | undefined,
+  theirs: readonly StoredImage[],
+  mine: readonly StoredImage[],
+): StoredImage[] {
+  const had = new Set(before);
+  const [there, here] = [theirs, mine].map((images) => new Set(images.map((image) => image.id)));
+  return [
+    ...theirs.filter((image) => here.has(image.id) || !had.has(image.id)),
+    ...mine.filter((image) => !there.has(image.id) && !had.has(image.id)),
+  ];
+}
 /** When this device last knew a draft to change: written here or elsewhere, or cleared. */
 export const knownAt = (draft: { updatedAt: number } | undefined, cleared: number | undefined) =>
   Math.max(draft?.updatedAt ?? -1, cleared ?? -1);
@@ -177,6 +198,11 @@ function parseScratch(value: unknown): SavedScratch | undefined {
   return placed.success ? placed.data : undefined;
 }
 
+const readableImages = (images: unknown): StoredImage[] =>
+  (Array.isArray(images) ? images : []).flatMap(
+    (image) => storedImageSchema.safeParse(image).data ?? [],
+  );
+
 function parseSavedDraft(value: unknown): SavedDraft | undefined {
   const parsed = savedDraftSchema.safeParse(value);
   if (parsed.success) return parsed.data;
@@ -185,9 +211,7 @@ function parseSavedDraft(value: unknown): SavedDraft | undefined {
     string,
     unknown
   >;
-  const readable = (Array.isArray(images) ? images : []).flatMap(
-    (image) => storedImageSchema.safeParse(image).data ?? [],
-  );
+  const readable = readableImages(images);
   const rest = savedDraftSchema.safeParse({
     key,
     text,
@@ -232,20 +256,34 @@ export const draftImageHashes = (drafts: Iterable<SavedDraft>) =>
   new Set([...drafts].flatMap((draft) => draft.images?.map((image) => image.hash) ?? []));
 
 /**
+ * A draft as the relay gets it: one of images alone is cleared with its images, as it is to apps
+ * that know of none in drafts.
+ */
+export function sentDraft(entry: DraftEntry) {
+  if ('cleared' in entry || entry.text) return entry;
+  const { key, updatedAt, images, scratch } = entry;
+  return { key, updatedAt, cleared: true as const, images, ...(scratch ? { scratch } : {}) };
+}
+
+/**
  * Reads the drafts the relay sent leniently: one this release cannot read is left out, and the
- * copy this device holds stays. None brings images, which stay on the device that attached them.
+ * copy this device holds stays.
  */
 export function readDraftEntries(value: unknown): DraftEntry[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item): DraftEntry[] => {
-    if ((item as { cleared?: unknown } | null)?.cleared === true) {
-      const cleared = clearedSchema.safeParse(item);
+    const { images: sent, ...entry } = (item ?? {}) as Record<string, unknown>;
+    const images = readableImages(sent);
+    const told = Array.isArray(sent) ? { images } : {};
+    if (entry.cleared === true && !images.length) {
+      const cleared = clearedSchema.safeParse(entry);
       if (!cleared.success || !sharedDraft(cleared.data.key)) return [];
-      return [{ key: cleared.data.key, updatedAt: cleared.data.updatedAt, cleared: true }];
+      const { key, updatedAt } = cleared.data;
+      return [{ key, updatedAt, cleared: true, ...told }];
     }
-    const { images: _images, ...entry } = (item ?? {}) as Record<string, unknown>;
-    const draft = parseSavedDraft(entry);
-    return draft && sharedDraft(draft.key) ? [draft] : [];
+    const text = entry.cleared === true ? '' : entry.text;
+    const draft = parseSavedDraft({ ...entry, text, ...(images.length ? { images } : {}) });
+    return draft && sharedDraft(draft.key) ? [{ ...draft, ...told }] : [];
   });
 }
 

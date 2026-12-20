@@ -370,8 +370,9 @@ export function createRelay({
     const sessions = sessionStore(directory, token, now);
     // Definitions and runs of workflows, beside the workspace (docs/WORKFLOWS.md).
     const workflows = relayWorkflows(directory, now);
+    const images = imageStore(directory, now);
     // What the devices' composers hold and have not sent, beside it too (relay/drafts.ts).
-    const drafts = relayDrafts(directory, now);
+    const drafts = relayDrafts(directory, now, images.renew);
     // The chats each computer's Monitors keep at work, which have not finished.
     const monitors = new MonitorReports(now());
     const push = pushService({
@@ -421,7 +422,6 @@ export function createRelay({
         );
       },
     });
-    const images = imageStore(directory, now);
     const saved = savedState(directory, now);
     let found: ReturnType<typeof saved.read>;
     try {
@@ -558,11 +558,13 @@ export function createRelay({
       if (now() - imagesPrunedAt >= 60 * 60 * 1000) {
         imagesPrunedAt = now();
         const runs = [...jobs.values()].flatMap((job) => runMessages(job) ?? []);
-        // Messages queued behind a reply name images too, until the computer running it sends them.
+        // Messages queued behind a reply name images too, until the computer running it sends
+        // them, and so do drafts not sent yet.
         images.prune(
           referencedImages(state.workspace.conversations, [
             runs,
             state.workspace.queuedMessages ?? [],
+            drafts.entries(),
           ]),
         );
       }
@@ -792,6 +794,8 @@ export function createRelay({
             workflows: workflows.revision(),
             // The drafts store's id and revision, which moves with every change of a draft.
             drafts: drafts.state(),
+            // Drafts name their images there, which this relay keeps for them.
+            draftImages: 1,
           });
           return;
         }

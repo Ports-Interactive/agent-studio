@@ -42,7 +42,7 @@ import type { FolderEntry, FolderPlace } from './folders';
 import { folderIconContext } from './folder-icons';
 import type { InstalledFont } from './fonts';
 import { draftImageHashes, type SavedDrafts } from './drafts';
-import type { DraftAnswer, DraftStore, SentDraft } from './draft-exchange';
+import { RefusedImage, type DraftAnswer, type DraftStore, type SentDraft } from './draft-exchange';
 import type { UsageSnapshot } from './usage';
 import {
   AccountUpdateGate,
@@ -2007,7 +2007,7 @@ const oldRelayImages = 'Update the relay to sync conversations with images.';
 function noteImageStore(probe: { status: number; body: any }) {
   if (probe.status !== 200) return;
   noteWorkflows(probe.body?.workflows);
-  noteDrafts(probe.body?.drafts);
+  noteDrafts(probe.body?.drafts, probe.body?.draftImages === 1);
   relayStoresImages = probe.body?.images === 1;
   relayLight = probe.body?.light === 1;
   relayPages = relayLight && probe.body?.pages === 1;
@@ -4181,6 +4181,7 @@ function knownOnRelay() {
  * the hashes the relay still lacks.
  */
 async function publishImages(hashes: string[]): Promise<Set<string>> {
+  await sharedAlready(hashes);
   const known = knownOnRelay();
   const wanted = [...new Set(hashes)].filter((hash) => !known.has(hash));
   if (!wanted.length) return new Set();
@@ -4250,8 +4251,8 @@ async function storeOnComputer(image: DraftImage) {
 }
 /**
  * Keeps the images of a message in the image store before it names them: this computer's store
- * on the desktop, the relay's in a browser, which keeps only its drafts' own. The message keeps
- * only the references returned.
+ * on the desktop, the relay's in a browser, which keeps those attached here to drafts alone. The
+ * message keeps only the references returned.
  */
 export async function storeChatImages(images: DraftImage[]): Promise<StoredImage[]> {
   if (desktop()) {
@@ -4276,17 +4277,20 @@ export async function storeChatImages(images: DraftImage[]): Promise<StoredImage
   return images.map(storedImage);
 }
 /**
- * The bytes of an image attached here: in memory since it was attached, or, in a draft a restart
- * brought back, where this device keeps its drafts' images.
+ * The bytes of an image in the composer: in memory since it was attached here, or, in a draft a
+ * restart brought back, where this device keeps its drafts' images. One another device attached is
+ * on the relay.
  */
 export async function attachedImage(image: DraftImage): Promise<Blob> {
   if (image.blob) return image.blob;
   // One still on its way there, as when the Viewer connects again right after it was attached.
   await keptDraftImages.get(image.hash)?.catch(() => {});
   const scope = workspaceStorageScope();
-  const bytes = desktop()
-    ? await readChatImage(image.hash).catch(() => undefined)
-    : scope && (await readDraftImage(await workspaceStore(), scope, image.hash));
+  const kept =
+    !desktop() && scope
+      ? await readDraftImage(await workspaceStore(), scope, image.hash).catch(() => undefined)
+      : undefined;
+  const bytes = kept ?? (await readChatImage(image.hash).catch(() => undefined));
   if (!bytes) throw new Error(`${image.name} is not available on this device.`);
   return new Blob([bytes], { type: image.mediaType });
 }
@@ -4326,6 +4330,68 @@ export async function keepDraftImages(
     }
   }
   if (failure) throw failure;
+}
+/**
+ * Which of these images, by hash, the relay lacks. It is asked each time: one it held may have gone
+ * since, once nothing named it any more.
+ */
+export async function imagesLacking(hashes: string[]): Promise<string[]> {
+  const { missing } = await relayApi<{ missing: string[] }>('POST', 'v1/images/missing', {
+    hashes,
+  });
+  const known = knownOnRelay();
+  for (const hash of hashes)
+    if (missing.includes(hash)) known.delete(hash);
+    else known.add(hash);
+  return missing;
+}
+// The images of drafts on their way to the relay, by hash.
+const sharing = new Map<string, Promise<void>>();
+/**
+ * Waits for those of these images that are on their way to the relay for their draft, so that each
+ * goes once. One that takes long may never arrive, its connection gone, and then goes again.
+ */
+async function sharedAlready(hashes: string[]) {
+  const going = hashes.flatMap((hash) => sharing.get(hash) ?? []);
+  if (!going.length) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const long = new Promise((done) => (timer = setTimeout(done, 20_000)));
+  await Promise.race([Promise.allSettled(going), long]);
+  clearTimeout(timer);
+}
+/**
+ * Puts an image of a draft on the relay, whose drafts then name it to the workspace's other devices
+ * (src/lib/draft-exchange.ts). Throws `RefusedImage` where trying again changes nothing: this device
+ * cannot read it, or the relay does not take it.
+ */
+export async function shareDraftImage(image: DraftImage): Promise<void> {
+  const generation = relayGeneration;
+  const share = async () => {
+    if (desktop()) {
+      // The app sends it from this computer's image store.
+      await keepDraftImages([image]);
+      const lacking = await invoke<string[]>('upload_chat_images', { hashes: [image.hash] });
+      if (lacking.length) throw new RefusedImage(`${image.name} is not available on this device.`);
+    } else {
+      const blob = await attachedImage(image).catch((error) => {
+        throw new RefusedImage((error as Error).message);
+      });
+      // Never to the workspace of another session.
+      if (generation !== relayGeneration) throw new Error('The relay connection changed.');
+      const { status, error } = await relayImage('PUT', image.hash, blob);
+      const reason = error ?? `The relay did not keep ${image.name} (${status}).`;
+      if (status >= 400 && status < 500) throw new RefusedImage(reason);
+      if (status >= 300) throw new Error(reason);
+    }
+    if (generation === relayGeneration) knownOnRelay().add(image.hash);
+  };
+  const going = share();
+  sharing.set(image.hash, going);
+  try {
+    await going;
+  } finally {
+    if (sharing.get(image.hash) === going) sharing.delete(image.hash);
+  }
 }
 /**
  * Puts the images of a message queued on this desktop on the relay, for the computer that runs
@@ -4933,8 +4999,8 @@ export async function saveWorkspace(
   return bytes;
 }
 // Unsent drafts are saved on this device, and go to the relay's drafts store (relay/drafts.ts)
-// rather than the workspace, its exports or its sync. Their images stay on this device
-// (`keepDraftImages`).
+// rather than the workspace, its exports or its sync. Their images are kept beside them
+// (`keepDraftImages`), and go to the relay's image store (`shareDraftImage`).
 export async function loadDrafts(scope = workspaceStorageScope()): Promise<unknown> {
   if (desktop()) return invoke('load_drafts');
   if (!scope) return null;
@@ -5783,10 +5849,16 @@ const draftStoreSchema = z.object({
   id: z.string().min(1),
   revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
 });
-function noteDrafts(value: unknown) {
+/** `images`: whether the relay keeps the images drafts name, which one from before them would not. */
+function noteDrafts(value: unknown, images = false) {
   const read = draftStoreSchema.safeParse(value);
-  const next = read.success && !serverHost() ? read.data : undefined;
-  if (next?.id === relayDraftStore?.id && next?.revision === relayDraftStore?.revision) return;
+  const next = read.success && !serverHost() ? { ...read.data, images } : undefined;
+  if (
+    next?.id === relayDraftStore?.id &&
+    next?.revision === relayDraftStore?.revision &&
+    next?.images === relayDraftStore?.images
+  )
+    return;
   relayDraftStore = next;
   for (const listener of draftStoreListeners) listener(next);
 }
@@ -5802,7 +5874,7 @@ export function watchRelayDrafts(listener: (store: DraftStore | undefined) => vo
 async function draftsCall(path: string, body: unknown): Promise<DraftAnswer> {
   const answer = await relayApi<DraftAnswer>('POST', path, body);
   // Where the store now stands, which the next poll has nothing to tell of.
-  if (relayDraftStore) relayDraftStore = draftStoreSchema.parse(answer);
+  if (relayDraftStore) relayDraftStore = { ...relayDraftStore, ...draftStoreSchema.parse(answer) };
   return answer;
 }
 /** The drafts that changed after a revision of the store. */

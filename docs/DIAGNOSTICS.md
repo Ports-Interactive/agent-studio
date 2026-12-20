@@ -396,6 +396,7 @@ Each freeze writes `diagnostics/<UTC time>-<kind>.json`:
 | `panic`              | A panic: its message and place, its thread, and whether it ended the app.         |
 | `replyFollowedAgain` | The page followed a reply again whose events stopped arriving: what it held.      |
 | `replyEventFailed`   | The page could not apply a reply's event: its kind and the error.                 |
+| `replyRecord`        | The app could not save a reply in its chat: the chat, the run and the error.      |
 
 Reports hold the time, how long the app had waited, the app version and process id, whether the
 page last said it was shown, the dump's file name or why none was saved, and

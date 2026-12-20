@@ -20,6 +20,27 @@ it('names one conversation for the next save and the next sync', () => {
   expect(marks.takeUnsynced()).toEqual({ chats: new Set(['a', 'b']), meta: false });
 });
 
+it('publishes what a reply the app records reports, which the app alone saves', () => {
+  const touched: [string | undefined, string | undefined][] = [];
+  const marks = createChangeMarks((chat, message) => touched.push([chat, message]));
+  marks.takeUnsaved();
+  marks.takeUnsynced();
+  marks.recorded('a', 'reply');
+  marks.recorded('b', 'call', true);
+  expect(touched).toEqual([
+    ['a', 'reply'],
+    ['b', 'call'],
+  ]);
+  expect(marks.unsaved()).toBe(false);
+  expect(marks.unsavedChat('a')).toBe(false);
+  // Only a call's time moved on in b, which goes out without hurry.
+  expect(marks.takeUnsynced()).toEqual({
+    chats: new Set(['a']),
+    meta: false,
+    quiet: new Set(['b']),
+  });
+});
+
 it('marks everything when a change names no conversation', () => {
   const marks = createChangeMarks();
   marks.takeUnsaved();

@@ -125,12 +125,14 @@ pub struct Changed {
 /// or `order` does not name each one sent. With `sync`, a change of a chat the sync saved over the
 /// copy the window builds on is merged with what the sync saved, as are the window's order of its
 /// chats and its settings (relay_sync/window.rs), and what it changes marks what the next poll
-/// publishes.
+/// publishes. With `records`, the copies of the replies this app records or recorded that a change
+/// carries are merged with the app's (reply_record.rs).
 pub fn change(
     root: &Path,
     held: &mut Held,
     asked: Asked,
     sync: Option<&relay_sync::Sync>,
+    records: Option<&crate::reply_record::Records>,
 ) -> Result<Changed, String> {
     let Asked {
         index,
@@ -161,13 +163,26 @@ pub fn change(
         let saved = workspace_file::saved(root, held)?;
         let applied = light::each(&asked, |(id, change)| {
             let change: Change = serde_json::from_str(change.get()).map_err(|_| INVALID)?;
-            Ok::<_, String>(match (change.whole, change.kept.is_empty()) {
+            // A chat holding a reply this app records or recorded, whose copy the change may carry.
+            let recorded = records.filter(|records| records.holds(id));
+            Ok::<_, String>(match (change.whole, change.kept.is_empty(), recorded) {
                 // A whole chat that names no work to keep is written as it came, unless it is
                 // saved so already.
-                (Some(whole), true) if parts::id(whole).as_deref() == Some(*id) => {
+                (Some(whole), true, None) if parts::id(whole).as_deref() == Some(*id) => {
                     Ok((!saved.holds(id, whole.get())?).then(|| whole.get().to_owned()))
                 }
-                _ => apply(saved.text(id)?.as_deref(), &change),
+                (_, _, None) => apply(saved.text(id)?.as_deref(), &change),
+                (_, _, Some(records)) => {
+                    let before = saved.text(id)?;
+                    apply(before.as_deref(), &change).map(|text| {
+                        let text = text?;
+                        match records.settle(id, &text, before.as_deref()) {
+                            Some(settled) if before.as_deref() == Some(settled.as_str()) => None,
+                            Some(settled) => Some(settled),
+                            None => Some(text),
+                        }
+                    })
+                }
             })
         });
         (applied, saved.lists(&index, &order))
@@ -503,6 +518,7 @@ mod tests {
                 adopted_meta: false,
             },
             None,
+            None,
         )
         .map(|changed| changed.bytes)
     }
@@ -744,7 +760,7 @@ mod tests {
             adopted: Vec::new(),
             adopted_meta: false,
         };
-        change(root, &mut held, asked, None).unwrap();
+        change(root, &mut held, asked, None, None).unwrap();
         let titles: Vec<Value> = saved(root)["conversations"]
             .as_array()
             .unwrap()
@@ -765,7 +781,7 @@ mod tests {
             adopted_meta: false,
         };
         assert_eq!(
-            change(root, &mut held, asked, None).unwrap_err(),
+            change(root, &mut held, asked, None, None).unwrap_err(),
             NEEDS_WHOLE
         );
         assert!(matches!(WORKSPACE.read(root).unwrap(), Found::Listed(_)));

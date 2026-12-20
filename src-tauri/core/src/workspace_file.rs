@@ -529,6 +529,91 @@ pub fn change(
     }
 }
 
+/// Changes one saved conversation's text, as the app records a reply in it (reply_record.rs):
+/// `change` gives the text to save in its place, or `None` to leave it. Answers how many bytes
+/// were written, or `None` when nothing was, as for a conversation that is not saved. A window
+/// reading the conversations a few at a time goes on from this one's new file, since nothing else
+/// moved: a reply saving every second or so would otherwise keep a window that reloads from ever
+/// reading them all.
+pub fn change_text(
+    root: &Path,
+    held: &mut Held,
+    id: &str,
+    edit: impl FnOnce(&str) -> Result<Option<String>, String>,
+) -> Result<Option<u64>, String> {
+    match WORKSPACE.read(root).map_err(unreadable)? {
+        Found::Nothing => Ok(None),
+        Found::Listed(listed) => {
+            let Some(chat) = listed.chats.iter().find(|chat| chat.id == id) else {
+                return Ok(None);
+            };
+            let text = WORKSPACE.text(root, chat).map_err(unreadable)?;
+            let Some(next) = edit(&text)?.filter(|next| *next != text) else {
+                return Ok(None);
+            };
+            let next = RawValue::from_string(next).map_err(|_| INVALID)?;
+            readable(&next)?;
+            let bytes = next.get().len() as u64;
+            let chats: Vec<_> = listed
+                .chats
+                .iter()
+                .map(|chat| (chat.id.as_str(), (chat.id == id).then_some(&*next)))
+                .collect();
+            std::fs::create_dir_all(root).map_err(|_| "Cannot create app data directory")?;
+            let none = Chats::new();
+            let kept = match &held.opened {
+                Some(Reading::Texts(texts)) => texts,
+                _ => &none,
+            };
+            WORKSPACE
+                .save(root, &listed.rest, &chats, kept, &HashSet::new())
+                .map_err(unsaved)?;
+            let moved = match (&mut held.opened, WORKSPACE.read(root)) {
+                (Some(Reading::Files(files)), Ok(Found::Listed(now))) => {
+                    match now.chats.into_iter().find(|chat| chat.id == id) {
+                        Some(entry) => {
+                            files.insert(id.to_owned(), entry);
+                            false
+                        }
+                        None => true,
+                    }
+                }
+                (None, _) => false,
+                _ => true,
+            };
+            if moved {
+                held.saves += 1;
+                held.opened = None;
+            }
+            Ok(Some(bytes))
+        }
+        Found::Whole => {
+            let mut written = None;
+            let mut failed = None;
+            change(root, held, id, |conversation| {
+                let Ok(text) = serde_json::to_string(conversation) else {
+                    return;
+                };
+                match edit(&text) {
+                    Ok(Some(next)) if next != text => match serde_json::from_str(&next) {
+                        Ok(value) => {
+                            written = Some(next.len() as u64);
+                            *conversation = value;
+                        }
+                        Err(_) => failed = Some(INVALID.to_owned()),
+                    },
+                    Ok(_) => {}
+                    Err(error) => failed = Some(error),
+                }
+            })?;
+            match failed {
+                Some(error) => Err(error),
+                None => Ok(written),
+            }
+        }
+    }
+}
+
 /// Saves `index` and these conversations, in this order: each as the text given with it, or else as
 /// it is saved.
 pub(crate) fn save(
@@ -759,6 +844,7 @@ mod tests {
                 adopted: Vec::new(),
                 adopted_meta: false,
             },
+            None,
             None,
         )
         .map(|changed| changed.bytes)

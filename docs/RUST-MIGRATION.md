@@ -36,6 +36,8 @@ What an agent writes and does goes straight into the chat, instead of passing th
 
 **Done when:** a reply is saved in full without the window.
 
+**Done** (2026-12-20): the app records each reply it runs in its chat itself (`src-tauri/core/src/reply_record.rs`). Every event that goes to a window goes first into the reply's message as the app holds it, by the rules of `applyRunEvent` in `src/lib/activity.ts` ported to Rust, and the app saves the message into its chat at the pace the window saved it, its end before the window hears of it. So does what background work reports after its reply ended, and the app adds to its chat a turn its parked CLI began by itself. The window shows each event and saves none of it; a copy of a recorded reply it sends, as after the end, is merged with the app's. Each part of an event is taken as the window's schemas parse it, and the refinements they check beyond JSON Schema are followed by hand, with a test that fails when they change (`refinements.txt`). The port was compared with the window's rules on the 8,564 events its unit tests apply (`scripts/reply-record-cases.mjs`) and on a real Claude reply, and a QA build saved a real reply in full while its window held no page (`scripts/reply-record-native-smoke.mjs`). An app that does not say it records replies (`app_records_replies`, which the browser tests' mocks do not know) leaves recording to the window.
+
 ## 5. Send messages from Rust
 
 Rust starts every reply: the messages you send, the queued ones, and chats that continue after a usage limit.

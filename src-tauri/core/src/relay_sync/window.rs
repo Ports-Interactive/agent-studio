@@ -1,8 +1,9 @@
 //! What the window holds of the chats the sync changed, so that a change it asks for meanwhile is
 //! merged with the sync's rather than written over it.
 //!
-//! The window still changes chats itself until tickets 4 and 5 move replies and sends here: it
-//! keeps each chat as it last read or sent it, and asks for what changed since (chats.rs). When the
+//! The window still changes chats itself until ticket 5 moves sends here (the app records replies,
+//! reply_record.rs): it keeps each chat as it last read or sent it, and asks for what changed since
+//! (chats.rs). When the
 //! sync saves a chat over that copy, the window's next change of it builds on a copy that is gone.
 //! So the sync keeps the copy the window builds on until the window takes the new one
 //! (`adopted`), and a change the window asks for meanwhile is applied to that copy and merged with

@@ -459,11 +459,13 @@ const FILES_FIELDS: [&str; 3] = ["sentFiles", "extraSentFiles", "laterSentFiles"
 /// Every group a reply showed, from all its fields, each once at its latest revision
 /// (`messageFiles` in src/lib/sent-files.ts).
 fn message_files(message: &Value) -> Vec<Value> {
-    let sent = list(message, "sentFiles");
-    let (extra, later) = (
-        list(message, "extraSentFiles"),
-        list(message, "laterSentFiles"),
-    );
+    files_of(|field| list(message, field))
+}
+
+/// `messageFiles` over a message's fields as `field` reads them.
+fn files_of<'a>(field: impl Fn(&str) -> &'a [Value]) -> Vec<Value> {
+    let sent = field("sentFiles");
+    let (extra, later) = (field("extraSentFiles"), field("laterSentFiles"));
     if extra.is_empty() && later.is_empty() {
         return sent.to_vec();
     }
@@ -502,6 +504,47 @@ pub fn message_file_fields(a: &Value, b: &Value) -> Vec<(&'static str, Value)> {
 /// Whether a message holds any of the groups of files a reply showed.
 pub fn holds_files(message: &Value) -> bool {
     FILES_FIELDS.iter().any(|field| truthy(message.get(*field)))
+}
+
+/// `placeSentFiles` in src/lib/sent-files.ts: a group added to the reply, or a later revision of
+/// one, in the field that suits it; a group sent again with another kind of file moves there.
+pub fn place_sent_files(message: &mut Map<String, Value>, group: &Value) {
+    let known = files_of(|field| list_of(message.get(field)))
+        .iter()
+        .any(|g| same_id(g, group) && revision(g) >= revision(group));
+    if known {
+        return;
+    }
+    let into = files_field(group);
+    for field in FILES_FIELDS {
+        if field == into {
+            continue;
+        }
+        if let Some(Value::Array(groups)) = message.get_mut(field) {
+            if groups.iter().any(|g| same_id(g, group)) {
+                groups.retain(|g| !same_id(g, group));
+            }
+        }
+    }
+    let kept = later_by_revision(list_of(message.get(into)), std::slice::from_ref(group));
+    message.insert(into.into(), Value::Array(kept));
+}
+
+/// `mergePublishedArtifacts` in src/lib/published-artifacts.ts: each by id, replaced only by a
+/// later revision.
+pub fn published_artifacts(left: Option<&Value>, right: Option<&Value>) -> Value {
+    let mut result = list_of(left).to_vec();
+    for item in list_of(right) {
+        match find(&result, item) {
+            None => result.push(item.clone()),
+            Some(index) => {
+                if revision(&result[index]) < revision(item) {
+                    result[index] = item.clone();
+                }
+            }
+        }
+    }
+    Value::Array(result)
 }
 
 /// The other copy's field, for a field merged by taking one of two copies' values.

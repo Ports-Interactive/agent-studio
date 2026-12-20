@@ -4671,8 +4671,42 @@ const namedAfter = (answer: string, marker: string) =>
 const sentChats = new Map<string, Conversation>();
 /** The window let go of its copies of these conversations, or of all of them. */
 export function forgetChatCopies(ids?: Iterable<string>) {
-  if (!ids) sentChats.clear();
-  else for (const id of ids) sentChats.delete(id);
+  if (!ids) {
+    sentChats.clear();
+    recording.clear();
+  } else for (const id of ids) sentChats.delete(id);
+}
+// Whether this computer's app records the replies it runs in their chats itself, as it says by
+// answering `app_records_replies` (src-tauri/core/src/reply_record.rs, docs/RUST-MIGRATION.md): the
+// window then shows what each reports and saves none of it, and its changes leave each reply out
+// while it runs (`recordingReply`). An app that does not know the question, as the browser tests'
+// mocks, leaves recording to the window.
+let appRecords = false;
+/** Whether this computer's app records the replies it runs, rather than this window. */
+export const appRecordsReplies = () => appRecords;
+/** Asks this computer's app whether it records the replies it runs. */
+export async function askRecordsReplies(): Promise<boolean> {
+  appRecords = false;
+  if (!desktop()) return false;
+  appRecords = await invoke<unknown>('app_records_replies').then(
+    (answer) => answer === true,
+    () => false,
+  );
+  return appRecords;
+}
+// The replies of each chat that the app records as they run: a change of the chat leaves each out
+// once the app holds it, since the app holds it as it records it.
+const recording = new Map<string, Set<string>>();
+/** The replies of a chat the app records as they run. */
+export const recordingIn = (chatId: string): ReadonlySet<string> | undefined =>
+  recording.get(chatId);
+/** The app records the reply `messageId` of a chat as it runs, or no longer does. */
+export function recordingReply(chatId: string, messageId: string, running: boolean) {
+  const replies = recording.get(chatId) ?? new Set<string>();
+  if (running) replies.add(messageId);
+  else replies.delete(messageId);
+  if (replies.size) recording.set(chatId, replies);
+  else recording.delete(chatId);
 }
 /** The window holds only these conversations now. */
 export function keepChatCopies(ids: Iterable<string>) {
@@ -4772,7 +4806,7 @@ export async function saveWorkspace(
       let kept = keptBy(made);
       const came = storeLight ? arrived.get(made.id) : undefined;
       const base = whole || came || resend.has(made.id) ? undefined : sentChats.get(made.id);
-      if (base) return changeSince(made, base, kept);
+      if (base) return changeSince(made, base, kept, recording.get(made.id));
       let sent = made;
       if (came) {
         took.set(made.id, came);

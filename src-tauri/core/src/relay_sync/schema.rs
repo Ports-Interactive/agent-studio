@@ -6,7 +6,7 @@
 use super::json::{id, list, text};
 use regex::Regex;
 use serde_json::{Map, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 /// One schema, compiled: what each keyword of it asks.
@@ -32,6 +32,8 @@ struct Rule {
     above: Option<f64>,
     below: Option<f64>,
     pattern: Option<Regex>,
+    /// What zod fills in for a field that is absent (`.default`).
+    default: Option<Value>,
 }
 
 fn compile(schema: &Value) -> Result<Rule, String> {
@@ -70,7 +72,8 @@ fn compile(schema: &Value) -> Result<Rule, String> {
             }
             "additionalProperties" => {
                 rule.additional = Some(match value {
-                    Value::Bool(true) => return rule_without_additional(schema),
+                    // Any other field, kept as it is.
+                    Value::Bool(true) => Some(Box::default()),
                     Value::Bool(false) => None,
                     other => Some(Box::new(compile(other)?)),
                 })
@@ -91,17 +94,12 @@ fn compile(schema: &Value) -> Result<Rule, String> {
                     Some(Regex::new(source).map_err(|e| format!("pattern {source}: {e}"))?);
             }
             // What a schema names or describes, and checks whose pattern says the same.
-            "$schema" | "default" | "format" | "description" | "title" => {}
+            "default" => rule.default = Some(value.clone()),
+            "$schema" | "format" | "description" | "title" => {}
             other => return Err(format!("the keyword {other}")),
         }
     }
     Ok(rule)
-}
-/// A schema whose `additionalProperties` is `true`, which says nothing.
-fn rule_without_additional(schema: &Map<String, Value>) -> Result<Rule, String> {
-    let mut rest = schema.clone();
-    rest.remove("additionalProperties");
-    compile(&Value::Object(rest))
 }
 fn rules(value: &Value) -> Result<Vec<Rule>, String> {
     value
@@ -137,6 +135,51 @@ fn place(at: &[String]) -> String {
 }
 
 impl Rule {
+    /// `value`, which keeps this schema, as zod's parse gives it: an object without fields of its
+    /// own beyond those it names leaves out the others, and one it names with a default and that
+    /// is absent holds the default. A union takes the first form that fits, as zod's does.
+    fn parsed(&self, value: &Value) -> Value {
+        let fits = |rule: &&Rule| rule.check(value, &mut Vec::new()).is_none();
+        if let Some(form) = self
+            .any_of
+            .iter()
+            .find(fits)
+            .or_else(|| self.one_of.iter().find(fits))
+        {
+            return form.parsed(value);
+        }
+        match value {
+            Value::Object(fields) if !self.properties.is_empty() || self.additional.is_some() => {
+                let mut out = Map::new();
+                for (name, rule) in &self.properties {
+                    match fields.get(name) {
+                        Some(field) => {
+                            out.insert(name.clone(), rule.parsed(field));
+                        }
+                        None => {
+                            if let Some(default) = &rule.default {
+                                out.insert(name.clone(), default.clone());
+                            }
+                        }
+                    }
+                }
+                if let Some(Some(rule)) = &self.additional {
+                    for (name, field) in fields {
+                        if !out.contains_key(name) {
+                            out.insert(name.clone(), rule.parsed(field));
+                        }
+                    }
+                }
+                Value::Object(out)
+            }
+            Value::Array(items) => match &self.items {
+                Some(rule) => Value::Array(items.iter().map(|item| rule.parsed(item)).collect()),
+                None => value.clone(),
+            },
+            _ => value.clone(),
+        }
+    }
+
     /// Where `value` breaks this schema first, or `None` when it keeps it.
     fn check(&self, value: &Value, at: &mut Vec<String>) -> Option<String> {
         if let Some(types) = &self.types {
@@ -252,17 +295,98 @@ impl Rule {
 struct Schemas {
     conversation: Rule,
     settings: Rule,
+    /// Each field of a message, and of each list field the items, which what a reply records is
+    /// checked against as it comes (reply_record.rs).
+    fields: HashMap<String, Rule>,
+    items: HashMap<String, Rule>,
 }
 fn schemas() -> &'static Result<Schemas, String> {
     static SCHEMAS: OnceLock<Result<Schemas, String>> = OnceLock::new();
     SCHEMAS.get_or_init(|| {
         let value: Value = serde_json::from_str(include_str!("shared.schema.json"))
             .map_err(|e| format!("The sync schemas are unreadable: {e}"))?;
+        let message = &value["conversation"]["properties"]["messages"]["items"]["properties"];
+        let mut fields = HashMap::new();
+        let mut items = HashMap::new();
+        for (name, schema) in message.as_object().into_iter().flatten() {
+            if let Some(item) = schema.get("items") {
+                items.insert(name.clone(), compile(item)?);
+            }
+            fields.insert(name.clone(), compile(schema)?);
+        }
         Ok(Schemas {
             conversation: compile(&value["conversation"])?,
             settings: compile(&value["settings"])?,
+            fields,
+            items,
         })
     })
+}
+
+/// Where `value` is not what the window reads as the message field `field`: what a reply records
+/// is checked as it comes, as the window's schemas check each event's part (`safeParse` in
+/// src/lib/activity.ts), so the message it goes into stays one the window reads.
+pub fn message_field_problem(field: &str, value: &Value) -> Option<String> {
+    let schemas = match schemas() {
+        Ok(schemas) => schemas,
+        Err(error) => return Some(error.clone()),
+    };
+    match schemas.fields.get(field) {
+        Some(rule) => rule.check(value, &mut vec![field.to_owned()]),
+        None => Some(format!("A message has no field {field}")),
+    }
+}
+
+/// Where `item` is not what the window reads as an item of the message's list field `field`: a
+/// block of `blocks`, a question of `questions`.
+pub fn message_item_problem(field: &str, item: &Value) -> Option<String> {
+    let schemas = match schemas() {
+        Ok(schemas) => schemas,
+        Err(error) => return Some(error.clone()),
+    };
+    match schemas.items.get(field) {
+        Some(rule) => rule.check(item, &mut vec![field.to_owned()]),
+        None => Some(format!("A message has no list {field}")),
+    }
+}
+
+/// `value` as the window's schema for the message field `field` parses it (`safeParse(...).data`),
+/// or `None` where that schema refuses it.
+pub fn message_field(field: &str, value: &Value) -> Option<Value> {
+    let rule = schemas().as_ref().ok()?.fields.get(field)?;
+    rule.check(value, &mut Vec::new())
+        .is_none()
+        .then(|| rule.parsed(value))
+}
+
+/// `item` as the window's schema for an item of the message's list field `field` parses it, or
+/// `None` where that schema refuses it.
+pub fn message_item(field: &str, item: &Value) -> Option<Value> {
+    let rule = schemas().as_ref().ok()?.items.get(field)?;
+    rule.check(item, &mut Vec::new())
+        .is_none()
+        .then(|| rule.parsed(item))
+}
+
+/// Where a message is not one the window reads, its own rules included.
+pub fn message_problem(message: &Value) -> Option<String> {
+    let schemas = match schemas() {
+        Ok(schemas) => schemas,
+        Err(error) => return Some(error.clone()),
+    };
+    let Value::Object(fields) = message else {
+        return Some("A message is not an object".into());
+    };
+    for (name, value) in fields {
+        let found = match schemas.fields.get(name) {
+            Some(rule) => rule.check(value, &mut vec![name.clone()]),
+            None => None,
+        };
+        if found.is_some() {
+            return found;
+        }
+    }
+    message_rules(message).map(str::to_owned)
 }
 
 /// What names an item of a list, for telling whether one is named twice.

@@ -81,6 +81,9 @@ pub struct Feed {
     begun: Option<crate::peer_replies::Begun>,
     state: Mutex<State>,
     end: watch::Sender<Option<End>>,
+    /// The reply's record in its chat, which each event goes into before it goes to a window
+    /// (reply_record.rs), so no window holds more of the reply than the app.
+    record: std::sync::OnceLock<Arc<crate::reply_record::Record>>,
 }
 
 #[derive(Default)]
@@ -164,6 +167,7 @@ impl Feeds {
                 ..State::default()
             }),
             end: watch::Sender::new(None),
+            record: std::sync::OnceLock::new(),
         });
         lock(&self.0).insert(run_id.into(), feed.clone());
         feed
@@ -185,6 +189,7 @@ impl Feeds {
             begun: Some(begun),
             state: Mutex::default(),
             end: watch::Sender::new(None),
+            record: std::sync::OnceLock::new(),
         });
         lock(&self.0).insert(run_id.into(), feed.clone());
         feed
@@ -262,11 +267,19 @@ impl Feeds {
 }
 
 impl Feed {
-    /// Sends an event to the window following the reply, keeping it for a window that reloads.
-    /// A window that no longer takes events is let go: the reply runs on whatever happens to it,
-    /// and the window, whose channel then waits for the event it missed, follows it again once it
-    /// finds the reply ahead of it.
+    /// Records what the reply reports in its chat from now on.
+    pub fn record(&self, record: Arc<crate::reply_record::Record>) {
+        let _ = self.record.set(record);
+    }
+
+    /// Sends an event to the window following the reply, keeping it for a window that reloads,
+    /// once the reply's record took it. A window that no longer takes events is let go: the reply
+    /// runs on whatever happens to it, and the window, whose channel then waits for the event it
+    /// missed, follows it again once it finds the reply ahead of it.
     pub fn send(&self, event: RunEvent) -> Result<(), String> {
+        if let Some(record) = self.record.get() {
+            record.event(&event);
+        }
         let mut state = lock(&self.state);
         state.seq += 1;
         let seq = state.seq;
@@ -545,6 +558,7 @@ mod tests {
             name: "Fix inventory UI".into(),
             text: "Your build is done.".into(),
             at: 1,
+            ids: crate::peer_replies::TurnIds::default(),
         };
         let feed = feeds.open_unfollowed(
             "run",
@@ -576,6 +590,7 @@ mod tests {
             kind: "monitor",
             text: "Monitor event: \"PR reviews\"".into(),
             at: 2,
+            ids: crate::peer_replies::TurnIds::default(),
         };
         feeds.open_unfollowed(
             "reported",

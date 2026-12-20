@@ -291,6 +291,8 @@ fn reservation_folder(
     }
 }
 
+/// Runs a reply the window asked for, which the app records in its chat as it goes
+/// (reply_record.rs): what it reports, and its end before the window hears of it.
 pub async fn run(
     app: crate::App,
     request: RunRequest,
@@ -298,8 +300,17 @@ pub async fn run(
     cancel: CancellationToken,
     connection_id: Option<String>,
 ) -> Result<String, String> {
+    let record = crate::reply_record::start(&app, &request, &feed);
+    let _ = feed.send(RunEvent::Activity {
+        text: "Starting the provider CLI".into(),
+    });
     // A panic in the reply ends it with its error, not the app (panics.rs).
-    crate::panics::caught(run_reply(app, request, feed, cancel, connection_id, None)).await
+    let result =
+        crate::panics::caught(run_reply(app, request, feed, cancel, connection_id, None)).await;
+    if let Some(record) = record {
+        record.end(&result).await;
+    }
+    result
 }
 
 /// A reply that took over a turn its conversation's parked CLI began by itself (`peer_replies`),
@@ -312,7 +323,8 @@ pub async fn run_adopted(
     connection_id: Option<String>,
     process: crate::pool::Process,
 ) -> Result<String, String> {
-    crate::panics::caught(run_reply(
+    let record = crate::reply_record::start(&app, &request, &feed);
+    let result = crate::panics::caught(run_reply(
         app,
         request,
         feed,
@@ -320,7 +332,11 @@ pub async fn run_adopted(
         connection_id,
         Some(process),
     ))
-    .await
+    .await;
+    if let Some(record) = record {
+        record.end(&result).await;
+    }
+    result
 }
 
 async fn run_reply(

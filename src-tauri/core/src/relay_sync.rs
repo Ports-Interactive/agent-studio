@@ -9,9 +9,9 @@
 //! (`EVENT`) and takes the app's copies (`adopt`), and a change it asks for meanwhile is merged
 //! with the sync's (window.rs).
 pub mod chats;
-mod json;
+pub(crate) mod json;
 mod poll;
-mod reply;
+pub(crate) mod reply;
 pub mod schema;
 pub mod settings;
 mod store;

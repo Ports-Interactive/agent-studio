@@ -254,6 +254,9 @@
     recordingReply,
     appSendsMessages,
     askSendsMessages,
+    appAnswersDevices,
+    askAnswersDevices,
+    watchDeviceWork,
     holdQueuedHere,
     sendMessage,
     tellWorkflowChats,
@@ -4926,10 +4929,12 @@
       if (heardPeerReplies) heardPeerReplies.push(reply);
       else takePeerReply(reply);
     });
-    // Replies this computer's app begins by itself: queued messages, and chats it goes on with.
+    // Replies this computer's app begins by itself: queued messages, chats it goes on with and
+    // those other devices ask for.
     const stopBegunReplies = watchBegunReplies(takeBegunReply, (chat, reason) => {
       if (activeId === chat) notice = reason;
     });
+    const stopDeviceWork = watchDeviceWork();
     const stopPcReservations = watchPcReservations((snapshot) => {
       pcReservations = snapshot.reservations;
       pcTurns = snapshot.turns;
@@ -5131,6 +5136,8 @@
         await askRecordsReplies().catch(() => false);
         // And whether it starts them, which leaves it what their chats wait to send.
         await askSendsMessages().catch(() => false);
+        // And whether it tells the other devices it is online and does what they ask.
+        await askAnswersDevices().catch(() => false);
         // What this start changes over what is saved, where the app completes the first save from
         // that: the save then sends those conversations instead of every one.
         const start: { unsaved?: Set<string>; lost?: number; kept?: Set<string> } = {};
@@ -5245,6 +5252,7 @@
             statuses: () => $state.snapshot(connectionStatuses),
             localRuns: () => Object.values(runs),
             monitoring: monitored.here,
+            awaiting: () => [...awaitingStarted],
             replaceBrowserWorkspace: async (
               value,
               reason,
@@ -5463,9 +5471,11 @@
             followReply: (runId) => followLiveReply(runId),
           });
         // Replies that ran on while the window reloaded, followed again from their start. Those
-        // another device asked for go on publishing their requests once the relay answers.
-        const jobs = live.filter((run) => run.job).map((run) => run.runId);
-        for (const run of liveInChatOrder(live.filter((run) => !run.job)))
+        // another device asked for go on publishing their requests once the relay answers, where
+        // this window does that rather than the app.
+        const publishes = (run: LiveRun) => run.job && !appAnswersDevices();
+        const jobs = live.filter(publishes).map((run) => run.runId);
+        for (const run of liveInChatOrder(live.filter((run) => !publishes(run))))
           if ((run.peer || run.report) && run.conversationId)
             takePeerReply({
               runId: run.runId,
@@ -5473,7 +5483,7 @@
               peer: run.peer,
               report: run.report,
             });
-          else followLiveReply(run.runId, run.ended ? undefined : run.conversationId);
+          else followLiveReply(run.runId, run.ended ? undefined : run.conversationId, run.job);
         for (const reply of heardPeerReplies?.splice(0) ?? [])
           if (!live.some((run) => run.runId === reply.runId)) takePeerReply(reply);
         heardPeerReplies = undefined;
@@ -5510,6 +5520,7 @@
       stopBackgroundWork();
       stopPeerReplies();
       stopBegunReplies();
+      stopDeviceWork();
       stopPcReservations();
       stopUsageRefresh();
       limitThread.clear();
@@ -9879,10 +9890,8 @@
     if (!loaded) return;
     for (const [runId, id] of begunReplies) {
       const conversation = workspace.conversations.find((c) => c.id === id);
-      if (!conversation) {
-        begunReplies.delete(runId);
-        continue;
-      }
+      // One another device just started comes with the sync that brings it here.
+      if (!conversation) continue;
       if (runs[id] === runId) begunReplies.delete(runId);
       const reply = holdsRun(conversation, runId)
         ? conversation.messages.findLast((m) => m.runId === runId)
@@ -9964,9 +9973,10 @@
   }
   /**
    * Follows again a reply this computer ran on through a reload of the window (reply_feed.rs).
-   * One no chat holds as running, whose chat went or recorded its end, is stopped and let go.
+   * One no chat holds as running, whose chat went or recorded its end, is stopped and let go, but
+   * for one another device `asked` for, whose chat may still be on its way here.
    */
-  function followLiveReply(runId: string, conversationId?: string) {
+  function followLiveReply(runId: string, conversationId?: string, asked = false) {
     for (const conversation of workspace.conversations) {
       const message = conversation.messages.find(
         (m) => m.role === 'assistant' && m.runId === runId,
@@ -9983,7 +9993,7 @@
       break;
     }
     // One the app began as this window read its chat joins the chat a moment later.
-    if (appSendsMessages() && conversationId && heldChat(conversationId))
+    if (appSendsMessages() && conversationId && (asked || heldChat(conversationId)))
       return takeBegunReply({ conversationId, runId });
     void cancelRun(runId)
       .catch(() => {})

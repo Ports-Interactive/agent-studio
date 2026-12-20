@@ -15,10 +15,10 @@ use serde_json::{json, value::RawValue};
 use std::{sync::Mutex, time::Duration};
 use tokio::sync::{mpsc, oneshot};
 
-const CHAT: &str = "a0000000-0000-4000-8000-00000000000a";
-const OTHER: &str = "a0000000-0000-4000-8000-00000000000b";
-const ACCOUNT: &str = "b0000000-0000-4000-8000-00000000000a";
-const ELSEWHERE: &str = "b0000000-0000-4000-8000-00000000000b";
+pub(crate) const CHAT: &str = "a0000000-0000-4000-8000-00000000000a";
+pub(crate) const OTHER: &str = "a0000000-0000-4000-8000-00000000000b";
+pub(crate) const ACCOUNT: &str = "b0000000-0000-4000-8000-00000000000a";
+pub(crate) const ELSEWHERE: &str = "b0000000-0000-4000-8000-00000000000b";
 const PHONE: &str = "d0000000-0000-4000-8000-00000000000a";
 const SERVER: &str = "d0000000-0000-4000-8000-00000000000b";
 
@@ -35,8 +35,8 @@ pub fn fall(app: &App, chat: &str) {
 }
 
 /// A reply on the stage.
-struct Played {
-    request: RunRequest,
+pub(crate) struct Played {
+    pub request: RunRequest,
     feed: Arc<Feed>,
     end: oneshot::Sender<Result<String, String>>,
 }
@@ -68,19 +68,19 @@ impl Stage {
 }
 
 impl Played {
-    fn says(&self, text: &str) {
+    pub(crate) fn says(&self, text: &str) {
         self.reports(RunEvent::Text { text: text.into() });
     }
-    fn reports(&self, event: RunEvent) {
+    pub(crate) fn reports(&self, event: RunEvent) {
         self.feed.send(event).unwrap();
     }
-    fn texts(&self) -> Vec<&str> {
+    pub(crate) fn texts(&self) -> Vec<&str> {
         letter::texts(&self.request.messages)
     }
-    fn completes(self) {
+    pub(crate) fn completes(self) {
         self.end.send(Ok("complete".into())).unwrap();
     }
-    fn fails(self, error: &str) {
+    pub(crate) fn fails(self, error: &str) {
         self.end.send(Err(error.into())).unwrap();
     }
 }
@@ -109,23 +109,23 @@ impl Interface for Listening {
 }
 
 /// The app with no window, and the replies it runs on the stage.
-struct Theater {
-    app: App,
+pub(crate) struct Theater {
+    pub app: App,
     told: Told,
-    stage: mpsc::UnboundedReceiver<Played>,
-    computer: String,
-    _data: tempfile::TempDir,
+    pub stage: mpsc::UnboundedReceiver<Played>,
+    pub computer: String,
+    pub data: tempfile::TempDir,
 }
 
 impl Theater {
     /// A computer whose account is signed in and that knows no workflow.
-    fn open() -> Self {
+    pub(crate) fn open() -> Self {
         let theater = Self::with(true);
         workflow_chats(&theater.app, WorkflowChats::default());
         theater
     }
     /// The same over the CLIs installed here, whose replies no test ends.
-    fn installed() -> Self {
+    pub(crate) fn installed() -> Self {
         let theater = Self::with(false);
         workflow_chats(&theater.app, WorkflowChats::default());
         theater
@@ -155,10 +155,10 @@ impl Theater {
             told,
             stage,
             computer,
-            _data: data,
+            data,
         }
     }
-    fn index(&self) -> Value {
+    pub(crate) fn index(&self) -> Value {
         json!({
             "version": 3,
             "preferences": {"lastProvider": "claude", "modelByProvider": {}, "reasoningByProvider": {}},
@@ -176,7 +176,7 @@ impl Theater {
             },
         })
     }
-    fn save(&self, chats: &[Value], change: impl FnOnce(&mut Value)) {
+    pub(crate) fn save(&self, chats: &[Value], change: impl FnOnce(&mut Value)) {
         let mut workspace = self.index();
         workspace["conversations"] = chats.into();
         change(&mut workspace);
@@ -185,17 +185,17 @@ impl Theater {
         })
         .unwrap();
     }
-    fn saved(&self) -> Value {
+    pub(crate) fn saved(&self) -> Value {
         crate::with_workspace(&self.app, workspace_file::read_whole)
             .unwrap()
             .unwrap()
     }
-    fn chat(&self, id: &str) -> Value {
+    pub(crate) fn chat(&self, id: &str) -> Value {
         let saved = self.saved();
         let chats = saved["conversations"].as_array().unwrap();
         chats.iter().find(|chat| chat["id"] == id).unwrap().clone()
     }
-    fn messages(&self, id: &str) -> Vec<Value> {
+    pub(crate) fn messages(&self, id: &str) -> Vec<Value> {
         self.chat(id)["messages"].as_array().unwrap().clone()
     }
     /// Queues messages as a window does while a reply runs.
@@ -219,7 +219,7 @@ impl Theater {
         watch::look(&self.app, false).await;
     }
     /// The next reply the app starts.
-    async fn next(&mut self) -> Played {
+    pub(crate) async fn next(&mut self) -> Played {
         tokio::time::timeout(Duration::from_secs(20), self.stage.recv())
             .await
             .expect("a reply begins")
@@ -233,7 +233,7 @@ impl Theater {
         }
         assert!(self.stage.try_recv().is_err(), "a reply began");
     }
-    async fn until(&self, what: &str, done: impl Fn(&Self) -> bool) {
+    pub(crate) async fn until(&self, what: &str, done: impl Fn(&Self) -> bool) {
         for _ in 0..400 {
             if done(self) {
                 return;
@@ -243,14 +243,14 @@ impl Theater {
         panic!("never {what}: {}", self.saved());
     }
     /// That the chat's last reply is saved with this status.
-    async fn ends(&self, chat: &str, status: &str) {
+    pub(crate) async fn ends(&self, chat: &str, status: &str) {
         self.until(status, |theater| {
             theater.messages(chat).last().unwrap()["status"] == status
                 && theater.app.state::<Runs>().of(chat).is_empty()
         })
         .await;
     }
-    fn heard(&self, event: &str) -> Vec<Value> {
+    pub(crate) fn heard(&self, event: &str) -> Vec<Value> {
         let told = self.told.lock().unwrap();
         told.iter()
             .filter(|(name, _)| name == event)
@@ -259,23 +259,23 @@ impl Theater {
     }
 }
 
-fn settings() -> Value {
+pub(crate) fn settings() -> Value {
     json!({"provider": "claude", "model": "opus", "reasoning": "high", "instructions": "", "connectionId": ACCOUNT})
 }
-fn id() -> String {
+pub(crate) fn id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
-fn said(written: &str) -> Value {
+pub(crate) fn said(written: &str) -> Value {
     Value::Object(letter::user_message(written, "2026-12-20T14:00:00.000Z"))
 }
-fn answered(written: &str) -> Value {
+pub(crate) fn answered(written: &str) -> Value {
     json!({
         "id": id(), "role": "assistant", "status": "complete", "runId": id(),
         "createdAt": "2026-12-20T14:00:00.000Z", "settings": settings(), "modelName": "Opus 5.5",
         "blocks": [{"type": "markdown", "text": written}],
     })
 }
-fn chat(id: &str, messages: &[Value]) -> Value {
+pub(crate) fn chat(id: &str, messages: &[Value]) -> Value {
     json!({
         "id": id, "title": "A chat", "settings": settings(), "messages": messages,
         "createdAt": "2026-12-20T13:00:00.000Z", "updatedAt": "2026-12-20T14:00:00.000Z",

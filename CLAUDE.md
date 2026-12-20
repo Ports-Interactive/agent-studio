@@ -53,6 +53,7 @@ The rules of each part of the app are in `.claude/rules/`, a file for each area 
 - `notifications.md`: desktop alerts, the chime, pending badges and phone pushes.
 - `viewer.md`: the Viewer (PWA): its storage, light chats, pairing and installation.
 - `sync.md`: relay connections, sync, conflicts and private workspaces.
+- `devices.md`: the app answering the other devices: its heartbeat and the requests they send this computer.
 - `storage.md`: the saved workspace, one file per chat, light chats, the relay's files and memory.
 - `desktop-window.md`: Windows startup, the tray, Shut down when chats finish, window recovery, calls sent twice and panics.
 - `updates-and-deployment.md`: app and CLI updates, releases, About, the VPS updater and the server host.

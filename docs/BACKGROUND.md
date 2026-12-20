@@ -7,8 +7,8 @@ app does on this computer carries on:
 - Replies that are running keep going and save as they finish, and queued messages still send.
 - Desktop alerts and the chime still announce finished replies, questions and input requests.
   Clicking an alert shows the window at its chat.
-- Paired phones and other computers can still start chats that run here, because relay sync and
-  presence continue.
+- Paired phones and other computers can still start chats that run here: the app syncs, says that
+  this computer is online and does what they ask by itself, without its window.
 - Parked CLI processes stay ready for the next reply until you move their chat to History,
   delete it or quit, and app and CLI update checks continue.
 

@@ -1052,6 +1052,10 @@ pub fn watch(app: &crate::App, conversation: &str) -> Arc<Watch> {
             if let Some((chat, run, reported)) = reported {
                 crate::reply_record::outcome(&emitter, chat, run, reported);
             }
+            // The other devices hear which chats Monitors keep at work (devices/presence.rs).
+            if let Event::Snapshot(snapshot) = &event {
+                crate::devices::monitors(&emitter, snapshot);
+            }
             let _ = emitter.emit(EVENT, event);
             if let (true, Some(broker)) = (listing, &reservations) {
                 broker.changed();

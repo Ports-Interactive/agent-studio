@@ -4,10 +4,10 @@
 //!
 //! The app polls the relay, merges what moved on either side with the copy both last agreed on (the
 //! checkpoint), sends what changed here and saves what changed there (poll.rs, store.rs). The
-//! window's poll asks it to (`poll`), then sends its heartbeat and takes its jobs; with no window
-//! polling, the app polls by itself (`keep_synced`). The window hears what the sync saved
-//! (`EVENT`) and takes the app's copies (`adopt`), and a change it asks for meanwhile is merged
-//! with the sync's (window.rs).
+//! window's poll asks it to (`poll`); with no window polling, the app polls by itself
+//! (`keep_synced`). The window hears what the sync saved (`EVENT`) and takes the app's copies
+//! (`adopt`), and a change it asks for meanwhile is merged with the sync's (window.rs). That this
+//! computer is online, and what the other devices ask of it, is the app's too (devices.rs).
 pub mod chats;
 pub(crate) mod json;
 mod poll;
@@ -20,7 +20,7 @@ pub mod window;
 #[cfg(test)]
 mod differential_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use store::Told;
 
@@ -29,7 +29,10 @@ use crate::App;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashSet;
-use std::sync::Mutex;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Mutex,
+};
 use std::time::{Duration, Instant};
 
 /// What the window hears when the sync saved chats or settings (`Told`).
@@ -65,6 +68,8 @@ pub struct Sync {
     /// When a poll last ended, and how the last one the window did not ask for went.
     last: Mutex<Option<Instant>>,
     unattended: Mutex<Option<Result<Outcome, String>>>,
+    /// The pairing whose relay holds the workspace this computer syncs, as a poll found.
+    verified: AtomicU64,
 }
 
 /// What a poll did, for the window that asked for it.
@@ -121,6 +126,11 @@ impl Sync {
             }
             marks.meta |= taken.meta;
         }
+    }
+    /// Whether the relay of the pairing `link` holds the workspace this computer syncs, which no
+    /// other relay, nor one whose data was replaced, is told anything of.
+    pub fn verified(&self, link: u64) -> bool {
+        self.verified.load(Ordering::SeqCst) == link
     }
     fn settle(&self) {
         if let Ok(mut last) = self.last.lock() {

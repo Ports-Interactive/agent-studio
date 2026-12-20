@@ -653,9 +653,11 @@ export function noteMonitoredChats() {
   if (noticeWorkspace) notifyDesktop(noticeWorkspace);
   tellMonitoring();
 }
-// This computer's, as its last heartbeat named them.
+// This computer's, as its last heartbeat named them. An app that answers the other devices knows
+// those its Monitors keep at work, and hears from this window which wait for chats they started.
 let monitoringTold = '';
-const monitoringHere = () => (desktop() && runtime?.monitoring?.()) || [];
+const monitoringHere = () =>
+  (desktop() && (answersHere() ? runtime?.awaiting?.() : runtime?.monitoring?.())) || [];
 function tellMonitoring() {
   if (!desktop() || !relayConnected || !runtime) return;
   if (monitoringHere().join() === monitoringTold) return;
@@ -820,8 +822,13 @@ type RuntimeContext = {
   revision?: () => number;
   statuses: () => Record<string, ProviderStatus>;
   localRuns: () => string[];
-  /** The chats this computer's Monitors keep at work, which its heartbeat names. */
+  /**
+   * The chats that have not finished though their reply ended, which this computer's heartbeat
+   * names: those its Monitors keep at work, and those of `awaiting`.
+   */
   monitoring?: () => string[];
+  /** The chats that go on once chats their agents started have ended (src/lib/chat-calls.ts). */
+  awaiting?: () => string[];
   apply: (value: SharedWorkspace) => Promise<void>;
   /**
    * Replaces the Viewer's workspace. `unpublished` names what it changed and had not published,
@@ -856,11 +863,10 @@ type RuntimeContext = {
 };
 type RelayState = { instanceId: string; revision: number; workspace: SharedWorkspace };
 // Whether this computer's app syncs the chats with the relay itself (src-tauri/core/src/relay_sync.rs,
-// docs/RUST-MIGRATION.md), as it says by answering `relay_sync`. The window then only sends its
-// heartbeat and takes its jobs, and takes in what the app's sync saved (`adoptSynced`); a change it
-// asks for meanwhile is merged there with the sync's. An app that does not answer, as the browser
-// tests' mocks, and a relay without per-conversation revisions leave the sync to this file, as the
-// Viewer's is.
+// docs/RUST-MIGRATION.md), as it says by answering `relay_sync`. The window then only takes in what
+// the app's sync saved (`adoptSynced`); a change it asks for meanwhile is merged there with the
+// sync's. An app that does not answer, as the browser tests' mocks, and a relay without
+// per-conversation revisions leave the sync to this file, as the Viewer's is.
 let appSyncs = false;
 /** Whether this computer's app syncs the chats with the relay, rather than this window. */
 export const appSyncsChats = () => appSyncs;
@@ -1239,14 +1245,45 @@ const replyFeeds = createReplyFeeds({
 // Replies another device asked for that ran on while this window reloaded, until the relay answers
 // and their requests go on publishing them (`resumeJob`).
 const jobsToResume = new Set<string>();
+// Whether this computer's app tells the other devices that it is online and does what they ask of
+// it itself, as it says by answering `app_answers_devices` (src-tauri/core/src/devices.rs,
+// docs/RUST-MIGRATION.md): the window then sends no heartbeat and takes no work, and hears from the
+// app how the relay knows the devices and what is under way here for them. It does so where it
+// syncs the chats too; an app that does not know the question, as the browser tests' mocks, and one
+// whose relay the window syncs with leave both to the window.
+let appAnswers = false;
+/** Whether this computer's app answers the other devices, rather than this window. */
+export const appAnswersDevices = () => appAnswers;
+/** Asks this computer's app whether it answers the other devices. */
+export async function askAnswersDevices(): Promise<boolean> {
+  appAnswers = false;
+  if (!desktop()) return false;
+  appAnswers = await invoke<unknown>('app_answers_devices').then(
+    (answer) => answer === true,
+    () => false,
+  );
+  return appAnswers;
+}
+const deviceWorkSchema = z.object({
+  id: z.string(),
+  method: z.string(),
+  // The chat whose reply it runs.
+  conversationId: z.string().optional(),
+  // Whether it keeps this computer from leaving the relay.
+  holds: z.boolean(),
+});
+// What the app had under way for other devices as it was last heard.
+let appWork: z.infer<typeof deviceWorkSchema>[] = [];
 /** Whether this computer is running work another device asked of it. */
-export const workingForOthers = () => workerRuns.size > 0;
+export const workingForOthers = () => workerRuns.size > 0 || appWork.length > 0;
 /** The chats whose replies this computer runs for other devices, until each is published. */
-export const chatsRunningForOthers = (): string[] =>
-  [...workerRuns.values()].flatMap((job) => {
+export const chatsRunningForOthers = (): string[] => [
+  ...[...workerRuns.values()].flatMap((job) => {
     const id = job.method === 'run' ? (job.args.request as RunRequest)?.conversationId : undefined;
     return typeof id === 'string' ? [id] : [];
-  });
+  }),
+  ...appWork.flatMap((work) => work.conversationId ?? []),
+];
 // Optional reads never keep this device from disconnecting; late results are discarded.
 function workspaceNoticeRead(method: RelayJob['method'], args: Record<string, unknown>) {
   return (
@@ -1266,11 +1303,15 @@ function workspaceNoticeRead(method: RelayJob['method'], args: Record<string, un
     (method === 'account' && (args.input as AccountAction)?.action === 'workspaceMessages')
   );
 }
-function hasBlockingRemoteWork() {
-  return (
+async function hasBlockingRemoteWork() {
+  if (
     [...remoteRuns.values()].some(Boolean) ||
     [...workerRuns.values()].some((job) => !workspaceNoticeRead(job.method, job.args))
-  );
+  )
+    return true;
+  if (!appAnswers) return false;
+  appWork = z.array(deviceWorkSchema).parse(await invoke<unknown>('work_for_devices'));
+  return appWork.some((work) => work.holds);
 }
 export function configureRuntime(context: RuntimeContext) {
   runtime = context;
@@ -1566,6 +1607,7 @@ export function watchRelayConnection(listener: (ready: boolean) => void): () => 
   };
 }
 function notifyRelayConnection(ready: boolean) {
+  if (!ready) appWork = [];
   if (!ready) accountUpdateGate.clear();
   if (!ready) noteWorkflows(undefined);
   // The revision answer named the workflow store before the connection counted as made, so the
@@ -1977,7 +2019,7 @@ async function relayApi<T = any>(method: string, path: string, body?: unknown): 
 }
 export async function connectRelay(url: string, token: string) {
   if (!runtime) throw new Error('This device is still loading.');
-  if (hasBlockingRemoteWork())
+  if (await hasBlockingRemoteWork())
     throw new Error('Wait for remote requests to finish before changing relays.');
   let generation = ++relayGeneration;
   notifyRelayConnection(false);
@@ -2287,7 +2329,7 @@ export async function resumeBrowserRelay(): Promise<boolean> {
   return relayConnected || acceptRelay(window.location.origin, generation, true);
 }
 export async function disconnectRelay() {
-  if (hasBlockingRemoteWork())
+  if (await hasBlockingRemoteWork())
     throw new Error('Stop remote responses and wait for requests to finish before disconnecting.');
   ++relayGeneration;
   notifyRelayConnection(false);
@@ -3094,6 +3136,9 @@ async function sendCheckpoint(
 }
 // Settles when the poll under way ends, so a change that must go out at once can follow it.
 let pollDone: Promise<void> = Promise.resolve();
+// Whether the app answers the other devices through the relay this window is connected to: one
+// whose chats the app syncs.
+const answersHere = () => appAnswers && appSyncs;
 // The heartbeat sent beside the polls, one at a time, so a slow relay never piles them up: by a
 // poll while an earlier one still syncs, and when what it says of Monitors changed.
 let heartbeating: Promise<unknown> | undefined;
@@ -3116,9 +3161,10 @@ export async function pollRelay(urgent = false): Promise<Presence[] | null> {
   // A sync longer than a poll still tells the relay this computer is here: the relay counts a
   // computer whose heartbeat is 15 seconds old as offline and refuses work for it, which made
   // the VPS host read as offline while it saved a large workspace (requested 2026-10-11). A
-  // browser takes no work, so it waits for its sync as before.
+  // browser takes no work, so it waits for its sync as before. So does a window whose app answers
+  // the other devices, which tells the relay by itself.
   if (relayBusy) {
-    if (desktop()) beat();
+    if (desktop() && !answersHere()) beat();
     return null;
   }
   const generation = relayGeneration;
@@ -3371,7 +3417,7 @@ export async function pollRelay(urgent = false): Promise<Presence[] | null> {
     // paired with was replaced. A browser's failure can be its session ending, which a request
     // made now would only confuse.
     const replaced = error instanceof Error && error.message === relayReplaced;
-    if (desktop() && !tailed && !replaced && generation === relayGeneration)
+    if (desktop() && !tailed && !replaced && !answersHere() && generation === relayGeneration)
       await tail().catch(() => null);
     throw error;
   } finally {
@@ -3386,9 +3432,34 @@ const thisStart = () =>
     (session) => session?.id,
     () => undefined,
   ));
+const heardDevicesSchema = z.object({
+  peers: z.array(z.custom<Presence>((peer) => typeof peer === 'object' && !!peer)),
+  work: z.array(deviceWorkSchema),
+});
+/** The live account readings the other computers' heartbeats brought. */
+function hearPeers(presence: Presence[]) {
+  for (const peer of presence) {
+    if (!peer.online || peer.environmentId === runtime?.installation.id) continue;
+    for (const update of peer.accountUpdates ?? [])
+      receiveAccountUpdate(update, peer.environmentId);
+  }
+}
 /** Presence, live account readings from other computers, and any work this host must claim. */
 async function relayTail(generation: number): Promise<Presence[] | null> {
   if (!runtime) return null;
+  // This computer's app tells the relay that it is here and does what the other devices ask. It is
+  // asked after each sync, so that what another computer says of a chat comes after the chats.
+  if (answersHere()) {
+    const awaiting = monitoringHere();
+    monitoringTold = awaiting.join();
+    const { peers, work } = heardDevicesSchema.parse(
+      await invoke<unknown>('relay_devices', { awaiting }),
+    );
+    if (generation !== relayGeneration) return null;
+    appWork = work;
+    hearPeers(peers);
+    return peers;
+  }
   {
     const connections = Object.entries(runtime.statuses()).map(([connectionId, s]) => ({
       connectionId,
@@ -3418,11 +3489,7 @@ async function relayTail(generation: number): Promise<Presence[] | null> {
       accountUpdates: accountHeartbeat(),
     });
     if (generation !== relayGeneration) return null;
-    for (const peer of presence) {
-      if (!peer.online || peer.environmentId === runtime.installation.id) continue;
-      for (const update of peer.accountUpdates ?? [])
-        receiveAccountUpdate(update, peer.environmentId);
-    }
+    hearPeers(presence);
     const jobs = desktop() ? await relayApi<RelayJob[]>('GET', 'v1/jobs') : [];
     for (const job of jobs)
       if (!workerRuns.has(job.id)) {
@@ -4068,6 +4135,49 @@ function hostModelViews(request: { runId: string; toolId: string; index: number 
     viewsInProgress.set(key, views);
   }
   return views;
+}
+const drawingSchema = z.object({
+  id: z.string(),
+  runId: z.string(),
+  toolId: z.string(),
+  index: z.number().int().nonnegative(),
+});
+/**
+ * Does for this computer's app what only a window can for another device (`app_answers_devices`):
+ * draws the views of a model this computer keeps, and shows the plugins, skills and MCP servers
+ * that device changed as they are now.
+ */
+export function watchDeviceWork(): () => void {
+  if (!desktop()) return () => {};
+  let stopped = false;
+  const stops: (() => void)[] = [];
+  const hear = (event: string, receive: (payload: unknown) => void) =>
+    void listen<unknown>(event, ({ payload }) => {
+      if (!stopped) receive(payload);
+    })
+      .then((stop) => {
+        if (stopped) stop();
+        else stops.push(stop);
+      })
+      .catch(() => {});
+  hear('studio-draw-model', (payload) => {
+    const asked = drawingSchema.safeParse(payload);
+    if (!asked.success) return;
+    const { id, ...model } = asked.data;
+    const answer = (answered: { views?: ModelViews; error?: string }) =>
+      invoke('answer_drawing', { id, ...answered }).catch(() => {});
+    // Said at once, since drawing takes as long as the model is large.
+    void answer({});
+    hostModelViews(model).then(
+      (views) => answer({ views }),
+      (error) => answer({ error: String(error).replace(/^Error: /, '') }),
+    );
+  });
+  hear('studio-sources', () => invalidateSources());
+  return () => {
+    stopped = true;
+    for (const stop of stops) stop();
+  };
 }
 async function keptOrRenderedViews(request: {
   runId: string;

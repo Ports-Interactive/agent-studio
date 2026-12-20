@@ -14,7 +14,7 @@ use super::{
     limits::{self, Reading, Step},
     now_iso, places, profile,
     queue::{self, Step as Next},
-    run as run_reply, Account, Own, Sends, Unsent, WAITS_ON,
+    run as run_reply, Account, Feed, Own, Sends, Unsent, WAITS_ON,
 };
 use crate::{
     chat_files::{Found, WORKSPACE},
@@ -267,6 +267,12 @@ impl Drop for Pause {
         sends.watch.paused.fetch_sub(1, Ordering::SeqCst);
         sends.wake();
     }
+}
+
+/// Whether the app begins nothing by itself now (`pause`).
+pub fn paused(app: &App) -> bool {
+    app.try_state::<Sends>()
+        .is_some_and(|sends| sends.watch.paused.load(Ordering::SeqCst) > 0)
 }
 
 pub fn pause(app: &App) -> Pause {
@@ -755,7 +761,7 @@ async fn hand_over(
     let profile = profile(app, &made.request, made.connection.as_deref())?;
     let runs = app.state::<Runs>();
     let cancel = CancellationToken::new();
-    runs.begin(&letter.run_id, Some(chat), cancel.clone(), Some(run))
+    runs.begin_unfollowed(&letter.run_id, Some(chat), cancel.clone(), Some(run))
         .await?;
     // From here on nobody takes the message back, unless somebody just did.
     let sends = app.state::<Sends>();
@@ -769,31 +775,13 @@ async fn hand_over(
         return Ok(());
     }
     let feed = runs.2.open_sent(&letter.run_id, chat.into());
-    let joined: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>> = Arc::default();
-    {
-        let (app, chat, joined) = (app.clone(), chat.to_owned(), joined.clone());
-        // Weak, since the feed keeps this until the reply takes the process over.
-        let recorded = Arc::downgrade(&feed);
-        let (message, reply) = (made.message.clone(), made.reply.clone());
-        let (at, run_id, queued) = (letter.at.clone(), letter.run_id.clone(), queued.clone());
-        feed.joining(move || {
-            let joining = crate::runtime::spawn(async move {
-                let joined = async {
-                    join(&app, &chat, message, reply, at, queued).await;
-                    // What the reply reported before the chat held it is in its record.
-                    let record = recorded.upgrade().and_then(|feed| feed.recorded());
-                    if let Some(record) = record {
-                        record.save().await;
-                    }
-                    Ok::<(), String>(())
-                };
-                let _ = crate::panics::caught(joined).await;
-                crate::reply_record::publish_now(&app);
-                began(&app, &chat, &run_id);
-            });
-            *joined.lock().unwrap_or_else(PoisonError::into_inner) = Some(joining);
-        });
-    }
+    let joins = Joins {
+        message: made.message.clone(),
+        reply: made.reply.clone(),
+        at: letter.at.clone(),
+        queued: Some(queued.clone()),
+    };
+    let joining = join_at_take_over(app, chat, &feed, joins);
     let (app, chat, run, id) = (app.clone(), chat.to_owned(), run.to_owned(), queued);
     crate::runtime::spawn(async move {
         let account = Account::of(&made.request, made.connection.clone());
@@ -807,14 +795,10 @@ async fn hand_over(
             cancel,
         )
         .await;
-        let joining = joined.lock().unwrap_or_else(PoisonError::into_inner).take();
-        let joined_chat = joining.is_some();
-        if let Some(joining) = joining {
-            let _ = joining.await;
-        }
+        let joined = joining.done().await;
         let sends = app.state::<Sends>();
         sends.watch.lock().going.remove(&id);
-        if joined_chat {
+        if joined {
             finish(&app, &account, &feed, result);
             return;
         }
@@ -828,25 +812,79 @@ async fn hand_over(
     Ok(())
 }
 
-/// Adds to its chat the message a reply took over the chat's waiting reply with, and that reply.
-async fn join(
-    app: &App,
-    chat: &str,
-    message: Option<Value>,
-    reply: Value,
-    at: String,
-    queued: String,
-) {
+/// What joins a chat as its reply takes over the process of the one that only waited for background
+/// work: the message it answers, the reply, when both were sent, and the queued message it is.
+pub(super) struct Joins {
+    pub message: Option<Value>,
+    pub reply: Value,
+    pub at: String,
+    pub queued: Option<String>,
+}
+
+/// The save that adds them, once the reply took the process over.
+#[derive(Clone, Default)]
+pub(super) struct Joining(Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>);
+
+impl Joining {
+    /// Whether the reply took the process over, once what it brought is saved.
+    pub(super) async fn done(&self) -> bool {
+        let joining = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+        match joining {
+            Some(joining) => {
+                let _ = joining.await;
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+/// Adds `joins` to the chat as `feed`'s reply takes the process over, and tells the window of the
+/// reply then.
+pub(super) fn join_at_take_over(app: &App, chat: &str, feed: &Arc<Feed>, joins: Joins) -> Joining {
+    let joining = Joining::default();
+    let (app, chat, saving) = (app.clone(), chat.to_owned(), joining.clone());
+    // Weak, since the feed keeps this until the reply takes the process over.
+    let (recorded, run_id) = (Arc::downgrade(feed), feed.run_id().to_owned());
+    feed.joining(move || {
+        let save = crate::runtime::spawn(async move {
+            let joined = async {
+                join(&app, &chat, joins).await;
+                // What the reply reported before the chat held it is in its record.
+                let record = recorded.upgrade().and_then(|feed| feed.recorded());
+                if let Some(record) = record {
+                    record.save().await;
+                }
+                Ok::<(), String>(())
+            };
+            let _ = crate::panics::caught(joined).await;
+            crate::reply_record::publish_now(&app);
+            began(&app, &chat, &run_id);
+        });
+        *saving.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(save);
+    });
+    joining
+}
+
+async fn join(app: &App, chat: &str, joins: Joins) {
+    let joins = Arc::new(joins);
     // The agent has the message already, so a save that fails is tried again.
     for wait in [0, 1, 5, 30] {
         tokio::time::sleep(Duration::from_secs(wait)).await;
-        let (message, reply, at, queued) =
-            (message.clone(), reply.clone(), at.clone(), queued.clone());
+        let joins = joins.clone();
         let added = chats::change_own(app, Some(chat), true, move |text, index| {
+            let Joins {
+                message,
+                reply,
+                at,
+                queued,
+            } = &*joins;
             Ok((
                 Edited {
-                    text: Some(letter::joined(text, message.as_ref(), &reply, &at, false)?),
-                    index: queue::without(index, &[&queued]),
+                    text: Some(letter::joined(text, message.as_ref(), reply, at, false)?),
+                    index: queued
+                        .as_deref()
+                        .and_then(|queued| queue::without(index, &[queued])),
                 },
                 (),
             ))

@@ -31,6 +31,9 @@ pub struct Delivery {
 /// How a reply's events reach the window following it.
 pub type Window = Arc<dyn Fn(Delivery) -> Result<(), String> + Send + Sync>;
 
+/// How they reach the request of another device that asked for the reply (devices/jobs.rs).
+pub type Heard = Arc<dyn Fn(&RunEvent) + Send + Sync>;
+
 /// How many events a window that follows a reply again receives in one message. Each message is
 /// a script posted to the window thread, and Windows keeps at most 10,000 posted messages for a
 /// thread (`USERPostMessageLimit`): replaying 14,708 events one by one ran past it on 2026-12-19,
@@ -58,7 +61,7 @@ pub struct LiveRun {
     pub run_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conversation_id: Option<String>,
-    /// Another device asked for the reply through the relay, whose request the window publishes.
+    /// Another device asked for the reply through the relay.
     pub job: bool,
     /// The reply ended while no window followed it.
     pub ended: bool,
@@ -78,6 +81,8 @@ pub struct Feed {
     run_id: String,
     conversation: Option<String>,
     job: bool,
+    /// The request of the device that asked for it, where the app answers that itself.
+    heard: Option<Heard>,
     begun: Option<crate::peer_replies::Begun>,
     state: Mutex<State>,
     end: watch::Sender<Option<End>>,
@@ -164,6 +169,7 @@ impl Feeds {
             run_id: run_id.into(),
             conversation,
             job,
+            heard: None,
             begun: None,
             state: Mutex::new(State {
                 window: Some(window),
@@ -180,7 +186,18 @@ impl Feeds {
     /// Starts keeping what the reply `run_id` reports, which the app sent itself (sends.rs): a window
     /// follows it once it holds the chat's message and its reply.
     pub fn open_sent(&self, run_id: &str, conversation: String) -> Arc<Feed> {
-        self.unfollowed(run_id, conversation, None)
+        self.unfollowed(run_id, Some(conversation), None, None)
+    }
+
+    /// Starts keeping what the reply `run_id` reports, which another device asked for: its request
+    /// hears each event, and a window follows the reply once it holds the chat with it.
+    pub fn open_heard(
+        &self,
+        run_id: &str,
+        conversation: Option<String>,
+        heard: Heard,
+    ) -> Arc<Feed> {
+        self.unfollowed(run_id, conversation, None, Some(heard))
     }
 
     /// Starts keeping what the reply `run_id` reports before any window follows it: a reply
@@ -192,19 +209,21 @@ impl Feeds {
         conversation: String,
         begun: crate::peer_replies::Begun,
     ) -> Arc<Feed> {
-        self.unfollowed(run_id, conversation, Some(begun))
+        self.unfollowed(run_id, Some(conversation), Some(begun), None)
     }
 
     fn unfollowed(
         &self,
         run_id: &str,
-        conversation: String,
+        conversation: Option<String>,
         begun: Option<crate::peer_replies::Begun>,
+        heard: Option<Heard>,
     ) -> Arc<Feed> {
         let feed = Arc::new(Feed {
             run_id: run_id.into(),
-            conversation: Some(conversation),
-            job: false,
+            conversation,
+            job: heard.is_some(),
+            heard,
             begun,
             state: Mutex::default(),
             end: watch::Sender::new(None),
@@ -276,11 +295,12 @@ impl Feeds {
     /// The reply ended with `end`. A window following it has its end through its own call, so
     /// its events stay only a while, for a reload before that window saved the end; a reply
     /// no window follows keeps them until one does, unless the app saved it in its chat itself
-    /// (reply_record.rs), which every window that opens later reads: without a window, as on a
-    /// server, every reply would otherwise be kept for good. Called from the reply's own task.
+    /// (reply_record.rs), which every window that opens later reads, or another device asked for
+    /// it: without a window, as on a server, every reply would otherwise be kept for good. Called
+    /// from the reply's own task.
     pub fn finish(self: &Arc<Self>, feed: &Arc<Feed>, end: End) {
         feed.end.send_replace(Some(end));
-        let recorded = feed.record.get().is_some();
+        let recorded = feed.record.get().is_some() || feed.heard.is_some();
         if !recorded && lock(&feed.state).window.is_none() {
             return;
         }
@@ -319,9 +339,10 @@ impl Feed {
     }
 
     /// Sends an event to the window following the reply, keeping it for a window that reloads,
-    /// once the reply's record took it. A window that no longer takes events is let go: the reply
-    /// runs on whatever happens to it, and the window, whose channel then waits for the event it
-    /// missed, follows it again once it finds the reply ahead of it.
+    /// once the reply's record took it and the device that asked for the reply heard it. A window
+    /// that no longer takes events is let go: the reply runs on whatever happens to it, and the
+    /// window, whose channel then waits for the event it missed, follows it again once it finds the
+    /// reply ahead of it.
     pub fn send(&self, event: RunEvent) -> Result<(), String> {
         if let Some(record) = self.record.get() {
             record.event(&event);
@@ -331,6 +352,9 @@ impl Feed {
             if let Some(join) = join {
                 join();
             }
+        }
+        if let Some(heard) = &self.heard {
+            heard(&event);
         }
         let mut state = lock(&self.state);
         state.seq += 1;
@@ -661,6 +685,39 @@ mod tests {
         feeds.open("asked", None, false, window);
         let listed = serde_json::to_value(&feeds.live()[0]).unwrap();
         assert!(listed.get("peer").is_none() && listed.get("report").is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_device_that_asked_hears_every_event_with_or_without_a_window() {
+        let feeds = Arc::new(Feeds::default());
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let into = told.clone();
+        let heard: Heard = Arc::new(move |event| lock(&into).push(event.clone()));
+        let feed = feeds.open_heard("run", Some("chat".into()), heard);
+        assert!(feeds.live()[0].job);
+        feed.send(text("He")).unwrap();
+        let (window, seen) = recorder();
+        let following = {
+            let feed = feed.clone();
+            tokio::spawn(async move { feed.follow(window, None).await })
+        };
+        while lock(&feed.state).window.is_none() {
+            tokio::task::yield_now().await;
+        }
+        feed.send(text("Hello")).unwrap();
+        feeds.detach_all();
+        // What a window never replays reaches the device too.
+        feed.send(RunEvent::SkillsChanged).unwrap();
+        assert_eq!(
+            texts(&lock(&told)),
+            ["text He", "text Hello", "SkillsChanged"]
+        );
+        assert_eq!(texts(&lock(&seen)), ["text He", "text Hello"]);
+        feeds.finish(&feed, Ok("complete".into()));
+        assert_eq!(following.await.unwrap(), Ok("complete".into()));
+        // Its chat may hold it nowhere here, and it goes all the same.
+        tokio::time::sleep(KEPT_AFTER_END * 2).await;
+        assert!(feeds.live().is_empty());
     }
 
     #[tokio::test(start_paused = true)]

@@ -408,7 +408,7 @@ pub fn native_installations() -> Vec<CliInstallation> {
         })
         .collect()
 }
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct ProviderStatus {
     pub id: String,
     pub installed: bool,

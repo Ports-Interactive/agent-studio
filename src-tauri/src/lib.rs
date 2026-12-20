@@ -22,7 +22,6 @@ use agent_studio_core::*;
 pub use agent_studio_core::memory;
 use interface::{Core, CoreExt};
 use tauri::{ipc::Channel, Manager};
-use tokio_util::sync::CancellationToken;
 
 #[tauri::command]
 async fn manage_plugins(
@@ -125,10 +124,8 @@ async fn read_tool_output(
     full: Option<bool>,
 ) -> Result<tool_output::View, String> {
     crate::panics::caught(async move {
-        let pending = app.state::<std::sync::Arc<tool_output::Pending>>();
         let _ = full;
-        let root = tool_output::root(&app)?;
-        tool_output::read(root, pending.inner().clone(), run_id, tool_id).await
+        requests::output(&app, run_id, tool_id).await
     })
     .await
 }
@@ -141,12 +138,8 @@ async fn read_tool_output_model(
     tool_id: String,
     index: usize,
 ) -> Result<tool_output::ModelData, String> {
-    crate::panics::caught(async move {
-        let pending = app.state::<std::sync::Arc<tool_output::Pending>>();
-        let root = tool_output::root(&app)?;
-        tool_output::read_model(root, pending.inner().clone(), run_id, tool_id, index).await
-    })
-    .await
+    crate::panics::caught(async move { requests::output_model(&app, run_id, tool_id, index).await })
+        .await
 }
 /// One 3D model a finished tool call kept, whole and however large, as raw bytes for this
 /// computer's window.
@@ -176,9 +169,7 @@ async fn read_tool_output_model_views(
     index: usize,
 ) -> Result<tool_output::ModelViews, String> {
     crate::panics::caught(async move {
-        let pending = app.state::<std::sync::Arc<tool_output::Pending>>();
-        let root = tool_output::root(&app)?;
-        tool_output::read_model_views(root, pending.inner().clone(), run_id, tool_id, index).await
+        requests::output_model_views(&app, run_id, tool_id, index).await
     })
     .await
 }
@@ -221,21 +212,12 @@ async fn read_tool_output_table(
     count: usize,
 ) -> Result<tool_output::files::TablePage, String> {
     crate::panics::caught(async move {
-        let pending = app.state::<std::sync::Arc<tool_output::Pending>>();
-        let tables = app.state::<std::sync::Arc<tool_output::files::Tables>>();
-        let root = tool_output::root(&app)?;
-        tool_output::read_table(
-            root,
-            pending.inner().clone(),
-            tables.inner().clone(),
-            run_id,
-            tool_id,
-            index,
+        let rows = requests::Rows {
             sheet,
             start,
             count,
-        )
-        .await
+        };
+        requests::output_table(&app, run_id, tool_id, index, rows).await
     })
     .await
 }
@@ -249,10 +231,7 @@ async fn read_tool_output_document(
     head: Option<u64>,
 ) -> Result<tool_output::files::DocumentText, String> {
     crate::panics::caught(async move {
-        let pending = app.state::<std::sync::Arc<tool_output::Pending>>();
-        let root = tool_output::root(&app)?;
-        tool_output::read_document(root, pending.inner().clone(), run_id, tool_id, index, head)
-            .await
+        requests::output_document(&app, run_id, tool_id, index, head).await
     })
     .await
 }
@@ -265,12 +244,8 @@ async fn read_tool_output_file(
     tool_id: String,
     index: usize,
 ) -> Result<tool_output::FileData, String> {
-    crate::panics::caught(async move {
-        let pending = app.state::<std::sync::Arc<tool_output::Pending>>();
-        let root = tool_output::root(&app)?;
-        tool_output::read_other(root, pending.inner().clone(), run_id, tool_id, index).await
-    })
-    .await
+    crate::panics::caught(async move { requests::output_file(&app, run_id, tool_id, index).await })
+        .await
 }
 /// One image of a finished tool call's result.
 #[tauri::command]
@@ -280,12 +255,8 @@ async fn read_tool_output_image(
     tool_id: String,
     index: usize,
 ) -> Result<tool_output::ImageData, String> {
-    crate::panics::caught(async move {
-        let pending = app.state::<std::sync::Arc<tool_output::Pending>>();
-        let root = tool_output::root(&app)?;
-        tool_output::read_image(root, pending.inner().clone(), run_id, tool_id, index).await
-    })
-    .await
+    crate::panics::caught(async move { requests::output_image(&app, run_id, tool_id, index).await })
+        .await
 }
 #[tauri::command]
 async fn search_mentions(
@@ -298,16 +269,14 @@ async fn search_mentions(
     query: String,
 ) -> Result<mentions::Results, String> {
     crate::panics::caught(async move {
-        folders::validate_chat(&app, location.as_ref(), Some(&connection_id))?;
-        let mut profile = profiles::resolve(&app, &provider, Some(&connection_id))?;
-        profile.folder_distribution = location
-            .as_ref()
-            .map(|l| folders::environment_distribution(&app, &l.environment_id))
-            .transpose()?
-            .flatten();
-        profiles::scope(
-            profile,
-            mentions::read(app.0, provider, location, conversation_id, kind, query),
+        requests::mentions(
+            app.0,
+            provider,
+            connection_id,
+            location,
+            conversation_id,
+            kind,
+            query,
         )
         .await
     })
@@ -325,14 +294,14 @@ async fn read_context(
     forked: Option<bool>,
 ) -> Result<context::ContextSnapshot, String> {
     crate::panics::caught(async move {
-        inspect_context(
+        requests::context(
             app.0,
             provider,
             model,
             location,
             connection_id,
             conversation_id,
-            forked,
+            forked.unwrap_or(false),
             false,
         )
         .await
@@ -353,51 +322,18 @@ async fn read_instruction_files(
     forked: Option<bool>,
 ) -> Result<context::ContextSnapshot, String> {
     crate::panics::caught(async move {
-        inspect_context(
+        requests::context(
             app.0,
             provider,
             model,
             location,
             connection_id,
             conversation_id,
-            forked,
+            forked.unwrap_or(false),
             true,
         )
         .await
     })
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn inspect_context(
-    app: App,
-    provider: String,
-    model: String,
-    location: Option<folders::ChatLocation>,
-    connection_id: Option<String>,
-    conversation_id: Option<String>,
-    forked: Option<bool>,
-    quick: bool,
-) -> Result<context::ContextSnapshot, String> {
-    folders::validate_chat(&app, location.as_ref(), connection_id.as_deref())?;
-    let mut profile = profiles::resolve(&app, &provider, connection_id.as_deref())?;
-    profile.folder_distribution = location
-        .as_ref()
-        .map(|location| folders::environment_distribution(&app, &location.environment_id))
-        .transpose()?
-        .flatten();
-    profiles::scope(
-        profile,
-        context::read(
-            app,
-            provider,
-            model,
-            location,
-            conversation_id,
-            forked.unwrap_or(false),
-            quick,
-        ),
-    )
     .await
 }
 
@@ -410,13 +346,7 @@ async fn read_usage(
     connection_id: Option<String>,
 ) -> Result<usage::UsageSnapshot, String> {
     crate::panics::caught(async move {
-        let state = app.state::<usage::UsageState>();
-        let profile = profiles::resolve(&app, &provider, connection_id.as_deref())?;
-        profiles::scope(
-            profile,
-            usage::read(app.0, &state, &provider, &model, force),
-        )
-        .await
+        requests::usage(app.0, &provider, &model, force, connection_id.as_deref()).await
     })
     .await
 }
@@ -545,11 +475,8 @@ async fn manage_account(
     input: live_usage::Action,
 ) -> Result<serde_json::Value, String> {
     crate::panics::caught(async move {
-        call.once(async move {
-            let profile = profiles::resolve(&app, "codex", Some(&connection_id))?;
-            profiles::scope(profile, live_usage::manage(&app, input)).await
-        })
-        .await
+        call.once(requests::account(&app, &connection_id, input))
+            .await
     })
     .await
 }
@@ -564,10 +491,8 @@ async fn generate_title(
     connection_id: Option<String>,
 ) -> Result<titles::GeneratedTitle, String> {
     crate::panics::caught(async move {
-        let titles = app.state::<titles::Titles>();
-        call.once(title(
+        call.once(requests::title(
             app.0,
-            &titles,
             conversation_id,
             provider,
             first_message,
@@ -576,40 +501,6 @@ async fn generate_title(
         .await
     })
     .await
-}
-async fn title(
-    app: App,
-    titles: &titles::Titles,
-    conversation_id: String,
-    provider: String,
-    first_message: String,
-    connection_id: Option<String>,
-) -> Result<titles::GeneratedTitle, String> {
-    let profile = profiles::resolve(&app, &provider, connection_id.as_deref())?;
-    // A borrowed Codex login writes titles on Windows, where that login lives: a one-shot
-    // `codex exec` in WSL could not sign in with it.
-    let profile = match profile.lender {
-        Some(lender) => *lender,
-        None => profile,
-    };
-    uuid::Uuid::parse_str(&conversation_id).map_err(|_| "Invalid conversation id")?;
-    let cancel = CancellationToken::new();
-    {
-        let mut active = titles.0.lock().map_err(|_| "Title registry lock failed")?;
-        if active.contains_key(&conversation_id) {
-            return Err("Title generation is already busy".into());
-        }
-        active.insert(conversation_id.clone(), cancel.clone());
-    }
-    let result = profiles::scope(
-        profile,
-        titles::generate(app, &provider, &first_message, cancel),
-    )
-    .await;
-    if let Ok(mut active) = titles.0.lock() {
-        active.remove(&conversation_id);
-    }
-    result
 }
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
@@ -623,10 +514,8 @@ async fn generate_folder_icon(
     connection_id: Option<String>,
 ) -> Result<folder_icons::ChosenIcon, String> {
     crate::panics::caught(async move {
-        let icons = app.state::<folder_icons::FolderIcons>();
-        call.once(folder_icon(
+        call.once(requests::folder_icon(
             app.0,
-            &icons,
             conversation_id,
             provider,
             folder,
@@ -637,53 +526,10 @@ async fn generate_folder_icon(
     })
     .await
 }
-async fn folder_icon(
-    app: App,
-    icons: &folder_icons::FolderIcons,
-    conversation_id: String,
-    provider: String,
-    folder: String,
-    first_message: String,
-    connection_id: Option<String>,
-) -> Result<folder_icons::ChosenIcon, String> {
-    let profile = profiles::resolve(&app, &provider, connection_id.as_deref())?;
-    // A borrowed Codex login chooses icons on Windows, where that login lives, as it writes
-    // titles.
-    let profile = match profile.lender {
-        Some(lender) => *lender,
-        None => profile,
-    };
-    uuid::Uuid::parse_str(&conversation_id).map_err(|_| "Invalid conversation id")?;
-    let cancel = CancellationToken::new();
-    {
-        let mut active = icons
-            .0
-            .lock()
-            .map_err(|_| "Folder icon registry lock failed")?;
-        if active.contains_key(&conversation_id) {
-            return Err("Folder icon choice is already busy".into());
-        }
-        active.insert(conversation_id.clone(), cancel.clone());
-    }
-    let result = profiles::scope(
-        profile,
-        folder_icons::choose(app, &provider, &folder, &first_message, cancel),
-    )
-    .await;
-    if let Ok(mut active) = icons.0.lock() {
-        active.remove(&conversation_id);
-    }
-    result
-}
 #[tauri::command]
 async fn cancel_title(app: Core, conversation_id: String) -> Result<(), String> {
     crate::panics::caught(async move {
-        let titles = app.state::<titles::Titles>();
-        if let Ok(active) = titles.0.lock() {
-            if let Some(cancel) = active.get(&conversation_id) {
-                cancel.cancel();
-            }
-        }
+        requests::cancel_title(&app, &conversation_id);
         Ok(())
     })
     .await
@@ -696,23 +542,8 @@ async fn list_models(
     connection_id: Option<String>,
 ) -> Result<std::collections::BTreeMap<String, Vec<models::ModelInfo>>, String> {
     crate::panics::caught(async move {
-        let profile = profiles::resolve(
-            &app,
-            provider.as_deref().unwrap_or("codex"),
-            connection_id.as_deref(),
-        )?;
-        // Claude names its aliases from a query in the same neutral folder as usage readings.
-        let runtime = app
-            .path()
-            .app_local_data_dir()
-            .ok()
-            .map(|root| root.join("usage-runtime"));
         let provider = provider.as_deref().unwrap_or("codex");
-        let catalog = profiles::scope(profile, models::catalog(provider, runtime.as_deref())).await;
-        // The replies the app sends by itself name their models as the window's do.
-        let accounts = &app.state::<sends::Sends>().inner().accounts;
-        accounts.listed(provider, connection_id.as_deref(), &catalog);
-        Ok(catalog)
+        requests::models(&app, provider, connection_id.as_deref()).await
     })
     .await
 }
@@ -734,25 +565,16 @@ struct AppSession {
     chat: Option<String>,
 }
 static APP_SESSION_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static APP_SESSION: std::sync::OnceLock<AppSession> = std::sync::OnceLock::new();
-fn app_session_started() -> &'static AppSession {
-    APP_SESSION.get_or_init(|| AppSession {
-        id: uuid::Uuid::new_v4().to_string(),
-        started_at: std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_millis() as u64),
-        reloaded: false,
-        chat: None,
-    })
-}
 #[tauri::command]
 async fn app_session() -> Result<AppSession, String> {
     crate::panics::caught(async move {
         let reloaded = APP_SESSION_ASKED.swap(true, std::sync::atomic::Ordering::SeqCst);
+        let started = session::started();
         Ok(AppSession {
+            id: started.id.clone(),
+            started_at: started.started_at,
             reloaded,
             chat: reloaded.then(watchdog::reopen_chat).flatten(),
-            ..app_session_started().clone()
         })
     })
     .await
@@ -1358,6 +1180,46 @@ async fn adopt_chats(
 async fn app_sends_messages() -> Result<bool, String> {
     crate::panics::caught(async move { Ok(true) }).await
 }
+/// Whether this app tells the other devices that this computer is online and does what they ask of
+/// it (devices.rs), which a window asks before leaving both to it.
+#[tauri::command]
+async fn app_answers_devices() -> Result<bool, String> {
+    crate::panics::caught(async move { Ok(true) }).await
+}
+/// Tells the relay now that this computer is here and takes what the other devices ask of it, which
+/// the window asks for after each sync: the answer says how the relay knows the workspace's devices
+/// and which of their requests are under way here. `awaiting` names the chats that wait for chats
+/// their agents started, which only the window knows of.
+#[tauri::command]
+async fn relay_devices(app: Core, awaiting: Option<Vec<String>>) -> Result<devices::Heard, String> {
+    crate::panics::caught(async move { devices::hear(&app, awaiting.unwrap_or_default()).await })
+        .await
+}
+/// The requests of other devices under way here, for a window that is about to leave the relay.
+#[tauri::command]
+async fn work_for_devices(app: Core) -> Result<Vec<devices::Work>, String> {
+    crate::panics::caught(async move { Ok(app.state::<devices::Devices>().work()) }).await
+}
+/// A window's answer to a model it was asked to draw for another device (`drawings::EVENT`): the
+/// views it made, why it made none, or with neither that it draws them.
+#[tauri::command]
+async fn answer_drawing(
+    app: Core,
+    id: String,
+    views: Option<serde_json::Value>,
+    error: Option<String>,
+) -> Result<(), String> {
+    crate::panics::caught(async move {
+        let answer = match (views, error) {
+            (Some(views), _) => Some(Ok(views)),
+            (None, Some(error)) => Some(Err(error)),
+            (None, None) => None,
+        };
+        app.state::<devices::Devices>().drawings.answer(&id, answer);
+        Ok(())
+    })
+    .await
+}
 /// Adds a message and the reply that answers it to a chat as it is saved, and starts the reply
 /// (sends.rs). It answers at once, with both as the chat holds them, and the window follows the
 /// reply by its run (`follow_run`).
@@ -1394,8 +1256,8 @@ async fn workflow_chats(app: Core, chats: sends::WorkflowChats) -> Result<(), St
     })
     .await
 }
-/// Runs a request the window holds: another device's through the relay, until ticket 6 of
-/// docs/RUST-MIGRATION.md.
+/// Runs a request the window made itself, for a window that does not know that the app sends or
+/// that it answers other devices.
 #[tauri::command]
 async fn run_agent(
     app: Core,
@@ -1436,7 +1298,12 @@ fn follower(channel: Channel<reply_feed::Delivery>) -> reply_feed::Window {
 /// up each one its document saved as running.
 #[tauri::command]
 async fn live_runs(app: Core) -> Result<Vec<reply_feed::LiveRun>, String> {
-    crate::panics::caught(async move { Ok(app.state::<runner::Runs>().2.live()) }).await
+    crate::panics::caught(async move {
+        let mut live = app.state::<runner::Runs>().2.live();
+        live.extend(devices::upcoming(&app));
+        Ok(live)
+    })
+    .await
 }
 /// Follows a reply this app runs from a window that reloaded since it began, or whose events
 /// stopped arriving: what the reply reported after the number `after` the window holds, or all of
@@ -1455,8 +1322,8 @@ async fn follow_run(
         let channel = on_event.clone();
         let answer = call
             .once(async move {
-                let feed = feeds
-                    .get(&run_id)
+                let feed = devices::feed(&app, &run_id)
+                    .await
                     .ok_or("This response is no longer running.")?;
                 let window = follower(on_event);
                 let end = feed.follow(window.clone(), after).await;
@@ -1508,14 +1375,9 @@ async fn cancel_run(
     wait_for_completion: Option<bool>,
 ) -> Result<(), String> {
     crate::panics::caught(async move {
-        let runs = app.state::<runner::Runs>();
-        {
-            let active = runs.0.lock().map_err(|_| "Run registry lock failed")?;
-            if let Some(run) = active.get(&run_id) {
-                run.cancel.cancel();
-            }
-        }
+        requests::cancel_run(&app, &run_id)?;
         if wait_for_completion.unwrap_or(false) {
+            let runs = app.state::<runner::Runs>();
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
             while runs
                 .0
@@ -1540,20 +1402,7 @@ async fn release_conversation(
     closed: Option<bool>,
 ) -> Result<(), String> {
     crate::panics::caught(async move {
-        let pool = app.state::<pool::Pool>();
-        uuid::Uuid::parse_str(&conversation_id).map_err(|_| "Invalid conversation id")?;
-        pool.release(&conversation_id).await;
-        // A chat closed, moved to History or deleted, lets go of what its work held (`leases`), and
-        // of the turns it held or waited for, which its next reply would otherwise have taken on.
-        if closed == Some(true) {
-            if let Ok(data) = app.path().app_local_data_dir() {
-                leases::close(&data, &conversation_id);
-            }
-            if let Some(broker) = app.try_state::<std::sync::Arc<reservations::Broker>>() {
-                broker.chat_closed(&conversation_id);
-            }
-        }
-        Ok(())
+        requests::release(&app, &conversation_id, closed == Some(true)).await
     })
     .await
 }
@@ -1587,7 +1436,6 @@ async fn prune_worktrees(
     .await
 }
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
 async fn undo_files(
     app: Core,
     call: calls::Call,
@@ -1597,138 +1445,18 @@ async fn undo_files(
     commit: bool,
 ) -> Result<undo::Preview, String> {
     crate::panics::caught(async move {
-        let runs = app.state::<runner::Runs>();
-        let storage = app.state::<Storage>();
-        call.once(undo(
+        // The window that asked marks its own copy of the chat.
+        call.once(requests::undo_files(
             app.0,
-            &runs,
-            &storage,
             conversation_id,
             run_id,
             connection_id,
             commit,
+            false,
         ))
         .await
     })
     .await
-}
-async fn undo(
-    app: App,
-    runs: &runner::Runs,
-    storage: &Storage,
-    conversation_id: String,
-    run_id: String,
-    connection_id: Option<String>,
-    commit: bool,
-) -> Result<undo::Preview, String> {
-    let operation = uuid::Uuid::new_v4().to_string();
-    runs.begin(
-        &operation,
-        Some(&conversation_id),
-        CancellationToken::new(),
-        None,
-    )
-    .await?;
-    let result = async {
-        let root = app
-            .path()
-            .app_local_data_dir()
-            .map_err(|_| "Cannot locate app data")?;
-        let conversation = saved_conversation(&app, &conversation_id)
-            .await
-            .ok_or("Conversation is unavailable")?;
-        if conversation.settings["connectionId"].as_str() != connection_id.as_deref() {
-            return Err("The selected account changed. Reopen Undo.".into());
-        }
-        let messages = conversation
-            .messages
-            .as_ref()
-            .ok_or("Invalid conversation")?;
-        if messages.iter().any(|m| m.status == "running") {
-            return Err("Wait for the response to finish before Undo".into());
-        }
-        if !messages
-            .iter()
-            .any(|m| m.role == "assistant" && m.run_id == run_id)
-        {
-            return Err("The response is no longer in this conversation".into());
-        }
-        let provider = conversation.settings["provider"]
-            .as_str()
-            .ok_or("Invalid provider")?;
-        let location: Option<folders::ChatLocation> = if conversation.location["path"]
-            .as_str()
-            .is_none_or(str::is_empty)
-        {
-            None
-        } else {
-            Some(
-                serde_json::from_value(conversation.location.clone())
-                    .map_err(|_| "Invalid conversation folder")?,
-            )
-        };
-        folders::validate_chat(&app, location.as_ref(), connection_id.as_deref())?;
-        let mut profile = profiles::resolve(&app, provider, connection_id.as_deref())?;
-        profile.folder_distribution = location
-            .as_ref()
-            .map(|l| folders::environment_distribution(&app, &l.environment_id))
-            .transpose()?
-            .flatten();
-        uuid::Uuid::parse_str(&conversation_id).map_err(|_| "Invalid conversation id")?;
-        std::fs::create_dir_all(root.join("native-sessions"))
-            .map_err(|_| "Cannot lock the conversation")?;
-        let lock = std::fs::File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(
-                root.join("native-sessions")
-                    .join(format!("{conversation_id}.lock")),
-            )
-            .map_err(|_| "Cannot lock the conversation")?;
-        lock.try_lock()
-            .map_err(|_| "This conversation is running in another window")?;
-        if commit {
-            app.state::<pool::Pool>().release(&conversation_id).await;
-        }
-        let preview = profiles::scope(profile, async {
-            let scope = providers::sessions::location_scope(provider, location.as_ref())?;
-            undo::apply(&root, &conversation_id, &run_id, &scope, commit)
-        })
-        .await?;
-        if preview.undone {
-            // The session goes on, and its next reply is told the files changed under it.
-            let _ = providers::sessions::note_files_undone(&root, &conversation_id);
-            // Save the receipt on the executing host even if the requesting Viewer
-            // disconnects before receiving its result. Retrying is idempotent.
-            let mut state = storage.0.lock().map_err(|_| "Storage lock failed")?;
-            workspace_file::change(
-                &root,
-                &mut state.workspace,
-                &conversation_id,
-                |conversation| {
-                    if let Some(message) = conversation["messages"]
-                        .as_array_mut()
-                        .and_then(|list| list.iter_mut().find(|m| m["runId"] == run_id))
-                    {
-                        if message["filesUndone"] != true {
-                            message["filesUndone"] = true.into();
-                            conversation["historyRevision"] =
-                                (conversation["historyRevision"].as_u64().unwrap_or(0) + 1).into();
-                        }
-                    }
-                },
-            )
-            .map_err(|_| "Files were undone, but their status could not be saved. Retry Undo.")?;
-        }
-        Ok(preview)
-    }
-    .await;
-    runs.forget(&operation);
-    // What its chat waited to send goes now.
-    app.state::<sends::Sends>().wake();
-    result
 }
 #[tauri::command]
 async fn answer_question(
@@ -1800,15 +1528,8 @@ async fn steer_run(
     input: providers::steering::Message,
 ) -> Result<(), String> {
     crate::panics::caught(async move {
-        let questions = app.state::<providers::questions::Questions>();
-        let hub = questions.1.clone();
-        call.once(async move {
-            let (input, mut carried) = input.split()?;
-            chat_images::fill(&app, &mut carried.images).await?;
-            hub.deliver(&run_id, connection_id.as_deref(), input, carried)
-                .await
-        })
-        .await
+        call.once(async { requests::steer(&app, &run_id, connection_id.as_deref(), input).await })
+            .await
     })
     .await
 }
@@ -1825,69 +1546,13 @@ async fn sign_in(
     remote: Option<bool>,
 ) -> Result<Option<sign_in::View>, String> {
     crate::panics::caught(async move {
-        let sign_ins = app.state::<sign_in::SignIns>();
-        let sign_ins = sign_ins.inner().clone();
-        call.once(open_sign_in(
+        call.once(requests::sign_in(
             app.0,
-            sign_ins,
             provider,
             connection_id,
-            remote,
+            remote.unwrap_or(false),
         ))
         .await
-    })
-    .await
-}
-async fn open_sign_in(
-    app: App,
-    sign_ins: sign_in::SignIns,
-    provider: String,
-    connection_id: Option<String>,
-    remote: Option<bool>,
-) -> Result<Option<sign_in::View>, String> {
-    // Opened from another device, through the relay, which shows the page itself.
-    let remote = remote.unwrap_or(false);
-    let profile = profiles::resolve(&app, &provider, connection_id.as_deref())?;
-    // A WSL Codex profile that borrows a Windows login signs in on Windows, where the login
-    // lives. Claude profiles sign in inside their own distribution.
-    let profile = match profile.lender {
-        Some(lender) => *lender,
-        None => profile,
-    };
-    let directory = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|_| "Cannot locate app data")?
-        .join("sign-in");
-    if provider == "gemini" {
-        if remote {
-            return Err("Antigravity signs in through a terminal on its own computer.".into());
-        }
-        return profiles::scope(profile, providers::terminal_sign_in(&directory))
-            .await
-            .map(|()| None);
-    }
-    if !matches!(provider.as_str(), "claude" | "codex") {
-        return Err("Unknown provider".into());
-    }
-    let account = if profile.id.is_empty() {
-        provider.clone()
-    } else {
-        profile.id.clone()
-    };
-    let (notify, open) = (sign_in::notifier(&app), sign_in::browser(&app));
-    profiles::scope(profile, async move {
-        std::fs::create_dir_all(&directory).map_err(|_| "Cannot prepare the sign-in directory")?;
-        let exe = providers::resolve(&provider).await?;
-        let start = sign_in::Start {
-            exe,
-            provider,
-            connection_id,
-            account,
-            directory,
-            remote,
-        };
-        sign_ins.start(start, notify, open).await.map(Some)
     })
     .await
 }
@@ -2218,7 +1883,7 @@ pub fn run() {
         println!("Agent Studio startup storage verified.");
         return;
     }
-    app_session_started();
+    session::started();
     // The window opens in the background its page last had.
     let appearance = appearance::Appearance::saved(&context.config().identifier);
     for window in &mut context.config_mut().app.windows {
@@ -2287,6 +1952,8 @@ pub fn run() {
             relay_sync::keep_synced(&core);
             // And sends what its chats wait for: queued messages, and those a usage limit stopped.
             sends::keep_sending(&core);
+            // And tells the other devices it is here, and does what they ask.
+            devices::keep_answering(&core);
             let reservations = reservations_broker(&core);
             core.manage(reservations.clone());
             // A workflow's commands and screen actions wait at the same gate as chats' commands.
@@ -2370,6 +2037,12 @@ pub fn run() {
             {
                 // Replies run on through a reload, and the new document follows them again.
                 webview.core().state::<runner::Runs>().reloaded();
+                // What the old document drew for another device went with it.
+                webview
+                    .core()
+                    .state::<devices::Devices>()
+                    .drawings
+                    .window_gone();
                 // It opens the chat the old document showed.
                 watchdog::page_started();
                 // The claude.ai panes belonged to the old document's panels.
@@ -2512,6 +2185,10 @@ pub fn run() {
             app_syncs_chats,
             app_records_replies,
             app_sends_messages,
+            app_answers_devices,
+            relay_devices,
+            work_for_devices,
+            answer_drawing,
             send_message,
             hold_queued,
             workflow_chats,
@@ -2596,22 +2273,16 @@ pub fn run() {
 
 #[cfg(test)]
 mod app_session_tests {
-    #[test]
-    fn keeps_one_app_session_per_process() {
-        let started = super::app_session_started();
-        assert_eq!(super::app_session_started().id, started.id);
-        assert!(uuid::Uuid::parse_str(&started.id).is_ok());
-        assert!(started.started_at > 1_700_000_000_000);
-        let value = serde_json::to_value(started).unwrap();
-        assert_eq!(value["startedAt"], started.started_at);
-        assert!(value.get("reloaded").is_none());
-    }
+    use super::session;
     #[tokio::test]
     async fn a_later_page_of_the_same_process_reloaded() {
         let first = super::app_session().await.unwrap();
         let second = super::app_session().await.unwrap();
         assert_eq!(first.id, second.id);
         assert!(!first.reloaded && second.reloaded);
+        let first = serde_json::to_value(first).unwrap();
+        assert_eq!(first["startedAt"], session::started().started_at);
+        assert!(first.get("reloaded").is_none());
         assert_eq!(serde_json::to_value(second).unwrap()["reloaded"], true);
     }
 }

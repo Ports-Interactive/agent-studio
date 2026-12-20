@@ -1839,11 +1839,10 @@ impl ToolDecoder {
                         agent.agent_id = Some(id);
                         agent.name =
                             field(entry, "label").unwrap_or_else(|| "Workflow agent".into());
-                        agent.status = match entry["state"].as_str() {
-                            Some("done" | "cached") => "complete",
-                            Some("start") => "running",
-                            Some("error" | "failed") => "error",
-                            Some("cancelled" | "stopped") => "cancelled",
+                        // An agent with an id has left the queue.
+                        agent.status = match super::workflow::agent_state(entry) {
+                            "pending" | "running" => "running",
+                            status @ ("complete" | "error" | "cancelled") => status,
                             _ => "unknown",
                         }
                         .into();
@@ -2714,4 +2713,36 @@ fn workflow_progress_counts_real_children_without_counting_the_orchestrator() {
     assert_eq!(group.agents.len(), 1);
     assert_eq!(group.agents[0].agent_id.as_deref(), Some("child"));
     assert_eq!(group.agents[0].status, "complete");
+}
+/// Claude Code 2.1.353's words for a workflow's agents (probed on 2026-12-20): one still queued
+/// has no id yet, `progress` is one at work, which read as unknown until then.
+#[test]
+fn workflow_agents_at_work_read_running() {
+    let mut d = ToolDecoder::default();
+    d.decode("claude", &serde_json::json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"wfcall","name":"Workflow","input":{}}]}}));
+    d.decode("claude", &serde_json::json!({"type":"system","subtype":"task_started","task_id":"task","tool_use_id":"wfcall","task_type":"local_workflow"}));
+    let frame = |agents: serde_json::Value| serde_json::json!({"type":"system","subtype":"task_progress","task_id":"task","tool_use_id":"wfcall","workflow_progress":agents});
+    let statuses = |d: &ToolDecoder| -> Vec<(String, String)> {
+        d.group("claude")
+            .agents
+            .iter()
+            .map(|a| (a.name.clone(), a.status.clone()))
+            .collect()
+    };
+    d.decode("claude", &frame(serde_json::json!([
+        {"type":"workflow_agent","index":1,"agentId":"sleeper","label":"Sleeper","state":"start","startedAt":1,"queuedAt":1},
+        {"type":"workflow_agent","index":2,"label":"Queued","state":"start","queuedAt":1}
+    ])));
+    assert_eq!(statuses(&d), [("Sleeper".into(), "running".into())]);
+    d.decode("claude", &frame(serde_json::json!([
+        {"type":"workflow_agent","index":1,"agentId":"sleeper","label":"Sleeper","state":"progress","startedAt":1,"queuedAt":1,"tokens":22113},
+        {"type":"workflow_agent","index":2,"agentId":"bad","label":"Queued","state":"error","startedAt":2,"queuedAt":1,"error":"There's an issue with the selected model."}
+    ])));
+    assert_eq!(
+        statuses(&d),
+        [
+            ("Sleeper".into(), "running".into()),
+            ("Queued".into(), "error".into())
+        ]
+    );
 }

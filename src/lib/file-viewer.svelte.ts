@@ -1,9 +1,16 @@
 /**
- * The files a chat's replies show, connected so the viewer steps from one to the next.
+ * The files a chat's replies show, connected so the viewer steps from one to the next, and the
+ * images each call returned, which it steps through on their own.
  *
  * Each image and model registers the element that places it in the chat, and the viewer
  * orders them as the page does: reply by reply, and within a reply where each group's marker
  * stands. The chat renders every message, so its order is the conversation's.
+ *
+ * One viewer is drawn beside the chat (`FileViewer.svelte`), never inside what shows a file. A
+ * running reply folds, moves and closes its calls as it goes on, and an open dialog drawn inside
+ * one went with it: moved, it lay under the composer and answered no Escape; hidden, it still
+ * held everything else in the window inert with nothing to see or close, until a reload
+ * (2026-12-20: "it eventually breaks the app and it freezes everything until I reload").
  */
 import { getContext, setContext, type Snippet } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
@@ -50,8 +57,18 @@ export type ViewedPage = Described & {
 };
 export type ViewedFile = ViewedImage | ViewedModel | ViewedComparison | ViewedPage;
 
+/** What names a picture wherever the chat shows it: the call that kept it, and its place there. */
+export const pictureId = ({ runId, toolId, info }: ViewedImage) =>
+  `${runId}\n${toolId}\n${info.index}`;
+
+type Placed = {
+  describe: () => ViewedFile;
+  /** Names the files it is stepped through with: none for the files the chat's replies show. */
+  among?: () => string;
+};
+
 export class FileViewer {
-  readonly #files = new SvelteMap<Element, () => ViewedFile>();
+  readonly #files = new SvelteMap<Element, Placed>();
   /** Where the shown file stands in the chat, while the viewer is open. */
   current = $state<Element>();
   /**
@@ -60,29 +77,65 @@ export class FileViewer {
    * this count tells the viewer to show its dialog again.
    */
   opened = $state(0);
+  /** The picture on show, where the chat last showed it (`keep`). */
+  #kept?: { at: Element; picture: ViewedImage; among?: string };
 
   /**
    * An attachment registering the file `describe` returns where its element stands; the element
    * leaving the page removes it. The description is read when needed, so a file whose details
    * change, as a table's do as its rows arrive, stays registered as it was: registering it again
    * would leave the open viewer without its file for a moment, which closed and reopened it.
+   * `among` names the files it is stepped through with, as a call's own images are; without it,
+   * they are the files the chat's replies show.
    */
-  attach(describe: () => ViewedFile) {
+  attach(describe: () => ViewedFile, among?: () => string) {
     return (element: Element) => {
-      this.#files.set(element, describe);
+      const placed = { describe, among };
+      this.#files.set(element, placed);
       return () => {
-        if (this.#files.get(element) === describe) this.#files.delete(element);
+        if (this.#files.get(element) === placed) this.#files.delete(element);
       };
     };
   }
   file(element: Element | undefined): ViewedFile | undefined {
-    return element ? this.#files.get(element)?.() : undefined;
+    if (!element) return;
+    const placed = this.#files.get(element);
+    if (placed) return placed.describe();
+    return this.#kept?.at === element ? this.#kept.picture : undefined;
   }
-  /** The files in the order the chat shows them. */
+  /** The files the one on show is stepped through with, in the order the chat shows them. */
   ordered(): Element[] {
-    return [...this.#files.keys()]
-      .filter((element) => element.isConnected)
+    const shown = this.current && this.#files.get(this.current);
+    if (!shown) return [];
+    const among = shown.among?.();
+    return [...this.#files]
+      .filter(([element, placed]) => element.isConnected && placed.among?.() === among)
+      .map(([element]) => element)
       .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+  }
+  /**
+   * Keeps the picture on show, `file`, until the reader closes it, though its place in the chat
+   * goes: a reply that ends closes its Work history, and one that sends another image draws the two
+   * as a gallery. The viewer goes on from where the chat shows it now, if it does. Any other file is
+   * drawn by its own card, and goes with it.
+   */
+  keep(file: ViewedFile | undefined) {
+    const at = this.current;
+    if (!at || file?.kind !== 'image') {
+      this.#kept = undefined;
+      return;
+    }
+    const placed = this.#files.get(at);
+    if (placed) {
+      this.#kept = { at, picture: file, among: placed.among?.() };
+      return;
+    }
+    const again = [...this.#files].find(([, { describe, among }]) => {
+      if (among?.() !== this.#kept?.among) return false;
+      const other = describe();
+      return other.kind === 'image' && pictureId(other) === pictureId(file);
+    });
+    if (again) this.current = again[0];
   }
   /** Opens the file whose element holds `from`, such as the button that was clicked. */
   open(from: Element) {

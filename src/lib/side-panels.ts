@@ -204,9 +204,26 @@ export function showPanel(
   dialog.close();
   if (docked && keepFocus) {
     dialog.open = true;
+    leaveEscape();
     return;
   }
-  if (docked) dialog.show();
-  else dialog.showModal();
+  if (docked) {
+    dialog.show();
+    leaveEscape();
+  } else dialog.showModal();
   dialog.querySelector<HTMLElement>(control)?.focus();
+}
+
+/**
+ * Leaves Escape to the modal dialogs a docked panel opened beneath, as an artifact's panel does by
+ * itself while the reader looks at an image. Browsers offer the key to the dialog opened last alone,
+ * and one that is not modal refuses it, so the image no longer closed with it (2026-12-20). Taking
+ * `open` off a dialog and putting it back at once has the browser count it as opened now, and leaves
+ * it modal, drawn and focused as it is.
+ */
+function leaveEscape() {
+  for (const modal of document.querySelectorAll<HTMLDialogElement>('dialog:modal')) {
+    modal.open = false;
+    modal.open = true;
+  }
 }

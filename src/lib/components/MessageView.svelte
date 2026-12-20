@@ -778,8 +778,10 @@
       </div>
       <details
         class="workflow-update"
-        open={remembered.get<boolean>('update')}
-        ontoggle={(event) => remembered.set('update', event.currentTarget.open || undefined)}
+        bind:open={
+          () => remembered.get<boolean>('update') ?? false,
+          (open) => remembered.set('update', open || undefined)
+        }
       >
         <summary title={update}>{update || 'Update'}</summary>
         <div class="user-text">{text}</div>

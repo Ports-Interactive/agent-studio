@@ -379,6 +379,53 @@ into its error. A panic in the work the app keeps running, such as the watchdog 
 reservations gate, still ends the app (`src-tauri/core/src/panics.rs`). Each panic writes a `panic`
 report (below).
 
+## What happened on 2026-12-18 and 2026-12-19
+
+The user reported on 2026-12-20 that "many times when opening a image while the chat is running and
+replying it eventually breaks the app and it freezes everything until I reload". Nothing in
+`diagnostics/` called it a freeze, since nothing had stopped. The records of the window's last
+minutes before such reloads show a page that drew at every check-in, did next to no long tasks and
+took hundreds of pointer moves. What happened came from three other files:
+
+- The journal of the claude.ai panes: an image covered the pane at 02:54:10.598 UTC on 2026-12-19,
+  and nothing gave it back until the window was built again 104 seconds later.
+- Windows' last-access time of the pictures in `tool-output/<run>/<call>/`: one the running reply
+  had looked at was read at 02:54:09.727, as the reader opened its call's row.
+- The reply's blocks in its chat's file: its next call was an edit, 2.4 seconds later. The day
+  before, a picture read at 19:22:33.7 was followed by an edit at 19:22:37.8, and the window was
+  built again at 19:23:06.
+
+Those blocks, replayed in a browser with the same picture open, froze the page at the same edit. A
+call's row took whether it was open from an attribute, which Svelte writes again with whatever else
+of the element changes, and a reply's recorded file changes are part of what each row is drawn
+from. So each edit closed the rows the reader had opened, and the picture's dialog was drawn inside
+one. An open modal dialog keeps the rest of the window inert whether it is drawn or not: every
+press landed on the page's root element, and there was nothing to see or close. Escape would have
+closed it. Calls that folded above an open row moved the row instead, which takes a dialog out of
+the browser's top layer: the picture then lay over the chat without its scrim, under the composer,
+and Escape did nothing.
+
+Driving the page with a mouse and a keyboard while replies streamed found one more: an artifact
+that opened by itself beside the chat took Escape from the picture over it. Browsers offer the key
+to the dialog opened last alone, and a docked panel is one that is not modal, which refuses it.
+
+What the app does now:
+
+- **The chat has one viewer, drawn beside it** (`src/lib/file-viewer.svelte.ts`), which shows the
+  images calls returned too. It keeps the picture until the reader closes it, whatever its reply
+  folds, closes or ends.
+- **A disclosure is the reader's once it is drawn** (`src/lib/disclosures.ts`): `bind:open` reads
+  once how its chat recalls it, and nothing writes it again. `src/lib/chat-recall.test.ts` fails on
+  a `<details open={…}>`.
+- **A docked panel leaves Escape to the dialog over it** (`leaveEscape` in
+  `src/lib/side-panels.ts`).
+- **A hidden dialog never costs a reload**: the first press in a window one still holds closes it
+  (`releaseHiddenDialogs` in `src/lib/dialog-backdrop.ts`).
+
+To tell this kind from the others: `painted` true, `busyMs` near 0 and many `inputs` up to a
+`reload` or `shortcut` record, with no report beside it, is a window that works and whose page
+answers nothing. Look for a dialog, not for a stopped process.
+
 ## Reports and dumps
 
 Each freeze writes `diagnostics/<UTC time>-<kind>.json`:

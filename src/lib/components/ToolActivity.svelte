@@ -183,10 +183,10 @@
   // A row the reader opened stays until they close it, even after its call would fold.
   const opened = new SvelteSet<string>();
   function liveToggle(id: string) {
-    const reveal = disclosures.opened(`tool:${id}`, false);
     return (event: Event) => {
-      reveal(event);
-      if ((event.currentTarget as HTMLDetailsElement).open) opened.add(id);
+      const { open } = event.currentTarget as HTMLDetailsElement;
+      disclosures.toggled(`tool:${id}`, open, false);
+      if (open) opened.add(id);
       else opened.delete(id);
     };
   }
@@ -326,8 +326,10 @@
   <details
     class="tool-card"
     data-category={tool.category}
-    open={disclosures.open(`tool:${tool.id}`)}
-    ontoggle={disclosures.opened(`tool:${tool.id}`)}
+    bind:open={
+      () => disclosures.open(() => `tool:${tool.id}`),
+      (open) => disclosures.toggled(`tool:${tool.id}`, open)
+    }
   >
     <summary onclick={disclosures.reveal(`tool:${tool.id}`)}>
       <ToolIcon icon={visual.icon} />
@@ -492,7 +494,10 @@
   {@const active = calls.filter((tool) => tool.status === 'running' && !tool.background)}
   {@const elapsed = Math.max(-1, ...active.map((tool) => tool.elapsedMs ?? -1))}
   {@const progressTool = active.findLast((tool) => tool.progress)}
-  <details class="activity-group" open={disclosures.open(key)} ontoggle={disclosures.opened(key)}>
+  <details
+    class="activity-group"
+    bind:open={() => disclosures.open(() => key), (open) => disclosures.toggled(key, open)}
+  >
     <summary title="Expand for tool details" onclick={disclosures.reveal(key)}>
       {#if summary.running}<Spinner size={16} label="Running" />
       {:else}<ToolIcon icon={groupIcon(visible)} size={16} />{/if}
@@ -680,8 +685,10 @@
     {:else}
       <details
         class="activity-summary"
-        open={disclosures.open('history', limited)}
-        ontoggle={disclosures.opened('history')}
+        bind:open={
+          () => disclosures.open(() => 'history', limited),
+          (open) => disclosures.toggled('history', open)
+        }
       >
         <summary aria-label="Work history" onclick={disclosures.reveal('history')}>
           <ChevronDown size={14} class="disclosure" />

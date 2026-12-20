@@ -466,3 +466,51 @@ test('a sub-agent another started shows the report its saved placeholder stood f
   // Its closing message is the report, and appears once, as the result.
   await expect(nested.getByText('All four files read in full.')).toHaveCount(1);
 });
+
+for (const mobile of [false, true])
+  test(`an image a sub-agent looked at opens over its panel, which stays as the image closes ${mobile ? 'mobile' : 'desktop'}`, async ({
+    page,
+  }) => {
+    const emit = await start(page, mobile);
+    // A 2×1 PNG: one red and one blue pixel.
+    const data =
+      'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGP4z8DAwPAfAAcAAf9+CLHQAAAAAElFTkSuQmCC';
+    await page.evaluate((data) => {
+      (window as any).toolOutputs = {
+        shot: { images: [{ mediaType: 'image/png', data, bytes: 72, width: 2, height: 1 }] },
+      };
+    }, data);
+    await emit(agents(1, { messages: early.slice(0, 1) }));
+    await emit(
+      call('shot', {
+        name: 'View image',
+        operation: 'viewImage',
+        path: '/fixture/login.png',
+        output: { lines: 0, bytes: 0, images: 1 },
+      }),
+    );
+    await page.locator('.reply-footer .progress-toggle', { hasText: 'Sub-agents' }).click();
+    await page.getByRole('region', { name: 'Sub-agents' }).getByRole('button').first().click();
+    const panel = page.getByRole('dialog', { name: 'Explore the auth flow' });
+    await expect(panel).toBeVisible();
+    await panel.locator('.live-row > summary').filter({ hasText: 'login.png' }).click();
+    await panel.getByRole('button', { name: /^Open image 1/ }).click();
+    const viewer = page.getByRole('dialog', { name: 'Image preview' });
+    const image = viewer.getByAltText('Full size image returned by View image');
+    await expect(image).toBeVisible();
+    const size = page.viewportSize()!;
+    expect(await viewer.boundingBox()).toEqual({ x: 0, y: 0, ...size });
+    // The sub-agent works on beneath it.
+    await emit(call('r1', { path: '/fixture/src/session.ts' }));
+    await emit(call('r2', { path: '/fixture/src/auth.ts' }));
+    await emit(agents(2, { messages: early }));
+    await expect(image).toBeVisible();
+    await expect(viewer.getByRole('button', { name: 'Close image preview' })).toBeFocused();
+    // Escape closes the image alone, then the panel.
+    await page.keyboard.press('Escape');
+    await expect(viewer).toBeHidden();
+    await expect(panel).toBeVisible();
+    await panel.getByRole('button', { name: 'Close sub-agent' }).focus();
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+  });

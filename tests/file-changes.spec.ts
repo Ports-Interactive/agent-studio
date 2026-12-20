@@ -443,3 +443,62 @@ test('edits of the agent memory open in their own card beside Files edited', asy
     'true',
   );
 });
+
+test('a diff the reader opened stays open as a later reply edits other files', async ({ page }) => {
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  const send = async (turn: number) => {
+    await page.getByLabel('Message', { exact: true }).fill('Update the fixture');
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    await page.waitForFunction(
+      (turn) => Object.keys((window as any).capabilityRuns ?? {}).length === turn,
+      turn,
+    );
+  };
+  const changes = (revision: number, ...names: string[]) =>
+    page.evaluate(
+      ({ revision, names }) =>
+        (window as any).emitCapability({
+          kind: 'filechanges',
+          fileChanges: {
+            revision,
+            edits: names.map((name) => ({
+              id: `edit-${name}`,
+              files: [
+                {
+                  path: `C:\\Projects\\studio\\src\\${name}.ts`,
+                  kind: 'modified',
+                  hunks: [
+                    {
+                      oldStart: 1,
+                      oldLines: 1,
+                      newStart: 1,
+                      newLines: 1,
+                      lines: ['-old', `+${name}`],
+                    },
+                  ],
+                },
+              ],
+            })),
+          },
+        }),
+      { revision, names },
+    );
+  await send(1);
+  await changes(1, 'app');
+  await page.evaluate(() => (window as any).finishCapabilities('complete'));
+  await page.getByRole('button', { name: /Files edited/ }).click();
+  const card = page.locator('.file-changes').first();
+  await card.getByRole('tab', { name: 'All chat changes', exact: true }).click();
+  const app = card.locator('.changed-file').filter({ hasText: 'app.ts' });
+  await app.locator(':scope > summary').click();
+  await expect(app.locator('.diff-code')).toHaveText(['-old', '+app']);
+  // The chat's changes grow with each file the next reply edits.
+  await send(2);
+  for (const count of [1, 2]) {
+    await changes(count, ...['menu', 'view'].slice(0, count));
+    await expect(card.locator('.changed-file')).toHaveCount(1 + count);
+    await expect(app).toHaveAttribute('open', '');
+  }
+  await expect(app.locator('.diff-code')).toHaveText(['-old', '+app']);
+});

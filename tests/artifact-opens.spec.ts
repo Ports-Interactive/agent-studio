@@ -784,3 +784,53 @@ test('where the window shows no claude.ai pages, each opens in the browser once,
   await expect(panels(page)).toHaveCount(0);
   await finish(page, run, 'All three are published.');
 });
+
+test('an image over the chat still closes with Escape once an artifact opened beside it @webkit', async ({
+  page,
+}) => {
+  await open(page);
+  const run = await ask(page, 'Show me the screen');
+  // A 2×1 PNG: one red and one blue pixel.
+  const data =
+    'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGP4z8DAwPAfAAcAAf9+CLHQAAAAAElFTkSuQmCC';
+  await page.evaluate((data) => {
+    (window as any).toolOutputs = {
+      toolu_screen: { images: [{ mediaType: 'image/png', data, bytes: 72, width: 2, height: 1 }] },
+    };
+  }, data);
+  await emit(page, run, {
+    kind: 'sentfiles',
+    sentFiles: {
+      id: 'screen',
+      revision: 1,
+      runId: run,
+      toolId: 'toolu_screen',
+      files: [
+        { index: 0, name: 'screen.png', mediaType: 'image/png', bytes: 72, width: 2, height: 1 },
+      ],
+    },
+  });
+  const thumbnail = page.getByRole('button', { name: /^Open image 1/ });
+  const image = page.getByRole('dialog', { name: 'Image preview' });
+  for (const [title, panel, event] of [
+    ['Counter', viewer(page), show('counter', 1, 'Counter')],
+    ['Quarterly report', claudeViewer(page), publish(report, 1)],
+  ] as const) {
+    await thumbnail.click();
+    await expect(image).toBeVisible();
+    const close = image.getByRole('button', { name: 'Close image preview' });
+    await close.focus();
+    await emit(page, run, event);
+    await expect(panel).toHaveClass(/docked/);
+    await expect(panel).toHaveAttribute('open', '');
+    // The image stays over everything, with the focus it had.
+    expect(await modal(image)).toBe(true);
+    await expect(close).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(image).toBeHidden();
+    // The artifact stays beside the chat, which takes the next message.
+    await expect(named(panel, title)).toBeVisible();
+    await input(page).click();
+    await expect(input(page)).toBeFocused();
+  }
+});

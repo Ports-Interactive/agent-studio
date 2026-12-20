@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { createChangeMarks, type ChangeSet } from './change-marks';
 import {
@@ -2492,6 +2493,41 @@ async function incrementalRelay(
     checkpointWrites,
   };
 }
+
+it('sends an image of a draft from this computer’s image store, once it is kept there', async () => {
+  const transport = await import('./transport');
+  const { RefusedImage } = await import('./draft-exchange');
+  const bytes = new TextEncoder().encode('photo');
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  const calls: string[] = [];
+  const lacking: string[] = [];
+  native.invoke.mockImplementation(async (command: string, args: any) => {
+    if (!command.includes('image')) return null;
+    calls.push(command === 'upload_chat_images' ? `${command} ${args.hashes}` : command);
+    if (command === 'store_chat_image')
+      return { hash: createHash('sha256').update(args).digest('hex') };
+    return command === 'upload_chat_images' ? [...lacking] : null;
+  });
+  const attached = {
+    id: crypto.randomUUID(),
+    name: 'photo.png',
+    mediaType: 'image/png' as const,
+    hash,
+    bytes: bytes.length,
+    blob: new Blob([bytes]),
+  };
+  await transport.shareDraftImage(attached);
+  expect(calls).toEqual(['store_chat_image', `upload_chat_images ${hash}`]);
+  // Kept already, or brought back by a restart, it goes from there.
+  calls.length = 0;
+  await transport.shareDraftImage(attached);
+  const { blob: _blob, ...restored } = attached;
+  await transport.shareDraftImage(restored);
+  expect(calls).toEqual([`upload_chat_images ${hash}`, `upload_chat_images ${hash}`]);
+  // One this computer does not hold either is not asked for again and again.
+  lacking.push(hash);
+  await expect(transport.shareDraftImage(restored)).rejects.toThrow(RefusedImage);
+});
 
 /** A message naming one image in the image store. */
 const imageMessage = (hash: string) => ({

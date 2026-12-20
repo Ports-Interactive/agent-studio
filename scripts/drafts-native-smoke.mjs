@@ -1,21 +1,26 @@
 // Opt-in check, in a real build, of unsent drafts and the images attached to them across a
 // title-bar close and a relaunch (src/lib/drafts.ts, src-tauri/core/src/drafts.rs and
 // chat_images.rs): what was typed and attached right before closing comes back, the image store's
-// sweep takes only images no draft names, and nothing of a draft reaches the workspace.
+// sweep takes only images no draft names, and nothing of a draft reaches the workspace. Then, once
+// the app is paired with a relay, a browser signed in to it as a phone shows the same drafts with
+// their images, and what either changes shows on the other (src/lib/draft-exchange.ts).
 //
 //   npm run build
 //   CARGO_TARGET_DIR=<scratch> npx tauri build --debug --no-bundle --config scripts/native-drafts.tauri.json
 //   node scripts/drafts-native-smoke.mjs <that agent-studio.exe>
 //
-// Everything is its own: a desktop that never shows (hidden-desktop.mjs) and a home folder that
-// holds the app's data and goes with the run, no CLI and no WSL distribution, so it runs no agent
-// and signs in nowhere. DRAFTS_QA_KEEP=1 leaves that home folder.
+// Everything is its own: a relay started here, a desktop that never shows (hidden-desktop.mjs) and
+// a home folder that holds the app's data and goes with the run, no CLI and no WSL distribution, so
+// it runs no agent and signs in nowhere. DRAFTS_QA_KEEP=1 leaves that home folder.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { chromium } from '@playwright/test';
+import { createRelay } from '../relay/server.ts';
 import { hiddenDesktop } from './hidden-desktop.mjs';
 import { nativePage } from './native-page.mjs';
 import { savedWorkspace } from './saved-files.mjs';
@@ -71,6 +76,14 @@ Object.assign(env, {
     '--remote-debugging-port=0 --disable-gpu --disable-features=CalculateNativeWinOcclusion',
 });
 
+// The relay, which also serves the page the phone opens.
+await mkdir(at('relay'), { recursive: true });
+const token = crypto.randomUUID() + crypto.randomUUID();
+const relay = createRelay({ token, directory: at('relay'), webDirectory: resolve('build') });
+await new Promise((listening) => relay.listen(0, '127.0.0.1', listening));
+const url = `http://127.0.0.1:${relay.address().port}`;
+let browser;
+
 const desktop = hiddenDesktop(env);
 const portFile = join(data, 'EBWebView/DevToolsActivePort');
 const errors = [];
@@ -117,36 +130,31 @@ const fill = (page, value) =>
     input.value = value;
     input.dispatchEvent(new Event('input', { bubbles: true }));
   }, value);
-/** Attaches a picture of noise, megabytes as a PNG, chosen as a file or pasted. */
+/** Attaches a picture of noise, megabytes as a PNG, chosen as a file or pasted, in a page. */
+const attachNoise = async ({ name, pasted, width, height }) => {
+  const canvas = Object.assign(document.createElement('canvas'), { width, height });
+  const context = canvas.getContext('2d');
+  const pixels = context.createImageData(width, height);
+  for (let at = 0; at < pixels.data.length; at += 65_536)
+    crypto.getRandomValues(pixels.data.subarray(at, at + 65_536));
+  for (let at = 3; at < pixels.data.length; at += 4) pixels.data[at] = 255;
+  context.putImageData(pixels, 0, 0);
+  const blob = await new Promise((done) => canvas.toBlob(done, 'image/png'));
+  const clipboardData = new DataTransfer();
+  clipboardData.items.add(new File([blob], name, { type: 'image/png' }));
+  if (pasted)
+    document
+      .querySelector('[aria-label="Message"]')
+      .dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true }));
+  else {
+    const input = document.querySelector('[aria-label="Image files"]');
+    input.files = clipboardData.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  return blob.size;
+};
 const attach = (page, name, pasted, width, height) =>
-  page.evaluate(
-    async (name, pasted, width, height) => {
-      const canvas = Object.assign(document.createElement('canvas'), { width, height });
-      const context = canvas.getContext('2d');
-      const pixels = context.createImageData(width, height);
-      for (let at = 0; at < pixels.data.length; at += 65_536)
-        crypto.getRandomValues(pixels.data.subarray(at, at + 65_536));
-      for (let at = 3; at < pixels.data.length; at += 4) pixels.data[at] = 255;
-      context.putImageData(pixels, 0, 0);
-      const blob = await new Promise((done) => canvas.toBlob(done, 'image/png'));
-      const clipboardData = new DataTransfer();
-      clipboardData.items.add(new File([blob], name, { type: 'image/png' }));
-      if (pasted)
-        document
-          .querySelector('[aria-label="Message"]')
-          .dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true }));
-      else {
-        const input = document.querySelector('[aria-label="Image files"]');
-        input.files = clipboardData.files;
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-      }
-      return blob.size;
-    },
-    name,
-    pasted,
-    width,
-    height,
-  );
+  page.evaluate(attachNoise, { name, pasted, width, height });
 /** The image drawn in the composer, and where its bytes came from. */
 const attached = async (page, name) => {
   await page.waitFor(
@@ -341,20 +349,135 @@ try {
   }, hashOf('chosen.png'));
   assert.equal(again.hash, hashOf('chosen.png'));
 
-  // Removed, emptied and discarded, nothing of them is left for the next start.
-  await page.button('Remove chosen.png');
-  await fill(page, '');
+  // Paired as the user pairs, in Connections, the drafts written before go to the relay.
+  await page.button('Connections');
+  await page.waitFor(() =>
+    [...document.querySelectorAll('button')].some((b) => b.innerText.trim() === 'Set up sync'),
+  );
+  await page.button('Set up sync');
+  await page.evaluate(
+    (url, token) => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      for (const [label, value] of [
+        ['Relay URL', url],
+        ['Relay pairing key', token],
+      ]) {
+        const input = document.querySelector(`input[aria-label="${label}"]`);
+        set.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    },
+    url,
+    token,
+  );
+  await page.button('Pair & sync');
+  await page.waitFor(() => /Synced /.test(document.body.innerText));
+  await page.button('Close').catch(() => {});
+  await openRow(page, chatTitle);
+  await back('chosen.png', 1600);
+  log('paired with a relay');
+
+  // A phone signed in to the same workspace shows every draft, read from the relay.
+  browser = await chromium.launch({ channel: 'msedge' });
+  const phone = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  phone.on('pageerror', (error) => errors.push(`phone: ${error.message}`));
+  await phone.goto(url);
+  await phone.getByLabel('Workspace key', { exact: true }).fill(token);
+  await phone.getByRole('button', { name: 'Sign in', exact: true }).click();
+  const message = phone.getByLabel('Message', { exact: true });
+  const drawer = () =>
+    phone.getByRole('button', { name: 'Open conversations', exact: true }).click();
+  const onPhone = async (...expected) => {
+    const images = phone.getByLabel('Attached images').getByRole('img');
+    await until(`${JSON.stringify(expected)} on the phone`, async () => {
+      const shown = await images.evaluateAll((all) => all.map((i) => [i.alt, i.naturalWidth]));
+      return JSON.stringify(shown) === JSON.stringify(expected);
+    });
+  };
+  const openOnPhone = async (title, scratch = false) => {
+    await drawer();
+    await phone.getByRole('tab', { name: scratch ? /^Active/ : /^History/ }).click();
+    await phone
+      .locator(scratch ? '.scratch-item' : '.conversation-item', { hasText: title })
+      .click();
+  };
+  await openOnPhone('Image conversation', true);
+  await onPhone(['alone.png', 640]);
+  await openOnPhone(newChatDraft, true);
+  await onPhone(['pasted.png', 900]);
+  await openOnPhone(chatTitle);
+  await until('the reply on the phone', async () => (await message.inputValue()) === chatDraft);
+  await onPhone(['chosen.png', 1600]);
+  const relayDrafts = () => JSON.parse(readFileSync(at('relay/drafts.json'), 'utf8')).drafts;
+  const relayImages = () => new Set(readdirSync(at('relay/images')));
+  for (const { hash } of images) assert(relayImages().has(hash), 'the relay holds each image');
+  log('the phone shows every draft with its image');
+
+  // A photo attached on the phone reaches the desktop's composer, its bytes the image store.
+  report.phoneImage = await phone.evaluate(attachNoise, {
+    name: 'phone.png',
+    width: 1200,
+    height: 800,
+  });
+  const attachedAt = Date.now();
+  const photo = await attached(page, 'phone.png');
+  report.phoneToDesktopMs = Date.now() - attachedAt;
+  assert.deepEqual([photo.naturalWidth, photo.count], [1200, 2]);
+  const photoHash = photo.src.split('/').at(-1);
+  const kept = readFileSync(keptFile(photoHash));
+  assert.equal(createHash('sha256').update(kept).digest('hex'), photoHash);
+  assert.equal(kept.length, report.phoneImage);
+  await picture(page, 'native-from-phone.png');
+  await phone.screenshot({ path: join(output, 'phone.png') });
+  log(`a photo of the phone's shows on the desktop, ${report.phoneToDesktopMs} ms after`);
+  // Removed on the phone, the desktop's own goes there too.
+  await phone.getByRole('button', { name: 'Remove chosen.png' }).click();
+  const only = (page, name) =>
+    page.waitFor((name) => {
+      const images = [...document.querySelectorAll('[aria-label="Attached images"] img')];
+      return images.map((img) => img.alt).join() === name;
+    }, name);
+  await only(page, 'phone.png');
+  log('an image removed on the phone leaves the desktop');
+
+  // What the phone writes while the app is closed shows once it opens again, with the photo.
+  await close(page);
+  const elsewhere = `${chatDraft}, gone on with on the phone`;
+  await message.fill(elsewhere);
+  await until('the edit on the relay', () =>
+    relayDrafts().some(({ entry }) => entry.text === elsewhere && entry.images.length === 1),
+  );
+  page = await open();
+  await openRow(page, chatTitle);
+  await value(page, elsewhere);
+  assert.equal((await attached(page, 'phone.png')).count, 1);
+  log('the desktop opens again with what the phone wrote and attached');
+  // And one of the desktop's shows on the phone.
+  await attach(page, 'desktop.png', true, 700, 500);
+  await onPhone(['phone.png', 1200], ['desktop.png', 700]);
+  log('an image attached on the desktop shows on the phone');
+
+  // Emptied and discarded on the phone, nothing of them is left on either for the next start.
+  for (const name of ['phone.png', 'desktop.png'])
+    await phone.getByRole('button', { name: `Remove ${name}` }).click();
+  await message.fill('');
   for (const title of ['Image conversation', newChatDraft]) {
-    await page.evaluate(() => document.querySelector('#conversation-tab-active')?.click());
-    await page.waitFor(
-      (title) =>
-        [...document.querySelectorAll('button')].some(
-          (button) => button.getAttribute('aria-label') === `Discard draft: ${title}`,
-        ),
-      title,
-    );
-    await page.button(`Discard draft: ${title}`);
+    await drawer();
+    await phone.getByRole('tab', { name: /^Active/ }).click();
+    await phone.getByRole('button', { name: `Discard draft: ${title}` }).click();
+    await phone.keyboard.press('Escape');
   }
+  await value(page, '');
+  await only(page, '');
+  await page.waitFor(() => !document.querySelector('.scratch-item'));
+  await until('the relay to hold none', () =>
+    relayDrafts().every(({ entry }) => entry.cleared && !entry.images?.length),
+  );
+  assert(!JSON.stringify(savedWorkspace(data)).includes(nonce));
   await close(page);
   assert.deepEqual(savedDrafts(), []);
   assert.deepEqual(errors, []);
@@ -365,21 +488,35 @@ try {
       images: images.map(({ name, bytes }) => ({ name, bytes })),
     })),
     restoredAfterRelaunch: true,
+    sameOnThePhone: true,
     workspaceExcludesDrafts: true,
     clearedDraftsRemoved: true,
     runtimeErrors: errors,
     passed: true,
   });
   log(
-    'DRAFTS_NATIVE_PASSED: drafts and their images saved on a title-bar close, back after a relaunch, spared by the image sweep, kept out of the workspace, and gone once cleared.',
+    'DRAFTS_NATIVE_PASSED: drafts and their images saved on a title-bar close, back after a relaunch, spared by the image sweep, the same on a phone through a relay, kept out of the workspace, and gone once cleared.',
   );
 } catch (error) {
   failure = error;
   await picture(page, 'native-failure.png').catch(() => {});
 } finally {
   if (failure) await page?.button('Close window').catch(() => {});
+  await browser?.close().catch(() => {});
   await sleep(1500);
   desktop.close();
+  relay.closeAllConnections();
+  relay.close();
+  // The pairing the app saved for its QA identity, in Windows' credentials.
+  try {
+    const listed = execFileSync('cmdkey', ['/list'], { encoding: 'utf8', windowsHide: true });
+    for (const [, target] of listed.matchAll(
+      new RegExp(`target=(${identifier.replace(/\./g, '\\.')}/relay/[0-9a-f-]+)`, 'g'),
+    ))
+      execFileSync('cmdkey', [`/delete:${target}`], { windowsHide: true });
+  } catch {
+    // Left in Windows' credentials, under the QA identifier alone.
+  }
   writeFileSync(
     join(output, 'native-result.json'),
     JSON.stringify({ ...report, failure: failure && String(failure) }, null, 2),

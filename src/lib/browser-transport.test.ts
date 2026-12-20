@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { createChangeMarks, type ChangeSet } from './change-marks';
 import { initialWorkspace, type Conversation, type Workspace } from './domain';
 import { sharedChatSchema, sharedMeta, sharedWorkspace, type SharedMeta } from './sync';
@@ -45,7 +45,7 @@ vi.mock('@tauri-apps/api/core', () => ({
   Channel: class {},
 }));
 // Stands in for the Viewer's IndexedDB workspace store.
-const cache = vi.hoisted(() => new Map<string, string>());
+const cache = vi.hoisted(() => new Map<string, any>());
 vi.mock('./browser-store', () => ({
   browserWorkspaceStore: {
     get: async (keys: string[]) => keys.map((key) => cache.get(key)),
@@ -246,6 +246,157 @@ it('preserves an initial notification target only while restoring an authenticat
   expect(replace).toHaveBeenLastCalledWith(expect.anything(), undefined, true, fresh, undefined);
   await transport.connectRelay(window.location.origin, 'bob');
   expect(replace).toHaveBeenLastCalledWith(expect.anything(), undefined, false, fresh, undefined);
+});
+
+/** A relay of alice's that keeps the images of drafts, beside what the fixture's answers. */
+async function withImageStore(f: Awaited<ReturnType<typeof fixture>>) {
+  const held = new Map<string, Buffer>();
+  const puts: { hash: string; workspace: string }[] = [];
+  const store = { status: 200, arrives: async () => {}, asked: 0 };
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  const original = f.fetcher.getMockImplementation()!;
+  f.fetcher.mockImplementation(async (path: string, options: RequestInit) => {
+    const workspace = (options.headers as Record<string, string>)?.['X-Workspace-Id'];
+    const drafts = { id: 'drafts', revision: 4 };
+    if (path === '/v1/state/revision' && workspace === 'alice')
+      return json({ instanceId: 'instance-alice', revision: 0, images: 1, drafts, draftImages: 1 });
+    if (path === '/v1/drafts/read') return json({ ...drafts, revision: 5, drafts: [] });
+    if (path === '/v1/images/missing') {
+      store.asked++;
+      const { hashes } = JSON.parse(String(options.body)) as { hashes: string[] };
+      return json({ missing: hashes.filter((hash) => !held.has(hash)) });
+    }
+    const hash = /^\/v1\/images\/([0-9a-f]{64})$/.exec(path)?.[1];
+    if (!hash) return original(path, options);
+    if (options.method !== 'PUT')
+      return held.has(hash) ? new Response(new Uint8Array(held.get(hash)!)) : json({}, 404);
+    puts.push({ hash, workspace });
+    await store.arrives();
+    if (store.status !== 200) return json({ error: 'Not now.' }, store.status);
+    held.set(hash, Buffer.from(await (options.body as Blob).arrayBuffer()));
+    return json({ hash });
+  });
+  await f.transport.connectRelay(window.location.origin, 'alice');
+  const picture = (name: string) => {
+    const bytes = Buffer.from(name);
+    return {
+      id: crypto.randomUUID(),
+      name,
+      mediaType: 'image/png' as const,
+      hash: createHash('sha256').update(bytes).digest('hex'),
+      bytes: bytes.length,
+      blob: new Blob([bytes], { type: 'image/png' }),
+    };
+  };
+  return { held, puts, store, picture };
+}
+const contents = async (blob: Blob) => Buffer.from(await blob.arrayBuffer()).toString();
+
+it('puts an image of a draft on the relay once, which its message then waits for', async () => {
+  const f = await fixture();
+  const { transport } = f;
+  const { held, puts, store, picture } = await withImageStore(f);
+  // The relay says it keeps the images its drafts name, and goes on saying so.
+  expect(transport.relayDrafts()).toEqual({ id: 'drafts', revision: 4, images: true });
+  await transport.readRelayDrafts(0);
+  expect(transport.relayDrafts()).toEqual({ id: 'drafts', revision: 5, images: true });
+  const image = picture('photo');
+  expect(await transport.imagesLacking([image.hash])).toEqual([image.hash]);
+  let arrive = () => {};
+  store.arrives = () => new Promise<void>((done) => (arrive = done));
+  const sharing = transport.shareDraftImage(image);
+  await vi.waitFor(() => expect(puts).toHaveLength(1));
+  let sent: unknown;
+  const sending = transport.storeChatImages([image]).then((stored) => (sent = stored));
+  await new Promise((done) => setTimeout(done, 20));
+  expect(sent).toBeUndefined();
+  arrive();
+  await Promise.all([sharing, sending]);
+  const { blob: _blob, ...reference } = image;
+  expect(sent).toEqual([reference]);
+  expect(puts).toEqual([{ hash: image.hash, workspace: 'alice' }]);
+  expect(held.get(image.hash)?.toString()).toBe('photo');
+  expect(store.asked).toBe(1);
+  // It is asked about anew for another draft, since the relay lets go of what nothing names.
+  held.clear();
+  expect(await transport.imagesLacking([image.hash])).toEqual([image.hash]);
+
+  // One whose connection is gone does not keep its message from going.
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  const lost = picture('lost');
+  store.arrives = () => new Promise(() => {});
+  void transport.shareDraftImage(lost);
+  await vi.advanceTimersByTimeAsync(10);
+  store.arrives = async () => {};
+  let gone: unknown;
+  void transport.storeChatImages([lost]).then((stored) => (gone = stored));
+  await vi.advanceTimersByTimeAsync(19_000);
+  expect(gone).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(gone).toHaveLength(1);
+  expect(held.has(lost.hash)).toBe(true);
+});
+
+it('tells an image the relay refuses or this device lacks from one that can go later', async () => {
+  const f = await fixture();
+  const { transport } = f;
+  const { RefusedImage } = await import('./draft-exchange');
+  const { held, puts, store, picture } = await withImageStore(f);
+  const share = (image: Parameters<typeof transport.shareDraftImage>[0]) =>
+    transport.shareDraftImage(image).then(
+      () => 'shared',
+      (error) => [error instanceof RefusedImage, error.message],
+    );
+  store.status = 503;
+  expect(await share(picture('busy'))).toEqual([false, 'Not now.']);
+  store.status = 413;
+  expect(await share(picture('huge'))).toEqual([true, 'Not now.']);
+  store.status = 200;
+  const { blob: _blob, ...elsewhere } = picture('elsewhere');
+  const count = puts.length;
+  expect(await share(elsewhere)).toEqual([true, 'elsewhere is not available on this device.']);
+  expect(puts).toHaveLength(count);
+  // One another device attached is read from the relay, where its own keeps none of it.
+  held.set(elsewhere.hash, Buffer.from('elsewhere'));
+  expect(await contents(await transport.attachedImage(elsewhere))).toBe('elsewhere');
+});
+
+it('keeps the images of drafts in this browser for as long as they name them, and for no other workspace', async () => {
+  const f = await fixture();
+  const { transport } = f;
+  const { puts, picture } = await withImageStore(f);
+  const scope = transport.workspaceStorageScope()!;
+  const [one, two] = [picture('one'), picture('two')];
+  const { blob: _one, ...restored } = one;
+  const save = (...images: object[]) => {
+    const draft = { key: 'chat:a', text: '', images, updatedAt: 1 };
+    return transport.saveDrafts({ version: 1, drafts: images.length ? [draft as never] : [] });
+  };
+  const kept = () =>
+    [...cache.keys()].flatMap((key) => key.split(`${scope}:draft-image:`)[1] ?? []);
+  await save(one, two);
+  await transport.keepDraftImages([one, two]);
+  expect(kept()).toEqual([one.hash, two.hash]);
+  expect(await contents(await transport.attachedImage(restored))).toBe('one');
+  await save(one);
+  await vi.waitFor(() => expect(kept()).toEqual([one.hash]));
+  // Attached again, it is kept again.
+  await save(one, two);
+  await transport.keepDraftImages([one, two]);
+  expect(kept()).toEqual([one.hash, two.hash]);
+
+  // The workspace changes while its bytes are read: they go to neither.
+  const sharing = transport.shareDraftImage(restored).catch((error) => error.message);
+  const connecting = transport.connectRelay(window.location.origin, 'bob');
+  expect(await sharing).toMatch(/connection changed|not available/);
+  await connecting;
+  expect(puts).toEqual([]);
+  expect(kept()).toEqual([]);
+  // What a former session still keeps reaches no storage, and the next one keeps it anew.
+  await transport.keepDraftImages([two], scope);
+  expect(kept()).toEqual([]);
 });
 
 it('turns images a Viewer copy saved inline into the references the relay keeps', async () => {

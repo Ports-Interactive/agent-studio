@@ -1,5 +1,6 @@
 import { signInPwa, viewerCache } from './pwa-helper';
 import { test, expect, type Page } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -156,18 +157,16 @@ test('Viewer drafts stay with their workspace, leave this browser with sign out 
     await openPrivateChat(page, alice.name);
     const message = page.getByRole('textbox', { name: 'Message', exact: true });
     await message.fill('Alice unsent reply');
-    // Its image is in this browser alone.
+    // Its image is kept in this browser, and goes to the relay for the workspace's other devices.
     const photo = page.getByLabel('Attached images').getByRole('img', { name: 'photo.png' });
     const keptImages = async () =>
       Object.keys(await viewerCache(page)).filter((key) => key.includes(':draft-image:')).length;
-    await page.getByLabel('Image files').setInputFiles({
-      name: 'photo.png',
-      mimeType: 'image/png',
-      buffer: Buffer.from(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
-        'base64',
-      ),
-    });
+    const buffer = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const image = { name: 'photo.png', mimeType: 'image/png', buffer };
+    await page.getByLabel('Image files').setInputFiles(image);
     await expect(photo).toBeVisible();
     await expect.poll(keptImages).toBe(1);
     await page.getByRole('button', { name: 'New conversation', exact: true }).click();
@@ -199,6 +198,11 @@ test('Viewer drafts stay with their workspace, leave this browser with sign out 
       .poll(() => drafts(alice.token))
       .toEqual(['Alice scratch idea', 'Alice unsent reply']);
     expect(await drafts(bob.token)).toEqual([]);
+    const hashes = [createHash('sha256').update(buffer).digest('hex')];
+    const lacks = async (token: string) =>
+      (await f.call(token, 'POST', 'images/missing', { hashes })).missing.length;
+    await expect.poll(() => lacks(alice.token)).toBe(0);
+    expect(await lacks(bob.token)).toBe(1);
     await page.getByRole('button', { name: 'Connections', exact: true }).click();
     await page.getByText('Sync settings', { exact: true }).click();
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
@@ -212,7 +216,7 @@ test('Viewer drafts stay with their workspace, leave this browser with sign out 
     ).toBeVisible();
     await openPrivateChat(page, alice.name);
     await expect(message).toHaveValue('Alice unsent reply');
-    await expect(photo).toHaveCount(0);
+    await expect(photo).toHaveJSProperty('naturalWidth', 1);
     expect(errors).toEqual([]);
   } finally {
     await f.close();

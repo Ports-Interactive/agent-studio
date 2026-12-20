@@ -4,25 +4,48 @@
  * replaces, so every version of a draft follows the one before it. A device that had not shows
  * what another wrote together with its own (`mergeDrafts`) and sends that: text written on two
  * devices at once is never lost on either.
+ *
+ * The images of a draft go through the relay's image store. A device puts each there before it
+ * names it to the others, so that none shows one it cannot read, and the text waits for none.
+ * Until then an image is this device's own, which nothing the others do to its draft takes away.
  */
+import type { StoredImage } from './images';
 import {
+  mergeDraftImages,
   mergeDrafts,
   nextStamp,
   readDraftEntries,
+  sentDraft,
   sharedDraft,
   type ClearedDraft,
   type DraftEntry,
   type SavedDraft,
 } from './drafts';
 
-/** The relay's drafts store: which one it is, and a revision that moves with each change. */
-export type DraftStore = { id: string; revision: number };
+/**
+ * The relay's drafts store: which one it is, a revision that moves with each change, and whether
+ * the relay keeps the images its drafts name.
+ */
+export type DraftStore = { id: string; revision: number; images?: boolean };
 /** Where the store stands, and the drafts it was asked for. */
-export type DraftAnswer = DraftStore & { drafts: unknown };
+export type DraftAnswer = { id: string; revision: number; drafts: unknown };
 /** A draft as a device sends it, with the time of the version it replaces, if it knows of one. */
-export type SentDraft = DraftEntry & { base?: number };
-/** A version of a draft: when it was written, and its text unless this device no longer knows. */
-export type DraftVersion = { updatedAt: number; text?: string };
+export type SentDraft = ReturnType<typeof sentDraft> & { base?: number };
+/**
+ * A version of a draft: when it was written, with its text and its images' ids unless this device
+ * no longer knows them.
+ */
+export type DraftVersion = { updatedAt: number; text?: string; images?: string[] };
+/** A draft another device changed, as this one shows it. */
+export type TakenDraft = {
+  text: string;
+  images: StoredImage[];
+  updatedAt: number;
+  /** Put together with what was here, which the others get in turn. */
+  merged: boolean;
+};
+/** An image the relay refused, which asking again does not change. */
+export class RefusedImage extends Error {}
 
 /** What the exchange reads and changes on the device it runs on. */
 export type DraftDevice = {
@@ -34,19 +57,40 @@ export type DraftDevice = {
   write(since: number, drafts: SentDraft[]): Promise<DraftAnswer>;
   /** The drafts this device has, and those it knows to have been cleared. */
   keys(): Iterable<string>;
-  /** A draft as it is here, or when it was cleared; undefined where this device never had it. */
+  /**
+   * A draft as it is here, with every image it has, or when it was cleared; undefined where this
+   * device never had it.
+   */
   entry(key: string): DraftEntry | undefined;
-  /** Shows a draft as another device left it, or put together with what was written here. */
-  take(entry: DraftEntry, together?: { text: string; updatedAt: number }): void;
+  /** Shows a draft another device changed. */
+  take(entry: DraftEntry, now: TakenDraft): void;
   /** The store holds a draft of this device's, which its saved copy then tells. */
   agreed(key: string): void;
+  /** The drafts here that have images. */
+  pictured(): Iterable<string>;
+  /** Stamps a draft again as it is, for the others to take it with an image it now names. */
+  restamp(key: string, updatedAt: number): void;
+  /** Which of these images the relay does not hold, all by hash. */
+  lacking(hashes: string[]): Promise<Iterable<string>>;
+  /** Puts an image of a draft here on the relay. */
+  upload(image: StoredImage): Promise<void>;
 };
 
 /** How long writing goes on before the other devices see it, and how soon a failure is retried. */
 const soon = 1000;
 const later = 10_000;
+/** How long an image that keeps failing waits at most before it is tried again. */
+const longest = 10 * 60_000;
+/**
+ * How long an image counts as held by the relay before a draft names it there. The relay lets go of
+ * one nothing names a day after it came, such as while this computer sleeps.
+ */
+const heldFor = 60 * 60_000;
 
 const textOf = (entry?: DraftEntry) => (!entry || 'cleared' in entry ? '' : entry.text);
+const idsOf = (images?: StoredImage[]) => images?.map((image) => image.id);
+const sameIds = (a: string[] = [], b: string[] = []) =>
+  a.length === b.length && a.every((id, index) => id === b[index]);
 
 export function createDraftExchange(device: DraftDevice) {
   // Drafts changed here that the store has not taken, with the time of each change.
@@ -61,6 +105,16 @@ export function createDraftExchange(device: DraftDevice) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   // Moves with each workspace: nothing of an earlier one's is taken.
   let session = 0;
+  // Whether the relay this exchange reached keeps the images of drafts.
+  let pictures = false;
+  // Images of drafts here, by id: when those whose draft may not name them there yet were found or
+  // put on the relay, those on their way, one after another, and when those that failed go again.
+  const there = new Map<string, number>();
+  const going = new Set<string>();
+  let uploads: Promise<void> = Promise.resolve();
+  const resting = new Map<string, { until: number; pause: number }>();
+  let pictureTimer: ReturnType<typeof setTimeout> | undefined;
+  let pictureAt = Infinity;
 
   const wait = (ms: number) => (timer ??= setTimeout(() => void run(), ms));
 
@@ -78,9 +132,116 @@ export function createDraftExchange(device: DraftDevice) {
     return running;
   }
 
+  /** Whether a draft names an image to the others: it did already, or the relay holds it. */
+  function named(key: string, { id }: StoredImage) {
+    if (!pictures) return false;
+    const found = there.get(id);
+    if (found !== undefined && Date.now() - found < heldFor) return true;
+    return !!agreed.get(key)?.images?.includes(id);
+  }
+
+  /** A draft as the others get it: without the images the relay does not have yet, or keep. */
+  function shared(key: string): DraftEntry | undefined {
+    const entry = device.entry(key);
+    if (!entry) return;
+    const { images = [], ...rest } = entry;
+    const told = pictures ? { images: images.filter((image) => named(key, image)) } : {};
+    if ('cleared' in rest || rest.text || told.images?.length) return { ...rest, ...told };
+    return { key, updatedAt: rest.updatedAt, cleared: true, ...told };
+  }
+
+  /**
+   * Has the relay hold the images of the drafts here: asks which it lacks, also of those named to
+   * the others already with `anew`, and sends those on their way. A draft whose version there does
+   * not name one it holds goes again.
+   */
+  async function offerImages(anew: boolean) {
+    const started = session;
+    const now = Date.now();
+    const waiting = new Map<string, StoredImage>();
+    let next = Infinity;
+    for (const key of device.pictured())
+      for (const image of device.entry(key)?.images ?? []) {
+        if (!sharedDraft(key) || going.has(image.id)) continue;
+        const until = resting.get(image.id)?.until;
+        if (until === undefined && !anew && named(key, image)) continue;
+        if (until !== undefined && until > now) next = Math.min(next, until);
+        else waiting.set(image.id, image);
+      }
+    if (waiting.size)
+      try {
+        const asked = new Set([...waiting.values()].map((image) => image.hash));
+        const lacking = new Set(await device.lacking([...asked]));
+        if (started !== session) return;
+        for (const image of waiting.values())
+          if (lacking.has(image.hash)) {
+            there.delete(image.id);
+            upload(image);
+          } else {
+            resting.delete(image.id);
+            there.set(image.id, now);
+          }
+      } catch {
+        if (started !== session) return;
+        next = Math.min(next, now + later);
+      }
+    if (next < Infinity) offerAgain(next - now);
+    for (const key of device.pictured()) {
+      const entry = shared(key);
+      const last = agreed.get(key);
+      if (!last || !entry?.images || entry.updatedAt > last.updatedAt) continue;
+      if (entry.images.every((image) => last.images?.includes(image.id))) continue;
+      const at = nextStamp(entry.updatedAt);
+      device.restamp(key, at);
+      changed.set(key, at);
+    }
+  }
+  function offerAgain(ms: number) {
+    const at = Date.now() + ms;
+    if (at >= pictureAt) return;
+    clearTimeout(pictureTimer);
+    pictureAt = at;
+    pictureTimer = setTimeout(() => {
+      pictureAt = Infinity;
+      void run();
+    }, ms);
+  }
+
+  /** Puts an image on the relay after those before it, and then has its draft name it. */
+  function upload(image: StoredImage) {
+    const started = session;
+    const { id } = image;
+    going.add(id);
+    uploads = uploads.then(async () => {
+      if (started !== session) return;
+      try {
+        // One removed or sent while it waited need not go.
+        const kept = [...device.pictured()].some((key) =>
+          device.entry(key)?.images?.some((other) => other.id === id),
+        );
+        if (kept) {
+          await device.upload(image);
+          if (started !== session) return;
+          resting.delete(id);
+          there.set(id, Date.now());
+        }
+        going.delete(id);
+        if (kept) void run();
+      } catch (error) {
+        if (started !== session) return;
+        going.delete(id);
+        const before = resting.get(id)?.pause ?? later / 2;
+        const pause = error instanceof RefusedImage ? Infinity : Math.min(before * 2, longest);
+        resting.set(id, { until: Date.now() + pause, pause });
+        if (pause < Infinity) offerAgain(pause);
+      }
+    });
+  }
+
   async function exchange(started: number) {
     const found = device.store();
     if (!found || started !== session) return;
+    pictures = !!found.images;
     let whole = store?.id !== found.id;
     if (whole || found.revision !== store!.revision) {
       const since = whole ? 0 : store!.revision;
@@ -99,17 +260,27 @@ export function createDraftExchange(device: DraftDevice) {
           if (at !== undefined && (held.get(key) ?? -1) < at) changed.set(key, at);
         }
     }
+    // Text first: a page being left may have no time for more.
+    await send(started);
+    if (!pictures || started !== session) return;
+    await offerImages(whole);
+    if (started === session) await send(started);
+  }
+
+  /** Sends the drafts that changed here, and takes what the store holds of them. */
+  async function send(started: number) {
     if (!changed.size || !store) return;
     const read = store;
     const sending = new Map(changed);
-    const drafts = [...sending.keys()].flatMap((key) => device.entry(key) ?? []);
+    const drafts = [...sending.keys()].flatMap((key) => shared(key) ?? []);
     for (const entry of drafts) {
-      const version = { updatedAt: entry.updatedAt, text: textOf(entry) };
+      const { updatedAt, images } = entry;
+      const version = { updatedAt, text: textOf(entry), images: idsOf(images) };
       sent.set(entry.key, [...(sent.get(entry.key) ?? []), version]);
     }
     const bases = drafts.map((entry) => {
       const base = agreed.get(entry.key)?.updatedAt;
-      return base === undefined ? entry : { ...entry, base };
+      return base === undefined ? sentDraft(entry) : { ...sentDraft(entry), base };
     });
     let answer: DraftAnswer;
     try {
@@ -143,10 +314,18 @@ export function createDraftExchange(device: DraftDevice) {
     // This device had this version, or one that came after it.
     if (last && updatedAt <= last.updatedAt) return;
     const theirs = textOf(entry);
+    // What it says of images, unless its writer or the relay knows of none in drafts.
+    const pictured = pictures ? entry.images : undefined;
+    const ids = idsOf(pictured);
     const local = device.entry(key);
+    const here = local?.images ?? [];
+    // One it names is told, also where this device never heard that the relay took its word of it.
+    const mine = here.filter((image) => named(key, image) || ids?.includes(image.id));
     // Two devices can write at the same time, by clocks that are behind what both had seen.
-    const own = sent.get(key)?.some((v) => v.updatedAt === updatedAt && v.text === theirs);
-    agree(key, { updatedAt, text: theirs });
+    const own = sent
+      .get(key)
+      ?.some((v) => v.updatedAt === updatedAt && v.text === theirs && sameIds(v.images, ids));
+    agree(key, { updatedAt, text: theirs, images: ids ?? last?.images });
     if (own) {
       device.agreed(key);
       // Written on since, and not taken then.
@@ -154,14 +333,14 @@ export function createDraftExchange(device: DraftDevice) {
       return;
     }
     const text = mergeDrafts(last ? last.text : '', theirs, textOf(local));
-    if (text === theirs) {
-      changed.delete(key);
-      device.take(entry);
-      return;
-    }
-    const at = nextStamp(Math.max(updatedAt, local?.updatedAt ?? -1));
-    device.take(entry, { text, updatedAt: at });
-    change(key, at);
+    const images = pictured ? mergeDraftImages(last ? last.images : [], pictured, mine) : mine;
+    const merged = text !== theirs || !sameIds(idsOf(images), ids);
+    const at = merged ? nextStamp(Math.max(updatedAt, local?.updatedAt ?? -1)) : updatedAt;
+    if (!merged) changed.delete(key);
+    // Images the others were never told of stay here, whatever they did to the draft.
+    const untold = here.filter((image) => !mine.includes(image));
+    device.take(entry, { text, images: [...images, ...untold], updatedAt: at, merged });
+    if (merged) change(key, at);
   }
 
   /** The store was known to hold this version of a draft, which what is written here follows. */
@@ -182,15 +361,15 @@ export function createDraftExchange(device: DraftDevice) {
   return {
     run,
     change,
-    /** When the version of a draft the store was last known to hold was written. */
-    agreedAt: (key: string) => agreed.get(key)?.updatedAt,
+    /** The version of a draft the store was last known to hold. */
+    agreed: (key: string): Readonly<DraftVersion> | undefined => agreed.get(key),
     /** Goes on from a copy saved on this device, which tells what the store was known to hold. */
     restore(drafts: Iterable<SavedDraft>, cleared: Iterable<ClearedDraft>) {
-      const known = ({ key, updatedAt, shared }: ClearedDraft, text: string) => {
+      const known = ({ key, updatedAt, shared }: ClearedDraft, text: string, images?: string[]) => {
         if (shared === undefined) return;
-        agree(key, { updatedAt: shared, ...(shared === updatedAt ? { text } : {}) });
+        agree(key, { updatedAt: shared, images, ...(shared === updatedAt ? { text } : {}) });
       };
-      for (const draft of drafts) known(draft, draft.text);
+      for (const draft of drafts) known(draft, draft.text, draft.sharedImages ?? []);
       for (const draft of cleared) known(draft, '');
     },
     /** Another workspace's drafts take the place of these, or this window closes. */
@@ -203,6 +382,12 @@ export function createDraftExchange(device: DraftDevice) {
       agreed.clear();
       sent.clear();
       store = undefined;
+      clearTimeout(pictureTimer);
+      pictureAt = Infinity;
+      uploads = Promise.resolve();
+      there.clear();
+      going.clear();
+      resting.clear();
     },
   };
 }

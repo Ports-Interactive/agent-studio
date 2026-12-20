@@ -177,6 +177,8 @@
     loadDrafts,
     saveDrafts,
     keepDraftImages,
+    imagesLacking,
+    shareDraftImage,
     readRelayDrafts,
     relayDrafts,
     watchRelayDrafts,
@@ -622,7 +624,7 @@
     withoutQueued,
     type QueuedMessage,
   } from '$lib/queue';
-  import { createDraftExchange } from '$lib/draft-exchange';
+  import { createDraftExchange, type TakenDraft } from '$lib/draft-exchange';
   import {
     draftKey,
     hasDraft,
@@ -900,8 +902,8 @@
     if (view !== 'chat') templatesOpen = false;
   });
   let attachedImages = $state<DraftImage[]>([]);
-  // Unsent composer content per chat and per scratch chat, saved on this device. The workspace's
-  // others show its text; attached images stay here.
+  // Unsent composer content per chat and per scratch chat, saved on this device and shown by the
+  // workspace's others too.
   const drafts = new Map<string, Draft>();
   const changedDrafts = new Map<string, number>();
   // When the drafts cleared within the last month, here or on another device, were cleared.
@@ -915,6 +917,18 @@
     entry: draftEntry,
     take: takeDraft,
     agreed: (key) => saveDraftSoon(key, knownAt(drafts.get(key), clearedDrafts.get(key))),
+    pictured: () => [...drafts].flatMap(([key, draft]) => (draft.images.length ? [key] : [])),
+    restamp: (key, updatedAt) => {
+      const draft = drafts.get(key);
+      if (!draft) return;
+      drafts.set(key, { ...draft, updatedAt });
+      saveDraftSoon(key, updatedAt);
+    },
+    lacking: imagesLacking,
+    upload: (image) =>
+      shareDraftImage(
+        [...drafts.values()].flatMap((d) => d.images).find((i) => i.id === image.id) ?? image,
+      ),
   });
   let composerDraftKey = '';
   let draftsReady = false;
@@ -8943,10 +8957,12 @@
       const draft = savedDraft(key, drafts.get(key), scratchPlace(key));
       images.push(...(drafts.get(key)?.images ?? []));
       // With the version of it the relay was last known to hold.
-      const shared = draftExchange.agreedAt(key);
+      const agreed = draftExchange.agreed(key);
+      const shared = agreed?.updatedAt;
+      const sharedImages = agreed?.images?.length ? agreed.images : undefined;
       changes.set(
         key,
-        draft ? { at: draft.updatedAt, draft: { ...draft, shared } } : { at, shared },
+        draft ? { at: draft.updatedAt, draft: { ...draft, shared, sharedImages } } : { at, shared },
       );
     }
     changedDrafts.clear();
@@ -8992,27 +9008,24 @@
       );
     draftsKept = Promise.all([draftsKept, kept]);
   }
-  // A draft as the other devices get it: what this one saves of it but its images, or when it was
-  // cleared, as one of images alone is to them.
+  // A draft as the other devices get it: what this one saves of it, or when it was cleared.
   function draftEntry(key: string): DraftEntry | undefined {
     const draft = drafts.get(key);
-    const saved = savedDraft(key, draft && { ...draft, images: [] }, scratchPlace(key));
+    const saved = savedDraft(key, draft, scratchPlace(key));
     if (saved) return saved;
     const at = knownAt(draft, clearedDrafts.get(key));
     return at < 0 ? undefined : { key, updatedAt: at, cleared: true };
   }
   /**
-   * Shows a draft as another device left it, or `together` with what was written here. Images
-   * attached here stay with it, since they never leave this device, and a new chat open here keeps
-   * the computer, folder and settings chosen here.
+   * Shows a draft as another device left it, or `merged` with what was written and attached here. A
+   * new chat open here keeps the computer, folder and settings chosen here.
    */
-  function takeDraft(entry: DraftEntry, together?: { text: string; updatedAt: number }) {
+  function takeDraft(entry: DraftEntry, { text, images, updatedAt, merged }: TakenDraft) {
     const { key } = entry;
     const open = key === composerDraftKey;
     const local = drafts.get(key);
     const theirs = 'cleared' in entry ? undefined : restoredDraft(entry);
-    const updatedAt = together?.updatedAt ?? entry.updatedAt;
-    const base = (together && local) || theirs;
+    const base = (merged && local) || theirs;
     // Mentions chosen under another account or folder, or for the other of two texts, are chosen
     // again, as when a chat opens.
     const mentions = open && base?.mentionScope !== mentionSelection ? [] : (base?.mentions ?? []);
@@ -9020,8 +9033,9 @@
       .flatMap((draft) => draft?.mentions ?? [])
       .filter((m) => !mentions.some((chosen) => chosen.token === m.token));
     let content: DraftContent = {
-      text: together?.text ?? theirs?.text ?? '',
-      images: (open ? $state.snapshot(attachedImages) : local?.images) ?? [],
+      text,
+      // Those attached here with their bytes.
+      images: images.map((image) => local?.images.find((i) => i.id === image.id) ?? image),
       mentions,
       staleMentions: [...(base?.staleMentions ?? []), ...again.map((m) => m.token)],
       mentionScope: base?.mentionScope ?? '',
@@ -9031,10 +9045,13 @@
       // As the composer holds it, which its own look at it then finds unchanged.
       content = composerContent();
     }
-    if (hasDraft(content)) drafts.set(key, { ...content, updatedAt });
-    else drafts.delete(key);
-    if (content.text) clearedDrafts.delete(key);
-    else clearedDrafts.set(key, updatedAt);
+    if (hasDraft(content)) {
+      drafts.set(key, { ...content, updatedAt });
+      clearedDrafts.delete(key);
+    } else {
+      drafts.delete(key);
+      clearedDrafts.set(key, updatedAt);
+    }
     saveDraftSoon(key, updatedAt);
     // A scratch chat's row follows; the composer sees to the open one's.
     const id = scratchIdOf(key);
@@ -9047,7 +9064,7 @@
       balanceSettled.delete(id);
     } else if (index < 0) {
       if (place) scratches.push({ ...place, ...row });
-    } else if (place && !together)
+    } else if (place && !merged)
       scratches[index] = { ...place, ...row, balanced: scratches[index].balanced };
     else Object.assign(scratches[index], row);
   }

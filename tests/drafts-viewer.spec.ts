@@ -179,40 +179,53 @@ test('drafts written on the desktop show on the phone, and the phone’s on the 
 });
 
 // Requested 2026-12-20: "I noticed that the draft doesn't keep the attached image when I close and
-// reopen the app, can you fix that?" The phone has no image store of its own: its browser keeps
-// the image beside its copy of the workspace until the message goes out.
-test('an image attached on the phone stays with its draft there through a restart @webkit', async ({
+// reopen the app, can you fix that?", and, asked whether its images should show on the other devices
+// too, "Yes, I would like".
+test('a draft has the same images on the phone and the desktop, through restarts and until it is sent @webkit', async ({
   page,
   browser,
-}) => {
+}, testInfo) => {
   test.setTimeout(120_000);
   const directory = mkdtempSync(join(tmpdir(), 'studio-drafts-image-'));
   const token = 'synthetic-drafts-image-relay-key';
   const relay = createRelay({ token, directory, webDirectory: resolve('build') });
+  // While this is on, no upload of an image gets its answer. The relay itself holds them: WebKit's
+  // service worker can bypass Playwright's routes.
+  let holdUploads = true;
+  const handle = relay.listeners('request')[0];
+  relay.removeAllListeners('request');
+  relay.on('request', (request, response) => {
+    if (holdUploads && request.method === 'PUT' && request.url?.startsWith('/v1/images/')) return;
+    handle.call(relay, request, response);
+  });
   await new Promise<void>((done) => relay.listen(0, '127.0.0.1', done));
   const url = `http://127.0.0.1:${(relay.address() as { port: number }).port}`;
-  const call = async (method: string, path: string, body?: unknown) => {
-    const response = await fetch(`${url}/${path}`, {
+  const ask = (method: string, path: string, body?: string | Uint8Array<ArrayBuffer>) =>
+    fetch(`${url}/${path}`, {
       method,
       headers: {
         authorization: `Bearer ${token}`,
         'x-environment-id': desktopId,
         'x-studio-images': '1',
-        'content-type': 'application/json',
+        'content-type': typeof body === 'string' ? 'application/json' : 'application/octet-stream',
       },
-      body: body == null ? undefined : JSON.stringify(body),
+      body,
     });
+  const call = async (method: string, path: string, body?: unknown) => {
+    const response = await ask(method, path, body == null ? undefined : JSON.stringify(body));
     return { status: response.status, body: await response.json() };
   };
-  const buffer = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
-    'base64',
-  );
-  const hash = createHash('sha256').update(buffer).digest('hex');
-  const relayHolds = async () =>
-    !(await call('POST', 'v1/images/missing', { hashes: [hash] })).body.missing.length;
-  const relayDrafts = async () =>
-    (await call('POST', 'v1/drafts/read', { since: 0 })).body.drafts as any[];
+  const pixel =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const picture = (name: string) => {
+    const buffer = Buffer.concat([Buffer.from(pixel, 'base64'), Buffer.from(name)]);
+    const hash = createHash('sha256').update(buffer).digest('hex');
+    return { file: { name, mimeType: 'image/png', buffer }, hash };
+  };
+  const relayHolds = async (name: string) => {
+    const asked = await call('POST', 'v1/images/missing', { hashes: [picture(name).hash] });
+    return !asked.body.missing.length;
+  };
   const phoneContext = await browser.newContext({
     viewport: { width: 390, height: 844 },
     isMobile: true,
@@ -222,17 +235,53 @@ test('an image attached on the phone stays with its draft there through a restar
     await page.exposeFunction('relayBridge', (method: string, path: string, body?: unknown) =>
       call(method, path, body),
     );
+    // This computer's app sends the images it holds, and reads those it does not from the relay.
+    await page.exposeFunction('uploadImages', async (images: [string, string | undefined][]) => {
+      const lacking: string[] = [];
+      for (const [hash, data] of images)
+        if (!data) lacking.push(hash);
+        else await ask('PUT', `v1/images/${hash}`, new Uint8Array(Buffer.from(data, 'base64')));
+      return lacking;
+    });
+    await page.exposeFunction('downloadImage', async (hash: string) =>
+      Buffer.from(await (await ask('GET', `v1/images/${hash}`)).arrayBuffer()).toString('base64'),
+    );
+    // While this is off, the app has not reached the relay yet, as when it has just started.
+    let reachable = true;
+    await page.exposeFunction('relayReached', async () => {
+      while (!reachable) await new Promise((done) => setTimeout(done, 50));
+    });
+    await page.route('**/relay-image/*', async (route) => {
+      if (!reachable) return void (await route.fulfill({ status: 404, body: '' }));
+      const response = await ask('GET', `v1/images/${route.request().url().split('/').at(-1)}`);
+      const body = Buffer.from(await response.arrayBuffer());
+      await route.fulfill({ status: response.status, contentType: 'image/png', body });
+    });
     // Its reply runs until the test ends it, so that what the phone sends waits for it here.
     await mockDesktop(page, 'capabilities');
     await page.addInitScript((url) => {
       const w = window as any,
         native = w.__TAURI_INTERNALS__,
-        invoke = native.invoke;
+        { invoke, convertFileSrc } = native;
+      const held = () => JSON.parse(localStorage.getItem('test-images') ?? '{}');
       let sync: unknown = null;
+      native.convertFileSrc = (path: string, protocol?: string) =>
+        protocol === 'studio-image' && !held()[path]
+          ? `/relay-image/${path}`
+          : convertFileSrc(path, protocol);
       native.invoke = async (command: string, args: any) => {
         args = w.studioCallArguments(command, args);
-        if (command === 'relay_resume') return url;
+        if (command === 'relay_resume') {
+          await w.relayReached();
+          return url;
+        }
         if (command === 'relay_request') return w.relayBridge(args.method, args.path, args.body);
+        if (command === 'upload_chat_images')
+          return w.uploadImages(args.hashes.map((hash: string) => [hash, held()[hash]?.data]));
+        if (command === 'read_chat_image' && !held()[args.hash]) {
+          const data = await w.downloadImage(args.hash);
+          return Uint8Array.from(atob(data), (c) => c.charCodeAt(0)).buffer;
+        }
         if (command === 'load_sync_state') return sync;
         if (command === 'save_sync_state') {
           sync = w.studioCheckpoint(sync, args);
@@ -251,74 +300,133 @@ test('an image attached on the phone stays with its draft there through a restar
     const phone = await phoneContext.newPage();
     await phone.goto(url);
     await signInPwa(phone, token);
+    const drawer = () =>
+      phone.getByRole('button', { name: 'Open conversations', exact: true }).click();
     const openChat = async () => {
-      await phone.getByRole('button', { name: 'Open conversations', exact: true }).click();
+      await drawer();
       await phone.getByRole('button', { name: /^Build the importer(,|$)/ }).click();
     };
-    await openChat();
-    const phoneInput = phone.getByLabel('Message', { exact: true });
-    const photo = phone.getByLabel('Attached images').getByRole('img', { name: 'photo.png' });
+    const attach = (on: typeof page, name: string) =>
+      on.getByLabel('Image files').setInputFiles(picture(name).file);
+    const attached = (on: typeof page) => on.getByLabel('Attached images').getByRole('img');
+    const shows = async (on: typeof page, ...names: string[]) => {
+      await expect(attached(on)).toHaveCount(names.length, { timeout: 15_000 });
+      for (const [index, name] of names.entries()) {
+        await expect(attached(on).nth(index)).toHaveAttribute('alt', name);
+        await expect(attached(on).nth(index)).toHaveJSProperty('naturalWidth', 1);
+      }
+    };
     const phoneKeeps = async () =>
       Object.keys(await viewerCache(phone)).filter((key) => key.includes(':draft-image:')).length;
-    await phone
-      .getByLabel('Image files')
-      .setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer });
-    await expect(photo).toHaveJSProperty('naturalWidth', 1);
-    await expect.poll(phoneKeeps).toBe(1);
-    // An image alone is no draft to the others, and with a text they show that.
-    await expect.poll(relayDrafts, { timeout: 15_000 }).toEqual([
-      { key: expect.any(String), updatedAt: expect.any(Number), cleared: true },
-    ]);
+    await openChat();
+    const phoneInput = phone.getByLabel('Message', { exact: true });
+    await attach(phone, 'photo.png');
     await phoneInput.fill('What is in this photo?');
+    await shows(phone, 'photo.png');
+    await expect.poll(phoneKeeps).toBe(1);
+    // Its text goes ahead of the photo, which the desktop hears of once it can show it.
     await expect(input).toHaveValue('What is in this photo?', { timeout: 15_000 });
-    await expect(page.getByLabel('Attached images')).toHaveCount(0);
-    expect(JSON.stringify(await relayDrafts())).not.toContain(hash);
-    expect(await relayHolds()).toBe(false);
+    await shows(page);
+    expect(await relayHolds('photo.png')).toBe(false);
 
-    // The phone's app closes and opens again.
+    // The phone's app closes before the photo went out, and sends it when it opens again.
+    holdUploads = false;
     await phone.reload();
     await openChat();
     await expect(phoneInput).toHaveValue('What is in this photo?');
-    await expect(photo).toHaveJSProperty('naturalWidth', 1);
-    // What the desktop writes meanwhile joins it, and leaves the image.
-    await input.fill('What is in this photo? In one line.');
-    await expect(phoneInput).toHaveValue('What is in this photo? In one line.', {
+    await shows(phone, 'photo.png');
+    await shows(page, 'photo.png');
+    await page.screenshot({ path: testInfo.outputPath('desktop-draft-image.png') });
+
+    // One attached on the desktop joins it, and what either writes leaves both, which go on
+    // showing without being read again.
+    const source = await attached(phone).first().getAttribute('src');
+    expect(source).toMatch(/^blob:/);
+    await attach(page, 'diagram.png');
+    await input.fill('What is in this photo, and in the diagram?');
+    await expect(phoneInput).toHaveValue('What is in this photo, and in the diagram?', {
       timeout: 15_000,
     });
-    await expect(photo).toHaveJSProperty('naturalWidth', 1);
+    await shows(phone, 'photo.png', 'diagram.png');
+    await expect(attached(phone).first()).toHaveAttribute('src', source!);
+    await phone.screenshot({ path: testInfo.outputPath('phone-draft-images.png') });
+    // Removed on one, it leaves the other, which goes on showing the rest after a restart.
+    await phone.getByRole('button', { name: 'Remove photo.png' }).click();
+    await shows(page, 'diagram.png');
+    await phone.reload();
+    await openChat();
+    await shows(phone, 'diagram.png');
 
-    // It goes out from there with its message, which the desktop sends.
+    // Sent from the phone, it leaves the desktop's composer, and the desktop sends it.
     await phone.getByRole('button', { name: 'Queue message' }).click();
     const queue = page.getByRole('list', { name: 'Queued messages' });
-    await expect(queue.getByText('What is in this photo? In one line.')).toBeVisible({
-      timeout: 15_000,
-    });
-    expect(await relayHolds()).toBe(true);
-    await expect(photo).toHaveCount(0);
+    await expect(queue.getByText('and in the diagram?')).toBeVisible({ timeout: 15_000 });
+    await shows(page);
+    await expect(input).toHaveValue('');
     await page.evaluate(() => {
       (window as any).emitCapability({ kind: 'text', text: 'Importer built.' });
       (window as any).finishCapabilities('complete');
     });
+    const sentWith = (name: string) =>
+      expect
+        .poll(() =>
+          page.evaluate(
+            () => JSON.parse(localStorage.getItem('test-last-request')!).messages.at(-1).images,
+          ),
+        )
+        .toEqual([
+          {
+            id: expect.any(String),
+            name,
+            mediaType: 'image/png',
+            hash: picture(name).hash,
+            bytes: picture(name).file.buffer.length,
+          },
+        ]);
+    await sentWith('diagram.png');
+
+    // A new chat of an image alone shows on the phone as one, and is discarded from there.
+    await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+    await attach(page, 'idea.png');
+    await drawer();
+    const alone = phone.getByRole('button', { name: 'Unsent draft: Image conversation' });
+    await expect(alone).toBeVisible({ timeout: 15_000 });
+    await alone.click();
+    await shows(phone, 'idea.png');
+    await drawer();
+    await phone.getByRole('button', { name: 'Discard draft: Image conversation' }).click();
+    await shows(page);
+    await expect(page.locator('.scratch-item')).toHaveCount(0);
+
+    // A photo put in a new chat on the phone goes out from the desktop, which opens again before
+    // it reaches the relay and shows the photo once it does. Discarding left the drawer open.
+    await phone.getByRole('button', { name: 'New conversation', exact: true }).first().click();
+    await attach(phone, 'receipt.png');
+    await expect(page.locator('.scratch-item')).toHaveText(['Image conversation'], {
+      timeout: 15_000,
+    });
     await expect
-      .poll(() =>
-        page.evaluate(
-          () => JSON.parse(localStorage.getItem('test-last-request')!).messages.at(-1).images,
-        ),
-      )
-      .toEqual([
-        {
-          id: expect.any(String),
-          name: 'photo.png',
-          mediaType: 'image/png',
-          hash,
-          bytes: buffer.length,
-        },
-      ]);
-    // Nothing of it is left on the phone once it starts again.
-    await phone.reload();
+      .poll(() => page.evaluate(() => localStorage.getItem('test-drafts')))
+      .toContain('receipt.png');
+    reachable = false;
+    await page.reload();
+    const missing = 'receipt.png is not available on this device';
+    await expect(page.getByRole('img', { name: missing })).toBeVisible();
+    reachable = true;
+    await shows(page, 'receipt.png');
+    await input.fill('Add this up');
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    await sentWith('receipt.png');
+    await shows(page);
+    await shows(phone);
+    await drawer();
+    await expect(phone.locator('.scratch-item')).toHaveCount(0, { timeout: 15_000 });
+    // Nothing of them comes back, or is left on the phone once it starts again.
+    await Promise.all([page.reload(), phone.reload()]);
+    await expect(page.locator('.template-button')).toBeEnabled();
     await openChat();
-    await expect(phoneInput).toHaveValue('');
-    await expect(photo).toHaveCount(0);
+    for (const own of [page, phone]) await shows(own);
+    await expect(page.locator('.scratch-item')).toHaveCount(0);
     await expect.poll(phoneKeeps).toBe(0);
   } finally {
     await phoneContext.close();

@@ -9,9 +9,10 @@ use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
-/// One schema, compiled: what each keyword of it asks.
+/// One schema, compiled: what each keyword of it asks. Workflows read theirs with it too
+/// (workflows/model.rs).
 #[derive(Default)]
-struct Rule {
+pub(crate) struct Rule {
     types: Option<Vec<String>>,
     constant: Option<Value>,
     choices: Option<Vec<Value>>,
@@ -36,7 +37,7 @@ struct Rule {
     default: Option<Value>,
 }
 
-fn compile(schema: &Value) -> Result<Rule, String> {
+pub(crate) fn compile(schema: &Value) -> Result<Rule, String> {
     let Some(schema) = schema.as_object() else {
         return Ok(Rule::default());
     };
@@ -135,10 +136,21 @@ fn place(at: &[String]) -> String {
 }
 
 impl Rule {
+    /// What the schema asks of an object's field, and of a list's items.
+    pub(crate) fn property(&self, name: &str) -> Option<&Rule> {
+        self.properties
+            .iter()
+            .find(|(known, _)| known == name)
+            .map(|(_, rule)| rule)
+    }
+    pub(crate) fn each(&self) -> Option<&Rule> {
+        self.items.as_deref()
+    }
+
     /// `value`, which keeps this schema, as zod's parse gives it: an object without fields of its
     /// own beyond those it names leaves out the others, and one it names with a default and that
     /// is absent holds the default. A union takes the first form that fits, as zod's does.
-    fn parsed(&self, value: &Value) -> Value {
+    pub(crate) fn parsed(&self, value: &Value) -> Value {
         let fits = |rule: &&Rule| rule.check(value, &mut Vec::new()).is_none();
         if let Some(form) = self
             .any_of
@@ -158,7 +170,8 @@ impl Rule {
                         }
                         None => {
                             if let Some(default) = &rule.default {
-                                out.insert(name.clone(), default.clone());
+                                // An object that may be left out whole has the defaults within it.
+                                out.insert(name.clone(), rule.parsed(default));
                             }
                         }
                     }
@@ -181,7 +194,7 @@ impl Rule {
     }
 
     /// Where `value` breaks this schema first, or `None` when it keeps it.
-    fn check(&self, value: &Value, at: &mut Vec<String>) -> Option<String> {
+    pub(crate) fn check(&self, value: &Value, at: &mut Vec<String>) -> Option<String> {
         if let Some(types) = &self.types {
             if !types.iter().any(|kind| is_type(value, kind)) {
                 return Some(format!("{} is not {}", place(at), types.join(" or ")));

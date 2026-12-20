@@ -94,7 +94,8 @@ const edgeInput = z
     target: z.string().min(1),
   })
   .loose();
-const inputs = {
+/** What each tool takes, which the app reads its calls by too (src/lib/workflow-schema.test.ts). */
+export const inputs = {
   workflow_list: z.object({}).loose(),
   workflow_read: z.object({ id: z.string() }).strict(),
   workflow_save: z

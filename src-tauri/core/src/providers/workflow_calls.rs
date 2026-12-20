@@ -313,8 +313,14 @@ pub fn context(
         conversation_id: request.conversation_id.clone()?,
         connection_id,
         mission: request.mission.clone(),
+        // The app answers them itself (workflows/calls.rs), or a window where it does not run
+        // workflows.
         emit: Arc::new(move |call: &Call| {
-            let _ = app.emit(EVENT, call);
+            if app.try_state::<crate::workflows::Workflows>().is_some() {
+                crate::workflows::calls::answer(&app, call.clone());
+            } else {
+                let _ = app.emit(EVENT, call);
+            }
         }),
         reads: broker.map(|broker| Arc::new(move |chat: &str| broker.reads(chat)) as Reads),
     })

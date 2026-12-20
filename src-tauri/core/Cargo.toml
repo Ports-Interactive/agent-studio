@@ -20,6 +20,10 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 # When a usage limit resets, in the time zone the provider names (sends/limits.rs). It brings the
 # zones on Windows, which has none of its own under their names.
 jiff = "0.2"
+# JavaScript's regular expressions, which a workflow's Condition step matches with as the window did
+# (workflows/templates.rs), and the letters a step's key is made from (workflows/model.rs).
+regress = "0.12"
+icu_normalizer = "2"
 toml = "0.9"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "fs", "process", "io-util", "time", "sync", "macros", "net"] }
 tokio-util = { version = "0.7", features = ["rt"] }

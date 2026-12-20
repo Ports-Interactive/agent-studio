@@ -1246,15 +1246,44 @@ async fn hold_queued(
     })
     .await
 }
-/// The chats this window's workflows work in, whenever they change: the app goes on with the others
-/// by itself (sends/watch.rs).
+/// That what this window's start changed is saved: from then on the app goes on with chats by
+/// itself (sends/watch.rs) and ends the replies of its workflows' chats that no run carries any more
+/// (workflows/studio.rs). The chats it names are those the window's workflows drive, which the app,
+/// running them itself, knows already.
 #[tauri::command]
 async fn workflow_chats(app: Core, chats: sends::WorkflowChats) -> Result<(), String> {
     crate::panics::caught(async move {
-        sends::workflow_chats(&app, chats);
+        let _ = chats;
+        sends::window_started(&app);
+        workflows::window_started(&app);
         Ok(())
     })
     .await
+}
+/// Whether this app runs the workflows itself (workflows/supervisor.rs): their store, runs,
+/// schedules, triggers and tool calls, and the chats agents start, which a window asks before
+/// leaving them to it.
+#[tauri::command]
+async fn app_runs_workflows() -> Result<bool, String> {
+    crate::panics::caught(async move { Ok(true) }).await
+}
+/// A request of the workflow store the app chose, which only the app writes to.
+#[tauri::command]
+async fn workflow_store(
+    app: Core,
+    request: workflows::calls::Request,
+) -> Result<serde_json::Value, String> {
+    crate::panics::caught(async move {
+        crate::panics::spawn_blocking(move || workflows::calls::store_request(&app, request))
+            .await
+            .map_err(|_| "The workflow store could not be read.".to_owned())?
+    })
+    .await
+}
+/// What the window shows of the app's workflows, which `studio-workflows` tells as it changes.
+#[tauri::command]
+async fn workflows_state(app: Core) -> Result<serde_json::Value, String> {
+    crate::panics::caught(async move { Ok(workflows::state(&app)) }).await
 }
 /// Runs a request the window made itself, for a window that does not know that the app sends or
 /// that it answers other devices.
@@ -1510,10 +1539,14 @@ async fn answer_workflow_call(
     })
     .await
 }
-/// Workflow tool calls still waiting for this computer's window, which a reloaded window takes.
+/// Workflow tool calls still waiting for this computer's window, which a reloaded window takes: none,
+/// since the app answers them itself (workflows/calls.rs).
 #[tauri::command]
 async fn pending_workflow_calls(app: Core) -> Result<Vec<providers::workflow_calls::Call>, String> {
     crate::panics::caught(async move {
+        if app.try_state::<workflows::Workflows>().is_some() {
+            return Ok(Vec::new());
+        }
         let questions = app.state::<providers::questions::Questions>();
         Ok(questions.4.pending())
     })
@@ -1954,6 +1987,9 @@ pub fn run() {
             sends::keep_sending(&core);
             // And tells the other devices it is here, and does what they ask.
             devices::keep_answering(&core);
+            // And runs the workflows, their schedules and triggers, and follows the chats agents
+            // started.
+            workflows::keep_running(&core);
             let reservations = reservations_broker(&core);
             core.manage(reservations.clone());
             // A workflow's commands and screen actions wait at the same gate as chats' commands.
@@ -2192,6 +2228,9 @@ pub fn run() {
             send_message,
             hold_queued,
             workflow_chats,
+            app_runs_workflows,
+            workflow_store,
+            workflows_state,
             relay_sync,
             adopt_chats,
             store_chat_image,

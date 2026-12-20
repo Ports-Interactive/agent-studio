@@ -512,6 +512,10 @@ pub(super) async fn poll(app: &App, sync: &Sync, urgent: bool) -> Result<Outcome
         Err(_) => {}
     }
     sync.settle();
+    if result.is_ok() {
+        // The revision answer names the relay's workflow store (workflows/supervisor.rs).
+        crate::workflows::probed(app, generation, outcome.probe.as_ref());
+    }
     result.map(|()| {
         outcome.left = poller.left;
         outcome

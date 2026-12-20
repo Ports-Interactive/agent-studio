@@ -69,15 +69,17 @@ pub struct WorkflowChats {
 
 /// What a chat's last request named of its workflow, since a window last told of them all.
 #[derive(Clone, Default)]
-struct Role {
-    mission: Option<Value>,
-    assistant: bool,
+pub(super) struct Role {
+    pub mission: Option<Value>,
+    pub assistant: bool,
 }
 
 #[derive(Default)]
 struct State {
-    /// Whether a window said which chats its workflows drive.
+    /// The chats the app's workflows drive, once they said.
     workflows: Option<WorkflowChats>,
+    /// Whether a window said that what its start changed is saved.
+    window: bool,
     roles: HashMap<String, Role>,
     /// The chats a look is deciding about now, and those something came for meanwhile.
     at_work: HashSet<String>,
@@ -177,6 +179,19 @@ impl Watch {
             self.wake();
         }
     }
+    /// A window said that what its start changed is saved.
+    pub fn window_started(&self) {
+        let first = !std::mem::replace(&mut self.lock().window, true);
+        if first {
+            self.wake();
+        }
+    }
+    /// Whether the app goes on with chats by itself: a window started, and the workflows said which
+    /// chats they drive.
+    fn told(&self) -> bool {
+        let state = self.lock();
+        state.window && state.workflows.is_some()
+    }
     /// A reply of a chat was asked for with this request, whose workflow the chat's next message
     /// belongs to as well.
     pub fn asked(&self, request: &RunRequest) {
@@ -198,7 +213,7 @@ impl Watch {
     }
     /// What a message of this chat says of its workflow: as its last request did, or as the window
     /// told it since.
-    fn role(&self, chat: &str) -> Role {
+    pub(super) fn role(&self, chat: &str) -> Role {
         let state = self.lock();
         if let Some(role) = state.roles.get(chat) {
             return role.clone();
@@ -288,8 +303,8 @@ pub fn keep_sending(app: &App) {
     keep_looking(app, LOOK_EVERY, WINDOW_WAIT);
 }
 
-/// Looks `every` so often and when woken, from when a window told which chats its workflows drive, or
-/// once `window` passed without one.
+/// Looks `every` so often and when woken, from when a window said its start is saved and the app's
+/// workflows which chats they drive, or once `window` passed without both.
 pub(super) fn keep_looking(app: &App, every: Duration, window: Duration) {
     let app = app.clone();
     crate::runtime::spawn(async move {
@@ -300,8 +315,7 @@ pub(super) fn keep_looking(app: &App, every: Duration, window: Duration) {
                 _ = tokio::time::sleep(every) => true,
                 _ = sends.watch.woken.notified() => false,
             };
-            let told = sends.watch.lock().workflows.is_some();
-            if !told && started.elapsed() < window {
+            if !sends.watch.told() && started.elapsed() < window {
                 continue;
             }
             // A panic ends this look alone, and leaves its report (panics.rs).

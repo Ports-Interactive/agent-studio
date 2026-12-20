@@ -82,7 +82,8 @@ export interface ChatHost extends Pick<
   stop(id: string): Promise<void>;
 }
 
-const inputs = {
+/** What each tool takes, which the app reads its calls by too (src/lib/workflow-schema.test.ts). */
+export const inputs = {
   chat_start: z
     .object({
       title: z.string().trim().min(1),

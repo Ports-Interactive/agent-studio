@@ -228,6 +228,14 @@ impl Records {
         }
     }
 
+    /// What the running reply `run` asks its reader now, as the app records it.
+    pub fn asks(&self, run: &str) -> Option<Vec<crate::workflows::chat::Request>> {
+        let record = lock(&self.running).get(run).cloned()?;
+        let state = lock(&record.state);
+        let message = state.message.as_ref()?;
+        Some(crate::workflows::chat::open_requests(message))
+    }
+
     /// Whether the chat `chat` holds a reply this app records or recorded.
     pub fn holds(&self, chat: &str) -> bool {
         lock(&self.recorded).contains_key(chat)

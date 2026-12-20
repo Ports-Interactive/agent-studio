@@ -55,6 +55,8 @@ pub struct Composed {
     /// The reply, running.
     pub reply: Value,
     pub request: RunRequest,
+    /// The request as a window writes it, for another computer that runs the chat's account.
+    pub written: Value,
     /// The account it goes to.
     pub connection: Option<String>,
 }
@@ -203,7 +205,7 @@ pub fn compose(
     let id: String = field("id")
         .and_then(|id| serde_json::from_str(id.get()).ok())
         .ok_or(UNREADABLE)?;
-    let mut asked: RunRequest = serde_json::from_value(json!({
+    let mut written = json!({
         "runId": letter.run_id,
         "conversationId": id,
         "historyRevision": parsed(field("historyRevision")).unwrap_or(0.into()),
@@ -225,8 +227,17 @@ pub fn compose(
         "mission": letter.mission,
         "workflowAssistant": letter.assistant,
         "messages": [],
-    }))
-    .map_err(|error| format!("This chat's settings could not be read: {error}"))?;
+    });
+    let mut asked: RunRequest = serde_json::from_value(written.clone())
+        .map_err(|error| format!("This chat's settings could not be read: {error}"))?;
+    written["messages"] = json!(earlier.messages);
+    if let Some(last) = &earlier.last_reply {
+        let mut reply = json!({"runId": last.run_id});
+        if !last.steering.is_empty() {
+            reply["steering"] = json!(last.steering);
+        }
+        written["lastReply"] = reply;
+    }
     asked.messages = earlier.messages;
     asked.last_reply = earlier.last_reply;
     asked.take_over = letter.takes_over.as_ref().map(|(_, target)| target.clone());
@@ -234,6 +245,7 @@ pub fn compose(
         message,
         reply,
         request: asked,
+        written,
         connection,
     })
 }

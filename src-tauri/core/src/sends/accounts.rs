@@ -195,6 +195,21 @@ impl Accounts {
     }
 }
 
+#[cfg(test)]
+impl Accounts {
+    /// An account found as a check of its CLI would find it, which tests ask no CLI for.
+    pub(crate) fn seen(&self, connection: &str, installed: bool, auth: &str) {
+        let status = Status {
+            installed,
+            auth: auth.into(),
+            detail: String::new(),
+            version: None,
+            at: Instant::now(),
+        };
+        lock(&self.statuses).insert(connection.into(), status);
+    }
+}
+
 /// Whether the account can take a message now, asking its CLI when nothing told lately.
 pub async fn ready(app: &App, provider: &str, connection: Option<&str>) -> bool {
     let accounts = &app.state::<super::Sends>().accounts;

@@ -192,6 +192,9 @@ export interface RunWriter {
   put(id: string, expected: number, body: WorkflowRun, events: EventInput[]): Promise<PutResult>;
 }
 
+/** The run could not be written now, so nothing of the step that needed it went out. */
+class Unsaved extends Error {}
+
 export const iso = (at: number) => new Date(at).toISOString();
 const interrupted = (message: Message) =>
   message.error === interruptedReplyError ||
@@ -210,6 +213,15 @@ export const replying = (conversation: Conversation) => {
   return last?.role === 'assistant' && last.status === 'running';
 };
 const agentLike = (type: string) => type === 'agent' || type === 'screen';
+/**
+ * How deep a value a merge hands on nests at most. One that a loop passes again and again nests a
+ * list deeper each time, until no reader of the run can read it back; past this it goes as text.
+ */
+const DEEPEST = 64;
+const depth = (value: unknown): number =>
+  value && typeof value === 'object'
+    ? 1 + Object.values(value).reduce<number>((most, item) => Math.max(most, depth(item)), 0)
+    : 0;
 const minute = 60_000;
 
 export class RunDriver {
@@ -322,6 +334,15 @@ export class RunDriver {
       await this.writing;
     } finally {
       this.writing = undefined;
+    }
+  }
+
+  /** Writes the run before what it starts, which waits for it. */
+  private async save() {
+    try {
+      await this.flush();
+    } catch (error) {
+      throw new Unsaved('', { cause: error });
     }
   }
 
@@ -549,27 +570,26 @@ export class RunDriver {
   }
 
   private async tickStatic() {
-    const run = this.run;
-    for (const activation of run.activations) {
-      if (run.status !== 'running') return;
+    for (const activation of this.run.activations) {
+      if (this.run.status !== 'running') return;
       if (activation.status === 'running' && activation.job) await this.reconcileCommand(activation);
       else if (activation.status === 'running' && activation.replyId) this.reconcileReply(activation);
       else if (activation.status === 'waiting') this.reconcileWait(activation);
     }
     // Steps that end at once hand over to more, and ended loop items and merges to the steps
     // after them; a tick goes on until nothing more is ready, and leaves a long chain of
-    // instant steps to the next tick.
-    for (let started = 0; started < 500 && run.status === 'running'; ) {
-      const next = run.activations.find((a) => a.status === 'queued');
+    // instant steps to the next tick. A write that met another's replaces the run meanwhile.
+    for (let started = 0; started < 500 && this.run.status === 'running'; ) {
+      const next = this.run.activations.find((a) => a.status === 'queued');
       if (next) {
         await this.start(next);
         started++;
         continue;
       }
       this.settleScopes();
-      if (!run.activations.some((a) => a.status === 'queued')) break;
+      if (!this.run.activations.some((a) => a.status === 'queued')) break;
     }
-    if (run.status !== 'running') return;
+    if (this.run.status !== 'running') return;
     this.complete();
   }
 
@@ -600,7 +620,10 @@ export class RunDriver {
         // Merges of the item that still wait go on with what reached them.
         this.fireMerges(scope);
         if (!this.quiescent(scope)) continue;
+        // An item that ended before an earlier one leaves that one's place empty, never a hole,
+        // which a run read back from the store cannot hold.
         const outputs = [...state.outputs];
+        while (outputs.length < index) outputs.push('');
         outputs[index] = this.lastOutput(scope);
         Object.assign(state, {
           finished: [...state.finished, index],
@@ -620,7 +643,7 @@ export class RunDriver {
       }
       if (moved) this.update(loop, { loop: { ...state } });
       if (state.finished.length >= state.items.length) {
-        const outputs = state.outputs.map((o) => o ?? '');
+        const outputs = [...state.outputs];
         this.finish(loop, { text: JSON.stringify(outputs, null, 2), json: outputs }, 'done');
       }
     }
@@ -630,7 +653,7 @@ export class RunDriver {
     for (const merge of this.run.activations.filter(
       (a) => a.status === 'waiting' && a.waitFor === 'merge' && a.scope === scope,
     ))
-      this.finish(merge, this.combine(merge.arrivals ?? {}));
+      this.finish(merge, this.combine(merge.nodeId, merge.arrivals ?? {}));
   }
   /** The text of the latest step to end in a scope, for a loop item's output. */
   private lastOutput(scope: string): string {
@@ -686,6 +709,11 @@ export class RunDriver {
     try {
       await this.perform(activation, node);
     } catch (error) {
+      if (error instanceof Unsaved) {
+        // It starts again once the run can be saved, under the same ids.
+        this.wait(activation, 'ready', 'Waiting to save the run', this.now + 5_000);
+        throw error.cause;
+      }
       this.fail(activation, String(error).replace(/^Error: /, ''));
     }
   }
@@ -693,6 +721,12 @@ export class RunDriver {
   private async perform(activation: Activation, node: WorkflowNode) {
     const type = node.type as NodeType;
     const render = (text: string) => this.render(text, activation);
+    // A question whose template gives nothing is its step's name: no reader takes a run that asks
+    // nothing.
+    const asks = (text: string) => {
+      const question = render(text);
+      return question.trim() ? question : node.title || node.key;
+    };
     switch (type) {
       case 'start': {
         // The trigger that started the run hands over what fired it; a manual one, its inputs.
@@ -761,7 +795,7 @@ export class RunDriver {
       case 'ask': {
         const config = nodeConfig(node, 'ask');
         const id = crypto.randomUUID();
-        const question = render(config.question);
+        const question = asks(config.question);
         this.run.questions.push({
           id,
           revision: 1,
@@ -775,8 +809,9 @@ export class RunDriver {
               header: render(config.header),
               question,
               options: config.choices
-                .filter((c) => c.trim())
-                .map((label) => ({ label: render(label), description: '' })),
+                .map(render)
+                .filter((label) => label.trim())
+                .map((label) => ({ label, description: '' })),
               multiSelect: config.multiple,
             },
           ],
@@ -789,7 +824,7 @@ export class RunDriver {
       case 'confirm': {
         const config = nodeConfig(node, 'confirm');
         const id = crypto.randomUUID();
-        const question = render(config.question);
+        const question = asks(config.question);
         const approve = render(config.approve).trim() || 'Approve';
         let reject = render(config.reject).trim() || 'Reject';
         if (reject === approve) reject = `${reject} (no)`;
@@ -950,7 +985,6 @@ export class RunDriver {
     return this.run.activations.find((a) => a.id === id)?.nodeId;
   }
   private arrive(node: WorkflowNode, edgeId: string, scope: string, output: StepOutput) {
-    const incoming = this.run.graph.edges.filter((e) => e.target === node.id).map((e) => e.id);
     let merge = this.run.activations.find(
       (a) =>
         a.nodeId === node.id &&
@@ -969,7 +1003,8 @@ export class RunDriver {
     }
     const arrivals = { ...merge.arrivals, [edgeId]: output };
     this.update(merge, { arrivals });
-    if (incoming.every((id) => id in arrivals)) this.finish(merge, this.combine(arrivals, incoming));
+    if (this.run.graph.edges.every((e) => e.target !== node.id || e.id in arrivals))
+      this.finish(merge, this.combine(node.id, arrivals));
   }
 
   /** A failure: retried, routed to the error port, passed over, or ending the run. */
@@ -1364,7 +1399,7 @@ export class RunDriver {
       model: settings.model,
     });
     // The chat's id is saved before the chat exists, so a driver that stops in between reuses it.
-    await this.flush();
+    await this.save();
     const { replyId } = await this.host.startChat({
       id,
       title: `${this.run.title} · ${render(config.title) || node.title || node.key}`,
@@ -1609,14 +1644,14 @@ export class RunDriver {
     this.run.children.push(entry);
     this.update(activation, { childRunId: id });
     // The child's id is saved before the child, so a driver that stops in between reuses it.
-    await this.flush();
     try {
+      await this.save();
       await this.host.createRun(id, child);
     } catch (error) {
       if (!/exists already/.test(String(error))) {
-        this.run.children = this.run.children.filter((c) => c !== entry);
+        this.run.children = this.run.children.filter((c) => c.runId !== id);
         this.change();
-        throw error;
+        throw error instanceof Unsaved ? error : new Unsaved('', { cause: error });
       }
     }
     this.event('workflow', `Started ${child.title}`, {
@@ -1664,12 +1699,19 @@ export class RunDriver {
     return candidates.at(-1);
   }
 
-  /** What a merge hands on: its branches' texts, and their values as a list. */
-  private combine(arrivals: Record<string, StepOutput>, order = Object.keys(arrivals)): StepOutput {
-    const outputs = order.filter((id) => id in arrivals).map((id) => arrivals[id]);
+  /**
+   * What a merge hands on: its branches' texts, in the order the branches are connected, and
+   * their values as a list.
+   */
+  private combine(nodeId: string, arrivals: Record<string, StepOutput>): StepOutput {
+    const outputs = this.run.graph.edges
+      .filter((e) => e.target === nodeId && e.id in arrivals)
+      .map((e) => arrivals[e.id]);
     return {
       text: outputs.map((o) => this.outputText(o)).join('\n\n'),
-      json: outputs.map((o) => (o.json !== undefined ? o.json : this.outputText(o))),
+      json: outputs.map((o) =>
+        o.json !== undefined && depth(o.json) < DEEPEST ? o.json : this.outputText(o),
+      ),
     };
   }
 

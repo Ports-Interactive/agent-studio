@@ -256,6 +256,8 @@
     askSendsMessages,
     appAnswersDevices,
     askAnswersDevices,
+    appRunsWorkflows,
+    askRunsWorkflows,
     watchDeviceWork,
     holdQueuedHere,
     sendMessage,
@@ -866,6 +868,10 @@
     },
     chatCall: (call) => chatCalls.answer(call),
     startedChats: () => workspace.conversations.flatMap((c) => (worksForStarter(c) ? [c.id] : [])),
+    // Where the app follows the chats agents start, what their starters have yet to hear.
+    unheard: (chats) => {
+      chatCallsState.unheard = chats;
+    },
   });
   // The chats agents start with chat_start, as this computer follows them for the chats that
   // started them (src/lib/chat-calls.ts, docs/CAPABILITIES.md).
@@ -4685,9 +4691,10 @@
     addUserMessage(conversation, { text: spec.text, images: [], senders }, now);
     beginWorkflowReply(conversation, now);
   }
-  // The replies at work for chats this computer runs, whichever computer runs the replies.
+  // The replies at work for chats this computer runs, whichever computer runs the replies, where
+  // its app does not follow them itself.
   $effect(() => {
-    if (!loaded || !desktop()) return;
+    if (!loaded || !desktop() || appRunsWorkflows()) return;
     for (const c of workspace.conversations) {
       const starter = runForStarter(c) && conversationsById.get(c.startedBy!.chatId);
       if (starter && chatHost(starter) === installation?.id) untrack(() => chatCalls.follow(c));
@@ -4710,7 +4717,7 @@
    * brought: it goes on with their replies as its next message. What the user queued goes first.
    */
   function wakeStarters() {
-    if (!loaded || !desktop()) return;
+    if (!loaded || !desktop() || appRunsWorkflows()) return;
     const ready = (c: Conversation) =>
       mayWake(c) &&
       canSendQueued(c) &&
@@ -5138,6 +5145,8 @@
         await askSendsMessages().catch(() => false);
         // And whether it tells the other devices it is online and does what they ask.
         await askAnswersDevices().catch(() => false);
+        // And whether it runs the workflows and follows the chats agents start.
+        await askRunsWorkflows().catch(() => false);
         // What this start changes over what is saved, where the app completes the first save from
         // that: the save then sends those conversations instead of every one.
         const start: { unsaved?: Set<string>; lost?: number; kept?: Set<string> } = {};

@@ -48,7 +48,7 @@ fn path(root: &std::path::Path, name: &str) -> Result<PathBuf, String> {
     }
 }
 
-fn read(root: &std::path::Path, name: &str) -> Result<Option<String>, String> {
+pub(crate) fn read(root: &std::path::Path, name: &str) -> Result<Option<String>, String> {
     match std::fs::read_to_string(path(root, name)?) {
         Ok(text) => Ok(Some(text)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -56,7 +56,7 @@ fn read(root: &std::path::Path, name: &str) -> Result<Option<String>, String> {
     }
 }
 
-fn write(root: &std::path::Path, name: &str, text: &str) -> Result<(), String> {
+pub(crate) fn write(root: &std::path::Path, name: &str, text: &str) -> Result<(), String> {
     let target = path(root, name)?;
     std::fs::create_dir_all(root).map_err(|_| "Cannot create the workflows folder")?;
     let mut file =
@@ -71,7 +71,7 @@ fn write(root: &std::path::Path, name: &str, text: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn remove(root: &std::path::Path, name: &str) -> Result<(), String> {
+pub(crate) fn remove(root: &std::path::Path, name: &str) -> Result<(), String> {
     match std::fs::remove_file(path(root, name)?) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -79,7 +79,7 @@ fn remove(root: &std::path::Path, name: &str) -> Result<(), String> {
     }
 }
 
-fn names(root: &std::path::Path) -> Result<Vec<String>, String> {
+pub(crate) fn names(root: &std::path::Path) -> Result<Vec<String>, String> {
     match std::fs::read_dir(root) {
         Ok(entries) => Ok(entries
             .filter_map(|entry| entry.ok()?.file_name().into_string().ok())

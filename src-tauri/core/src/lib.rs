@@ -60,6 +60,7 @@ pub mod sign_in;
 pub mod site_icons;
 pub mod spend;
 pub mod standalone;
+pub mod started_chats;
 pub mod startup;
 pub mod structured_output;
 pub mod sync_state;
@@ -68,6 +69,7 @@ pub mod tool_output;
 pub mod undo;
 pub mod usage;
 pub mod workflow_files;
+pub mod workflows;
 pub mod workspace_file;
 pub mod worktrees;
 pub mod wsl;
@@ -114,6 +116,9 @@ pub fn manage_states(app: &App) {
     app.manage(std::sync::Arc::new(screens::Screens::default()));
     app.manage(sign_in::SignIns::default());
     app.manage(shutdown::Shutdown::default());
+    app.manage(workflows::Workflows::default());
+    app.manage(workflows::calls::Waits::default());
+    app.manage(started_chats::StartedChats::default());
 }
 
 /// Reads or writes the checkpoint under the storage lock, in this app's data folder.

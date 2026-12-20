@@ -161,7 +161,7 @@ const queuedSchema = z.object({
   at: z.string(),
 });
 export type QueuedEvent = z.infer<typeof queuedSchema>;
-const memorySchema = z.object({
+export const memorySchema = z.object({
   version: z.literal(1),
   // By `<workflow>:<trigger step>`.
   watches: z.record(z.string(), watchSchema).default({}),

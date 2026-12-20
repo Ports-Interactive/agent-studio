@@ -155,7 +155,7 @@ fn running(app: &App) -> BTreeSet<String> {
 }
 
 /// A relay request and its answer: the status and the body.
-pub(super) async fn ask(
+pub(crate) async fn ask(
     app: &App,
     link: u64,
     method: &str,
@@ -177,7 +177,7 @@ pub(super) async fn ask(
 }
 
 /// A refused request's reason, as the relay gives it.
-pub(super) fn reason(status: u64, body: &Value) -> String {
+pub(crate) fn reason(status: u64, body: &Value) -> String {
     text(body, "error").map_or_else(
         || format!("Relay request failed ({status})."),
         str::to_owned,
@@ -196,7 +196,9 @@ pub(super) async fn beat(app: &App, asked: bool) -> Result<Vec<Value>, String> {
         // gone.
         let told = tokio::time::timeout(ANSWERED_WITHIN, tell(app, link)).await;
         devices.lock().beat = Some((Instant::now(), asked));
-        (link, told.map_err(|_| "Relay connection lost.")??)
+        let peers = told.map_err(|_| "Relay connection lost.")??;
+        devices.lock().peers = Some((Instant::now(), peers.clone()));
+        (link, peers)
     };
     checks::look(app);
     // An app that is quitting takes no more work: what it leaves is another start's, if one comes

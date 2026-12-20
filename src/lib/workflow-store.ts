@@ -30,7 +30,7 @@ export type StoreFiles = {
 };
 
 const count = z.number().int().nonnegative();
-const indexSchema = z.object({
+export const indexSchema = z.object({
   version: z.literal(1),
   revision: count,
   removed: z.record(z.string(), count).default({}),
@@ -38,7 +38,7 @@ const indexSchema = z.object({
 });
 type Index = z.infer<typeof indexSchema>;
 /** A document as stored: the store revision of its last change, and its last history entry. */
-const storedSchema = docSchema.extend({ changedAt: count, seq: count.default(0) });
+export const storedSchema = docSchema.extend({ changedAt: count, seq: count.default(0) });
 type Stored = z.infer<typeof storedSchema>;
 
 /** How many history entries one file of a run's history holds. */

@@ -701,6 +701,28 @@ pub fn change_own(
     }))
 }
 
+/// Adds a conversation the app starts itself, first in the order, as a window adds a new chat.
+/// Answers false, changing nothing, where one of its id is saved already.
+pub fn add(root: &Path, held: &mut Held, id: &str, text: String) -> Result<bool, String> {
+    settle(root, held)?;
+    let listed = match WORKSPACE.read(root).map_err(unreadable)? {
+        Found::Listed(listed) => listed,
+        // A computer that never saved a workspace starts one with it.
+        Found::Nothing => Listed::empty(crate::relay_sync::initial_index()),
+        Found::Whole => return Err(CANNOT_READ.into()),
+    };
+    if listed.chats.iter().any(|chat| chat.id == id) {
+        return Ok(false);
+    }
+    let text = RawValue::from_string(text).map_err(|_| INVALID)?;
+    readable(&text)?;
+    let chats: Vec<(&str, Option<&RawValue>)> = std::iter::once((id, Some(&*text)))
+        .chain(listed.chats.iter().map(|chat| (chat.id.as_str(), None)))
+        .collect();
+    save(root, held, &listed.rest, &chats)?;
+    Ok(true)
+}
+
 /// Saves `index` and these conversations, in this order: each as the text given with it, or else as
 /// it is saved.
 pub(crate) fn save(

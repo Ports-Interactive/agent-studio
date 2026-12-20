@@ -32,6 +32,8 @@ pub(crate) struct Held {
     pub unknown_account: bool,
     /// Updates of requests it refuses with this status.
     pub refuses: Option<u16>,
+    /// The workflow store, for relays that keep one.
+    pub workflows: Option<Arc<crate::workflows::store::Store>>,
     revision: u64,
     meta_revision: u64,
     meta: Map<String, Value>,
@@ -119,7 +121,9 @@ impl Relay {
                         .lines()
                         .find_map(|line| line.strip_prefix("x-environment-id: "))
                         .unwrap_or_default();
-                    let (status, answer) = match devices(&state, actor, method, path, &body) {
+                    let routed = workflows(&state, method, path, &body)
+                        .or_else(|| devices(&state, actor, method, path, &body));
+                    let (status, answer) = match routed {
                         Some(answer) => answer,
                         None => answer(&state, method, path, body),
                     };
@@ -166,6 +170,49 @@ impl Relay {
     pub fn job(&self, id: &str) -> Value {
         self.held.lock().unwrap().jobs[id].clone()
     }
+}
+
+/// The routes of the workflow store, as relay/server.ts answers them (relay/workflows.ts), for the
+/// tests of workflows/: the same store a computer keeps of its own, which answers alike.
+fn workflows(
+    state: &StdMutex<Held>,
+    method: &str,
+    path: &str,
+    body: &Value,
+) -> Option<(u16, Value)> {
+    let path = path.strip_prefix("/v1/workflows/")?;
+    let store = state.lock().unwrap().workflows.clone()?;
+    let unknown = || Some((404, json!({"error": "Unknown relay operation."})));
+    let answer = match (method, path) {
+        ("POST", "list") => store.list(body["since"].as_u64().unwrap_or(0)),
+        ("POST", "read") => {
+            let ids: Vec<String> = serde_json::from_value(body["ids"].clone()).unwrap_or_default();
+            let events = serde_json::from_value(body["events"].clone()).unwrap_or_default();
+            store.read(&ids, &events)
+        }
+        ("PUT", id) => {
+            let mut write = body.clone();
+            write["id"] = id.into();
+            serde_json::from_value(write)
+                .map_err(|error| error.to_string())
+                .and_then(|write| store.put(write))
+        }
+        ("POST", path) => match path.rsplit_once('/') {
+            Some((id, "delete")) => store.remove(id, body["expected"].as_u64().unwrap_or(0)),
+            Some((id, "lease")) => {
+                let holder = body["holder"].as_str().unwrap_or_default();
+                let ttl = body["ttlMs"].as_i64().unwrap_or(0);
+                store.lease(id, holder, ttl, body["release"] == true)
+            }
+            _ => return unknown(),
+        },
+        _ => return unknown(),
+    };
+    Some(match answer {
+        Ok(answer) if answer["ok"] == false => (409, answer),
+        Ok(answer) => (200, answer),
+        Err(error) => (400, json!({ "error": error })),
+    })
 }
 
 /// The routes of the devices' presence and requests, as relay/server.ts answers them: a heartbeat
@@ -282,10 +329,16 @@ fn manifest(held: &Held) -> Value {
 fn answer(state: &StdMutex<Held>, method: &str, path: &str, body: Value) -> (u16, Value) {
     let mut held = state.lock().unwrap();
     match (method, path) {
-        ("GET", "/v1/state/revision") => (
-            200,
-            json!({"instanceId": INSTANCE, "workspaceId": "owner", "revision": held.revision, "images": 1, "light": 1, "pages": 1}),
-        ),
+        ("GET", "/v1/state/revision") => {
+            let mut answer = json!({"instanceId": INSTANCE, "workspaceId": "owner", "revision": held.revision, "images": 1, "light": 1, "pages": 1});
+            // A relay that keeps the workflows names its store by its revision.
+            if let Some(store) = &held.workflows {
+                answer["workflows"] = store
+                    .list(u64::MAX)
+                    .map_or(Value::Null, |list| list["revision"].clone());
+            }
+            (200, answer)
+        }
         ("GET", "/v1/state/manifest") => {
             held.manifests += 1;
             (200, manifest(&held))

@@ -269,6 +269,37 @@ pub fn change(
 /// A change the app makes by itself, and what it answers.
 pub type Own<T> = Result<(workspace_file::Edited, T), String>;
 
+/// Adds a chat the app starts itself, as a workflow or another chat's agent starts one, first in the
+/// lists: the window hears of it as of one the sync saved, and it goes to the relay with the next
+/// poll. Answers false where a chat of its id is saved already.
+pub async fn add_own(app: &crate::App, id: &str, text: String) -> Result<bool, String> {
+    let (app, id) = (app.clone(), id.to_owned());
+    crate::panics::spawn_blocking(move || {
+        let added = crate::with_workspace(&app, |root, held| {
+            let added = workspace_file::add(root, held, &id, text.clone())?;
+            if let (true, Some(sync)) = (added, app.try_state::<relay_sync::Sync>()) {
+                let mut view = sync.view.lock().map_err(|_| "Sync state failed")?;
+                view.synced(&id, None);
+            }
+            Ok(added)
+        })?;
+        if added {
+            if let Some(sync) = app.try_state::<relay_sync::Sync>() {
+                sync.mark_chats([id.as_str()], false);
+            }
+            let told = Told {
+                chats: vec![id],
+                removed: Vec::new(),
+                meta: false,
+            };
+            let _ = app.emit(relay_sync::EVENT, told);
+        }
+        Ok(added)
+    })
+    .await
+    .map_err(|_| "Cannot save the workspace")?
+}
+
 /// Changes the chat `chat` and the workspace's settings beside it in one save, or the settings alone,
 /// as the app does when it sends a message by itself (sends.rs): `edit` gets the chat's text and those
 /// settings as they are saved. Answers what `edit` did, or `None` for a chat that is not saved. What

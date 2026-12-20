@@ -265,7 +265,11 @@ async function startAgent(driver: RunDriver, agent: RunAgent) {
     driver.change();
   };
   const existing = host.conversation(agent.conversationId);
-  if (existing && replying(existing)) return set({ wait: 'Waiting for its reply to end' });
+  if (existing && replying(existing)) {
+    const wait = 'Waiting for its reply to end';
+    if (agent.wait !== wait) set({ wait });
+    return;
+  }
   const settings: ChatSettings = existing
     ? { ...existing.settings }
     : {
@@ -410,7 +414,9 @@ async function driveOrchestrator(driver: RunDriver) {
       if (other && !exhaustedUntil(host.usage(other, settings.provider), settings, driver.now)) {
         host.switchAccount(conversation.id, other);
         driver.event('usage', 'The orchestrator continues on another account');
-        return send(driver, session, conversation.id, missionResume);
+        set({ retryAt: undefined });
+        await send(driver, session, conversation.id, missionResume);
+        return;
       }
       const until =
         exhaustedUntil(
@@ -423,10 +429,13 @@ async function driveOrchestrator(driver: RunDriver) {
         return set({ retryAt: iso(until) });
       }
       set({ retryAt: undefined });
-      return send(driver, session, conversation.id, missionResume);
+      await send(driver, session, conversation.id, missionResume);
+      return;
     }
-    if (/interrupted when the app closed|no longer running|went on in the original/i.test(error))
-      return send(driver, session, conversation.id, missionResume);
+    if (/interrupted when the app closed|no longer running|went on in the original/i.test(error)) {
+      await send(driver, session, conversation.id, missionResume);
+      return;
+    }
     if (last.status === 'error') {
       // Each failure counts once: when it is first seen, before the wait for its retry.
       if (!session.retryAt) {
@@ -440,7 +449,8 @@ async function driveOrchestrator(driver: RunDriver) {
         return set({ failures, retryAt: iso(driver.now + 30_000 * 4 ** (failures - 1)) });
       }
       set({ retryAt: undefined });
-      return send(driver, session, conversation.id, missionRetry(error));
+      await send(driver, session, conversation.id, missionRetry(error));
+      return;
     }
     // Stopped in its chat: it waits for the next event or reminder.
   } else if (last?.role === 'assistant' && session.failures) set({ failures: 0 });
@@ -450,7 +460,8 @@ async function driveOrchestrator(driver: RunDriver) {
     const oldest = Math.min(...run.inbox.map((i) => Date.parse(i.at)));
     if (driver.now - oldest < GATHER_MS && run.inbox.length < 8) return;
     gather.gatheringSince = undefined;
-    const items = run.inbox.map((item) => {
+    const heard = run.inbox;
+    const items = heard.map((item) => {
       const message =
         item.conversationId && item.messageId
           ? host.conversation(item.conversationId)?.messages.find((m) => m.id === item.messageId)
@@ -466,7 +477,10 @@ async function driveOrchestrator(driver: RunDriver) {
     run.inbox = [];
     run.idle = undefined;
     driver.change();
-    return send(driver, session, conversation.id, missionUpdate(items, statusLine(run)));
+    const text = missionUpdate(items, statusLine(run));
+    // What it could not be told is still to hear.
+    if (!(await send(driver, session, conversation.id, text))) run.inbox.unshift(...heard);
+    return;
   }
   if (inFlight(run)) {
     if (run.idle) {
@@ -488,9 +502,10 @@ async function driveOrchestrator(driver: RunDriver) {
     at: iso(driver.now + reminders[Math.min(count + 1, reminders.length - 1)] * minute),
   };
   if (count + 1 === 3) driver.alert('notify', 'The workflow has nothing in progress.');
-  return send(driver, session, conversation.id, missionReminder(count + 1));
+  await send(driver, session, conversation.id, missionReminder(count + 1));
 }
 
+/** Sends the orchestrator its next message, and returns whether it went. */
 async function send(
   driver: RunDriver,
   session: WorkflowRun['sessions'][number],
@@ -501,12 +516,14 @@ async function send(
     const { replyId } = await driver.host.sendToChat(conversationId, text);
     Object.assign(session, { replyId, turns: session.turns + 1 });
     driver.change();
+    return true;
   } catch (error) {
     Object.assign(session, { retryAt: iso(driver.now + minute) });
     driver.event(
       'error',
       `The orchestrator could not be reached: ${String(error).replace(/^Error: /, '')}`,
     );
+    return false;
   }
 }
 
@@ -819,7 +836,8 @@ const questionsInput = z
       .strict(),
   )
   .min(1);
-const inputs = {
+/** What each tool takes, which the app reads its calls by too (src/lib/workflow-schema.test.ts). */
+export const inputs = {
   dynamic_state: z.object({ include: z.array(z.string()).optional() }).strict(),
   dynamic_plan: z
     .object({

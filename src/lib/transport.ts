@@ -6194,6 +6194,78 @@ export async function answerWorkflowCall(call: WorkflowCall, text: string, error
   });
 }
 
+let appWorkflows = false;
+/**
+ * Whether this computer's app runs the workflows itself: their store, runs, schedules, triggers
+ * and tool calls, and the chats agents start (src-tauri/core/src/workflows/supervisor.rs). The
+ * window then reads and writes the store through it and shows what it tells.
+ */
+export const appRunsWorkflows = () => appWorkflows;
+/** Asks this computer's app whether it runs the workflows itself. */
+export async function askRunsWorkflows(): Promise<boolean> {
+  appWorkflows = false;
+  if (!desktop()) return false;
+  appWorkflows = await invoke<unknown>('app_runs_workflows').then(
+    (answer) => answer === true,
+    () => false,
+  );
+  return appWorkflows;
+}
+/** What a window asks of the workflow store the app chose (`workflows/calls.rs`). */
+export type AppStoreRequest =
+  | { op: 'list'; since: number }
+  | { op: 'read'; ids: string[]; events: Record<string, number> }
+  | {
+      op: 'put';
+      id: string;
+      kind: 'definition' | 'run';
+      expected: number | null;
+      body: unknown;
+      events: unknown[];
+    }
+  | { op: 'remove'; id: string; expected: number };
+/** A request of the workflow store the app chose, answered with the store it came from. */
+export const appWorkflowStore = <T>(request: AppStoreRequest) =>
+  invoke<T & { store: 'local' | 'relay' }>('workflow_store', { request });
+const appWatchSchema = z.object({
+  looking: z.boolean(),
+  checkedAt: z.string().optional(),
+  items: z.number().optional(),
+  error: z.string().optional(),
+  waiting: z.string().optional(),
+});
+/** What the app shows of the workflows it runs (`state` in workflows/supervisor.rs). */
+export const appWorkflowsSchema = z.object({
+  mode: z.enum(['loading', 'local', 'relay']),
+  revision: z.number(),
+  error: z.string(),
+  memoryError: z.string(),
+  watches: z.record(z.string(), appWatchSchema),
+  /** The runs it drives, how many of them go on by themselves, and each orchestrator's run. */
+  driving: z.array(z.string()),
+  running: z.number(),
+  missions: z.record(z.string(), z.string()),
+  /** Chats of runs it drives that the store does not list yet. */
+  own: z.array(z.string()),
+  looked: z.boolean(),
+  /** The chats agents started whose starters have yet to hear from them, with their reply's run. */
+  unheard: z.record(z.string(), z.string()),
+});
+export type AppWorkflows = z.infer<typeof appWorkflowsSchema>;
+/** What the app shows of the workflows it runs, now and whenever it changes. */
+export async function watchAppWorkflows(
+  listener: (state: AppWorkflows) => void,
+): Promise<() => void> {
+  if (!desktop()) return () => {};
+  const take = (payload: unknown) => {
+    const read = appWorkflowsSchema.safeParse(payload);
+    if (read.success) listener(read.data);
+  };
+  const stop = await listen<unknown>('studio-workflows', ({ payload }) => take(payload));
+  take(await invoke<unknown>('workflows_state').catch(() => undefined));
+  return stop;
+}
+
 // Chats whose end alerts stay quiet, every chat of a workflow, and those that raise no alert at
 // all, the chats of its runs.
 let quietChats: () => Set<string> = () => new Set();

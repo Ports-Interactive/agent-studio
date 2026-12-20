@@ -122,12 +122,14 @@ impl Theater {
     pub(crate) fn open() -> Self {
         let theater = Self::with(true);
         workflow_chats(&theater.app, WorkflowChats::default());
+        window_started(&theater.app);
         theater
     }
     /// The same over the CLIs installed here, whose replies no test ends.
     pub(crate) fn installed() -> Self {
         let theater = Self::with(false);
         workflow_chats(&theater.app, WorkflowChats::default());
+        window_started(&theater.app);
         theater
     }
     /// A computer no window told anything of its workflows.
@@ -511,7 +513,7 @@ async fn a_start_with_no_window_sends_what_waits_once_none_came() {
 }
 
 #[tokio::test]
-async fn a_start_waits_for_its_window_to_tell_its_workflows() {
+async fn a_start_waits_for_its_window_and_its_workflows() {
     let mut theater = Theater::with(true);
     let waits = |id: &str| chat(id, &[said("Go"), answered("Done.")]);
     theater.save(&[waits(CHAT)], |workspace| {
@@ -524,7 +526,11 @@ async fn a_start_waits_for_its_window_to_tell_its_workflows() {
     );
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(theater.stage.try_recv().is_err(), "a reply began");
+    // The app's workflows said which chats they drive: the window has yet to start.
     workflow_chats(&theater.app, WorkflowChats::default());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(theater.stage.try_recv().is_err(), "a reply began");
+    window_started(&theater.app);
     assert_eq!(theater.next().await.texts().last(), Some(&"Next"));
 }
 

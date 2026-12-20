@@ -51,7 +51,10 @@ impl Reading {
         let mut reading = Self {
             checked_at: newest.map_or(0, |newest| newest.checked_at),
             windows: newest.map_or_else(Vec::new, |newest| newest.windows.clone()),
-            default_model: None,
+            default_model: readings
+                .iter()
+                .find_map(|reading| reading.context.as_ref())
+                .map(|context| context.model.clone()),
             refused: None,
         };
         let Some(live) = live else {
@@ -114,7 +117,7 @@ impl Reading {
 
     /// The limits that bind a chat of this agent and model: its account's 5-hour and weekly ones,
     /// and Fable's weekly one for a Fable model, each as its reading reports it.
-    fn limits(&self, provider: &str, model: &str) -> Vec<&LimitWindow> {
+    pub fn limits(&self, provider: &str, model: &str) -> Vec<&LimitWindow> {
         let mut windows: Vec<&LimitWindow> = self.windows.iter().collect();
         if provider == "codex" {
             let spark = |name: &str| name.to_lowercase().contains("spark");
@@ -160,7 +163,7 @@ impl Reading {
 }
 
 /// When a limit resets, in milliseconds: a time in seconds, or a date (`resetTime`).
-fn reset_time(value: &Value) -> Option<i64> {
+pub fn reset_time(value: &Value) -> Option<i64> {
     let at = match value {
         Value::Number(seconds) => seconds.as_f64()? * 1000.0,
         Value::String(date) if !date.is_empty() => time(Some(date)),

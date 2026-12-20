@@ -19,6 +19,9 @@ mod events;
 mod jobs;
 mod link;
 mod presence;
+pub mod routed;
+
+pub(crate) use presence::ask;
 
 #[cfg(test)]
 mod differential_tests;
@@ -72,8 +75,10 @@ struct State {
     /// The chats the last heartbeat named as kept at work by this computer's Monitors.
     monitoring: BTreeSet<String>,
     /// The chats whose reply ended that go on once chats their agents started have, as the
-    /// interface that follows those last said.
+    /// interface that follows those last said, or as the app found itself.
     awaiting: BTreeSet<String>,
+    /// How the relay knew the other devices at the last heartbeat, and when.
+    peers: Option<(Instant, Vec<Value>)>,
 }
 
 /// A request of another device under way here.
@@ -136,15 +141,42 @@ fn verified(app: &App) -> Option<u64> {
 /// answers how the relay knows them. `awaiting` names the chats that have not finished though their
 /// reply ended, since chats their agents started still work for them (src/lib/chat-calls.ts).
 pub async fn hear(app: &App, awaiting: Vec<String>) -> Result<Heard, String> {
-    app.state::<Devices>().lock().awaiting = awaiting
-        .into_iter()
-        .filter(|chat| crate::reply_record::is_uuid(chat))
-        .collect();
+    // An app that follows the chats agents start knows them itself.
+    if app
+        .try_state::<crate::started_chats::StartedChats>()
+        .is_none()
+    {
+        app.state::<Devices>().lock().awaiting = awaiting
+            .into_iter()
+            .filter(|chat| crate::reply_record::is_uuid(chat))
+            .collect();
+    }
     let peers = presence::beat(app, true).await?;
     Ok(Heard {
         peers,
         work: app.state::<Devices>().work(),
     })
+}
+
+/// The chats whose reply ended that go on once chats their agents started have, as the app found
+/// them: the heartbeat names them at once when they change.
+pub fn awaiting(app: &App, chats: Vec<String>) {
+    let Some(devices) = app.try_state::<Devices>() else {
+        return;
+    };
+    let chats: BTreeSet<String> = chats
+        .into_iter()
+        .filter(|chat| crate::reply_record::is_uuid(chat))
+        .collect();
+    let changed = {
+        let mut state = devices.lock();
+        let changed = state.awaiting != chats;
+        state.awaiting = chats;
+        changed
+    };
+    if changed {
+        devices.woken.notify_one();
+    }
 }
 
 /// The replies other devices asked for that have yet to begin here, such as one that waits for the

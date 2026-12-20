@@ -1,29 +1,56 @@
 import type { Page } from '@playwright/test';
 import { installation, largeWorkspace } from './large-workspace';
 import { mockAppCalls } from './desktop-helper';
+import { workflowStore, type WorkflowStore } from '../src/lib/workflow-store';
 
 // The desktop app as a mock that runs the replies of its chats itself, for the window's tests
-// (tests/app-sends.spec.ts, tests/app-devices.spec.ts).
+// (tests/app-sends.spec.ts, tests/app-devices.spec.ts, tests/app-workflows.spec.ts).
 export type Message = { id: string; role: string; status: string; runId?: string; blocks: any[] };
 export type Chat = { id: string; title: string; messages: Message[] };
 export type Workspace = { conversations: Chat[] } & Record<string, unknown>;
 
+/** A workflow store in memory, as this computer's own keeps it in files (src/lib/workflow-store.ts). */
+export function memoryWorkflows() {
+  const files = new Map<string, string>();
+  return workflowStore({
+    read: async (name) => files.get(name),
+    write: async (name, text) => void files.set(name, text),
+    remove: async (name) => void files.delete(name),
+    names: async () => [...files.keys()],
+  });
+}
+
 /**
  * A desktop whose app records and sends its chats' replies itself. `paired`: it is connected to a
  * relay, whose chats its app syncs and whose other devices it answers
- * (src-tauri/core/src/devices.rs).
+ * (src-tauri/core/src/devices.rs). `workflows`: its app runs the workflows of this store itself
+ * and answers the window's requests of it (src-tauri/core/src/workflows/supervisor.rs).
  */
 export async function desktop(
   page: Page,
   change: (workspace: Workspace) => void = () => {},
-  { paired = false }: { paired?: boolean } = {},
+  { paired = false, workflows }: { paired?: boolean; workflows?: WorkflowStore } = {},
 ) {
   const workspace = largeWorkspace() as unknown as Workspace;
   change(workspace);
   await page.exposeFunction('savedWorkspace', () => workspace);
   await mockAppCalls(page);
+  if (workflows)
+    await page.exposeFunction('appWorkflowStore', async (request: any) => {
+      const { op, ...asked } = request;
+      const answer =
+        op === 'list'
+          ? await workflows.list(asked.since)
+          : op === 'read'
+            ? await workflows.read(asked.ids, asked.events)
+            : op === 'put'
+              ? await workflows.put(asked)
+              : await workflows.remove(asked.id, asked.expected);
+      return { ...answer, store: 'local' };
+    });
+  const runsWorkflows = !!workflows;
   await page.addInitScript(
-    ({ installation, paired }) => {
+    ({ installation, paired, runsWorkflows }) => {
       if (window.top !== window) return;
       const w = window as any;
       w.isTauri = true;
@@ -107,6 +134,20 @@ export async function desktop(
       });
       // How the relay knows the other devices, and what the app has under way for them.
       w.heard = { peers: [] as unknown[], work: [] as any[] };
+      // What the app tells of the workflows it runs.
+      w.workflowsState = {
+        mode: 'local',
+        revision: 0,
+        error: '',
+        memoryError: '',
+        watches: {},
+        driving: [],
+        running: 0,
+        missions: {},
+        own: [],
+        looked: true,
+        unheard: {},
+      };
       w.outcome = { left: 0, notice: '', changed: [], removed: [], meta: false, whole: false };
       w.app = {
         /**
@@ -160,6 +201,11 @@ export async function desktop(
         /** An agent's call of a tool this window answers. */
         calls(call: unknown) {
           emit('studio-workflow-call', call);
+        },
+        /** What the app's workflows came to, as it tells its window. */
+        workflows(change: Record<string, unknown>) {
+          w.workflowsState = { ...w.workflowsState, ...change };
+          emit('studio-workflows', w.workflowsState);
         },
         /** Holds the chat's queue, as the app does once a reply stops or fails. */
         holds(chatId: string) {
@@ -283,6 +329,12 @@ export async function desktop(
             case 'app_syncs_chats':
             case 'app_answers_devices':
               return paired;
+            case 'app_runs_workflows':
+              return runsWorkflows;
+            case 'workflow_store':
+              return w.appWorkflowStore(args.request);
+            case 'workflows_state':
+              return w.workflowsState;
             case 'relay_resume':
               return paired ? 'https://relay.test' : null;
             case 'relay_sync':
@@ -399,7 +451,7 @@ export async function desktop(
         },
       };
     },
-    { installation, paired },
+    { installation, paired, runsWorkflows },
   );
   return workspace;
 }

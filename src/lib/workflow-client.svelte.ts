@@ -9,13 +9,17 @@ import {
 } from './workflow-store';
 import {
   answerWorkflowCall,
+  appRunsWorkflows,
+  appWorkflowStore,
   desktop,
   pendingWorkflowCalls,
   relayWorkflowRevision,
+  watchAppWorkflows,
   watchRelayWorkflows,
   watchWorkflowCalls,
   workflowFiles,
   workflowRelay,
+  type AppWorkflows,
   type WorkflowCall,
 } from './transport';
 import {
@@ -90,12 +94,14 @@ import type { QuestionAnswer } from './questions';
 /**
  * The page's side of workflows (docs/WORKFLOWS.md): which store it uses (this computer's own,
  * or the relay's once it has one), the summaries lists show, the documents views open, and on a
- * desktop the supervisor that claims, drives and hands over runs and answers the workflow tools
- * of the replies this computer runs.
+ * desktop whose app does not run them itself the supervisor that claims, drives and hands over
+ * runs and answers the workflow tools of the replies this computer runs. Where the app runs them
+ * (src-tauri/core/src/workflows/supervisor.rs, ticket 7 of docs/RUST-MIGRATION.md), the page reads
+ * and writes the store the app chose through it and shows what it tells: change both together.
  */
 
 type Backend = {
-  kind: 'local' | 'relay';
+  kind: 'local' | 'relay' | 'app';
   list(since: number): Promise<ListResult>;
   read(ids: string[], events?: Record<string, number>): Promise<ReadResult>;
   put(input: {
@@ -117,6 +123,18 @@ function localBackend(store: WorkflowStore): Backend {
     put: (input) => store.put({ ...input, body: input.body as Record<string, unknown> }),
     remove: (id, expected) => store.remove(id, expected),
     lease: (id, holder, ttl, release) => store.lease(id, holder, ttl, release),
+  };
+}
+/** The store this computer's app chose, which only the app writes to. */
+function appBackend(): Backend {
+  return {
+    kind: 'app',
+    list: (since) => appWorkflowStore<ListResult>({ op: 'list', since }),
+    read: (ids, events = {}) => appWorkflowStore<ReadResult>({ op: 'read', ids, events }),
+    put: ({ id, kind, expected, body, events }) =>
+      appWorkflowStore<PutResult>({ op: 'put', id, kind, expected, body, events: events ?? [] }),
+    remove: (id, expected) => appWorkflowStore<PutResult>({ op: 'remove', id, expected }),
+    lease: () => Promise.reject(new Error('The app drives the runs.')),
   };
 }
 function relayBackend(): Backend {
@@ -174,6 +192,11 @@ export type WorkflowOptions = {
   alert?: (summary: WorkflowSummary, alert: RunAlert) => void;
   /** Answers the calls by which chats' agents start other chats (src/lib/chat-calls.ts). */
   chatCall?: (call: WorkflowCall) => Promise<void>;
+  /**
+   * The chats agents started whose starters have yet to hear from them, as the app that follows
+   * them tells, where it runs the workflows itself.
+   */
+  unheard?: (chats: Record<string, string>) => void;
   /**
    * The chats at work for the chat whose agent started them, whose replies no Chat trigger takes
    * for ones of yours, as it leaves the chats of workflows out unless told otherwise.
@@ -233,6 +256,15 @@ export class WorkflowClient {
   memoryError = $state('');
   /** Each Watch trigger's last look on this computer, by `<workflow>:<trigger step>`. */
   watches = $state<Record<string, WatchStatus>>({});
+  /** Whether this computer's app runs the workflows, and what it drives then. */
+  private onApp = false;
+  /** The chats this page kept out of the lists itself, beside those the app names. */
+  private mine: string[] = [];
+  private appRuns = $state<Pick<AppWorkflows, 'driving' | 'running' | 'missions'>>({
+    driving: [],
+    running: 0,
+    missions: {},
+  });
 
   constructor(private options: WorkflowOptions) {
     this.firstPass = new Promise((resolve) => (this.settleFirst = resolve));
@@ -293,6 +325,7 @@ export class WorkflowClient {
   }
   /** Keeps a chat a run is starting out of the chat lists before its run is written. */
   own(conversationId: string) {
+    if (!this.mine.includes(conversationId)) this.mine.push(conversationId);
     if (!this.ownChats.includes(conversationId)) this.ownChats = [...this.ownChats, conversationId];
   }
   /** The run a chat belongs to, or writes to, for the banner above it. */
@@ -316,7 +349,9 @@ export class WorkflowClient {
       if (summary.kind === 'run' && ownedChats(summary).includes(conversationId))
         return !yours(summary.mode, summary.parent, summary.chat);
     if (!this.ownChats.includes(conversationId)) return false;
-    // A chat a run driven here started a moment ago, before the store lists it.
+    // A chat a run driven here started a moment ago, before the store lists it: the app names
+    // only its agents' chats.
+    if (this.onApp) return true;
     for (const { driver } of this.drivers.values()) {
       const run = driver.run;
       if (!run.agents.some((a) => a.conversationId === conversationId && runOwnsChat(run, a)))
@@ -330,16 +365,18 @@ export class WorkflowClient {
     return Date.now() + this.offset;
   }
   driving(id: string) {
-    return this.drivers.has(id);
+    return this.onApp ? this.appRuns.driving.includes(id) : this.drivers.has(id);
   }
-  /** The runs this page drives that go on by themselves, paused ones aside. */
+  /** The runs this computer drives that go on by themselves, paused ones aside. */
   drivenRuns() {
+    if (this.onApp) return this.appRuns.running;
     let count = 0;
     for (const { driver } of this.drivers.values()) if (driver.run.status === 'running') count++;
     return count;
   }
 
   start() {
+    if (this.options.drives && appRunsWorkflows()) return this.startOnApp();
     void this.chooseMode();
     this.stops.push(
       watchRelayWorkflows(() => {
@@ -364,7 +401,38 @@ export class WorkflowClient {
       });
     } else this.settleFirst();
   }
+  /** Shows the workflows this computer's app runs, reading and writing their store through it. */
+  private startOnApp() {
+    this.onApp = true;
+    this.backend = appBackend();
+    this.timers.push(setInterval(() => void this.refresh(), 10_000));
+    void watchAppWorkflows((state) => this.heard(state)).then((stop) => {
+      if (this.onApp) this.stops.push(stop);
+      else stop();
+    });
+    this.settleFirst();
+  }
+  /** What the app tells of the workflows it runs. */
+  private heard(state: AppWorkflows) {
+    if (state.mode !== this.mode) {
+      // Its runs go on from the other store.
+      this.summaries.clear();
+      this.docs.clear();
+      this.leases = {};
+      this.revision = 0;
+      this.mode = state.mode;
+    }
+    this.error = state.error;
+    this.memoryError = state.memoryError;
+    if (JSON.stringify(state.watches) !== JSON.stringify(this.watches)) this.watches = state.watches;
+    this.appRuns = { driving: state.driving, running: state.running, missions: state.missions };
+    const own = [...new Set([...state.own, ...this.mine])];
+    if (own.join() !== this.ownChats.join()) this.ownChats = own;
+    this.options.unheard?.(state.unheard);
+    if (state.mode !== 'loading' && state.revision !== this.revision) void this.refresh();
+  }
   stop() {
+    this.onApp = false;
     for (const timer of this.timers.splice(0)) clearInterval(timer);
     for (const stop of this.stops.splice(0)) stop();
     for (const [id] of this.drivers)
@@ -439,8 +507,9 @@ export class WorkflowClient {
   }
   private async refreshOnce() {
     const backend = this.backend;
-    if (!backend) return;
-    let list: ListResult;
+    // The app has yet to choose its store.
+    if (!backend || (this.onApp && this.mode === 'loading')) return;
+    let list: ListResult & { store?: string };
     try {
       list = await backend.list(this.revision);
     } catch (error) {
@@ -448,6 +517,8 @@ export class WorkflowClient {
       return;
     }
     if (backend !== this.backend) return;
+    // The app chose another store meanwhile, which it tells next.
+    if (this.onApp && list.store !== this.mode) return;
     this.error = '';
     this.offset = list.now - Date.now();
     const alerts: [WorkflowSummary, RunAlert][] = [];
@@ -506,7 +577,7 @@ export class WorkflowClient {
   }
   private async load(ids: string[]) {
     const backend = this.backend;
-    if (!backend) return;
+    if (!backend || (this.onApp && this.mode === 'loading')) return;
     const after = Object.fromEntries(ids.map((id) => [id, this.docs.get(id)?.seq ?? 0]));
     let read: ReadResult;
     try {
@@ -842,7 +913,8 @@ export class WorkflowClient {
   }
   /** Runs a tick of every run this page drives soon, as after a reply ended. */
   nudge() {
-    if (this.nudging) return;
+    // The app looks as each reply ends.
+    if (this.nudging || this.onApp) return;
     this.nudging = setTimeout(() => {
       this.nudging = undefined;
       void this.supervise();
@@ -869,7 +941,7 @@ export class WorkflowClient {
   async supervise() {
     const host = this.options.host();
     const backend = this.backend;
-    if (!host || !backend || this.supervising) return;
+    if (!host || !backend || this.supervising || this.onApp) return;
     this.supervising = true;
     try {
       const me = host.self().environmentId;
@@ -1012,13 +1084,19 @@ export class WorkflowClient {
   }
   /** The dynamic workflow a chat orchestrates now, which its replies name for their tools. */
   missionOf(conversationId: string): { runId: string; role: 'orchestrator' } | undefined {
+    const driven = this.onApp ? this.appRuns.missions[conversationId] : undefined;
+    if (driven) return { runId: driven, role: 'orchestrator' };
     for (const [id, { driver }] of this.drivers)
       if (driver.run.sessions.some((s) => !s.endedAt && s.conversationId === conversationId))
         return { runId: id, role: 'orchestrator' };
     return undefined;
   }
   knownRun(id: string): WorkflowRun | undefined {
-    return this.drivers.get(id)?.driver.run ?? this.known.get(id)?.run;
+    const run = this.drivers.get(id)?.driver.run ?? this.known.get(id)?.run;
+    if (run || !this.onApp) return run;
+    // A run the app drives, as the page last read it.
+    const open = this.docs.get(id)?.doc;
+    return open?.kind === 'run' ? readRun(open.body) : undefined;
   }
   async definition(id: string) {
     const read = await this.access.read(id);

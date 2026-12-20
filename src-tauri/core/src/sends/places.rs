@@ -2,16 +2,16 @@
 //! as the window reads it (src/lib/fleet.ts, src/lib/locations.ts), and what its reply is labelled
 //! with (`connectionLabel`, `selectedModelName` in src/lib/replies.ts).
 use crate::relay_sync::json::{list, text};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// A chat's account and folder, as its saved fields name them.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Place {
     pub computer_id: String,
     pub environment_id: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_environment_id: Option<String>,
     #[serde(default)]
     pub path: String,

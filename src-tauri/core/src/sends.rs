@@ -20,6 +20,7 @@ pub mod letter;
 pub mod limits;
 pub mod places;
 pub mod queue;
+mod remote;
 pub mod request;
 mod watch;
 
@@ -171,6 +172,71 @@ pub async fn send(app: &App, ask: Ask) -> Result<Answer, String> {
     }
 }
 
+/// A message of Agent Studio's own, which a workflow sends (docs/WORKFLOWS.md) or another chat's
+/// agent (`chat_calls`): its reply runs here or on the computer that runs the chat's account, and the
+/// answer is the reply's id, at once, while it runs on. `mission` names the dynamic workflow the chat
+/// orchestrates, whose tools its agent gets.
+pub async fn by_app(
+    app: &App,
+    chat: &str,
+    message: Value,
+    mission: Option<Value>,
+) -> Result<String, String> {
+    // Its workflow's tools go with every message of an orchestrator's or an assistant's chat.
+    let role = app.state::<Sends>().watch.role(chat);
+    let letter = Letter {
+        message: Some(message),
+        reply_id: uuid::Uuid::new_v4().to_string(),
+        run_id: uuid::Uuid::new_v4().to_string(),
+        at: now_iso(),
+        mission: mission.or(role.mission),
+        assistant: role.assistant,
+        ..Letter::default()
+    };
+    let host = remote_host(app, chat).await?;
+    let delivered = match host {
+        Some(host) => remote::deliver(app, chat, letter, host).await,
+        None => {
+            let own = Own {
+                queued: None,
+                still: Box::new(|_, _| true),
+            };
+            deliver(app, chat, letter, Some(own)).await
+        }
+    };
+    match delivered {
+        Ok(made) => Ok(made.reply["id"].as_str().unwrap_or_default().to_owned()),
+        Err(Unsent::Busy) => Err("Its reply is still running.".into()),
+        Err(Unsent::Changed) => Err(NOT_SAVED.into()),
+        Err(Unsent::Failed(error)) => Err(error),
+    }
+}
+
+/// The computer that runs the chat's account, where that is another than this one.
+async fn remote_host(app: &App, chat: &str) -> Result<Option<String>, String> {
+    let saved = crate::saved_conversation(app, chat)
+        .await
+        .ok_or(NOT_SAVED)?;
+    let Some(connection) = saved.settings["connectionId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+    else {
+        return Ok(None);
+    };
+    let root = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "Cannot locate app data")?;
+    let unread = "The saved accounts could not be read.";
+    let fleet = crate::saved::fleet(&root, unread, unread)?;
+    let environment = places::connection(&fleet, connection)
+        .and_then(|found| crate::relay_sync::json::text(found, "environmentId"))
+        .ok_or("This connection no longer exists. Choose an account in Connections.")?;
+    let host = places::execution_host(&fleet, environment).to_owned();
+    let here = crate::profiles::installation(app)?.id;
+    Ok((host != here).then_some(host))
+}
+
 /// Makes of the chat what a letter sends it, as it is saved.
 fn compose(
     app: &App,
@@ -255,6 +321,7 @@ async fn deliver(
         reply,
         request,
         connection,
+        ..
     } = made;
     crate::runtime::spawn(run_sent(
         app.clone(),
@@ -393,6 +460,10 @@ pub fn finish(app: &App, account: &Account, feed: &Arc<Feed>, result: Result<Str
     if let Some(chat) = feed.conversation() {
         sends.watch.ended(chat, feed.run_id());
     }
+    // A workflow waiting for this reply goes on at once, and so does a chat's starter.
+    if let Some(flows) = app.try_state::<crate::workflows::Workflows>() {
+        flows.wake();
+    }
 }
 
 /// A running reply's CLI is idle while background work it waits for goes on (`wait` numbers that
@@ -411,11 +482,18 @@ pub fn changed(app: &App, chats: &[String], settings: bool) {
     }
 }
 
-/// The chats the window's workflows work in (docs/WORKFLOWS.md), which never go on by themselves,
-/// and which of them orchestrate a mission or assist with a static workflow. The app goes on with
-/// chats by itself once it knows them.
+/// The chats the app's workflows work in (docs/WORKFLOWS.md, workflows/supervisor.rs), which never go
+/// on by themselves, and which of them orchestrate a dynamic workflow or assist with a static one.
+/// The app goes on with chats by itself once it knows them and a window started.
 pub fn workflow_chats(app: &App, chats: WorkflowChats) {
     app.state::<Sends>().watch.workflows(chats);
+}
+
+/// A window said that what its start changed is saved: it ended the replies the app's last stop
+/// interrupted and moved the last session's chats to History, which the app waits for before it goes
+/// on with chats by itself.
+pub fn window_started(app: &App) {
+    app.state::<Sends>().watch.window_started();
 }
 
 /// Holds queued messages for an interface that takes them back, so that nobody sends one meanwhile,

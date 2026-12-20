@@ -253,6 +253,17 @@ fn save(
     // What another device changed may have something to send: a message it queued, or a plan to go
     // on after a usage limit that it cancelled.
     crate::sends::changed(app, &saved.written, saved.meta);
+    if let Some(records) = app.try_state::<crate::reply_record::Records>() {
+        records.arrived(&saved.written);
+    }
+    // A chat deleted on another device lets its CLI go here, and what its work held.
+    for chat in &saved.removed {
+        let (app, chat) = (app.clone(), chat.clone());
+        crate::runtime::spawn(async move {
+            let release = crate::requests::release(&app, &chat, true);
+            let _ = crate::panics::caught(release).await;
+        });
+    }
     let _ = app.emit(
         EVENT,
         Told {

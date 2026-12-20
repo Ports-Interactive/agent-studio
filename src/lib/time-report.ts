@@ -224,6 +224,7 @@ const waitsOnOthers = new Set([
   'mcp__agent_studio__await_background_tasks',
   'Wait for the computer',
   'Wait for a workflow run',
+  'Wait for chats',
 ]);
 
 const commandNames: Record<CommandKind, string> = {

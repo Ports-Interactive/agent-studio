@@ -10,6 +10,7 @@ use tokio::process::{Child, ChildStdin, Command};
 pub mod after_compaction;
 pub mod artifact_tool;
 pub mod background;
+pub mod chat_calls;
 pub mod claude_settings;
 pub mod codex_chat;
 pub mod codex_goals;
@@ -407,7 +408,7 @@ pub fn native_installations() -> Vec<CliInstallation> {
         })
         .collect()
 }
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct ProviderStatus {
     pub id: String,
     pub installed: bool,
@@ -1259,13 +1260,21 @@ impl RunRequest {
         if !self.uses_claude_visualizer() {
             return Vec::new();
         }
-        let [tools, visuals, files, questions, screens, reservations, workflows] =
+        let [tools, visuals, files, questions, screens, reservations, chats, workflows] =
             self.capability_sections(true);
         let mut parts = vec![format!("You are having a conversation in Agent Studio. Its earlier messages were just compacted into a summary, so the guidance its first message gave follows again. {tools} Format your response with Markdown where useful.")];
         parts.extend(
-            [visuals, files, questions, screens, reservations, workflows]
-                .into_iter()
-                .filter(|part| !part.is_empty()),
+            [
+                visuals,
+                files,
+                questions,
+                screens,
+                reservations,
+                chats,
+                workflows,
+            ]
+            .into_iter()
+            .filter(|part| !part.is_empty()),
         );
         if !self.agent.instructions.trim().is_empty() {
             parts.push(format!(
@@ -1280,7 +1289,7 @@ impl RunRequest {
         parts
     }
     fn capabilities(&self, studio_tools: bool) -> String {
-        let [tools, visuals, files, questions, screens, reservations, workflows] =
+        let [tools, visuals, files, questions, screens, reservations, chats, workflows] =
             self.capability_sections(studio_tools);
         if studio_tools {
             let text = [
@@ -1290,6 +1299,7 @@ impl RunRequest {
                 questions,
                 screens,
                 reservations,
+                chats,
                 workflows,
             ]
             .into_iter()
@@ -1318,9 +1328,9 @@ impl RunRequest {
         }
     }
     /// The guidance a chat agent starts with, by subject: tools, visuals, files, questions,
-    /// screens, reservations of the computer and workflows, each empty when the chat has none of
-    /// it.
-    fn capability_sections(&self, studio_tools: bool) -> [String; 7] {
+    /// screens, reservations of the computer, the chats it starts and workflows, each empty when
+    /// the chat has none of it.
+    fn capability_sections(&self, studio_tools: bool) -> [String; 8] {
         let tools = if self.tools_enabled() {
             // Every chat agent names its fences' languages, so the commands it gives can run in
             // a console. A Codex chat with Agent Studio's tools shows an artifact from a file, a
@@ -1379,6 +1389,12 @@ impl RunRequest {
         } else {
             ""
         };
+        // An orchestrator starts its agents as chats of its workflow.
+        let chats = if self.workflow_tools() && self.mission.is_none() {
+            chat_calls::GUIDANCE
+        } else {
+            ""
+        };
         [
             tools,
             visuals.into(),
@@ -1386,6 +1402,7 @@ impl RunRequest {
             questions.into(),
             screens.into(),
             reservations.into(),
+            chats.into(),
             workflows.into(),
         ]
     }

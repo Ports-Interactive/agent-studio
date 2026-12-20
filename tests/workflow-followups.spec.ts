@@ -439,6 +439,61 @@ test('a Command step runs its script with values as variables and hands on its o
   ]);
 });
 
+test('a Chat trigger leaves the chats an agent starts to the chat that started them', async ({
+  page,
+}) => {
+  test.slow();
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible({ timeout: 20_000 });
+  await savedWorkflow(
+    page,
+    'Releases',
+    (start) => [
+      { ...start, title: 'Chat', config: { trigger: 'chat', chat: { events: ['completed'] } } },
+      { key: 'ok', type: 'confirm', config: { question: 'Ship {{trigger.json.reply}}?' } },
+    ],
+    (start) => [{ source: start, target: 'ok' }],
+  );
+  await agentMode(page).click();
+  await page.getByLabel('Message', { exact: true }).fill('Fix the login and have it reviewed.');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect.poll(async () => (await requests(page)).length, { timeout: 20_000 }).toBe(2);
+  const mine = (await requests(page))[1];
+  await page.evaluate((call) => (window as any).emitTauriEvent('studio-workflow-call', call), {
+    id: crypto.randomUUID(),
+    runId: mine.runId,
+    conversationId: mine.conversationId,
+    connectionId: null,
+    tool: 'chat_start',
+    input: { title: 'Review of the diff', message: 'Review the diff.' },
+    mission: null,
+  });
+  await expect.poll(async () => (await requests(page)).length, { timeout: 20_000 }).toBe(3);
+  const review = (await requests(page))[2];
+  // The trigger fires on a change it sees: it must see each reply running before it ends.
+  await page.waitForTimeout(5_000);
+  await reply(page, review.runId, 'Two bugs.');
+  await page.waitForTimeout(6_000);
+  const runRows = page.locator('#conversation-panel-active .workflow-run-item');
+  await expect(runRows).toHaveCount(0);
+  // The chat goes on with what the review brought, and its trigger takes the end of that.
+  await reply(page, mine.runId, 'It is being reviewed.');
+  await expect.poll(async () => (await requests(page)).length, { timeout: 20_000 }).toBe(4);
+  const woken = (await requests(page))[3];
+  expect(woken.conversationId).toBe(mine.conversationId);
+  await page.waitForTimeout(5_000);
+  await reply(page, woken.runId, 'Fixed both.');
+  await expect(runRows).toHaveCount(1, { timeout: 20_000 });
+  await runRows.first().click();
+  const graph = page.locator('.workflow-main');
+  const history = graph.getByRole('button', { name: 'History', exact: true });
+  if ((await history.getAttribute('aria-pressed')) !== 'true') await history.click();
+  await expect(graph.getByRole('region', { name: 'Waiting for you' })).toContainText(
+    'Ship Fixed both.?',
+  );
+});
+
 test('a trigger that waits for its earlier run starts the next once that run ended', async ({
   page,
 }) => {

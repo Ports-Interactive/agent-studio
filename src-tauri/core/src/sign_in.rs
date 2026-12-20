@@ -74,11 +74,12 @@ pub type Notify = Arc<dyn Fn(&View) + Send + Sync>;
 /// Opens a sign-in page in the browser, reporting whether it could.
 pub type Open = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
-/// Tells this computer's windows about a sign-in that changed.
+/// Tells this computer's windows about a sign-in that changed, and the device that opened it.
 pub fn notifier(app: &crate::App) -> Notify {
     let app = app.clone();
     Arc::new(move |view: &View| {
         let _ = app.emit(EVENT, view);
+        crate::devices::signed(&app, view);
     })
 }
 

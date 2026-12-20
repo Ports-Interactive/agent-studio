@@ -12,6 +12,7 @@ pub mod cli_queries;
 pub mod cli_updates;
 pub mod console;
 pub mod context;
+pub mod devices;
 pub mod diagnostics;
 pub mod drafts;
 pub mod folder_icons;
@@ -41,6 +42,7 @@ pub mod relay;
 pub mod relay_sync;
 pub mod reply_feed;
 pub mod reply_record;
+pub mod requests;
 pub mod reservations;
 pub mod resources;
 pub mod retention;
@@ -51,6 +53,7 @@ pub mod screens;
 pub mod sends;
 pub mod sent;
 pub mod server;
+pub mod session;
 pub mod shared_context;
 pub mod shutdown;
 pub mod sign_in;
@@ -100,6 +103,7 @@ pub fn manage_states(app: &App) {
     app.manage(relay_sync::Sync::default());
     app.manage(reply_record::Records::default());
     app.manage(sends::Sends::default());
+    app.manage(devices::Devices::default());
     app.manage(usage::UsageState::default());
     app.manage(live_usage::LiveUsage::default());
     app.manage(background_work::Registry::default());
@@ -299,6 +303,8 @@ pub async fn release_owned_work(app: &App) {
             break;
         }
     }
+    // The devices whose replies these were hear that they stopped.
+    devices::settle(app, std::time::Duration::from_secs(5)).await;
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
 }
 

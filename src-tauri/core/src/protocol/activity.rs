@@ -165,7 +165,9 @@ impl ToolActivity {
             _ if self.is_rest() => Some(Wait::Rest),
             _ if self.operation.as_deref() == Some("pcWait") => Some(Wait::Held),
             // A workflow run's agents do the work the reply waits for.
-            _ if self.operation.as_deref() == Some("workflowWait") => Some(Wait::Agents),
+            _ if matches!(self.operation.as_deref(), Some("workflowWait" | CHAT_WAIT)) => {
+                Some(Wait::Agents)
+            }
             "hook" => Some(Wait::Hook),
             _ if self.command_run => Some(Wait::Command),
             _ => Some(Wait::Tool),
@@ -403,6 +405,61 @@ fn workflow_tool(tool: &mut ToolActivity, name: &str, input: &Value) {
             },
             id,
         );
+    }
+}
+/// A chat's wait for chats its agent started.
+const CHAT_WAIT: &str = "chatWait";
+/// A tool a chat's agent starts other chats with (`providers::chat_calls`), by its name without
+/// Claude's server prefix.
+fn chat_name(name: &str) -> Option<&str> {
+    let name = name.strip_prefix("mcp__agent_studio__").unwrap_or(name);
+    crate::providers::chat_calls::NAMES
+        .contains(&name)
+        .then_some(name)
+}
+/// What a call of one does. The chat it starts shows in the reply itself, so its row names it and
+/// its details say what it was asked and with which agent.
+fn chat_tool(tool: &mut ToolActivity, name: &str, input: &Value) {
+    use crate::providers::chat_calls as chats;
+    tool.name = match name {
+        chats::START => "Start a chat",
+        chats::WAIT => "Wait for chats",
+        chats::STOP => "Stop a chat",
+        chats::ACCOUNTS => "List accounts and models",
+        _ if field(input, "chat").is_none() => "List started chats",
+        _ => "Read a chat",
+    }
+    .into();
+    tool.operation = Some(
+        if name == chats::WAIT {
+            CHAT_WAIT
+        } else {
+            "chat"
+        }
+        .into(),
+    );
+    if let Some(title) = field(input, "title") {
+        tool.detail = Some(title);
+    }
+    for (key, label) in [
+        ("provider", "Provider"),
+        ("account", "Account"),
+        ("model", "Model"),
+        ("reasoning", "Reasoning"),
+        ("computer", "Computer"),
+        ("folder", "Folder"),
+        ("chat", "Chat"),
+        ("message", "Task"),
+    ] {
+        if let Some(value) = field(input, key) {
+            fact(tool, label, value);
+        }
+    }
+    if let Some(ids) = input["chats"].as_array() {
+        let ids: Vec<_> = ids.iter().filter_map(Value::as_str).collect();
+        if !ids.is_empty() {
+            fact(tool, "Chats", ids.join("\n"));
+        }
     }
 }
 /// What a reservation's release says of its measurement (`reservations`): its report's
@@ -652,6 +709,9 @@ impl ToolDecoder {
                 }
                 if let Some(pc) = pc_name(&name) {
                     pc_tool(&mut tool, pc, &item["arguments"]);
+                }
+                if let Some(chat) = chat_name(&name) {
+                    chat_tool(&mut tool, chat, &item["arguments"]);
                 }
                 if let Some(workflow) = workflow_name(&name) {
                     workflow_tool(&mut tool, workflow, &item["arguments"]);
@@ -1323,6 +1383,11 @@ impl ToolDecoder {
         }
         if let Some(pc) = pc_name(name) {
             pc_tool(&mut tool, pc, input);
+            self.publish(tool, out);
+            return;
+        }
+        if let Some(chat) = chat_name(name).filter(|_| name.starts_with("mcp__agent_studio__")) {
+            chat_tool(&mut tool, chat, input);
             self.publish(tool, out);
             return;
         }
@@ -2120,6 +2185,67 @@ mod tests {
             .facts
             .iter()
             .any(|f| f.label == "Message" && f.value == "Close the editor when you can."));
+    }
+    #[test]
+    fn starting_a_chat_names_it_and_waiting_for_it_waits_on_its_agents() {
+        let mut d = ToolDecoder::default();
+        for (id, name, input) in [
+            (
+                "start",
+                "mcp__agent_studio__chat_start",
+                json!({"title":"Review of the diff","message":"Read src/app.ts.","provider":"codex","reasoning":"high"}),
+            ),
+            (
+                "wait",
+                "mcp__agent_studio__chat_wait",
+                json!({"chats":["c1","c2"]}),
+            ),
+            ("list", "mcp__agent_studio__chat_read", json!({})),
+            ("read", "mcp__agent_studio__chat_read", json!({"chat":"c1"})),
+            ("stop", "mcp__agent_studio__chat_stop", json!({"chat":"c1"})),
+            ("accounts", "mcp__agent_studio__chat_accounts", json!({})),
+        ] {
+            d.decode("claude", &json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":id,"name":name,"input":input}]}}));
+        }
+        let names: Vec<&str> = d.tools.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Start a chat",
+                "Wait for chats",
+                "List started chats",
+                "Read a chat",
+                "Stop a chat",
+                "List accounts and models"
+            ]
+        );
+        assert_eq!(d.tools[0].detail(), Some("Review of the diff"));
+        for (label, value) in [
+            ("Task", "Read src/app.ts."),
+            ("Provider", "codex"),
+            ("Reasoning", "high"),
+        ] {
+            assert!(
+                d.tools[0]
+                    .facts
+                    .iter()
+                    .any(|f| f.label == label && f.value == value),
+                "{label}"
+            );
+        }
+        // Its time is that of the agents it waits for.
+        assert_eq!(d.tools[1].operation.as_deref(), Some("chatWait"));
+        assert_eq!(d.tools[1].wait(), Some(Wait::Agents));
+        assert!(d.tools[1]
+            .facts
+            .iter()
+            .any(|f| f.label == "Chats" && f.value == "c1\nc2"));
+        assert_eq!(d.tools[3].wait(), Some(Wait::Tool));
+        // A Codex chat's call reads the same.
+        let mut codex = ToolDecoder::default();
+        let started = codex.codex_server(&json!({"method":"item/started","params":{"threadId":"root","turnId":"turn","item":{"type":"dynamicToolCall","id":"call","tool":"chat_start","arguments":{"title":"Review of the diff","message":"Read it."},"status":"inProgress"}}}), "root");
+        assert_eq!(started[0].name, "Start a chat");
+        assert_eq!(started[0].detail(), Some("Review of the diff"));
     }
     #[test]
     fn a_wait_for_a_workflow_run_reads_as_one_and_waits_on_its_agents() {

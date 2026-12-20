@@ -34,6 +34,7 @@ The rules of each part of the app are in `.claude/rules/`, a file for each area 
 - `rewind-fork-import.md`: Rewind, Undo edits, Fork conversation and Import chats.
 - `steering-and-background-work.md`: steering, background work and Monitors, await_background_tasks, Claude Code's native workflows.
 - `peer-messages.md`: Claude Code's messages between sessions, and the turns a parked CLI begins by itself, as replies.
+- `started-chats.md`: chats an agent starts with chat_start, under the chat that started them: their rows, alerts, waits and wake-ups.
 - `subagents-and-side-panels.md`: the sub-agent panel and side panels that stay with their chat.
 - `work-history.md`: live activity, Work history, tool calls and results, reasoning, hooks, Files edited, Memories and the reply footer.
 - `questions-and-plan-mode.md`: question tools, MCP elicitation forms, Plan/Build mode and proposed plans.
@@ -52,6 +53,7 @@ The rules of each part of the app are in `.claude/rules/`, a file for each area 
 - `notifications.md`: desktop alerts, the chime, pending badges and phone pushes.
 - `viewer.md`: the Viewer (PWA): its storage, light chats, pairing and installation.
 - `sync.md`: relay connections, sync, conflicts and private workspaces.
+- `devices.md`: the app answering the other devices: its heartbeat and the requests they send this computer.
 - `storage.md`: the saved workspace, one file per chat, light chats, the relay's files and memory.
 - `desktop-window.md`: Windows startup, the tray, Shut down when chats finish, window recovery, calls sent twice and panics.
 - `updates-and-deployment.md`: app and CLI updates, releases, About, the VPS updater and the server host.

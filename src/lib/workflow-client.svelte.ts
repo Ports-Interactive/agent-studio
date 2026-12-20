@@ -84,6 +84,7 @@ import {
 } from './workflow-watch';
 import { workflowRoles, type WorkflowChats } from './app-sends';
 import type { Schedule } from './workflow-model';
+import { isChatTool } from './chat-tools';
 import type { QuestionAnswer } from './questions';
 
 /**
@@ -171,6 +172,13 @@ export type WorkflowOptions = {
   drives: boolean;
   /** Shows an alert a run raised, once per device. */
   alert?: (summary: WorkflowSummary, alert: RunAlert) => void;
+  /** Answers the calls by which chats' agents start other chats (src/lib/chat-calls.ts). */
+  chatCall?: (call: WorkflowCall) => Promise<void>;
+  /**
+   * The chats at work for the chat whose agent started them, whose replies no Chat trigger takes
+   * for ones of yours, as it leaves the chats of workflows out unless told otherwise.
+   */
+  startedChats?: () => Iterable<string>;
 };
 
 export type OpenDoc = {
@@ -1213,7 +1221,9 @@ export class WorkflowClient {
         host,
         watched,
         summaries.filter((s) => s.kind === 'run'),
-        this.chats,
+        watched.some((s) => s.triggers.some((trigger) => trigger.kind === 'chat'))
+          ? new Set([...this.chats, ...(this.options.startedChats?.() ?? [])])
+          : this.chats,
       ),
     ];
     for (const fire of fires) {
@@ -1556,6 +1566,7 @@ export class WorkflowClient {
   /** Answers a workflow tool call of a reply this computer runs. */
   async answer(call: WorkflowCall) {
     await this.firstPass;
+    if (isChatTool(call.tool) && this.options.chatCall) return this.options.chatCall(call);
     const host = this.options.host();
     // A wait for a run's end is answered once it has ended, however long that takes.
     const waited = call.tool === 'workflow_status' ? statusWait(call.input) : undefined;

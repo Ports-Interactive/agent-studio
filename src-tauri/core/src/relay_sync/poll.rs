@@ -14,7 +14,7 @@ use crate::{relay, App};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{atomic::Ordering, Arc};
 use std::time::{Duration, Instant};
 
 /// How much one upload carries before the rest goes in the next, in bytes of JSON.
@@ -347,7 +347,10 @@ fn dead_run(app: &App, fleet: &Value, host: &str, conversation: &Value, message:
         .lock()
         .map(|active| active.contains_key(run))
         .unwrap_or(true);
-    !active && runs.2.get(run).is_none()
+    let asked = app
+        .try_state::<crate::devices::Devices>()
+        .is_some_and(|devices| devices.holds(run));
+    !active && runs.2.get(run).is_none() && !asked
 }
 
 /// What a poll looks at, given what each side reports (`involvedChats` in incremental-sync.ts).
@@ -491,10 +494,23 @@ pub(super) async fn poll(app: &App, sync: &Sync, urgent: bool) -> Result<Outcome
             fresh.start(&app_copy, link, restoring).map(|()| fresh)
         })
         .await
-        .map_err(|_| UNREADABLE)??;
-        *poller = started;
+        .map_err(|_| UNREADABLE)?;
+        if started.is_err() {
+            sync.verified.store(0, Ordering::SeqCst);
+        }
+        *poller = started?;
+        // The relay holds this computer's workspace, so it may hear of it from here on, however
+        // long this poll takes (devices.rs).
+        sync.verified.store(generation, Ordering::SeqCst);
     }
     let result = run(app, sync, &mut poller, &relay, urgent, &mut outcome).await;
+    match &result {
+        Ok(()) if !outcome.whole => sync.verified.store(generation, Ordering::SeqCst),
+        // A relay without per-conversation revisions is the window's to speak to.
+        Ok(()) => sync.verified.store(0, Ordering::SeqCst),
+        Err(error) if error == RELAY_REPLACED => sync.verified.store(0, Ordering::SeqCst),
+        Err(_) => {}
+    }
     sync.settle();
     result.map(|()| {
         outcome.left = poller.left;

@@ -82,9 +82,16 @@ const HELD_BACK: &[&str] = &[
     "pc_land",
     "pc_stop",
     "chat_message",
+    "chat_start",
+    "chat_read",
+    "chat_stop",
+    "chat_accounts",
     // Loaded in a chat that begins in Persistent mode, whose agent calls it before every rest.
     UP_NEXT,
 ];
+/// chat_wait is held back with them where the thread calls it from a cell: a thread that calls
+/// Agent Studio's waits directly has it loaded beside pc_wait (`WAITS_NAMESPACE`).
+const HELD_BACK_UNLESS_DIRECT: &str = super::chat_calls::WAIT;
 /// The workflow tools held back too, except for an orchestrator, whose work they are.
 const HELD_BACK_WORKFLOW: &[&str] = &[
     "workflow_list",
@@ -99,14 +106,14 @@ const HELD_BACK_WORKFLOW: &[&str] = &[
 const HELD_BACK_UNLESS_ASSISTANT: &[&str] = &["workflow_read", "workflow_save"];
 /// The namespace of the tools held back, as Claude Code names Agent Studio's MCP server.
 pub const NAMESPACE: &str = "agent_studio";
-const NAMESPACE_DESCRIPTION: &str = "Agent Studio's tools for showing the user a page as an artifact, comparing images and 3D models side by side, saving and opening screens, calling the MCP servers of this computer's other places, reserving this computer for performance measurements and coordinating with the other chats on it, building and running workflows, and telling the user what comes next while you sleep in Persistent mode.";
+const NAMESPACE_DESCRIPTION: &str = "Agent Studio's tools for showing the user a page as an artifact, comparing images and 3D models side by side, saving and opening screens, calling the MCP servers of this computer's other places, reserving this computer for performance measurements and coordinating with the other chats on it, starting chats with other agents, models and accounts, building and running workflows, and telling the user what comes next while you sleep in Persistent mode.";
 
 /// The namespace of Agent Studio's waits, which a Codex that takes the flag offers outside code
 /// mode (`codex_gate::direct_waits_flag`): its model calls them as tools of their own, and its
 /// turn waits for the answer, as a Claude chat's does (requested 2026-12-16). A thread keeps the
 /// tools it started with, so a chat begun before calls `pc_wait` from a cell as it did.
 pub const WAITS_NAMESPACE: &str = "agent_studio_waits";
-const WAITS_DESCRIPTION: &str = "Agent Studio's wait for this computer, which returns once what it waits for comes, however long that takes.";
+const WAITS_DESCRIPTION: &str = "Agent Studio's waits, for this computer and for chats you started, which return once what they wait for comes, however long that takes.";
 
 /// Whether a dynamic tool call comes from a tool Agent Studio registered: one of its own, or one
 /// in `NAMESPACE` or `WAITS_NAMESPACE`. A chat begun before 2026-11-19 keeps its tools outside
@@ -124,6 +131,8 @@ pub fn held_back_guidance(request: &RunRequest) -> String {
         .filter(|tool| tool["type"] == "namespace" && tool["name"] == NAMESPACE)
         .flat_map(|tool| tool["tools"].as_array().cloned().unwrap_or_default())
         .filter_map(|tool| tool["name"].as_str().map(String::from))
+        // Loaded where the thread calls it directly, and named by chat_start where it is not.
+        .filter(|name| name != HELD_BACK_UNLESS_DIRECT)
         .collect();
     match names.split_last() {
         None => String::new(),
@@ -133,7 +142,7 @@ pub fn held_back_guidance(request: &RunRequest) -> String {
 }
 
 /// The tools Agent Studio itself answers in a Codex chat. With `direct_waits`, its app-server
-/// offers `WAITS_NAMESPACE` outside code mode, where `pc_wait` goes.
+/// offers `WAITS_NAMESPACE` outside code mode, where `pc_wait` and `chat_wait` go.
 fn dynamic_tools(request: &RunRequest, direct_waits: bool) -> Vec<Value> {
     let mut tools = vec![
         plan_tool(),
@@ -147,25 +156,36 @@ fn dynamic_tools(request: &RunRequest, direct_waits: bool) -> Vec<Value> {
     tools.extend(crate::screens::tools::codex_tools());
     // A saved conversation can reserve this computer for a measurement (reservations.rs).
     if request.conversation_id.is_some() && request.tools_enabled() {
-        let reservations = crate::reservations::tools::codex_tools(direct_waits);
-        let (waits, others): (Vec<Value>, Vec<Value>) = reservations
-            .into_iter()
-            .partition(|tool| direct_waits && tool["name"] == crate::reservations::tools::WAIT);
-        tools.extend(others);
-        if !waits.is_empty() {
-            tools.push(json!({"type":"namespace","name":WAITS_NAMESPACE,"description":WAITS_DESCRIPTION,"tools":waits}));
-        }
+        tools.extend(crate::reservations::tools::codex_tools(direct_waits));
     }
     let orchestrator = request.mission.is_some();
     tools.extend(super::workflow_calls::codex_tools(
         request.workflow_tools(),
         orchestrator,
     ));
+    let waits: Vec<Value> = if direct_waits {
+        let direct = [crate::reservations::tools::WAIT, HELD_BACK_UNLESS_DIRECT];
+        let (waits, mut others): (Vec<Value>, Vec<Value>) = tools
+            .into_iter()
+            .partition(|tool| direct.contains(&tool["name"].as_str().unwrap_or_default()));
+        for tool in &mut others {
+            if tool["name"] == super::chat_calls::START {
+                let said = tool["description"].as_str().unwrap_or_default();
+                let all = format!("{said}{}", super::chat_calls::CODEX_DIRECT_WAIT);
+                tool["description"] = json!(all);
+            }
+        }
+        tools = others;
+        waits
+    } else {
+        vec![]
+    };
     let assistant = request.workflow_assistant || orchestrator;
     let (held, mut tools): (Vec<Value>, Vec<Value>) = tools.into_iter().partition(|tool| {
         let name = tool["name"].as_str().unwrap_or_default();
         let used_often = name == UP_NEXT && request.agent.persists();
         (HELD_BACK.contains(&name) && !used_often)
+            || name == HELD_BACK_UNLESS_DIRECT
             || (!orchestrator && HELD_BACK_WORKFLOW.contains(&name))
             || (!assistant && HELD_BACK_UNLESS_ASSISTANT.contains(&name))
     });
@@ -176,6 +196,9 @@ fn dynamic_tools(request: &RunRequest, direct_waits: bool) -> Vec<Value> {
             tool
         })
         .collect();
+    if !waits.is_empty() {
+        tools.push(json!({"type":"namespace","name":WAITS_NAMESPACE,"description":WAITS_DESCRIPTION,"tools":waits}));
+    }
     if !held.is_empty() {
         tools.push(json!({"type":"namespace","name":NAMESPACE,"description":NAMESPACE_DESCRIPTION,"tools":held}));
     }
@@ -576,7 +599,7 @@ pub async fn run(
     let mut goal_wait: Option<tokio::time::Instant> = None;
     let mut goal_turns = 0u64;
     let mut last_goal: Option<super::codex_goals::GoalSnapshot> = None;
-    // What other chats write to this one, which ends its wait for a workflow run's end.
+    // What other chats write to this one, which ends its wait for a workflow run's or a chat's end.
     let mut mail = questions.pc.as_ref().map(|pc| pc.mail());
     loop {
         let only_waits = questions.workflow.waits();
@@ -678,7 +701,7 @@ pub async fn run(
             _ = async { match mail.as_mut() { Some(mail) => mail.arrives().await, None => std::future::pending().await } }, if (only_waits || resting) && !cancelling => {
                 let Some(messages) = mail.as_ref().and_then(|mail| mail.take()) else { continue };
                 if !resting {
-                    questions.workflow.end_waits(&format!("{}\n\n{messages}", super::workflow_calls::WAIT_ENDED_BY_MESSAGE));
+                    questions.workflow.end_waits(super::workflow_calls::Writer::Chat, Some(&messages));
                     continue;
                 }
                 // A resting agent makes no call to read it with until its rest ends, which can be
@@ -705,13 +728,13 @@ pub async fn run(
                     let accepted = value["result"]["turnId"] == turn && value.get("error").is_none();
                     if kind == Kind::Answer {
                         if let Some(delivery) = answers.remove(&id) {
-                            if accepted { questions.workflow.end_waits(super::workflow_calls::WAIT_INTERRUPTED); }
+                            if accepted { questions.workflow.end_waits(super::workflow_calls::Writer::User, None); }
                             questions.delivered(delivery, if accepted { Ok(()) } else { Err("Codex did not take this answer. Send it again, or write it as a message.".into()) });
                         }
                         continue;
                     }
                     if kind == Kind::Note {
-                        if accepted { questions.workflow.end_waits(super::workflow_calls::WAIT_ENDED_BY_MESSAGE); }
+                        if accepted { questions.workflow.end_waits(super::workflow_calls::Writer::Chat, None); }
                         continue;
                     }
                     if kind == Kind::Steer {
@@ -720,7 +743,7 @@ pub async fn run(
                             else { Err("Codex did not accept steering for this reply. It may have ended, or this CLI version may not support steering.".into()) };
                             // The model reads it once the running call returns: a wait for a
                             // workflow run ends.
-                            if result.is_ok() { questions.workflow.end_waits(super::workflow_calls::WAIT_INTERRUPTED); }
+                            if result.is_ok() { questions.workflow.end_waits(super::workflow_calls::Writer::User, None); }
                             questions.steering.delivered(delivery, result);
                         }
                         continue;
@@ -932,6 +955,7 @@ pub async fn run(
                 questions.elicitation.observe(&value, Some(&thread));
                 // A wait Codex gave up, or one its agent went on working beside, ends.
                 if let Some(pc) = &questions.pc { pc.codex_seen(&value); }
+                questions.workflow.codex_seen(&value);
                 // This turn's lines alone tell what the reply's model does.
                 if value["params"]["turnId"].as_str().is_none_or(|id| id == turn) {
                     if let Some(channel) = channel { channel.time(|ledger| ledger.codex(&value, &thread)); }
@@ -1553,9 +1577,15 @@ mod tests {
         let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"conversationId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"","reasoning":"","instructions":""},"messages":[{"role":"user","text":"hi"}]})).unwrap();
         let (held, loaded) = split(dynamic_tools(&request, false));
         // Every tool held back is one the chat has, so a renamed tool fails here.
+        let cell = &[HELD_BACK_UNLESS_DIRECT][..];
         assert_eq!(
             held,
-            sorted(&[HELD_BACK, HELD_BACK_WORKFLOW, HELD_BACK_UNLESS_ASSISTANT])
+            sorted(&[
+                HELD_BACK,
+                HELD_BACK_WORKFLOW,
+                HELD_BACK_UNLESS_ASSISTANT,
+                cell
+            ])
         );
         // The ones replies use often stay loaded, and pc_wait, which a command the gate refuses
         // names.
@@ -1573,7 +1603,7 @@ mod tests {
         let mut assistant = request.clone();
         assistant.workflow_assistant = true;
         let (held, loaded) = split(dynamic_tools(&assistant, false));
-        assert_eq!(held, sorted(&[HELD_BACK, HELD_BACK_WORKFLOW]));
+        assert_eq!(held, sorted(&[HELD_BACK, HELD_BACK_WORKFLOW, cell]));
         assert!(HELD_BACK_UNLESS_ASSISTANT
             .iter()
             .all(|name| loaded.contains(&name.to_string())));
@@ -1583,7 +1613,13 @@ mod tests {
             role: "orchestrator".into(),
         });
         let (held, loaded) = split(dynamic_tools(&request, false));
-        assert_eq!(held, sorted(&[HELD_BACK]));
+        // It starts its agents with dynamic_spawn, so it has none of the tools that start chats.
+        let others: Vec<&str> = HELD_BACK
+            .iter()
+            .copied()
+            .filter(|name| !super::super::chat_calls::NAMES.contains(name))
+            .collect();
+        assert_eq!(held, sorted(&[&others]));
         assert!(HELD_BACK_WORKFLOW
             .iter()
             .chain(HELD_BACK_UNLESS_ASSISTANT)
@@ -1603,10 +1639,15 @@ mod tests {
                 .find(|t| t["type"] == "namespace" && t["name"] == name)
                 .cloned()
         };
-        // pc_wait alone, loaded, in the namespace its app-server offers outside code mode.
+        // pc_wait and chat_wait alone, loaded, in the namespace its app-server offers outside
+        // code mode.
         let waits = namespace(WAITS_NAMESPACE).expect("the waits' namespace");
-        assert_eq!(tool_names(waits["tools"].as_array().unwrap()), ["pc_wait"]);
+        assert_eq!(
+            tool_names(waits["tools"].as_array().unwrap()),
+            ["chat_wait", "pc_wait"]
+        );
         let wait = &waits["tools"][0];
+        assert_eq!(wait["name"], "pc_wait");
         assert_eq!(wait["type"], "function");
         assert_eq!(wait["deferLoading"], false);
         // Its call waits as a Claude chat's does, and reads as Claude's tool reads.
@@ -1618,8 +1659,25 @@ mod tests {
         // Nowhere else: not among the tools loaded at the top, nor among those held back.
         assert!(!tools.iter().any(|t| t["name"] == "pc_wait"));
         let held = namespace(NAMESPACE).unwrap();
-        assert!(!tool_names(held["tools"].as_array().unwrap()).contains(&"pc_wait".to_string()));
+        assert!(!tool_names(held["tools"].as_array().unwrap())
+            .iter()
+            .any(|name| name == "pc_wait" || name == "chat_wait"));
         assert!(!held_back_guidance(&request).contains("pc_wait"));
+        // chat_start says where to find the wait for what it starts, which no script reaches.
+        let start = |tools: &Value| {
+            tools
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["name"] == "chat_start")
+                .and_then(|t| t["description"].as_str())
+                .unwrap()
+                .contains("agent_studio_waits.chat_wait")
+        };
+        assert!(start(&held["tools"]));
+        let cells = dynamic_tools(&request, false);
+        let cells = cells.iter().find(|t| t["name"] == NAMESPACE).unwrap();
+        assert!(!start(&cells["tools"]));
         // Its calls are Agent Studio's own.
         assert!(own_namespace(&json!(WAITS_NAMESPACE)));
         // A new thread takes them; a process without the flag keeps pc_wait loaded at the top,
@@ -1647,7 +1705,9 @@ mod tests {
             held.starts_with("compare_files, show_artifact, update_up_next, save_screen, "),
             "{held}"
         );
-        assert!(held.contains(" and dynamic_start wait in your tool search, under agent_studio"));
+        assert!(held.contains(
+            "dynamic_start, chat_start, chat_read, chat_stop and chat_accounts wait in your tool search, under agent_studio"
+        ));
         assert!(held.contains("workflow_read, workflow_save, "));
         assert!(held.contains("read the description of the one you need"));
         assert!(request.guidance().contains(&held));

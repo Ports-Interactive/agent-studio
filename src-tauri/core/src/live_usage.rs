@@ -162,6 +162,12 @@ impl LiveUsage {
             account.is_some() && last.is_none_or(|last| last == account)
         })
     }
+    /// What a line of an account's chat process would report, for a test.
+    #[cfg(test)]
+    pub(crate) fn reported(&self, connection: &str, provider: &str, value: &Value) {
+        self.update(connection, provider, value, crate::usage::now())
+            .expect("a reading");
+    }
     fn update(&self, connection: &str, provider: &str, value: &Value, at: u64) -> Option<Update> {
         if uuid::Uuid::parse_str(connection).is_err() {
             return None;
@@ -295,6 +301,12 @@ pub fn observer(app: &crate::App, provider: &str) -> Option<crate::pool::OutputO
         if let Some(update) = state.observe(&profile, &provider, &value, crate::usage::now()) {
             app.state::<crate::usage::UsageState>()
                 .invalidate(&profile.id);
+            // Another login, or none, which a check of the account then finds (devices/checks.rs).
+            if update.account_changed == update.revision {
+                app.state::<crate::sends::Sends>()
+                    .accounts
+                    .doubted(&profile.id);
+            }
             let _ = app.emit("studio-account-update", update);
         }
     }))

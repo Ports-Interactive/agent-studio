@@ -138,7 +138,7 @@
   ];
   const subchatsShown: { id: SubchatsShown; name: string }[] = [
     { id: 'all', name: 'All' },
-    { id: 'workflows', name: 'Workflows' },
+    { id: 'workflows', name: 'Chats' },
     { id: 'off', name: 'Off' },
   ];
   const cornerSizes = [

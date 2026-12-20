@@ -18,7 +18,7 @@
 //! devices' copies of one reply merge by (`relay_sync::chats::merge_reply`), so a window's copy,
 //! which never holds more than the app's, takes nothing from the record (`settle`).
 pub mod apply;
-mod refinements;
+pub(crate) mod refinements;
 
 #[cfg(test)]
 mod differential_tests;
@@ -37,6 +37,8 @@ use std::{
 /// How long a change that only moved a running call's time on may wait to be saved, as the window
 /// published such changes every 15 seconds.
 const QUIET: Duration = Duration::from_secs(15);
+/// How long the record of a reply that ended before its chat held it waits for the chat.
+const UNPLACED: Duration = Duration::from_secs(5 * 60);
 /// The pace of streamed changes: at least this long between saves of a reply's chat.
 const STREAMED_LEAST: u64 = 1_000;
 /// And at most this long.
@@ -172,6 +174,49 @@ impl Records {
         {
             running.remove(&record.run);
         }
+    }
+
+    /// Chats the sync just saved: a reply another device asked for may have begun, or even ended,
+    /// before the chat that device published it in came here.
+    pub(crate) fn arrived(&self, chats: &[String]) {
+        for record in chats.iter().flat_map(|chat| self.live_in(chat)) {
+            if lock(&record.state).message.is_none() {
+                crate::runtime::spawn(async move {
+                    record.save().await;
+                    let ended = {
+                        let state = lock(&record.state);
+                        state.message.is_some() && state.ended_at.is_some()
+                    };
+                    // A window follows a reply that goes on, and took this one as the device left
+                    // it.
+                    if ended {
+                        let told = crate::relay_sync::Told {
+                            chats: vec![record.chat.clone()],
+                            ..Default::default()
+                        };
+                        let _ = record.app.emit(crate::relay_sync::EVENT, told);
+                    }
+                });
+            }
+        }
+    }
+
+    /// Keeps the record of a reply that ended before its chat held it, for a while.
+    fn unplaced(&self, record: &Arc<Record>) {
+        lock(&self.late).insert(record.run.clone(), record.clone());
+        let record = record.clone();
+        crate::runtime::spawn(async move {
+            tokio::time::sleep(UNPLACED).await;
+            if let Some(records) = record.app.try_state::<Records>() {
+                let mut late = lock(&records.late);
+                let kept = late
+                    .get(&record.run)
+                    .is_some_and(|held| Arc::ptr_eq(held, &record));
+                if kept && lock(&record.state).message.is_none() {
+                    late.remove(&record.run);
+                }
+            }
+        });
     }
 
     /// Saves what the running reply `run` recorded until now, for a message that takes it over and
@@ -540,6 +585,9 @@ impl Record {
         }
         self.save().await;
         if let Some(records) = self.app.try_state::<Records>() {
+            if lock(&self.state).message.is_none() {
+                records.unplaced(self);
+            }
             records.ended(self);
         }
     }
@@ -643,7 +691,7 @@ pub fn start(
 }
 
 /// Whether a text is a UUID as zod's `uuid()` reads one.
-fn is_uuid(text: &str) -> bool {
+pub(crate) fn is_uuid(text: &str) -> bool {
     static UUID: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     UUID.get_or_init(|| {
         regex::Regex::new(

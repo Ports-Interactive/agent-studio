@@ -8,7 +8,7 @@
 // three copies it was given, what its computer-dependent questions answered and what it gave,
 // and puts the file back as it was however the run ends.
 import { execFileSync } from 'node:child_process';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createReadStream, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const out = resolve(process.argv[2] ?? '');
@@ -68,5 +68,7 @@ try {
 } finally {
   writeFileSync(file, original);
 }
-const cases = readFileSync(out, 'utf8').split('\n').filter(Boolean).length;
+// Read in parts: some cases hold 100 MB, so the file passes what one string can hold.
+let cases = 0;
+for await (const part of createReadStream(out)) for (const byte of part) if (byte === 10) cases++;
 console.log(`${cases} merges recorded in ${out}`);

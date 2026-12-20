@@ -2797,6 +2797,7 @@ async fn installed_claude_answers_workflow_tools_through_the_window() {
         emit: Arc::new(move |call: &Call| {
             let _ = calls.send(call.clone());
         }),
+        reads: None,
     }));
     let window = {
         let hub = hub.clone();

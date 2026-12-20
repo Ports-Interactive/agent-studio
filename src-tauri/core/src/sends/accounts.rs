@@ -1,9 +1,11 @@
-//! What the app knows of the accounts its chats reply on: whether each can take a message now, and
-//! how its CLI names its models. The window knew both alone until ticket 5 of
-//! docs/RUST-MIGRATION.md, so a queued message could go only while one was open.
+//! What the app knows of the accounts its chats reply on: whether each can take a message now, how
+//! its CLI names its models, and how each was last found, which the other devices read
+//! (devices/presence.rs). The window knew it all alone until tickets 5 and 6 of
+//! docs/RUST-MIGRATION.md, so a queued message could go, and another device reach this computer's
+//! accounts, only while one was open.
 use crate::{models::ModelInfo, providers::ProviderStatus, App};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
@@ -20,6 +22,65 @@ pub struct Accounts {
     checked: Mutex<HashMap<String, (bool, Instant)>>,
     /// The models each account's CLI last listed, by id, with their names.
     names: Mutex<HashMap<String, HashMap<String, String>>>,
+    /// How each account was last found, by connection.
+    statuses: Mutex<HashMap<String, Status>>,
+    /// The accounts whose status may have changed since it was found, and since when.
+    doubted: Mutex<HashMap<String, Instant>>,
+    /// The accounts being checked now.
+    checking: Mutex<HashSet<String>>,
+}
+
+/// An account as it was last found.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Status {
+    pub installed: bool,
+    pub auth: String,
+    pub detail: String,
+    pub version: Option<String>,
+    /// When it was found so.
+    pub at: Instant,
+}
+
+/// A check of an account, which no other begins meanwhile unless it is asked for.
+struct Check<'a> {
+    accounts: &'a Accounts,
+    connection: &'a str,
+    began: Instant,
+}
+
+impl Check<'_> {
+    fn found(&self, status: &Result<ProviderStatus, String>) {
+        let found = match status {
+            Ok(status) => Status {
+                installed: status.installed,
+                auth: status.auth.clone(),
+                detail: status.detail.clone(),
+                version: status.version.clone(),
+                at: Instant::now(),
+            },
+            Err(error) => Status {
+                installed: false,
+                auth: "unknown".into(),
+                detail: error.clone(),
+                version: None,
+                at: Instant::now(),
+            },
+        };
+        lock(&self.accounts.statuses).insert(self.connection.to_owned(), found);
+        let mut doubted = lock(&self.accounts.doubted);
+        if doubted
+            .get(self.connection)
+            .is_some_and(|since| *since <= self.began)
+        {
+            doubted.remove(self.connection);
+        }
+    }
+}
+
+impl Drop for Check<'_> {
+    fn drop(&mut self) {
+        lock(&self.accounts.checking).remove(self.connection);
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -68,6 +129,63 @@ impl Accounts {
         lock(&self.names).clear();
     }
 
+    fn check<'a>(&'a self, connection: &'a str) -> Check<'a> {
+        lock(&self.checking).insert(connection.to_owned());
+        Check {
+            accounts: self,
+            connection,
+            began: Instant::now(),
+        }
+    }
+
+    /// How an account was last found, once it was.
+    pub fn status(&self, connection: &str) -> Option<Status> {
+        lock(&self.statuses).get(connection).cloned()
+    }
+
+    /// Since when an account's status may have changed, and whether a check of it is under way.
+    pub fn doubt(&self, connection: &str) -> (Option<Instant>, bool) {
+        (
+            lock(&self.doubted).get(connection).copied(),
+            lock(&self.checking).contains(connection),
+        )
+    }
+
+    /// Something may have changed this account's status, such as an update of its CLI or a usage
+    /// reading that could not renew its login: it is checked again (devices/checks.rs).
+    pub fn doubted(&self, connection: &str) {
+        lock(&self.doubted)
+            .entry(connection.to_owned())
+            .or_insert_with(Instant::now);
+    }
+
+    /// What a reply's end says of its account, as the window keeps it of its own replies.
+    pub fn replied(&self, connection: Option<&str>, result: &Result<String, String>) {
+        let says = match result {
+            Ok(status) if status == "complete" => (
+                "ready",
+                Some("Connection verified by a completed response."),
+            ),
+            Err(error) if error.contains("login needs attention") => (
+                "login",
+                Some("Sign in through the CLI, then send another message."),
+            ),
+            Err(error) if error.contains("Gemini connection could not be verified") => {
+                ("unknown", None)
+            }
+            _ => return,
+        };
+        let mut statuses = lock(&self.statuses);
+        let Some(status) = connection.and_then(|connection| statuses.get_mut(connection)) else {
+            return;
+        };
+        status.auth = says.0.into();
+        if let Some(detail) = says.1 {
+            status.detail = detail.into();
+        }
+        status.at = Instant::now();
+    }
+
     /// A model's name as its account's CLI last listed it.
     pub fn name(&self, provider: &str, connection: Option<&str>, model: &str) -> Option<String> {
         lock(&self.names)
@@ -90,9 +208,26 @@ pub async fn ready(app: &App, provider: &str, connection: Option<&str>) -> bool 
     status.installed && status.auth == "ready"
 }
 
-/// Asks an account's CLI whether it is installed and signed in, for Connections and for a message
-/// that waits to be sent on it.
+/// Asks an account's CLI whether it is installed and signed in, for Connections, for the other
+/// devices and for a message that waits to be sent on it.
 pub async fn check(
+    app: &App,
+    provider: &str,
+    connection: Option<&str>,
+) -> Result<ProviderStatus, String> {
+    let sends = app.try_state::<super::Sends>();
+    let checking = sends
+        .as_ref()
+        .zip(connection)
+        .map(|(sends, connection)| sends.inner().accounts.check(connection));
+    let status = ask(app, provider, connection).await;
+    if let Some(checking) = checking {
+        checking.found(&status);
+    }
+    status
+}
+
+async fn ask(
     app: &App,
     provider: &str,
     connection: Option<&str>,
@@ -163,6 +298,56 @@ mod tests {
         lock(&accounts.checked).insert("claude:two".into(), (false, minute));
         assert_eq!(accounts.known("claude", Some("one")), None);
         assert_eq!(accounts.known("claude", Some("two")), None);
+    }
+
+    #[test]
+    fn an_account_is_known_as_it_was_last_found() {
+        let accounts = Accounts::default();
+        let status = |auth: &str| {
+            Ok(ProviderStatus {
+                id: "claude".into(),
+                installed: true,
+                version: Some("2.1.353".into()),
+                auth: auth.into(),
+                detail: "Signed in.".into(),
+                location: None,
+                account: None,
+                sharing: None,
+                sharing_permission: false,
+            })
+        };
+        assert_eq!(accounts.status("one"), None);
+        // What a reply says adds nothing to an account no check found.
+        accounts.replied(Some("one"), &Ok("complete".into()));
+        assert_eq!(accounts.status("one"), None);
+        {
+            let check = accounts.check("one");
+            assert_eq!(accounts.doubt("one"), (None, true));
+            check.found(&status("login"));
+        }
+        assert_eq!(accounts.doubt("one"), (None, false));
+        assert_eq!(accounts.status("one").unwrap().auth, "login");
+        accounts.replied(Some("one"), &Ok("complete".into()));
+        let found = accounts.status("one").unwrap();
+        assert_eq!(found.auth, "ready");
+        assert_eq!(found.version.as_deref(), Some("2.1.353"));
+        accounts.replied(Some("one"), &Ok("cancelled".into()));
+        accounts.replied(Some("one"), &Err("Provider overloaded".into()));
+        assert_eq!(accounts.status("one").unwrap().auth, "ready");
+        accounts.replied(Some("one"), &Err("Claude login needs attention".into()));
+        assert_eq!(accounts.status("one").unwrap().auth, "login");
+        // A check that began before something changed leaves the doubt to the next one.
+        let check = accounts.check("one");
+        std::thread::sleep(Duration::from_millis(5));
+        accounts.doubted("one");
+        check.found(&status("ready"));
+        drop(check);
+        assert!(accounts.doubt("one").0.is_some());
+        std::thread::sleep(Duration::from_millis(5));
+        accounts.check("one").found(&Err("Claude is gone".into()));
+        assert_eq!(accounts.doubt("one"), (None, false));
+        let found = accounts.status("one").unwrap();
+        assert!(!found.installed && found.auth == "unknown" && found.detail == "Claude is gone");
     }
 
     #[test]

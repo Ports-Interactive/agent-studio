@@ -72,7 +72,8 @@ impl Runs {
     /// conversation admits a single reply or file Undo, and a stopped one keeps its place
     /// until its process has exited and released the conversation's native session. A reply
     /// that continues one waiting for background work (`after`) is admitted beside that
-    /// reply only while it runs, and takes over its process once it hands it over.
+    /// reply only while it runs, and takes over its process once it hands it over. A reload
+    /// of the window refuses it meanwhile.
     pub async fn begin(
         &self,
         id: &str,
@@ -80,12 +81,34 @@ impl Runs {
         cancel: CancellationToken,
         after: Option<&str>,
     ) -> Result<(), String> {
-        let generation = self.1.load(Ordering::SeqCst);
+        self.admit(id, conversation, cancel, after, Some(self.document()))
+            .await
+    }
+
+    /// The same for work no window asked for, which a reload of one changes nothing of.
+    pub async fn begin_unfollowed(
+        &self,
+        id: &str,
+        conversation: Option<&str>,
+        cancel: CancellationToken,
+        after: Option<&str>,
+    ) -> Result<(), String> {
+        self.admit(id, conversation, cancel, after, None).await
+    }
+
+    async fn admit(
+        &self,
+        id: &str,
+        conversation: Option<&str>,
+        cancel: CancellationToken,
+        after: Option<&str>,
+        document: Option<u64>,
+    ) -> Result<(), String> {
         let deadline = tokio::time::Instant::now() + STOPPING_WAIT;
         loop {
             {
                 let mut active = self.0.lock().map_err(|_| "Run registry lock failed")?;
-                if generation != self.1.load(Ordering::SeqCst) {
+                if document.is_some_and(|document| document != self.document()) {
                     return Err(RELOADED.into());
                 }
                 let same = |run: &Run| {
@@ -1464,8 +1487,9 @@ async fn take_turn(
                     process.healthy = false; break Err(send_failed.into());
                 }
                 steering.insert(delivery.input.id.clone(), delivery);
-                // The CLI reads it once the running call returns: a wait for a workflow run ends.
-                questions.as_ref().unwrap().workflow.end_waits(crate::providers::workflow_calls::WAIT_INTERRUPTED);
+                // The CLI reads it once the running call returns: a wait for a workflow run or
+                // for chats its agent started ends.
+                questions.as_ref().unwrap().workflow.end_waits(crate::providers::workflow_calls::Writer::User, None);
             },
             Some(delivery) = async { match workflow_rx { Some(rx) => rx.recv().await, None => std::future::pending().await } }, if !interrupting => {
                 let q = &questions.as_ref().unwrap().workflow;
@@ -1782,8 +1806,7 @@ async fn take_turn(
             _ = async { match mail.as_mut() { Some(mail) => mail.arrives().await, None => std::future::pending().await } }, if only_waits && !interrupting => {
                 let Some(messages) = mail.as_ref().and_then(|mail| mail.take()) else { continue };
                 if waiting.take().is_none() {
-                    let text = format!("{}\n\n{messages}", crate::providers::workflow_calls::WAIT_ENDED_BY_MESSAGE);
-                    questions.as_ref().unwrap().workflow.end_waits(&text);
+                    questions.as_ref().unwrap().workflow.end_waits(crate::providers::workflow_calls::Writer::Chat, Some(&messages));
                     continue;
                 }
                 // The idle CLI begins a turn with it, after which the reply waits on.
@@ -2078,6 +2101,25 @@ mod tests {
         runs.begin("current", Some("a"), CancellationToken::new(), None)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_reload_refuses_nothing_the_app_or_another_device_began() {
+        let runs = Runs::default();
+        let old = CancellationToken::new();
+        runs.begin("old", Some("a"), old.clone(), None)
+            .await
+            .unwrap();
+        old.cancel();
+        let next = runs.begin_unfollowed("next", Some("a"), CancellationToken::new(), None);
+        tokio::pin!(next);
+        assert!(tokio::time::timeout(Duration::from_millis(75), &mut next)
+            .await
+            .is_err());
+        runs.reloaded();
+        runs.0.lock().unwrap().remove("old");
+        next.await.unwrap();
+        assert!(runs.0.lock().unwrap().contains_key("next"));
     }
 
     #[tokio::test]

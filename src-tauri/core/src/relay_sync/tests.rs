@@ -3,7 +3,8 @@
 //! makes no conflict copy, edits on both sides keep both, and a deletion goes everywhere.
 //!
 //! The relay here answers the routes the sync uses as relay/server.ts does: revisions that move
-//! with each upload, an upload refused when another came first, chats in the order asked for.
+//! with each upload, an upload refused when another came first, chats in the order asked for. So it
+//! does those of the devices' presence and requests, for the tests of devices.rs.
 use super::*;
 use crate::chat_files::{Found, CHECKPOINT, WORKSPACE};
 use crate::{chats as changes, workspace_file};
@@ -13,10 +14,24 @@ use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-const TOKEN: &str = "a-pairing-key-of-at-least-32-characters";
+pub(crate) const TOKEN: &str = "a-pairing-key-of-at-least-32-characters";
 
 #[derive(Default)]
-struct Held {
+pub(crate) struct Held {
+    /// The last heartbeat of each device, and how many it sent.
+    pub peers: BTreeMap<String, (Value, usize)>,
+    /// The requests devices sent each other, by id.
+    pub jobs: BTreeMap<String, Value>,
+    /// How often each request was asked about and updated by the computer that does it.
+    pub told: BTreeMap<String, (usize, usize)>,
+    /// The relay answers nobody, as while the network is gone.
+    pub down: bool,
+    /// It takes a while to answer what changed.
+    pub slow: bool,
+    /// Heartbeats with readings of accounts are refused, as of an account it does not know yet.
+    pub unknown_account: bool,
+    /// Updates of requests it refuses with this status.
+    pub refuses: Option<u16>,
     revision: u64,
     meta_revision: u64,
     meta: Map<String, Value>,
@@ -34,13 +49,13 @@ struct Held {
 }
 
 /// A relay with the routes the sync speaks.
-struct Relay {
-    url: String,
-    held: Arc<StdMutex<Held>>,
+pub(crate) struct Relay {
+    pub url: String,
+    pub held: Arc<StdMutex<Held>>,
 }
 
 impl Relay {
-    async fn start() -> Self {
+    pub async fn start() -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!(
             "http://127.0.0.1:{}/",
@@ -94,7 +109,20 @@ impl Relay {
                     let mut words = head.split_whitespace();
                     let (method, path) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
                     let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-                    let (status, answer) = answer(&state, method, path, body);
+                    if state.lock().unwrap().down {
+                        return;
+                    }
+                    while path == "/v1/state/revision" && state.lock().unwrap().slow {
+                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    }
+                    let actor = head
+                        .lines()
+                        .find_map(|line| line.strip_prefix("x-environment-id: "))
+                        .unwrap_or_default();
+                    let (status, answer) = match devices(&state, actor, method, path, &body) {
+                        Some(answer) => answer,
+                        None => answer(&state, method, path, body),
+                    };
                     let text = answer.to_string();
                     let response = format!(
                         "HTTP/1.1 {status} OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
@@ -107,7 +135,7 @@ impl Relay {
         });
         Self { url, held }
     }
-    fn chat(&self, id: &str) -> Option<Value> {
+    pub fn chat(&self, id: &str) -> Option<Value> {
         self.held
             .lock()
             .unwrap()
@@ -115,6 +143,129 @@ impl Relay {
             .get(id)
             .map(|(_, chat)| chat.clone())
     }
+    /// The computers and accounts the workspace holds.
+    pub fn keep_fleet(&self, fleet: Value) {
+        let mut held = self.held.lock().unwrap();
+        held.revision += 1;
+        held.meta_revision = held.revision;
+        held.meta.insert("fleet".into(), fleet);
+    }
+    /// Another device publishes a chat, or lets one go.
+    pub fn publish(&self, chat: Value) {
+        let mut held = self.held.lock().unwrap();
+        held.revision += 1;
+        let revision = held.revision;
+        let id = chat["id"].as_str().unwrap().to_owned();
+        held.chats.insert(id, (revision, chat));
+    }
+    pub fn forget(&self, id: &str) {
+        let mut held = self.held.lock().unwrap();
+        held.revision += 1;
+        held.chats.remove(id);
+    }
+    pub fn job(&self, id: &str) -> Value {
+        self.held.lock().unwrap().jobs[id].clone()
+    }
+}
+
+/// The routes of the devices' presence and requests, as relay/server.ts answers them: a heartbeat
+/// keeps the requests it names alive, a request is handed over once, and only the computer it is
+/// for updates one that has not ended.
+fn devices(
+    state: &StdMutex<Held>,
+    actor: &str,
+    method: &str,
+    path: &str,
+    body: &Value,
+) -> Option<(u16, Value)> {
+    let mut held = state.lock().unwrap();
+    let ended = |job: &Value| !matches!(job["status"].as_str(), Some("queued" | "running"));
+    Some(match (method, path) {
+        ("POST", "/v1/heartbeat") => {
+            assert_eq!(body["environmentId"], actor);
+            for id in body["running"].as_array().unwrap() {
+                assert!(uuid::Uuid::parse_str(id.as_str().unwrap()).is_ok());
+            }
+            let readings = body["accountUpdates"].as_array().unwrap();
+            if held.unknown_account && !readings.is_empty() {
+                let error = "Account updates belong to another execution host.";
+                return Some((403, json!({ "error": error })));
+            }
+            let beats = held.peers.get(actor).map_or(0, |(_, beats)| *beats);
+            held.peers.insert(actor.into(), (body.clone(), beats + 1));
+            let peers = held.peers.values().map(|(peer, _)| {
+                let mut peer = peer.clone();
+                peer["online"] = true.into();
+                peer["seenAt"] = 1.into();
+                peer
+            });
+            (200, peers.collect())
+        }
+        ("GET", "/v1/jobs") => {
+            let mut work = Vec::new();
+            for job in held.jobs.values_mut() {
+                if job["target"] == actor && job["status"] == "queued" {
+                    job["status"] = "running".into();
+                    work.push(job.clone());
+                }
+            }
+            (200, work.into())
+        }
+        ("POST", "/v1/jobs") => {
+            let target = body["target"].as_str().unwrap();
+            if !held.peers.contains_key(target) {
+                let error =
+                    json!({"code": "host_offline", "error": "That environment is offline."});
+                return Some((409, error));
+            }
+            let mut job = body.clone();
+            job["status"] = "queued".into();
+            job["events"] = json!([]);
+            job["cancel"] = false.into();
+            held.jobs
+                .insert(body["id"].as_str().unwrap().into(), job.clone());
+            (200, job)
+        }
+        _ => {
+            let path = path.strip_prefix("/v1/jobs/")?;
+            let (id, cancel) = match path.strip_suffix("/cancel") {
+                Some(id) => (id, true),
+                None => (path, false),
+            };
+            if !held.jobs.contains_key(id) {
+                return Some((404, json!({"error": "Request is no longer available."})));
+            }
+            let refuses = held.refuses;
+            if held.jobs[id]["target"] == actor {
+                let told = held.told.entry(id.into()).or_default();
+                match method {
+                    "GET" => told.0 += 1,
+                    _ => told.1 += 1,
+                }
+            }
+            let job = held.jobs.get_mut(id).unwrap();
+            if cancel {
+                job["cancel"] = true.into();
+                if job["status"] == "queued" {
+                    job["status"] = "cancelled".into();
+                }
+            } else if method == "PUT" {
+                if ended(job) || job["target"] != actor {
+                    return Some((404, json!({"error": "Unknown relay operation."})));
+                }
+                if let Some(status) = refuses.filter(|_| body["status"] == "complete") {
+                    return Some((status, json!({"error": "Too much."})));
+                }
+                assert!(body.get("error").is_none_or(Value::is_string));
+                for key in ["status", "events", "result", "error"] {
+                    if let Some(value) = body.get(key) {
+                        job[key] = value.clone();
+                    }
+                }
+            }
+            (200, job.clone())
+        }
+    })
 }
 
 const INSTANCE: &str = "4b8d26e0-15ce-4900-ae44-5605b0b336f8";
@@ -524,14 +675,14 @@ async fn a_change_the_window_builds_on_a_copy_the_sync_replaced_keeps_both() {
 }
 
 /// The relay itself (relay/server.ts), started with node from the repository's root for a test.
-struct RealRelay {
-    url: String,
+pub(crate) struct RealRelay {
+    pub url: String,
     child: std::process::Child,
     _data: tempfile::TempDir,
 }
 
 impl RealRelay {
-    fn start() -> Self {
+    pub fn start() -> Self {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let data = tempfile::tempdir().unwrap();
         // The Viewer it serves, which these tests never open.

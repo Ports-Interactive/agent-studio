@@ -374,6 +374,10 @@ pub struct Standing {
     pub running: bool,
     /// Any reply is in it.
     pub answered: bool,
+    /// It works for the chat whose agent started it: the last message written there is that
+    /// agent's, going on after a usage limit included (`worksForStarter` in
+    /// src/lib/started-chats.ts; change both together).
+    pub for_starter: bool,
 }
 
 impl Standing {
@@ -401,6 +405,22 @@ impl Standing {
             .filter_map(|message| head(message))
             .collect();
         let replies = |message: &Value| text(message, "role") == Some("assistant");
+        let starter = field("startedBy").filter(|by| !truthy(by.get("apart")));
+        let for_starter = starter.is_some_and(|by| {
+            let written = messages.iter().rev().filter_map(|message| head(message));
+            written
+                .filter(|message| text(message, "role") == Some("user"))
+                .find(|message| {
+                    text(message, "sentBy") != Some("limit") && !truthy(message.get("idleCompact"))
+                })
+                .and_then(|message| message.get("senders")?.as_array().cloned())
+                .is_some_and(|senders| {
+                    senders.iter().any(|sender| {
+                        text(sender, "chatId") == text(&by, "chatId")
+                            && text(sender, "result").is_none()
+                    })
+                })
+        });
         Some(Self {
             archived: truthy(field("archived").as_ref()),
             rewound: field("rewind").is_some(),
@@ -411,6 +431,7 @@ impl Standing {
                 .any(|message| replies(message) && text(message, "status") == Some("running")),
             answered: end.iter().any(replies) || messages.len() > END,
             last: end.into_iter().next().unwrap_or_default(),
+            for_starter,
         })
     }
 

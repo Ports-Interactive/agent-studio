@@ -4,7 +4,10 @@
 //! registered parent tool use, Codex's parent thread, in no namespace or Agent Studio's own
 //! `codex_chat::NAMESPACE`) and hands it to this computer's
 //! window, whose workflow engine answers it through `answer_workflow_call`, as an answered
-//! question reaches its run.
+//! question reaches its run. The tools an agent starts other chats with (`chat_calls`) take the
+//! same way, and so does a `chat_message` for a chat that is not replying, which the reservations'
+//! broker cannot hand it (`Session::for_idle_chat`).
+use super::chat_calls;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -12,6 +15,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tokio::sync::{mpsc, oneshot};
+
+use crate::reservations::tools::MESSAGE;
 
 /// The event a window answers calls from.
 pub const EVENT: &str = "studio-workflow-call";
@@ -42,20 +47,42 @@ pub const DYNAMIC: [&str; 13] = [
     "dynamic_complete",
 ];
 pub fn known(name: &str) -> bool {
-    GENERAL.contains(&name) || DYNAMIC.contains(&name)
+    GENERAL.contains(&name) || DYNAMIC.contains(&name) || chat_calls::NAMES.contains(&name)
 }
-/// A workflow_status call that answers only once its run has ended, which the window holds.
+/// A call that answers only once what it waits for has ended, which the window holds: a
+/// workflow_status with wait for its run, a chat_wait for chats its agent started.
 pub fn waits_for_end(tool: &str, input: &Value) -> bool {
-    tool == "workflow_status" && input["wait"] == true
+    tool == chat_calls::WAIT || (tool == "workflow_status" && input["wait"] == true)
 }
 
 pub const GUIDANCE: &str = "To automate a sequence of steps across chats, agents and computers, build a workflow with workflow_save and run it with workflow_run (Claude: mcp__agent_studio__workflow_save, mcp__agent_studio__workflow_run); for a goal an agent should pursue by itself over many steps, sessions or days, start a dynamic workflow with dynamic_start. Pause, resume or stop a run or a workflow yourself with workflow_control. Runs return at once and nothing tells you when one ends: when you need a run's result, call workflow_status with its id and wait: true once nothing else is left to do, rather than ending your turn to wait.";
 
-/// What a call waiting for a run's end answers when a message reaches the reply meanwhile.
-pub const WAIT_INTERRUPTED: &str = "The user wrote to you, so this wait ended early; the run goes on. Read their message, then call workflow_status with wait: true again if you still need the run's result.";
+/// Who wrote to an agent in a call that waits for something to end, which ends the wait early.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Writer {
+    User,
+    /// Another chat, or Agent Studio itself.
+    Chat,
+}
 
-/// What such a wait answers when another chat wrote to the agent, ahead of that message.
-pub const WAIT_ENDED_BY_MESSAGE: &str = "A message for you ended this wait early; the run goes on. Read it below, then call workflow_status with wait: true again if you still need the run's result.";
+/// What such a wait answers meanwhile: what goes on, and how to wait for it again.
+pub fn wait_interrupted(tool: &str, writer: Writer) -> String {
+    let (goes_on, again) = if tool == chat_calls::WAIT {
+        (
+            "the chats go on",
+            "chat_wait again if you still need their replies, which come back to you by themselves once your reply has ended",
+        )
+    } else {
+        (
+            "the run goes on",
+            "workflow_status with wait: true again if you still need the run's result",
+        )
+    };
+    match writer {
+        Writer::User => format!("The user wrote to you, so this wait ended early; {goes_on}. Read their message, then call {again}."),
+        Writer::Chat => format!("A message for you ended this wait early; {goes_on}. Read it below, then call {again}."),
+    }
+}
 
 const STEPS: &str = "Steps (type: settings in config; outputs):
 - start (a trigger; a workflow may have several, each starting its own runs): trigger manual|schedule|chat|workflow|webhook|computer|usage|watch. manual: inputs [{name, label, default, multiline}] (Run and workflow_run). schedule: schedules [{id, every: minutes|hours|days|weeks, interval, at: HH:MM, days: [0-6], timezone}]. chat: chat {events: [completed|failed|stopped|question], environmentId, path (folder prefix), provider, title (contains), workflowChats} for a reply ending or asking in a matching chat (empty filters match any). workflow: workflow {workflowId ('' for any other workflow, static or dynamic), statuses: [completed|failed|stopped]}. webhook: webhook {secret (leave it empty; the editor makes one), signing (an optional secret the request's body must be signed with as X-Hub-Signature-256)}, started by a POST to its URL; a delivery sent again (X-GitHub-Delivery) starts no second run. computer: computer {environmentId ('' for any), event: online|offline}. usage: usage {connectionId or provider ('' for any)} when an account's 5-hour or weekly limit reset after it was reached. watch: watch {location {computerId, environmentId, path} (omit for the computer that runs the workflow, empty path for its home folder), shell bash|powershell, script, timeout (seconds, 0 for none), every, unit minutes|hours, id (the path of each item's id, default id), version (the path of what changes, '' for the whole item), initial (also start runs for the items listed when watching begins)}: runs the script every so often, reads the JSON list (or one JSON object a line) it prints and starts a run for each item that is new or changed since the last look. Every trigger but manual may set overlap parallel|skip|queue: while a run it started (for watch, one for the same item) still goes on, start another, start none (a watched item is looked at again), or start it once that run ended. Every trigger but manual may also set hours {days: [0-6] (0 for Sunday), from, to (HH:MM), timezone (an IANA time zone, this computer's when omitted)} to start runs by itself only on those days from from until to (a to before from reaches past midnight); without hours it starts them at any time. Its output is what fired it (a chat's reply, a run's output, the webhook's body, the watched item); out.
@@ -204,6 +231,9 @@ pub fn tools(enabled: bool, orchestrator: bool) -> Vec<Value> {
                 "summary":{"type":"string","minLength":1},"status":{"type":"string","enum":["completed","failed"]}
             }), &["summary"]),
         ]);
+    } else {
+        // An orchestrator starts its agents with dynamic_spawn, as chats of its workflow.
+        list.extend(chat_calls::tools());
     }
     list
 }
@@ -211,6 +241,9 @@ pub fn codex_tools(enabled: bool, orchestrator: bool) -> Vec<Value> {
     tools(enabled, orchestrator)
         .into_iter()
         .map(|mut tool| {
+            if let Some(fields) = tool.as_object_mut() {
+                fields.remove("annotations");
+            }
             tool["type"] = json!("function");
             tool["deferLoading"] = json!(false);
             tool
@@ -255,7 +288,12 @@ pub struct Context {
     pub connection_id: Option<String>,
     pub mission: Option<Binding>,
     pub emit: Arc<dyn Fn(&Call) + Send + Sync>,
+    /// Whether the chat a `chat_message` names reads messages now, as one that replies on this
+    /// computer does: the reservations' broker hands it those. None where no broker runs.
+    pub reads: Option<Reads>,
 }
+/// Whether the chat this text names reads messages now (`Broker::reads`).
+pub type Reads = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 /// The tools' context for a run: a saved Claude or Codex chat with tools, whose calls reach
 /// this computer's window.
@@ -268,6 +306,9 @@ pub fn context(
         return None;
     }
     let app = app.clone();
+    let broker = app
+        .try_state::<Arc<crate::reservations::Broker>>()
+        .map(|broker| broker.inner().clone());
     Some(Context {
         conversation_id: request.conversation_id.clone()?,
         connection_id,
@@ -275,13 +316,21 @@ pub fn context(
         emit: Arc::new(move |call: &Call| {
             let _ = app.emit(EVENT, call);
         }),
+        reads: broker.map(|broker| Arc::new(move |chat: &str| broker.reads(chat)) as Reads),
     })
 }
 
 #[derive(Clone)]
 enum Wire {
-    Claude { request: Value, message: Value },
-    Codex(Value),
+    Claude {
+        request: Value,
+        message: Value,
+    },
+    /// The request's id, and the call's own, by which its item goes.
+    Codex {
+        id: Value,
+        call: Value,
+    },
 }
 impl Wire {
     fn respond(&self, text: &str, error: bool) -> Value {
@@ -291,7 +340,7 @@ impl Wire {
                     "jsonrpc":"2.0","id":message,"result":{"isError":error,"content":[{"type":"text","text":text}]}
                 }}}})
             }
-            Self::Codex(id) => {
+            Self::Codex { id, .. } => {
                 json!({"id":id,"result":{"success":!error,"contentItems":[{"type":"inputText","text":text}]}})
             }
         }
@@ -410,9 +459,20 @@ impl Session {
         self.context = context;
     }
     fn allowed(&self, name: &str) -> bool {
-        GENERAL.contains(&name)
-            || (DYNAMIC.contains(&name)
-                && self.context.as_ref().is_some_and(|c| c.mission.is_some()))
+        let orchestrates = self.context.as_ref().is_some_and(|c| c.mission.is_some());
+        GENERAL.contains(&name) || (DYNAMIC.contains(&name) == orchestrates)
+    }
+    /// Whether a `chat_message` names a chat that is not replying on this computer: the window
+    /// hands it to one its agent started, as that chat's next message, and refuses any other.
+    /// Asking a chat to hand over what it holds is the broker's alone.
+    fn for_idle_chat(&self, args: &Value) -> bool {
+        let Some(context) = self.context.as_ref().filter(|c| c.mission.is_none()) else {
+            return false;
+        };
+        args["hand_over"] != true
+            && args["chat"].as_str().is_some_and(|chat| {
+                !chat.trim().is_empty() && context.reads.as_ref().is_some_and(|reads| !reads(chat))
+            })
     }
     /// Hands a call to the window, or returns the refusal the CLI gets at once.
     fn forward(&mut self, name: &str, input: &Value, wire: Wire) -> Option<Value> {
@@ -424,7 +484,11 @@ impl Session {
         };
         if !self.allowed(name) {
             return Some(wire.respond(
-                "Only a dynamic workflow's orchestrator uses these tools.",
+                if DYNAMIC.contains(&name) {
+                    "Only a dynamic workflow's orchestrator uses these tools."
+                } else {
+                    "An orchestrator starts its agents with dynamic_spawn."
+                },
                 true,
             ));
         }
@@ -485,12 +549,21 @@ impl Session {
         {
             return None;
         }
-        let name = m["params"]["name"].as_str().filter(|name| known(name))?;
+        let name = m["params"]["name"].as_str()?;
         let args = &m["params"]["arguments"];
         let wire = Wire::Claude {
             request: value["request_id"].clone(),
             message: m["id"].clone(),
         };
+        // It acts for the conversation, its sub-agents included, as the reservations' tools do.
+        if name == MESSAGE {
+            return self
+                .for_idle_chat(args)
+                .then(|| self.forward(name, args, wire));
+        }
+        if !known(name) {
+            return None;
+        }
         let call = self
             .registered
             .iter()
@@ -511,8 +584,19 @@ impl Session {
             return None;
         }
         let p = &value["params"];
-        let name = p["tool"].as_str().filter(|name| known(name))?;
-        let wire = Wire::Codex(value["id"].clone());
+        let name = p["tool"].as_str()?;
+        let wire = Wire::Codex {
+            id: value["id"].clone(),
+            call: p["callId"].clone(),
+        };
+        if name == MESSAGE {
+            return (super::codex_chat::own_namespace(&p["namespace"])
+                && self.for_idle_chat(&p["arguments"]))
+            .then(|| self.forward(name, &p["arguments"], wire));
+        }
+        if !known(name) {
+            return None;
+        }
         if root.is_empty()
             || p["threadId"] != root
             || !super::codex_chat::own_namespace(&p["namespace"])
@@ -523,7 +607,33 @@ impl Session {
         }
         Some(self.forward(name, &p["arguments"], wire))
     }
-    /// Whether a call of this reply waits for a run's end, which `end_waits` ends.
+    /// Reads a notification of this reply's Codex app-server for the calls Codex gave up, as when
+    /// the cell that made one ended (`reservations::tools::CodexWait`): each is forgotten, so that
+    /// the window's answer to it is refused rather than lost, and what a wait brought reaches the
+    /// agent another way.
+    pub fn codex_seen(&self, value: &Value) {
+        let params = &value["params"];
+        let method = value["method"].as_str().unwrap_or_default();
+        let resolved = method == "serverRequest/resolved";
+        let ended = method == "item/completed" && params["item"]["type"] == "dynamicToolCall";
+        if !resolved && !ended {
+            return;
+        }
+        let Ok(mut runs) = self.hub.0.lock() else {
+            return;
+        };
+        let Some(run) = runs.get_mut(&self.run_id) else {
+            return;
+        };
+        run.calls.retain(|_, pending| match &pending.wire {
+            Wire::Codex { id, call } if !pending.sending => {
+                !(resolved && *id == params["requestId"])
+                    && !(ended && !call.is_null() && *call == params["item"]["id"])
+            }
+            _ => true,
+        });
+    }
+    /// Whether a call of this reply waits for a run's or a chat's end, which `end_waits` ends.
     pub fn waits(&self) -> bool {
         self.hub.0.lock().is_ok_and(|runs| {
             runs.get(&self.run_id).is_some_and(|run| {
@@ -534,10 +644,11 @@ impl Session {
             })
         })
     }
-    /// A message reached the reply: calls waiting for a run's end answer at once with `text`, so
-    /// the agent reads it now, and waits again when it still needs the run. The window's answer
-    /// to them later is refused.
-    pub fn end_waits(&self, text: &str) {
+    /// A message reached the reply: calls waiting for a run's or a chat's end answer at once, with
+    /// the `message` itself where nothing else hands it over, so the agent reads it now, and waits
+    /// again when it still needs what they waited for. The window's answer to them later is
+    /// refused.
+    pub fn end_waits(&self, writer: Writer, message: Option<&str>) {
         let Ok(mut runs) = self.hub.0.lock() else {
             return;
         };
@@ -550,8 +661,12 @@ impl Session {
             }
             // Nobody waits for the delivery's acknowledgement: the call simply ends.
             let (ack, _) = oneshot::channel();
+            let mut text = wait_interrupted(&pending.call.tool, writer);
+            if let Some(message) = message {
+                text = format!("{text}\n\n{message}");
+            }
             let delivery = Delivery {
-                payload: pending.wire.respond(text, false),
+                payload: pending.wire.respond(&text, false),
                 id: id.clone(),
                 ack,
             };
@@ -613,6 +728,8 @@ mod tests {
                 role: "orchestrator".into(),
             }),
             emit: Arc::new(move |call: &Call| seen.lock().unwrap().push(call.clone())),
+            // "Level art" replies on this computer; no other chat does.
+            reads: Some(Arc::new(|chat: &str| chat == "Level art")),
         }));
         (session, calls)
     }
@@ -631,10 +748,14 @@ mod tests {
                 .map(|t| t["name"].as_str().unwrap().to_string())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(names(tools(true, false)), GENERAL);
+        // A chat starts other chats itself; an orchestrator starts its agents as its workflow's.
         assert_eq!(
-            names(tools(true, true)).len(),
-            GENERAL.len() + DYNAMIC.len()
+            names(tools(true, false)),
+            [&GENERAL[..], &chat_calls::NAMES[..]].concat()
+        );
+        assert_eq!(
+            names(tools(true, true)),
+            [&GENERAL[..], &DYNAMIC[..]].concat()
         );
         let save = tools(true, false)[2]["description"]
             .as_str()
@@ -769,7 +890,7 @@ mod tests {
         assert!(waits_for_end(&wait.tool, &wait.input));
         assert!(!waits_for_end("workflow_status", &json!({"id":"r"})));
         assert!(session.waits());
-        session.end_waits(WAIT_INTERRUPTED);
+        session.end_waits(Writer::User, None);
         assert!(!session.waits());
         let delivery = session.rx.recv().await.unwrap();
         assert!(session.can_deliver(&delivery));
@@ -777,12 +898,12 @@ mod tests {
         assert_eq!(
             delivery.payload["response"]["response"]["mcp_response"]["result"]["content"][0]
                 ["text"],
-            WAIT_INTERRUPTED
+            wait_interrupted("workflow_status", Writer::User)
         );
         session.delivered(delivery, Ok(()));
         // Only the wait ended: the list call still waits for the window, which a second message
         // leaves alone.
-        session.end_waits(WAIT_INTERRUPTED);
+        session.end_waits(Writer::User, None);
         assert!(session.rx.try_recv().is_err());
         assert_eq!(hub.pending().len(), 1);
         assert_eq!(hub.pending()[0].tool, "workflow_list");
@@ -790,6 +911,131 @@ mod tests {
             .answer("run-1", None, &wait.id, "ended".into(), false)
             .await
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn a_wait_for_started_chats_ends_with_a_message_and_says_their_replies_still_come() {
+        let hub = Hub::default();
+        let (mut session, calls) = open_session(&hub, false);
+        let wait = json!({"chats":["c1"]});
+        session.observe_claude(&tool_use(chat_calls::WAIT, wait.clone(), Value::Null));
+        assert!(session
+            .claude(&control(chat_calls::WAIT, wait))
+            .unwrap()
+            .is_none());
+        assert_eq!(calls.lock().unwrap()[0].tool, chat_calls::WAIT);
+        // It waits, so a steer or another chat's message ends it at once, the message with it.
+        assert!(session.waits());
+        session.end_waits(Writer::Chat, Some("Main moved."));
+        let delivery = session.rx.recv().await.unwrap();
+        let text = delivery.payload["response"]["response"]["mcp_response"]["result"]["content"][0]
+            ["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            text.contains("the chats go on")
+                && text.contains("chat_wait again")
+                && text.contains("come back to you by themselves")
+                && text.ends_with("\n\nMain moved."),
+            "{text}"
+        );
+        assert!(!text.contains("workflow_status"));
+        // A sub-agent's call, or an orchestrator's, starts no chat.
+        session.observe_claude(&tool_use(
+            chat_calls::START,
+            json!({"title":"Review","message":"Read it."}),
+            json!("child"),
+        ));
+        let refused = session
+            .claude(&control(
+                chat_calls::START,
+                json!({"title":"Review","message":"Read it."}),
+            ))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            refused["response"]["response"]["mcp_response"]["result"]["isError"],
+            true
+        );
+        let (mut orchestrator, _) = open_session(&Hub::default(), true);
+        let call = json!({"id":4,"method":"item/tool/call","params":{"threadId":"root","tool":chat_calls::START,"arguments":{}}});
+        let refusal = orchestrator.codex(&call, "root").unwrap().unwrap();
+        assert!(refusal["result"]["contentItems"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("dynamic_spawn"));
+    }
+
+    #[tokio::test]
+    async fn a_message_for_an_idle_chat_goes_to_the_window_and_others_to_the_broker() {
+        let (mut session, calls) = open_session(&Hub::default(), false);
+        let message = |chat: &str| json!({"chat":chat,"message":"Go on."});
+        // A chat that replies here reads its messages from the reservations' broker.
+        assert!(session
+            .claude(&control(MESSAGE, message("Level art")))
+            .is_none());
+        // So does a request to hand over what a chat holds, whoever it names.
+        assert!(session
+            .claude(&control(
+                MESSAGE,
+                json!({"chat":"Review","message":"Hand over.","hand_over":true})
+            ))
+            .is_none());
+        assert!(calls.lock().unwrap().is_empty());
+        // Any other chat is idle: the window sends it its next message, from a sub-agent too.
+        assert!(session
+            .claude(&control(MESSAGE, message("Review")))
+            .unwrap()
+            .is_none());
+        let call = calls.lock().unwrap()[0].clone();
+        assert_eq!(
+            (call.tool.as_str(), &call.input["chat"]),
+            (MESSAGE, &json!("Review"))
+        );
+        let codex = |namespace: Value| json!({"id":6,"method":"item/tool/call","params":{"threadId":"root","namespace":namespace,"tool":MESSAGE,"arguments":message("Review")}});
+        assert!(session
+            .codex(&codex(json!(super::super::codex_chat::NAMESPACE)), "root")
+            .unwrap()
+            .is_none());
+        assert!(session.codex(&codex(json!("mcp")), "root").is_none());
+        assert_eq!(calls.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_call_codex_gave_up_refuses_the_window_s_answer() {
+        let hub = Hub::default();
+        let (mut session, calls) = open_session(&hub, false);
+        let wait = |id: u64, call: &str| json!({"id":id,"method":"item/tool/call","params":{"threadId":"root","callId":call,"tool":chat_calls::WAIT,"arguments":{}}});
+        for (id, call) in [(7, "a"), (8, "b"), (9, "c")] {
+            assert!(session.codex(&wait(id, call), "root").unwrap().is_none());
+        }
+        let ids: Vec<String> = calls.lock().unwrap().iter().map(|c| c.id.clone()).collect();
+        // The cell that made the first ended, and the second's own item ended without an answer.
+        session.codex_seen(
+            &json!({"method":"serverRequest/resolved","params":{"threadId":"root","requestId":7}}),
+        );
+        session.codex_seen(&json!({"method":"item/completed","params":{"threadId":"root","item":{"type":"dynamicToolCall","id":"b"}}}));
+        session.codex_seen(&json!({"method":"item/completed","params":{"threadId":"root","item":{"type":"commandExecution","id":"c"}}}));
+        assert_eq!(hub.pending().len(), 1);
+        for id in &ids[..2] {
+            assert!(hub
+                .answer("run-1", None, id, "ended".into(), false)
+                .await
+                .is_err());
+        }
+        // The one still waiting hears it, and Codex's word that it did changes nothing.
+        let answer = {
+            let (hub, id) = (hub.clone(), ids[2].clone());
+            tokio::spawn(async move { hub.answer("run-1", None, &id, "ended".into(), false).await })
+        };
+        let delivery = session.rx.recv().await.unwrap();
+        session.codex_seen(
+            &json!({"method":"serverRequest/resolved","params":{"threadId":"root","requestId":9}}),
+        );
+        assert!(session.can_deliver(&delivery));
+        session.delivered(delivery, Ok(()));
+        answer.await.unwrap().unwrap();
     }
 
     #[test]

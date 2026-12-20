@@ -201,6 +201,7 @@ fn record(app: &App, status: Status) {
         if let Some(sends) = app.try_state::<crate::sends::Sends>() {
             sends.accounts.forget_names();
         }
+        crate::devices::cli_updated(app, status.provider, &status.environment_id);
     }
     app.state::<CliUpdates>()
         .lock()

@@ -37,6 +37,11 @@ export function pendingChatCount<C extends Pick<Conversation, 'archived' | 'mess
 }
 // A compaction Agent Studio runs while the chat is idle leaves it waiting for the user.
 const running = (m: Message) => m.role === 'assistant' && m.status === 'running' && !m.idleCompact;
+/** Whether a chat waits for the user to answer a question or a form of its running reply. */
+export const asksReader = (
+  { messages }: Pick<Conversation, 'messages'>,
+  runStatuses?: ReadonlyMap<string, string>,
+) => messages.some((m) => running(m) && standing(m, runStatuses) === 'waiting');
 /** How a running reply stands: as its relay job says, which is newer than the chat's checkpoint. */
 function standing(m: Message, runStatuses?: ReadonlyMap<string, string>) {
   const run = runStatuses?.get(m.runId ?? '');

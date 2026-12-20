@@ -33,6 +33,8 @@ COPY src/lib/snoozes.ts ./src/lib/
 COPY src/lib/pins.ts ./src/lib/
 COPY src/lib/sidebar-order.ts ./src/lib/
 COPY src/lib/comparisons.ts ./src/lib/
+COPY src/lib/started-chats.ts ./src/lib/
+COPY src/lib/started-by.ts ./src/lib/
 COPY src/lib/monitored-chats.ts ./src/lib/
 COPY src/lib/chat-worktrees.ts ./src/lib/
 COPY src/lib/peer-replies.ts ./src/lib/

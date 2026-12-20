@@ -633,14 +633,18 @@ function conflictCopy(conversation: Conversation): Conversation {
 }
 
 /**
- * Copies of one conversation, each with the worktree any of them names. A chat's worktree never
- * changes, so a copy without it came through a relay or an app that does not know of worktrees,
- * and neither counts as edited nor takes it from the others.
+ * Copies of one conversation, each with what any of them names that never changes of where it came
+ * from: the worktree it works in and the chat that started it. A copy without one came through a
+ * relay or an app that does not know of it, and neither counts as edited nor takes it from the
+ * others.
  */
-function sameWorktree(copies: (Conversation | undefined)[]): (Conversation | undefined)[] {
-  const worktree = copies.find((copy) => copy?.worktree)?.worktree;
-  if (!worktree) return copies;
-  return copies.map((copy) => (!copy || copy.worktree ? copy : { ...copy, worktree }));
+export function sameOrigin(copies: (Conversation | undefined)[]): (Conversation | undefined)[] {
+  for (const field of ['worktree', 'startedBy'] as const) {
+    const known = copies.find((copy) => copy?.[field])?.[field];
+    if (known)
+      copies = copies.map((copy) => (!copy || copy[field] ? copy : { ...copy, [field]: known }));
+  }
+  return copies;
 }
 
 // A stopped host can publish its last checkpoint after another device deletes
@@ -695,7 +699,7 @@ export function mergeShared(
         right = r.get(id);
       if (chats === true)
         [before, left, right] = samePersistence(
-          sameWorktree([before, left, right] as unknown as (Conversation | undefined)[]),
+          sameOrigin([before, left, right] as unknown as (Conversation | undefined)[]),
         ) as unknown as (T | undefined)[];
       // A conversation this device only received follows the relay, whatever the baseline holds,
       // and goes once the relay no longer has it.

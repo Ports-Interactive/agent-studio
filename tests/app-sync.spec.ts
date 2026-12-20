@@ -190,6 +190,12 @@ async function desktop(page: Page, phone?: string) {
                 return { status: 200, body: [] };
               return { status: 200, body: {} };
             }
+            // A window loaded again in the same start of the app, where a test says so.
+            case 'app_session':
+              return w.session;
+            case 'run_agent':
+              (w.runs ??= []).push(args.request);
+              return new Promise(() => {});
             case 'desktop_notification_settings':
               return { enabled: true, sound: true };
             case 'plugin:window|is_maximized':
@@ -304,6 +310,70 @@ test('a chat the sync saved replaces the window’s copy, and its next change na
       page.evaluate(() => (window as any).changes.flatMap((change: any) => change.adopted ?? [])),
     )
     .toContainEqual({ id: chat.id, file });
+});
+
+test('a chat started on another computer brings its reply back after a reload', async ({ page }) => {
+  const { workspace } = await desktop(page);
+  const [starter, review] = workspace.conversations.slice(20) as any[];
+  const server = {
+    id: 'a1000000-0000-4000-8000-000000000002',
+    computerId: 'a1000000-0000-4000-8000-000000000003',
+  };
+  const account = 'a1000000-0000-4000-8000-000000000004';
+  const connectionId = 'a1000000-0000-4000-8000-000000000005';
+  const { fleet } = workspace as any;
+  fleet.computers.push({ id: server.computerId, name: 'Server' });
+  fleet.environments.push({ ...server, name: 'Server', platform: 'linux' });
+  fleet.accounts.push({ id: account, name: 'Server', provider: 'claude', purpose: 'personal' });
+  fleet.connections.push({
+    id: connectionId,
+    environmentId: server.id,
+    accountId: account,
+    profile: 'isolated',
+  });
+  // Its reply goes on there, as this computer last heard.
+  Object.assign(review, {
+    title: 'Review on the server',
+    settings: { ...review.settings, connectionId },
+    location: { computerId: server.computerId, environmentId: server.id, path: '/srv/app' },
+    startedBy: { chatId: starter.id },
+  });
+  const [task, reply] = review.messages;
+  task.senders = [{ chatId: starter.id, name: starter.title }];
+  Object.assign(reply, { status: 'running', blocks: [], settings: review.settings });
+  // The window before this one had yet to hear of it.
+  await page.addInitScript((unheard) => {
+    const id = 'a1000000-0000-4000-8000-000000000006';
+    (window as any).session = { id, startedAt: Date.now(), reloaded: true };
+    localStorage.setItem('agent-studio.unheard-chats', JSON.stringify(unheard));
+  }, { [review.id]: reply.runId });
+  await page.goto('/');
+  const entry = page.locator('.conversation-entry').filter({ has: row(page, starter.title) });
+  await expect(entry.locator('.subchat-item')).toBeVisible(loading);
+  // Read as interrupted until the sync says how it stands, it wakes nobody.
+  const runs = () => page.evaluate(() => (window as any).runs ?? []) as Promise<any[]>;
+  await page.waitForTimeout(500);
+  expect(await runs()).toEqual([]);
+  // The server's app ended it, and this computer's sync brings that.
+  await page.evaluate((id) => {
+    const w = window as any;
+    const chat = structuredClone(w.store.chats.get(id));
+    Object.assign(chat.messages[1], {
+      status: 'complete',
+      blocks: [{ type: 'markdown', text: 'Two bugs.' }],
+    });
+    w.syncSaved(chat);
+    w.emitTauri('studio-sync', { chats: [id], removed: [], meta: false });
+  }, review.id);
+  await expect.poll(async () => (await runs()).length).toBe(1);
+  const [woken] = await runs();
+  expect(woken.conversationId).toBe(starter.id);
+  expect(woken.messages.at(-1).text).toContain(
+    'The chat "Review on the server" (id ' + review.id + '), which you started, has finished.',
+  );
+  expect(woken.messages.at(-1).text).toContain('Two bugs.');
+  await page.waitForTimeout(500);
+  expect(await runs()).toHaveLength(1);
 });
 
 test('a chat the sync removed leaves the window', async ({ page }) => {

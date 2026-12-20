@@ -12,8 +12,8 @@
 //! the app sends by itself it hears as of a chat the sync saved, and then that a reply began
 //! (`BEGAN`).
 //!
-//! What another device asks for through the relay still comes as a request it made itself
-//! (`requested`), until ticket 6.
+//! What another device asks for through the relay comes as a request it made itself of a chat it
+//! changed and published first (`for_device`, devices/jobs.rs).
 pub mod accounts;
 pub mod idle;
 pub mod letter;
@@ -26,14 +26,14 @@ mod watch;
 #[cfg(test)]
 mod differential_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
-pub use watch::{keep_sending, pause, Pause, WorkflowChats};
+pub use watch::{keep_sending, pause, paused, Pause, WorkflowChats};
 
 use crate::{
     chats,
     providers::{sessions::STALE_HISTORY, RunRequest},
-    reply_feed::{Feed, Window},
+    reply_feed::{Feed, Heard, Window},
     runner::{Runs, BUSY},
     workspace_file::Edited,
     App,
@@ -380,6 +380,7 @@ pub fn finish(app: &App, account: &Account, feed: &Arc<Feed>, result: Result<Str
         return;
     };
     let connection = account.connection.as_deref();
+    sends.accounts.replied(connection, &result);
     match &result {
         Ok(status) if status == "complete" => {
             sends.accounts.found(&account.provider, connection, true)
@@ -446,18 +447,13 @@ pub async fn hold_queued(app: &App, ids: Vec<String>) -> Result<Vec<String>, Str
     Ok(held.unwrap_or_default())
 }
 
-/// Runs a request an interface made itself: of a chat whose message another device sent through the
-/// relay (`job`), or of a window that does not know that the app sends. `document` is the window's
-/// document that asked: a reload before the reply joins those a window follows refuses it.
-pub async fn requested(
-    app: App,
+/// A request an interface or another device made itself, ready to run, and the account profile it
+/// runs under.
+async fn prepared(
+    app: &App,
     request: RunRequest,
-    connection: Option<String>,
-    job: bool,
-    document: u64,
-    window: Window,
-) -> Result<String, String> {
-    let runs = app.state::<Runs>();
+    connection: Option<&str>,
+) -> Result<(RunRequest, crate::profiles::Profile), String> {
     request.validate()?;
     // A request from an app older than the image store carries its images inline: keep them
     // and send references on, as every other request does.
@@ -467,7 +463,7 @@ pub async fn requested(
         .flat_map(|message| &message.images)
         .any(|image| image.data.is_some())
     {
-        let root = crate::chat_images::root(&app)?;
+        let root = crate::chat_images::root(app)?;
         crate::panics::spawn_blocking(move || {
             let mut request = request;
             crate::chat_images::store_request(&root, &mut request).map(|_| request)
@@ -480,24 +476,110 @@ pub async fn requested(
     // A request from a window or device that has not received a later rewind or file Undo
     // must not continue the replaced history. A newer request may arrive before sync does.
     if let Some(id) = &request.conversation_id {
-        if let Some(conversation) = crate::saved_conversation(&app, id).await {
+        if let Some(conversation) = crate::saved_conversation(app, id).await {
             if conversation.history_revision.as_u64().unwrap_or(0) > request.history_revision {
                 return Err(STALE_HISTORY.into());
             }
         }
     }
-    let profile = profile(&app, &request, connection.as_deref())?;
+    let profile = profile(app, &request, connection)?;
+    Ok((request, profile))
+}
+
+/// The reply waiting for background work that such a request takes over.
+fn waiting(request: &RunRequest) -> Option<&str> {
+    let target = request.take_over.as_ref()?;
+    Some(&target.run_id)
+}
+
+/// The message and the reply a take-over adds to its chat, as the device that asks for it made
+/// them.
+pub struct TakeOver {
+    pub message: Value,
+    pub reply: Value,
+    pub at: String,
+}
+
+/// Runs a request another device made of a chat through the relay: `heard` gets each event of the
+/// reply, which the app records in the chat and a window follows as any other. The chat holds the
+/// message and the reply already, as that device published them, but for a `take_over`'s, which
+/// join it once the reply has the waiting one's process.
+pub async fn for_device(
+    app: App,
+    request: RunRequest,
+    connection: Option<String>,
+    heard: Heard,
+    take_over: Option<TakeOver>,
+) -> Result<String, String> {
+    let runs = app.state::<Runs>();
+    let (request, profile) = prepared(&app, request, connection.as_deref()).await?;
     let cancel = CancellationToken::new();
-    runs.begin(
+    let chat = request.conversation_id.clone();
+    runs.begin_unfollowed(
         &request.run_id,
-        request.conversation_id.as_deref(),
+        chat.as_deref(),
         cancel.clone(),
-        request
-            .take_over
-            .as_ref()
-            .map(|target| target.run_id.as_str()),
+        waiting(&request),
     )
     .await?;
+    let feed = runs.2.open_heard(&request.run_id, chat.clone(), heard);
+    let joining = match (take_over, &chat) {
+        (Some(TakeOver { message, reply, at }), Some(chat)) => {
+            let joins = watch::Joins {
+                message: Some(message),
+                reply,
+                at,
+                queued: None,
+            };
+            Some(watch::join_at_take_over(&app, chat, &feed, joins))
+        }
+        (_, Some(chat)) => {
+            began(&app, chat, &request.run_id);
+            None
+        }
+        _ => None,
+    };
+    let account = Account::of(&request, connection.clone());
+    if let Some(sends) = app.try_state::<Sends>() {
+        sends.watch.asked(&request);
+    }
+    let result = run(
+        app.clone(),
+        profile,
+        request,
+        connection,
+        feed.clone(),
+        cancel,
+    )
+    .await;
+    match joining {
+        // The waiting reply kept its process, so the message stays with the device that sent it.
+        Some(joining) if !joining.done().await => {
+            runs.forget(feed.run_id());
+            runs.2.forget(&feed);
+        }
+        _ => finish(&app, &account, &feed, result.clone()),
+    }
+    result
+}
+
+/// Runs a request a window made itself, which does not know that the app sends, or that it answers
+/// other devices (`job`: another device asked for the reply through the relay). `document` is the
+/// window's document that asked: a reload before the reply joins those a window follows refuses it.
+pub async fn requested(
+    app: App,
+    request: RunRequest,
+    connection: Option<String>,
+    job: bool,
+    document: u64,
+    window: Window,
+) -> Result<String, String> {
+    let runs = app.state::<Runs>();
+    let (request, profile) = prepared(&app, request, connection.as_deref()).await?;
+    let cancel = CancellationToken::new();
+    let chat = request.conversation_id.as_deref();
+    runs.begin(&request.run_id, chat, cancel.clone(), waiting(&request))
+        .await?;
     // What the reply reports outlives the window's document: a reload follows it again.
     let feed = runs.open_feed(
         document,

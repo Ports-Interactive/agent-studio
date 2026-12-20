@@ -46,8 +46,9 @@ export type AppearanceSettings = {
 /**
  * What the sidebar lists under a row (requested 2026-12-20: "have a option to disable this (keep as
  * is today) or to show only sub-workflows (so don't show for subagents)"): the sub-agents a chat
- * runs and the chats of the workflows it started, as it does unless told otherwise, those chats
- * alone, or nothing.
+ * runs, the chats its agent started and the chats of the workflows it started, as it does unless
+ * told otherwise, those chats alone (`workflows`, its name from before agents started chats), or
+ * nothing, each chat an agent started then having a row of its own.
  */
 export const subchatsChoices = ['all', 'workflows', 'off'] as const;
 export type SubchatsShown = (typeof subchatsChoices)[number];

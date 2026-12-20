@@ -74,6 +74,28 @@
      "branch"
     ]
    },
+   "startedBy": {
+    "type": "object",
+    "properties": {
+     "chatId": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+     },
+     "runId": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+     },
+     "apart": {
+      "type": "boolean",
+      "const": true
+     }
+    },
+    "required": [
+     "chatId"
+    ]
+   },
    "archived": {
     "type": "boolean"
    },
@@ -2815,6 +2837,37 @@
        "required": [
         "kind"
        ]
+      },
+      "senders": {
+       "minItems": 1,
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "chatId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+         },
+         "name": {
+          "type": "string"
+         },
+         "result": {
+          "default": "complete",
+          "type": "string",
+          "enum": [
+           "complete",
+           "error",
+           "cancelled",
+           "limited"
+          ]
+         }
+        },
+        "required": [
+         "chatId",
+         "name"
+        ]
+       }
       }
      },
      "required": [
@@ -5467,6 +5520,37 @@
          "required": [
           "kind"
          ]
+        },
+        "senders": {
+         "minItems": 1,
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "chatId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+           },
+           "name": {
+            "type": "string"
+           },
+           "result": {
+            "default": "complete",
+            "type": "string",
+            "enum": [
+             "complete",
+             "error",
+             "cancelled",
+             "limited"
+            ]
+           }
+          },
+          "required": [
+           "chatId",
+           "name"
+          ]
+         }
         }
        },
        "required": [

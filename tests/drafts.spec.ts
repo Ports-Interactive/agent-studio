@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
 import { mockDesktop } from './desktop-helper';
 import { chooseTestFolder } from './folder-helper';
@@ -18,6 +19,30 @@ const savedTexts = (page: Page) =>
       .map((draft: { text: string }) => draft.text)
       .sort(),
   );
+// A picture of its own for each name: what follows a PNG's end changes its hash alone.
+const picture = (name: string) => {
+  const pixel =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const buffer = Buffer.concat([Buffer.from(pixel, 'base64'), Buffer.from(name)]);
+  return {
+    file: { name, mimeType: 'image/png', buffer },
+    hash: createHash('sha256').update(buffer).digest('hex'),
+  };
+};
+const attach = (page: Page, name: string) =>
+  page.getByLabel('Image files').setInputFiles(picture(name).file);
+const attached = (page: Page, name: string) =>
+  page.getByLabel('Attached images').getByRole('img', { name });
+/** The hashes of the images the saved drafts name, and of those this computer keeps. */
+const savedImages = (page: Page) =>
+  page.evaluate(() =>
+    (JSON.parse(localStorage.getItem('test-drafts') ?? 'null')?.drafts ?? [])
+      .flatMap((draft: { images?: { hash: string }[] }) => draft.images ?? [])
+      .map((image: { hash: string }) => image.hash)
+      .sort(),
+  );
+const keptImages = (page: Page) =>
+  page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('test-images') ?? '{}')).sort());
 async function send(page: Page, text: string) {
   await input(page).fill(text);
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
@@ -375,6 +400,193 @@ test('closing the window saves a draft typed a moment earlier', async ({ page })
     .poll(() => page.evaluate(() => (window as any).commandOrder))
     .toEqual(['save_drafts', 'plugin:window|close']);
   expect(await savedTexts(page)).toEqual(['Typed right before closing']);
+});
+
+// Requested 2026-12-20: "I noticed that the draft doesn't keep the attached image when I close and
+// reopen the app, can you fix that?"
+test('attached images come back with their drafts after a restart @webkit', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await mockDesktop(page);
+  await page.goto('/');
+  await chooseTestFolder(page);
+  await send(page, 'First chat');
+  // A reply with an image, and a new chat of an image alone.
+  const [diagram, idea] = ['diagram.png', 'idea.png'].map((name) => picture(name).hash);
+  await attach(page, 'diagram.png');
+  await input(page).fill('What does this show?');
+  await expect(attached(page, 'diagram.png')).toBeVisible();
+  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  await expect(attached(page, 'diagram.png')).toHaveCount(0);
+  await attach(page, 'idea.png');
+  await expect(scratchRow(page, 'Image conversation')).toBeVisible();
+  await expect.poll(() => savedImages(page)).toEqual([diagram, idea].sort());
+  await expect.poll(() => keptImages(page)).toEqual([diagram, idea].sort());
+  // The drafts name them; their bytes are in the image store alone, and none in the workspace.
+  const [drafts, workspace] = await page.evaluate(() =>
+    ['test-drafts', 'test-workspace'].map((key) => localStorage.getItem(key)!),
+  );
+  expect(drafts).not.toContain(picture('idea.png').file.buffer.toString('base64').slice(0, 40));
+  expect(workspace).not.toContain(diagram);
+
+  await page.reload();
+  // The app continues the new chat, whose image shows as it did.
+  await expect(scratchRow(page, 'Image conversation')).toHaveAttribute('aria-current', 'page');
+  await expect(attached(page, 'idea.png')).toHaveJSProperty('naturalWidth', 1);
+  await expect(input(page)).toHaveValue('');
+  await page.getByRole('button', { name: 'Preview idea.png' }).click();
+  const preview = page.getByRole('dialog', { name: 'Image preview' });
+  await expect(preview.getByRole('img')).toHaveJSProperty('naturalWidth', 1);
+  await page.keyboard.press('Escape');
+  await page.getByRole('tab', { name: /^History/ }).click();
+  await row(page, 'First chat').click();
+  await expect(input(page)).toHaveValue('What does this show?');
+  await expect(attached(page, 'diagram.png')).toHaveJSProperty('naturalWidth', 1);
+  await expect(attached(page, 'idea.png')).toHaveCount(0);
+
+  // It goes out with its message, and the draft is gone.
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect(page.getByTestId('message').last()).toHaveAttribute('data-status', 'complete');
+  await expect(page.getByLabel('Attached images')).toHaveCount(0);
+  const request = await page.evaluate(() => JSON.parse(localStorage.getItem('test-last-request')!));
+  expect(request.messages.at(-1).images).toEqual([
+    {
+      id: expect.any(String),
+      name: 'diagram.png',
+      mediaType: 'image/png',
+      hash: diagram,
+      bytes: picture('diagram.png').file.buffer.length,
+    },
+  ]);
+  await expect.poll(() => savedImages(page)).toEqual([idea]);
+
+  // Removed, the new chat holds nothing, and neither does the next start.
+  await scratchRow(page, 'Image conversation').click();
+  await page.getByRole('button', { name: 'Remove idea.png' }).click();
+  await expect(scratchRow(page, 'Image conversation')).toHaveCount(0);
+  await expect.poll(() => savedImages(page)).toEqual([]);
+  await page.reload();
+  await expect(page.locator('.template-button')).toBeEnabled();
+  await expect(page.locator('.scratch-item')).toHaveCount(0);
+  await expect(page.getByLabel('Attached images')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('closing right after attaching an image keeps it, and typing on does not store it again', async ({
+  page,
+}) => {
+  await mockDesktop(page);
+  await page.goto('/');
+  await chooseTestFolder(page);
+  await page.evaluate(() => {
+    const bridge = (window as any).__TAURI_INTERNALS__;
+    const original = bridge.invoke.bind(bridge);
+    (window as any).commandOrder = [];
+    bridge.invoke = (command: string, args: unknown) => {
+      if (['save_drafts', 'store_chat_image', 'plugin:window|close'].includes(command))
+        (window as any).commandOrder.push(command);
+      return original(command, args);
+    };
+  });
+  const commands = () => page.evaluate(() => (window as any).commandOrder);
+  await attach(page, 'closing.png');
+  await expect(attached(page, 'closing.png')).toBeVisible();
+  await page.getByRole('button', { name: 'Close window', exact: true }).click();
+  // The text that names the image goes first, and the window waits for both.
+  await expect
+    .poll(commands)
+    .toEqual(['save_drafts', 'store_chat_image', 'plugin:window|close']);
+  expect(await savedImages(page)).toEqual([picture('closing.png').hash]);
+  expect(await keptImages(page)).toEqual([picture('closing.png').hash]);
+  await input(page).fill('With a caption');
+  await expect.poll(() => savedTexts(page)).toEqual(['With a caption']);
+  expect((await commands()).filter((c: string) => c === 'store_chat_image')).toHaveLength(1);
+  // Removed and attached again, it is stored again: nothing kept it meanwhile.
+  await page.getByRole('button', { name: 'Remove closing.png' }).click();
+  await expect.poll(() => savedImages(page)).toEqual([]);
+  await attach(page, 'closing.png');
+  await expect
+    .poll(async () => (await commands()).filter((c: string) => c === 'store_chat_image').length)
+    .toBe(2);
+});
+
+test('text typed while an image is still being kept is saved without waiting for it', async ({
+  page,
+}) => {
+  await mockDesktop(page);
+  await page.goto('/');
+  await chooseTestFolder(page);
+  await page.evaluate(() => ((window as any).heldCommands = ['store_chat_image']));
+  await attach(page, 'slow.png');
+  const { hash } = picture('slow.png');
+  await expect.poll(() => savedImages(page)).toEqual([hash]);
+  for (const text of ['Typed meanwhile', 'Typed meanwhile, and more']) {
+    await input(page).fill(text);
+    await expect.poll(() => savedTexts(page)).toEqual([text]);
+  }
+  expect(await keptImages(page)).toEqual([]);
+  // It was asked for once, however often its draft was saved.
+  expect(await page.evaluate(() => (window as any).releases.length)).toBe(1);
+  await page.evaluate(() => (window as any).releaseCommands());
+  await expect.poll(() => keptImages(page)).toEqual([hash]);
+});
+
+test('an image that cannot be kept holds back neither the text nor the other images', async ({
+  page,
+}) => {
+  await mockDesktop(page);
+  await page.addInitScript((refused) => {
+    const w = window as any,
+      original = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = async (command: string, args: any) => {
+      if (command === 'store_chat_image' && !w.roomAgain) {
+        const digest = await crypto.subtle.digest('SHA-256', new Uint8Array(args));
+        const hash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0'));
+        if (hash.join('') === refused) throw 'Cannot write an image';
+      }
+      return original(command, args);
+    };
+  }, picture('refused.png').hash);
+  await page.goto('/');
+  await chooseTestFolder(page);
+  const [refused, kept] = ['refused.png', 'kept.png'].map(picture);
+  await page.getByLabel('Image files').setInputFiles([refused.file, kept.file]);
+  await input(page).fill('Compare these');
+  await expect(page.locator('.notice')).toHaveText(
+    'Unsent drafts could not be saved on this device. refused.png: Cannot write an image',
+  );
+  await expect.poll(() => savedTexts(page)).toEqual(['Compare these']);
+  await expect.poll(() => keptImages(page)).toEqual([kept.hash]);
+  // It is tried again with the next change.
+  await page.evaluate(() => ((window as any).roomAgain = true));
+  await input(page).fill('Compare these two');
+  await expect.poll(() => keptImages(page)).toEqual([refused.hash, kept.hash].sort());
+  await page.reload();
+  await expect(input(page)).toHaveValue('Compare these two');
+  for (const name of ['refused.png', 'kept.png'])
+    await expect(attached(page, name)).toHaveJSProperty('naturalWidth', 1);
+});
+
+test('a draft whose image is gone says so, and is sent without it', async ({ page }) => {
+  await mockDesktop(page);
+  await page.goto('/');
+  await chooseTestFolder(page);
+  await attach(page, 'gone.png');
+  await input(page).fill('Where was it?');
+  await expect.poll(() => savedTexts(page)).toEqual(['Where was it?']);
+  await expect.poll(() => keptImages(page)).toEqual([picture('gone.png').hash]);
+  await page.evaluate(() => localStorage.removeItem('test-images'));
+  await page.reload();
+  await expect(input(page)).toHaveValue('Where was it?');
+  const missing = 'gone.png is not available on this device';
+  await expect(page.getByRole('img', { name: missing })).toBeVisible();
+  // Nothing goes out while the message names an image nobody holds.
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect(page.getByText(`The images could not be kept: ${missing}.`)).toBeVisible();
+  await expect(page.getByTestId('message')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Remove gone.png' }).click();
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect(page.getByTestId('message').last()).toHaveAttribute('data-status', 'complete');
 });
 
 test('a restored draft keeps its selected mention for the same chat', async ({ page }) => {

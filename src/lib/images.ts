@@ -46,8 +46,12 @@ export type StoredImage = z.infer<typeof storedImageSchema>;
 export type InlineImage = z.infer<typeof inlineImageSchema>;
 export type ChatImage = StoredImage | InlineImage;
 export const isInline = (image: ChatImage): image is InlineImage => 'data' in image;
-/** An image attached in the composer: its bytes stay in memory until the message is sent. */
-export type DraftImage = StoredImage & { blob: Blob };
+/**
+ * An image attached in the composer. Its bytes are in memory until its message is sent, or, once
+ * a saved draft brought it back, only where this device keeps them (`attachedImage` in
+ * src/lib/transport.ts).
+ */
+export type DraftImage = StoredImage & { blob?: Blob };
 
 export function imageByteLength(image: { data: string }): number {
   return (

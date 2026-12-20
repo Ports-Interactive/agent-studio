@@ -175,6 +175,7 @@
     loadWorkspace,
     loadDrafts,
     saveDrafts,
+    keepDraftImages,
     readRelayDrafts,
     relayDrafts,
     watchRelayDrafts,
@@ -865,8 +866,8 @@
     if (view !== 'chat') templatesOpen = false;
   });
   let attachedImages = $state<DraftImage[]>([]);
-  // Unsent composer content per chat and per scratch chat. Text is saved on this device and shown
-  // by the workspace's others; attached images stay here until the app closes.
+  // Unsent composer content per chat and per scratch chat, saved on this device. The workspace's
+  // others show its text; attached images stay here.
   const drafts = new Map<string, Draft>();
   const changedDrafts = new Map<string, number>();
   // When the drafts cleared within the last month, here or on another device, were cleared.
@@ -885,6 +886,8 @@
   let draftsReady = false;
   let draftTimer: ReturnType<typeof setTimeout> | undefined;
   let draftSaves = Promise.resolve();
+  // Settles once all that was to be saved is, the images attached to the drafts included.
+  let draftsKept: Promise<unknown> = draftSaves;
   let draftSaveFailed = false;
   // New conversations not sent yet. Every new chat opens its own scratch chat, and those with
   // unsent content stay in the sidebar until they are sent or discarded. `balanced` lasts for
@@ -8530,7 +8533,7 @@
       drafts.set(next, restoredDraft(draft));
       scratches.push({
         ...scratch,
-        title: scratchTitle({ text: draft.text, images: [] }),
+        title: scratchTitle(restoredDraft(draft)),
         filled: true,
       });
     }
@@ -8539,13 +8542,18 @@
     if (changedDrafts.size) void saveDraftsNow();
     void draftExchange.run();
   }
-  function saveDraftsNow(): Promise<void> {
+  async function saveDraftsNow(): Promise<void> {
     clearTimeout(draftTimer);
     draftTimer = undefined;
-    if (!draftsReady || !changedDrafts.size) return draftSaves;
+    if (draftsReady && changedDrafts.size) saveChangedDrafts();
+    await draftsKept;
+  }
+  function saveChangedDrafts() {
     const changes = new Map<string, DraftChange>();
+    const images: DraftImage[] = [];
     for (const [key, at] of changedDrafts) {
       const draft = savedDraft(key, drafts.get(key), scratchPlace(key));
+      images.push(...(drafts.get(key)?.images ?? []));
       // With the version of it the relay was last known to hold.
       const shared = draftExchange.agreedAt(key);
       changes.set(
@@ -8577,7 +8585,10 @@
           cleared = new Map([...clearedDrafts].map(([key, updatedAt]) => [key, { key, updatedAt }]));
         }
         await saveDrafts(mergeSavedDrafts(saved, changes, cleared), scope);
-      })
+      });
+    // The images follow the drafts that name them, and no later save waits for one.
+    const kept = draftSaves
+      .then(() => keepDraftImages(images, scope))
       .then(
         () => {
           draftSaveFailed = false;
@@ -8591,12 +8602,13 @@
           draftSaveFailed = true;
         },
       );
-    return draftSaves;
+    draftsKept = Promise.all([draftsKept, kept]);
   }
-  // A draft as the other devices get it: what this one saves of it, or when it was cleared.
+  // A draft as the other devices get it: what this one saves of it but its images, or when it was
+  // cleared, as one of images alone is to them.
   function draftEntry(key: string): DraftEntry | undefined {
     const draft = drafts.get(key);
-    const saved = savedDraft(key, draft, scratchPlace(key));
+    const saved = savedDraft(key, draft && { ...draft, images: [] }, scratchPlace(key));
     if (saved) return saved;
     const at = knownAt(draft, clearedDrafts.get(key));
     return at < 0 ? undefined : { key, updatedAt: at, cleared: true };

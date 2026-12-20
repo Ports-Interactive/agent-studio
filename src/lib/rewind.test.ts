@@ -226,8 +226,8 @@ describe('rewinding saved conversations', () => {
     const sentIds = sent.images.map((i) => i.id);
     expect(message.images.some((i) => sentIds.includes(i.id))).toBe(false);
     for (const image of message.images) {
-      expect(new Uint8Array(await image.blob.arrayBuffer())).toEqual(bytes);
-      expect(image.blob.type).toBe('image/png');
+      expect(new Uint8Array(await image.blob!.arrayBuffer())).toEqual(bytes);
+      expect(image.blob!.type).toBe('image/png');
     }
     await expect(
       rewoundMessage(conversation, conversation.messages[1].id, async () => new Blob()),

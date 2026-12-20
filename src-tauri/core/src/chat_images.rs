@@ -17,13 +17,13 @@ use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// Told when a window or a reply needs an image neither this computer nor the relay can give.
 pub const UNAVAILABLE: &str =
     "This image is not on this computer, and the relay cannot provide it. Open the chat on the computer that attached it while it is connected to the relay.";
-/// Images the saved workspace no longer names are removed once they are this old, so an image
-/// stored for a message not saved yet stays.
+/// Images neither the saved workspace nor an unsent draft names are removed once they are this
+/// old, so an image stored for a message not saved yet stays.
 const UNSAVED_GRACE: Duration = Duration::from_secs(60 * 60);
 
 pub fn root(app: &crate::App) -> Result<PathBuf, String> {
@@ -63,12 +63,17 @@ pub struct Stored {
     pub media_type: &'static str,
 }
 
-/// Keeps an image's bytes under their hash, written whole before they are named.
+/// Keeps an image's bytes under their hash, written whole before they are named. One kept
+/// already counts as kept now: a draft may have named it for days, and nothing does between its
+/// sending and the save of its message.
 pub fn store(root: &Path, bytes: &[u8]) -> Result<Stored, String> {
     let media_type = image_type(bytes).ok_or("Attach a PNG, JPEG, or WebP image")?;
     let hash = hash(bytes);
     let path = root.join(&hash);
-    if !path.is_file() {
+    if path.is_file() {
+        let kept = std::fs::File::options().write(true).open(&path);
+        let _ = kept.and_then(|file| file.set_modified(SystemTime::now()));
+    } else {
         std::fs::create_dir_all(root).map_err(|_| "Cannot create the image folder")?;
         let mut file =
             tempfile::NamedTempFile::new_in(root).map_err(|_| "Cannot prepare an image")?;
@@ -295,7 +300,8 @@ pub fn hashes(conversations: &mut Value) -> Vec<String> {
     hashes
 }
 
-/// The images the workspace saved in `data` names, or `None` when it cannot be read.
+/// The images the workspace and the unsent drafts saved in `data` name, or `None` when either
+/// cannot be read.
 fn referenced(data: &Path) -> Option<HashSet<String>> {
     #[derive(Deserialize)]
     struct Image {
@@ -338,10 +344,12 @@ fn referenced(data: &Path) -> Option<HashSet<String>> {
     if let Some(queued) = rest.remove("queuedMessages") {
         add(serde_json::from_value(queued).ok()?);
     }
+    // Images attached to a message not sent yet, which no other device has.
+    named.extend(crate::drafts::images(data).ok()?);
     read.then_some(named)
 }
-/// Removes images the saved workspace no longer names, such as those of deleted chats, once
-/// they are an hour old.
+/// Removes images neither the saved workspace nor an unsent draft names any more, such as those
+/// of deleted chats, once they are an hour old.
 pub fn prune(root: &Path) {
     let Some(referenced) = root.parent().and_then(referenced) else {
         return;
@@ -488,5 +496,49 @@ mod tests {
         std::fs::write(dir.path().join("workspace.json"), "not json").unwrap();
         prune(&root);
         assert!(root.join(&fresh.hash).is_file());
+    }
+
+    #[test]
+    fn pruning_keeps_the_images_of_unsent_drafts_and_those_just_kept_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("images");
+        std::fs::write(
+            dir.path().join("workspace.json"),
+            json!({"conversations": []}).to_string(),
+        )
+        .unwrap();
+        let drafts = |hashes: &[&str]| {
+            let images: Vec<_> = hashes.iter().map(|hash| json!({"hash": hash})).collect();
+            let drafts = json!({"version": 1, "drafts": [{"key": "chat:a", "text": "", "images": images, "updatedAt": 1}]});
+            std::fs::write(dir.path().join("drafts.json"), drafts.to_string()).unwrap();
+        };
+        let image = |extra: usize| [PNG, &vec![0; extra]].concat();
+        let age = |hash: &str| {
+            let old = SystemTime::now() - Duration::from_secs(2 * 60 * 60);
+            let file = std::fs::File::options().write(true).open(root.join(hash));
+            file.unwrap().set_modified(old).unwrap();
+        };
+        let attached = store(&root, PNG).unwrap().hash;
+        let removed = store(&root, &image(1)).unwrap().hash;
+        drafts(&[&attached]);
+        age(&attached);
+        age(&removed);
+        prune(&root);
+        assert!(root.join(&attached).is_file());
+        assert!(!root.join(&removed).exists());
+        // Its message goes out: kept again for it, it stays though the draft names it no more and
+        // the chat is not saved yet.
+        assert_eq!(store(&root, PNG).unwrap().hash, attached);
+        drafts(&[]);
+        prune(&root);
+        assert!(root.join(&attached).is_file());
+        age(&attached);
+        // Drafts that cannot be read may name any of them.
+        std::fs::write(dir.path().join("drafts.json"), "{damaged").unwrap();
+        prune(&root);
+        assert!(root.join(&attached).is_file());
+        drafts(&[]);
+        prune(&root);
+        assert!(!root.join(&attached).exists());
     }
 }

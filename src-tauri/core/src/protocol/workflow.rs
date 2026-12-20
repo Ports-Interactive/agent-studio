@@ -57,12 +57,22 @@ fn text(value: &Value, key: &str) -> String {
 fn state(value: &str) -> &'static str {
     match value {
         "pending" | "queued" => "pending",
-        "running" | "start" => "running",
+        "running" | "start" | "progress" => "running",
         "completed" | "done" | "cached" => "complete",
         "failed" | "error" => "error",
         "killed" | "stopped" | "cancelled" => "cancelled",
         "paused" => "paused",
         _ => "unknown",
+    }
+}
+/// A workflow agent's status from its `workflow_progress` entry. Claude Code (2.1.353, probed on
+/// 2026-12-20) says `start` from the moment the agent is queued, with `queuedAt` alone until it
+/// begins and `startedAt` from then on, `progress` once it has done some work, then `done` or
+/// `error`. Until then `progress` read as unknown, so every agent at work showed Unknown.
+pub(crate) fn agent_state(entry: &Value) -> &'static str {
+    match entry["state"].as_str().unwrap_or_default() {
+        "start" if entry["startedAt"].is_null() && !entry["queuedAt"].is_null() => "pending",
+        value => state(value),
     }
 }
 impl WorkflowDecoder {
@@ -166,47 +176,10 @@ impl WorkflowDecoder {
                         }
                         "task_notification" => {
                             run.status = state(v["status"].as_str().unwrap_or_default()).into();
+                            // Its agents as they ended, which no frame may have said before.
+                            progress(run, v);
                         }
-                        "task_progress" => {
-                            for entry in v["workflow_progress"].as_array().into_iter().flatten() {
-                                let Some(index) = entry["index"].as_u64() else {
-                                    continue;
-                                };
-                                if entry["type"] == "workflow_phase" {
-                                    let phase = Phase {
-                                        index,
-                                        title: text(entry, "title"),
-                                    };
-                                    if let Some(old) =
-                                        run.phases.iter_mut().find(|p| p.index == index)
-                                    {
-                                        *old = phase;
-                                    } else {
-                                        run.phases.push(phase);
-                                    }
-                                } else if entry["type"] == "workflow_agent" {
-                                    let agent = Agent {
-                                        index,
-                                        id: text(entry, "agentId"),
-                                        label: text(entry, "label"),
-                                        phase_index: entry["phaseIndex"].as_u64(),
-                                        model: text(entry, "model"),
-                                        status: state(entry["state"].as_str().unwrap_or_default())
-                                            .into(),
-                                        tokens: entry["tokens"].as_u64(),
-                                        duration_ms: entry["durationMs"].as_u64(),
-                                        result: text(entry, "resultPreview"),
-                                    };
-                                    if let Some(old) =
-                                        run.agents.iter_mut().find(|a| a.index == index)
-                                    {
-                                        *old = agent;
-                                    } else {
-                                        run.agents.push(agent);
-                                    }
-                                }
-                            }
-                        }
+                        "task_progress" => progress(run, v),
                         _ => {}
                     }
                     if let Some(tokens) = v["usage"]["total_tokens"].as_u64() {
@@ -258,6 +231,43 @@ impl WorkflowDecoder {
 fn unfinished(status: &str) -> bool {
     matches!(status, "pending" | "running" | "paused")
 }
+/// The phases and agents a line's `workflow_progress` reports, each replacing its earlier self.
+/// Lines that only count the agents' tool calls (`workflow_agent_tool_calls`) carry none.
+fn progress(run: &mut WorkflowRun, v: &Value) {
+    for entry in v["workflow_progress"].as_array().into_iter().flatten() {
+        let Some(index) = entry["index"].as_u64() else {
+            continue;
+        };
+        if entry["type"] == "workflow_phase" {
+            let phase = Phase {
+                index,
+                title: text(entry, "title"),
+            };
+            if let Some(old) = run.phases.iter_mut().find(|p| p.index == index) {
+                *old = phase;
+            } else {
+                run.phases.push(phase);
+            }
+        } else if entry["type"] == "workflow_agent" {
+            let agent = Agent {
+                index,
+                id: text(entry, "agentId"),
+                label: text(entry, "label"),
+                phase_index: entry["phaseIndex"].as_u64(),
+                model: text(entry, "model"),
+                status: agent_state(entry).into(),
+                tokens: entry["tokens"].as_u64(),
+                duration_ms: entry["durationMs"].as_u64(),
+                result: text(entry, "resultPreview"),
+            };
+            if let Some(old) = run.agents.iter_mut().find(|a| a.index == index) {
+                *old = agent;
+            } else {
+                run.agents.push(agent);
+            }
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -281,6 +291,65 @@ mod tests {
         let done = d.decode(&json!({"type":"system","subtype":"task_notification","task_id":"task","status":"completed"})).unwrap();
         assert_eq!(done.runs[0].status, "complete");
         assert!(d.decode(&json!({"type":"system","subtype":"task_notification","task_id":"other","status":"failed"})).is_none());
+    }
+    /// The frames Claude Code 2.1.353 printed for a run of three agents on 2026-12-20, trimmed.
+    #[test]
+    fn agents_read_queued_at_work_and_ended_as_claude_code_reports_them() {
+        let mut d = WorkflowDecoder::default();
+        d.decode(&json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"call","name":"Workflow","input":{"script":"…"}}]}}));
+        d.decode(&json!({"type":"system","subtype":"task_started","task_id":"wfivg8c9h","run_id":"0mxvbphhg-aad9faf3","tool_use_id":"call","description":"Three harmless agents","task_type":"local_workflow","workflow_name":"studio-state-probe"}));
+        let agent = |index: u64, label: &str, extra: Value| {
+            let mut entry = json!({"type":"workflow_agent","index":index,"label":label,"phaseIndex":1,"phaseTitle":"First","model":"claude-haiku-5-5","queuedAt":1797739543527u64,"promptPreview":"private prompt","lastProgressAt":1797739543528u64});
+            for (key, value) in extra.as_object().unwrap() {
+                entry[key] = value.clone();
+            }
+            entry
+        };
+        let frame = |agents: Vec<Value>| {
+            let mut progress = vec![json!({"type":"workflow_phase","index":1,"title":"First"})];
+            progress.extend(agents);
+            json!({"type":"system","subtype":"task_progress","task_id":"wfivg8c9h","tool_use_id":"call","description":"First: Sleeper","usage":{"total_tokens":0,"tool_uses":0,"duration_ms":48},"workflow_progress":progress})
+        };
+        let started = json!({"agentId":"ad3c7cc54f53b61b6","state":"start","startedAt":1797739543528u64,"attempt":1});
+        let first = d
+            .decode(&frame(vec![
+                agent(1, "Sleeper", started.clone()),
+                agent(2, "Quick", json!({"state":"start"})),
+            ]))
+            .unwrap();
+        let statuses = |s: &Snapshot| -> Vec<String> {
+            s.runs[0].agents.iter().map(|a| a.status.clone()).collect()
+        };
+        assert_eq!(statuses(&first), ["running", "pending"]);
+        let at_work = json!({"agentId":"ad3c7cc54f53b61b6","state":"progress","startedAt":1797739543528u64,"lastToolName":"Bash","lastToolSummary":"sleep 12 && echo SLEPT","tokens":22113,"toolCalls":1});
+        let done = json!({"agentId":"ac9fd13a8baabe01d","state":"done","startedAt":1797739543528u64,"tokens":22073,"toolCalls":0,"durationMs":848,"resultPreview":"STATE_PROBE_B"});
+        let failed = json!({"agentId":"a4c1","state":"error","startedAt":1797739543528u64,"error":"There's an issue with the selected model (claude-nonexistent-9).","tokens":0,"toolCalls":0,"durationMs":484});
+        let later = d
+            .decode(&frame(vec![
+                agent(1, "Sleeper", at_work),
+                agent(2, "Quick", done),
+                agent(3, "BadModel", failed),
+            ]))
+            .unwrap();
+        assert_eq!(statuses(&later), ["running", "complete", "error"]);
+        assert_eq!(later.runs[0].agents[0].tokens, Some(22113));
+        assert_eq!(later.runs[0].agents[1].result, "STATE_PROBE_B");
+        let shown = serde_json::to_string(&later).unwrap();
+        assert!(
+            !shown.contains("sleep 12")
+                && !shown.contains("private")
+                && !shown.contains("nonexistent")
+        );
+        // Lines between frames count tool calls alone: the agents stay as they were.
+        let counted = d
+            .decode(&json!({"type":"system","subtype":"task_progress","task_id":"wfivg8c9h","tool_use_id":"call","description":"First: Sleeper","usage":{"total_tokens":44186,"tool_uses":1,"duration_ms":1696},"workflow_agent_tool_calls":[{"index":1,"toolCalls":2}]}))
+            .unwrap();
+        assert_eq!(statuses(&counted), ["running", "complete", "error"]);
+        assert_eq!(counted.runs[0].tokens, Some(44186));
+        d.decode(&json!({"type":"system","subtype":"task_updated","task_id":"wfivg8c9h","patch":{"status":"completed","end_time":1797739558411u64}}));
+        let ended = d.decode(&json!({"type":"system","subtype":"task_notification","task_id":"wfivg8c9h","tool_use_id":"call","status":"completed","usage":{"total_tokens":66382,"tool_uses":1,"duration_ms":14890},"workflow_progress":[{"type":"workflow_phase","index":1,"title":"First"},agent(1, "Sleeper", json!({"agentId":"ad3c7cc54f53b61b6","state":"done","startedAt":1797739543528u64,"durationMs":14168,"resultPreview":"STATE_PROBE_A"}))]})).unwrap();
+        assert_eq!(ended.runs[0].status, "complete");
+        assert_eq!(statuses(&ended), ["complete", "complete", "error"]);
     }
     #[test]
     fn failed_launch_and_child_events_cannot_claim_success() {

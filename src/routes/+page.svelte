@@ -569,6 +569,7 @@
   import SubagentPanel from '$lib/components/SubagentPanel.svelte';
   import FileViewer from '$lib/components/FileViewer.svelte';
   import { provideFileViewer } from '$lib/file-viewer.svelte';
+  import { releaseHiddenDialogs } from '$lib/dialog-backdrop';
   import {
     carriedSubagents,
     findSubagent,
@@ -1216,7 +1217,8 @@
   let steeringAttempt: { runId: string; key: string; id: string } | undefined;
   // How wide the interface's font writes the word beside Steer's icon (styles.css).
   let steerWord = $state(0);
-  // Every file the open chat's replies show, connected in one viewer that steps through them.
+  // Every file the open chat's replies show, connected in one viewer that steps through them, and
+  // the images their calls returned, which it steps through call by call.
   const shownFiles = provideFileViewer();
   // The artifact and the sub-agent each chat shows, by conversation. A side panel stays with its
   // chat while another chat, Connections or Settings is shown (`src/lib/side-panels.ts`).
@@ -10534,6 +10536,7 @@
 >
 <svelte:window
   bind:innerWidth={viewportWidth}
+  onpointerdowncapture={releaseHiddenDialogs}
   onclick={restComposer}
   onkeydown={(event) => {
     if (!desktop() && !paired) return;
@@ -12606,7 +12609,7 @@
               open={(agentId) => subagentReply && openSubagent(subagentReply.id, agentId)}
               close={() => delete subagentViews[chat]}
             />{/key}{/if}
-        <FileViewer viewer={shownFiles} />
+        <FileViewer viewer={shownFiles} chat={activeId} />
       </div>
     {:else if view === 'connections'}
       <div class="page-card">

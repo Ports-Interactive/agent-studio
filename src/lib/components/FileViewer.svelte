@@ -2,12 +2,19 @@
   import { tick, untrack } from 'svelte';
   import { ChevronLeft, ChevronRight, X } from '@lucide/svelte';
   import { closeOnScrim } from '$lib/dialog-backdrop';
-  import type { FileViewer, ViewedFile } from '$lib/file-viewer.svelte';
+  import { pictureId, type FileViewer, type ViewedFile } from '$lib/file-viewer.svelte';
   import type { Inset } from '$lib/image-zoom';
   import { loadKeptImage } from '$lib/tool-output-images.svelte';
   import ViewedImage from './ViewedImage.svelte';
 
-  let { viewer }: { viewer: FileViewer } = $props();
+  let {
+    viewer,
+    chat,
+  }: {
+    viewer: FileViewer;
+    /** The chat whose files it shows: another chat coming on screen closes it. */
+    chat?: string | null;
+  } = $props();
 
   let dialog = $state<HTMLDialogElement>();
   let width = $state(0);
@@ -19,6 +26,9 @@
   const index = $derived(viewer.current ? order.indexOf(viewer.current) : -1);
   const kind = $derived(file?.kind ?? 'image');
   const several = $derived(order.length > 1);
+  // A picture stays drawn, zoomed as it is, wherever the chat comes to show it.
+  const drawn = $derived(file?.kind === 'image' ? pictureId(file) : viewer.current);
+  $effect(() => viewer.keep(file));
   const previews: Record<ViewedFile['kind'], string> = {
     image: 'Image preview',
     model: 'Model preview',
@@ -38,7 +48,7 @@
     return { top: heading + (phone ? 4 : 8), right: side, bottom, left: side };
   });
 
-  // The dialog exists only while it shows a file, and goes with the file's reply.
+  // The dialog exists only while it shows a file.
   // Opening a file again shows a dialog that closed and has not reported it yet (below).
   $effect(() => {
     void viewer.opened;
@@ -48,7 +58,10 @@
   function closed() {
     if (!dialog?.open) viewer.close();
   }
-  $effect(() => () => viewer.close());
+  $effect(() => {
+    void chat;
+    return () => viewer.close();
+  });
   // A model, a comparison's models and a video give way in the chat while the viewer shows them.
   const shown = $derived(file && file.kind !== 'image' ? file.shown : undefined);
   $effect(() => {
@@ -108,7 +121,7 @@
     {@attach closeOnScrim}
   >
     <div class="file-viewer-body" data-scrim>
-      {#key viewer.current}
+      {#key drawn}
         {#if file.kind === 'image'}
           <ViewedImage
             image={file}

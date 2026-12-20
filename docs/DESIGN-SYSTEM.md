@@ -404,11 +404,17 @@ mark in the script and `BrandMark.svelte` together.
   rest ([RESOURCES.md](RESOURCES.md)).
 - **Overlays:** `.modal` and `ConnectionDialog` for dialogs, `--surface-overlay` with
   `--shadow-lg`/`--shadow-xl` for popovers and menus.
+- **Modal dialogs** are drawn beside what opens them, at the page's level, never inside a row, a
+  disclosure or anything else the page can move or hide: a hidden one still holds the whole window
+  inert, with nothing to close (docs/DIAGNOSTICS.md, 2026-12-18). Open a panel docked beside the
+  chat through `showPanel`, which leaves Escape to the dialog over it.
 - **Disclosures:** quiet rows with a leading icon, a rotating chevron and a hover layer; expanded
   groups indent their children behind a hairline. Closed `<details>` content is `display: none`
   rather than Chromium's `content-visibility: hidden`, which a text selection across it restyles
   all at once. Chat disclosures render their contents on first expansion (`revealedDisclosures`
-  in `src/lib/disclosures.ts`) and keep them afterwards.
+  in `src/lib/disclosures.ts`) and keep them afterwards. A `<details>` takes its state through
+  `bind:open`, never an `open={…}` attribute, which Svelte writes again with whatever else of the
+  element changes, over what the reader did.
 - **Frame:** in a window wider than 760px, as in Linear, the sidebar lies on the window's own
   surface (`--bg-sidebar`, without an edge of its own), and so do the window's title and its
   buttons. Below them what is shown is a card: `--bg` inside a `--border` line with `--radius-xl`

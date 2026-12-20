@@ -331,3 +331,72 @@ test('collapsed disclosures render on first expansion and keep nested expansion'
   await expect(card).toHaveAttribute('open', '');
   await expect(card.getByText('Lines read', { exact: true })).toBeVisible();
 });
+
+test('calls the reader opened stay open as the running reply edits files', async ({ page }) => {
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await page.getByLabel('Message', { exact: true }).fill('Fix the menu');
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await page.waitForFunction(() => typeof (window as any).emitCapability === 'function');
+  const emit = (event: unknown) => page.evaluate((e) => (window as any).emitCapability(e), event);
+  const call = (id: string, operation: string, name: string) =>
+    emit({
+      kind: 'tool',
+      tool: {
+        id,
+        operation,
+        name,
+        category: 'tool',
+        revision: 1,
+        status: 'complete',
+        path: `/fixture/${id}.ts`,
+        facts: [{ label: 'Lines read', value: '8' }],
+        sources: [],
+        agents: [],
+      },
+    });
+  const edited: string[] = [];
+  /** An edit, with every edit of the reply so far, as the computer running it reports them. */
+  const edit = async (id: string) => {
+    edited.push(id);
+    await call(id, 'edit', 'Edit');
+    await emit({
+      kind: 'filechanges',
+      fileChanges: {
+        revision: edited.length,
+        edits: edited.map((id) => ({
+          id,
+          files: [
+            {
+              path: `/fixture/${id}.ts`,
+              kind: 'modified',
+              hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-a', '+b'] }],
+            },
+          ],
+        })),
+      },
+    });
+  };
+  await call('app', 'read', 'Read');
+  await call('menu', 'read', 'Read');
+  await emit({ kind: 'progress', id: 'found', revision: 1, text: 'The menu closes too early.' });
+  const group = page.locator('.activity-group').first();
+  await group.locator(':scope > summary').click();
+  const cards = group.locator('.tool-card');
+  await cards.first().locator(':scope > summary').click();
+  await expect(cards.first().getByText('Lines read', { exact: true })).toBeVisible();
+  // Each edit changes what every call's row is drawn from; only the reader opens and closes them.
+  await edit('menu-state');
+  await edit('menu-view');
+  await expect(page.locator('.live-row').filter({ hasText: 'menu-view.ts' })).toBeVisible();
+  await expect(group).toHaveAttribute('open', '');
+  await expect(cards.first()).toHaveAttribute('open', '');
+  await expect(cards.first().getByText('Lines read', { exact: true })).toBeVisible();
+  await expect(cards.nth(1)).not.toHaveAttribute('open', '');
+  // One the reader closes stays closed too.
+  await cards.first().locator(':scope > summary').click();
+  await edit('menu-test');
+  await expect(page.locator('.live-row').filter({ hasText: 'menu-test.ts' })).toBeVisible();
+  await expect(cards.first()).not.toHaveAttribute('open', '');
+  await expect(group).toHaveAttribute('open', '');
+});

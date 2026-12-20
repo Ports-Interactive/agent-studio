@@ -454,3 +454,266 @@ test('the viewer covers the window, and a click around the file closes it while 
   await page.mouse.move(middle.x - 40, middle.y - 40, { steps: 4 });
   expect(await transform(image)).toEqual(panned);
 });
+
+const emit = (page: Page, event: unknown) =>
+  page.evaluate((event) => (window as any).emitCapability(event), event);
+/** Sends `prompt` and leaves its reply running, so the test reports what it does. */
+async function run(page: Page, prompt: string, turn: number) {
+  await page.getByLabel('Message', { exact: true }).fill(prompt);
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await page.waitForFunction(
+    (turn) => Object.keys((window as any).capabilityRuns ?? {}).length === turn,
+    turn,
+  );
+  return page.evaluate(() => Object.keys((window as any).capabilityRuns).at(-1)!);
+}
+/** A call as its provider reports it: started, then done with what it returned. */
+async function call(page: Page, id: string, fields: Record<string, unknown>, images = 0) {
+  const tool = { id, category: 'tool', facts: [], sources: [], agents: [], ...fields };
+  await emit(page, { kind: 'tool', tool: { ...tool, revision: 1, status: 'running' } });
+  await emit(page, {
+    kind: 'tool',
+    tool: {
+      ...tool,
+      revision: 2,
+      status: 'complete',
+      output: { lines: images ? 0 : 1, bytes: images ? 0 : 3, ...(images ? { images } : {}) },
+    },
+  });
+}
+const picture = (page: Page, id: string, images = 1) =>
+  call(
+    page,
+    id,
+    { name: 'View image', operation: 'viewImage', path: `C:\\shots\\${id}.png` },
+    images,
+  );
+const command = (page: Page, id: string) =>
+  call(page, id, { name: 'Run command', operation: 'command', commandRun: true, command: id });
+/** Edits a file, with the reply's recorded changes so far, as the computer running it reports them. */
+async function editFile(page: Page, ids: string[]) {
+  const id = ids.at(-1)!;
+  await call(page, id, { name: 'Edit', operation: 'edit', path: `C:\\src\\${id}.ts` });
+  await emit(page, {
+    kind: 'filechanges',
+    fileChanges: {
+      revision: ids.length,
+      edits: ids.map((id) => ({
+        id,
+        files: [
+          {
+            path: `C:\\src\\${id}.ts`,
+            kind: 'modified',
+            hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-a', '+b'] }],
+          },
+        ],
+      })),
+    },
+  });
+}
+
+for (const from of ['a folded group', 'its own row'])
+  test(`an image opened from ${from} of a running reply stays until it is closed, whatever the reply does next @webkit`, async ({
+    page,
+  }) => {
+    await mockDesktop(page, 'capabilities');
+    await page.goto('/');
+    await keepFiles(page, { shot: { images: [[1440, 900]] } });
+    await chooseTestFolder(page);
+    await run(page, 'Look at the screen', 1);
+    await emit(page, { kind: 'progress', id: 'p1', revision: 1, text: 'Looking at the screen.' });
+    if (from === 'a folded group') {
+      await editFile(page, ['first']);
+      await picture(page, 'shot');
+      await emit(page, { kind: 'progress', id: 'p2', revision: 1, text: 'It looks right.' });
+      await page.locator('.activity-group > summary').click();
+      await page.locator('.tool-card > summary').filter({ hasText: 'shot.png' }).click();
+    } else {
+      await picture(page, 'shot');
+      await page.locator('.live-row > summary').filter({ hasText: 'shot.png' }).click();
+    }
+    const thumbnail = page.getByRole('button', { name: /^Open image 1/ });
+    await thumbnail.click();
+    const viewer = page.getByRole('dialog', { name: 'Image preview' });
+    const image = viewer.getByAltText('Full size image returned by View image');
+    await expect(image).toBeVisible();
+    const composer = page.getByLabel('Message', { exact: true });
+    /** The viewer is over everything, the picture in its middle and the composer beneath it. */
+    const onTop = async () => {
+      await expect(viewer).toBeVisible();
+      await expect(page.locator('dialog:modal')).toHaveCount(1);
+      expect(await image.evaluate(underPointer)).toBe(true);
+      expect(await composer.evaluate(underPointer)).toBe(false);
+    };
+    await onTop();
+    // The agent edits a file, which changes what every call's row is drawn from.
+    await editFile(page, ['first', 'second']);
+    await onTop();
+    // Calls fold into their group's count above a row that stays, which moves that row.
+    for (const id of ['build', 'test', 'lint']) await command(page, id);
+    await onTop();
+    // The row the reader opened is still open behind it.
+    await expect(thumbnail).toHaveCount(1);
+    await emit(page, { kind: 'text', text: 'The screen is right.' });
+    await page.evaluate(() => (window as any).finishCapabilities('complete'));
+    // The reply ended, and its work is a closed Work history.
+    await expect(page.locator('.activity-summary')).not.toHaveAttribute('open', '');
+    await expect(thumbnail).toHaveCount(0);
+    await onTop();
+    // Escape closes it, and the window answers again.
+    await page.keyboard.press('Escape');
+    await expect(viewer).toBeHidden();
+    await composer.click();
+    await expect(composer).toBeFocused();
+  });
+
+test('the viewer steps through a call’s own images apart from the files the chat shows', async ({
+  page,
+}) => {
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await keepFiles(page, {
+    toolu_shown: { images: Array(3).fill([1440, 900]) },
+    pair: { images: Array(2).fill([800, 600]) },
+    alone: { images: [[640, 480]] },
+  });
+  await chooseTestFolder(page);
+  const runId = await run(page, 'Show me', 1);
+  await picture(page, 'pair', 2);
+  await emit(page, { kind: 'text', text: 'Three screens.\n\n<!-- files:shown -->' });
+  await emit(page, {
+    kind: 'sentfiles',
+    sentFiles: {
+      id: 'shown',
+      revision: 1,
+      runId,
+      toolId: 'toolu_shown',
+      files: screens(3).map((file, index) => ({ ...file, index, bytes: 220 })),
+    },
+  });
+  await page.evaluate(() => (window as any).finishCapabilities('complete'));
+  await page.getByLabel('Work history', { exact: true }).click();
+  await page.locator('.activity-group > summary').click();
+  await page.locator('.tool-card > summary').click();
+  const viewer = page.getByRole('dialog', { name: 'Image preview' });
+  await page
+    .locator('.result-images')
+    .getByRole('button', { name: /^Open image 1/ })
+    .click();
+  await expect(viewer).toContainText('1 of 2');
+  await expect(viewer).toContainText('pair.png');
+  await page.keyboard.press('ArrowRight');
+  await expect(viewer).toContainText('2 of 2');
+  await expect(viewer.getByRole('button', { name: 'Next file' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  await page.keyboard.press('ArrowRight');
+  await expect(viewer).toContainText('2 of 2');
+  await page.keyboard.press('Escape');
+  await expect(viewer).toBeHidden();
+  // The files the reply showed are theirs alone too.
+  await page
+    .locator('.sent-gallery')
+    .getByRole('button', { name: /^Open image 1/ })
+    .click();
+  await expect(viewer).toContainText('1 of 3');
+  await expect(viewer).toContainText('screen-0.png');
+});
+
+test('an image the next one joins in a gallery stays as it was, and steps to it', async ({
+  page,
+}) => {
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await keepFiles(page, {
+    toolu_one: { images: [[1440, 900]] },
+    toolu_two: { images: [[1440, 900]] },
+  });
+  await chooseTestFolder(page);
+  const runId = await run(page, 'Take the shots', 1);
+  const send = (id: string) =>
+    emit(page, {
+      kind: 'sentfiles',
+      sentFiles: {
+        id,
+        revision: 1,
+        runId,
+        toolId: `toolu_${id}`,
+        files: [{ ...screens(1)[0], name: `${id}.png`, index: 0, bytes: 220 }],
+      },
+    });
+  await send('one');
+  await page.getByRole('button', { name: /^Open image 1/ }).click();
+  const viewer = page.getByRole('dialog', { name: 'Image preview' });
+  const image = viewer.getByAltText('Full size one.png');
+  await expect(image).toBeVisible();
+  await expect(viewer.getByRole('button', { name: 'Next file' })).toHaveCount(0);
+  await viewer.getByRole('button', { name: 'Actual size' }).click();
+  await expect(viewer.getByTitle(/^Zoom, as a share/)).toHaveText('100%');
+  // The second image draws both as one gallery, which draws the first anew.
+  await send('two');
+  await expect(page.locator('.sent-gallery .gallery-tile')).toHaveCount(2);
+  await expect(viewer).toContainText('1 of 2');
+  await expect(viewer.getByTitle(/^Zoom, as a share/)).toHaveText('100%');
+  await viewer.getByRole('button', { name: 'Next file' }).click();
+  await expect(viewer.getByAltText('Full size two.png')).toBeVisible();
+  await expect(viewer).toContainText('2 of 2');
+});
+
+test('another chat coming on screen closes the viewer', async ({ page }) => {
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await keepFiles(page, { toolu_pair: { images: Array(2).fill([1440, 900]) } });
+  await chooseTestFolder(page);
+  await reply(page, 'The first chat', [], 'Nothing to see.', 1);
+  const first = await page.evaluate(
+    () => JSON.parse(localStorage.getItem('test-workspace')!).conversations[0].id,
+  );
+  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  await chooseTestFolder(page);
+  await reply(
+    page,
+    'The second chat',
+    [{ id: 'pair', toolId: 'toolu_pair', files: screens(2) }],
+    'Both screens:\n\n<!-- files:pair -->',
+    2,
+  );
+  await page.getByRole('button', { name: /^Open image 1/ }).click();
+  const viewer = page.getByRole('dialog', { name: 'Image preview' });
+  await expect(viewer).toBeVisible();
+  // An alert about the first chat opens it over the viewer.
+  await page.evaluate(
+    (id) => (window as any).emitTauriEvent('studio-notification-open', id),
+    first,
+  );
+  await expect(page.getByTestId('message').filter({ hasText: 'Nothing to see' })).toBeVisible();
+  await expect(viewer).toHaveCount(0);
+  await page.getByLabel('Message', { exact: true }).click();
+  await expect(page.getByLabel('Message', { exact: true })).toBeFocused();
+});
+
+test('a dialog hidden with what holds it gives the window back at the first press @webkit', async ({
+  page,
+}) => {
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await chooseTestFolder(page);
+  const composer = page.getByLabel('Message', { exact: true });
+  // As one drawn inside a disclosure that closes: the window then answers nothing.
+  await page.evaluate(() => {
+    const holder = document.createElement('div');
+    const dialog = document.createElement('dialog');
+    dialog.id = 'held';
+    document.body.append(holder);
+    holder.append(dialog);
+    dialog.showModal();
+    holder.style.display = 'none';
+  });
+  expect(await composer.evaluate(underPointer)).toBe(false);
+  const box = (await composer.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page.locator('dialog:modal')).toHaveCount(0);
+  await composer.click();
+  await expect(composer).toBeFocused();
+});

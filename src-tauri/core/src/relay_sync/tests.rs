@@ -5,10 +5,10 @@
 //! The relay here answers the routes the sync uses as relay/server.ts does: revisions that move
 //! with each upload, an upload refused when another came first, chats in the order asked for.
 use super::*;
-use crate::chat_files::{Found, WORKSPACE};
+use crate::chat_files::{Found, CHECKPOINT, WORKSPACE};
 use crate::{chats as changes, workspace_file};
 use serde_json::{json, Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -26,6 +26,11 @@ struct Held {
     patches: usize,
     /// Another device's upload lands just before the next one.
     race: bool,
+    /// The chats asked for, sent and removed, and the manifests read.
+    asked: Vec<String>,
+    sent: Vec<String>,
+    removed: Vec<String>,
+    manifests: usize,
 }
 
 /// A relay with the routes the sync speaks.
@@ -130,7 +135,10 @@ fn answer(state: &StdMutex<Held>, method: &str, path: &str, body: Value) -> (u16
             200,
             json!({"instanceId": INSTANCE, "workspaceId": "owner", "revision": held.revision, "images": 1, "light": 1, "pages": 1}),
         ),
-        ("GET", "/v1/state/manifest") => (200, manifest(&held)),
+        ("GET", "/v1/state/manifest") => {
+            held.manifests += 1;
+            (200, manifest(&held))
+        }
         ("GET", "/v1/state/meta") => {
             let mut answer = manifest(&held);
             answer["meta"] = Value::Object(held.meta.clone());
@@ -142,6 +150,9 @@ fn answer(state: &StdMutex<Held>, method: &str, path: &str, body: Value) -> (u16
             answer.as_object_mut().unwrap().remove("chats");
             answer["chatRevisions"] = revisions;
             answer["rest"] = json!([]);
+            for id in body["ids"].as_array().into_iter().flatten() {
+                held.asked.push(id.as_str().unwrap_or("").to_owned());
+            }
             let chats: Vec<Value> = body["ids"]
                 .as_array()
                 .into_iter()
@@ -168,9 +179,11 @@ fn answer(state: &StdMutex<Held>, method: &str, path: &str, body: Value) -> (u16
             }
             for chat in body["upsert"].as_array().into_iter().flatten() {
                 let id = chat["id"].as_str().unwrap().to_owned();
+                held.sent.push(id.clone());
                 held.chats.insert(id, (revision, chat.clone()));
             }
             for id in body["remove"].as_array().into_iter().flatten() {
+                held.removed.push(id.as_str().unwrap().to_owned());
                 held.chats.remove(id.as_str().unwrap());
             }
             (200, manifest(&held))
@@ -745,4 +758,124 @@ async fn real_chats_sync_whole_to_a_new_computer() {
         let outcome = poll(app, false).await.unwrap();
         assert!(outcome.changed.is_empty() && outcome.removed.is_empty() && outcome.left == 0);
     }
+}
+
+/// Copies a folder of the real data, files alone.
+fn copy_folder(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+    }
+}
+
+/// The first start of this version on a computer whose window synced its chats: the app resumes
+/// from the checkpoint the window wrote, against a relay holding what that checkpoint names at the
+/// revisions it names, and reads none of it again, removes nothing on either side and sends only
+/// what changed here since: `RELAY_SYNC_REAL=<a copy of app data with workspace.json, chats/,
+/// images/, sync-state.json and sync-chats/> cargo test --release -p agent-studio-core
+/// real_checkpoint -- --ignored --nocapture`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "resumes the sync of a copy of real chats from RELAY_SYNC_REAL from its own checkpoint"]
+async fn a_real_checkpoint_the_window_wrote_resumes_the_sync() {
+    let Ok(real) = std::env::var("RELAY_SYNC_REAL") else {
+        return;
+    };
+    let real = Path::new(&real);
+    let copy = tempfile::tempdir().unwrap();
+    let root = copy.path();
+    for file in ["workspace.json", "sync-state.json"] {
+        std::fs::copy(real.join(file), root.join(file)).unwrap();
+    }
+    for folder in ["chats", "images", "sync-chats"] {
+        copy_folder(&real.join(folder), &root.join(folder));
+    }
+    let relay = Relay::start().await;
+    // The relay holds what the checkpoint does, at its revisions.
+    let Found::Listed(checkpoint) = CHECKPOINT.read(root).unwrap() else {
+        panic!("a listed checkpoint");
+    };
+    let revisions = checkpoint.rest["revisions"].clone();
+    {
+        let mut held = relay.held.lock().unwrap();
+        held.revision = revisions["revision"].as_u64().unwrap();
+        held.meta_revision = revisions["metaRevision"].as_u64().unwrap();
+        held.meta = checkpoint.rest["base"].as_object().unwrap().clone();
+        for entry in &checkpoint.chats {
+            let text = CHECKPOINT.text(root, entry).unwrap();
+            let revision = revisions["chats"][&entry.id].as_u64().unwrap();
+            held.chats.insert(
+                entry.id.clone(),
+                (revision, serde_json::from_str(&text).unwrap()),
+            );
+        }
+    }
+    // The checkpoint names the relay the copy synced with, and now this one.
+    let path = root.join("sync-state.json");
+    let mut list: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    list["rest"]["url"] = relay.url.trim_end_matches('/').into();
+    list["rest"]["instanceId"] = INSTANCE.into();
+    // Written as the app writes a list, its version first, which tells it from a whole file.
+    let mut text = format!(
+        r#"{{"version":{},"saves":{},"chats":{}"#,
+        list["version"], list["saves"], list["chats"]
+    );
+    if let Some(missing) = list.get("missing") {
+        text.push_str(&format!(r#","missing":{missing}"#));
+    }
+    text.push_str(&format!(r#","rest":{}}}"#, list["rest"]));
+    std::fs::write(&path, text).unwrap();
+    assert!(matches!(CHECKPOINT.read(root).unwrap(), Found::Listed(_)));
+    let Found::Listed(here) = WORKSPACE.read(root).unwrap() else {
+        panic!("a listed workspace");
+    };
+    let unsynced: HashSet<String> = workspace_file::unsynced(root, &here.chats, &checkpoint.chats)
+        .into_iter()
+        .collect();
+    let desktop = computer_at(root, &relay.url).await;
+    let before = saved_texts(&desktop);
+    let started = std::time::Instant::now();
+    let polls = sync_until_done(&desktop).await;
+    let after = saved_texts(&desktop);
+    let rewritten = before
+        .iter()
+        .filter(|(id, text)| after.get(*id) != Some(*text))
+        .count();
+    {
+        let held = relay.held.lock().unwrap();
+        eprintln!(
+        "{} chats resumed in {polls} polls, {:?}: {} changed here since the checkpoint, {} sent, {} asked for, {} removed there, {} saved again here, {} new here, {} manifests",
+        before.len(),
+        started.elapsed(),
+        unsynced.len(),
+        held.sent.len(),
+        held.asked.len(),
+        held.removed.len(),
+        rewritten,
+        after.len() - before.len().min(after.len()),
+        held.manifests,
+    );
+        assert!(held.removed.is_empty(), "nothing removed from the relay");
+        assert!(
+            before.keys().all(|id| after.contains_key(id)),
+            "nothing removed here"
+        );
+        assert!(
+            held.asked.is_empty(),
+            "nothing the checkpoint holds read again"
+        );
+        assert!(
+            held.sent.iter().all(|id| unsynced.contains(id)),
+            "only what changed here since the checkpoint sent"
+        );
+        assert!(
+            checkpoint
+                .chats
+                .iter()
+                .all(|entry| held.chats.contains_key(&entry.id)),
+            "every chat still on the relay"
+        );
+    }
+    // And a poll after finds nothing to do.
+    let outcome = poll(&desktop, false).await.unwrap();
+    assert!(outcome.changed.is_empty() && outcome.removed.is_empty() && outcome.left == 0);
 }

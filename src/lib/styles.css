@@ -1331,7 +1331,7 @@ pre {
 /* The question tilts now and then, as if asking, while the answer is awaited (2026-12-06), unless
    Settings keeps the sidebar still (sidebarMoves in sidebar-motion.ts). */
 @media (prefers-reduced-motion: no-preference) {
-  :root.sidebar-motion .conversation-item .conversation-waiting {
+  :root.sidebar-motion :is(.conversation-item, .subchat-item) .conversation-waiting {
     animation: ask 3.2s ease-in-out infinite;
   }
 }
@@ -1499,6 +1499,103 @@ pre {
   .conversation-row > :is(.conversation-item, .scratch-item):not(:last-child) {
     padding-right: calc(8px + 24px * var(--control-scale));
   }
+}
+/* What works for a chat or a workflow lies under its row, one step in (requested 2026-12-20): the
+   sub-agents its running reply runs and the chats of the runs in progress it started, each with
+   what it uses where its row has its own, under the row's title, and its running time or question
+   at its end. A chat of a run that has nothing running reads quieter. They move with their row
+   when it is moved by hand. */
+.conversation-entry {
+  display: flex;
+  flex-direction: column;
+}
+.subchats {
+  --subchat-in: calc(15px + 14px * var(--control-scale));
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 1px 0 2px;
+  padding: 0;
+  list-style: none;
+}
+.subchat-item {
+  user-select: none;
+  -webkit-touch-callout: none;
+  position: relative;
+  width: 100%;
+  min-height: 26px;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 3px 10px 3px calc(var(--subchat-in) + 8px + 16px * var(--control-scale));
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  text-align: left;
+}
+.subchat-item:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.subchat-item.idle:not(.current, :hover) {
+  color: var(--text-muted);
+}
+.subchat-item.current {
+  background: var(--selected);
+  color: var(--text);
+  font-weight: 500;
+}
+.subchat-item.current::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 3px;
+  height: 14px;
+  margin-top: -7px;
+  border-radius: var(--radius-full);
+  background: var(--accent-strong);
+}
+.subchat-item > span:not(.conversation-running) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar .subchat-item > .chat-uses {
+  --uses-size: calc(16px * var(--control-scale));
+  position: absolute;
+  left: var(--subchat-in);
+  top: 50%;
+  margin-top: calc(var(--uses-size) / -2);
+}
+.subchat-item > .subchat-icon {
+  position: absolute;
+  left: calc(var(--subchat-in) + 1.5px * var(--control-scale));
+  top: 50%;
+  margin-top: -6.5px;
+  color: var(--text-muted);
+}
+.subchat-item > span.conversation-running {
+  flex: none;
+  color: var(--accent-text);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.subchat-item > .conversation-running:not(span) {
+  flex: none;
+  color: var(--accent-strong);
+}
+.subchat-item .conversation-waiting {
+  display: inline-flex;
+  flex: none;
+  color: var(--warning);
+}
+.subchat-item .conversation-paused {
+  flex: none;
+  color: var(--warning);
 }
 .sidebar-empty {
   font-size: var(--text-sm);

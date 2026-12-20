@@ -1,4 +1,4 @@
-import type { ToolActivity } from './activity';
+import { toolOf, type ToolActivity } from './activity';
 import type { ActivitySource } from './activity-groups';
 import { providerIds, reasoningSchema, type Message } from './domain';
 import { modelMark, type ModelMark } from './model-marks';
@@ -124,6 +124,69 @@ export function runningSubagents(
       agent.calls++;
     }
   return running;
+}
+
+/** A sub-agent at work, as the sidebar shows it under its chat's row. */
+export type WorkingSubagent = {
+  id: string;
+  name: string;
+  /** The reply whose call started it. */
+  messageId: string;
+  /** When it began, in milliseconds since the epoch, when its reply recorded that. */
+  startedAt?: number;
+  /** Its model as a reply names it, and the provider whose sub-agent it is. */
+  model?: string;
+  provider: (typeof providerIds)[number];
+};
+
+/**
+ * The sub-agents a chat's running reply runs now, background ones included, then those of the
+ * replies it took over that it waits for (`carriedSubagents`), each once, in launch order. Every
+ * sub-agent of a reply is held by its agent's one call (`claude:agents`, `codex:agents`), which
+ * the index the reply's events use finds without reading its other blocks, so a sidebar row reads
+ * this at every update of a reply with thousands of calls.
+ */
+export function workingSubagents(messages: Message[]): WorkingSubagent[] {
+  const running = messages.findLast((m) => m.role === 'assistant' && m.status === 'running');
+  if (!running) return [];
+  const working: WorkingSubagent[] = [];
+  const seen = new Set<string>();
+  const collect = (reply: Message) => {
+    const began = Date.parse(reply.createdAt);
+    for (const provider of providerIds) {
+      const holder = toolOf(reply, `${provider}:agents`);
+      if (!holder?.agents.length) continue;
+      for (const agent of holder.agents) {
+        if (agent.status !== 'running' || seen.has(`${reply.id}:${agent.id}`)) continue;
+        seen.add(`${reply.id}:${agent.id}`);
+        const model = agent.model?.trim();
+        working.push({
+          id: agent.id,
+          name: agent.name,
+          messageId: reply.id,
+          provider,
+          ...(Number.isFinite(began) && agent.startMs !== undefined
+            ? { startedAt: began + agent.startMs }
+            : {}),
+          ...(model ? { model: formatModelName(model) } : {}),
+        });
+      }
+    }
+  };
+  collect(running);
+  if (running.tookOver) {
+    const byId = new Map(messages.map((message) => [message.id, message]));
+    const chain = new Set([running.id]);
+    for (
+      let earlier = byId.get(running.tookOver);
+      earlier?.role === 'assistant' && earlier.status !== 'running' && !chain.has(earlier.id);
+      earlier = earlier.tookOver ? byId.get(earlier.tookOver) : undefined
+    ) {
+      chain.add(earlier.id);
+      collect(earlier);
+    }
+  }
+  return working;
 }
 
 export type CarriedSubagents = {

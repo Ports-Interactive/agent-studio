@@ -915,7 +915,12 @@ describe('runs that work in the background', () => {
     // Its Notify step still says what it would have, in its history.
     const saved = await t.store.read([driver.id], { [driver.id]: 0 });
     expect(saved.events[driver.id].map((e) => e.text)).toContain('Quarters: Seven quarters made.');
-    expect(summary(driver)).toMatchObject({ background: true, conversations: [t.started[0].id] });
+    // It names the chat that started it, under whose row the sidebar shows its chats.
+    expect(summary(driver)).toMatchObject({
+      background: true,
+      caller: chat,
+      conversations: [t.started[0].id],
+    });
   });
 
   it('tells only what it asks when another run started it', async () => {
@@ -925,6 +930,7 @@ describe('runs that work in the background', () => {
     );
     expect(await finish(t, driver)).toEqual([['question', 'art: Which wood?']]);
     expect(summary(driver).background).toBe(true);
+    expect(summary(driver)).not.toHaveProperty('caller');
   });
 
   it('alerts at its end when you started it', async () => {
@@ -935,6 +941,7 @@ describe('runs that work in the background', () => {
       ['completed', 'Seven quarters made.'],
     ]);
     expect(summary(driver).background).toBe(false);
+    expect(summary(driver)).not.toHaveProperty('caller');
   });
 
   it('tells what it asks, its Notify steps and a failure when a trigger started it, never only its end', async () => {
@@ -969,5 +976,6 @@ describe('runs that work in the background', () => {
     driver.alert('completed', 'All assets made.');
     expect(driver.run.alerts.map((a) => a.kind)).toEqual(['completed']);
     expect(summary(driver).background).toBe(false);
+    expect(summary(driver).caller).toBe(chat);
   });
 });

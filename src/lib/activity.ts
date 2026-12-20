@@ -198,6 +198,12 @@ function blockOf(message: Message, key: string): ContentBlock | undefined {
   return index < 0 ? undefined : message.blocks[index];
 }
 
+/** A message's call by its id, found through the same index rather than by reading every block. */
+export function toolOf(message: Message, id: string): ToolActivity | undefined {
+  const block = blockOf(message, `tool\n${id}`);
+  return block?.type === 'activity' ? block.tool : undefined;
+}
+
 export function mergeActivityBlocks(left: ContentBlock[], right: ContentBlock[]): ContentBlock[] {
   const result = [...left];
   // Where each block sits, so that a reply with thousands of calls merges in one pass.

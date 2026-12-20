@@ -1,5 +1,12 @@
 # Verification — 2026-09-08
 
+## Sub-chats fold away under their row — 2026-12-20
+
+Requested by the user, after sub-chats came under their rows: "Not sure if already this way, but we should be able to expand/collapse the subagents of the chat".
+
+- Change: a row with rows under it (a chat, a run atop Active, a workflow in the Workflow mode) has a chevron at its end that folds them away and back (`subchatToggle`, `foldedSubchats`, kept in the window's memory as folded folders are and cleared with them on a change of workspace), pointing down while they show and right while folded. It shows on hover or keyboard focus and always while they are folded, as a folder heading's does; Move to history stands before it on such a row, so neither moves on hover, and the title makes room for whichever shows (`.conversation-row.nested`, `.folded`, `.archivable`). The Workflow mode's rows are now each a `.conversation-row` to hold it.
+- Tests: `tests/subagent-panel.spec.ts` folds a running reply's sub-agents and opens them again, the chevron staying while folded; `tests/workflows.spec.ts` folds the chat that started a background run and opens it again. Also ran `npm run check` and, in Edge with the `@webkit` ones in WebKit, those two specs and `workflow-followups`, `reorder`, `move-to-history`, `sidebar-marks`, `pins`, `snooze`, `sidebar-motion`, `mobile-layout`, `appearance`, `drafts` and `comparisons` (112 tests). Screenshots reviewed at 236, 300 and 360px: at rest, hovered (with and without Move to history) and folded.
+
 ## Sub-chats lie under the row they work for, and background workflows count — 2026-12-20
 
 Requested by the user: "Show subchats on the left sidemenu like it's a subitem of the chat, also count background/"hidden" workflows".

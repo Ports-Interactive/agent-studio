@@ -768,6 +768,13 @@
   let locationGeneration = 0;
   let settingsRevision = 0;
   let collapsedGroups = $state<Record<string, boolean>>({});
+  // Rows whose sub-chats are folded away (requested 2026-12-20), by `chat:`, `run:` or
+  // `workflow:` and the row's id, kept in this window like folded folders.
+  let foldedSubchats = $state<Record<string, true>>({});
+  function foldSubchats(key: string) {
+    if (foldedSubchats[key]) delete foldedSubchats[key];
+    else foldedSubchats[key] = true;
+  }
   let conversationScope = $state<'active' | 'history' | 'screens'>('active');
   // Screens (docs/SCREENS.md): each computer keeps its own and lists them when asked. This window
   // keeps the lists it read for the session, by the host that answered, with the groups it files
@@ -4920,6 +4927,7 @@
               deletionError = '';
               if (!preserveInitialNotification) notificationTarget = undefined;
               collapsedGroups = {};
+              foldedSubchats = {};
               query = '';
               notice = '';
               screenShelves = {};
@@ -10222,10 +10230,12 @@
   })}{@const uses = rowUses(c, runningReply)}{@const current = chatShown(c)}{@const subchats =
     subchatPlaces.byChat.get(c.id) ?? noSubchats}{@const agents = runningReply
     ? workingSubagents(c.messages)
-    : noAgents}
+    : noAgents}{@const nested = subchats.length > 0 || agents.length > 0}{@const folded =
+    nested && !!foldedSubchats[`chat:${c.id}`]}{@const archivable =
+    !c.archived && !conversationRunning(c)}
   <!-- What works for the chat lies under its row (src/lib/subchats.ts), moving with it. -->
   <div class="conversation-entry" data-order={c.id}>
-  <div class="conversation-row">
+  <div class="conversation-row" class:nested class:folded class:archivable>
     <button
       class="conversation-item"
       class:pinned-item={!!pinned}
@@ -10325,16 +10335,31 @@
           class="conversation-finished"
           aria-hidden="true"
         ></i>{/if}</button
-    >{#if !c.archived && !conversationRunning(c)}<button
+    >{#if archivable}<button
         class="conversation-archive"
         title="Move to history"
         aria-label={`Move ${c.title} to history`}
         onclick={(event) => archiveRow(event, c)}><Archive size={14} aria-hidden="true" /></button
-      >{/if}
+      >{/if}{#if nested}{@render subchatToggle(`chat:${c.id}`, c.title)}{/if}
   </div>
-  {#if subchats.length || agents.length}{@render subchatRows(subchats, c.title, agents, c)}{/if}
+  {#if nested && !folded}{@render subchatRows(subchats, c.title, agents, c)}{/if}
   </div>
 {/snippet}
+
+<!-- A row with rows under it folds them away with a chevron at its end, as a folder does
+     (requested 2026-12-20). -->
+{#snippet subchatToggle(key: string, owner: string)}<button
+    class="subchat-toggle"
+    title="Sub-chats"
+    aria-label={`${owner}: sub-chats`}
+    aria-expanded={!foldedSubchats[key]}
+    onclick={() => foldSubchats(key)}
+    ><ChevronRight
+      size={12}
+      class={foldedSubchats[key] ? '' : 'expanded-chevron'}
+      aria-hidden="true"
+    /></button
+  >{/snippet}
 
 <!-- The rows under a chat or workflow (requested 2026-12-20): the sub-agents its running reply
      runs and the chats of the runs in progress it started or holds, each opening where it is shown
@@ -10646,8 +10671,13 @@
           {#each listedWorkflows as { summary, run } (summary.id)}{@const shown = workflowOnScreen(
               summary.id,
             )}{@const started = Date.parse(run?.createdAt ?? '')}{@const subchats =
-              subchatPlaces.byWorkflow.get(summary.id) ?? noSubchats}<li>
-              <button
+              subchatPlaces.byWorkflow.get(summary.id) ?? noSubchats}{@const folded =
+              !!foldedSubchats[`workflow:${summary.id}`]}<li>
+              <div
+                class="conversation-row"
+                class:nested={subchats.length > 0}
+                class:folded={subchats.length > 0 && folded}
+              ><button
                 class="conversation-item workflow-item"
                 class:current={shown}
                 aria-current={shown ? 'page' : undefined}
@@ -10670,7 +10700,11 @@
                       class="conversation-running"
                       aria-hidden="true">{toolElapsed(Math.max(0, clock.now - started))}</span
                     >{/if}{/if}</button
-              >{#if subchats.length}{@render subchatRows(subchats, summary.title)}{/if}
+              >{#if subchats.length}{@render subchatToggle(
+                  `workflow:${summary.id}`,
+                  summary.title,
+                )}{/if}</div>
+              {#if subchats.length && !folded}{@render subchatRows(subchats, summary.title)}{/if}
             </li>{:else}<li>
               <SidebarEmpty
                 icon={query ? SearchX : Workflow}
@@ -10830,8 +10864,13 @@
                   : s.status === 'paused'
                     ? 'Paused'
                     : s.detail || 'Running'}{@const subchats =
-                  subchatPlaces.byRun.get(s.id) ?? noSubchats}
-                <div class="conversation-row">
+                  subchatPlaces.byRun.get(s.id) ?? noSubchats}{@const folded =
+                  !!foldedSubchats[`run:${s.id}`]}
+                <div
+                  class="conversation-row"
+                  class:nested={subchats.length > 0}
+                  class:folded={subchats.length > 0 && folded}
+                >
                   <button
                     class="conversation-item workflow-run-item"
                     class:current={shown}
@@ -10853,9 +10892,9 @@
                         class="conversation-running"
                         aria-hidden="true">{toolElapsed(Math.max(0, clock.now - started))}</span
                       >{:else}<Spinner size={14} class="conversation-running" />{/if}</button
-                  >
+                  >{#if subchats.length}{@render subchatToggle(`run:${s.id}`, s.title)}{/if}
                 </div>
-                {#if subchats.length}{@render subchatRows(subchats, s.title)}{/if}
+                {#if subchats.length && !folded}{@render subchatRows(subchats, s.title)}{/if}
               {/each}
             </section>{/if}
           {#if group.pinned.length}<section

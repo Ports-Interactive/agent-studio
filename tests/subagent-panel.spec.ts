@@ -262,6 +262,16 @@ test('a running reply’s sub-agents lie under its chat’s row in the sidebar a
   await expect(rows).toHaveText([/^Explore the auth flow\s*\d+s$/, /^Watch the logs$/]);
   await expect(rows.first().locator('.chat-uses')).toHaveAttribute('aria-label', /^Sonnet 5\.5/);
   await expect(rows.nth(1).locator('.chat-uses')).toHaveCount(0);
+  // The chevron at the row's end folds them away and back, and stays while they are folded.
+  const fold = entry.getByRole('button', { name: 'Explore the auth code: sub-chats', exact: true });
+  await expect(fold).toHaveAttribute('aria-expanded', 'true');
+  await fold.click();
+  await expect(fold).toHaveAttribute('aria-expanded', 'false');
+  await expect(entry.locator('.subchat-item')).toHaveCount(0);
+  await page.mouse.move(0, 0);
+  await expect(fold).toHaveCSS('opacity', '1');
+  await fold.click();
+  await expect(rows).toHaveCount(2);
   // From another chat, a row opens its chat with the sub-agent's conversation beside it.
   await page.getByRole('button', { name: 'New conversation', exact: true }).click();
   await rows.first().click();

@@ -827,6 +827,13 @@ test('a run a chat starts works in the background under that chat: it alerts onl
   await expect(subchat.locator('.chat-uses')).toHaveCount(1);
   await expect(subchat.locator('.conversation-running')).toHaveText(/^\d+s$/);
   await expect(active.locator('.workflow-run-item')).toHaveCount(0);
+  // The chevron at the chat's row folds it away and back.
+  const fold = entry.getByRole('button', { name: /: sub-chats$/ });
+  await fold.click();
+  await expect(subchat).toHaveCount(0);
+  await expect(fold).toHaveAttribute('aria-expanded', 'false');
+  await fold.click();
+  await expect(subchat).toBeVisible();
   // It opens where its workflow shows it, read-only, marked in its workflow's list.
   await subchat.click();
   await expect(page.locator('.page-title')).toHaveText('Quarter logs · Art');

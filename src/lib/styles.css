@@ -1509,6 +1509,60 @@ pre {
   display: flex;
   flex-direction: column;
 }
+/* A row with rows under it folds them away with a chevron at its end, as a folder heading does
+   (requested 2026-12-20): shown on hover or keyboard focus, and always while they are folded, with
+   the title making room. Move to history then stands before it, so neither moves on hover. */
+.subchat-toggle {
+  position: absolute;
+  top: 50%;
+  right: 3px;
+  width: calc(24px * var(--control-scale));
+  height: calc(24px * var(--control-scale));
+  margin-top: calc(-12px * var(--control-scale));
+  padding: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-faint);
+  opacity: 0;
+}
+.subchat-toggle > svg {
+  transition: transform var(--duration) var(--ease-out);
+}
+.subchat-toggle:hover {
+  color: var(--text);
+  background: var(--active);
+}
+.conversation-row:hover > .subchat-toggle,
+.conversation-row > :is(.conversation-item, .conversation-archive):focus-visible ~ .subchat-toggle,
+.subchat-toggle:focus-visible,
+.subchat-toggle[aria-expanded='false'] {
+  opacity: 1;
+}
+.conversation-row.nested > .conversation-archive {
+  right: calc(5px + 24px * var(--control-scale));
+}
+.conversation-row.folded > .conversation-item {
+  padding-right: calc(8px + 24px * var(--control-scale));
+}
+.conversation-row.nested.archivable:hover > .conversation-item,
+.conversation-row.nested.archivable > .conversation-item:focus-visible,
+.conversation-row.nested.archivable:has(> :is(.conversation-archive, .subchat-toggle):focus-visible)
+  > .conversation-item {
+  padding-right: calc(10px + 48px * var(--control-scale));
+}
+.conversation-row.nested:has(> .subchat-toggle:focus-visible) > .conversation-item {
+  padding-right: calc(8px + 24px * var(--control-scale));
+}
+@media (hover: none) {
+  .subchat-toggle {
+    opacity: 1;
+  }
+  .conversation-row.nested > .conversation-item {
+    padding-right: calc(8px + 24px * var(--control-scale));
+  }
+  .conversation-row.nested.archivable > .conversation-item {
+    padding-right: calc(10px + 48px * var(--control-scale));
+  }
+}
 .subchats {
   --subchat-in: calc(15px + 14px * var(--control-scale));
   display: flex;

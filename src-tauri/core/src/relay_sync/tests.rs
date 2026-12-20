@@ -1,0 +1,750 @@
+//! Two computers' apps syncing their chats through a relay with no window at all, as a server
+//! will (docs/RUST-MIGRATION.md, ticket 3): what one saves reaches the other, a reply going on
+//! makes no conflict copy, edits on both sides keep both, and a deletion goes everywhere.
+//!
+//! The relay here answers the routes the sync uses as relay/server.ts does: revisions that move
+//! with each upload, an upload refused when another came first, chats in the order asked for.
+use super::*;
+use crate::chat_files::{Found, WORKSPACE};
+use crate::{chats as changes, workspace_file};
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex as StdMutex};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+const TOKEN: &str = "a-pairing-key-of-at-least-32-characters";
+
+#[derive(Default)]
+struct Held {
+    revision: u64,
+    meta_revision: u64,
+    meta: Map<String, Value>,
+    chats: BTreeMap<String, (u64, Value)>,
+    /// Uploads refused because another came first, and those taken.
+    refused: usize,
+    patches: usize,
+    /// Another device's upload lands just before the next one.
+    race: bool,
+}
+
+/// A relay with the routes the sync speaks.
+struct Relay {
+    url: String,
+    held: Arc<StdMutex<Held>>,
+}
+
+impl Relay {
+    async fn start() -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://127.0.0.1:{}/",
+            listener.local_addr().unwrap().port()
+        );
+        let held = Arc::new(StdMutex::new(Held {
+            meta: json!({"fleet": {"computers": [], "environments": [], "accounts": [], "connections": []}})
+                .as_object()
+                .unwrap()
+                .clone(),
+            ..Held::default()
+        }));
+        let state = held.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let state = state.clone();
+                tokio::spawn(async move {
+                    let mut bytes = Vec::new();
+                    let mut buffer = [0u8; 65536];
+                    // The head, then as much body as it names.
+                    let (head, length) = loop {
+                        let read = stream.read(&mut buffer).await.unwrap_or(0);
+                        if read == 0 {
+                            return;
+                        }
+                        bytes.extend_from_slice(&buffer[..read]);
+                        if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&bytes[..end]).to_string();
+                            let length = head
+                                .lines()
+                                .find_map(|line| {
+                                    let (name, value) = line.split_once(':')?;
+                                    name.eq_ignore_ascii_case("content-length")
+                                        .then(|| value.trim().parse::<usize>().ok())?
+                                })
+                                .unwrap_or(0);
+                            bytes.drain(..end + 4);
+                            break (head, length);
+                        }
+                    };
+                    while bytes.len() < length {
+                        let read = stream.read(&mut buffer).await.unwrap_or(0);
+                        if read == 0 {
+                            break;
+                        }
+                        bytes.extend_from_slice(&buffer[..read]);
+                    }
+                    let mut words = head.split_whitespace();
+                    let (method, path) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
+                    let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+                    let (status, answer) = answer(&state, method, path, body);
+                    let text = answer.to_string();
+                    let response = format!(
+                        "HTTP/1.1 {status} OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+                        text.len()
+                    );
+                    let _ = stream.write_all(response.as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+        Self { url, held }
+    }
+    fn chat(&self, id: &str) -> Option<Value> {
+        self.held
+            .lock()
+            .unwrap()
+            .chats
+            .get(id)
+            .map(|(_, chat)| chat.clone())
+    }
+}
+
+const INSTANCE: &str = "4b8d26e0-15ce-4900-ae44-5605b0b336f8";
+
+fn manifest(held: &Held) -> Value {
+    let chats: Map<String, Value> = held
+        .chats
+        .iter()
+        .map(|(id, (revision, _))| (id.clone(), json!(revision)))
+        .collect();
+    json!({"instanceId": INSTANCE, "revision": held.revision, "metaRevision": held.meta_revision, "chats": chats})
+}
+
+fn answer(state: &StdMutex<Held>, method: &str, path: &str, body: Value) -> (u16, Value) {
+    let mut held = state.lock().unwrap();
+    match (method, path) {
+        ("GET", "/v1/state/revision") => (
+            200,
+            json!({"instanceId": INSTANCE, "workspaceId": "owner", "revision": held.revision, "images": 1, "light": 1, "pages": 1}),
+        ),
+        ("GET", "/v1/state/manifest") => (200, manifest(&held)),
+        ("GET", "/v1/state/meta") => {
+            let mut answer = manifest(&held);
+            answer["meta"] = Value::Object(held.meta.clone());
+            (200, answer)
+        }
+        ("POST", "/v1/state/chats") => {
+            let mut answer = manifest(&held);
+            let revisions = answer["chats"].clone();
+            answer.as_object_mut().unwrap().remove("chats");
+            answer["chatRevisions"] = revisions;
+            answer["rest"] = json!([]);
+            let chats: Vec<Value> = body["ids"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|id| held.chats.get(id.as_str()?).map(|(_, chat)| chat.clone()))
+                .collect();
+            answer["chats"] = Value::Array(chats);
+            (200, answer)
+        }
+        ("POST", "/v1/state/patch") => {
+            if std::mem::take(&mut held.race) {
+                held.revision += 1;
+            }
+            if body["revision"].as_u64() != Some(held.revision) {
+                held.refused += 1;
+                return (409, manifest(&held));
+            }
+            held.patches += 1;
+            held.revision += 1;
+            let revision = held.revision;
+            if let Some(meta) = body.get("meta").and_then(Value::as_object) {
+                held.meta = meta.clone();
+                held.meta_revision = revision;
+            }
+            for chat in body["upsert"].as_array().into_iter().flatten() {
+                let id = chat["id"].as_str().unwrap().to_owned();
+                held.chats.insert(id, (revision, chat.clone()));
+            }
+            for id in body["remove"].as_array().into_iter().flatten() {
+                held.chats.remove(id.as_str().unwrap());
+            }
+            (200, manifest(&held))
+        }
+        ("POST", "/v1/images/missing") => (200, json!({"missing": []})),
+        _ => (404, json!({"error": "Not found."})),
+    }
+}
+
+/// A computer's app, with no window, its data in a folder of its own.
+struct Computer {
+    app: App,
+    _folder: tempfile::TempDir,
+}
+
+impl Computer {
+    async fn new(relay: &Relay, chats: &[Value]) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let app = App::headless(folder.path());
+        crate::manage_states(&app);
+        let workspace = json!({
+            "version": 3,
+            "preferences": {"lastProvider": "claude", "modelByProvider": {}, "reasoningByProvider": {}},
+            "fleet": {"computers": [], "environments": [], "accounts": [], "connections": []},
+            "conversations": chats,
+        });
+        crate::with_workspace(&app, |root, held| {
+            workspace_file::save_whole(root, held, workspace)
+        })
+        .unwrap();
+        let environment = crate::profiles::installation(&app).unwrap().id;
+        app.state::<crate::relay::Relay>()
+            .pair_unsaved(&relay.url, TOKEN, &environment)
+            .await
+            .unwrap();
+        Self {
+            app,
+            _folder: folder,
+        }
+    }
+    async fn sync(&self) -> Outcome {
+        poll(&self.app, true).await.unwrap()
+    }
+    /// Syncs until nothing is left for the next poll.
+    async fn sync_all(&self) {
+        for _ in 0..10 {
+            if self.sync().await.left == 0 {
+                return;
+            }
+        }
+        panic!("the sync did not finish");
+    }
+    fn saved(&self) -> Vec<Value> {
+        crate::with_workspace(&self.app, |root, held| {
+            workspace_file::read_whole(root, held)
+        })
+        .unwrap()
+        .unwrap()["conversations"]
+            .as_array()
+            .unwrap()
+            .clone()
+    }
+    fn chat(&self, id: &str) -> Option<Value> {
+        self.saved().into_iter().find(|chat| chat["id"] == id)
+    }
+    /// Saves these conversations, as a window asks for changes: what changed whole.
+    fn change(&self, chats: &[Value]) {
+        let root = self.app.path().app_local_data_dir().unwrap();
+        let index = crate::with_workspace(&self.app, |root, held| {
+            workspace_file::read_whole(root, held)
+        })
+        .unwrap()
+        .unwrap();
+        let mut index = index.as_object().unwrap().clone();
+        index.remove("conversations");
+        let asked = changes::Asked {
+            index: Value::Object(index),
+            order: chats
+                .iter()
+                .map(|chat| chat["id"].as_str().unwrap().to_owned())
+                .collect(),
+            changes: chats
+                .iter()
+                .map(|chat| {
+                    serde_json::value::to_raw_value(&json!({"id": chat["id"], "whole": chat}))
+                        .unwrap()
+                })
+                .collect(),
+            staged: None,
+            adopted: Vec::new(),
+            adopted_meta: false,
+        };
+        let sync = self.app.state::<Sync>();
+        crate::with_workspace(&self.app, |root_held, held| {
+            let _ = &root;
+            changes::change(root_held, held, asked, Some(&sync))
+        })
+        .unwrap();
+    }
+}
+
+const CHAT: &str = "a0000000-0000-4000-8000-000000000001";
+const RUN: &str = "c0000000-0000-4000-8000-000000000001";
+
+fn message(id: &str, role: &str, text: &str, status: &str) -> Value {
+    let mut message = json!({
+        "id": id, "role": role, "blocks": [{"type": "markdown", "text": text}],
+        "status": status, "createdAt": "2026-12-20T00:00:00.000Z",
+    });
+    if role == "assistant" {
+        message["runId"] = RUN.into();
+    }
+    message
+}
+
+fn chat(id: &str, title: &str, messages: Vec<Value>) -> Value {
+    json!({
+        "id": id,
+        "settings": {"provider": "claude", "model": "opus", "reasoning": "", "instructions": ""},
+        "title": title,
+        "createdAt": "2026-12-20T00:00:00.000Z",
+        "updatedAt": "2026-12-20T00:00:00.000Z",
+        "messages": messages,
+    })
+}
+
+const ASK: &str = "b0000000-0000-4000-8000-000000000001";
+const REPLY: &str = "b0000000-0000-4000-8000-000000000002";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chats_sync_between_two_computers_without_a_window() {
+    let relay = Relay::start().await;
+    let first = chat(
+        CHAT,
+        "Plan",
+        vec![
+            message(ASK, "user", "Do it", "complete"),
+            message(REPLY, "assistant", "Wor", "running"),
+        ],
+    );
+    let desktop = Computer::new(&relay, std::slice::from_ref(&first)).await;
+    let server = Computer::new(&relay, &[]).await;
+    // The desktop publishes the chat it holds, and the server takes it in.
+    desktop.sync_all().await;
+    assert_eq!(relay.chat(CHAT), Some(first.clone()));
+    let outcome = server.sync().await;
+    assert_eq!(outcome.changed, [CHAT]);
+    assert_eq!(server.chat(CHAT), Some(first.clone()));
+    // The reply goes on on the desktop, and the server, which holds an earlier step of it, takes
+    // the later one without a conflict copy.
+    let mut later = first.clone();
+    later["messages"][1]["blocks"][0]["text"] = "Working on it".into();
+    desktop.change(std::slice::from_ref(&later));
+    desktop.sync().await;
+    server.sync().await;
+    assert_eq!(server.saved(), [later.clone()]);
+    // Moved to History on the server, while the reply ends on the desktop: both changes stand
+    // everywhere.
+    let mut archived = later.clone();
+    archived["archived"] = true.into();
+    server.change(std::slice::from_ref(&archived));
+    let mut ended = later.clone();
+    ended["messages"][1]["status"] = "complete".into();
+    ended["messages"][1]["blocks"][0]["text"] = "Working on it. Done.".into();
+    desktop.change(std::slice::from_ref(&ended));
+    server.sync().await;
+    desktop.sync().await;
+    server.sync().await;
+    for computer in [&desktop, &server] {
+        let saved = computer.saved();
+        assert_eq!(saved.len(), 1, "no conflict copy");
+        assert_eq!(saved[0]["archived"], true);
+        assert_eq!(saved[0]["messages"][1]["status"], "complete");
+    }
+    assert_eq!(relay.chat(CHAT).unwrap()["archived"], true);
+    // The same message edited on both sides keeps both: the relay's, and this computer's as a
+    // conflict copy, on both computers.
+    let mut here = desktop.chat(CHAT).unwrap();
+    here["messages"][0]["blocks"][0]["text"] = "Do it now".into();
+    let mut there = server.chat(CHAT).unwrap();
+    there["messages"][0]["blocks"][0]["text"] = "Do it later".into();
+    desktop.change(std::slice::from_ref(&here));
+    server.change(std::slice::from_ref(&there));
+    desktop.sync().await;
+    server.sync().await;
+    desktop.sync().await;
+    for computer in [&desktop, &server] {
+        let saved = computer.saved();
+        assert_eq!(saved.len(), 2, "the chat and its conflict copy");
+        let copy = saved.iter().find(|chat| chat["id"] != CHAT).unwrap();
+        assert!(copy["title"].as_str().unwrap().ends_with("(conflict copy)"));
+    }
+    // Deleted on the desktop, it goes from the relay and from the server.
+    let kept: Vec<Value> = desktop
+        .saved()
+        .into_iter()
+        .filter(|chat| chat["id"] != CHAT)
+        .collect();
+    desktop.change(&kept);
+    desktop.sync().await;
+    assert!(relay.chat(CHAT).is_none());
+    server.sync().await;
+    assert!(server.chat(CHAT).is_none());
+    assert_eq!(server.saved().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_reads_only_what_moved_since_its_checkpoint() {
+    let relay = Relay::start().await;
+    let chats: Vec<Value> = (1..=5)
+        .map(|n| {
+            chat(
+                &format!("a0000000-0000-4000-8000-00000000000{n}"),
+                &format!("Chat {n}"),
+                vec![],
+            )
+        })
+        .collect();
+    let desktop = Computer::new(&relay, &chats).await;
+    desktop.sync_all().await;
+    let patches = relay.held.lock().unwrap().patches;
+    // The same app, started again: its checkpoint names the relay's revisions, so a poll that
+    // finds nothing moved sends nothing.
+    let restarted = App::headless(desktop.app.path().app_local_data_dir().unwrap().as_path());
+    crate::manage_states(&restarted);
+    let environment = crate::profiles::installation(&restarted).unwrap().id;
+    restarted
+        .state::<crate::relay::Relay>()
+        .pair_unsaved(&relay.url, TOKEN, &environment)
+        .await
+        .unwrap();
+    let outcome = poll(&restarted, false).await.unwrap();
+    assert!(outcome.changed.is_empty());
+    assert_eq!(relay.held.lock().unwrap().patches, patches);
+    let _ = Path::new("");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_refused_for_another_devices_goes_out_with_the_next_poll() {
+    let relay = Relay::start().await;
+    let first = chat(
+        CHAT,
+        "Plan",
+        vec![message(ASK, "user", "Do it", "complete")],
+    );
+    let desktop = Computer::new(&relay, std::slice::from_ref(&first)).await;
+    desktop.sync_all().await;
+    // Another device writes between this computer's read and its upload.
+    let mut changed = first.clone();
+    changed["title"] = "Mine".into();
+    desktop.change(std::slice::from_ref(&changed));
+    relay.held.lock().unwrap().race = true;
+    let refused = desktop.sync().await;
+    assert!(refused.changed.is_empty());
+    assert_eq!(relay.held.lock().unwrap().refused, 1);
+    assert_eq!(relay.chat(CHAT).unwrap()["title"], "Plan");
+    // The next poll reads what that device stored and sends the change again.
+    desktop.sync().await;
+    assert_eq!(relay.chat(CHAT).unwrap()["title"], "Mine");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_this_version_cannot_read_is_neither_taken_in_nor_deleted() {
+    let relay = Relay::start().await;
+    let first = chat(
+        CHAT,
+        "Plan",
+        vec![message(ASK, "user", "Do it", "complete")],
+    );
+    let desktop = Computer::new(&relay, std::slice::from_ref(&first)).await;
+    desktop.sync_all().await;
+    // A later release wrote a status this one does not know.
+    let mut newer = first.clone();
+    newer["messages"][0]["status"] = "paused".into();
+    {
+        let mut held = relay.held.lock().unwrap();
+        held.revision += 1;
+        let revision = held.revision;
+        held.chats.insert(CHAT.into(), (revision, newer.clone()));
+    }
+    let outcome = desktop.sync().await;
+    assert!(
+        outcome.notice.contains("newer version"),
+        "{}",
+        outcome.notice
+    );
+    assert_eq!(desktop.chat(CHAT), Some(first.clone()));
+    assert_eq!(relay.chat(CHAT), Some(newer.clone()));
+    // Changed here meanwhile, it still waits: nothing goes over the relay's copy.
+    let mut mine = first.clone();
+    mine["title"] = "Mine".into();
+    desktop.change(std::slice::from_ref(&mine));
+    desktop.sync().await;
+    assert_eq!(relay.chat(CHAT), Some(newer));
+    assert_eq!(desktop.chat(CHAT), Some(mine));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_the_window_builds_on_a_copy_the_sync_replaced_keeps_both() {
+    let relay = Relay::start().await;
+    let first = chat(
+        CHAT,
+        "Plan",
+        vec![
+            message(ASK, "user", "Do it", "complete"),
+            message(REPLY, "assistant", "Wor", "running"),
+        ],
+    );
+    let desktop = Computer::new(&relay, std::slice::from_ref(&first)).await;
+    let phone = Computer::new(&relay, &[]).await;
+    desktop.sync_all().await;
+    phone.sync_all().await;
+    // The window of the desktop reads the chat.
+    desktop.app.state::<Sync>().view.lock().unwrap().opened();
+    // The phone moves it to History, and the desktop's sync saves that.
+    let mut archived = first.clone();
+    archived["archived"] = true.into();
+    phone.change(std::slice::from_ref(&archived));
+    phone.sync().await;
+    let outcome = desktop.sync().await;
+    assert_eq!(outcome.changed, [CHAT]);
+    assert_eq!(desktop.chat(CHAT).unwrap()["archived"], true);
+    // The desktop's window, which still holds the chat as it read it, records more of the
+    // reply: a change building on that copy, which would put the chat back in Active.
+    let mut later = first.clone();
+    later["messages"][1]["blocks"][0]["text"] = "Working".into();
+    desktop.change(std::slice::from_ref(&later));
+    let saved = desktop.chat(CHAT).unwrap();
+    assert_eq!(saved["archived"], true, "the sync's change stands");
+    assert_eq!(
+        saved["messages"][1]["blocks"][0]["text"], "Working",
+        "and the window's"
+    );
+    // And it goes out as one.
+    desktop.sync().await;
+    phone.sync().await;
+    assert_eq!(phone.chat(CHAT), Some(saved));
+}
+
+/// The relay itself (relay/server.ts), started with node from the repository's root for a test.
+struct RealRelay {
+    url: String,
+    child: std::process::Child,
+    _data: tempfile::TempDir,
+}
+
+impl RealRelay {
+    fn start() -> Self {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let data = tempfile::tempdir().unwrap();
+        // The Viewer it serves, which these tests never open.
+        let web = data.path().join("web");
+        std::fs::create_dir_all(&web).unwrap();
+        std::fs::write(web.join("index.html"), "<!doctype html>").unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let mut child = std::process::Command::new("node")
+            .arg("relay/start.ts")
+            .current_dir(&root)
+            .env("AGENT_STUDIO_RELAY_TOKEN", TOKEN)
+            .env("AGENT_STUDIO_RELAY_PORT", port.to_string())
+            .env("AGENT_STUDIO_RELAY_DATA", data.path().join("relay"))
+            .env("AGENT_STUDIO_WEB_DIR", &web)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("node, to run the relay");
+        let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut out, &mut line).unwrap();
+        assert!(
+            line.contains("listening"),
+            "the relay did not start: {line}"
+        );
+        Self {
+            url: format!("http://127.0.0.1:{port}/"),
+            child,
+            _data: data,
+        }
+    }
+}
+
+impl Drop for RealRelay {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+    }
+}
+
+/// A computer's app on a data folder of its own, paired with `url`.
+async fn computer_at(folder: &Path, url: &str) -> App {
+    let app = App::headless(folder);
+    crate::manage_states(&app);
+    let environment = crate::profiles::installation(&app).unwrap().id;
+    app.state::<crate::relay::Relay>()
+        .pair_unsaved(url, TOKEN, &environment)
+        .await
+        .unwrap();
+    app
+}
+
+/// Polls until nothing is left for the next poll, and gives how many polls that took.
+async fn sync_until_done(app: &App) -> usize {
+    for polls in 1..=1000 {
+        if poll(app, false).await.unwrap().left == 0 {
+            return polls;
+        }
+    }
+    panic!("the sync did not finish");
+}
+
+/// Each saved conversation's text, by id.
+fn saved_texts(app: &App) -> BTreeMap<String, String> {
+    let root = app.path().app_local_data_dir().unwrap();
+    let Found::Listed(listed) = WORKSPACE.read(&root).unwrap() else {
+        panic!("a listed workspace");
+    };
+    listed
+        .chats
+        .iter()
+        .map(|chat| (chat.id.clone(), WORKSPACE.text(&root, chat).unwrap()))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts relay/server.ts with node: cargo test -p agent-studio-core real_relay -- --ignored"]
+async fn chats_sync_through_the_real_relay() {
+    let relay = RealRelay::start();
+    let first = chat(
+        CHAT,
+        "Plan",
+        vec![
+            message(ASK, "user", "Do it", "complete"),
+            message(REPLY, "assistant", "Wor", "running"),
+        ],
+    );
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let desktop = computer_at(one.path(), &relay.url).await;
+    crate::with_workspace(&desktop, |root, held| {
+        workspace_file::save_whole(
+            root,
+            held,
+            json!({
+                "version": 3,
+                "preferences": {"lastProvider": "claude", "modelByProvider": {}, "reasoningByProvider": {}},
+                "fleet": {"computers": [], "environments": [], "accounts": [], "connections": []},
+                "conversations": [first.clone()],
+            }),
+        )
+    })
+    .unwrap();
+    let server = computer_at(two.path(), &relay.url).await;
+    sync_until_done(&desktop).await;
+    sync_until_done(&server).await;
+    let texts = saved_texts(&server);
+    let taken: Value = serde_json::from_str(&texts[CHAT]).unwrap();
+    assert!(
+        json_same(&taken, &first),
+        "the relay stores what it was sent"
+    );
+    // A reply that goes on on one side and a move to History on the other stand everywhere.
+    let mut later = first.clone();
+    later["messages"][1]["blocks"][0]["text"] = "Working on it".into();
+    later["messages"][1]["status"] = "complete".into();
+    let mut archived = first.clone();
+    archived["archived"] = true.into();
+    for (app, chat) in [(&desktop, &later), (&server, &archived)] {
+        let mut index =
+            crate::with_workspace(app, |root, held| workspace_file::read_whole(root, held))
+                .unwrap()
+                .unwrap();
+        index.as_object_mut().unwrap().remove("conversations");
+        let asked = changes::Asked {
+            index,
+            order: vec![CHAT.into()],
+            changes: vec![
+                serde_json::value::to_raw_value(&json!({"id": CHAT, "whole": chat})).unwrap(),
+            ],
+            staged: None,
+            adopted: Vec::new(),
+            adopted_meta: false,
+        };
+        let sync = app.state::<Sync>();
+        crate::with_workspace(app, |root, held| {
+            changes::change(root, held, asked, Some(&sync))
+        })
+        .unwrap();
+    }
+    sync_until_done(&server).await;
+    sync_until_done(&desktop).await;
+    sync_until_done(&server).await;
+    for app in [&desktop, &server] {
+        let texts = saved_texts(app);
+        assert_eq!(texts.len(), 1);
+        let chat: Value = serde_json::from_str(&texts[CHAT]).unwrap();
+        assert_eq!(chat["archived"], true);
+        assert_eq!(chat["messages"][1]["status"], "complete");
+    }
+}
+
+/// A copy of real chats, as this computer's app holds them, taken in whole by a computer that
+/// never synced, through the real relay: `RELAY_SYNC_REAL=<a copy of app data, its chats/,
+/// workspace.json and images/> cargo test --release -p agent-studio-core real_chats_sync --
+/// --ignored --nocapture`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "syncs a copy of real chats from RELAY_SYNC_REAL through relay/server.ts"]
+async fn real_chats_sync_whole_to_a_new_computer() {
+    let Ok(real) = std::env::var("RELAY_SYNC_REAL") else {
+        return;
+    };
+    let relay = RealRelay::start();
+    // The copy, without its own checkpoint, which names another relay anyway.
+    let copy = tempfile::tempdir().unwrap();
+    for name in ["workspace.json"] {
+        std::fs::copy(Path::new(&real).join(name), copy.path().join(name)).unwrap();
+    }
+    for folder in ["chats", "images"] {
+        let target = copy.path().join(folder);
+        std::fs::create_dir_all(&target).unwrap();
+        for entry in std::fs::read_dir(Path::new(&real).join(folder))
+            .unwrap()
+            .flatten()
+        {
+            std::fs::copy(entry.path(), target.join(entry.file_name())).unwrap();
+        }
+    }
+    let empty = tempfile::tempdir().unwrap();
+    let desktop = computer_at(copy.path(), &relay.url).await;
+    let before = saved_texts(&desktop);
+    let started = std::time::Instant::now();
+    let polls = sync_until_done(&desktop).await;
+    eprintln!(
+        "{} chats published in {polls} polls, {:?}",
+        before.len(),
+        started.elapsed()
+    );
+    // Publishing changed none of them here.
+    assert_eq!(
+        saved_texts(&desktop),
+        before,
+        "the copy's chats stay as they were"
+    );
+    let other = computer_at(empty.path(), &relay.url).await;
+    let started = std::time::Instant::now();
+    let polls = sync_until_done(&other).await;
+    eprintln!(
+        "taken in by a new computer in {polls} polls, {:?}",
+        started.elapsed()
+    );
+    let taken = saved_texts(&other);
+    assert_eq!(taken.len(), before.len(), "every chat, and no copy of one");
+    let mut differing = Vec::new();
+    for (id, text) in &before {
+        let (Ok(mine), Some(Ok(theirs))) = (
+            serde_json::from_str::<Value>(text),
+            taken.get(id).map(|t| serde_json::from_str::<Value>(t)),
+        ) else {
+            differing.push(id.clone());
+            continue;
+        };
+        if !json_same(&mine, &theirs) {
+            differing.push(id.clone());
+        }
+    }
+    assert!(
+        differing.is_empty(),
+        "{} chats differ: {:?}",
+        differing.len(),
+        &differing[..differing.len().min(10)]
+    );
+    // Both computers poll again and find nothing to do.
+    for app in [&desktop, &other] {
+        let outcome = poll(app, false).await.unwrap();
+        assert!(outcome.changed.is_empty() && outcome.removed.is_empty() && outcome.left == 0);
+    }
+}

@@ -834,8 +834,123 @@ type RuntimeContext = {
    * holds, after this window reloaded: it ends here, like a reply of this window's own.
    */
   followReply?: (runId: string) => void;
+  /**
+   * Takes in what this computer's app synced: the chats it saved and removed, and the settings
+   * when `meta` (`appSyncsChats`). Resolves once the window took what it could; a chat it holds
+   * changes of that it has not saved waits for its next change, which the app merges.
+   */
+  adoptSynced?: (chats: string[], removed: string[], meta: boolean) => Promise<void>;
 };
 type RelayState = { instanceId: string; revision: number; workspace: SharedWorkspace };
+// Whether this computer's app syncs the chats with the relay itself (src-tauri/core/src/relay_sync.rs,
+// docs/RUST-MIGRATION.md), as it says by answering `relay_sync`. The window then only sends its
+// heartbeat and takes its jobs, and takes in what the app's sync saved (`adoptSynced`); a change it
+// asks for meanwhile is merged there with the sync's. An app that does not answer, as the browser
+// tests' mocks, and a relay without per-conversation revisions leave the sync to this file, as the
+// Viewer's is.
+let appSyncs = false;
+/** Whether this computer's app syncs the chats with the relay, rather than this window. */
+export const appSyncsChats = () => appSyncs;
+const appOutcomeSchema = z.object({
+  left: z.number().int().nonnegative(),
+  notice: z.string(),
+  changed: z.array(z.string()),
+  removed: z.array(z.string()),
+  meta: z.boolean(),
+  probe: z.unknown().optional(),
+  whole: z.boolean(),
+});
+type AppOutcome = z.infer<typeof appOutcomeSchema>;
+/** One poll by this computer's app, or nothing when the app leaves the sync to this window. */
+async function appPoll(urgent: boolean): Promise<AppOutcome | undefined> {
+  const read = appOutcomeSchema.safeParse(await invoke<unknown>('relay_sync', { urgent }));
+  if (!read.success || read.data.whole) return undefined;
+  // The relay's revision answer, which names the stores of workflows and drafts.
+  if (read.data.probe) noteImageStore({ status: 200, body: read.data.probe });
+  syncLeft = read.data.left;
+  syncNotice = read.data.notice;
+  return read.data;
+}
+// The copies of chats this window took from the app's sync since its last change, by the file
+// each was read from, and whether it took the settings: its next change names them, and builds on
+// them (src-tauri/core/src/relay_sync/window.rs).
+let adoptedChats = new Map<string, string | null>();
+let adoptedMeta = false;
+/** This window took the app's copy of a chat, read from `file`, or took it as gone. */
+export function noteAdopted(id: string, file: string | null) {
+  adoptedChats.set(id, file);
+}
+/** This window took the app's copy of the replicated settings. */
+export function noteAdoptedMeta() {
+  adoptedMeta = true;
+}
+function takeAdopted() {
+  const taken = {
+    adopted: [...adoptedChats].map(([id, file]) => ({ id, file })),
+    adoptedMeta,
+  };
+  adoptedChats = new Map();
+  adoptedMeta = false;
+  return taken;
+}
+function restoreAdopted(taken: ReturnType<typeof takeAdopted>) {
+  for (const { id, file } of taken.adopted) if (!adoptedChats.has(id)) adoptedChats.set(id, file);
+  adoptedMeta ||= taken.adoptedMeta;
+}
+const adoptedAnswerSchema = z.object({
+  chats: z.array(
+    z.object({
+      id: z.string(),
+      file: z.string().nullable(),
+      chat: z.unknown(),
+      kept: z.array(z.string()).optional(),
+    }),
+  ),
+  index: z.record(z.string(), z.unknown()).optional(),
+});
+/**
+ * The app's copies of chats its sync saved, for this window to take: `whole` and `light` as the
+ * window holds them, the latter without their replies' work, whose ids `kept` names; one that
+ * is not saved comes as `null`. With `meta`, the workspace without its conversations too.
+ */
+export async function readAdopted(whole: string[], light: string[], meta: boolean) {
+  const answer = adoptedAnswerSchema.parse(
+    JSON.parse(decoder.decode(answerBytes(await invoke('adopt_chats', { whole, light, meta })))),
+  );
+  return {
+    chats: answer.chats.map((item) => ({
+      id: item.id,
+      file: item.file,
+      chat: item.chat === null ? null : sharedChatSchema.parse(item.chat),
+      kept: item.kept ?? [],
+    })),
+    meta: answer.index ? sharedMetaSchema.parse(answer.index) : undefined,
+  };
+}
+/** Hears what the app's sync saved, for this window to take. */
+export function watchAppSync(
+  listener: (chats: string[], removed: string[], meta: boolean) => void,
+): () => void {
+  if (!desktop()) return () => {};
+  let stopped = false;
+  let stop: (() => void) | undefined;
+  const told = z.object({
+    chats: z.array(z.string()),
+    removed: z.array(z.string()),
+    meta: z.boolean(),
+  });
+  void listen<unknown>('studio-sync', ({ payload }) => {
+    const read = told.safeParse(payload);
+    if (read.success && !stopped) listener(read.data.chats, read.data.removed, read.data.meta);
+  }).then((unlisten) => {
+    if (stopped) unlisten();
+    else stop = unlisten;
+  });
+  return () => {
+    stopped = true;
+    stop?.();
+  };
+}
 let runtime: RuntimeContext | undefined;
 let relayUrl = '';
 let relayInstance = '';
@@ -2037,6 +2152,20 @@ async function acceptRelay(url: string, generation: number, restoring = false) {
     return generation === relayGeneration;
   }
   const current = () => generation === relayGeneration;
+  // The app syncs the chats itself where it answers its first poll: the window then holds no
+  // baseline, and takes in what the sync saves.
+  appSyncs = false;
+  const outcome = await appPoll(false);
+  if (!current()) return false;
+  if (outcome) {
+    appSyncs = true;
+    relayInstance = instanceId;
+    relayUrl = url;
+    relayConnected = true;
+    notifyRelayConnection(true);
+    await runtime?.adoptSynced?.(outcome.changed, outcome.removed, outcome.meta);
+    return true;
+  }
   // The checkpoint holds every conversation, so the app hands it over opened: everything else
   // first, then the conversations a few megabytes at a time (src/lib/saved-parts.ts). An app
   // that only knows the whole file answers nothing, and a file it cannot take apart comes whole.
@@ -2138,6 +2267,7 @@ export async function disconnectRelay() {
   ++relayGeneration;
   notifyRelayConnection(false);
   while (relayBusy) await new Promise((resolve) => setTimeout(resolve, 100));
+  appSyncs = false;
   if (desktop()) await invoke('relay_disconnect');
   else {
     await relayApi('DELETE', 'v1/browser-session');
@@ -2981,6 +3111,20 @@ export async function pollRelay(urgent = false): Promise<Presence[] | null> {
       if (!(await resumeBrowserRelay()))
         throw new Error('Pair this device again to restore its server connection.');
     }
+    if (desktop() && appSyncs) {
+      // What changed here reaches the app's files first, for its sync to send it at once.
+      if (urgent) await runtime.flush?.();
+      const outcome = await appPoll(urgent);
+      if (generation !== relayGeneration) return null;
+      if (!outcome) {
+        // The relay no longer has per-conversation revisions: this window syncs from none.
+        appSyncs = false;
+        resetBaseline(emptyShared());
+      } else {
+        await runtime.adoptSynced?.(outcome.changed, outcome.removed, outcome.meta);
+        return await tail();
+      }
+    }
     const options = desktop()
       ? { deadRun: (c: Conversation, m: Message) => deadRunHere(runtime!.fleet(), c, m) }
       : undefined;
@@ -3422,7 +3566,7 @@ async function routed<T>(
       method === 'signIn'
     ) {
       while (relayBusy) await new Promise((resolve) => setTimeout(resolve, 100));
-      await pollRelay();
+      await pollRelay(appSyncs);
     }
     currentSession();
     await relayApi('POST', 'v1/jobs', {
@@ -4556,13 +4700,20 @@ async function askChanges(
     invoke('stage_workspace_changes', aheadChanges(save, chunk, callsUsePostMessage())),
   );
   const plain = callsUsePostMessage();
-  const wrote = await invoke(
-    'change_workspace',
-    sent.ahead
-      ? askArguments(index, order, undefined, { staged: save, plain })
-      : askArguments(index, order, sent.only, { plain }),
-  );
-  return typeof wrote === 'number' ? wrote : bytes;
+  // What this window took from the app's sync since its last change, which this one builds on.
+  const taken = takeAdopted();
+  try {
+    const wrote = await invoke(
+      'change_workspace',
+      sent.ahead
+        ? askArguments(index, order, undefined, { staged: save, plain, ...taken })
+        : askArguments(index, order, sent.only, { plain, ...taken }),
+    );
+    return typeof wrote === 'number' ? wrote : bytes;
+  } catch (error) {
+    restoreAdopted(taken);
+    throw error;
+  }
 }
 /**
  * Saves the workspace on this device, and returns how many bytes of conversations that wrote. On

@@ -68,6 +68,16 @@ pub struct Listed {
     saves: u64,
 }
 
+impl Listed {
+    /// A list of no conversations yet, holding `rest`.
+    pub fn empty(rest: Map<String, Value>) -> Self {
+        Self {
+            rest,
+            ..Self::default()
+        }
+    }
+}
+
 /// What a store's file is.
 #[derive(Debug)]
 pub enum Found {

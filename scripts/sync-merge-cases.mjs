@@ -1,0 +1,72 @@
+// Records every merge the window's unit tests make, for the app's port of the merge rules to be
+// compared with (src-tauri/core/src/relay_sync/differential_tests.rs, docs/RUST-MIGRATION.md):
+//
+//   node scripts/sync-merge-cases.mjs <cases.jsonl>
+//   RELAY_SYNC_CASES=<cases.jsonl> cargo test -p agent-studio-core differential -- --ignored
+//
+// It wraps `mergeShared` in src/lib/sync.ts while `vitest run src/lib` runs, so each call writes the
+// three copies it was given, what its computer-dependent questions answered and what it gave,
+// and puts the file back as it was however the run ends.
+import { execFileSync } from 'node:child_process';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+const out = resolve(process.argv[2] ?? '');
+if (!process.argv[2]) throw new Error('Name the file the cases go to.');
+const file = 'src/lib/sync.ts';
+const original = readFileSync(file);
+const text = original.toString('utf8');
+const head = 'export function mergeShared(';
+if (!text.includes(head)) throw new Error('mergeShared is not where it was.');
+const wrapped = `import { appendFileSync as __record } from 'node:fs';\n${text.replace(head, 'function mergeSharedRecorded(')}
+export function mergeShared(
+  base: SharedWorkspace,
+  local: SharedWorkspace,
+  remote: SharedWorkspace,
+  options?: MergeOptions,
+): SharedWorkspace {
+  const dead: [string, string, boolean][] = [];
+  const received: [string, boolean][] = [];
+  const asked: MergeOptions | undefined = options && {
+    ...options,
+    ...(options.deadRun
+      ? {
+          deadRun: (c: Conversation, m: Message) => {
+            const answer = options.deadRun!(c, m);
+            dead.push([c.id, m.id, answer]);
+            return answer;
+          },
+        }
+      : {}),
+    ...(options.received
+      ? {
+          received: (id: string) => {
+            const answer = options.received!(id);
+            received.push([id, answer]);
+            return answer;
+          },
+        }
+      : {}),
+  };
+  const input = JSON.stringify({ base, local, remote });
+  let output: SharedWorkspace | undefined;
+  let error: string | undefined;
+  try {
+    output = mergeSharedRecorded(base, local, remote, asked);
+  } catch (e) {
+    error = e instanceof Error ? e.message : String(e);
+  }
+  __record(${JSON.stringify(out)}, JSON.stringify({ input: JSON.parse(input), dead, received, output, error }) + '\\n');
+  if (error !== undefined) throw new Error(error);
+  return output!;
+}
+`;
+rmSync(out, { force: true });
+writeFileSync(file, wrapped);
+try {
+  execFileSync('npx', ['vitest', 'run', 'src/lib'], { stdio: 'inherit', shell: true });
+} finally {
+  writeFileSync(file, original);
+}
+const cases = readFileSync(out, 'utf8').split('\n').filter(Boolean).length;
+console.log(`${cases} merges recorded in ${out}`);

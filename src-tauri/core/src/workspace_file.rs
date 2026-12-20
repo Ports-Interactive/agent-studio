@@ -411,6 +411,25 @@ impl Saved<'_> {
         }
     }
 
+    /// Everything the list holds but the conversations.
+    pub(crate) fn rest(&self) -> Option<&Map<String, Value>> {
+        self.listed.as_ref().map(|listed| &listed.rest)
+    }
+
+    /// The file the list names for a conversation.
+    pub(crate) fn file(&self, id: &str) -> Option<String> {
+        self.files.get(id).map(|chat| chat.file.clone())
+    }
+
+    /// The ids of the conversations the list names, in order.
+    pub(crate) fn ids(&self) -> Vec<String> {
+        self.listed
+            .iter()
+            .flat_map(|listed| &listed.chats)
+            .map(|chat| chat.id.clone())
+            .collect()
+    }
+
     /// Whether the list holds this index and these conversations, in this order.
     pub(crate) fn lists(&self, index: &Map<String, Value>, order: &[String]) -> bool {
         self.listed.as_ref().is_some_and(|listed| {
@@ -737,8 +756,12 @@ mod tests {
                 order: order.to_vec(),
                 changes,
                 staged: staged.map(String::from),
+                adopted: Vec::new(),
+                adopted_meta: false,
             },
+            None,
         )
+        .map(|changed| changed.bytes)
     }
     /// Saves a workspace as releases up to 1.5.0 did, with its conversations inside.
     fn before(root: &Path, text: &str) {

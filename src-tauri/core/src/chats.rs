@@ -17,6 +17,7 @@
 //! (`light::NEEDS_WORK`).
 use crate::{
     light, parts,
+    relay_sync::{self, settings, window, Told},
     workspace_file::{self, Held, INVALID, NEEDS_WHOLE},
 };
 use serde::Deserialize;
@@ -42,6 +43,20 @@ pub struct Asked {
     pub changes: Vec<Box<RawValue>>,
     #[serde(default)]
     pub staged: Option<String>,
+    /// The copies of chats the window took from the app since its last change, by the file each
+    /// was read from (relay_sync.rs), and whether it took the settings.
+    #[serde(default)]
+    pub adopted: Vec<Adopted>,
+    #[serde(default, rename = "adoptedMeta")]
+    pub adopted_meta: bool,
+}
+
+/// A copy of a chat the window took from the app: the file it was read from, or none for a chat
+/// it took as gone.
+#[derive(Deserialize)]
+pub struct Adopted {
+    pub id: String,
+    pub file: Option<String>,
 }
 
 /// Changes a window sends ahead of the call that asks for them, under that call's name, when one
@@ -95,21 +110,39 @@ enum Refused {
     Invalid,
 }
 
+/// What a change saved: how many bytes of conversations it wrote, and what the window is to take
+/// from the app because the sync's save of it and the window's change were merged (relay_sync.rs).
+#[derive(Default, Debug)]
+pub struct Changed {
+    pub bytes: u64,
+    pub told: Told,
+}
+
 /// Applies the changes a window asks for to the conversations as they are saved, and saves those
-/// that changed with everything else the workspace holds. Returns how many bytes of conversations
-/// it wrote. Nothing is saved when a change cannot be applied: it fails with `SEND_WHOLE` or
-/// `light::NEEDS_WORK` and the ids of the conversations the window is to send otherwise, or with
-/// `NEEDS_WHOLE` when the changes sent ahead of it are gone or `order` does not name each one sent.
-pub fn change(root: &Path, held: &mut Held, asked: Asked) -> Result<u64, String> {
+/// that changed with everything else the workspace holds. Nothing is saved when a change cannot be
+/// applied: it fails with `SEND_WHOLE` or `light::NEEDS_WORK` and the ids of the conversations
+/// the window is to send otherwise, or with `NEEDS_WHOLE` when the changes sent ahead of it are gone
+/// or `order` does not name each one sent. With `sync`, a change of a chat the sync saved over the
+/// copy the window builds on is merged with what the sync saved, as are the window's order of its
+/// chats and its settings (relay_sync/window.rs), and what it changes marks what the next poll
+/// publishes.
+pub fn change(
+    root: &Path,
+    held: &mut Held,
+    asked: Asked,
+    sync: Option<&relay_sync::Sync>,
+) -> Result<Changed, String> {
     let Asked {
         index,
-        order,
+        mut order,
         changes,
         staged,
+        adopted,
+        adopted_meta,
     } = asked;
     // Sent ahead by this call, or by one that never finished and is forgotten here.
     let mut sent = held.staged.take(staged.as_deref()).ok_or(NEEDS_WHOLE)?;
-    let index = workspace_file::index_of(index)?;
+    let mut index = workspace_file::index_of(index)?;
     for change in changes {
         let id = parts::id(&change).ok_or(INVALID)?;
         sent.insert(id, change);
@@ -119,11 +152,12 @@ pub fn change(root: &Path, held: &mut Held, asked: Asked) -> Result<u64, String>
     if named.len() != order.len() || sent.keys().any(|id| !named.contains(id.as_str())) {
         return Err(NEEDS_WHOLE.into());
     }
-    let asked: Vec<(&str, &RawValue)> = order
+    let ids = order.clone();
+    let asked: Vec<(&str, &RawValue)> = ids
         .iter()
         .filter_map(|id| sent.get(id).map(|change| (id.as_str(), &**change)))
         .collect();
-    let (applied, listed) = {
+    let (applied, mut listed) = {
         let saved = workspace_file::saved(root, held)?;
         let applied = light::each(&asked, |(id, change)| {
             let change: Change = serde_json::from_str(change.get()).map_err(|_| INVALID)?;
@@ -138,13 +172,13 @@ pub fn change(root: &Path, held: &mut Held, asked: Asked) -> Result<u64, String>
         });
         (applied, saved.lists(&index, &order))
     };
-    let mut texts: HashMap<&str, Box<RawValue>> = HashMap::new();
+    let mut texts: HashMap<String, Box<RawValue>> = HashMap::new();
     let (mut whole, mut work) = (Vec::new(), Vec::new());
     for ((id, _), applied) in asked.iter().zip(applied) {
         match applied? {
             Ok(Some(text)) => {
                 let text = RawValue::from_string(text).map_err(|_| INVALID)?;
-                texts.insert(id, text);
+                texts.insert((*id).to_owned(), text);
             }
             Ok(None) => {}
             Err(Refused::Whole) => whole.push(*id),
@@ -158,9 +192,40 @@ pub fn change(root: &Path, held: &mut Held, asked: Asked) -> Result<u64, String>
     if !work.is_empty() {
         return Err(format!("{} {}", light::NEEDS_WORK, work.join(" ")));
     }
+    let mut told = Told::default();
+    let mut meta_changed = false;
+    if let Some(sync) = sync {
+        let mut view = sync.view.lock().map_err(|_| "Sync state failed")?;
+        let saved = workspace_file::saved(root, held)?;
+        let saved_meta = saved.rest().map(window::shared);
+        // What the window took from the app since its last change, which this one builds on.
+        for chat in &adopted {
+            let current = saved.file(&chat.id);
+            view.acknowledge(&chat.id, chat.file.as_deref(), current.as_deref());
+        }
+        if adopted_meta {
+            if let Some(saved_meta) = &saved_meta {
+                view.acknowledge_meta(saved_meta);
+            }
+        }
+        if !view.current() {
+            merge_with_sync(&mut view, &saved, &asked, &mut texts, &mut order, &mut told)?;
+            if let Some(saved_meta) = &saved_meta {
+                let merged = view.settings(&window::shared(&index), saved_meta);
+                if !settings::same_meta(&merged, &window::shared(&index)) {
+                    told.meta = true;
+                }
+                index = window::with_shared(&index, &merged);
+            }
+            listed = saved.lists(&index, &order);
+        }
+        meta_changed = saved_meta
+            .as_ref()
+            .is_none_or(|saved| !settings::same_meta(saved, &window::shared(&index)));
+    }
     // A change that changes nothing writes nothing.
     if texts.is_empty() && listed {
-        return Ok(0);
+        return Ok(Changed { bytes: 0, told });
     }
     let bytes = texts.values().map(|text| text.get().len() as u64).sum();
     let chats: Vec<(&str, Option<&RawValue>)> = order
@@ -168,7 +233,71 @@ pub fn change(root: &Path, held: &mut Held, asked: Asked) -> Result<u64, String>
         .map(|id| (id.as_str(), texts.get(id.as_str()).map(|text| &**text)))
         .collect();
     workspace_file::save(root, held, &index, &chats)?;
-    Ok(bytes)
+    if let Some(sync) = sync {
+        sync.mark_chats(texts.keys().map(String::as_str), meta_changed);
+    }
+    Ok(Changed { bytes, told })
+}
+
+/// The window's changes of chats the sync saved over the copies they build on, or removed, each
+/// applied to the copy the window holds and merged with what the sync saved, by the sync's rules;
+/// and the window's order of its chats with what the sync added and removed. A result other than
+/// the window's copy is told, for the window to take it.
+fn merge_with_sync(
+    view: &mut window::View,
+    saved: &workspace_file::Saved,
+    asked: &[(&str, &RawValue)],
+    texts: &mut HashMap<String, Box<RawValue>>,
+    order: &mut Vec<String>,
+    told: &mut Told,
+) -> Result<(), String> {
+    let saved_ids = saved.ids();
+    let mut added: Vec<String> = Vec::new();
+    for (id, change) in asked {
+        let (base, gone) = match (view.base(id), view.gone(id)) {
+            (Some(base), _) => (base.to_owned(), false),
+            (None, Some(base)) => (base.to_owned(), true),
+            (None, None) => continue,
+        };
+        let change: Change = serde_json::from_str(change.get()).map_err(|_| INVALID)?;
+        // The window's copy, as its change builds on the copy it holds; one that does not build
+        // on it is left as the change made it of what is saved.
+        let sent = match apply(Some(&base), &change) {
+            Ok(Some(text)) => text,
+            Ok(None) => base.clone(),
+            Err(_) => continue,
+        };
+        let current = if gone { None } else { saved.text(id)? };
+        let results = window::merged(&base, &sent, current.as_deref())?;
+        texts.remove(*id);
+        let sent_value: Value = serde_json::from_str(&sent).map_err(|_| INVALID)?;
+        for chat in &results {
+            let Some(result) = chat.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            if relay_sync::schema::conversation_problem(chat).is_some() {
+                return Err(INVALID.into());
+            }
+            let text = serde_json::value::to_raw_value(chat).map_err(|_| INVALID)?;
+            if current.as_deref() != Some(text.get()) {
+                texts.insert(result.to_owned(), text);
+            }
+            if result != *id && !order.iter().any(|known| known == result) {
+                added.push(result.to_owned());
+            }
+            if !relay_sync::json_same(chat, &sent_value) {
+                told.chats.push(result.to_owned());
+            }
+        }
+        if gone {
+            told.removed.push((*id).to_owned());
+        } else {
+            view.sent(id, sent);
+        }
+    }
+    *order = view.order(order, &saved_ids);
+    order.extend(added);
+    Ok(())
 }
 
 /// The conversation `saved` with `change` applied: its text, or `None` when that is what is saved.
@@ -370,8 +499,12 @@ mod tests {
                 order: ids(order),
                 changes: changes.iter().map(raw).collect(),
                 staged: None,
+                adopted: Vec::new(),
+                adopted_meta: false,
             },
+            None,
         )
+        .map(|changed| changed.bytes)
     }
     fn saved(root: &Path) -> Value {
         workspace_file::read_whole(root, &mut Held::default())
@@ -608,8 +741,10 @@ mod tests {
             order: ids(&[C, B, A]),
             changes: vec![raw(&json!({"id": C, "whole": chat(C, "Three", vec![])}))],
             staged: Some("one".into()),
+            adopted: Vec::new(),
+            adopted_meta: false,
         };
-        change(root, &mut held, asked).unwrap();
+        change(root, &mut held, asked, None).unwrap();
         let titles: Vec<Value> = saved(root)["conversations"]
             .as_array()
             .unwrap()
@@ -626,8 +761,13 @@ mod tests {
             order: ids(&[C, B, A]),
             changes: vec![],
             staged: Some("three".into()),
+            adopted: Vec::new(),
+            adopted_meta: false,
         };
-        assert_eq!(change(root, &mut held, asked).unwrap_err(), NEEDS_WHOLE);
+        assert_eq!(
+            change(root, &mut held, asked, None).unwrap_err(),
+            NEEDS_WHOLE
+        );
         assert!(matches!(WORKSPACE.read(root).unwrap(), Found::Listed(_)));
         assert_eq!(saved(root)["conversations"][1]["title"], "Two");
     }

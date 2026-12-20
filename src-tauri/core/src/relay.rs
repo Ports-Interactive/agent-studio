@@ -76,6 +76,39 @@ fn bind_workspace(root: &Path, url: &reqwest::Url, remote: &Value) -> Result<(),
 pub struct Relay {
     connection: Mutex<Option<(reqwest::Client, reqwest::Url, String, String)>>,
     change: tokio::sync::Mutex<()>,
+    /// Counts the pairings made, restored and ended, and whether the one now was restored from a
+    /// saved pairing rather than made now (relay_sync.rs).
+    pairing: Mutex<(u64, bool)>,
+}
+
+impl Relay {
+    /// The relay this app is paired with: its origin, the number of the pairing, and whether it
+    /// was restored from a saved pairing.
+    pub fn link(&self) -> Option<(String, u64, bool)> {
+        let url = self.connection.lock().ok()?.as_ref()?.1.to_string();
+        let (number, restored) = *self.pairing.lock().ok()?;
+        Some((url, number, restored))
+    }
+    fn paired(&self, restored: bool) {
+        if let Ok(mut pairing) = self.pairing.lock() {
+            *pairing = (pairing.0 + 1, restored);
+        }
+    }
+    /// Pairs with a relay without saving the pairing, as tests do.
+    #[cfg(test)]
+    pub(crate) async fn pair_unsaved(
+        &self,
+        url: &str,
+        token: &str,
+        environment: &str,
+    ) -> Result<(), String> {
+        let _change = self.change.lock().await;
+        let (client, url, _) = validate(url, token, environment).await?;
+        *self.connection.lock().map_err(|_| "Relay state failed")? =
+            Some((client, url, token.to_owned(), environment.to_owned()));
+        self.paired(false);
+        Ok(())
+    }
 }
 fn endpoint(value: &str) -> Result<reqwest::Url, String> {
     let mut url = reqwest::Url::parse(value).map_err(|_| "Enter a valid relay URL")?;
@@ -121,6 +154,7 @@ pub async fn connect(
     )?;
     *state.connection.lock().map_err(|_| "Relay state failed")? =
         Some((client, url, token, environment));
+    state.paired(false);
     Ok(())
 }
 
@@ -154,6 +188,7 @@ pub async fn resume(
     let origin = url.to_string();
     *state.connection.lock().map_err(|_| "Relay state failed")? =
         Some((client, url, pairing.token, environment));
+    state.paired(true);
     Ok(Some(origin))
 }
 
@@ -165,6 +200,7 @@ pub async fn disconnect(state: &Relay, identifier: &str, environment: &str) -> R
     let _change = state.change.lock().await;
     credentials::remove(&credentials::target(identifier, environment))?;
     *state.connection.lock().map_err(|_| "Relay state failed")? = None;
+    state.paired(false);
     Ok(())
 }
 

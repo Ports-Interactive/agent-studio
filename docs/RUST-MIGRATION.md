@@ -28,6 +28,8 @@ Rust keeps this computer's chats and the sync server's the same, and merges the 
 
 **Done when:** chats sync without the window.
 
+**Done** (2026-12-20): the app syncs this computer's chats with the relay itself (`src-tauri/core/src/relay_sync.rs`), and polls by itself while no window does. A poll reads what moved on either side since the checkpoint, merges it by the rules of `src/lib/sync.ts` ported to Rust, sends what changed here and saves what changed there. The port was compared with those rules on the 450 merges the window's tests make and on 30,499 built from a copy of 1,653 real chats (`scripts/sync-merge-cases.mjs`, `src/lib/sync-cases.test.ts`), and two windowless apps sync through the relay in its tests. A chat the relay holds that this version cannot read, by the schemas the window reads chats with (`relay_sync/shared.schema.json`, exported from zod), is neither taken in nor deleted. The window's poll asks the app to sync, then sends its heartbeat and takes its jobs (ticket 6 moves those); it takes in what the sync saved between its own saves, and a change it built on a copy the sync replaced is merged by the app. The Viewer, and a desktop whose app does not answer (the browser tests' mocks) or whose relay has no per-conversation revisions, keep the window's TypeScript sync.
+
 ## 4. Record replies in Rust
 
 What an agent writes and does goes straight into the chat, instead of passing through the window.

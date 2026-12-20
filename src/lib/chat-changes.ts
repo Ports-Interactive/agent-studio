@@ -140,9 +140,25 @@ export function askArguments(
   index: Record<string, unknown>,
   order: string[],
   chunk: ChangeChunk | undefined,
-  { staged, plain }: { staged?: string; plain: boolean },
+  {
+    staged,
+    plain,
+    adopted,
+    adoptedMeta,
+  }: {
+    staged?: string;
+    plain: boolean;
+    // The copies this window took from the app's sync since its last change, by the file each
+    // was read from, and whether it took the settings (src-tauri/core/src/relay_sync/window.rs).
+    adopted?: { id: string; file: string | null }[];
+    adoptedMeta?: boolean;
+  },
 ) {
-  const named = staged ? { staged } : {};
+  const named = {
+    ...(staged ? { staged } : {}),
+    ...(adopted?.length ? { adopted } : {}),
+    ...(adoptedMeta ? { adoptedMeta } : {}),
+  };
   return plain
     ? { index, order, changes: chunk?.changes ?? [], ...named }
     : joinBytes(jsonWith({ index, order, ...named }, [['changes', chunk?.list ?? ['[]']]]));

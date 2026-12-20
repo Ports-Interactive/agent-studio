@@ -243,6 +243,10 @@
     storeKeepsWork,
     forgetChatCopies,
     keepChatCopies,
+    readAdopted,
+    noteAdopted,
+    noteAdoptedMeta,
+    watchAppSync,
     readChatImage,
     storeChatImages,
     listScreens,
@@ -4530,6 +4534,10 @@
     const stopBrowserSession = watchBrowserSession();
     const stopAnswers = watchAppAnswers();
     const stopRelayDrafts = watchRelayDrafts(() => void draftExchange.run());
+    // What this computer's app synced, which the window takes in (src-tauri/core/src/relay_sync.rs).
+    const stopAppSync = watchAppSync(
+      (chats, removed, meta) => void adoptSynced(chats, removed, meta),
+    );
     let stopNotifications = () => {};
     void watchDesktopNotifications((id) => {
       notificationTarget = id.startsWith('workflow:')
@@ -5015,62 +5023,8 @@
             wholeHere: (chatId) => chatsWithWork.has(chatId),
             // Only the conversations a sync merged, so an unrelated chat is never rewritten.
             openChat: () => activeId ?? undefined,
-            applyChats: async (upsert, remove, meta, wholes) => {
-              if (meta) applySharedMeta(workspace, meta);
-              const gone = new Set(remove);
-              const deleted = gone.size
-                ? workspace.conversations.filter((c) => gone.has(c.id))
-                : [];
-              if (gone.size)
-                workspace.conversations = workspace.conversations.filter((c) => !gone.has(c.id));
-              releaseDeleted(gone);
-              // Where the window holds its chats light, a conversation a sync merged comes in
-              // light, and the save that follows takes its work from the sync. One on screen,
-              // one that holds its work now, one at work and one whose reply just ended, which
-              // its alert reads, are given it.
-              const shown = storeKeepsWork() ? shownChats() : undefined;
-              const light: string[] = [];
-              for (const incoming of upsert) {
-                const existing = workspace.conversations.find((c) => c.id === incoming.id);
-                if (bringsCompletion(existing, incoming)) monitored.completes(incoming.id);
-                const keeps =
-                  !!shown &&
-                  (shown.has(incoming.id) ||
-                    (!!existing &&
-                      (chatsWithWork.has(incoming.id) ||
-                        existing.messages.at(-1)?.status !== incoming.messages.at(-1)?.status)));
-                const entered = entering(incoming);
-                // Preserve active object identities while network responses arrive.
-                if (existing) replaceFields(existing, keepWork(entered, existing));
-                else workspace.conversations.push(entered);
-                const live = existing ?? workspace.conversations.at(-1)!;
-                if (keeps || (shown && untrack(() => workBusy(live)))) holding(live, incoming);
-                else if (shown) light.push(incoming.id);
-              }
-              dropDeleted(deleted);
-              // The open chat's work as the relay recorded it, read with this sync.
-              const whole = activeId ? wholes?.get(activeId) : undefined;
-              if (whole) attachWork(whole);
-              if (whole || upsert.some((c) => c.id === activeId)) followReceived();
-              // A conversation deleted on another device takes its unsent draft along.
-              const chats = new Set(workspace.conversations.map((c) => draftKey.chat(c.id)));
-              for (const key of [...drafts.keys()])
-                if (key.startsWith('chat:') && key !== composerDraftKey && !chats.has(key))
-                  forgetDraft(key);
-              // Received from the relay: only these conversations need saving here, and nothing
-              // needs publishing back. Settings and the order travel with the index.
-              noteFinishedChats();
-              if (!loaded || (!upsert.length && !gone.size && !meta)) return;
-              for (const conversation of upsert) marks.received(conversation.id);
-              // Those that came in light hold no work to let go of.
-              for (const id of light) {
-                chatsWithWork.delete(id);
-                workTouched.delete(id);
-              }
-              if (gone.size || meta) marks.local();
-              await flushWorkspace();
-              refreshNewConnections();
-            },
+            applyChats: (upsert, remove, meta, wholes) => takeChats(upsert, remove, meta, wholes),
+            adoptSynced,
             followReply: (runId) => followLiveReply(runId),
           });
         // Replies that ran on while the window reloaded, followed again from their start. Those
@@ -5127,6 +5081,7 @@
       stopBrowserSession();
       stopAnswers();
       stopRelayDrafts();
+      stopAppSync();
       draftExchange.reset();
       window.removeEventListener('hashchange', notificationHash);
       navigator.serviceWorker?.removeEventListener('message', notificationMessage);
@@ -5159,6 +5114,151 @@
   // of the calls left waiting for its diagnostics (docs/DIAGNOSTICS.md). Each check-in also tells
   // the app how the window fares and the chat it shows, for the record of its last minutes and a
   // window built again (src-tauri/src/window_health.rs).
+  /**
+   * Takes in conversations and settings a sync brought: each replaces the window's copy in place,
+   * light where the window holds its chats light, and the chats on screen and at work are given
+   * their work. Deleted ones go, with their drafts. With `saved`, this computer's app saved them
+   * already, its sync did (src-tauri/core/src/relay_sync.rs), and nothing is saved or published.
+   */
+  async function takeChats(
+    upsert: Conversation[],
+    remove: string[],
+    meta?: Parameters<typeof applySharedMeta>[1],
+    wholes?: Map<string, Conversation>,
+    saved = false,
+  ) {
+    if (meta) applySharedMeta(workspace, meta);
+    const gone = new Set(remove);
+    const deleted = gone.size ? workspace.conversations.filter((c) => gone.has(c.id)) : [];
+    if (gone.size) workspace.conversations = workspace.conversations.filter((c) => !gone.has(c.id));
+    releaseDeleted(gone);
+    // Where the window holds its chats light, a conversation a sync merged comes in
+    // light, and the save that follows takes its work from the sync. One on screen,
+    // one that holds its work now, one at work and one whose reply just ended, which
+    // its alert reads, are given it.
+    const shown = storeKeepsWork() ? shownChats() : undefined;
+    const light: string[] = [];
+    for (const incoming of upsert) {
+      const existing = workspace.conversations.find((c) => c.id === incoming.id);
+      if (bringsCompletion(existing, incoming)) monitored.completes(incoming.id);
+      const keeps =
+        !!shown &&
+        (shown.has(incoming.id) ||
+          (!!existing &&
+            (chatsWithWork.has(incoming.id) ||
+              existing.messages.at(-1)?.status !== incoming.messages.at(-1)?.status)));
+      const entered = entering(incoming);
+      // Preserve active object identities while network responses arrive.
+      if (existing) replaceFields(existing, keepWork(entered, existing));
+      else workspace.conversations.push(entered);
+      const live = existing ?? workspace.conversations.at(-1)!;
+      if (keeps || (shown && untrack(() => workBusy(live)))) holding(live, incoming);
+      else if (shown) light.push(incoming.id);
+    }
+    dropDeleted(deleted);
+    // The open chat's work as the relay recorded it, read with this sync.
+    const whole = activeId ? wholes?.get(activeId) : undefined;
+    if (whole) attachWork(whole);
+    if (whole || upsert.some((c) => c.id === activeId)) followReceived();
+    // A conversation deleted on another device takes its unsent draft along.
+    const chats = new Set(workspace.conversations.map((c) => draftKey.chat(c.id)));
+    for (const key of [...drafts.keys()])
+      if (key.startsWith('chat:') && key !== composerDraftKey && !chats.has(key)) forgetDraft(key);
+    // Received from the relay: only these conversations need saving here, and nothing
+    // needs publishing back. Settings and the order travel with the index.
+    noteFinishedChats();
+    if (!loaded || (!upsert.length && !gone.size && !meta)) return;
+    for (const conversation of upsert)
+      if (saved) marks.adopted(conversation.id);
+      else marks.received(conversation.id);
+    // Those that came in light hold no work to let go of.
+    for (const id of light) {
+      chatsWithWork.delete(id);
+      workTouched.delete(id);
+    }
+    // What this computer's app saved, its sync's, needs no saving here.
+    if (!saved) {
+      if (gone.size || meta) marks.local();
+      await flushWorkspace();
+    }
+    refreshNewConnections();
+  }
+  // What this computer's app synced that this window has yet to take (`adoptSynced`): the chats
+  // its sync saved, those it removed, and whether it changed the settings.
+  const syncedChats = new Set<string>();
+  const syncedGone = new Set<string>();
+  let syncedMeta = false;
+  /**
+   * Takes in what this computer's app synced, in the queue of saves, so no save of this window's
+   * runs meanwhile. A chat holding a change the window has not saved waits: that change goes to the
+   * app with its next save, which the app merges with what its sync saved, and the window takes
+   * the result after it.
+   */
+  function adoptSynced(chats: string[], removed: string[], meta: boolean): Promise<void> {
+    for (const id of chats) syncedChats.add(id);
+    for (const id of removed) {
+      syncedGone.add(id);
+      syncedChats.delete(id);
+    }
+    syncedMeta ||= meta;
+    if (!syncedChats.size && !syncedGone.size && !syncedMeta) return Promise.resolve();
+    const next = saveQueue.catch(() => {}).then(takeSynced);
+    saveQueue = next;
+    return next.catch(() => {});
+  }
+  async function takeSynced() {
+    if (!loaded) return;
+    const ready = [...syncedChats].filter((id) => !marks.unsavedChat(id));
+    const gone = [...syncedGone].filter((id) => !marks.unsavedChat(id));
+    const meta = syncedMeta && !marks.unsavedIndex();
+    if (!ready.length && !gone.length && !meta) return;
+    for (const id of ready) syncedChats.delete(id);
+    for (const id of gone) syncedGone.delete(id);
+    if (meta) syncedMeta = false;
+    // Read whole where the window holds the chat whole: on screen, or at work.
+    const shown = storeKeepsWork() ? shownChats() : undefined;
+    const holdsWhole = (id: string) => {
+      if (!shown) return true;
+      const live = workspace.conversations.find((c) => c.id === id);
+      return shown.has(id) || chatsWithWork.has(id) || (!!live && untrack(() => workBusy(live)));
+    };
+    const whole = ready.filter(holdsWhole);
+    const light = [...ready.filter((id) => !holdsWhole(id)), ...gone];
+    let read: Awaited<ReturnType<typeof readAdopted>>;
+    try {
+      read = await readAdopted(whole, light, meta);
+    } catch {
+      // Taken with the next poll's.
+      for (const id of ready) syncedChats.add(id);
+      for (const id of gone) syncedGone.add(id);
+      syncedMeta ||= meta;
+      return;
+    }
+    // A chat changed here while it was read waits for that change, which the app merges.
+    const upsert: Conversation[] = [];
+    const remove: string[] = [];
+    for (const item of read.chats) {
+      if (marks.unsavedChat(item.id)) {
+        (item.chat ? syncedChats : syncedGone).add(item.id);
+        continue;
+      }
+      noteAdopted(item.id, item.file);
+      if (!item.chat) {
+        if (workspace.conversations.some((c) => c.id === item.id)) remove.push(item.id);
+        continue;
+      }
+      if (item.kept.length) keptWork.add(item.kept);
+      upsert.push(item.chat);
+    }
+    let settings = meta ? read.meta : undefined;
+    if (settings && marks.unsavedIndex()) {
+      syncedMeta = true;
+      settings = undefined;
+    } else if (settings) noteAdoptedMeta();
+    // The next change of each goes whole, built on the copy taken.
+    forgetChatCopies([...upsert.map((c) => c.id), ...remove]);
+    await takeChats(upsert, remove, settings, undefined, true);
+  }
   function watchAppAnswers() {
     if (!desktop()) return () => {};
     const earlier = takeRememberedStall();
@@ -5415,6 +5515,7 @@
     }
     // The files now hold every chat as it is here, but for what changed meanwhile.
     if (!savesUnderWay) settleWork();
+    if (syncedChats.size || syncedGone.size || syncedMeta) void adoptSynced([], [], false);
   }
   const saveWarning = 30_000;
   // A reply waits this long for its message to be saved, then starts anyway: a save the app never

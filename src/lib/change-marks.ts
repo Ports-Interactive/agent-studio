@@ -72,6 +72,13 @@ export function createChangeMarks(
     local() {
       index = true;
     },
+    /**
+     * Taken from this computer's app, which saved it, its sync did (src-tauri/core/src/relay_sync.rs):
+     * neither saved nor published here.
+     */
+    adopted(id: string) {
+      touched(id);
+    },
     /** Arrived from the relay: saved here, never published back. */
     received(id?: string, messageId?: string) {
       touched(id, messageId);
@@ -91,6 +98,10 @@ export function createChangeMarks(
     /** Whether a save has anything to write. */
     unsaved(): boolean {
       return index || !unsaved || unsaved.size > 0;
+    },
+    /** Whether the next save has the workspace beside its conversations to write. */
+    unsavedIndex(): boolean {
+      return index;
     },
     /** Whether the next save has this conversation to write. */
     unsavedChat(id: string): boolean {

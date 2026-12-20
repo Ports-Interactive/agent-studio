@@ -21,6 +21,8 @@ export async function nativePage(port, expectedUrl) {
   let next = 0;
   const pending = new Map();
   const errors = [];
+  // Handlers of the protocol's events, by method, such as Network.requestWillBeSent.
+  const listeners = new Map();
   socket.onclose = () => {
     for (const request of pending.values()) {
       clearTimeout(request.timeout);
@@ -32,6 +34,7 @@ export async function nativePage(port, expectedUrl) {
     const response = JSON.parse(data);
     if (response.method === 'Runtime.exceptionThrown')
       errors.push(response.params.exceptionDetails.text);
+    for (const handler of listeners.get(response.method) ?? []) handler(response.params);
     const request = pending.get(response.id);
     if (!request) return;
     pending.delete(response.id);
@@ -96,6 +99,8 @@ export async function nativePage(port, expectedUrl) {
     click,
     button,
     errors,
+    /** Calls `handler` with each event of `method` the page sends, once its domain is enabled. */
+    on: (method, handler) => listeners.set(method, [...(listeners.get(method) ?? []), handler]),
     close: () => socket.close(),
     invoke,
     // Closing the window keeps the app in the system tray by default (docs/BACKGROUND.md), so a

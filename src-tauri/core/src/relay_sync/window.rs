@@ -1,0 +1,289 @@
+//! What the window holds of the chats the sync changed, so that a change it asks for meanwhile is
+//! merged with the sync's rather than written over it.
+//!
+//! The window still changes chats itself until tickets 4 and 5 move replies and sends here: it
+//! keeps each chat as it last read or sent it, and asks for what changed since (chats.rs). When the
+//! sync saves a chat over that copy, the window's next change of it builds on a copy that is gone.
+//! So the sync keeps the copy the window builds on until the window takes the new one
+//! (`adopted`), and a change the window asks for meanwhile is applied to that copy and merged with
+//! what is saved by the sync's own rules, as two devices' changes are. The same goes for the
+//! chats the sync added or removed, which the window's order of its chats does not know of, and
+//! for the replicated settings, which come with every change it asks for.
+use super::{chats, json::same, settings};
+use serde_json::{Map, Value};
+use std::collections::{HashMap, HashSet};
+
+/// A copy of a chat the window read to take it: the file it was read from and its text, or neither
+/// for a chat that was not saved.
+type Read = (Option<String>, Option<String>);
+
+/// What the sync changed since the window last took the app's copies.
+#[derive(Default)]
+pub struct View {
+    /// Whether a window holds the chats: one opened them since the app started.
+    open: bool,
+    /// The chats the sync changed: the copy the window's next change of each builds on, or `None`
+    /// for one the window does not hold, which the sync added.
+    chats: HashMap<String, Option<String>>,
+    /// The chats the sync removed, with the copy the window holds.
+    removed: HashMap<String, String>,
+    /// The replicated settings as the window holds them, once the sync changed them.
+    meta: Option<Value>,
+    /// The copies of chats the window read to take them, by the file each was read from, until
+    /// its next change tells which it took (`acknowledge`); the last few of each.
+    reads: HashMap<String, Vec<Read>>,
+    /// The settings it read to take them.
+    read_meta: Option<Value>,
+}
+
+impl View {
+    /// A window opened the chats, reading each as it is saved.
+    pub fn opened(&mut self) {
+        *self = Self {
+            open: true,
+            ..Self::default()
+        };
+    }
+
+    /// The sync saved `id` over `before`, the copy saved until then, or added it.
+    pub fn synced(&mut self, id: &str, before: Option<&str>) {
+        if self.open && !self.chats.contains_key(id) {
+            if let Some(gone) = self.removed.remove(id) {
+                self.chats.insert(id.to_owned(), Some(gone));
+            } else {
+                self.chats.insert(id.to_owned(), before.map(str::to_owned));
+            }
+        }
+    }
+
+    /// The sync removed `id`, saved as `before` until then.
+    pub fn unsaved(&mut self, id: &str, before: &str) {
+        if !self.open {
+            return;
+        }
+        match self.chats.remove(id) {
+            // One the window never held is gone for it too.
+            Some(None) => {}
+            Some(Some(held)) => drop(self.removed.insert(id.to_owned(), held)),
+            None => drop(self.removed.insert(id.to_owned(), before.to_owned())),
+        }
+    }
+
+    /// The sync saved the replicated settings over `before`.
+    pub fn meta_synced(&mut self, before: &Value) {
+        if self.open && self.meta.is_none() {
+            self.meta = Some(before.clone());
+        }
+    }
+
+    /// The window read the chat `id` to take it: `text` as the list named `file`, or neither for one
+    /// that is not saved.
+    pub fn remember(&mut self, id: &str, file: Option<&str>, text: Option<&str>) {
+        if !self.open {
+            return;
+        }
+        let reads = self.reads.entry(id.to_owned()).or_default();
+        reads.retain(|(read, _)| read.as_deref() != file);
+        reads.push((file.map(str::to_owned), text.map(str::to_owned)));
+        if reads.len() > 4 {
+            reads.remove(0);
+        }
+    }
+
+    /// The window took the copy of `id` it read from `file`, and `current` is the file saved now.
+    /// Its next change builds on that copy: on the one saved, or, where the sync saved another
+    /// since, on the copy it read, which the change is merged from.
+    pub fn acknowledge(&mut self, id: &str, file: Option<&str>, current: Option<&str>) {
+        let Some(reads) = self.reads.get_mut(id) else {
+            return;
+        };
+        let Some(at) = reads.iter().position(|(read, _)| read.as_deref() == file) else {
+            return;
+        };
+        let (_, text) = reads.remove(at);
+        self.reads.remove(id);
+        if file == current {
+            self.chats.remove(id);
+            self.removed.remove(id);
+        } else if let Some(text) = text {
+            self.removed.remove(id);
+            self.chats.insert(id.to_owned(), Some(text));
+        } else {
+            // It took the chat as gone, and the sync added it again since.
+            self.chats.insert(id.to_owned(), None);
+        }
+    }
+
+    /// The window read the settings to take them.
+    pub fn remember_meta(&mut self, meta: &Value) {
+        if self.open {
+            self.read_meta = Some(meta.clone());
+        }
+    }
+
+    /// The window took the settings it read, and `saved` are those saved now.
+    pub fn acknowledge_meta(&mut self, saved: &Value) {
+        let Some(read) = self.read_meta.take() else {
+            return;
+        };
+        self.meta = (!settings::same_meta(&read, saved)).then_some(read);
+    }
+
+    /// Whether the window holds every chat as the sync left it.
+    pub fn current(&self) -> bool {
+        self.chats.is_empty() && self.removed.is_empty() && self.meta.is_none()
+    }
+
+    /// The copy the window's change of `id` builds on, where the sync saved another since.
+    pub fn base(&self, id: &str) -> Option<&str> {
+        self.chats.get(id).and_then(Option::as_deref)
+    }
+
+    /// Whether the sync removed `id` since the window read it.
+    pub fn gone(&self, id: &str) -> Option<&str> {
+        self.removed.get(id).map(String::as_str)
+    }
+
+    /// The window sent `text` as its copy of `id`, which its next change builds on.
+    pub fn sent(&mut self, id: &str, text: String) {
+        self.chats.insert(id.to_owned(), Some(text));
+    }
+
+    /// The window's order of its chats, with those the sync added that it does not know of, and
+    /// without those the sync removed.
+    pub fn order(&self, order: &[String], saved: &[String]) -> Vec<String> {
+        let mut result: Vec<String> = order
+            .iter()
+            .filter(|id| !self.removed.contains_key(*id))
+            .cloned()
+            .collect();
+        let listed: HashSet<String> = result.iter().cloned().collect();
+        for id in saved {
+            if matches!(self.chats.get(id), Some(None)) && !listed.contains(id) {
+                result.push(id.clone());
+            }
+        }
+        result
+    }
+
+    /// The replicated settings a change of the window's leaves saved: the saved ones where the
+    /// window did not change its copy since the sync changed them, else the two merged.
+    pub fn settings(&mut self, sent: &Value, saved: &Value) -> Value {
+        let Some(base) = self.meta.clone() else {
+            return sent.clone();
+        };
+        if settings::same_meta(&base, sent) {
+            return saved.clone();
+        }
+        let merged = match settings::merge(&base, sent, saved) {
+            Ok(merged) => Value::Object(merged),
+            // Both changed a computer or an account: this window's change is the one made here.
+            Err(_) => sent.clone(),
+        };
+        self.meta = Some(sent.clone());
+        merged
+    }
+}
+
+/// The window's change of a chat the sync saved over the copy it builds on, merged: `base` that
+/// copy, `sent` the window's copy now, `saved` what the sync saved, or nothing where it removed the
+/// chat. Gives the conversations to save in its place, a conflict copy among them where both
+/// changed the same thing.
+pub fn merged(base: &str, sent: &str, saved: Option<&str>) -> Result<Vec<Value>, String> {
+    let read = |text: &str| -> Result<Value, String> {
+        serde_json::from_str(text).map_err(|_| "Invalid workspace".to_owned())
+    };
+    let (base, sent) = (read(base)?, read(sent)?);
+    let saved = saved.map(read).transpose()?;
+    if saved.as_ref().is_some_and(|saved| same(saved, &sent)) {
+        return Ok(vec![sent]);
+    }
+    let remote: Vec<&Value> = saved.iter().collect();
+    Ok(chats::merge(
+        &[&base],
+        &[&sent],
+        &remote,
+        &chats::Options::default(),
+    ))
+}
+
+/// The replicated settings of a window's index.
+pub fn shared(index: &Map<String, Value>) -> Value {
+    let mut meta = Map::new();
+    for key in settings::FIELDS {
+        if let Some(value) = index.get(key).filter(|v| !v.is_null()) {
+            meta.insert(key.into(), value.clone());
+        }
+    }
+    Value::Object(meta)
+}
+
+/// An index with these replicated settings in place of its own.
+pub fn with_shared(index: &Map<String, Value>, meta: &Value) -> Map<String, Value> {
+    let mut index = index.clone();
+    for key in settings::FIELDS {
+        match meta.get(key).filter(|v| !v.is_null()) {
+            Some(value) => {
+                index.insert(key.into(), value.clone());
+            }
+            None => {
+                index.remove(key);
+            }
+        }
+    }
+    index
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_window_that_never_opened_the_chats_keeps_no_copies() {
+        let mut view = View::default();
+        view.synced("a", Some("{}"));
+        assert!(view.current());
+        view.opened();
+        view.synced("a", Some(r#"{"v":1}"#));
+        // A second save keeps the copy the window builds on.
+        view.synced("a", Some(r#"{"v":2}"#));
+        assert_eq!(view.base("a"), Some(r#"{"v":1}"#));
+        view.synced("b", None);
+        assert_eq!(
+            view.order(&["a".into()], &["a".into(), "b".into()]),
+            ["a", "b"]
+        );
+        view.unsaved("a", r#"{"v":2}"#);
+        assert_eq!(view.gone("a"), Some(r#"{"v":1}"#));
+        assert_eq!(view.order(&["a".into()], &["b".into()]), ["b"]);
+        view.remember("b", Some("b.2.json"), Some("{}"));
+        view.acknowledge("b", Some("b.2.json"), Some("b.2.json"));
+        view.remember("a", None, None);
+        view.acknowledge("a", None, None);
+        assert!(view.current());
+        // A copy taken after the sync saved it again is the base of the window's next change.
+        view.synced("c", Some(r#"{"v":1}"#));
+        view.remember("c", Some("c.2.json"), Some(r#"{"v":2}"#));
+        view.acknowledge("c", Some("c.2.json"), Some("c.3.json"));
+        assert_eq!(view.base("c"), Some(r#"{"v":2}"#));
+    }
+
+    #[test]
+    fn settings_the_window_did_not_change_stay_as_the_sync_saved_them() {
+        let fleet = json!({"computers": [], "environments": [], "accounts": [], "connections": []});
+        let pin = |chat: &str| json!({"conversationId": chat, "at": "2026-12-20T00:00:00Z"});
+        let base = json!({"fleet": fleet, "pins": []});
+        let saved = json!({"fleet": fleet, "pins": [pin("a")]});
+        let mut view = View::default();
+        view.opened();
+        view.meta_synced(&base);
+        assert_eq!(view.settings(&base, &saved), saved);
+        // One it changed too keeps both changes.
+        let sent = json!({"fleet": fleet, "pins": [pin("b")]});
+        assert_eq!(
+            view.settings(&sent, &saved)["pins"],
+            json!([pin("a"), pin("b")])
+        );
+    }
+}

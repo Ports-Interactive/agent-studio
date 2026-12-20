@@ -1197,9 +1197,14 @@ async fn load_workspace(app: Core) -> Result<Option<serde_json::Value>, String> 
 async fn open_workspace(app: Core) -> Result<parts::Opened, String> {
     crate::panics::caught(async move {
         crate::panics::spawn_blocking(move || {
-            with_workspace(&app, |root, held| match workspace_file::open(root, held)? {
-                Some(opened) => Ok(opened),
-                None => workspace_file::read_whole(root, held).map(parts::Opened::Whole),
+            with_workspace(&app, |root, held| {
+                // The window reads every chat as it is saved, the sync's saves included.
+                let sync = app.state::<relay_sync::Sync>();
+                sync.view.lock().map_err(|_| "Sync state failed")?.opened();
+                match workspace_file::open(root, held)? {
+                    Some(opened) => Ok(opened),
+                    None => workspace_file::read_whole(root, held).map(parts::Opened::Whole),
+                }
             })
         })
         .await
@@ -1319,10 +1324,46 @@ async fn change_workspace(app: Core, request: tauri::ipc::Request<'_>) -> Result
             for change in &asked.changes {
                 workspace_file::readable(change)?;
             }
-            with_workspace(&app, |root, held| chats::change(root, held, asked))
+            let sync = app.state::<relay_sync::Sync>();
+            let changed = with_workspace(&app, |root, held| {
+                chats::change(root, held, asked, Some(&sync))
+            })?;
+            // The window takes what the sync saved that its change was merged with.
+            let told = changed.told;
+            if !told.chats.is_empty() || !told.removed.is_empty() || told.meta {
+                let _ = app.emit(relay_sync::EVENT, told);
+            }
+            Ok(changed.bytes)
         })
         .await
         .map_err(|_| "Cannot save the workspace")?
+    })
+    .await
+}
+/// Polls the relay now, after any poll under way: the app syncs this computer's chats itself
+/// (relay_sync.rs). `urgent` sends what changed without waiting for a chat's turn.
+#[tauri::command]
+async fn relay_sync(app: Core, urgent: Option<bool>) -> Result<relay_sync::Outcome, String> {
+    crate::panics::caught(async move { relay_sync::poll(&app, urgent.unwrap_or(false)).await })
+        .await
+}
+/// The app's copies of chats the sync saved, for the window to take: `whole` and `light` name
+/// them as the window holds them, and `meta` asks for the settings too. The window builds its
+/// changes on these from then on.
+#[tauri::command]
+async fn adopt_chats(
+    app: Core,
+    whole: Vec<String>,
+    light: Vec<String>,
+    meta: Option<bool>,
+) -> Result<tauri::ipc::Response, String> {
+    crate::panics::caught(async move {
+        crate::panics::spawn_blocking(move || {
+            relay_sync::adopt(&app, &whole, &light, meta.unwrap_or(false))
+                .map(tauri::ipc::Response::new)
+        })
+        .await
+        .map_err(|_| CANNOT_READ_WORKSPACE)?
     })
     .await
 }
@@ -2293,6 +2334,8 @@ pub fn run() {
                 panics::install(data.join(diagnostics::FOLDER));
             }
             desktop.attach(app.handle().clone());
+            // The app syncs the chats with the relay itself, when no window polls too.
+            relay_sync::keep_synced(&core);
             let reservations = reservations_broker(&core);
             core.manage(reservations.clone());
             // A workflow's commands and screen actions wait at the same gate as chats' commands.
@@ -2511,6 +2554,8 @@ pub fn run() {
             stage_workspace_changes,
             save_workspace,
             change_workspace,
+            relay_sync,
+            adopt_chats,
             store_chat_image,
             read_chat_image,
             upload_chat_images,

@@ -383,6 +383,29 @@ fn patch(
     store(root, held, &rest, &chats, &kept)
 }
 
+/// Writes the checkpoint the app's sync keeps (relay_sync/poll.rs): `rest`, and the conversations
+/// `order` names, each from `texts` or else as it is saved.
+pub(crate) fn store_list(
+    root: &Path,
+    held: &Held,
+    rest: &Map<String, Value>,
+    order: &[String],
+    texts: &std::collections::HashMap<String, std::sync::Arc<String>>,
+) -> Result<(), String> {
+    let raw: std::collections::HashMap<&str, Box<RawValue>> = texts
+        .iter()
+        .map(|(id, text)| {
+            RawValue::from_string(text.as_str().to_owned()).map(|raw| (id.as_str(), raw))
+        })
+        .collect::<Result<_, _>>()
+        .map_err(|_| INVALID)?;
+    let chats: Vec<_> = order
+        .iter()
+        .map(|id| (id.as_str(), raw.get(id.as_str()).map(|text| &**text)))
+        .collect();
+    store(root, held, rest, &chats, &Chats::new())
+}
+
 fn store(
     root: &Path,
     held: &Held,

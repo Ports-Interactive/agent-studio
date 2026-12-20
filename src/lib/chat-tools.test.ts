@@ -216,7 +216,7 @@ const call = (
   tool: Exclude<ChatTool, 'chat_wait'>,
   input: unknown = {},
   id: string = crypto.randomUUID(),
-) => chatCall(on.host, tool, id, input, on.own());
+) => chatCall(on.host, tool, { id, runId: run, input }, on.own());
 
 describe('chat_start', () => {
   const task = { title: 'Review of the diff', message: 'Review C:\\game for bugs.' };
@@ -244,6 +244,23 @@ describe('chat_start', () => {
     // A window that took the call up again after a reload does not start it twice.
     await call(on, 'chat_start', task, id);
     expect(on.specs).toHaveLength(1);
+  });
+  it('belongs to the reply that started it, one this window has yet to hear of included', async () => {
+    const on = page();
+    // The phone asked for it, and its message follows with the next sync.
+    const [reply] = on.own().messages.splice(0);
+    await call(on, 'chat_start', task);
+    expect(on.specs[0]).toMatchObject({
+      settings: { provider: 'claude', model: 'opus' },
+      startedBy: { chatId: starter, runId: run },
+    });
+    // What it runs on is the reply's own, whatever the chat's next one would.
+    on.own().messages.push({
+      ...reply,
+      settings: { ...reply.settings!, model: 'haiku', connectionId: account(2) },
+    });
+    await call(on, 'chat_start', task);
+    expect(on.specs[1].settings).toMatchObject({ model: 'haiku', connectionId: account(2) });
   });
   it('takes another provider, account, model and level, by name', async () => {
     const on = page();
@@ -475,7 +492,12 @@ describe('what comes back by itself', () => {
       [review, 'Review'],
       [asset, 'Asset'],
     ]) {
-      await chatCall(on.host, 'chat_start', id, { title, message: 'Go.' }, on.own());
+      await chatCall(
+        on.host,
+        'chat_start',
+        { id, runId: run, input: { title, message: 'Go.' } },
+        on.own(),
+      );
       calls.follow(on.host.conversation(id)!);
     }
   });

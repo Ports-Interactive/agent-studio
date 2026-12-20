@@ -204,6 +204,35 @@ test('a chat whose own reply ended goes on once the chat it started ends', async
   await pending(page, 1);
 });
 
+test('a chat you rewound is left to you while the chat it started ends', async ({ page }) => {
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible();
+  await send(page, 'Look at the login.');
+  await reply(page, (await request(page, 0)).runId, 'It is fine.');
+  await expect(page.getByTestId('message').last()).toHaveAttribute('data-status', 'complete');
+  await send(page, 'Have it reviewed.');
+  const mine = await request(page, 1);
+  await call(page, mine, 'chat_start', { title: 'Review', message: 'Review the login.' });
+  const review = await request(page, 2);
+  await reply(page, mine.runId, 'It is on its way.');
+  await expect(page.getByTestId('message').last()).toHaveAttribute('data-status', 'complete');
+  await page.getByRole('button', { name: 'Rewind here' }).last().click();
+  await expect(page.getByRole('button', { name: 'Undo rewind', exact: true })).toBeEnabled();
+  // It would go on from its first reply, under the message you are changing.
+  await reply(page, review.runId, 'Two bugs.');
+  await page.waitForTimeout(500);
+  expect(await requests(page)).toHaveLength(3);
+  await expect(page.getByLabel('Message', { exact: true })).toHaveValue('Have it reviewed.');
+  await expect(page.getByRole('button', { name: 'Undo rewind', exact: true })).toBeEnabled();
+  // Your message goes first, and what the review brought follows its reply.
+  await send(page, 'Have it reviewed by two.');
+  await reply(page, (await request(page, 3)).runId, 'Done.');
+  const woken = await request(page, 4);
+  expect(woken.conversationId).toBe(mine.conversationId);
+  expect(woken.messages.at(-1)!.text).toContain('Two bugs.');
+});
+
 test('what a started chat asks you reaches you, and what you write in it is yours', async ({
   page,
 }) => {

@@ -37,6 +37,7 @@ The built Windows executable is `src-tauri/target/release/agent-studio.exe`. The
 - Rich Markdown messages, tables, copy actions, and structured activity. Code blocks copy with one click, and shell blocks run in a console on the chat's computer, in its folder. See [copy and run in console](docs/CAPABILITIES.md#copy-and-run-in-console).
 - Agent/provider, model, and reasoning controls directly in every chat, plus optional chat instructions.
 - A new chat in a git repository starts on the branch you choose, or in a git worktree of its own, so several chats can work on one repository side by side. See [branches and worktrees](docs/WORKTREES.md).
+- Agents that start other chats themselves, such as a review by another model, an asset from another provider or work for an account with more room, shown under the chat that started them, which goes on with what they bring. See [chats agents start](docs/CAPABILITIES.md#chats-agents-start).
 - Reusable [input templates](docs/CAPABILITIES.md#input-templates) with custom fields, a message preview, and insertion into the composer for review before sending.
 - Last model remembered per provider; last reasoning level remembered independently per provider and model. New chats start with the agent and account you last chose, even after replying in older chats on another account.
 - A color for each account, on the Agent control, in its list and in Connections, so accounts with similar names differ at a glance; **Manage account** changes it. See [account colors](docs/CAPABILITIES.md#account-colors).

@@ -165,9 +165,16 @@ fn dynamic_tools(request: &RunRequest, direct_waits: bool) -> Vec<Value> {
     ));
     let waits: Vec<Value> = if direct_waits {
         let direct = [crate::reservations::tools::WAIT, HELD_BACK_UNLESS_DIRECT];
-        let (waits, others) = tools
+        let (waits, mut others): (Vec<Value>, Vec<Value>) = tools
             .into_iter()
             .partition(|tool| direct.contains(&tool["name"].as_str().unwrap_or_default()));
+        for tool in &mut others {
+            if tool["name"] == super::chat_calls::START {
+                let said = tool["description"].as_str().unwrap_or_default();
+                let all = format!("{said}{}", super::chat_calls::CODEX_DIRECT_WAIT);
+                tool["description"] = json!(all);
+            }
+        }
         tools = others;
         waits
     } else {
@@ -1656,6 +1663,21 @@ mod tests {
             .iter()
             .any(|name| name == "pc_wait" || name == "chat_wait"));
         assert!(!held_back_guidance(&request).contains("pc_wait"));
+        // chat_start says where to find the wait for what it starts, which no script reaches.
+        let start = |tools: &Value| {
+            tools
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["name"] == "chat_start")
+                .and_then(|t| t["description"].as_str())
+                .unwrap()
+                .contains("agent_studio_waits.chat_wait")
+        };
+        assert!(start(&held["tools"]));
+        let cells = dynamic_tools(&request, false);
+        let cells = cells.iter().find(|t| t["name"] == NAMESPACE).unwrap();
+        assert!(!start(&cells["tools"]));
         // Its calls are Agent Studio's own.
         assert!(own_namespace(&json!(WAITS_NAMESPACE)));
         // A new thread takes them; a process without the flag keeps pc_wait loaded at the top,

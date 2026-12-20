@@ -10,6 +10,7 @@ import {
 } from './domain';
 import { reasoningName } from './models';
 import { resultText, standing, starterInstructions, type StartedBy } from './started-chats';
+import type { WorkflowCall } from './transport';
 import type { UsageSnapshot } from './usage';
 import type { Readiness, WorkflowHost } from './workflow-engine';
 import { exhaustedUntil, usageReport } from './workflow-usage';
@@ -122,6 +123,9 @@ function read<T extends ChatTool>(tool: T, raw: unknown): Input<T> {
     `Invalid ${tool} input: ${parsed.error.issues.map((i) => `${i.path.join('.') || 'input'} ${i.message}`).join('; ')}`,
   );
 }
+
+/** A call as its answer reads it: its id, the run of the reply that made it, and what it asks. */
+type Call = Pick<WorkflowCall, 'id' | 'runId' | 'input'>;
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const given = (text: string | undefined) => text?.trim() || undefined;
@@ -262,13 +266,18 @@ async function choose(
 const modelName = (models: ChatModel[], id: string) =>
   models.find((m) => m.id === id)?.name || id || 'the CLI’s default model';
 
-async function start(host: ChatHost, id: string, starter: Conversation, raw: unknown) {
-  const input = read('chat_start', raw);
+/** What the reply that made a call runs on. A reply another device asked for may reach the chat later. */
+const settingsOf = (starter: Conversation, { runId }: Pick<WorkflowCall, 'runId'>) =>
+  starter.messages.find((m) => m.role === 'assistant' && m.runId === runId)?.settings ??
+  starter.settings;
+
+async function start(host: ChatHost, call: Call, starter: Conversation) {
+  const { id } = call;
+  const input = read('chat_start', call.input);
   // The call was answered to a window that went before it could say so.
   const already = host.conversation(id);
   if (already) return `The chat "${already.title}" (id ${id}) started.`;
-  const reply = starter.messages.findLast((m) => m.role === 'assistant' && m.status === 'running');
-  const own = reply?.settings ?? starter.settings;
+  const own = settingsOf(starter, call);
   if (own.planMode)
     throw new Error(
       'This chat is in Plan mode, which changes nothing yet: start chats once its plan is approved.',
@@ -340,7 +349,7 @@ async function start(host: ChatHost, id: string, starter: Conversation, raw: unk
     text: input.message,
     startedBy: {
       chatId: starter.id,
-      ...(reply?.runId ? { runId: reply.runId } : {}),
+      runId: call.runId,
       ...(input.separate ? { apart: true as const } : {}),
     },
   });
@@ -407,11 +416,10 @@ function readChat(host: ChatHost, starter: string, raw: unknown) {
   return { text: `${line(host, found)}\n\n${messages.join('\n\n---\n\n')}`, heard };
 }
 
-async function accounts(host: ChatHost, starter: Conversation) {
+async function accounts(host: ChatHost, call: Call, starter: Conversation) {
   const all = host.accounts();
   await host.freshUsage(all.filter((a) => a.ready).map((a) => a.connectionId));
-  const reply = starter.messages.findLast((m) => m.role === 'assistant' && m.status === 'running');
-  const own = (reply?.settings ?? starter.settings).connectionId;
+  const own = settingsOf(starter, call).connectionId;
   const computers = host.computers();
   const limits = (connectionId: string, provider: ProviderId) => {
     const snapshot: UsageSnapshot | undefined = host.usage(connectionId, provider);
@@ -509,32 +517,31 @@ async function message(host: ChatHost, starter: Conversation, raw: unknown) {
 /** What a call answered at once says, and the ended chats it told the agent about. */
 export type ChatAnswer = { text: string; heard: string[] };
 /**
- * Answers a call of the agent of `starter`, but for a wait (`waitedChats`). `id` names the call,
- * and the chat it starts: one a reloaded window takes up again never starts it twice.
+ * Answers a call of the agent of `starter`, but for a wait (`waitedChats`). The call's id is the
+ * id of the chat it starts: one a reloaded window takes up again never starts it twice.
  */
 export async function chatCall(
   host: ChatHost,
   tool: Exclude<ChatTool, 'chat_wait'>,
-  id: string,
-  raw: unknown,
+  call: Call,
   starter: Conversation,
 ): Promise<ChatAnswer> {
   switch (tool) {
     case 'chat_start':
-      return { text: await start(host, id, starter, raw), heard: [] };
+      return { text: await start(host, call, starter), heard: [] };
     case 'chat_read':
-      return readChat(host, starter.id, raw);
+      return readChat(host, starter.id, call.input);
     case 'chat_stop': {
-      const chat = named(host, starter.id, read('chat_stop', raw).chat);
+      const chat = named(host, starter.id, read('chat_stop', call.input).chat);
       if (!['working', 'asking'].includes(standing(chat)))
         return { text: `"${chat.title}" is not replying now.`, heard: [] };
       await host.stop(chat.id);
       return { text: `Stopped "${chat.title}".`, heard: [chat.id] };
     }
     case 'chat_accounts':
-      return { text: await accounts(host, starter), heard: [] };
+      return { text: await accounts(host, call, starter), heard: [] };
     case 'chat_message':
-      return { text: await message(host, starter, raw), heard: [] };
+      return { text: await message(host, starter, call.input), heard: [] };
   }
 }
 

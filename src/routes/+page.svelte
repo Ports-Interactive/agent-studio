@@ -3780,13 +3780,14 @@
    * Whether a chat whose reply ended goes on by itself once a chat its agent started has ended
    * (src/lib/chat-calls.ts): one this computer runs, in use, whose last reply completed and
    * whose account can answer now. A chat of a workflow's run is the workflow's to send on, and one
-   * the user stopped or put away waits for them.
+   * the user stopped, put away or rewound waits for them.
    */
   function mayWake(c: Conversation) {
     const last = c.messages.at(-1);
     return (
       desktop() &&
       !c.archived &&
+      !c.rewind &&
       last?.role === 'assistant' &&
       last.status === 'complete' &&
       !neverWoken(c.id) &&
@@ -4703,7 +4704,6 @@
           const now = new Date().toISOString();
           const text = reportsOf(startHost, chats);
           chatCalls.heard(chats.map((c) => c.id));
-          endRewind(starter);
           addUserMessage(starter, { text, images: [], senders: endedSenders(chats) }, now);
           beginWorkflowReply(starter, now);
           if (activeId === starter.id) void scrollToEnd(true);

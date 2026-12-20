@@ -85,7 +85,7 @@ export class ChatCalls {
         if (!this.waits.some((wait) => wait.call.id === call.id)) this.waits.push({ call, chats });
         return;
       }
-      answer = await chatCall(host, call.tool, call.id, call.input, starter);
+      answer = await chatCall(host, call.tool, call, starter);
     } catch (failure) {
       answer.text = String(failure).replace(/^Error: /, '');
       error = true;

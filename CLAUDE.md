@@ -33,6 +33,7 @@ The rules of each part of the app are in `.claude/rules/`, a file for each area 
 - `rewind-fork-import.md`: Rewind, Undo edits, Fork conversation and Import chats.
 - `steering-and-background-work.md`: steering, background work and Monitors, await_background_tasks, Claude Code's native workflows.
 - `peer-messages.md`: Claude Code's messages between sessions, and the turns a parked CLI begins by itself, as replies.
+- `started-chats.md`: chats an agent starts with chat_start, under the chat that started them: their rows, alerts, waits and wake-ups.
 - `subagents-and-side-panels.md`: the sub-agent panel and side panels that stay with their chat.
 - `work-history.md`: live activity, Work history, tool calls and results, reasoning, hooks, Files edited, Memories and the reply footer.
 - `questions-and-plan-mode.md`: question tools, MCP elicitation forms, Plan/Build mode and proposed plans.

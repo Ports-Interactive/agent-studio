@@ -21,6 +21,10 @@ pub const GUIDANCE: &str = "To have another agent, provider, model or account ta
 
 const START_DESCRIPTION: &str = "Start another chat: an agent of its own, with the provider, account, model and reasoning you choose, that does the task you give it by itself. It shows under this chat, where the user can open it, read it and write in it, and it reads nothing of this conversation. Returns its id at once. Its reply comes back to you: as a message once both it and your reply have ended, so you may simply end your turn, or sooner through chat_wait when you need it to go on. chat_message sends it more. Read chat_accounts first to choose an account by its usage or a model by its name.";
 const WAIT_DESCRIPTION: &str = "Wait until chats you started have ended their replies, however long that takes, and read those replies. Call it when you need them to go on and nothing else is left to do meanwhile. A message from the user or another chat ends the wait early: read it, then call chat_wait again if you still need the replies.";
+/// What a Codex agent reads of chat_start besides, in a thread that calls Agent Studio's waits
+/// directly (`codex_chat::WAITS_NAMESPACE`): its model looks for a tool among those its scripts
+/// reach, and one that found no chat_wait there ended its turn instead of waiting (2026-12-20).
+pub const CODEX_DIRECT_WAIT: &str = " chat_wait is one of your own tools, agent_studio_waits.chat_wait, which you call directly: no script reaches it, nor does ALL_TOOLS list it.";
 const READ_DESCRIPTION: &str = "Read a chat you started: how it stands and its latest reply, or its last count messages. Without chat, lists the chats you started.";
 const STOP_DESCRIPTION: &str = "Stop the running reply of a chat you started. What it wrote stays, and chat_message sends it on.";
 const ACCOUNTS_DESCRIPTION: &str = "List what chat_start takes: every account with its provider, its computer, whether it can answer now and how much of its usage limits it has used, the one this chat runs on marked; each provider's models with the reasoning levels they offer; and the computers with their recent folders.";

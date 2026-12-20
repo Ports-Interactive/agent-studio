@@ -79,6 +79,16 @@ export function createChangeMarks(
     adopted(id: string) {
       touched(id);
     },
+    /**
+     * An event of a reply this computer's app records in its chat itself changed this message
+     * (src-tauri/core/src/reply_record.rs): the app saves it, so no save of this window's holds it,
+     * and a sync this window makes publishes it, without hurry where only a call's time moved on.
+     */
+    recorded(id: string, messageId: string, quiet = false) {
+      touched(id, messageId);
+      if (quiet) unsynced.quiet.add(id);
+      else unsynced.chats?.add(id);
+    },
     /** Arrived from the relay: saved here, never published back. */
     received(id?: string, messageId?: string) {
       touched(id, messageId);

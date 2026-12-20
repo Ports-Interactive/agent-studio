@@ -246,6 +246,10 @@
     storeKeepsWork,
     forgetChatCopies,
     keepChatCopies,
+    appRecordsReplies,
+    askRecordsReplies,
+    recordingIn,
+    recordingReply,
     readAdopted,
     noteAdopted,
     noteAdoptedMeta,
@@ -3183,7 +3187,10 @@
     const id = event.conversationId;
     const waiting = backgroundReads.get(id);
     const held = waiting ? undefined : workspace.conversations.find((c) => c.id === id);
-    if (waiting || (storeKeepsWork() && held && untrack(() => keptWork.keeps(held)))) {
+    const light = storeKeepsWork() && !!held && untrack(() => keptWork.keeps(held));
+    // This computer's app records it in that reply itself, whose work a chat shown reads.
+    if (appRecordsReplies() && (waiting || light)) return;
+    if (waiting || light) {
       const next = (waiting ?? Promise.resolve())
         .then(() => wholeChat(id))
         .then(() => recordBackgroundWork(event))
@@ -3206,6 +3213,12 @@
       event.kind === 'workflow'
         ? applyRunEvent(reply, { kind: 'nativeworkflow', nativeWorkflows: event.nativeWorkflows })
         : applyRunEvent(reply, { kind: 'tool', tool: event.tool });
+    // This computer's app saves what it records, and this window shows it.
+    if (appRecordsReplies()) {
+      localChanges++;
+      marks.recorded(event.conversationId, reply.id, !!clock);
+      return;
+    }
     // Outcomes are saved at once; sub-agents' progress goes out with the next sync and save, and
     // a task's running time without hurry.
     if (clock) {
@@ -4788,6 +4801,8 @@
         // Replies this computer still runs: a reloaded window follows them again, so they are
         // no interrupted ones. Listed before the workspace is read, so none ends unseen between.
         const live = await liveRuns().catch((): LiveRun[] => []);
+        // Whether the app records the replies it runs itself, before any is followed again.
+        await askRecordsReplies().catch(() => false);
         // What this start changes over what is saved, where the app completes the first save from
         // that: the save then sends those conversations instead of every one.
         const start: { unsaved?: Set<string>; lost?: number; kept?: Set<string> } = {};
@@ -5006,6 +5021,9 @@
                 joinTakeOver(conversation, request);
               const message = conversation?.messages.find((m) => m.id === request.assistantId);
               if (!conversation || !message) return;
+              // This computer's app records the replies it runs, those for other devices included.
+              const recorded = appRecordsReplies();
+              if (recorded) recordingReply(conversation.id, message.id, !status);
               let clock = false;
               if (event) {
                 hearWait(request.runId, event);
@@ -5039,9 +5057,10 @@
               // not lose, and the rest with the next save instead of once per event. Each event
               // changes this one message, and a call's running time goes out without hurry.
               localChanges++;
-              if (clock) marks.quiet(conversation.id, message.id);
+              if (recorded) marks.recorded(conversation.id, message.id, clock);
+              else if (clock) marks.quiet(conversation.id, message.id);
               else marks.chat(conversation.id, message.id);
-              if (event && savesAtOnce(event)) saveSoon(conversation.id, message.id);
+              if (event && savesAtOnce(event) && !recorded) saveSoon(conversation.id, message.id);
               if (event?.kind === 'progress' && event.interim) noteFinishedChats();
               if (activeId === conversation.id) void scrollToEnd(true);
             },
@@ -5328,7 +5347,7 @@
         continue;
       }
       if (item.kept.length) keptWork.add(item.kept);
-      upsert.push(item.chat);
+      upsert.push(withRecordedReplies(item.chat));
     }
     let settings = meta ? read.meta : undefined;
     if (settings && marks.unsavedIndex()) {
@@ -5338,6 +5357,22 @@
     // The next change of each goes whole, built on the copy taken.
     forgetChatCopies([...upsert.map((c) => c.id), ...remove]);
     await takeChats(upsert, remove, settings, undefined, true);
+  }
+  /**
+   * A chat the app's sync saved, with this window's copy of each reply the app records as it runs:
+   * the window applied every event that reached it, which the copy saved may be some way behind,
+   * and the reply goes as the app holds it whatever copy is taken (src-tauri/core/src/reply_record.rs).
+   */
+  function withRecordedReplies(chat: Conversation): Conversation {
+    const recorded = recordingIn(chat.id);
+    const live = recorded && workspace.conversations.find((c) => c.id === chat.id);
+    if (!live) return chat;
+    const messages = chat.messages.map((message) => {
+      if (!recorded.has(message.id)) return message;
+      const held = untrack(() => live.messages.find((m) => m.id === message.id));
+      return held ? detached(held) : message;
+    });
+    return { ...chat, messages };
   }
   function watchAppAnswers() {
     if (!desktop()) return () => {};
@@ -9555,9 +9590,16 @@
     const added = takeOver
       ? [structuredClone($state.snapshot(takeOver.user)), structuredClone(placeholder)]
       : [];
+    // The computer that runs a reply publishes its progress; a reply routed to another computer
+    // is published by that computer, so this copy of it is only saved here.
+    const publishes = runsHere(responseSettings.connectionId);
+    // This computer's app records a reply it runs in its chat itself, which this window then shows
+    // and leaves out of its changes until the reply ends (src-tauri/core/src/reply_record.rs).
+    const recorded = publishes && appRecordsReplies();
     let joined = !takeOver;
     const join = () => {
       joined = true;
+      if (recorded) recordingReply(conversation.id, assistantId, true);
       if (takeOver) {
         changeQueue((list) => withoutQueued(list, [takeOver.itemId]));
         delete takingOver[conversation.id];
@@ -9581,9 +9623,6 @@
     // How long the reply has run: one followed again has run since it was sent.
     const elapsed = () =>
       resume ? Math.max(0, Date.now() - Date.parse(resume.createdAt)) : performance.now() - started;
-    // The computer that runs a reply publishes its progress; a reply routed to another computer
-    // is published by that computer, so this copy of it is only saved here.
-    const publishes = runsHere(responseSettings.connectionId);
     // Events of a take-over wait for the host to confirm it.
     const early: RunEvent[] = [];
     try {
@@ -9703,6 +9742,9 @@
         delete questionDrafts[runId];
         if (!options.idle && !message().idleCompact)
           conversation.updatedAt = new Date().toISOString();
+        // The app saved the reply's end before it answered: what this window holds of it now,
+        // such as a plan to go on after a usage limit, goes with the next change, merged there.
+        if (recorded) recordingReply(conversation.id, assistantId, false);
         if (runs[conversation.id] === runId) {
           delete runs[conversation.id];
           delete stopping[conversation.id];
@@ -9749,15 +9791,17 @@
       // one message, and a call's running time, which arrives every second, goes out without
       // hurry: a reply waiting on a long call no longer publishes its chat with every poll.
       if (!publishes) marks.received(conversation.id, m.id);
+      else if (recorded) marks.recorded(conversation.id, m.id, clock);
       else if (clock) marks.quiet(conversation.id, m.id);
       else marks.chat(conversation.id, m.id);
       const asks =
         event.kind === 'question' ||
         event.kind === 'elicitation' ||
         (questionTool && !hadQuestion && requestsAttention(m));
+      // The app saves what a reply it records reports, and sends a question on at once itself.
       if (savesAtOnce(event) || asks || (event.kind === 'reasoning' && streamSaveDue())) {
-        if (publishes) saveSoon(conversation.id, m.id);
-        else saveLocalSoon();
+        if (!publishes) saveLocalSoon();
+        else if (!recorded) saveSoon(conversation.id, m.id);
       }
       // A message of the agent's while its reply goes on marks the chat as unread, as an answer does.
       const told = event.kind === 'progress' && !!event.interim;
@@ -9765,7 +9809,7 @@
       // A question waits for the reader, so it reaches the relay, and the phone alert,
       // at once rather than on a poll that a hidden window runs about once a minute. So does what
       // the agent tells them meanwhile.
-      if ((asks || told) && publishes && paired) void syncNow(true);
+      if ((asks || told) && publishes && !recorded && paired) void syncNow(true);
       if (activeId === conversation.id) void scrollToEnd(true);
     }
   }

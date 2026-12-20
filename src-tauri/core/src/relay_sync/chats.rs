@@ -337,6 +337,15 @@ fn merged_step(a: &Value, b: &Value, left_later: bool, selected: Value) -> Value
     Value::Object(merged)
 }
 
+/// Two copies of one reply merged as `sameRun` merges them, `a` this computer's: built on the later
+/// of them, with what either recorded. A window's copy of a reply this app recorded is merged so
+/// with what the app saved (reply_record.rs), since both come from the same events.
+pub fn merge_reply(a: &Value, b: &Value) -> Value {
+    let left_later = later_reply(a, b);
+    let selected = if left_later { a } else { b }.clone();
+    merged_step(a, b, left_later, selected)
+}
+
 /// `sameRun`: two copies of a chat that differ only in how far their replies got, merged, with a
 /// one-sided change of its archive or settings that `base` (or an earlier copy) tells. `None` when
 /// they differ otherwise.

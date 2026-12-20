@@ -173,6 +173,19 @@ describe('reports of background work that began a turn', () => {
     ]);
   });
 
+  it('take the ids the app gave them as it added them to the chat itself', () => {
+    // src-tauri/core/src/reply_record.rs adds the same two, so the chat holds them once.
+    const conversation = chat([user('Watch the PR'), answer('Watching.', 'claude-opus-5-5')]);
+    const [messageId, replyId] = [crypto.randomUUID(), crypto.randomUUID()];
+    const taken = peerReplySchema.parse({
+      runId: crypto.randomUUID(),
+      conversationId: conversation.id,
+      report: { ...report, messageId, replyId },
+    });
+    const { message, reply } = peerReplyMessages(conversation, taken);
+    expect([message.id, reply.id]).toEqual([messageId, replyId]);
+  });
+
   it('keep a kind a later release names as background work', () => {
     const conversation = chat([user('Hello')]);
     const { message } = peerReplyMessages(conversation, {

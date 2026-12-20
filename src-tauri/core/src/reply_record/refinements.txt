@@ -1,0 +1,58 @@
+message :: (message) => !message.accountUsage || message.role === "assistant" && message.accountUsage.runId === message.runId
+message :: (message) => !message.elicitations?.length || message.role === "assistant" && message.elicitations.every((e) => e.runId === message.runId)
+message :: (message) => !message.extraSentFiles?.length || message.role === "assistant" && message.extraSentFiles.every((group) => group.runId === message.runId)
+message :: (message) => !message.laterSentFiles?.length || message.role === "assistant" && message.laterSentFiles.every((group) => group.runId === message.runId)
+message :: (message) => !message.sentFiles?.length || message.role === "assistant" && message.sentFiles.every((group) => group.runId === message.runId)
+message :: (message) => !message.steering?.length || message.role === "assistant" && message.steering.every((s) => s.runId === message.runId)
+message.artifacts :: (items) => new Set(items.map((a) => a.id)).size === items.length
+message.artifacts[].source :: (s) => !!s.trim() && !s.includes("\0")
+message.artifacts[].title :: (s) => !!s.trim() && !/[\u0000-\u001f\u007f]/.test(s)
+message.blocks[]|0.id :: (id) => !/[\u0000-\u001f\u007f]/.test(id)
+message.elicitations :: (items) => new Set(items.map((i) => i.id)).size === items.length
+message.extraSentFiles :: (groups) => new Set(groups.map((g) => g.id)).size === groups.length
+message.extraSentFiles[] :: (group) => filesField(group) !== "laterSentFiles"
+message.extraSentFiles[].caption :: (s) => !!s.trim() && !/[\u0000-\u001f\u007f]/.test(s)
+message.extraSentFiles[].files :: (files) => { const known = files.filter((file) => numbering(file) !== "unknown"); return new Set(known.map((file) => `${numbering(file)}:${file.index}`)).size === known.length; }
+message.extraSentFiles[].files[].label :: (s) => !!s.trim() && !/[\u0000-\u001f\u007f]/.test(s)
+message.fileChanges :: (s) => new Set(s.edits.map((e) => e.id)).size === s.edits.length
+message.fileChanges.edits[].files[].hunks[] :: (h) => { let old = 0, next = 0; for (const [i, line] of h.lines.entries()) { if (line === "\\ No newline at end of file") { if (!i || !/^[ +\-]/.test(h.lines[i - 1])) return false; } else if (line.startsWith(" ")) { old++; next++; } else if (line.startsWith("-")) old++; else if (line.startsWith("+")) next++; else return false; }; return old === h.oldLines && next === h.newLines; }
+message.fileChanges.edits[].files[].path :: (s) => !/[\u0000-\u001f\u007f]/.test(s)
+message.fileChanges.edits[].files[].previousPath :: (s) => !/[\u0000-\u001f\u007f]/.test(s)
+message.images[]|1 :: (image) => imageByteLength(image) > 0 && hasImageHeader(image)
+message.images[]|1.data :: (data) => data.length % 4 === 0
+message.laterSentFiles :: (groups) => new Set(groups.map((g) => g.id)).size === groups.length
+message.laterSentFiles[].caption :: (s) => !!s.trim() && !/[\u0000-\u001f\u007f]/.test(s)
+message.laterSentFiles[].files :: (files) => { const known = files.filter((file) => numbering(file) !== "unknown"); return new Set(known.map((file) => `${numbering(file)}:${file.index}`)).size === known.length; }
+message.laterSentFiles[].files[].label :: (s) => !!s.trim() && !/[\u0000-\u001f\u007f]/.test(s)
+message.mentions[] :: (m) => m.kind === "app" ? /^app:\/\/[\w.-]+$/.test(m.path) && /^\$[\w-]+$/.test(m.token) : !m.name.includes("\"") && /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(m.path) && m.token === fileToken(m.name)
+message.mentions[].name :: (s) => !/[\x00-\x1f\x7f]/.test(s)
+message.mentions[].path :: (s) => !/[\x00-\x1f\x7f]/.test(s)
+message.mentions[].token :: (s) => !/[\x00-\x1f\x7f]/.test(s)
+message.proposedPlans :: (items) => new Set(items.map((p) => p.id)).size === items.length
+message.publishedArtifacts :: (items) => new Set(items.map((item) => item.id)).size === items.length
+message.publishedArtifacts[].title :: (s) => !!s.trim() && !/[\u0000-\u001f\u007f]/.test(s)
+message.questions :: (items) => new Set(items.map((q) => q.id)).size === items.length
+message.questions[] :: (q) => q.status === "answered" ? q.response?.requestId === q.id : !q.response
+message.questions[].planApproval :: (p) => p.action === "enter" || !!p.text?.trim()
+message.questions[].questions :: (items) => new Set(items.map((q) => q.id)).size === items.length
+message.questions[].questions[].id :: (s) => !!s.trim() && !s.includes("\0")
+message.questions[].questions[].options[].label :: (s) => !!s.trim() && !s.includes("\0")
+message.questions[].questions[].question :: (s) => !!s.trim() && !s.includes("\0")
+message.questions[].response.answers :: (items) => new Set(items.map((q) => q.id)).size === items.length
+message.questions[].response.answers[].id :: (s) => !!s.trim() && !s.includes("\0")
+message.questions[].response.answers[].values[] :: (s) => !!s.trim() && !s.includes("\0")
+message.screens :: (cards) => new Set(cards.map((card) => card.id)).size === cards.length
+message.screens[].title :: (s) => !!s.trim() && !controls.test(s)
+message.sentFiles :: (groups) => new Set(groups.map((g) => g.id)).size === groups.length
+message.sentFiles[] :: (group) => filesField(group) === "sentFiles"
+message.sentFiles[].caption :: (s) => !!s.trim() && !/[\u0000-\u001f\u007f]/.test(s)
+message.sentFiles[].files :: (files) => { const known = files.filter((file) => numbering(file) !== "unknown"); return new Set(known.map((file) => `${numbering(file)}:${file.index}`)).size === known.length; }
+message.sentFiles[].files[].label :: (s) => !!s.trim() && !/[\u0000-\u001f\u007f]/.test(s)
+message.settings.fallbackModel :: (value) => { const models = value.split(","); return new Set(models).size === models.length && models.every((model) => /^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*(?:\[1m\])?$/.test(model)); }
+message.settings.outputSchema :: (text) => !outputSchemaError(text)
+message.skills[].path :: (path) => !/[\u0000-\u001f]/.test(path)
+message.steering :: (items) => new Set(items.map((i) => i.id)).size === items.length
+message.steering[].text :: (v) => !!v.trim() && !v.includes("\0") && !v.trimStart().startsWith("/")
+message.visualizations :: (items) => new Set(items.map((v) => v.id)).size === items.length
+message.visualizations[].source :: (s) => !!s.trim() && !s.includes("\0")
+message.visualizations[].title :: (s) => !!s.trim() && !/[\u0000-\u001f\u007f]/.test(s)

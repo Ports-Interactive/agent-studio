@@ -279,7 +279,7 @@ impl Computer {
         let sync = self.app.state::<Sync>();
         crate::with_workspace(&self.app, |root_held, held| {
             let _ = &root;
-            changes::change(root_held, held, asked, Some(&sync))
+            changes::change(root_held, held, asked, Some(&sync), None)
         })
         .unwrap();
     }
@@ -668,7 +668,7 @@ async fn chats_sync_through_the_real_relay() {
         };
         let sync = app.state::<Sync>();
         crate::with_workspace(app, |root, held| {
-            changes::change(root, held, asked, Some(&sync))
+            changes::change(root, held, asked, Some(&sync), None)
         })
         .unwrap();
     }

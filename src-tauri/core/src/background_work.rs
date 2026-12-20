@@ -1034,6 +1034,24 @@ pub fn watch(app: &crate::App, conversation: &str) -> Arc<Watch> {
         conversation,
         Box::new(move |event| {
             let listing = matches!(event, Event::Snapshot(_));
+            // What reports after its reply ended goes into that reply's record (reply_record.rs).
+            let reported = match &event {
+                Event::Snapshot(_) => None,
+                Event::Tool(outcome) => serde_json::to_value(&outcome.tool).ok().map(|tool| {
+                    let event = serde_json::json!({"kind": "tool", "tool": tool});
+                    (&outcome.conversation_id, &outcome.run_id, event)
+                }),
+                Event::Workflow(outcome) => serde_json::to_value(&outcome.native_workflows)
+                    .ok()
+                    .map(|workflows| {
+                        let event =
+                            serde_json::json!({"kind": "nativeworkflow", "nativeWorkflows": workflows});
+                        (&outcome.conversation_id, &outcome.run_id, event)
+                    }),
+            };
+            if let Some((chat, run, reported)) = reported {
+                crate::reply_record::outcome(&emitter, chat, run, reported);
+            }
             let _ = emitter.emit(EVENT, event);
             if let (true, Some(broker)) = (listing, &reservations) {
                 broker.changed();

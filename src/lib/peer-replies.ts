@@ -22,12 +22,23 @@ export const fromChatSchema = z.object({
 });
 export type FromChat = z.infer<typeof fromChatSchema>;
 
+/**
+ * The ids the app gave the message a chat keeps for such a turn and the reply that answers it, as
+ * it adds both to the chat itself (src-tauri/core/src/reply_record.rs): the window adds the same
+ * two. Apps that do not add them name none.
+ */
+const turnIds = {
+  messageId: z.string().uuid().optional(),
+  replyId: z.string().uuid().optional(),
+};
+
 /** A turn the computer took over, as it reports it (`PeerTurn` in src-tauri/core/src/peer_replies.rs). */
 export const peerTurnSchema = z.object({
   chatId: z.string().optional(),
   name: z.string(),
   text: z.string(),
   at: z.number().int().nonnegative(),
+  ...turnIds,
 });
 export type PeerTurn = z.infer<typeof peerTurnSchema>;
 
@@ -42,6 +53,7 @@ export const reportTurnSchema = z.object({
   kind: workKind,
   text: z.string(),
   at: z.number().int().nonnegative(),
+  ...turnIds,
 });
 export type ReportTurn = z.infer<typeof reportTurnSchema>;
 /** The line a chat keeps for such a turn: what reported, its message's text saying the rest. */
@@ -98,8 +110,9 @@ export function peerReplyMessages(
 ): { message: Message; reply: Message } {
   const createdAt = new Date(peer?.at ?? report?.at ?? Date.now()).toISOString();
   const last = conversation.messages.findLast((m) => m.role === 'assistant' && m.settings);
+  const ids = peer ?? report;
   const message: Message = {
-    id: crypto.randomUUID(),
+    id: ids?.messageId ?? crypto.randomUUID(),
     role: 'user',
     ...(peer
       ? {
@@ -114,7 +127,7 @@ export function peerReplyMessages(
     createdAt,
   };
   const reply: Message = {
-    id: crypto.randomUUID(),
+    id: ids?.replyId ?? crypto.randomUUID(),
     role: 'assistant',
     // A copy, whether the chat is the page's state or plain data.
     settings: JSON.parse(JSON.stringify(last?.settings ?? conversation.settings)),

@@ -1325,8 +1325,9 @@ async fn change_workspace(app: Core, request: tauri::ipc::Request<'_>) -> Result
                 workspace_file::readable(change)?;
             }
             let sync = app.state::<relay_sync::Sync>();
+            let records = app.state::<reply_record::Records>();
             let changed = with_workspace(&app, |root, held| {
-                chats::change(root, held, asked, Some(&sync))
+                chats::change(root, held, asked, Some(&sync), Some(&records))
             })?;
             // The window takes what the sync saved that its change was merged with.
             let told = changed.told;
@@ -1344,6 +1345,12 @@ async fn change_workspace(app: Core, request: tauri::ipc::Request<'_>) -> Result
 /// before leaving the sync to it.
 #[tauri::command]
 async fn app_syncs_chats() -> Result<bool, String> {
+    crate::panics::caught(async move { Ok(true) }).await
+}
+/// Whether this app records the replies it runs in their chats itself (reply_record.rs), which a
+/// window asks before leaving that to it.
+#[tauri::command]
+async fn app_records_replies() -> Result<bool, String> {
     crate::panics::caught(async move { Ok(true) }).await
 }
 /// Polls the relay now, after any poll under way: the app syncs this computer's chats itself
@@ -1473,9 +1480,6 @@ async fn reply(
         job,
         follower(on_event),
     )?;
-    let _ = feed.send(protocol::RunEvent::Activity {
-        text: "Starting the provider CLI".into(),
-    });
     let handle = app.clone();
     let result = profiles::scope(
         profile,
@@ -2561,6 +2565,7 @@ pub fn run() {
             save_workspace,
             change_workspace,
             app_syncs_chats,
+            app_records_replies,
             relay_sync,
             adopt_chats,
             store_chat_image,

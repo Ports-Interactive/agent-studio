@@ -13,7 +13,9 @@
  *
  * Copies share every message that did not change with the copy before them
  * (src/lib/chat-snapshots.ts), so most messages are told apart from the earlier copy's at once, and
- * a running reply in a long chat sends its own message rather than the chat.
+ * a running reply in a long chat sends its own message rather than the chat. A reply the app records
+ * in its chat itself as it runs (src-tauri/core/src/reply_record.rs, docs/RUST-MIGRATION.md) is not
+ * sent at all once the app holds it: the window shows what the reply reports, and the app saves it.
  */
 import { chatParts, joinBytes, jsonWith, messageList, type JsonPart } from './chat-bytes';
 import type { Conversation, Message } from './domain';
@@ -40,17 +42,21 @@ const headOf = (conversation: Conversation): Conversation => ({ ...conversation,
 
 /**
  * What changed in a copy of a conversation since `base`, the copy the app last took a change of:
- * `undefined` when nothing did. `kept` names the copy's messages whose work the files keep.
+ * `undefined` when nothing did. `kept` names the copy's messages whose work the files keep, and
+ * `recorded` the replies the app records as they run, which go as the app holds them once `base`
+ * holds them too.
  */
 export function changeSince(
   copy: Conversation,
   base: Conversation,
   kept: Iterable<string>,
+  recorded?: ReadonlySet<string>,
 ): ChatChange | undefined {
   const before = new Map<string, Message>();
   for (const message of base.messages) before.set(message.id, message);
   const put = copy.messages.filter((message) => {
     const earlier = before.get(message.id);
+    if (earlier && recorded?.has(message.id)) return false;
     return earlier !== message && !(earlier && jsonEqual(earlier, message));
   });
   const moved =

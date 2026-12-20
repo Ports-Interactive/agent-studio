@@ -40,6 +40,7 @@ pub mod providers;
 pub mod relay;
 pub mod relay_sync;
 pub mod reply_feed;
+pub mod reply_record;
 pub mod reservations;
 pub mod resources;
 pub mod retention;
@@ -96,6 +97,7 @@ pub fn manage_states(app: &App) {
     app.manage(notifications::Notifications::default());
     app.manage(relay::Relay::default());
     app.manage(relay_sync::Sync::default());
+    app.manage(reply_record::Records::default());
     app.manage(usage::UsageState::default());
     app.manage(live_usage::LiveUsage::default());
     app.manage(background_work::Registry::default());

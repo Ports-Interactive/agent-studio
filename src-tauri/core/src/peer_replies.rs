@@ -25,6 +25,27 @@ use tokio_util::sync::CancellationToken;
 /// (`published_artifacts::PublishedArtifacts::after`).
 const PUBLISHED: &str = "[Artifact on claude.ai: ";
 
+/// The ids of the message a chat keeps for such a turn and of the reply that answers it, which the
+/// app gives both as it adds them to the chat (reply_record.rs), so a window that adds them too
+/// adds the same two. Empty in a turn of a test, which names none.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnIds {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub message_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub reply_id: String,
+}
+
+impl TurnIds {
+    fn new() -> Self {
+        Self {
+            message_id: uuid::Uuid::new_v4().to_string(),
+            reply_id: uuid::Uuid::new_v4().to_string(),
+        }
+    }
+}
+
 /// The message that began such a turn, as the window adds it to the chat.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +58,8 @@ pub struct PeerTurn {
     pub text: String,
     /// When the turn began, in milliseconds since the epoch.
     pub at: u64,
+    #[serde(flatten)]
+    pub ids: TurnIds,
 }
 
 /// What a turn the parked CLI began for its background work reported, as the window adds it to
@@ -50,6 +73,8 @@ pub struct ReportTurn {
     pub text: String,
     /// When the turn began, in milliseconds since the epoch.
     pub at: u64,
+    #[serde(flatten)]
+    pub ids: TurnIds,
 }
 
 /// What a reply took over a turn of its chat's parked CLI for.
@@ -73,10 +98,24 @@ impl Begun {
         }
     }
     /// The text of the message the chat keeps for it.
-    fn text(&self) -> &str {
+    pub fn text(&self) -> &str {
         match self {
             Begun::Peer(peer) => &peer.text,
             Begun::Report(report) => &report.text,
+        }
+    }
+    /// When the turn began, in milliseconds since the epoch.
+    pub fn at(&self) -> u64 {
+        match self {
+            Begun::Peer(peer) => peer.at,
+            Begun::Report(report) => report.at,
+        }
+    }
+    /// The ids the chat's message and reply for it take.
+    pub fn ids(&self) -> &TurnIds {
+        match self {
+            Begun::Peer(peer) => &peer.ids,
+            Begun::Report(report) => &report.ids,
         }
     }
 }
@@ -172,7 +211,7 @@ pub fn adopter(
 }
 
 /// What began a turn the CLI took for its background work, as the watch of its process saw it.
-fn report_turn(watch: Option<&crate::background_work::Watch>, at: u64) -> ReportTurn {
+fn report_turn(watch: Option<&crate::background_work::Watch>, at: u64, ids: TurnIds) -> ReportTurn {
     let reported = watch.map_or_else(
         || crate::background_work::Reported {
             kind: "work",
@@ -184,6 +223,7 @@ fn report_turn(watch: Option<&crate::background_work::Watch>, at: u64) -> Report
         kind: reported.kind,
         text: reported.text,
         at,
+        ids,
     }
 }
 
@@ -251,9 +291,14 @@ fn begin(
                 text: message.text(),
                 name: message.name.unwrap_or_default(),
                 at,
+                ids: TurnIds::new(),
             })
         }
-        None => Begun::Report(report_turn(process.background.as_deref(), at)),
+        None => Begun::Report(report_turn(
+            process.background.as_deref(),
+            at,
+            TurnIds::new(),
+        )),
     };
     let feed = runs
         .2
@@ -270,9 +315,13 @@ fn begin(
     let mut request = template.clone();
     request.run_id = run_id.clone();
     let (app, profile) = (app.clone(), profile.clone());
+    let chat = conversation.to_string();
     let (conversation, text) = (conversation.to_string(), begun.text().to_owned());
     let report = begun.report().map(|_| run_id.clone());
     crate::runtime::spawn(async move {
+        // The app adds the turn's message and reply to the chat itself, so the reply is recorded
+        // with no window, which adds the same two as it hears of it (reply_record.rs).
+        crate::reply_record::add_turn(&app, &chat, &run_id, &begun).await;
         // The chat's session received the message, however the chat's copies keep it, and a
         // report's turn begins a reply of the chat's in its transcript.
         if let Ok(root) = app.path().app_local_data_dir() {
@@ -368,6 +417,7 @@ mod tests {
             name: "agent-studio-3f".into(),
             text: "Done".into(),
             at: 5,
+            ids: TurnIds::default(),
         };
         let taken = serde_json::to_value(Taken {
             run_id: "run",
@@ -385,7 +435,7 @@ mod tests {
     #[test]
     fn a_report_s_turn_names_what_began_it_for_the_window() {
         // Without a watch, as a process launched for no saved chat has none.
-        let report = report_turn(None, 7);
+        let report = report_turn(None, 7, TurnIds::default());
         assert_eq!(
             (report.kind, report.text.as_str()),
             ("work", "Background work reported")
@@ -393,7 +443,7 @@ mod tests {
         let watch = crate::background_work::Watch::new("chat", Box::new(|_| {}));
         watch.observe(r#"{"type":"system","subtype":"task_notification","task_id":"b1","tool_use_id":"c1","status":"completed","summary":"Background command \"CI\" completed (exit code 0)"}"#);
         watch.observe(r#"{"type":"system","subtype":"init","session_id":"s"}"#);
-        let report = report_turn(Some(&watch), 9);
+        let report = report_turn(Some(&watch), 9, TurnIds::default());
         let taken = serde_json::to_value(Taken {
             run_id: "run",
             conversation_id: "chat",

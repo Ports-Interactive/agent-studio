@@ -51,6 +51,30 @@ it('tells what changed since the copy the app took, sharing what did not', () =>
   });
 });
 
+it('leaves out a reply the app records as it runs, once the app holds it', () => {
+  // src-tauri/core/src/reply_record.rs saves what the reply reports, which the window only shows.
+  const base = chat([message(1), message(2)]);
+  const reply = { ...base.messages[1], blocks: [{ type: 'markdown' as const, text: 'Streamed' }] };
+  const recorded = new Set([reply.id]);
+  expect(changeSince({ ...base, messages: [base.messages[0], reply] }, base, [], recorded)).toBe(
+    undefined,
+  );
+  // The fields beside it still go.
+  expect(
+    changeSince(
+      { ...base, title: 'Renamed', messages: [base.messages[0], reply] },
+      base,
+      [],
+      recorded,
+    ),
+  ).toEqual({ id: base.id, head: { ...base, title: 'Renamed', messages: [] } });
+  // One the app does not hold yet, as a message that just joined, goes for it to take up.
+  const joined = message(4);
+  expect(
+    changeSince({ ...base, messages: [...base.messages, joined] }, base, [], new Set([joined.id])),
+  ).toEqual({ id: base.id, messages: [...base.messages, joined].map((m) => m.id), put: [joined] });
+});
+
 it('names the messages in order once one came, went or moved, and those it sends light', () => {
   const base = chat([message(1), message(2), message(3)]);
   const added = message(4);

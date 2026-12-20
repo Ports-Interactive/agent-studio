@@ -33,6 +33,10 @@ describe('placeSubchats', () => {
     // They work in the background for that chat, and the Workflow tab counts them all the same.
     expect(places.roots).toEqual(['art', 'more-art']);
     expect(places.atop).toEqual([]);
+    expect([...places.placed]).toEqual([
+      ['art', 'mine-game'],
+      ['more-art', 'mine-game'],
+    ]);
   });
 
   it('shows a run whose chats have not started under its chat, and leaves out chats still syncing', () => {

@@ -1,5 +1,12 @@
 # Verification — 2026-09-08
 
+## Settings chooses what lies under sidebar rows — 2026-12-20
+
+Requested by the user: "Also have a option to disable this (keep as is today) or to show only sub-workflows (so don't show for subagents)".
+
+- Change: Sub-chats in Settings → Appearance → Layout, kept on each device with the rest of Appearance (`subchats` in `src/lib/appearance-settings.ts`, a segmented choice beside Resources, reset with Layout): All, the app's own choice and not saved; Workflows, the chats of runs under their rows without a chat's sub-agents; Off, nothing under any row in either mode. With Off, the runs a chat of yours started lead the Active tab as before sub-chats (`placed` in `src/lib/subchats.ts`, `runsAtop`): a dynamic workflow while it runs, and a run working in the background for its chat only while it waits for you. The Workflow tab counts every run in progress whichever is chosen.
+- Tests: `src/lib/appearance-settings.test.ts` (saved when it differs, read back, an unknown value read as All) and `src/lib/subchats.test.ts` (`placed`); `tests/workflows.spec.ts` chooses Workflows (the run's chat stays under its chat, the sub-agent leaves, the choice saved), Off (nothing under rows or the workflow's row, the run listed atop Active only once its agent asks, still counted) and All again (not saved). Also ran `npm run check` and, after `npm run build`, the specs `appearance`, `resources`, `workflows`, `subagent-panel`, `workflow-followups`, `reorder`, `move-to-history`, `sidebar-marks`, `sidebar-motion` and `mobile-layout` (98 tests, the `@webkit` ones in WebKit too). The Layout group reviewed in a screenshot.
+
 ## Sub-chats fold away under their row — 2026-12-20
 
 Requested by the user, after sub-chats came under their rows: "Not sure if already this way, but we should be able to expand/collapse the subagents of the chat".

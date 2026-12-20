@@ -3695,10 +3695,23 @@
       workflowRows: rows,
     });
   });
+  // What Settings → Appearance has the sidebar list under rows (requested 2026-12-20): the
+  // sub-agents of chats and the chats of runs, those chats alone, or nothing.
+  const subchatsShown = $derived(appearance.settings.subchats);
   // Workflows that run now and that no chat of yours started follow the snoozed chats atop the
-  // Active list (requested 2026-12-03); those a chat of yours started are under its row.
+  // Active list (requested 2026-12-03); those a chat of yours started are under its row. With
+  // nothing listed under rows, those lead it as before, but for the runs that work in the
+  // background for their chat, which do only while they wait for you (requested 2026-12-01).
   const runsAtop = $derived(
-    subchatPlaces.atop
+    [
+      ...subchatPlaces.atop,
+      ...(subchatsShown === 'off'
+        ? [...subchatPlaces.placed.keys()].filter((id) => {
+            const s = workflows.summaries.get(id);
+            return !!s && (s.questions > 0 || !workflows.background(s));
+          })
+        : []),
+    ]
       .flatMap((id) => {
         const s = workflows.summaries.get(id);
         return s ? [s] : [];
@@ -10228,9 +10241,10 @@
     monitored: !!(monitors?.running || monitors?.acting),
     resting: !!rest,
   })}{@const uses = rowUses(c, runningReply)}{@const current = chatShown(c)}{@const subchats =
-    subchatPlaces.byChat.get(c.id) ?? noSubchats}{@const agents = runningReply
-    ? workingSubagents(c.messages)
-    : noAgents}{@const nested = subchats.length > 0 || agents.length > 0}{@const folded =
+    subchatsShown === 'off'
+      ? noSubchats
+      : (subchatPlaces.byChat.get(c.id) ?? noSubchats)}{@const agents =
+    runningReply && subchatsShown === 'all' ? workingSubagents(c.messages) : noAgents}{@const nested = subchats.length > 0 || agents.length > 0}{@const folded =
     nested && !!foldedSubchats[`chat:${c.id}`]}{@const archivable =
     !c.archived && !conversationRunning(c)}
   <!-- What works for the chat lies under its row (src/lib/subchats.ts), moving with it. -->
@@ -10671,7 +10685,9 @@
           {#each listedWorkflows as { summary, run } (summary.id)}{@const shown = workflowOnScreen(
               summary.id,
             )}{@const started = Date.parse(run?.createdAt ?? '')}{@const subchats =
-              subchatPlaces.byWorkflow.get(summary.id) ?? noSubchats}{@const folded =
+              subchatsShown === 'off'
+                ? noSubchats
+                : (subchatPlaces.byWorkflow.get(summary.id) ?? noSubchats)}{@const folded =
               !!foldedSubchats[`workflow:${summary.id}`]}<li>
               <div
                 class="conversation-row"
@@ -10864,7 +10880,9 @@
                   : s.status === 'paused'
                     ? 'Paused'
                     : s.detail || 'Running'}{@const subchats =
-                  subchatPlaces.byRun.get(s.id) ?? noSubchats}{@const folded =
+                  subchatsShown === 'off'
+                    ? noSubchats
+                    : (subchatPlaces.byRun.get(s.id) ?? noSubchats)}{@const folded =
                   !!foldedSubchats[`run:${s.id}`]}
                 <div
                   class="conversation-row"

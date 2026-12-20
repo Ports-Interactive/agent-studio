@@ -48,6 +48,7 @@ describe('saved appearance', () => {
         zoom: 1.25,
         sidebarMotion: false,
         resourceMeters: 'button',
+        subchats: 'workflows',
       }),
       'light',
       { color: ['accent', '#aa3355'], contrast: 0.5 },
@@ -66,6 +67,7 @@ describe('saved appearance', () => {
       zoom: 1.25,
       sidebarMotion: false,
       resourceMeters: 'button',
+      subchats: 'workflows',
     });
     expect(again(settings)).toEqual(settings);
   });
@@ -85,6 +87,7 @@ describe('saved appearance', () => {
           chatWidth: -5,
           sidebarMotion: 'never',
           resourceMeters: 'hologram',
+          subchats: 'some',
           hologram: true,
         }),
       ),

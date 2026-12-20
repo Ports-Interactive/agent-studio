@@ -902,6 +902,107 @@ test('a run a chat starts works in the background under that chat: it alerts onl
   await expect(page.getByLabel('Message', { exact: true })).toHaveCount(0);
 });
 
+test('Settings chooses what lies under rows: everything, the chats of workflows alone, or nothing', async ({
+  page,
+}) => {
+  // Requested 2026-12-20: "Also have a option to disable this (keep as is today) or to show only
+  // sub-workflows (so don't show for subagents)".
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible();
+  const { workflowId } = await savedWorkflow(
+    page,
+    'Quarter logs',
+    (start) => [
+      start,
+      { key: 'art', type: 'agent', title: 'Art', config: { prompt: 'Make the quarters.' } },
+      { key: 'done', type: 'end', config: { output: 'made' } },
+    ],
+    (start) => [
+      { source: start, target: 'art' },
+      { source: 'art', target: 'done' },
+    ],
+  );
+  await agentMode(page).click();
+  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  await send(page, 'Make the quarter logs, their art on Fable.');
+  await expect.poll(async () => (await requests(page)).length).toBe(2);
+  const mine = (await requests(page))[1];
+  await call(page, mine, 'workflow_run', { id: workflowId });
+  await expect.poll(async () => (await requests(page)).length).toBe(3);
+  const art = (await requests(page))[2];
+  await page.evaluate(
+    (runId) =>
+      (window as any).capabilityRuns[runId].emit({
+        kind: 'tool',
+        tool: {
+          id: 'claude:agents',
+          name: 'Sub-agents',
+          category: 'agent',
+          revision: 1,
+          status: 'running',
+          sources: [],
+          agents: [{ id: 'reader', name: 'Explore the auth flow', status: 'running' }],
+        },
+      }),
+    mine.runId,
+  );
+  const active = page.locator('#conversation-panel-active');
+  const entry = active.locator('.conversation-entry').filter({ hasText: 'Make the quarter logs' });
+  const rows = entry.locator('.subchat-item');
+  await expect(rows).toHaveText([/^Explore the auth flow/, /^Quarter logs · Art/]);
+  const saved = () =>
+    page.evaluate(() => JSON.parse(localStorage.getItem('agent-studio.appearance') ?? '{}'));
+  const settings = page.getByRole('button', { name: 'Settings', exact: true });
+  const choice = page.getByRole('radiogroup', { name: 'Sub-chats', exact: true });
+  const choose = async (name: string) => {
+    if (!(await choice.isVisible())) await settings.click();
+    await choice.getByRole('radio', { name, exact: true }).click();
+    await expect(choice.getByRole('radio', { name, exact: true })).toBeChecked();
+  };
+  // Workflows: the run's chat stays under the chat, its sub-agent leaves.
+  await choose('Workflows');
+  await expect(rows).toHaveText([/^Quarter logs · Art/]);
+  await expect.poll(saved).toMatchObject({ subchats: 'workflows' });
+  // Off: nothing lies under any row, and the run, working in the background for the chat, leads
+  // the Active tab only while it waits for you, as before; the Workflow tab still counts it.
+  await choose('Off');
+  await expect(entry.locator('.subchat-item, .subchat-toggle')).toHaveCount(0);
+  await expect(active.locator('.workflow-run-item')).toHaveCount(0);
+  await expect(workflowMode(page).locator('.nav-count')).toHaveText('1');
+  await page.evaluate((runId) => {
+    (window as any).capabilityRuns[runId].emit({
+      kind: 'question',
+      question: {
+        id: crypto.randomUUID(),
+        revision: 1,
+        status: 'pending',
+        questions: [
+          {
+            id: 'wood',
+            header: 'Wood',
+            question: 'Which wood?',
+            multiSelect: false,
+            options: [{ label: 'Oak', description: '' }],
+          },
+        ],
+      },
+    });
+  }, art.runId);
+  await expect(
+    active.locator('.workflow-run-item').filter({ hasText: 'Quarter logs' }),
+  ).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.running-workflows .subchat-item')).toHaveCount(0);
+  await expect((await workflowList(page)).locator('.subchat-item')).toHaveCount(0);
+  // All, as it was: the app's own choice, which is not saved.
+  await choose('All');
+  await agentMode(page).click();
+  await expect(rows).toHaveText([/^Explore the auth flow/, /^Quarter logs · Art/]);
+  await expect(rows.nth(1).locator('.conversation-waiting')).toHaveCount(1);
+  await expect(active.locator('.workflow-run-item')).toHaveCount(0);
+  await expect.poll(saved).not.toHaveProperty('subchats');
+});
+
 test('the graph has right-click menus, and step settings colour the values they name @webkit', async ({
   page,
 }) => {

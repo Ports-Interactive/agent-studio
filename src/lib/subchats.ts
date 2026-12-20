@@ -35,6 +35,8 @@ export type SubchatPlaces = {
   roots: string[];
   /** Agent mode: what works under each chat of yours. */
   byChat: Map<string, Subchat[]>;
+  /** The runs no other run works for that lie under a chat of yours, by that chat. */
+  placed: Map<string, string>;
   /** Agent mode: the runs no chat of yours started, which lead the Active tab, oldest first. */
   atop: string[];
   /** The chats under each of those runs' rows. */
@@ -117,11 +119,13 @@ export function placeSubchats(runs: readonly PlacedRun[], options: PlaceOptions)
   };
 
   const byChat = new Map<string, Subchat[]>();
+  const placed = new Map<string, string>();
   const byRun = new Map<string, Subchat[]>();
   const atop: string[] = [];
   for (const root of roots) {
     const runs = tree(root);
     if (root.caller && options.yours(root.caller)) {
+      placed.set(root.id, root.caller);
       // Before its first chat starts, the run itself stands under the chat that started it.
       const chats = chatsOf(runs);
       add(byChat, root.caller, chats.length ? chats : [{ kind: 'run', id: root.id }]);
@@ -160,5 +164,5 @@ export function placeSubchats(runs: readonly PlacedRun[], options: PlaceOptions)
         items.filter((item) => !seen.has(item.id) && !!seen.add(item.id)),
       );
     }
-  return { roots: roots.map((run) => run.id), byChat, atop, byRun, byWorkflow };
+  return { roots: roots.map((run) => run.id), byChat, placed, atop, byRun, byWorkflow };
 }

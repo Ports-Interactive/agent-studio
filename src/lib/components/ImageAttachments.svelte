@@ -3,7 +3,7 @@
   import { tick } from 'svelte';
   import { closeOnBackdrop } from '$lib/dialog-backdrop';
   import { imageUrl, isInline, type ChatImage, type DraftImage } from '$lib/images';
-  import { chatImageUrl, readChatImage } from '$lib/transport';
+  import { attachedImage, chatImageUrl, readChatImage } from '$lib/transport';
   type Shown = ChatImage | DraftImage;
   let { images, remove }: { images: Shown[]; remove?: (id: string) => void } = $props();
   let preview = $state<Shown>();
@@ -13,9 +13,10 @@
     preview = undefined;
   }
   /**
-   * Shows an image wherever its bytes are: a draft's in this window's memory, a stored one
-   * through the desktop's image protocol or the relay's image store, and one saved inline before
-   * the image store in the message itself. An object URL this makes is released with the image.
+   * Shows an image wherever its bytes are: a draft's in this window's memory, or where this device
+   * keeps them once a restart brought it back, a stored one through the desktop's image protocol or
+   * the relay's image store, and one saved inline before the image store in the message itself. An
+   * object URL this makes is released with the image.
    */
   function source(img: HTMLImageElement, image: Shown) {
     let current = image;
@@ -32,7 +33,7 @@
     async function show(image: Shown) {
       img.alt = image.name;
       img.removeAttribute('title');
-      if ('blob' in image) {
+      if ('blob' in image && image.blob) {
         url = URL.createObjectURL(image.blob);
         img.src = url;
         return;
@@ -47,7 +48,8 @@
         return;
       }
       try {
-        const blob = await readChatImage(image.hash);
+        // Those the composer shows, which can be removed, are on this device until they are sent.
+        const blob = await (remove ? attachedImage(image) : readChatImage(image.hash));
         if (current !== image) return;
         url = URL.createObjectURL(blob);
         img.src = url;

@@ -41,7 +41,7 @@ import { fallbackModels, type ModelCatalog } from './models';
 import type { FolderEntry, FolderPlace } from './folders';
 import { folderIconContext } from './folder-icons';
 import type { InstalledFont } from './fonts';
-import type { SavedDrafts } from './drafts';
+import { draftImageHashes, type SavedDrafts } from './drafts';
 import type { DraftAnswer, DraftStore, SentDraft } from './draft-exchange';
 import type { UsageSnapshot } from './usage';
 import {
@@ -153,8 +153,11 @@ import {
   browserWorkspaceFromServer,
   clearBrowserWorkspace,
   discardOtherBrowserWorkspaces,
+  keepDraftImage,
+  pruneDraftImages,
   readBrowserIndex,
   readBrowserWorkspace,
+  readDraftImage,
   saveBrowserWorkspace,
   type BrowserWorkspaceScope,
   type Unpublished,
@@ -1577,6 +1580,7 @@ async function endBrowserSession(reason: string) {
   browserWorkspaceId = '';
   const previousScope = browserScope;
   browserScope = undefined;
+  keptDraftImages.clear();
   notifyRelayConnection(false);
   lightSession = false;
   lightPages = false;
@@ -4238,37 +4242,90 @@ function heldNotice(held: Conversation[]) {
     ? `${chatNames(held)} ${held.length === 1 ? 'names images' : 'name images'} the relay does not have yet. ${held.length === 1 ? 'It syncs' : 'They sync'} once the computer that attached them is connected.`
     : `${chatNames(held)} ${held.length === 1 ? 'stays' : 'stay'} on this device. ${oldRelayImages}`;
 }
+/** Keeps an attached image's bytes in this computer's image store. */
+async function storeOnComputer(image: DraftImage) {
+  const bytes = new Uint8Array(await (await attachedImage(image)).arrayBuffer());
+  const kept = await invoke<{ hash: string }>('store_chat_image', bytes);
+  if (kept.hash !== image.hash) throw new Error(`${image.name} changed while it was kept.`);
+}
 /**
  * Keeps the images of a message in the image store before it names them: this computer's store
- * on the desktop, the relay's in a browser, which keeps none of its own. The message keeps
+ * on the desktop, the relay's in a browser, which keeps only its drafts' own. The message keeps
  * only the references returned.
  */
 export async function storeChatImages(images: DraftImage[]): Promise<StoredImage[]> {
   if (desktop()) {
-    for (const image of images) {
-      const kept = await invoke<{ hash: string }>(
-        'store_chat_image',
-        new Uint8Array(await image.blob.arrayBuffer()),
-      );
-      if (kept.hash !== image.hash) throw new Error(`${image.name} changed while it was kept.`);
-    }
+    for (const image of images) await storeOnComputer(image);
     return images.map(storedImage);
   }
   if (!relayConnected) throw new Error('Connect to your workspace to send images.');
   const known = knownOnRelay();
   const lacking = await publishImages(images.map((image) => image.hash));
   for (const image of images) {
+    const blob = await attachedImage(image);
     if (lacking.has(image.hash)) {
-      const answer = await relayImage('PUT', image.hash, image.blob);
+      const answer = await relayImage('PUT', image.hash, blob);
       if (answer.status >= 300)
         throw new Error(answer.error ?? `The relay did not keep ${image.name} (${answer.status}).`);
       lacking.delete(image.hash);
       known.add(image.hash);
     }
     // This window shows the image it just sent without reading it back.
-    void chatImages.get(image.hash, async () => image.blob);
+    void chatImages.get(image.hash, async () => blob);
   }
   return images.map(storedImage);
+}
+/**
+ * The bytes of an image attached here: in memory since it was attached, or, in a draft a restart
+ * brought back, where this device keeps its drafts' images.
+ */
+export async function attachedImage(image: DraftImage): Promise<Blob> {
+  if (image.blob) return image.blob;
+  // One still on its way there, as when the Viewer connects again right after it was attached.
+  await keptDraftImages.get(image.hash)?.catch(() => {});
+  const scope = workspaceStorageScope();
+  const bytes = desktop()
+    ? await readChatImage(image.hash).catch(() => undefined)
+    : scope && (await readDraftImage(await workspaceStore(), scope, image.hash));
+  if (!bytes) throw new Error(`${image.name} is not available on this device.`);
+  return new Blob([bytes], { type: image.mediaType });
+}
+// The images this window kept for its drafts, or is keeping, by hash, while the saved drafts name
+// them: each is stored once, not with every save of its draft.
+const keptDraftImages = new Map<string, Promise<void>>();
+/**
+ * Keeps the images attached to drafts on this device, once the saved drafts name them
+ * (`saveDrafts`): the desktop in its image store, which lets go of none those drafts name
+ * (src-tauri/core/src/chat_images.rs), a browser beside its copy of the workspace. One a restart
+ * brought back is kept already. Each is tried, and the first that fails is reported.
+ */
+export async function keepDraftImages(
+  images: DraftImage[],
+  scope = workspaceStorageScope(),
+): Promise<void> {
+  if (!scope) return;
+  const current = () => scope === workspaceStorageScope();
+  const keep = async (image: DraftImage) => {
+    if (desktop()) return storeOnComputer(image);
+    const store = await workspaceStore();
+    const bytes = await (await attachedImage(image)).arrayBuffer();
+    // The storage of a session that ended takes nothing more.
+    if (!(await keepDraftImage(store, scope, image.hash, bytes, current)))
+      keptDraftImages.delete(image.hash);
+  };
+  let failure: Error | undefined;
+  for (const image of images) {
+    if (!image.blob) continue;
+    let keeping = keptDraftImages.get(image.hash);
+    if (!keeping) keptDraftImages.set(image.hash, (keeping = keep(image)));
+    try {
+      await keeping;
+    } catch (error) {
+      if (keptDraftImages.get(image.hash) === keeping) keptDraftImages.delete(image.hash);
+      failure ??= new Error(`${image.name}: ${String(error).replace(/^Error: /, '')}`);
+    }
+  }
+  if (failure) throw failure;
 }
 /**
  * Puts the images of a message queued on this desktop on the relay, for the computer that runs
@@ -4910,7 +4967,8 @@ export async function saveWorkspace(
   return bytes;
 }
 // Unsent drafts are saved on this device, and go to the relay's drafts store (relay/drafts.ts)
-// rather than the workspace, its exports or its sync.
+// rather than the workspace, its exports or its sync. Their images stay on this device
+// (`keepDraftImages`).
 export async function loadDrafts(scope = workspaceStorageScope()): Promise<unknown> {
   if (desktop()) return invoke('load_drafts');
   if (!scope) return null;
@@ -4921,14 +4979,20 @@ export async function saveDrafts(
   drafts: SavedDrafts,
   scope = workspaceStorageScope(),
 ): Promise<void> {
-  if (desktop()) {
-    await invoke('save_drafts', { drafts });
-    return;
-  }
   // A save queued by a former session must never reach another workspace's storage.
   if (!scope || scope !== workspaceStorageScope()) return;
-  if (drafts.drafts.length) localStorage.setItem(`${scope}:drafts`, JSON.stringify(drafts));
+  if (desktop()) await invoke('save_drafts', { drafts });
+  else if (drafts.drafts.length) localStorage.setItem(`${scope}:drafts`, JSON.stringify(drafts));
   else localStorage.removeItem(`${scope}:drafts`);
+  // An image no draft names any more goes, the desktop's with its image store's next sweep, and is
+  // kept again if it is attached again.
+  const named = draftImageHashes(drafts.drafts);
+  const left = [...keptDraftImages.keys()].filter((hash) => !named.has(hash));
+  for (const hash of left) keptDraftImages.delete(hash);
+  if (left.length && !desktop())
+    void workspaceStore()
+      .then((store) => pruneDraftImages(store, localStorage, scope))
+      .catch(() => {});
 }
 export async function detectProviders(): Promise<ProviderStatus[]> {
   if (desktop()) return invoke('detect_providers');

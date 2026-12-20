@@ -1,4 +1,4 @@
-import { signInPwa } from './pwa-helper';
+import { signInPwa, viewerCache } from './pwa-helper';
 import { test, expect, type Page } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -156,6 +156,20 @@ test('Viewer drafts stay with their workspace, leave this browser with sign out 
     await openPrivateChat(page, alice.name);
     const message = page.getByRole('textbox', { name: 'Message', exact: true });
     await message.fill('Alice unsent reply');
+    // Its image is in this browser alone.
+    const photo = page.getByLabel('Attached images').getByRole('img', { name: 'photo.png' });
+    const keptImages = async () =>
+      Object.keys(await viewerCache(page)).filter((key) => key.includes(':draft-image:')).length;
+    await page.getByLabel('Image files').setInputFiles({
+      name: 'photo.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        'base64',
+      ),
+    });
+    await expect(photo).toBeVisible();
+    await expect.poll(keptImages).toBe(1);
     await page.getByRole('button', { name: 'New conversation', exact: true }).click();
     await expect(message).toHaveValue('');
     await openPrivateChat(page, alice.name);
@@ -172,6 +186,7 @@ test('Viewer drafts stay with their workspace, leave this browser with sign out 
     ).toHaveAttribute('aria-current', 'page');
     await openPrivateChat(page, alice.name);
     await expect(message).toHaveValue('Alice unsent reply');
+    await expect(photo).toHaveJSProperty('naturalWidth', 1);
     // Drafts never reach the server's copy of the workspace, nor another workspace.
     expect(JSON.stringify(await f.call(alice.token, 'GET', 'state'))).not.toContain(
       'unsent reply',
@@ -190,12 +205,14 @@ test('Viewer drafts stay with their workspace, leave this browser with sign out 
     await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
     expect(await stored()).not.toContain('unsent reply');
     expect(await stored()).not.toContain('scratch idea');
+    await expect.poll(keptImages).toBe(0);
     await pair(page, alice.token);
     await expect(
       page.getByRole('button', { name: 'Unsent draft: Alice scratch idea', exact: true }),
     ).toBeVisible();
     await openPrivateChat(page, alice.name);
     await expect(message).toHaveValue('Alice unsent reply');
+    await expect(photo).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally {
     await f.close();

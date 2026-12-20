@@ -88,9 +88,9 @@ test('create, fill, preview and insert preserve the draft and attachments withou
     .poll(() => page.evaluate(() => localStorage.getItem('test-drafts')))
     .toContain('Review Login flow');
   await page.reload();
-  // The unsent text returns after a restart; attached images stay only while the app is open.
+  // The unsent message returns after a restart, with its image.
   await expect(input).toHaveValue(result);
-  await expect(page.getByRole('button', { name: /Remove pixel.png/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Remove pixel.png/ })).toBeVisible();
   await page.getByRole('button', { name: 'Templates', exact: true }).click();
   await page.getByRole('button', { name: 'Edit Review a change' }).click();
   await page.getByLabel('Template name').fill('Explain a topic');

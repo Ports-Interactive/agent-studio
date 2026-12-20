@@ -1,7 +1,8 @@
 //! Unsent composer drafts saved on this device. The window also sends them to the relay's drafts
 //! store, which shows them on the workspace's other devices (relay/drafts.ts); they are never part
-//! of the workspace, its exports, or its sync.
-use std::{io::Write, path::Path, sync::Mutex};
+//! of the workspace, its exports, or its sync. They name the images attached to them, which stay
+//! on this device, in its image store (chat_images.rs).
+use std::{collections::HashSet, io::Write, path::Path, sync::Mutex};
 
 const FILE: &str = "drafts.json";
 
@@ -29,9 +30,23 @@ fn write(root: &Path, drafts: &serde_json::Value) -> Result<(), String> {
     file.as_file()
         .sync_all()
         .map_err(|_| "Cannot flush drafts")?;
-    file.persist(root.join(FILE))
+    // The sweep of the image store reads them while they are saved (`images`).
+    crate::chat_files::replace(file, &root.join(FILE))
         .map_err(|_| "Cannot finish saving drafts. The previous file was preserved.")?;
     Ok(())
+}
+
+/// The images the saved drafts name, by the hash their bytes are kept under.
+pub fn images(root: &Path) -> Result<HashSet<String>, String> {
+    let drafts = read(root)?.unwrap_or_default();
+    Ok(drafts["drafts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|draft| draft["images"].as_array())
+        .flatten()
+        .filter_map(|image| image["hash"].as_str().map(String::from))
+        .collect())
 }
 
 fn root(app: &crate::App) -> Result<std::path::PathBuf, String> {
@@ -75,6 +90,31 @@ mod tests {
         assert_eq!(read(root.path()).unwrap(), Some(empty));
         // Only the saved file remains; temporary files are renamed into place.
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn saves_while_the_image_sweep_reads_the_drafts_and_names_their_images() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(images(root.path()).unwrap().is_empty());
+        let drafts = json!({"version": 1, "drafts": [
+            {"key": "chat:a", "text": "Look at these", "updatedAt": 1, "images": [
+                {"id": "1", "name": "a.png", "mediaType": "image/png", "hash": "a", "bytes": 1},
+                {"id": "2", "name": "b.png", "mediaType": "image/png", "hash": "b", "bytes": 1}
+            ]},
+            {"key": "chat:b", "text": "", "updatedAt": 2, "images": [
+                {"id": "3", "name": "a.png", "mediaType": "image/png", "hash": "a", "bytes": 1}
+            ]},
+            {"key": "chat:c", "text": "Nothing attached", "updatedAt": 3}
+        ]});
+        write(root.path(), &drafts).unwrap();
+        // A plain replace fails on Windows while the file is open.
+        let reading = std::fs::File::open(root.path().join(FILE)).unwrap();
+        write(root.path(), &drafts).unwrap();
+        drop(reading);
+        let named = images(root.path()).unwrap();
+        assert_eq!(named, HashSet::from(["a".into(), "b".into()]));
+        std::fs::write(root.path().join(FILE), "{damaged").unwrap();
+        assert!(images(root.path()).is_err());
     }
 
     #[test]

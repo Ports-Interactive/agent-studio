@@ -8,8 +8,11 @@ import {
   browserWorkspaceFromServer,
   clearBrowserWorkspace,
   discardOtherBrowserWorkspaces,
+  keepDraftImage,
+  pruneDraftImages,
   readBrowserIndex,
   readBrowserWorkspace,
+  readDraftImage,
   saveBrowserWorkspace,
   type BrowserWorkspaceStore,
 } from './browser-workspace';
@@ -32,7 +35,7 @@ export function memoryStorage(): Storage {
   };
 }
 function memoryStore() {
-  const data = new Map<string, string>();
+  const data = new Map<string, any>();
   const store: BrowserWorkspaceStore = {
     get: async (keys) => keys.map((key) => data.get(key)),
     snapshot: async (keys, prefix) => ({
@@ -153,6 +156,73 @@ it('clears previous private caches, backups and drafts without clearing browser 
   expect(data.size).toBe(0);
   expect(storage.length).toBe(1);
   expect(storage.getItem('agent-studio.installation')).toBe('installation');
+});
+
+it('keeps the images unsent drafts name beside the workspace, and lets go of the others', async () => {
+  const storage = memoryStorage();
+  const { store, data } = memoryStore();
+  const other = { ...scope, workspaceId: crypto.randomUUID() };
+  const image = (digit: string) => ({
+    id: crypto.randomUUID(),
+    name: 'photo.jpg',
+    mediaType: 'image/jpeg',
+    hash: digit.repeat(64),
+    bytes: 3,
+  });
+  const [typed, alone, sent] = ['a', 'b', 'c'].map(image);
+  const drafts = [
+    { key: 'chat:a', text: 'Look at this', images: [typed], updatedAt: 2 },
+    { key: 'chat:b', text: '', images: [alone, typed], updatedAt: 1 },
+  ];
+  const name = (list: unknown[]) =>
+    storage.setItem(`${key}:drafts`, JSON.stringify({ version: 1, drafts: list }));
+  const bytes = new Uint8Array([1, 2, 3]).buffer;
+  const keep = (hash: string, to = scope, current = true) =>
+    keepDraftImage(store, browserScopeKey(to), hash, bytes, () => current);
+  const kept = (to = scope) =>
+    [typed, alone, sent].map(
+      ({ hash }) => data.has(`${browserScopeKey(to)}:draft-image:${hash}`),
+    );
+  name([...drafts, { key: 'chat:c', text: 'Sent', images: [sent], updatedAt: 3 }]);
+  data.set(`${key}:sync`, checkpoint());
+  for (const { hash } of [typed, alone, sent]) expect(await keep(hash)).toBe(true);
+  expect(await readDraftImage(store, key, typed.hash)).toEqual(bytes);
+  await pruneDraftImages(store, storage, key);
+  expect(kept()).toEqual([true, true, true]);
+  // Sent, its draft is gone, and the image with it. Another draft's copy of one stays.
+  name(drafts);
+  await pruneDraftImages(store, storage, key);
+  expect(kept()).toEqual([true, true, false]);
+  expect(await readDraftImage(store, key, sent.hash)).toBeUndefined();
+  name(drafts.slice(1));
+  await pruneDraftImages(store, storage, key);
+  expect(kept()).toEqual([true, true, false]);
+  // Drafts that cannot be read may name any of them.
+  storage.setItem(`${key}:drafts`, '{damaged');
+  await pruneDraftImages(store, storage, key);
+  expect(kept()).toEqual([true, true, false]);
+  // Nothing else of the workspace goes, nor does another's image with this one's.
+  expect(data.has(`${key}:sync`)).toBe(true);
+  await keep(sent.hash, other);
+  storage.removeItem(`${key}:drafts`);
+  await pruneDraftImages(store, storage, key);
+  expect([kept(), kept(other)]).toEqual([
+    [false, false, false],
+    [false, false, true],
+  ]);
+
+  // A session that ended keeps nothing more, the next start lets go of what a closed page left,
+  // and signing out takes all of it.
+  expect(await keep(typed.hash, scope, false)).toBe(false);
+  name(drafts.slice(0, 1));
+  for (const { hash } of [typed, alone]) await keep(hash);
+  await discardOtherBrowserWorkspaces(store, storage, scope);
+  expect([kept(), kept(other)]).toEqual([
+    [true, false, false],
+    [false, false, false],
+  ]);
+  await clearBrowserWorkspace(store, storage, scope);
+  expect(data.size).toBe(0);
 });
 
 it('preserves damaged authenticated snapshots and checkpoints instead of overwriting local data', async () => {

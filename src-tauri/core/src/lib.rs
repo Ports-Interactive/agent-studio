@@ -153,7 +153,8 @@ pub async fn saved_conversation(app: &App, id: &str) -> Option<saved::Conversati
         .ok()?
 }
 
-/// Removes stored chat images no saved chat names any more, off the UI thread.
+/// Removes stored chat images neither a saved chat nor an unsent draft names any more, off the UI
+/// thread.
 pub fn prune_chat_images(app: &App) {
     static SWEEP: saved::Sweep = saved::Sweep::new();
     if !SWEEP.due(std::time::Instant::now()) {

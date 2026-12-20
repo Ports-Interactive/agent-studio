@@ -249,7 +249,7 @@ describe('message queue', () => {
     expect(unread).toBe(1);
     expect(message.text).toBe('look @a.ts');
     expect(message.images.map((i) => i.name)).toEqual(['kept.png']);
-    expect(new Uint8Array(await message.images[0].blob.arrayBuffer())).toEqual(bytes);
+    expect(new Uint8Array(await message.images[0].blob!.arrayBuffer())).toEqual(bytes);
     expect(message.skills).toEqual(queuedItem.skills);
     expect(message.mentions).toEqual([file]);
     expect(message.mentionConnectionId).toBe(account);

@@ -6,6 +6,7 @@ import {
   type Workspace,
 } from './domain';
 import { z } from 'zod';
+import { draftImageHashes, readSavedDrafts } from './drafts';
 import { sharedSchema, type SharedWorkspace } from './sync';
 import { lightChat, messageIds } from './light-chats';
 import { jsonEqual } from './json-equal';
@@ -27,7 +28,7 @@ export type BrowserWorkspaceStore = {
   ): Promise<{ values: unknown[]; entries: [string, unknown][] }>;
   // Writes only while `current` holds when the write starts, so a save from a former
   // session cannot land after that session's data was cleared.
-  put(entries: [string, string][], current?: () => boolean): Promise<boolean>;
+  put(entries: [string, string | ArrayBuffer][], current?: () => boolean): Promise<boolean>;
   // Chooses what to write or remove from the stored keys, within one transaction. Writes only
   // while `current` holds, as `put` does.
   update(
@@ -129,6 +130,45 @@ export async function clearBrowserWorkspace(
   }));
 }
 
+/**
+ * The images attached to unsent drafts, which no other device has until their message is sent. The
+ * drafts in localStorage name each before its bytes come here, so an image none of them names is
+ * one that was sent or removed.
+ */
+const draftImagePrefix = (key: string) => `${key}:draft-image:`;
+/** Whether a stored entry is an image of this workspace's drafts that none of them names. */
+function unnamedDraftImage(storage: Storage, key: string): (stored: string) => boolean {
+  const prefix = draftImagePrefix(key);
+  let named: Set<string>;
+  try {
+    const drafts: unknown = JSON.parse(storage.getItem(`${key}:drafts`) ?? 'null');
+    named = draftImageHashes(readSavedDrafts(drafts).values());
+  } catch {
+    // Drafts that cannot be read may name any of them.
+    return () => false;
+  }
+  return (stored) => stored.startsWith(prefix) && !named.has(stored.slice(prefix.length));
+}
+/** Keeps an image's bytes, and tells whether it did: nothing is kept once `current` ended. */
+export const keepDraftImage = (
+  store: BrowserWorkspaceStore,
+  key: string,
+  hash: string,
+  bytes: ArrayBuffer,
+  current: () => boolean,
+) => store.put([[`${draftImagePrefix(key)}${hash}`, bytes]], current);
+export async function readDraftImage(
+  store: BrowserWorkspaceStore,
+  key: string,
+  hash: string,
+): Promise<ArrayBuffer | undefined> {
+  const [bytes] = await store.get([`${draftImagePrefix(key)}${hash}`]);
+  return bytes instanceof ArrayBuffer ? bytes : undefined;
+}
+/** Lets go of the images this workspace's drafts no longer name. */
+export const pruneDraftImages = (store: BrowserWorkspaceStore, storage: Storage, key: string) =>
+  store.update((keys) => ({ remove: keys.filter(unnamedDraftImage(storage, key)) }));
+
 export async function discardOtherBrowserWorkspaces(
   store: BrowserWorkspaceStore,
   storage: Storage,
@@ -146,7 +186,11 @@ export async function discardOtherBrowserWorkspaces(
   // Legacy data can only move into the store above after validation. Once an identity is
   // accepted, do not leave unscoped chat copies behind.
   for (const key of [...legacyKeys, 'agent-studio.preview.v1']) storage.removeItem(key);
-  await store.update((keys) => ({ remove: keys.filter(other) }));
+  await store.update((keys) => {
+    // An image of a draft sent as the page closed is let go here.
+    const unnamed = unnamedDraftImage(storage, keep);
+    return { remove: keys.filter((key) => other(key) || unnamed(key)) };
+  });
 }
 
 /**

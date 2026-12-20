@@ -111,11 +111,15 @@ enum Refused {
 }
 
 /// What a change saved: how many bytes of conversations it wrote, and what the window is to take
-/// from the app because the sync's save of it and the window's change were merged (relay_sync.rs).
+/// from the app because the sync's save of it and the window's change were merged (relay_sync.rs),
+/// with the conversations it changed and whether the workspace's settings changed, which tell the
+/// app what may have come to send (sends.rs).
 #[derive(Default, Debug)]
 pub struct Changed {
     pub bytes: u64,
     pub told: Told,
+    pub chats: Vec<String>,
+    pub settings: bool,
 }
 
 /// Applies the changes a window asks for to the conversations as they are saved, and saves those
@@ -240,7 +244,10 @@ pub fn change(
     }
     // A change that changes nothing writes nothing.
     if texts.is_empty() && listed {
-        return Ok(Changed { bytes: 0, told });
+        return Ok(Changed {
+            told,
+            ..Changed::default()
+        });
     }
     let bytes = texts.values().map(|text| text.get().len() as u64).sum();
     let chats: Vec<(&str, Option<&RawValue>)> = order
@@ -251,7 +258,87 @@ pub fn change(
     if let Some(sync) = sync {
         sync.mark_chats(texts.keys().map(String::as_str), meta_changed);
     }
-    Ok(Changed { bytes, told })
+    Ok(Changed {
+        bytes,
+        told,
+        chats: texts.into_keys().collect(),
+        settings: meta_changed,
+    })
+}
+
+/// A change the app makes by itself, and what it answers.
+pub type Own<T> = Result<(workspace_file::Edited, T), String>;
+
+/// Changes the chat `chat` and the workspace's settings beside it in one save, or the settings alone,
+/// as the app does when it sends a message by itself (sends.rs): `edit` gets the chat's text and those
+/// settings as they are saved. Answers what `edit` did, or `None` for a chat that is not saved. What
+/// it changed goes to the relay with the next poll. With `told`, the window hears of it and takes it
+/// as it takes what the sync saved, and a change it asks for meanwhile is merged with it; without,
+/// the window that asked for this already holds it.
+pub async fn change_own<T: Send + 'static>(
+    app: &crate::App,
+    chat: Option<&str>,
+    told: bool,
+    edit: impl FnOnce(&str, &serde_json::Map<String, Value>) -> Own<T> + Send + 'static,
+) -> Result<Option<T>, String> {
+    let (app, chat) = (app.clone(), chat.map(str::to_owned));
+    crate::panics::spawn_blocking(move || {
+        let mut answer = None;
+        let replaced = crate::with_workspace(&app, |root, held| {
+            let replaced =
+                workspace_file::change_own(root, held, chat.as_deref(), |text, index| {
+                    let (mut edited, given) = edit(text, index)?;
+                    answer = Some(given);
+                    // A reply of the chat whose background work still reports is in its record
+                    // too, which takes this change of its message in.
+                    let records = app.try_state::<crate::reply_record::Records>();
+                    if let (Some(records), Some(chat), Some(changed)) =
+                        (records, chat.as_deref(), &edited.text)
+                    {
+                        if let Some(settled) = records
+                            .holds(chat)
+                            .then(|| records.settle(chat, changed, Some(text)))
+                            .flatten()
+                        {
+                            edited.text = Some(settled);
+                        }
+                    }
+                    Ok(edited)
+                })?;
+            let sync = app.try_state::<relay_sync::Sync>();
+            if let (Some(sync), Some(replaced), true) = (sync, &replaced, told) {
+                let mut view = sync.view.lock().map_err(|_| "Sync state failed")?;
+                if let (Some(chat), Some(text)) = (&chat, &replaced.text) {
+                    view.synced(chat, Some(text));
+                }
+                if let Some(index) = &replaced.index {
+                    view.meta_synced(&window::shared(index));
+                }
+            }
+            Ok(replaced)
+        })?;
+        if let Some(replaced) = replaced {
+            let chats: Vec<String> = chat
+                .filter(|_| replaced.text.is_some())
+                .into_iter()
+                .collect();
+            let meta = replaced.index.is_some();
+            if let Some(sync) = app.try_state::<relay_sync::Sync>() {
+                sync.mark_chats(chats.iter().map(String::as_str), meta);
+            }
+            if told {
+                let told = Told {
+                    chats,
+                    removed: Vec::new(),
+                    meta,
+                };
+                let _ = app.emit(relay_sync::EVENT, told);
+            }
+        }
+        Ok(answer)
+    })
+    .await
+    .map_err(|_| "Cannot save the workspace".to_owned())?
 }
 
 /// The window's changes of chats the sync saved over the copies they build on, or removed, each

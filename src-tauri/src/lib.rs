@@ -707,11 +707,12 @@ async fn list_models(
             .app_local_data_dir()
             .ok()
             .map(|root| root.join("usage-runtime"));
-        Ok(profiles::scope(
-            profile,
-            models::catalog(provider.as_deref().unwrap_or("codex"), runtime.as_deref()),
-        )
-        .await)
+        let provider = provider.as_deref().unwrap_or("codex");
+        let catalog = profiles::scope(profile, models::catalog(provider, runtime.as_deref())).await;
+        // The replies the app sends by itself name their models as the window's do.
+        let accounts = &app.state::<sends::Sends>().inner().accounts;
+        accounts.listed(provider, connection_id.as_deref(), &catalog);
+        Ok(catalog)
     })
     .await
 }
@@ -877,38 +878,7 @@ async fn detect_connection(
     connection_id: String,
 ) -> Result<providers::ProviderStatus, String> {
     crate::panics::caught(async move {
-        let profile = profiles::resolve(&app, &provider, Some(&connection_id))?;
-        let lender = profile.lender.clone();
-        let shares = profile
-            .links_directory()
-            .filter(|_| profile.distribution.is_none());
-        let root = profile.root.clone();
-        let mut status = profiles::scope(profile, providers::detect_one(&provider)).await;
-        // The check linked the profile to this computer's directory of its agent, as far as Windows
-        // let it.
-        if let Some(kind) = shares {
-            match root.as_deref().and_then(linking::last) {
-                Some(linking::State::NeedsPermission) => {
-                    status.sharing = Some(kind.needs_permission.into());
-                    status.sharing_permission = cfg!(windows);
-                }
-                Some(linking::State::Unlinked(reason)) => status.sharing = Some(reason),
-                _ => {}
-            }
-        }
-        // A borrowed Codex login is the Windows login: its state and identity are that login's,
-        // while the installation stays this distribution's own.
-        if let Some(lender) = lender.filter(|_| status.installed) {
-            let source = profiles::scope(*lender, providers::detect_one(&provider)).await;
-            status.account = source.account;
-            status.detail = if source.auth == "ready" {
-                "Uses this account's Windows login.".into()
-            } else {
-                "Uses this account's Windows login, which needs signing in. Open sign-in signs in on Windows.".into()
-            };
-            status.auth = source.auth;
-        }
-        Ok(status)
+        sends::accounts::check(&app, &provider, Some(&connection_id)).await
     })
     .await
 }
@@ -1329,6 +1299,8 @@ async fn change_workspace(app: Core, request: tauri::ipc::Request<'_>) -> Result
             let changed = with_workspace(&app, |root, held| {
                 chats::change(root, held, asked, Some(&sync), Some(&records))
             })?;
+            // A message it queued may go now, and how its chats end may have changed.
+            sends::changed(&app, &changed.chats, changed.settings);
             // The window takes what the sync saved that its change was merged with.
             let told = changed.told;
             if !told.chats.is_empty() || !told.removed.is_empty() || told.meta {
@@ -1380,6 +1352,50 @@ async fn adopt_chats(
     })
     .await
 }
+/// Whether this app starts the replies of its chats itself (sends.rs), which a window asks before
+/// leaving to it what its chats wait to send.
+#[tauri::command]
+async fn app_sends_messages() -> Result<bool, String> {
+    crate::panics::caught(async move { Ok(true) }).await
+}
+/// Adds a message and the reply that answers it to a chat as it is saved, and starts the reply
+/// (sends.rs). It answers at once, with both as the chat holds them, and the window follows the
+/// reply by its run (`follow_run`).
+#[tauri::command]
+async fn send_message(
+    app: Core,
+    call: calls::Call,
+    ask: sends::Ask,
+) -> Result<sends::Answer, String> {
+    crate::panics::caught(async move { call.once(async { sends::send(&app, ask).await }).await })
+        .await
+}
+/// Holds queued messages this window takes back into a composer, and answers those it held: one the
+/// app sent meanwhile is in its chat.
+#[tauri::command]
+async fn hold_queued(
+    app: Core,
+    call: calls::Call,
+    ids: Vec<String>,
+) -> Result<Vec<String>, String> {
+    crate::panics::caught(async move {
+        call.once(async { sends::hold_queued(&app, ids).await })
+            .await
+    })
+    .await
+}
+/// The chats this window's workflows work in, whenever they change: the app goes on with the others
+/// by itself (sends/watch.rs).
+#[tauri::command]
+async fn workflow_chats(app: Core, chats: sends::WorkflowChats) -> Result<(), String> {
+    crate::panics::caught(async move {
+        sends::workflow_chats(&app, chats);
+        Ok(())
+    })
+    .await
+}
+/// Runs a request the window holds: another device's through the relay, until ticket 6 of
+/// docs/RUST-MIGRATION.md.
 #[tauri::command]
 async fn run_agent(
     app: Core,
@@ -1394,14 +1410,17 @@ async fn run_agent(
         // A second copy of this call (calls.rs) holds its own handle on the window's channel, which
         // ends the channel in the window when it goes: keep each until the reply has answered.
         let channel = on_event.clone();
+        // The document that asked: a reload before the reply joins those a window follows refuses
+        // it.
+        let document = runs.document();
         let answer = call
-            .once(reply(
+            .once(sends::requested(
                 app.0,
-                &runs,
                 request,
-                on_event,
                 connection_id,
                 job.unwrap_or(false),
+                document,
+                follower(on_event),
             ))
             .await;
         drop(channel);
@@ -1412,86 +1431,6 @@ async fn run_agent(
 /// How a reply's events reach the window following it through `channel`.
 fn follower(channel: Channel<reply_feed::Delivery>) -> reply_feed::Window {
     std::sync::Arc::new(move |delivery| channel.send(delivery).map_err(|e| e.to_string()))
-}
-async fn reply(
-    app: App,
-    runs: &runner::Runs,
-    request: providers::RunRequest,
-    on_event: Channel<reply_feed::Delivery>,
-    connection_id: Option<String>,
-    // Another device asked for this reply through the relay (reply_feed.rs).
-    job: bool,
-) -> Result<String, String> {
-    // The document that asked: a reload before the reply joins those a window follows refuses it.
-    let document = runs.document();
-    request.validate()?;
-    // A request from an app older than the image store carries its images inline: keep them
-    // and send references on, as every other request does.
-    let request = if request
-        .messages
-        .iter()
-        .flat_map(|message| &message.images)
-        .any(|image| image.data.is_some())
-    {
-        let root = chat_images::root(&app)?;
-        crate::panics::spawn_blocking(move || {
-            let mut request = request;
-            chat_images::store_request(&root, &mut request).map(|_| request)
-        })
-        .await
-        .map_err(|_| "Cannot keep the images of this message")??
-    } else {
-        request
-    };
-    // A request from a window or device that has not received a later rewind or file Undo
-    // must not continue the replaced history. A newer request may arrive before sync does.
-    if let Some(id) = &request.conversation_id {
-        if let Some(conversation) = saved_conversation(&app, id).await {
-            if conversation.history_revision.as_u64().unwrap_or(0) > request.history_revision {
-                return Err(providers::sessions::STALE_HISTORY.into());
-            }
-        }
-    }
-    folders::validate_chat(&app, request.location.as_ref(), connection_id.as_deref())?;
-    let mut profile = profiles::resolve(&app, &request.agent.provider, connection_id.as_deref())?;
-    profile.folder_distribution = request
-        .location
-        .as_ref()
-        .map(|location| folders::environment_distribution(&app, &location.environment_id))
-        .transpose()?
-        .flatten();
-    let cancel = CancellationToken::new();
-    runs.begin(
-        &request.run_id,
-        request.conversation_id.as_deref(),
-        cancel.clone(),
-        request
-            .take_over
-            .as_ref()
-            .map(|target| target.run_id.as_str()),
-    )
-    .await?;
-    let id = request.run_id.clone();
-    // What the reply reports outlives the window's document: a reload follows it again.
-    let feed = runs.open_feed(
-        document,
-        &id,
-        request.conversation_id.clone(),
-        job,
-        follower(on_event),
-    )?;
-    let handle = app.clone();
-    let result = profiles::scope(
-        profile,
-        runner::run(app, request, feed.clone(), cancel, connection_id),
-    )
-    .await;
-    if let Ok(mut active) = runs.0.lock() {
-        active.remove(&id);
-    }
-    runs.2.finish(&feed, result.clone());
-    prune_chat_images(&handle);
-    result
 }
 /// The replies this app runs that a window may follow (reply_feed.rs): a reloaded window takes
 /// up each one its document saved as running.
@@ -1786,9 +1725,9 @@ async fn undo(
         Ok(preview)
     }
     .await;
-    if let Ok(mut active) = runs.0.lock() {
-        active.remove(&operation);
-    }
+    runs.forget(&operation);
+    // What its chat waited to send goes now.
+    app.state::<sends::Sends>().wake();
     result
 }
 #[tauri::command]
@@ -2346,6 +2285,8 @@ pub fn run() {
             desktop.attach(app.handle().clone());
             // The app syncs the chats with the relay itself, when no window polls too.
             relay_sync::keep_synced(&core);
+            // And sends what its chats wait for: queued messages, and those a usage limit stopped.
+            sends::keep_sending(&core);
             let reservations = reservations_broker(&core);
             core.manage(reservations.clone());
             // A workflow's commands and screen actions wait at the same gate as chats' commands.
@@ -2467,6 +2408,8 @@ pub fn run() {
                 if update.is_none() && !has_owned_work(app.core()) {
                     return;
                 }
+                // Nothing the app sends by itself begins while it quits.
+                let paused = sends::pause(app.core());
                 // Cancel all owned work and release parked CLIs before closing the window.
                 for token in owned_tokens(app.core()) {
                     token.cancel();
@@ -2482,6 +2425,8 @@ pub fn run() {
                         }
                     }
                     let _ = window.close();
+                    // The app ends with its window.
+                    std::mem::forget(paused);
                 });
             }
         })
@@ -2566,6 +2511,10 @@ pub fn run() {
             change_workspace,
             app_syncs_chats,
             app_records_replies,
+            app_sends_messages,
+            send_message,
+            hold_queued,
+            workflow_chats,
             relay_sync,
             adopt_chats,
             store_chat_image,

@@ -1,0 +1,766 @@
+//! What a send adds to its chat and asks of the chat's agent: the user's message, the reply that
+//! answers it, running, and the run request the reply is started with, each made from the chat as it
+//! is saved. The window made them until ticket 5 of docs/RUST-MIGRATION.md (`send`, `addUserMessage`
+//! and `startReply` in src/routes/+page.svelte), and still makes those of a chat another computer runs.
+use super::{
+    places::{self, Place},
+    request::{self, UNREADABLE},
+};
+use crate::{
+    light,
+    providers::{take_over::Target, RunRequest},
+    relay_sync::{
+        json::{text, truthy},
+        schema,
+    },
+};
+use serde_json::{json, value::RawValue, Map, Value};
+
+/// What a send is, beside the chat it goes to.
+#[derive(Clone, Default)]
+pub struct Letter {
+    /// The user's message, as the chat keeps it: none answers the chat's last message, as a retry
+    /// and a comparison's waiting run do.
+    pub message: Option<Value>,
+    pub reply_id: String,
+    pub run_id: String,
+    /// When the reply begins, as the chat and the reply are dated.
+    pub at: String,
+    /// The model's name as its sender showed it, or none to name it from what is known here.
+    pub model_name: Option<String>,
+    pub compact: bool,
+    /// A compaction the app runs while the chat is idle, which leaves the chat where its list had
+    /// it (idle.rs).
+    pub idle: bool,
+    pub goal: Option<Value>,
+    pub review: Option<Value>,
+    /// The mission the chat orchestrates, which gives its agent the mission tools.
+    pub mission: Option<Value>,
+    /// The chat is a static workflow's assistant.
+    pub assistant: bool,
+    /// A rewind came before this message, whose end the chat no longer shows.
+    pub rewound: bool,
+    /// The reply waiting for background work that hands this one its process: its message's id and
+    /// the idle stretch it is in.
+    pub takes_over: Option<(String, Target)>,
+}
+
+/// A model's name as the CLI of an account (its provider and connection) listed it.
+pub type Names<'a> = &'a dyn Fn(&str, Option<&str>, &str) -> Option<String>;
+
+/// What a letter makes of a chat.
+pub struct Composed {
+    /// The user's message as the chat keeps it, where the letter brings one the chat lacks.
+    pub message: Option<Value>,
+    /// The reply, running.
+    pub reply: Value,
+    pub request: RunRequest,
+    /// The account it goes to.
+    pub connection: Option<String>,
+}
+
+/// A user's message as the window writes one (`userMessage`).
+pub fn user_message(written: &str, at: &str) -> Map<String, Value> {
+    let mut message = Map::new();
+    message.insert("id".into(), uuid::Uuid::new_v4().to_string().into());
+    message.insert("role".into(), "user".into());
+    message.insert(
+        "blocks".into(),
+        json!([{"type": "markdown", "text": written}]),
+    );
+    message.insert("status".into(), "complete".into());
+    message.insert("createdAt".into(), at.into());
+    message
+}
+
+/// The message a queued one becomes as it is sent (`sendQueued`).
+pub fn queued_message(queued: &Value, at: &str) -> Value {
+    let mut message = user_message(text(queued, "text").unwrap_or_default(), at);
+    for field in ["skills", "mentions", "images"] {
+        if let Some(Value::Array(items)) = queued.get(field) {
+            if !items.is_empty() {
+                message.insert(field.into(), Value::Array(items.clone()));
+            }
+        }
+    }
+    Value::Object(message)
+}
+
+fn parsed(field: Option<&RawValue>) -> Option<Value> {
+    field
+        .and_then(|value| serde_json::from_str(value.get()).ok())
+        .filter(|value: &Value| !value.is_null())
+}
+
+/// The id a message's text names.
+fn id_of(message: &RawValue) -> Option<String> {
+    light::fields(message.get()).and_then(|fields| light::id(&fields))
+}
+
+/// How many messages at a chat's end a send looks at for its own two, which a window that sent them
+/// with a change of its own put there.
+const END: usize = 4;
+
+/// Makes of a saved chat what `letter` sends it: `chat` is the chat's text, `index` everything the
+/// workspace holds beside its chats, and `name` names a model of an account where a catalog told it.
+pub fn compose(
+    chat: &str,
+    index: &Map<String, Value>,
+    letter: &Letter,
+    name: Names,
+) -> Result<Composed, String> {
+    let fields = light::fields(chat).ok_or(UNREADABLE)?;
+    let field = |name: &str| light::field(&fields, name);
+    let mut messages = request::messages(&fields)?;
+    let end = messages.len().saturating_sub(END);
+    let held = |messages: &[&RawValue], id: &str| {
+        messages[end.min(messages.len())..]
+            .iter()
+            .position(|message| id_of(message).as_deref() == Some(id))
+            .map(|at| at + end.min(messages.len()))
+    };
+    // The reply itself is no part of what it answers.
+    if let Some(at) = held(&messages, &letter.reply_id) {
+        messages.truncate(at);
+    }
+    let message = match &letter.message {
+        Some(message) => {
+            let message = schema::message(message).ok_or("This message could not be read.")?;
+            if text(&message, "role") != Some("user") {
+                return Err("This message could not be read.".into());
+            }
+            let there = text(&message, "id").is_some_and(|id| held(&messages, id).is_some());
+            (!there).then_some(message)
+        }
+        None => None,
+    };
+    let added = message
+        .as_ref()
+        .map(serde_json::value::to_raw_value)
+        .transpose()
+        .map_err(|_| UNREADABLE)?;
+    messages.extend(added.as_deref());
+
+    let mut settings = parsed(field("settings"))
+        .filter(Value::is_object)
+        .ok_or(UNREADABLE)?;
+    // An orchestrator's turns end, for its workflow to wake it with what happened.
+    if let (Some(_), Value::Object(settings)) = (&letter.mission, &mut settings) {
+        settings.remove("persistent");
+    }
+    let provider = text(&settings, "provider").unwrap_or_default().to_owned();
+    let model = text(&settings, "model").unwrap_or_default().to_owned();
+    let connection = text(&settings, "connectionId").map(str::to_owned);
+    let ended = letter.takes_over.as_ref().map(|(reply, _)| reply.as_str());
+    let earlier = request::earlier(&messages, connection.as_deref(), ended)?;
+    let instructions = text(&settings, "instructions").unwrap_or_default();
+
+    let mut reply = Map::new();
+    reply.insert("id".into(), letter.reply_id.clone().into());
+    reply.insert("role".into(), "assistant".into());
+    reply.insert("settings".into(), settings.clone());
+    let named = letter
+        .model_name
+        .clone()
+        .filter(|name| !name.is_empty())
+        .or_else(|| name(&provider, connection.as_deref(), &model))
+        .or_else(|| last_name(&messages, &provider, &model))
+        .unwrap_or_else(|| places::model_name(&model));
+    reply.insert("modelName".into(), named.into());
+    let fleet = index.get("fleet").cloned().unwrap_or_default();
+    reply.insert(
+        "executionLabel".into(),
+        places::label(&fleet, connection.as_deref()).into(),
+    );
+    reply.insert("runId".into(), letter.run_id.clone().into());
+    if letter.compact {
+        reply.insert("compact".into(), true.into());
+    }
+    if letter.idle {
+        reply.insert("idleCompact".into(), true.into());
+    }
+    if let Some(ended) = ended {
+        reply.insert("tookOver".into(), ended.into());
+    }
+    reply.insert(
+        "promptTokensEstimate".into(),
+        request::estimated_tokens(instructions, &earlier.messages).into(),
+    );
+    reply.insert("blocks".into(), json!([]));
+    reply.insert("status".into(), "running".into());
+    reply.insert("createdAt".into(), letter.at.clone().into());
+    let reply = Value::Object(reply);
+    if let Some(problem) = schema::message_problem(&reply) {
+        return Err(format!("This reply could not be written ({problem})."));
+    }
+
+    let written = |key: &str, default: &str| {
+        let text = index.get(key).and_then(Value::as_str).unwrap_or(default);
+        (!request::blank(text)).then(|| text.to_owned())
+    };
+    let location = parsed(field("location"))
+        .filter(|location| text(location, "path").is_some_and(|path| !path.is_empty()));
+    let id: String = field("id")
+        .and_then(|id| serde_json::from_str(id.get()).ok())
+        .ok_or(UNREADABLE)?;
+    let mut asked: RunRequest = serde_json::from_value(json!({
+        "runId": letter.run_id,
+        "conversationId": id,
+        "historyRevision": parsed(field("historyRevision")).unwrap_or(0.into()),
+        "compact": letter.compact,
+        "agent": settings,
+        "claudeInstructions": (provider == "claude")
+            .then(|| written("claudeInstructions", super::CLAUDE_INSTRUCTIONS))
+            .flatten(),
+        "codexInstructions": (provider == "codex")
+            .then(|| written("codexInstructions", ""))
+            .flatten(),
+        "goal": letter.goal,
+        "review": letter.review,
+        "location": location,
+        "accountSwitch": earlier.account_switch,
+        "forked": truthy(parsed(field("forked")).as_ref()),
+        "forkedFrom": parsed(field("forkedFrom")).unwrap_or_else(|| json!([])),
+        "rewound": letter.rewound || field("rewind").is_some(),
+        "mission": letter.mission,
+        "workflowAssistant": letter.assistant,
+        "messages": [],
+    }))
+    .map_err(|error| format!("This chat's settings could not be read: {error}"))?;
+    asked.messages = earlier.messages;
+    asked.last_reply = earlier.last_reply;
+    asked.take_over = letter.takes_over.as_ref().map(|(_, target)| target.clone());
+    Ok(Composed {
+        message,
+        reply,
+        request: asked,
+        connection,
+    })
+}
+
+/// The name this model had in the chat's latest reply that ran it, which a catalog gave.
+fn last_name(messages: &[&RawValue], provider: &str, model: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Ran {
+        #[serde(default)]
+        model_name: Option<String>,
+        #[serde(default)]
+        settings: Option<Settings>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Settings {
+        provider: String,
+        model: String,
+    }
+    messages
+        .iter()
+        .rev()
+        .filter_map(|message| serde_json::from_str::<Ran>(message.get()).ok())
+        .find(|ran| {
+            ran.settings
+                .as_ref()
+                .is_some_and(|ran| ran.provider == provider && ran.model == model)
+        })
+        .and_then(|ran| ran.model_name)
+        .filter(|name| !name.is_empty())
+}
+
+/// The chat's text with a message and the reply that answers it at its end, unless it holds them
+/// already, as the window adds them: they bring a chat in History back, end a rewind that could be
+/// undone and the plan to go on after a usage limit that its last reply waited by, and date the
+/// chat, which an idle compaction leaves where its list had it.
+pub fn joined(
+    chat: &str,
+    message: Option<&Value>,
+    reply: &Value,
+    at: &str,
+    idle: bool,
+) -> Result<String, String> {
+    let fields = light::fields(chat).ok_or(UNREADABLE)?;
+    let messages = request::messages(&fields)?;
+    let mut list: Vec<String> = messages
+        .iter()
+        .map(|message| message.get().to_owned())
+        .collect();
+    let ids: Vec<Option<String>> = messages[messages.len().saturating_sub(END)..]
+        .iter()
+        .map(|message| id_of(message))
+        .collect();
+    let lacks = |message: &Value| !ids.contains(&text(message, "id").map(str::to_owned));
+    let written = |value: &Value| serde_json::to_string(value).map_err(|_| UNREADABLE.to_owned());
+    if let Some(message) = message.filter(|message| lacks(message)) {
+        if let Some(last) = list.last_mut() {
+            if let Some(ended) = plan_ended(last, at) {
+                *last = ended;
+            }
+        }
+        list.push(written(message)?);
+    }
+    if lacks(reply) {
+        list.push(written(reply)?);
+    }
+    let mut body = String::with_capacity(chat.len() + 4096);
+    light::array(&mut body, list.iter().map(String::as_str));
+    let archived = truthy(parsed(light::field(&fields, "archived")).as_ref());
+    let at = serde_json::to_string(at).map_err(|_| UNREADABLE)?;
+    let dated = fields.iter().any(|(name, _)| name == "updatedAt");
+    let mut out = String::with_capacity(body.len() + chat.len() / 8);
+    light::object(
+        &mut out,
+        fields
+            .iter()
+            .filter(|(name, _)| name != "rewind")
+            .map(|(name, value)| match name.as_str() {
+                "messages" => (name.as_str(), body.as_str()),
+                "updatedAt" if !idle => (name.as_str(), at.as_str()),
+                "archived" if archived => (name.as_str(), "false"),
+                _ => (name.as_str(), value.get()),
+            })
+            .chain((!dated && !idle).then_some(("updatedAt", at.as_str()))),
+    );
+    Ok(out)
+}
+
+/// A chat's last message with the plan to go on after the limit that stopped it turned off, since
+/// the chat goes on now, or none where it holds no such plan (`endLimitPlan`).
+fn plan_ended(message: &str, at: &str) -> Option<String> {
+    let mut message: Value = serde_json::from_str(message).ok()?;
+    super::limits::plan(&message)?;
+    let plan = message.get_mut("autoContinue")?.as_object_mut()?;
+    plan.insert("off".into(), true.into());
+    plan.insert("changedAt".into(), at.into());
+    serde_json::to_string(&message).ok()
+}
+
+/// The chat's text with this plan to go on after a usage limit in its last message.
+pub fn planned(chat: &str, plan: &Value) -> Option<String> {
+    let fields = light::fields(chat)?;
+    let messages = request::messages(&fields).ok()?;
+    let mut last: Value = serde_json::from_str(messages.last()?.get()).ok()?;
+    last.as_object_mut()?
+        .insert("autoContinue".into(), plan.clone());
+    let last = serde_json::to_string(&last).ok()?;
+    let mut body = String::with_capacity(chat.len() + last.len());
+    light::array(
+        &mut body,
+        messages[..messages.len() - 1]
+            .iter()
+            .map(|message| message.get())
+            .chain([last.as_str()]),
+    );
+    let mut out = String::with_capacity(body.len() + chat.len() / 8);
+    light::object(
+        &mut out,
+        fields.iter().map(|(name, value)| match name.as_str() {
+            "messages" => (name.as_str(), body.as_str()),
+            _ => (name.as_str(), value.get()),
+        }),
+    );
+    Some(out)
+}
+
+/// How a saved chat ends, as far as tells whether the app goes on with it.
+#[derive(Clone, Debug, Default)]
+pub struct Standing {
+    pub archived: bool,
+    /// A rewind of it can still be undone.
+    pub rewound: bool,
+    pub settings: Value,
+    pub place: Option<Place>,
+    /// Its last message, without its blocks and file changes, which a long reply holds thousands of.
+    pub last: Value,
+    /// A reply among its last messages runs, or was left running by whoever ran it.
+    pub running: bool,
+    /// Any reply is in it.
+    pub answered: bool,
+}
+
+impl Standing {
+    /// How the chat whose text this is ends, or none when it cannot be taken apart.
+    pub fn of(chat: &str) -> Option<Self> {
+        let fields = light::fields(chat)?;
+        let field = |name: &str| parsed(light::field(&fields, name));
+        let messages = request::messages(&fields).ok()?;
+        let head = |message: &RawValue| -> Option<Value> {
+            let fields = light::fields(message.get())?;
+            Some(Value::Object(
+                fields
+                    .iter()
+                    .filter(|(name, _)| name != "blocks" && name != "fileChanges")
+                    .filter_map(|(name, value)| {
+                        Some((name.clone(), serde_json::from_str(value.get()).ok()?))
+                    })
+                    .collect(),
+            ))
+        };
+        let end: Vec<Value> = messages
+            .iter()
+            .rev()
+            .take(END)
+            .filter_map(|message| head(message))
+            .collect();
+        let replies = |message: &Value| text(message, "role") == Some("assistant");
+        Some(Self {
+            archived: truthy(field("archived").as_ref()),
+            rewound: field("rewind").is_some(),
+            settings: field("settings")?,
+            place: field("location").and_then(|place| serde_json::from_value(place).ok()),
+            running: end
+                .iter()
+                .any(|message| replies(message) && text(message, "status") == Some("running")),
+            answered: end.iter().any(replies) || messages.len() > END,
+            last: end.into_iter().next().unwrap_or_default(),
+        })
+    }
+
+    pub fn provider(&self) -> &str {
+        text(&self.settings, "provider").unwrap_or_default()
+    }
+    pub fn model(&self) -> &str {
+        text(&self.settings, "model").unwrap_or_default()
+    }
+    pub fn connection(&self) -> Option<&str> {
+        text(&self.settings, "connectionId")
+    }
+    /// The folder the chat works in, none for a Standalone chat.
+    pub fn folder(&self) -> Option<&Place> {
+        self.place.as_ref().filter(|place| !place.path.is_empty())
+    }
+}
+
+/// A chat's message counted from its last, whole, for what only its blocks tell.
+pub fn message_from_end(chat: &str, back: usize) -> Option<Value> {
+    let fields = light::fields(chat)?;
+    let messages = request::messages(&fields).ok()?;
+    let index = messages.len().checked_sub(back + 1)?;
+    serde_json::from_str(messages[index].get()).ok()
+}
+
+/// The messages of a request, for a test to read.
+#[cfg(test)]
+pub fn texts(messages: &[crate::providers::ChatMessage]) -> Vec<&str> {
+    messages
+        .iter()
+        .map(|message| message.text.as_str())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sends::limits::CONTINUE;
+
+    const CHAT: &str = "a0000000-0000-4000-8000-000000000000";
+    const ACCOUNT: &str = "b0000000-0000-4000-8000-000000000000";
+    const OTHER: &str = "b0000000-0000-4000-8000-000000000001";
+    const AT: &str = "2026-12-20T15:00:00.000Z";
+
+    fn id(number: u32) -> String {
+        format!("c0000000-0000-4000-8000-{number:012}")
+    }
+    fn said(number: u32, written: &str) -> Value {
+        json!({
+            "id": id(number), "role": "user", "status": "complete",
+            "createdAt": "2026-12-20T14:00:00.000Z",
+            "blocks": [{"type": "markdown", "text": written}],
+        })
+    }
+    fn answered(number: u32, written: &str) -> Value {
+        json!({
+            "id": id(number), "role": "assistant", "status": "complete", "runId": id(number + 100),
+            "createdAt": "2026-12-20T14:00:00.000Z", "modelName": "Opus 5.5",
+            "settings": settings(), "blocks": [{"type": "markdown", "text": written}],
+        })
+    }
+    fn settings() -> Value {
+        json!({"provider": "claude", "model": "opus", "reasoning": "high", "instructions": "Be brief.", "connectionId": ACCOUNT})
+    }
+    fn chat(messages: &[Value]) -> Value {
+        json!({
+            "id": CHAT, "title": "A chat", "settings": settings(),
+            "createdAt": "2026-12-20T13:00:00.000Z", "updatedAt": "2026-12-20T14:00:00.000Z",
+            "messages": messages,
+        })
+    }
+    fn index() -> Map<String, Value> {
+        let Value::Object(index) = json!({
+            "version": 3,
+            "fleet": {
+                "computers": [{"id": "pc", "name": "Desktop"}],
+                "environments": [{"id": "win", "computerId": "pc", "name": "Windows", "platform": "windows"}],
+                "accounts": [{"id": "a", "name": "Work", "provider": "claude"}],
+                "connections": [{"id": ACCOUNT, "environmentId": "win", "accountId": "a", "profile": "existing"}],
+            },
+        }) else {
+            unreachable!()
+        };
+        index
+    }
+    fn letter(message: Option<Value>) -> Letter {
+        Letter {
+            message,
+            reply_id: id(90),
+            run_id: id(91),
+            at: AT.into(),
+            ..Letter::default()
+        }
+    }
+    fn unnamed(_: &str, _: Option<&str>, _: &str) -> Option<String> {
+        None
+    }
+    fn composed(chat: &Value, letter: &Letter) -> Composed {
+        compose(&chat.to_string(), &index(), letter, &unnamed).unwrap()
+    }
+
+    #[test]
+    fn a_message_goes_with_the_chat_s_history_settings_and_account() {
+        let mut chat = chat(&[said(1, "Fix it"), answered(2, "Fixed.")]);
+        chat["historyRevision"] = 4.into();
+        chat["location"] = json!({"computerId": "pc", "environmentId": "win", "path": "C:/work"});
+        let made = composed(&chat, &letter(Some(said(3, "And test it"))));
+        let request = &made.request;
+        request.validate().unwrap();
+        assert_eq!(
+            texts(&request.messages),
+            ["Fix it", "Fixed.", "And test it"]
+        );
+        assert_eq!(request.run_id, id(91));
+        assert_eq!(request.conversation_id.as_deref(), Some(CHAT));
+        assert_eq!(request.history_revision, 4);
+        assert_eq!(request.location.as_ref().unwrap().path, "C:/work");
+        assert_eq!(request.agent.reasoning, "high");
+        assert_eq!(request.agent.instructions, "Be brief.");
+        assert_eq!(
+            request.claude_instructions.as_deref(),
+            Some(crate::sends::CLAUDE_INSTRUCTIONS)
+        );
+        assert!(request.codex_instructions.is_none());
+        assert_eq!(request.last_reply.as_ref().unwrap().run_id, id(102));
+        assert!(!request.account_switch && !request.rewound && !request.forked);
+        assert_eq!(made.connection.as_deref(), Some(ACCOUNT));
+        let reply = &made.reply;
+        assert_eq!(reply["status"], "running");
+        assert_eq!(reply["settings"], settings());
+        assert_eq!(reply["modelName"], "Opus 5.5", "as its last reply named it");
+        assert_eq!(reply["executionLabel"], "Work · Desktop / Windows");
+        assert_eq!(
+            reply["promptTokensEstimate"],
+            request::estimated_tokens("Be brief.", &request.messages)
+        );
+        assert!(reply.get("compact").is_none() && reply.get("tookOver").is_none());
+        // A Standalone chat names no folder.
+        chat["location"]["path"] = "".into();
+        assert!(composed(&chat, &letter(Some(said(3, "x"))))
+            .request
+            .location
+            .is_none());
+    }
+
+    #[test]
+    fn the_workspace_s_instructions_go_with_the_agents_they_are_for() {
+        let mut index = index();
+        let chat = chat(&[said(1, "Hi")]);
+        let with = |index: &Map<String, Value>, chat: &Value| {
+            compose(&chat.to_string(), index, &letter(None), &unnamed)
+                .unwrap()
+                .request
+        };
+        index.insert("claudeInstructions".into(), "Use tabs.".into());
+        index.insert("codexInstructions".into(), "Use spaces.".into());
+        let request = with(&index, &chat);
+        assert_eq!(request.claude_instructions.as_deref(), Some("Use tabs."));
+        assert!(request.codex_instructions.is_none());
+        let mut codex = chat.clone();
+        codex["settings"]["provider"] = "codex".into();
+        let request = with(&index, &codex);
+        assert!(request.claude_instructions.is_none());
+        assert_eq!(request.codex_instructions.as_deref(), Some("Use spaces."));
+        // Emptied, they add nothing.
+        index.insert("claudeInstructions".into(), " \n".into());
+        assert!(with(&index, &chat).claude_instructions.is_none());
+    }
+
+    #[test]
+    fn a_reply_tells_its_host_what_came_before_it() {
+        let mut other = answered(2, "Done.");
+        other["settings"]["connectionId"] = OTHER.into();
+        let mut chat = chat(&[said(1, "Go"), other]);
+        chat["forked"] = true.into();
+        chat["forkedFrom"] = json!([CHAT]);
+        chat["rewind"] = json!({"removed": [said(5, "x")], "createdAt": AT});
+        let mut sent = letter(Some(said(3, "Again")));
+        sent.mission = Some(json!({"runId": id(7), "role": "orchestrator"}));
+        sent.assistant = true;
+        chat["settings"]["persistent"] = true.into();
+        let made = composed(&chat, &sent);
+        assert!(made.request.account_switch && made.request.rewound && made.request.forked);
+        assert_eq!(made.request.forked_from, [CHAT]);
+        assert_eq!(made.request.mission.as_ref().unwrap().run_id, id(7));
+        assert!(made.request.workflow_assistant);
+        // An orchestrator's turns end.
+        assert!(made.request.agent.persistent.is_none());
+        assert!(made.reply["settings"].get("persistent").is_none());
+    }
+
+    #[test]
+    fn a_message_the_chat_holds_already_goes_once() {
+        let message = said(3, "And test it");
+        let mut reply = answered(90, "");
+        reply["status"] = "running".into();
+        // As a window that saved both with a change of its own left them.
+        let chat = chat(&[
+            said(1, "Fix it"),
+            answered(2, "Fixed."),
+            message.clone(),
+            reply,
+        ]);
+        let made = composed(&chat, &letter(Some(message)));
+        assert_eq!(
+            texts(&made.request.messages),
+            ["Fix it", "Fixed.", "And test it"]
+        );
+        assert!(made.message.is_none());
+        assert_eq!(made.request.last_reply.as_ref().unwrap().run_id, id(102));
+        let text = joined(&chat.to_string(), None, &made.reply, AT, false).unwrap();
+        let after: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(after["messages"].as_array().unwrap().len(), 4);
+        // Without a message it answers the chat's last one, as a retry does.
+        let waiting = super::tests::chat(&[said(1, "Fix it")]);
+        let made = composed(&waiting, &letter(None));
+        assert_eq!(texts(&made.request.messages), ["Fix it"]);
+    }
+
+    #[test]
+    fn a_message_that_takes_a_reply_over_finds_it_done() {
+        let mut waiting = answered(2, "Waiting for the build.");
+        waiting["status"] = "running".into();
+        waiting["backgroundWait"] = 2.into();
+        let chat = chat(&[said(1, "Build it"), waiting]);
+        let mut sent = letter(Some(said(3, "And ship it")));
+        sent.takes_over = Some((
+            id(2),
+            Target {
+                run_id: id(102),
+                wait: 2,
+            },
+        ));
+        let made = composed(&chat, &sent);
+        assert_eq!(
+            texts(&made.request.messages),
+            ["Build it", "Waiting for the build.", "And ship it"]
+        );
+        assert_eq!(made.reply["tookOver"], id(2));
+        assert_eq!(made.request.take_over.as_ref().unwrap().wait, 2);
+        made.request.validate().unwrap();
+    }
+
+    #[test]
+    fn a_message_brings_its_chat_back_and_ends_what_waited() {
+        let mut stopped = answered(2, "Half");
+        stopped["status"] = "error".into();
+        stopped["usageLimit"] = json!({"revision": 1, "text": "You've hit your session limit"});
+        stopped["autoContinue"] = json!({"at": AT, "changedAt": "x", "held": true});
+        let mut before = chat(&[said(1, "Go"), stopped.clone()]);
+        before["archived"] = true.into();
+        before["rewind"] = json!({"removed": [said(5, "x")], "createdAt": AT});
+        let text = before.to_string();
+        let message = said(3, CONTINUE);
+        let made = composed(&before, &letter(Some(message.clone())));
+        let after: Value = serde_json::from_str(
+            &joined(&text, made.message.as_ref(), &made.reply, AT, false).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(after["archived"], false);
+        assert!(after.get("rewind").is_none());
+        assert_eq!(after["updatedAt"], AT);
+        assert_eq!(
+            after["messages"][1]["autoContinue"],
+            json!({"at": AT, "changedAt": AT, "held": true, "off": true})
+        );
+        assert_eq!(after["messages"][2]["blocks"], message["blocks"]);
+        assert_eq!(after["messages"][3]["id"], id(90));
+        assert!(crate::relay_sync::schema::conversation_problem(&after).is_none());
+        // The same plan, as the app saves it with the reply that stopped.
+        let plan = json!({"at": AT, "changedAt": AT});
+        let waits: Value = serde_json::from_str(&planned(&text, &plan).unwrap()).unwrap();
+        assert_eq!(waits["messages"][1]["autoContinue"], plan);
+        assert_eq!(waits["messages"][0], before["messages"][0]);
+        assert_eq!(waits["updatedAt"], before["updatedAt"]);
+        // A reply that answers the chat's last message leaves such a plan as it is.
+        let again: Value =
+            serde_json::from_str(&joined(&text, None, &made.reply, AT, false).unwrap()).unwrap();
+        assert_eq!(again["messages"][1], stopped);
+        // An idle compaction leaves the chat where its list had it.
+        let idle: Value = serde_json::from_str(
+            &joined(&text, made.message.as_ref(), &made.reply, AT, true).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(idle["updatedAt"], before["updatedAt"]);
+    }
+
+    #[test]
+    fn a_queued_message_keeps_what_was_written_with_it() {
+        let queued = json!({
+            "id": id(8), "conversationId": CHAT, "from": id(9), "at": AT, "text": "Look",
+            "images": [{"id": id(1), "name": "a.png", "mediaType": "image/png", "hash": "a".repeat(64), "bytes": 3}],
+            "mentions": [], "held": true,
+        });
+        let message = queued_message(&queued, AT);
+        assert_ne!(message["id"], queued["id"]);
+        assert_eq!(message["images"], queued["images"]);
+        assert!(message.get("mentions").is_none() && message.get("held").is_none());
+        let made = composed(&chat(&[]), &letter(Some(message)));
+        assert_eq!(made.request.messages[0].images[0].name, "a.png");
+    }
+
+    #[test]
+    fn a_catalog_s_name_comes_before_the_last_reply_s() {
+        let chat = chat(&[said(1, "Go"), answered(2, "Done.")]);
+        let name = |provider: &str, account: Option<&str>, model: &str| {
+            (provider == "claude" && account == Some(ACCOUNT) && model == "opus")
+                .then(|| "Opus 6".to_string())
+        };
+        let text = chat.to_string();
+        let named = |letter: &Letter| {
+            compose(&text, &index(), letter, &name).unwrap().reply["modelName"].clone()
+        };
+        let mut sent = letter(Some(said(3, "x")));
+        assert_eq!(named(&sent), "Opus 6");
+        sent.model_name = Some("Opus 5.5".into());
+        assert_eq!(named(&sent), "Opus 5.5");
+        let fresh = super::tests::chat(&[said(1, "Go")]);
+        assert_eq!(composed(&fresh, &letter(None)).reply["modelName"], "Opus");
+    }
+
+    #[test]
+    fn a_chat_s_end_is_read_without_its_work() {
+        let mut reply = answered(2, "Done.");
+        reply["blocks"] = json!([{"type": "activity", "text": "x"}]);
+        let mut held = chat(&[said(1, "Go"), reply]);
+        held["location"] = json!({"computerId": "pc", "environmentId": "win", "path": ""});
+        let standing = Standing::of(&held.to_string()).unwrap();
+        assert!(standing.last.get("blocks").is_none());
+        assert_eq!(standing.last["id"], id(2));
+        assert_eq!(standing.provider(), "claude");
+        assert_eq!(standing.connection(), Some(ACCOUNT));
+        assert!(standing.place.is_some() && standing.folder().is_none());
+        assert!(standing.answered && !standing.running && !standing.archived);
+        let mut running = answered(4, "");
+        running["status"] = "running".into();
+        let standing =
+            Standing::of(&chat(&[said(1, "Go"), running, said(3, "x")]).to_string()).unwrap();
+        assert!(standing.running);
+        assert!(
+            !Standing::of(&chat(&[said(1, "Go")]).to_string())
+                .unwrap()
+                .answered
+        );
+        assert!(Standing::of(&chat(&[]).to_string()).unwrap().last.is_null());
+        assert_eq!(
+            message_from_end(&held.to_string(), 0).unwrap()["blocks"][0]["text"],
+            "x"
+        );
+        assert!(message_from_end(&held.to_string(), 2).is_none());
+    }
+}

@@ -250,6 +250,9 @@ fn save(
     let Some(saved) = told else {
         return Ok(Saved::default());
     };
+    // What another device changed may have something to send: a message it queued, or a plan to go
+    // on after a usage limit that it cancelled.
+    crate::sends::changed(app, &saved.written, saved.meta);
     let _ = app.emit(
         EVENT,
         Told {

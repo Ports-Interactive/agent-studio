@@ -62,6 +62,9 @@ pub struct UsageSnapshot {
 pub struct UsageState {
     pub active: Mutex<HashMap<String, CancellationToken>>,
     cache: Mutex<HashMap<String, UsageSnapshot>>,
+    /// The last reading of each account and model, by account, agent and model, which stays when a
+    /// live update outdates it: a chat that waits for a limit's reset is judged by both (sends.rs).
+    last: Mutex<HashMap<(String, String, String), UsageSnapshot>>,
     slots: tokio::sync::Semaphore,
 }
 impl Default for UsageState {
@@ -69,11 +72,36 @@ impl Default for UsageState {
         Self {
             active: Mutex::new(HashMap::new()),
             cache: Mutex::new(HashMap::new()),
+            last: Mutex::new(HashMap::new()),
             slots: tokio::sync::Semaphore::new(3),
         }
     }
 }
 impl UsageState {
+    /// The last readings of an account, one for each model it was read for. Only the reading for
+    /// the CLI's own model names a model, the one it runs by default.
+    pub fn readings(&self, provider: &str, connection: &str) -> Vec<UsageSnapshot> {
+        self.last
+            .lock()
+            .map(|last| {
+                last.iter()
+                    .filter(|((account, agent, _), _)| account == connection && agent == provider)
+                    .map(|((_, _, model), reading)| UsageSnapshot {
+                        context: reading.context.clone().filter(|_| model.is_empty()),
+                        ..reading.clone()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    /// A reading a test gives an account.
+    #[cfg(test)]
+    pub fn read_as(&self, connection: &str, model: &str, reading: UsageSnapshot) {
+        self.last.lock().unwrap().insert(
+            (connection.into(), reading.provider.clone(), model.into()),
+            reading,
+        );
+    }
     pub fn invalidate(&self, connection: &str) {
         if let Ok(mut cache) = self.cache.lock() {
             let prefix = format!("{connection}:");
@@ -383,6 +411,9 @@ pub async fn read_cancellable(
     }
     if revision == app.state::<crate::live_usage::LiveUsage>().revision(&connection) {
         cache.insert(key, snapshot.clone());
+    }
+    if let Ok(mut last) = state.last.lock() {
+        last.insert((connection, provider.into(), model.into()), snapshot.clone());
     }
     Ok(snapshot)
     }.await;

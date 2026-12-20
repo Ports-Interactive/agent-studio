@@ -551,41 +551,7 @@ pub fn change_text(
             let Some(next) = edit(&text)?.filter(|next| *next != text) else {
                 return Ok(None);
             };
-            let next = RawValue::from_string(next).map_err(|_| INVALID)?;
-            readable(&next)?;
-            let bytes = next.get().len() as u64;
-            let chats: Vec<_> = listed
-                .chats
-                .iter()
-                .map(|chat| (chat.id.as_str(), (chat.id == id).then_some(&*next)))
-                .collect();
-            std::fs::create_dir_all(root).map_err(|_| "Cannot create app data directory")?;
-            let none = Chats::new();
-            let kept = match &held.opened {
-                Some(Reading::Texts(texts)) => texts,
-                _ => &none,
-            };
-            WORKSPACE
-                .save(root, &listed.rest, &chats, kept, &HashSet::new())
-                .map_err(unsaved)?;
-            let moved = match (&mut held.opened, WORKSPACE.read(root)) {
-                (Some(Reading::Files(files)), Ok(Found::Listed(now))) => {
-                    match now.chats.into_iter().find(|chat| chat.id == id) {
-                        Some(entry) => {
-                            files.insert(id.to_owned(), entry);
-                            false
-                        }
-                        None => true,
-                    }
-                }
-                (None, _) => false,
-                _ => true,
-            };
-            if moved {
-                held.saves += 1;
-                held.opened = None;
-            }
-            Ok(Some(bytes))
+            write_one(root, held, &listed, &listed.rest, Some((id, next))).map(Some)
         }
         Found::Whole => {
             let mut written = None;
@@ -612,6 +578,127 @@ pub fn change_text(
             }
         }
     }
+}
+
+/// Writes one conversation's new text, if any, and `index` over the list `listed`, and answers how
+/// many bytes of the conversation it wrote. A window reading the conversations goes on.
+fn write_one(
+    root: &Path,
+    held: &mut Held,
+    listed: &Listed,
+    index: &Map<String, Value>,
+    changed: Option<(&str, String)>,
+) -> Result<u64, String> {
+    let changed = match changed {
+        Some((id, text)) => {
+            let text = RawValue::from_string(text).map_err(|_| INVALID)?;
+            readable(&text)?;
+            Some((id, text))
+        }
+        None => None,
+    };
+    let text_of = |chat: &str| {
+        changed
+            .as_ref()
+            .filter(|(id, _)| *id == chat)
+            .map(|(_, text)| &**text)
+    };
+    let chats: Vec<_> = listed
+        .chats
+        .iter()
+        .map(|chat| (chat.id.as_str(), text_of(&chat.id)))
+        .collect();
+    std::fs::create_dir_all(root).map_err(|_| "Cannot create app data directory")?;
+    let none = Chats::new();
+    let kept = match &held.opened {
+        Some(Reading::Texts(texts)) => texts,
+        _ => &none,
+    };
+    WORKSPACE
+        .save(root, index, &chats, kept, &HashSet::new())
+        .map_err(unsaved)?;
+    let Some((id, text)) = &changed else {
+        return Ok(0);
+    };
+    let moved = match (&mut held.opened, WORKSPACE.read(root)) {
+        (Some(Reading::Files(files)), Ok(Found::Listed(now))) => {
+            match now.chats.into_iter().find(|chat| chat.id == *id) {
+                Some(entry) => {
+                    files.insert((*id).to_owned(), entry);
+                    false
+                }
+                None => true,
+            }
+        }
+        (None, _) => false,
+        _ => true,
+    };
+    if moved {
+        held.saves += 1;
+        held.opened = None;
+    }
+    Ok(text.get().len() as u64)
+}
+
+/// What a change the app makes by itself leaves of a conversation and of everything the workspace
+/// holds beside its conversations: each as it is to be saved, or none where it stays.
+#[derive(Default)]
+pub struct Edited {
+    pub text: Option<String>,
+    pub index: Option<Map<String, Value>>,
+}
+
+/// What such a change replaced.
+pub struct Replaced {
+    pub text: Option<String>,
+    pub index: Option<Map<String, Value>>,
+}
+
+/// Changes one saved conversation and the workspace beside it in one save, as a message the app sends
+/// by itself does (sends.rs), or only what is beside it without `id`. `edit` gets the conversation's
+/// text and that index as they are saved. Answers what was replaced, or `None` when nothing changed
+/// or no such conversation is saved. A window reading the conversations goes on as with
+/// `change_text`: it holds what was there when it read, which the change is then merged with
+/// (relay_sync/window.rs).
+pub fn change_own(
+    root: &Path,
+    held: &mut Held,
+    id: Option<&str>,
+    edit: impl FnOnce(&str, &Map<String, Value>) -> Result<Edited, String>,
+) -> Result<Option<Replaced>, String> {
+    // A workspace of a release up to 1.5.0 holds its conversations itself until its first save.
+    settle(root, held)?;
+    let Found::Listed(listed) = WORKSPACE.read(root).map_err(unreadable)? else {
+        return Ok(None);
+    };
+    let before = match id {
+        Some(id) => match listed.chats.iter().find(|chat| chat.id == id) {
+            Some(chat) => Some(WORKSPACE.text(root, chat).map_err(unreadable)?),
+            None => return Ok(None),
+        },
+        None => None,
+    };
+    let edited = edit(before.as_deref().unwrap_or_default(), &listed.rest)?;
+    let text = edited
+        .text
+        .filter(|text| before.as_ref().is_some_and(|before| before != text));
+    let index = edited.index.filter(|index| *index != listed.rest);
+    if text.is_none() && index.is_none() {
+        return Ok(None);
+    }
+    let (wrote, moved) = (text.is_some(), index.is_some());
+    write_one(
+        root,
+        held,
+        &listed,
+        index.as_ref().unwrap_or(&listed.rest),
+        id.zip(text),
+    )?;
+    saved::keep_fleet(root, index.as_ref().unwrap_or(&listed.rest).get("fleet"));
+    Ok(Some(Replaced {
+        text: before.filter(|_| wrote),
+        index: moved.then_some(listed.rest),
+    }))
 }
 
 /// Saves `index` and these conversations, in this order: each as the text given with it, or else as

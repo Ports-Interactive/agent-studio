@@ -630,6 +630,8 @@ pub async fn install_app_update(app: AppHandle) -> Result<(), String> {
         let _ = app.emit(EVENT, snapshot(&app));
         // The window's last minutes, as for any quit (window_health.rs).
         crate::watchdog::keep_minutes(&app, crate::window_health::Reason::Update);
+        // Nothing the app sends by itself begins meanwhile, and what is due goes if it stays.
+        let _paused = crate::sends::pause(app.core());
         crate::release_owned_work(app.core()).await;
         // A reply may have started while background work stopped; keep the update for later.
         if replies_running(&app) {

@@ -2,8 +2,9 @@
 //! other chat's reply with it (requested 2026-12-17, after a panic in the turn a parked CLI began
 //! by itself closed the app: "couldn't we show an error on the reply so we know it paniced?"), and
 //! so does one in a window's request (asked the same day): its call answers with the error. What is
-//! caught is what a reply runs itself, its turn and the work around it (`runner.rs`), every
-//! command's body and `Call::once`'s work, and the blocking work either starts through
+//! caught is what a reply runs itself, its turn and the work around it (`runner.rs`), what the app
+//! does to send a chat's messages itself (`sends/watch.rs`), every command's body and
+//! `Call::once`'s work, and the blocking work any of these starts through
 //! `spawn_blocking` here, whose handle then answers with the panic. A panic anywhere else, in the
 //! work the app keeps running (the watchdog, the reservations gate, update checks, a parked CLI's
 //! reader) or in a task a reply or request spawned, still ends the app as the release build did

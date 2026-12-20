@@ -20,6 +20,7 @@
   import { createChangeMarks } from '$lib/change-marks';
   import { createChatSnapshots } from '$lib/chat-snapshots';
   import { peerReplyMessages, type PeerReply } from '$lib/peer-replies';
+  import type { BegunReply, SendAnswer, SendAsk } from '$lib/app-sends';
   import { detached, liveField } from '$lib/detached';
   import {
     watchDesktopNotifications,
@@ -250,6 +251,13 @@
     askRecordsReplies,
     recordingIn,
     recordingReply,
+    appSendsMessages,
+    askSendsMessages,
+    holdQueuedHere,
+    sendMessage,
+    tellWorkflowChats,
+    watchBegunReplies,
+    withholdMessages,
     readAdopted,
     noteAdopted,
     noteAdoptedMeta,
@@ -4606,6 +4614,10 @@
       if (heardPeerReplies) heardPeerReplies.push(reply);
       else takePeerReply(reply);
     });
+    // Replies this computer's app begins by itself: queued messages, and chats it goes on with.
+    const stopBegunReplies = watchBegunReplies(takeBegunReply, (chat, reason) => {
+      if (activeId === chat) notice = reason;
+    });
     const stopPcReservations = watchPcReservations((snapshot) => {
       pcReservations = snapshot.reservations;
       pcTurns = snapshot.turns;
@@ -4791,6 +4803,7 @@
     const continuePoll = setInterval(() => {
       continueLimitedChats();
       compactIdleChats();
+      tellWorkflows();
     }, 15_000);
     // Replies other devices asked for that ran on through a reload wait this long for the relay
     // to take their requests up again, then end here on their own.
@@ -4803,6 +4816,8 @@
         const live = await liveRuns().catch((): LiveRun[] => []);
         // Whether the app records the replies it runs itself, before any is followed again.
         await askRecordsReplies().catch(() => false);
+        // And whether it starts them, which leaves it what their chats wait to send.
+        await askSendsMessages().catch(() => false);
         // What this start changes over what is saved, where the app completes the first save from
         // that: the save then sends those conversations instead of every one.
         const start: { unsaved?: Set<string>; lost?: number; kept?: Set<string> } = {};
@@ -4818,17 +4833,21 @@
           desktop() && !installation?.server
             ? await appSession().catch(() => undefined)
             : undefined;
+        // The chats the app began a reply in before this window, such as with a queued message.
+        const replying = new Set(live.flatMap((run) => (run.ended ? [] : [run.conversationId])));
         // Legacy chats retain a stable owning computer when the workspace is synchronized.
         for (const conversation of workspace.conversations) {
           // Start each app session with a clean Active list without changing chat recency. A
           // server starts with no one at its window and leaves everyone's chats where they are,
           // and a reloaded window is no new start of the app. A chat waiting to go on after a
-          // usage limit stays: only the user puts one away (requested 2026-12-05).
+          // usage limit stays: only the user puts one away (requested 2026-12-05). So does one
+          // that replies now.
           if (
             desktop() &&
             !installation?.server &&
             !started?.reloaded &&
             !conversation.archived &&
+            !replying.has(conversation.id) &&
             !goesOnByItself(conversation)
           ) {
             conversation.archived = true;
@@ -5137,10 +5156,11 @@
               peer: run.peer,
               report: run.report,
             });
-          else followLiveReply(run.runId);
+          else followLiveReply(run.runId, run.ended ? undefined : run.conversationId);
         for (const reply of heardPeerReplies?.splice(0) ?? [])
           if (!live.some((run) => run.runId === reply.runId)) takePeerReply(reply);
         heardPeerReplies = undefined;
+        followBegun();
         if (jobs.length) {
           resumeJobs(jobs);
           jobResumeTimer = setTimeout(() => {
@@ -5152,6 +5172,9 @@
           marks.saved(start.unsaved);
           await flushWorkspace();
         } else await persist();
+        // From here on this computer's app goes on with its chats by itself, all but those workflows
+        // drive.
+        startSaved = true;
         await restoreRelayConnection();
         followNotification();
         // Workflows read their store once the relay connection is known (docs/WORKFLOWS.md).
@@ -5169,6 +5192,7 @@
       stopAccountUpdates();
       stopBackgroundWork();
       stopPeerReplies();
+      stopBegunReplies();
       stopPcReservations();
       stopUsageRefresh();
       limitThread.clear();
@@ -5357,6 +5381,7 @@
     // The next change of each goes whole, built on the copy taken.
     forgetChatCopies([...upsert.map((c) => c.id), ...remove]);
     await takeChats(upsert, remove, settings, undefined, true);
+    followBegun();
   }
   /**
    * A chat the app's sync saved, with this window's copy of each reply the app records as it runs:
@@ -7542,7 +7567,8 @@
   // computer that runs it.
   function advanceComparison(id: string) {
     const comparison = comparisonsByChat.get(id);
-    if (!comparison?.oneAtATime) return;
+    // This computer's app starts the next run itself (src-tauri/core/src/sends/watch.rs).
+    if (!comparison?.oneAtATime || appSendsMessages()) return;
     const chats = new Map(
       comparison.runs.flatMap((run) => {
         const chat = heldChat(run.conversationId);
@@ -8781,6 +8807,23 @@
     const peer = presence.find((p) => p.environmentId === host);
     return !!peer && !peer.queues;
   }
+  /**
+   * Whether this computer's app sends what a chat waits to send (src-tauri/core/src/sends.rs), which
+   * leaves this window only what goes to another computer.
+   */
+  function appSendsFor(conversation: Conversation) {
+    const host = chatHost(conversation);
+    return appSendsMessages() && (!host || host === installation?.id);
+  }
+  /** Whether this window itself sends a queued message once its chat's reply ends. */
+  const windowSends = (conversation: Conversation, item: QueuedMessage) =>
+    !appSendsFor(conversation) && sendsQueued(conversation, item);
+  /** Whether the app is about to send a message this chat queued, which a new one goes behind. */
+  const appSendsNext = (conversation: Conversation) =>
+    appSendsFor(conversation) &&
+    (queued[conversation.id] ?? []).some(
+      (item) => !item.held && !takingBack[item.id] && sendsQueued(conversation, item),
+    );
   // The messages this window sends once their chat's reply ends, by chat, for the shutdown watch.
   function queuedHere() {
     const here: Record<string, QueuedMessage[]> = {};
@@ -8866,21 +8909,35 @@
    * back from the image stores; one sent before its hold arrived stays sent.
    */
   async function takeBackQueued(id: string, items: QueuedMessage[]) {
-    const taking = items
+    let taking = items
       .filter((item) => !takingBack[item.id])
       .map((item) => $state.snapshot(item) as QueuedMessage);
     if (!taking.length) return;
     for (const item of taking) takingBack[item.id] = true;
     const ids = taking.map((item) => item.id);
-    if (taking.some((item) => !item.held)) changeQueue((list) => holdQueued(list, ids));
     const session = workspaceSession;
+    if (taking.some((item) => !item.held)) {
+      const conversation = workspace.conversations.find((c) => c.id === id);
+      if (conversation && appSendsFor(conversation)) {
+        // The app holds them, all but one it sent meanwhile, which stays sent. One written a moment
+        // ago reaches it first.
+        await flushPending().catch(() => {});
+        const held = new Set(await holdQueuedHere(ids).catch((): string[] => []));
+        if (session !== workspaceSession) return;
+        for (const item of taking) if (!held.has(item.id)) delete takingBack[item.id];
+        taking = taking.filter((item) => held.has(item.id));
+        if (!taking.length) return;
+        await adoptSynced([], [], true);
+        if (session !== workspaceSession) return;
+      } else changeQueue((list) => holdQueued(list, ids));
+    }
     const composer = {
       connectionId: workspace.conversations.find((c) => c.id === id)?.settings.connectionId,
       mentionScope: activeId === id ? mentionSelection : draftOf(id).mentionScope,
     };
     const returned = await Promise.all(taking.map((item) => composerMessage(item, readChatImage)));
     if (session !== workspaceSession) return;
-    for (const item of ids) delete takingBack[item];
+    for (const item of taking) delete takingBack[item.id];
     const still = new Set((workspace.queuedMessages ?? []).map((m) => m.id));
     const back = returned.filter(({ message }) => still.has(message.id));
     if (!back.length) return;
@@ -8906,7 +8963,7 @@
       if (takingOver[id] || stopping[id]) continue;
       const conversation = workspace.conversations.find((c) => c.id === id);
       if (!conversation) continue;
-      const mine = items.filter((item) => !takingBack[item.id] && sendsQueued(conversation, item));
+      const mine = items.filter((item) => !takingBack[item.id] && windowSends(conversation, item));
       const step = queueStep(conversation, mine, conversationRunning(conversation));
       if (step.kind === 'hold' || (step.kind === 'send' && canSendQueued(conversation)))
         steps.push({ conversation, step });
@@ -8939,7 +8996,7 @@
       const next = items.find((item) => !item.held && !takingBack[item.id]);
       if (
         !next ||
-        !sendsQueued(conversation, next) ||
+        !windowSends(conversation, next) ||
         !mentionsFit(next, conversation.settings.connectionId)
       )
         continue;
@@ -9161,6 +9218,10 @@
       if (!canQueue) return;
       return void queueMessage(activeId, { text, images, skills, mentions });
     }
+    // This computer's app sends what the chat queued before this as it ends a reply, so a message
+    // written in that moment goes behind it.
+    if (!retry && !compact && active && appSendsNext(active))
+      return void queueMessage(active.id, { text, images, skills, mentions });
     if (!canSend || (!retry && !text && !images.length)) return;
     // The images go to the image store before the message names them: this computer's on the
     // desktop, the relay's in a browser. A failure keeps them where they were.
@@ -9260,8 +9321,10 @@
       if (attempt.steering?.length || attempt.interim?.length) {
         // Preserve the attempt and its accepted inputs for portable history, or what it already
         // told the user.
+        const again = crypto.randomUUID();
+        unsentMessages.add(again);
         conversation.messages.push({
-          id: crypto.randomUUID(),
+          id: again,
           role: 'user',
           status: 'complete',
           createdAt: now,
@@ -9302,6 +9365,7 @@
       modelName: shown
         ? selectedModelName(conversation.settings.model, availableModels)
         : sentModelName(conversation.settings),
+      queues: !retry && !compact,
       compact,
       ...(goal ? { goal } : {}),
       ...(review ? { review } : {}),
@@ -9391,8 +9455,12 @@
     now: string,
   ) {
     endLimitPlan(conversation, now);
-    conversation.messages.push(userMessage(input, now));
+    const message = userMessage(input, now);
+    unsentMessages.add(message.id);
+    conversation.messages.push(message);
   }
+  // Messages written here whose reply has yet to be asked for, which the app adds to their chats.
+  const unsentMessages = new Set<string>();
   // The chat goes on now, so the plan to go on after the limit that stopped it is used up, and
   // a rewind back to that reply leaves it waiting for the user.
   function endLimitPlan(conversation: Conversation, now: string) {
@@ -9432,6 +9500,56 @@
       resume: conversation.messages.at(-1)!,
     });
   }
+  // Replies this computer's app began by itself that this window has yet to follow, by run, with
+  // their chats (src-tauri/core/src/sends.rs): the app saved each in its chat already, whose copy the
+  // window takes as it takes what the app's sync saved, once no change of its own waits there.
+  const begunReplies = new Map<string, string>();
+  function takeBegunReply({ conversationId, runId }: BegunReply) {
+    begunReplies.set(runId, conversationId);
+    void adoptSynced([conversationId], [], true).then(followBegun);
+  }
+  function followBegun() {
+    if (!loaded) return;
+    for (const [runId, id] of begunReplies) {
+      const conversation = workspace.conversations.find((c) => c.id === id);
+      if (!conversation) {
+        begunReplies.delete(runId);
+        continue;
+      }
+      if (runs[id] === runId) begunReplies.delete(runId);
+      const reply = holdsRun(conversation, runId)
+        ? conversation.messages.findLast((m) => m.runId === runId)
+        : undefined;
+      if (!reply || !begunReplies.delete(runId) || reply.status !== 'running') continue;
+      if (activeId === id) void scrollToEnd(true);
+      void startReply(conversation, {
+        now: reply.createdAt,
+        modelName: reply.modelName ?? '',
+        resume: reply,
+      });
+    }
+  }
+  // Whether what this start of the window changed is saved, from when on the app goes on with
+  // chats by itself: it must not, say, send for a chat this start moves to History.
+  let startSaved = $state(false);
+  // The app hears which chats this window's workflows work in, since a workflow drives its own:
+  // what it heard last, and the orchestrators of the runs this window drives.
+  let toldWorkflows = '';
+  function tellWorkflows() {
+    if (!startSaved || !appSendsMessages()) return;
+    const told = workflows.roles();
+    const text = JSON.stringify(told);
+    if (text === toldWorkflows) return;
+    toldWorkflows = text;
+    void tellWorkflowChats(told).catch(() => {
+      toldWorkflows = '';
+    });
+  }
+  $effect(() => {
+    void startSaved;
+    void workflows.chats;
+    untrack(tellWorkflows);
+  });
   /** Whether a chat holds the reply `runId`, read without making its messages reactive. */
   function holdsRun(conversation: Conversation, runId: string) {
     const messages = liveField(conversation, 'messages') as Message[];
@@ -9479,7 +9597,7 @@
    * Follows again a reply this computer ran on through a reload of the window (reply_feed.rs).
    * One no chat holds as running, whose chat went or recorded its end, is stopped and let go.
    */
-  function followLiveReply(runId: string) {
+  function followLiveReply(runId: string, conversationId?: string) {
     for (const conversation of workspace.conversations) {
       const message = conversation.messages.find(
         (m) => m.role === 'assistant' && m.runId === runId,
@@ -9495,10 +9613,34 @@
       }
       break;
     }
+    // One the app began as this window read its chat joins the chat a moment later.
+    if (appSendsMessages() && conversationId && heldChat(conversationId))
+      return takeBegunReply({ conversationId, runId });
     void cancelRun(runId)
       .catch(() => {})
       .then(() => followRun(runId, () => {}))
       .catch(() => {});
+  }
+  /**
+   * Asks this computer's app to add a message and the reply that answers it to a chat and start the
+   * reply (src-tauri/core/src/sends.rs). It goes in the queue of saves, after every change this
+   * window made before it, such as the chat itself when it is new, and before any that follows,
+   * which would be built on a chat without the two. Stop pressed meanwhile leaves it unsent.
+   */
+  async function askToSend(messageIds: string[], ask: SendAsk): Promise<SendAnswer | undefined> {
+    const id = ask.conversationId;
+    withholdMessages(id, messageIds);
+    const saved = persistChat(id);
+    const before = saveQueue;
+    const asked = within(saved, replySaveWait).then(() =>
+      stopping[id] ? undefined : sendMessage(ask),
+    );
+    saveQueue = Promise.allSettled([before, asked]).then(() => {});
+    try {
+      return await asked;
+    } finally {
+      withholdMessages(id);
+    }
   }
   // Answer the conversation's latest messages and follow the reply until it ends. A reply sent
   // from the queue of a conversation that is not open leaves remembered choices unchanged.
@@ -9527,6 +9669,8 @@
       // A Codex goal set, resumed or cleared, or Codex's own review, in place of a turn.
       goal?: GoalAction;
       review?: ReviewRequest;
+      // The message waits in the chat's queue when another reply of the chat began first.
+      queues?: boolean;
     },
   ) {
     const { now, compact, takeOver, resume } = options;
@@ -9534,8 +9678,16 @@
     const assistant =
       options.assistant || workflows.workflowOf(conversation.id)?.kind === 'definition';
     const session = workspaceSession;
+    // The computer that runs a reply publishes its progress; a reply routed to another computer
+    // is published by that computer, so this copy of it is only saved here.
+    const publishes = runsHere((resume?.settings ?? conversation.settings).connectionId);
+    // This computer's app adds the reply it runs to the saved chat, with the message it answers,
+    // and makes the run request from there (src-tauri/core/src/sends.rs).
+    const asks = publishes && !resume && !takeOver && appSendsMessages();
+    const last = conversation.messages.at(-1);
+    const unsent = last?.role === 'user' && unsentMessages.delete(last.id) ? last : undefined;
     // The reply taken over ends as it hands over, with the text it has now.
-    const history = resume
+    const history = resume || (asks && !options.created)
       ? []
       : historyFor(
           takeOver
@@ -9562,6 +9714,7 @@
     const runId = resume?.runId ?? crypto.randomUUID();
     // Legacy host bindings cannot tell an account switch from a moved chat by themselves.
     const accountSwitch =
+      !asks &&
       !!responseSettings.connectionId &&
       conversation.messages.some(
         (m) =>
@@ -9582,7 +9735,7 @@
       ...(compact ? { compact: true } : {}),
       ...(options.idle ? { idleCompact: true } : {}),
       ...(takeOver ? { tookOver: takeOver.reply.id } : {}),
-      promptTokensEstimate: estimatePromptTokens(responseSettings, history),
+      ...(asks ? {} : { promptTokensEstimate: estimatePromptTokens(responseSettings, history) }),
       blocks: [],
       status: 'running',
       createdAt: now,
@@ -9590,9 +9743,6 @@
     const added = takeOver
       ? [structuredClone($state.snapshot(takeOver.user)), structuredClone(placeholder)]
       : [];
-    // The computer that runs a reply publishes its progress; a reply routed to another computer
-    // is published by that computer, so this copy of it is only saved here.
-    const publishes = runsHere(responseSettings.connectionId);
     // This computer's app records a reply it runs in its chat itself, which this window then shows
     // and leaves out of its changes until the reply ends (src-tauri/core/src/reply_record.rs).
     const recorded = publishes && appRecordsReplies();
@@ -9626,8 +9776,57 @@
     // Events of a take-over wait for the host to confirm it.
     const early: RunEvent[] = [];
     try {
-      if (joined && !resume) await within(persistChat(conversation.id), replySaveWait);
+      const sent = asks
+        ? await askToSend([...(unsent ? [unsent.id] : []), assistantId], {
+            conversationId: conversation.id,
+            ...(unsent ? { message: $state.snapshot(unsent) as Message } : {}),
+            replyId: assistantId,
+            runId,
+            at: now,
+            modelName: options.modelName,
+            ...(compact ? { compact } : {}),
+            ...(options.goal ? { goal: options.goal } : {}),
+            ...(options.review ? { review: options.review } : {}),
+            ...(mission ? { mission } : {}),
+            ...(assistant ? { workflowAssistant: true } : {}),
+            ...(rewound ? { rewound: true } : {}),
+          })
+        : undefined;
+      if (!asks && joined && !resume) await within(persistChat(conversation.id), replySaveWait);
       if (session !== workspaceSession) return;
+      if (sent?.kind === 'busy') {
+        if (!unsent || !options.queues || !installation)
+          throw new Error('This conversation is already responding. Stop it or wait for it to finish.');
+        // The app began another reply of the chat first, such as one its CLI began by itself.
+        joined = false;
+        const ours = new Set([unsent.id, assistantId]);
+        conversation.messages = conversation.messages.filter((m) => !ours.has(m.id));
+        recordingReply(conversation.id, assistantId, false);
+        if (runs[conversation.id] === runId) delete runs[conversation.id];
+        // A Stop pressed meanwhile was for this reply, which never began.
+        delete stopping[conversation.id];
+        const { images = [], skills, mentions } = $state.snapshot(unsent) as Message;
+        const from = installation.id;
+        changeQueue(
+          (list) =>
+            enqueueMessage(list, {
+              conversationId: conversation.id,
+              text: messageText(unsent),
+              images: images as StoredImage[],
+              skills,
+              mentions,
+              mentionConnectionId: responseSettings.connectionId,
+              from,
+            }).queue,
+        );
+        return;
+      }
+      // What the app made of it: its size, its account's name and its model's.
+      if (sent) {
+        const { promptTokensEstimate, executionLabel, modelName, settings } = sent.reply;
+        Object.assign(message(), { promptTokensEstimate, executionLabel, modelName, settings });
+        if (stopping[conversation.id]) void cancelRun(runId).catch(() => {});
+      }
       // The folder's icon is chosen after the title, so a new chat starts one background
       // request at a time beside its reply.
       const folder = projectLocation(conversation);
@@ -9655,9 +9854,9 @@
       const onEvent = (event: RunEvent) => {
         if (session === workspaceSession) receive(event);
       };
-      const result = stopping[conversation.id]
+      const result = !sent && stopping[conversation.id]
         ? 'cancelled'
-        : resume
+        : resume || sent
           ? await followRun(runId, onEvent)
           : await runAgent(
               {
@@ -9921,6 +10120,8 @@
    */
   function planContinue(conversation: Conversation, reply: Message) {
     if (
+      // This computer's app plans for the replies it runs (src-tauri/core/src/sends/watch.rs).
+      appSendsMessages() ||
       reply.autoContinue ||
       reply.compact ||
       limitedReply(conversation)?.id !== reply.id ||
@@ -9947,7 +10148,8 @@
   const continueReads = new Map<string, number>();
   /** Takes the next step for each chat a usage limit stopped that this computer runs. */
   function continueLimitedChats() {
-    if (!loaded || !desktop() || !installation) return;
+    // This computer's app goes on with its chats itself (src-tauri/core/src/sends/watch.rs).
+    if (!loaded || !desktop() || !installation || appSendsMessages()) return;
     for (const conversation of workspace.conversations) {
       const plan = limitedReply(conversation)?.autoContinue;
       if (!plan || plan.off || continuing.has(conversation.id) || !drivesContinue(conversation))
@@ -10068,7 +10270,8 @@
    */
   function compactIdleChats() {
     const tokens = workspace.preferences.idleCompactTokens;
-    if (!loaded || !desktop() || !installation || !tokens) return;
+    // This computer's app compacts them itself (src-tauri/core/src/sends/watch.rs).
+    if (!loaded || !desktop() || !installation || !tokens || appSendsMessages()) return;
     const now = Date.now();
     for (const conversation of workspace.conversations) {
       // Most chats wait in History, where nothing compacts.

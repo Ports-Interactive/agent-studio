@@ -82,6 +82,7 @@ import {
   watchSignature,
   type QueuedEvent,
 } from './workflow-watch';
+import { workflowRoles, type WorkflowChats } from './app-sends';
 import type { Schedule } from './workflow-model';
 import type { QuestionAnswer } from './questions';
 
@@ -269,6 +270,18 @@ export class WorkflowClient {
     if (summary.caller) return summary.caller;
     const run = this.knownRun(summary.id);
     return run ? runCaller(run) : undefined;
+  }
+  /**
+   * The chats workflows work in, for this computer's app, which goes on with the others by itself
+   * (src-tauri/core/src/sends/watch.rs): those of `chats`, the dynamic workflow each orchestrator's
+   * chat drives here, and the static workflows' assistants.
+   */
+  roles(): WorkflowChats {
+    const driven = [...this.drivers].map(([id, { driver }]) => ({
+      id,
+      sessions: driver.run.sessions,
+    }));
+    return workflowRoles(this.chats, this.summaries.values(), driven);
   }
   /** Keeps a chat a run is starting out of the chat lists before its run is written. */
   own(conversationId: string) {

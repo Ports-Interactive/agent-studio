@@ -269,10 +269,12 @@
   import {
     WORKFLOW_ACCOUNT,
     newDefinition,
+    ownedChats,
     runActive,
     type RunDriverChoice,
     type WorkflowSummary,
   } from '$lib/workflow-model';
+  import { noSubchats, placeSubchats, type PlacedRun, type Subchat } from '$lib/subchats';
   import {
     DYNAMIC_FROM_CHAT,
     ORCHESTRATOR_INSTRUCTIONS,
@@ -552,7 +554,13 @@
   import SubagentPanel from '$lib/components/SubagentPanel.svelte';
   import FileViewer from '$lib/components/FileViewer.svelte';
   import { provideFileViewer } from '$lib/file-viewer.svelte';
-  import { carriedSubagents, findSubagent, replyTools } from '$lib/subagents';
+  import {
+    carriedSubagents,
+    findSubagent,
+    replyTools,
+    workingSubagents,
+    type WorkingSubagent,
+  } from '$lib/subagents';
   import ClaudePageViewer from '$lib/components/ClaudePageViewer.svelte';
   import {
     closeShown,
@@ -764,6 +772,13 @@
   let locationGeneration = 0;
   let settingsRevision = 0;
   let collapsedGroups = $state<Record<string, boolean>>({});
+  // Rows whose sub-chats are folded away (requested 2026-12-20), by `chat:`, `run:` or
+  // `workflow:` and the row's id, kept in this window like folded folders.
+  let foldedSubchats = $state<Record<string, true>>({});
+  function foldSubchats(key: string) {
+    if (foldedSubchats[key]) delete foldedSubchats[key];
+    else foldedSubchats[key] = true;
+  }
   let conversationScope = $state<'active' | 'history' | 'screens'>('active');
   // Screens (docs/SCREENS.md): each computer keeps its own and lists them when asked. This window
   // keeps the lists it read for the session, by the host that answered, with the groups it files
@@ -1418,6 +1433,12 @@
     // It takes the place of what waited behind it, and of a sub-agent.
     delete opened.behind;
     delete subagentViews[chat];
+  }
+  /** Opens a chat with one of its sub-agents beside it, as a row under the chat's own does. */
+  function openChatSubagent(chat: Conversation, agent: WorkingSubagent) {
+    if (!chatShown(chat)) openConversation(chat);
+    sidebarOpen = false;
+    openSubagent(agent.messageId, agent.id);
   }
   function openSubagent(messageId: string, agentId: string) {
     if (!activeId) return;
@@ -3645,26 +3666,65 @@
 
   // ---- Workflows (docs/WORKFLOWS.md) -----------------------------------------------------------
   const activeWorkflow = $derived(active ? workflows.runOf(active.id) : undefined);
-  // Workflows that run now follow the snoozed chats atop the Active list (requested 2026-12-03)
-  // and are counted on the Workflow tab: each run you or a trigger started, without the runs
-  // another run started, which that run shows, and those a chat started to work in the
-  // background, as its sub-agents, unless they wait for you (requested 2026-12-01).
-  const runsInProgress = $derived(
-    [...workflows.summaries.values()]
-      .filter(
-        (s) =>
-          s.kind === 'run' &&
-          runActive(s.status) &&
-          !s.parent &&
-          (s.questions > 0 || !workflows.background(s)),
-      )
+  // The chats each run in progress started are listed under the row it works for (requested
+  // 2026-12-20: "Show subchats on the left sidemenu like it's a subitem of the chat, also count
+  // background/"hidden" workflows"; src/lib/subchats.ts): in the Agent mode under the chat of
+  // yours whose agent started it, else under its own row, and in the Workflow mode under its
+  // workflow's.
+  const conversationsById = $derived(new Map(workspace.conversations.map((c) => [c.id, c])));
+  const noAgents: WorkingSubagent[] = [];
+  const subchatPlaces = $derived.by(() => {
+    const runs: PlacedRun[] = [];
+    // The Workflow mode's rows, saved workflows and dynamic workflows of their own, as the
+    // search leaves them all, by the chat each row opens.
+    const rows = new Map<string, string | undefined>();
+    for (const s of workflows.summaries.values()) {
+      if (s.kind === 'definition' || (s.mode === 'dynamic' && !s.parent)) rows.set(s.id, s.chat);
+      if (s.kind !== 'run' || !runActive(s.status)) continue;
+      const caller = workflows.caller(s);
+      runs.push({
+        id: s.id,
+        mode: s.mode,
+        chats: ownedChats(s),
+        ...(s.parent ? { parent: s.parent } : {}),
+        ...(caller ? { caller } : {}),
+        ...(s.definitionId ? { definitionId: s.definitionId } : {}),
+        ...(s.chat ? { chat: s.chat } : {}),
+        ...(s.createdAt ? { createdAt: s.createdAt } : {}),
+      });
+    }
+    return placeSubchats(runs, {
+      yours: (id) => conversationsById.has(id) && !hiddenChats.has(id),
+      known: (id) => conversationsById.has(id),
+      workflowRows: rows,
+    });
+  });
+  // What Settings → Appearance has the sidebar list under rows (requested 2026-12-20): the
+  // sub-agents of chats and the chats of runs, those chats alone, or nothing.
+  const subchatsShown = $derived(appearance.settings.subchats);
+  // Workflows that run now and that no chat of yours started follow the snoozed chats atop the
+  // Active list (requested 2026-12-03); those a chat of yours started are under its row. With
+  // nothing listed under rows, those lead it as before, but for the runs that work in the
+  // background for their chat, which do only while they wait for you (requested 2026-12-01).
+  const runsAtop = $derived(
+    [
+      ...subchatPlaces.atop,
+      ...(subchatsShown === 'off'
+        ? [...subchatPlaces.placed.keys()].filter((id) => {
+            const s = workflows.summaries.get(id);
+            return !!s && (s.questions > 0 || !workflows.background(s));
+          })
+        : []),
+    ]
+      .flatMap((id) => {
+        const s = workflows.summaries.get(id);
+        return s ? [s] : [];
+      })
       .sort((a, b) => (b.createdAt ?? b.updatedAt).localeCompare(a.createdAt ?? a.updatedAt)),
   );
   const listedRuns = $derived.by(() => {
     const search = query.trim().toLowerCase();
-    return search
-      ? runsInProgress.filter((s) => s.title.toLowerCase().includes(search))
-      : runsInProgress;
+    return search ? runsAtop.filter((s) => s.title.toLowerCase().includes(search)) : runsAtop;
   });
   /** Whether a run is on screen: its page, its chat, or the panel beside a chat. */
   function runShown(id: string) {
@@ -3715,7 +3775,9 @@
   });
   // A workflow chat keeps the workflows' own remembered agent.
   const workflowChat = $derived(!!currentScratch?.workflow || !!chatWorkflow);
-  const workflowsInProgress = $derived(runsInProgress.length);
+  // The Workflow tab counts every run in progress that works for no other run, those a chat
+  // started to work for it in the background included (requested 2026-12-20).
+  const workflowsInProgress = $derived(subchatPlaces.roots.length);
   const workflowsWaiting = $derived(
     [...workflows.summaries.values()].some((s) => s.kind === 'run' && s.questions > 0),
   );
@@ -4886,6 +4948,7 @@
               deletionError = '';
               if (!preserveInitialNotification) notificationTarget = undefined;
               collapsedGroups = {};
+              foldedSubchats = {};
               query = '';
               notice = '';
               screenShelves = {};
@@ -10278,8 +10341,16 @@
     limited,
     monitored: !!(monitors?.running || monitors?.acting),
     resting: !!rest,
-  })}{@const uses = rowUses(c, runningReply)}{@const current = chatShown(c)}
-  <div class="conversation-row" data-order={c.id}>
+  })}{@const uses = rowUses(c, runningReply)}{@const current = chatShown(c)}{@const subchats =
+    subchatsShown === 'off'
+      ? noSubchats
+      : (subchatPlaces.byChat.get(c.id) ?? noSubchats)}{@const agents =
+    runningReply && subchatsShown === 'all' ? workingSubagents(c.messages) : noAgents}{@const nested = subchats.length > 0 || agents.length > 0}{@const folded =
+    nested && !!foldedSubchats[`chat:${c.id}`]}{@const archivable =
+    !c.archived && !conversationRunning(c)}
+  <!-- What works for the chat lies under its row (src/lib/subchats.ts), moving with it. -->
+  <div class="conversation-entry" data-order={c.id}>
+  <div class="conversation-row" class:nested class:folded class:archivable>
     <button
       class="conversation-item"
       class:pinned-item={!!pinned}
@@ -10379,14 +10450,127 @@
           class="conversation-finished"
           aria-hidden="true"
         ></i>{/if}</button
-    >{#if !c.archived && !conversationRunning(c)}<button
+    >{#if archivable}<button
         class="conversation-archive"
         title="Move to history"
         aria-label={`Move ${c.title} to history`}
         onclick={(event) => archiveRow(event, c)}><Archive size={14} aria-hidden="true" /></button
-      >{/if}
+      >{/if}{#if nested}{@render subchatToggle(`chat:${c.id}`, c.title)}{/if}
+  </div>
+  {#if nested && !folded}{@render subchatRows(subchats, c.title, agents, c)}{/if}
   </div>
 {/snippet}
+
+<!-- A row with rows under it folds them away with a chevron at its end, as a folder does
+     (requested 2026-12-20). -->
+{#snippet subchatToggle(key: string, owner: string)}<button
+    class="subchat-toggle"
+    title="Sub-chats"
+    aria-label={`${owner}: sub-chats`}
+    aria-expanded={!foldedSubchats[key]}
+    onclick={() => foldSubchats(key)}
+    ><ChevronRight
+      size={12}
+      class={foldedSubchats[key] ? '' : 'expanded-chevron'}
+      aria-hidden="true"
+    /></button
+  >{/snippet}
+
+<!-- The rows under a chat or workflow (requested 2026-12-20): the sub-agents its running reply
+     runs and the chats of the runs in progress it started or holds, each opening where it is shown
+     (src/lib/subchats.ts). A run none of whose chats has started stands in their place. -->
+{#snippet subchatRows(
+  items: readonly Subchat[],
+  owner: string,
+  agents: readonly WorkingSubagent[] = noAgents,
+  chat?: Conversation,
+)}<ul class="subchats" aria-label={`${owner}: sub-chats`}>
+    {#each agents as agent (`${agent.messageId}:${agent.id}`)}{@const shown =
+        !!chat &&
+        chatShown(chat) &&
+        subagentView?.messageId === agent.messageId &&
+        subagentView.agentId === agent.id}{@const account = chat
+        ? rowAccounts.get(chat.settings.connectionId ?? '')
+        : undefined}<li>
+        <button
+          class="subchat-item"
+          class:current={shown}
+          aria-current={shown ? 'true' : undefined}
+          title={[agent.name, agent.model].filter(Boolean).join(' · ')}
+          onclick={() => chat && openChatSubagent(chat, agent)}
+          >{#if agent.model}<ChatUses
+              id={`subagent-uses-${agent.messageId}-${agent.id}`}
+              mark={modelMark(agent.provider, agent.model)}
+              color={account?.color}
+              label={[agent.model, account?.name].filter(Boolean).join(' · ')}
+            />{:else}<Bot size={13} class="subchat-icon" aria-hidden="true" />{/if}<span
+            >{agent.name}</span
+          >{#if agent.startedAt !== undefined}<span class="conversation-running" aria-hidden="true"
+              >{toolElapsed(Math.max(0, clock.now - agent.startedAt))}</span
+            >{:else}<Spinner size={14} class="conversation-running" />{/if}</button
+        >
+      </li>{/each}
+    {#each items as item (item.id)}{#if item.kind === 'chat'}{@const sub = conversationsById.get(
+          item.id,
+        )}{#if sub}{@const reply = sub.messages.find((m) => m.status === 'running')}{@const asking =
+            !!reply && awaitingAnswer(reply)}{@const uses = rowUses(sub, reply)}{@const shown =
+            chatShown(sub)}{@const started = reply ? Date.parse(reply.createdAt) : NaN}<li>
+            <button
+              class="subchat-item"
+              class:current={shown}
+              class:idle={!reply}
+              aria-current={shown ? 'page' : undefined}
+              aria-describedby={`subchat-uses-${sub.id}`}
+              data-subchat={sub.id}
+              title={[sub.title, ...(asking ? ['Waiting for you'] : [])].join(' · ')}
+              aria-label={asking ? `${sub.title}, waiting for you` : undefined}
+              onclick={() => openWorkflowChat(sub.id)}
+              ><ChatUses
+                id={`subchat-uses-${sub.id}`}
+                mark={uses.mark}
+                color={uses.color}
+                label={uses.label}
+              /><span>{sub.title}</span
+              >{#if asking}<i class="conversation-waiting" aria-hidden="true"
+                  ><MessageCircleQuestionMark size={14} aria-hidden="true" /></i
+                >{:else if reply}{#if Number.isFinite(started)}<span
+                    class="conversation-running"
+                    aria-hidden="true">{toolElapsed(Math.max(0, clock.now - started))}</span
+                  >{:else}<Spinner size={14} class="conversation-running" />{/if}{/if}</button
+            >
+          </li>{/if}{:else}{@const run = workflows.summaries.get(item.id)}{#if run}{@const started =
+            Date.parse(run.createdAt ?? '')}{@const shown = runShown(run.id)}{@const state =
+            run.questions
+              ? 'Waiting for you'
+              : run.status === 'paused'
+                ? 'Paused'
+                : run.detail || 'Running'}<li>
+            <button
+              class="subchat-item"
+              class:current={shown}
+              aria-current={shown ? 'page' : undefined}
+              title={`${run.title} · ${state}`}
+              aria-label={`${run.title}, ${state.toLowerCase()}`}
+              onclick={() => openWorkflow(run.id)}
+              >{#if run.mode === 'dynamic'}<Target
+                  size={13}
+                  class="subchat-icon"
+                  aria-hidden="true"
+                />{:else}<Workflow size={13} class="subchat-icon" aria-hidden="true" />{/if}<span
+                >{run.title}</span
+              >{#if run.questions}<i class="conversation-waiting" aria-hidden="true"
+                  ><MessageCircleQuestionMark size={14} aria-hidden="true" /></i
+                >{:else if run.status === 'paused'}<CirclePause
+                  size={14}
+                  class="conversation-paused"
+                  aria-hidden="true"
+                />{:else if Number.isFinite(started)}<span
+                  class="conversation-running"
+                  aria-hidden="true">{toolElapsed(Math.max(0, clock.now - started))}</span
+                >{:else}<Spinner size={14} class="conversation-running" />{/if}</button
+            >
+          </li>{/if}{/if}{/each}
+  </ul>{/snippet}
 
 {#snippet comparedMessage(chat: Conversation, m: Message)}<MessageView
     message={m}
@@ -10601,8 +10785,16 @@
       <ul id="sidebar-workflows" class="workflow-list" aria-label="Workflows">
           {#each listedWorkflows as { summary, run } (summary.id)}{@const shown = workflowOnScreen(
               summary.id,
-            )}{@const started = Date.parse(run?.createdAt ?? '')}<li>
-              <button
+            )}{@const started = Date.parse(run?.createdAt ?? '')}{@const subchats =
+              subchatsShown === 'off'
+                ? noSubchats
+                : (subchatPlaces.byWorkflow.get(summary.id) ?? noSubchats)}{@const folded =
+              !!foldedSubchats[`workflow:${summary.id}`]}<li>
+              <div
+                class="conversation-row"
+                class:nested={subchats.length > 0}
+                class:folded={subchats.length > 0 && folded}
+              ><button
                 class="conversation-item workflow-item"
                 class:current={shown}
                 aria-current={shown ? 'page' : undefined}
@@ -10625,7 +10817,11 @@
                       class="conversation-running"
                       aria-hidden="true">{toolElapsed(Math.max(0, clock.now - started))}</span
                     >{/if}{/if}</button
-              >
+              >{#if subchats.length}{@render subchatToggle(
+                  `workflow:${summary.id}`,
+                  summary.title,
+                )}{/if}</div>
+              {#if subchats.length && !folded}{@render subchatRows(subchats, summary.title)}{/if}
             </li>{:else}<li>
               <SidebarEmpty
                 icon={query ? SearchX : Workflow}
@@ -10784,8 +10980,16 @@
                   ? 'Waiting for you'
                   : s.status === 'paused'
                     ? 'Paused'
-                    : s.detail || 'Running'}
-                <div class="conversation-row">
+                    : s.detail || 'Running'}{@const subchats =
+                  subchatsShown === 'off'
+                    ? noSubchats
+                    : (subchatPlaces.byRun.get(s.id) ?? noSubchats)}{@const folded =
+                  !!foldedSubchats[`run:${s.id}`]}
+                <div
+                  class="conversation-row"
+                  class:nested={subchats.length > 0}
+                  class:folded={subchats.length > 0 && folded}
+                >
                   <button
                     class="conversation-item workflow-run-item"
                     class:current={shown}
@@ -10807,8 +11011,9 @@
                         class="conversation-running"
                         aria-hidden="true">{toolElapsed(Math.max(0, clock.now - started))}</span
                       >{:else}<Spinner size={14} class="conversation-running" />{/if}</button
-                  >
+                  >{#if subchats.length}{@render subchatToggle(`run:${s.id}`, s.title)}{/if}
                 </div>
+                {#if subchats.length && !folded}{@render subchatRows(subchats, s.title)}{/if}
               {/each}
             </section>{/if}
           {#if group.pinned.length}<section

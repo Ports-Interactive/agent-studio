@@ -7,6 +7,9 @@
   // One native workflow run's phases and agents, opened from its toggle in the reply footer.
   let { message, run }: { message: Message; run: NativeWorkflows['runs'][number] } = $props();
   const label = (status: string) => nativeWorkflowStatus(status, message.status);
+  // An agent still at work has no result yet, only its model and tokens to show.
+  const atWork = (agent: NativeWorkflows['runs'][number]['agents'][number]) =>
+    ['Running', 'Pending'].includes(label(agent.status)) && (!!agent.model || agent.tokens !== null);
 </script>
 
 <div class="native-workflow-panel">
@@ -39,7 +42,9 @@
               {#if agent.tokens !== null}<span>{agent.tokens.toLocaleString()} tokens</span>{/if}
               {#if agent.durationMs !== null}<span>{formatReplyTime(agent.durationMs)}</span>{/if}
             </div>
-            {#if agent.result}<p class="agent-result">{agent.result}</p>{:else}<p class="muted">
+            {#if agent.result}<p class="agent-result">{agent.result}</p>{:else if !atWork(agent)}<p
+                class="muted"
+              >
                 No result preview.
               </p>{/if}
           </div>

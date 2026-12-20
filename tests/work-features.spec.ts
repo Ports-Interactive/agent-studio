@@ -315,6 +315,12 @@ test('native workflow commands in chat retain reported phases and agents through
   await expect(panel).toContainText('Review');
   await panel.locator('.workflow-agent summary').first().click();
   await expect(panel).toContainText('Route verified');
+  // An agent at work shows its model, and no result it does not have yet.
+  const working = panel.locator('.workflow-agent', { hasText: 'Route B' });
+  await working.locator('summary').click();
+  await expect(working.locator('summary')).toContainText('Running');
+  await expect(working).toContainText('Sonnet');
+  await expect(working).not.toContainText('No result preview.');
   // The plan toggle names the step in progress.
   await expect(
     page.locator('.reply-footer .progress-toggle', { hasText: /^\s*Plan/ }),
@@ -328,6 +334,8 @@ test('native workflow commands in chat retain reported phases and agents through
   await expect(toggle).toContainText('Stopped');
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(panel).toContainText('1/2 agents complete');
+  await expect(working.locator('summary')).toContainText('Stopped');
+  await expect(working).toContainText('No result preview.');
   await page.reload();
   await page.getByRole('tab', { name: /History/ }).click();
   await page.locator('.conversation-item').first().click();

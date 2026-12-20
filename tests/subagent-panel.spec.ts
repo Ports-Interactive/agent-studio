@@ -248,6 +248,44 @@ for (const mobile of [false, true])
     await expect(header).toContainText(/Completed\s*Sonnet 5\.5\s*Reasoning High\s*Sub-agent/);
   });
 
+test('a running reply’s sub-agents lie under its chat’s row in the sidebar and open beside it', async ({
+  page,
+}) => {
+  // Requested 2026-12-20: "Show subchats on the left sidemenu like it's a subitem of the chat".
+  const emit = await start(page, false);
+  await emit(agents(1, { startMs: 0, model: 'claude-sonnet-5-5' }, [watcher]));
+  const entry = page
+    .locator('#conversation-panel-active .conversation-entry')
+    .filter({ hasText: 'Explore the auth code' });
+  const rows = entry.getByRole('list', { name: /: sub-chats$/ }).getByRole('button');
+  // Each with what it runs where its chat's row has its own, and how long it has run.
+  await expect(rows).toHaveText([/^Explore the auth flow\s*\d+s$/, /^Watch the logs$/]);
+  await expect(rows.first().locator('.chat-uses')).toHaveAttribute('aria-label', /^Sonnet 5\.5/);
+  await expect(rows.nth(1).locator('.chat-uses')).toHaveCount(0);
+  // The chevron at the row's end folds them away and back, and stays while they are folded.
+  const fold = entry.getByRole('button', { name: 'Explore the auth code: sub-chats', exact: true });
+  await expect(fold).toHaveAttribute('aria-expanded', 'true');
+  await fold.click();
+  await expect(fold).toHaveAttribute('aria-expanded', 'false');
+  await expect(entry.locator('.subchat-item')).toHaveCount(0);
+  await page.mouse.move(0, 0);
+  await expect(fold).toHaveCSS('opacity', '1');
+  await fold.click();
+  await expect(rows).toHaveCount(2);
+  // From another chat, a row opens its chat with the sub-agent's conversation beside it.
+  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  await rows.first().click();
+  await expect(page.getByRole('dialog', { name: 'Explore the auth flow' })).toBeVisible();
+  await expect(rows.first()).toHaveAttribute('aria-current', 'true');
+  await expect(entry.locator('.conversation-item')).toHaveAttribute('aria-current', 'page');
+  // One that finished leaves the row, and the rest leave with the reply's end.
+  await emit(agents(2, { status: 'complete', result }, [watcher]));
+  await expect(rows).toHaveText([/^Watch the logs$/]);
+  await emit({ kind: 'text', text: 'Sessions expire after 30 minutes.' });
+  await page.evaluate(() => (window as any).finishCapabilities('complete'));
+  await expect(entry.locator('.subchat-item')).toHaveCount(0);
+});
+
 test('a sub-agent that carried on past failed calls reads as done, with its failures counted', async ({
   page,
 }) => {

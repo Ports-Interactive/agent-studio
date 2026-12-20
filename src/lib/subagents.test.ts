@@ -13,6 +13,7 @@ import {
   subagentResult,
   subagentRuns,
   subagentTimeline,
+  workingSubagents,
   type Subagent,
 } from './subagents';
 
@@ -153,6 +154,34 @@ describe('sub-agents', () => {
     expect(carriedSubagents([first, reply(6, 'running')]).inherited.size).toBe(0);
     const lagging = { ...second, status: 'running' as const };
     expect(carriedSubagents([first, lagging, third]).inherited.get(id(5))).toBeUndefined();
+    // The sidebar lists under the chat's row the sub-agents its running reply runs, then those it
+    // waits for, with when each began and the model it runs.
+    const own = reply(5, 'running', {
+      tookOver: id(3),
+      createdAt: '2026-10-16T00:10:00.000Z',
+      blocks: work([
+        {
+          id: 'tests',
+          name: 'Run the tests',
+          status: 'running',
+          startMs: 4_000,
+          model: 'claude-sonnet-5-5',
+        },
+        { id: 'read', name: 'Read the docs', status: 'complete', startMs: 1_000 },
+      ]),
+    });
+    expect(workingSubagents([user(0), first, user(2), second, user(4), own])).toEqual([
+      {
+        id: 'tests',
+        name: 'Run the tests',
+        messageId: id(5),
+        provider: 'claude',
+        startedAt: Date.parse('2026-10-16T00:10:04.000Z'),
+        model: 'Sonnet 5.5',
+      },
+      { id: 'skill', name: 'Update the skill', messageId: id(1), provider: 'claude' },
+    ]);
+    expect(workingSubagents([first, second, ended])).toEqual([]);
   });
 
   it('places messages among the calls they came between', () => {

@@ -46,6 +46,7 @@
     zoomSteps,
     type AppearanceSettings,
     type ResourceMeters,
+    type SubchatsShown,
   } from '$lib/appearance-settings';
   import {
     fontChoices,
@@ -135,6 +136,11 @@
     { id: 'button', name: 'Button' },
     { id: 'off', name: 'Off' },
   ];
+  const subchatsShown: { id: SubchatsShown; name: string }[] = [
+    { id: 'all', name: 'All' },
+    { id: 'workflows', name: 'Workflows' },
+    { id: 'off', name: 'Off' },
+  ];
   const cornerSizes = [
     { id: 0, name: 'Square' },
     { id: 0.5, name: 'Subtle' },
@@ -149,7 +155,14 @@
   const mine = $derived(isOwn(settings, theme.id));
   const changed = $derived(changedAppearance(settings));
   const textKeys = ['fonts', 'sizes', 'lineSpacing', 'ligatures'] as const;
-  const layoutKeys = ['chatWidth', 'corners', 'zoom', 'sidebarMotion', 'resourceMeters'] as const;
+  const layoutKeys = [
+    'chatWidth',
+    'corners',
+    'zoom',
+    'sidebarMotion',
+    'resourceMeters',
+    'subchats',
+  ] as const;
   const differs = (keys: readonly (keyof AppearanceSettings)[]) =>
     keys.some((key) => key in changed);
   const modes = $derived<ThemeMode[]>(
@@ -557,6 +570,15 @@
               onchange={(resourceMeters) => change({ resourceMeters })}
             />
           </div>{/if}
+        <div class="row">
+          <span class="row-name">Sub-chats</span>
+          <SegmentedChoice
+            label="Sub-chats"
+            options={subchatsShown}
+            value={settings.subchats}
+            onchange={(subchats) => change({ subchats })}
+          />
+        </div>
         <label class="checkbox"
           ><input
             type="checkbox"

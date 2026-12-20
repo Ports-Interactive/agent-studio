@@ -681,8 +681,13 @@ async fn an_interface_hears_how_the_relay_knows_the_devices() {
     );
     assert_eq!(heard.peers[0]["online"], true);
     assert!(heard.work.is_empty());
-    // It said which chats wait for chats their agents started, beside those Monitors keep at work.
+    // Which chats wait for chats their agents started is the app's to say (started_chats.rs), not
+    // the window's, beside those Monitors keep at work.
+    assert!(scene.says().unwrap().get("monitoring").is_none());
+    awaiting(&scene.theater.app, vec![OTHER.into(), "x".into()]);
+    hear(&scene.theater.app, Vec::new()).await.unwrap();
     assert_eq!(scene.says().unwrap()["monitoring"], json!([OTHER]));
+    awaiting(&scene.theater.app, Vec::new());
     hear(&scene.theater.app, Vec::new()).await.unwrap();
     assert!(scene.says().unwrap().get("monitoring").is_none());
     // Nothing is told to a relay whose workspace is not known to be this computer's.

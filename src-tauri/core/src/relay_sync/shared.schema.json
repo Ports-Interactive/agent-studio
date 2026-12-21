@@ -391,6 +391,14 @@
               "minimum": 0,
               "maximum": 31536000000
              },
+             "waiting": {
+              "type": "boolean"
+             },
+             "waitMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 31536000000
+             },
              "progress": {
               "type": "object",
               "properties": {
@@ -3070,6 +3078,14 @@
                 "maximum": 31536000000
                },
                "writeMs": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 31536000000
+               },
+               "waiting": {
+                "type": "boolean"
+               },
+               "waitMs": {
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 31536000000

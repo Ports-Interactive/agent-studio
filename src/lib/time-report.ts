@@ -510,13 +510,16 @@ export function timeReport(messages: readonly Message[], options: { folder?: str
       if (elapsed == null || liveField(live, 'status') === 'running') return;
       const tool = detached(live) as ToolActivity;
       const wrote = Math.min(number(tool.writeMs) ?? 0, elapsed);
+      // What it waited for the calls before it in its message, which ran meanwhile.
+      const waited = Math.min(number(tool.waitMs) ?? 0, elapsed - wrote);
+      const own = elapsed - wrote - waited;
       const failed = tool.status === 'error' || tool.status === 'blocked';
       const waits = waitsOnOthers.has(tool.name);
       if (tool.parentId && !waits) {
         const start = number(tool.startMs);
         const calls = children.get(tool.parentId) ?? [];
         calls.push({
-          run: start == null ? elapsed - wrote : [start + wrote, start + elapsed],
+          run: start == null ? own : [start + wrote + waited, start + elapsed],
           failed,
         });
         children.set(tool.parentId, calls);
@@ -541,16 +544,15 @@ export function timeReport(messages: readonly Message[], options: { folder?: str
             failed: Number(failed),
           });
       };
-      if (!waits) group(ran, elapsed - wrote);
+      if (!waits) group(ran, own);
       if (wrote) group(written, wrote);
       if (tool.command && !waits) {
         const icon = commandKind(tool.command);
         const same = commands.get(icon);
         if (same) {
-          same.ms += elapsed - wrote;
+          same.ms += own;
           same.count++;
-        } else
-          commands.set(icon, { icon, name: commandNames[icon], ms: elapsed - wrote, count: 1 });
+        } else commands.set(icon, { icon, name: commandNames[icon], ms: own, count: 1 });
       }
     });
 

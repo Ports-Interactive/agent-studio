@@ -34,7 +34,13 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
         "type":"object","properties":properties,"required":required,"additionalProperties":false
     },
     // What a chat in Plan mode may call: reading changes nothing.
-    "annotations":{"readOnlyHint":![START, STOP].contains(&name)}})
+    "annotations":{"readOnlyHint":reads_only(name)}})
+}
+
+/// Whether one of these tools only reads, which a chat in Plan mode may call and Claude Code runs
+/// beside other calls (`protocol::activity::queue`).
+pub fn reads_only(name: &str) -> bool {
+    NAMES.contains(&name) && ![START, STOP].contains(&name)
 }
 
 /// The tools of Claude's agent_studio server.

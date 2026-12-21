@@ -9,6 +9,7 @@
     CornerDownRight,
     ExternalLink,
     FoldVertical,
+    Hourglass,
     Layers,
     PanelRightOpen,
   } from '@lucide/svelte';
@@ -22,7 +23,9 @@
     activityDisplayStatus,
     toolDisplayStatus,
     toolElapsed,
+    toolOwnElapsed,
     toolProgressLabel,
+    toolWaits,
     type ActivityDisplayStatus,
     type ToolActivity,
   } from '$lib/activity';
@@ -274,8 +277,12 @@
   }
   const editOf = (tool: ToolActivity) => fileChanges?.edits.find((edit) => edit.id === tool.id);
   // The command's exit code now travels with its output; older calls kept it as a fact.
-  const facts = (tool: ToolActivity) =>
-    (tool.facts ?? []).filter((fact) => !(fact.label === 'Exit code' && tool.output));
+  const facts = (tool: ToolActivity) => [
+    ...(tool.facts ?? []).filter((fact) => !(fact.label === 'Exit code' && tool.output)),
+    ...(tool.waitMs != null && tool.waitMs >= 1000
+      ? [{ label: 'Waited for earlier calls', value: toolElapsed(tool.waitMs) }]
+      : []),
+  ];
   function progressLink(event: MouseEvent) {
     const link = (event.target as Element).closest('a');
     if (link) void visit(event, link.href);
@@ -322,6 +329,8 @@
 <!-- A background call of a reply that a running reply took over works on for that reply. -->
 {#snippet toolCard(tool: ToolActivity)}
   {@const status = toolDisplayStatus(tool, carried && tool.background ? 'running' : replyStatus)}
+  {@const waits = toolWaits(tool, carried && tool.background ? 'running' : replyStatus)}
+  {@const own = toolOwnElapsed(tool)}
   {@const visual = toolVisual(tool, { folder, newFile: newFile(tool) })}
   <details
     class="tool-card"
@@ -344,13 +353,14 @@
       >
       <span class="tool-state">
         <!-- The Background work toggle below the reply shows its running time, not here. -->
-        {#if tool.elapsedMs != null && status !== 'background' && status !== 'left'}<span
+        {#if own != null && !waits && status !== 'background' && status !== 'left'}<span
             class="tool-elapsed"
             title="Elapsed time recorded on the execution computer"
-            aria-label={`Tool elapsed time: ${toolElapsed(tool.elapsedMs)}`}
-            >{toolElapsed(tool.elapsedMs)}</span
+            aria-label={`Tool elapsed time: ${toolElapsed(own)}`}>{toolElapsed(own)}</span
           >{/if}
-        {@render statusMark(status)}
+        {#if waits}<span class="tool-status"
+            ><Hourglass size={13} aria-hidden="true" /><span>Waiting</span></span
+          >{:else}{@render statusMark(status)}{/if}
       </span>
       <ChevronDown size={13} class="disclosure" />
     </summary>
@@ -375,6 +385,7 @@
         </p>{/if}
       {#if showDetail}<p class="tool-detail">{tool.detail}</p>{/if}
       {#if tool.background}<p class="tool-note">{backgroundNote(tool)}</p>{/if}
+      {#if toolWaits(tool, replyStatus)}<p class="tool-note">Starts once earlier calls end.</p>{/if}
       {#if tool.query || tool.path || facts(tool).length}<dl class="tool-facts">
           {#if tool.query}<div>
               <dt class="metadata-label">
@@ -491,8 +502,10 @@
 <!-- `calls` are the group's own calls and those of its sub-agents; `counted` animates the label. -->
 {#snippet groupRow(key: string, visible: ToolActivity[], calls: ToolActivity[], counted = false)}
   {@const summary = activityGroupSummary(visible, replyStatus, tools)}
-  {@const active = calls.filter((tool) => tool.status === 'running' && !tool.background)}
-  {@const elapsed = Math.max(-1, ...active.map((tool) => tool.elapsedMs ?? -1))}
+  {@const active = calls.filter(
+    (tool) => tool.status === 'running' && !tool.background && !tool.waiting,
+  )}
+  {@const elapsed = Math.max(-1, ...active.map((tool) => toolOwnElapsed(tool) ?? -1))}
   {@const progressTool = active.findLast((tool) => tool.progress)}
   <details
     class="activity-group"
@@ -536,7 +549,7 @@
   </details>
 {/snippet}
 
-{#snippet liveMark(current: ActivityDisplayStatus)}
+{#snippet liveMark(current: ActivityDisplayStatus, label = labels[current])}
   <span
     class="live-status"
     class:live={current === 'running'}
@@ -546,15 +559,17 @@
     {#if current === 'complete'}<Check size={13} />
     {:else if current === 'background' || current === 'left'}<Layers size={13} />
     {:else if current !== 'running'}<CircleAlert size={13} />{/if}<span
-      class:sr-only={!['error', 'blocked', 'cancelled', 'unknown'].includes(current)}
-      >{labels[current]}</span
+      class:sr-only={!['error', 'blocked', 'cancelled', 'unknown'].includes(current)}>{label}</span
     >
   </span>
 {/snippet}
 
-<!-- What a call is doing now, or has just done, before it folds into its group. -->
+<!-- What a call is doing now, or has just done, before it folds into its group. A call Claude Code
+     holds back until the calls before it end has not begun: it shows no sheen and no time. -->
 {#snippet liveRow(tool: ToolActivity)}
   {@const status = toolDisplayStatus(tool, replyStatus)}
+  {@const waits = toolWaits(tool, replyStatus)}
+  {@const own = toolOwnElapsed(tool)}
   {@const act = liveAction(tool, status, {
     folder,
     newFile: newFile(tool),
@@ -565,7 +580,7 @@
   {@const child = tool.category === 'agent' && status === 'running' ? latestChild(tool) : undefined}
   <details
     class="live-row"
-    class:running={status === 'running'}
+    class:running={status === 'running' && !waits}
     data-status={status}
     data-category={tool.category}
     ontoggle={liveToggle(tool.id)}
@@ -574,7 +589,7 @@
       <ToolIcon icon={act.icon} size={16} />
       <span class="live-line" title={act.hint}>
         {#if act.verb}<span class="live-verb"
-            >{act.verb}{#if status === 'running' && !isRest(tool)}<span
+            >{act.verb}{#if status === 'running' && !isRest(tool) && !waits}<span
                 class="live-sheen"
                 data-text={act.verb}
                 aria-hidden="true"
@@ -585,13 +600,12 @@
       <span class="live-meta">
         {#if status === 'running' && tool.progress}<span>{toolProgressLabel(tool)}</span>{/if}
         <!-- The Background work toggle below the reply shows its running time, not here. -->
-        {#if tool.elapsedMs != null && tool.elapsedMs >= 1000 && status !== 'background' && status !== 'left'}<span
+        {#if own != null && own >= 1000 && !waits && status !== 'background' && status !== 'left'}<span
             class="tool-elapsed"
             title="Elapsed time recorded on the execution computer"
-            aria-label={`Tool elapsed time: ${toolElapsed(tool.elapsedMs)}`}
-            >{toolElapsed(tool.elapsedMs)}</span
+            aria-label={`Tool elapsed time: ${toolElapsed(own)}`}>{toolElapsed(own)}</span
           >{/if}
-        {#key status}{@render liveMark(status)}{/key}
+        {#key status}{@render liveMark(status, waits ? 'Waiting' : undefined)}{/key}
         <ChevronDown size={13} class="disclosure" aria-hidden="true" />
       </span>
       {#if child}

@@ -1,5 +1,14 @@
 # Verification — 2026-09-08
 
+## Calls Claude Code holds back say they wait — 2026-12-20
+
+The user asked why a picture in progress showed nothing, its row reading Viewing E:/bluevox-qa/…/review/s2.jpg for seconds, and whether reading a picture should take that long.
+
+- Found: in the user's chat (Claude Code 2.1.353), the model wrote a command that waits for a scouting run and then draws `review/s2.jpg`, and the read of `s2.jpg` in the same message. Claude Code runs a call that changes something alone, so the read began when the command ended, 4m 35s later, and took 0.1 s; the row said Viewing the whole time, and the picture did not exist in its new form until then. In that chat's transcript every slow picture read (2 to 57 s) followed a command of its message by about 0.1 s, and reads not behind one took 0.05 to 0.5 s. A Haiku probe with `--output-format stream-json` showed the same: a read after `sleep 8; echo slept > out.txt` arrived 14 ms after the command's result, one after `sleep 8; echo slept` (read-only) at once, and no line says when a held call begins.
+- Change: the decoder tells it by Claude Code's rules (`protocol/activity/queue.rs`), marks a held call `waiting` and records its wait as `waitMs`; the window says Waiting to view …, without sheen or time, and counts the call's own time in its rows, its group and the time report.
+- Checked: 7 Rust tests of the queue, one replaying the lines of that probe; the protocol tests; unit tests of the waiting wording, every running form included, and of the time report; `tests/live-activity.spec.ts` in Edge; `npm run check`.
+- Not exercised: a real reply in the app with the change, and a read-only command, which Claude Code runs beside later calls while the row says those wait.
+
 ## A server opens no window — 2026-12-20
 
 The user asked to work on ticket 8 of docs/RUST-MIGRATION.md: "Start the server without a window", done when the server does everything it does today with no webview running.

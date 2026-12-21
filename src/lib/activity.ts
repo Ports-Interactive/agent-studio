@@ -60,6 +60,10 @@ export const toolActivitySchema = z.object({
   startMs: z.number().int().min(0).max(31_536_000_000).optional(),
   // How much of that the model took to write the call, before it ran.
   writeMs: z.number().int().min(0).max(31_536_000_000).optional(),
+  // Claude Code holds the call back until calls before it in its message end: it has not begun.
+  waiting: z.boolean().optional(),
+  // How much of elapsedMs the call waited so, once it began; past writeMs, the rest is its own.
+  waitMs: z.number().int().min(0).max(31_536_000_000).optional(),
   progress: z
     .object({
       kind: z.enum(['heartbeat', 'output', 'terminal']),
@@ -118,6 +122,11 @@ export const toolActivitySchema = z.object({
 export type ToolActivity = Omit<z.infer<typeof toolActivitySchema>, 'facts'> & {
   facts?: z.infer<typeof toolActivitySchema>['facts'];
 };
+
+/** How long a call took itself, without the time it waited for the calls before it to end. */
+export function toolOwnElapsed(tool: Pick<ToolActivity, 'elapsedMs' | 'waitMs'>) {
+  return tool.elapsedMs == null ? undefined : Math.max(0, tool.elapsedMs - (tool.waitMs ?? 0));
+}
 
 export function toolElapsed(ms: number): string {
   const seconds = Math.floor(ms / 1000);
@@ -543,6 +552,11 @@ export function activityDisplayStatus(
 export type ActivityDisplayStatus = ReturnType<typeof activityDisplayStatus>;
 
 /** A sub-agent group runs only while one of its agents runs outside the background. */
+/** Whether a call of a running reply waits for the calls before it in its message to end. */
+export function toolWaits(tool: ToolActivity, replyStatus: Message['status']) {
+  return tool.waiting === true && toolDisplayStatus(tool, replyStatus) === 'running';
+}
+
 export function toolDisplayStatus(tool: ToolActivity, replyStatus: Message['status']) {
   const background =
     tool.agents.length > 0 && tool.agents.every((a) => a.status !== 'running' || a.background);

@@ -210,6 +210,45 @@ test('an opened row shows its call and stays until it is closed', async ({ page 
   await expect(rows.first()).toContainText('Reading');
 });
 
+test('a call held back behind the command before it says it waits, then times only itself', async ({
+  page,
+}) => {
+  await start(page, 'Draw the sheet and look at it');
+  const draw = { ...command, command: 'node tools/contact.mjs 6 410' };
+  const sheet = { ...image, path: '/fixture/review/s2.jpg' };
+  await emit(page, call('draw', { ...draw, elapsedMs: 0 }));
+  // Claude Code runs the command alone, so the read written after it waits for it to end.
+  await emit(page, call('look', { ...sheet, waiting: true, elapsedMs: 0 }));
+  const look = page.locator('.live-row', { hasText: 's2.jpg' });
+  await expect(look.locator('.live-verb')).toHaveText('Waiting to view');
+  await expect(look.locator('.live-sheen')).toHaveCount(0);
+  await expect(look).toHaveAttribute('data-status', 'running');
+  await emit(page, call('look', { ...sheet, revision: 2, waiting: true, elapsedMs: 9000 }));
+  await expect(look.locator('.tool-elapsed')).toHaveCount(0);
+  await look.locator(':scope > summary').click();
+  await expect(look.locator('.tool-body')).toContainText('Starts once earlier calls end.');
+  await emit(page, call('draw', { ...draw, revision: 2, status: 'complete', elapsedMs: 275_000 }));
+  await emit(page, call('look', { ...sheet, revision: 3, elapsedMs: 276_000, waitMs: 274_800 }));
+  await expect(look.locator('.live-verb')).toHaveText('Viewing');
+  await expect(look.locator('.live-sheen')).toHaveCount(1);
+  await expect(look.locator('.tool-elapsed')).toHaveText('1s');
+  await expect(look.locator('.tool-body')).not.toContainText('Starts once earlier calls end.');
+  await emit(
+    page,
+    call('look', {
+      ...sheet,
+      revision: 4,
+      status: 'complete',
+      elapsedMs: 276_300,
+      waitMs: 274_800,
+    }),
+  );
+  await expect(look.locator('.live-verb')).toHaveText('Viewed');
+  await expect(look.locator('.tool-body')).toContainText('Waited for earlier calls');
+  await expect(look.locator('.tool-body')).toContainText('4m 34s');
+  await page.evaluate(() => (window as any).finishCapabilities('complete'));
+});
+
 test('failed and unfinished calls keep a truthful row until they fold', async ({ page }) => {
   await start(page, 'Run the checks');
   const rows = page.locator('.live-row');

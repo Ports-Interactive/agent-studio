@@ -1,5 +1,23 @@
 # Verification — 2026-09-08
 
+## New chats keep the model and reasoning last chosen — 2026-12-20
+
+The user asked: "The app shouldn't update the last selected option (model and reasoning) just because I went to a chat with a different configuration (only my manual pick should matter)".
+
+- Found: `changeSettings` remembered the chat's model and its reasoning on every change but a folder's on another computer, and `startReply` did for every message sent in a chat of the user's, a queued one taking over a reply in the open chat included. A message, Fast mode, Plan mode, instructions, an auto-compaction size or an account in an older chat on another model so made new chats start on that chat's model and reasoning, and a level chosen there moved the model too; CLI default, given to a new chat whose account does not list the model chosen, replaced that model for every account. A workflow chat recorded its whole agent, account included, on every change.
+- Change: only the pickers remember (`picked` in `changeSettings`): a model chosen, with the reasoning it takes (`rememberModel`, in place of `rememberSettings`); a level chosen, for the chat's model alone, leaving the model new chats start with as it was (`rememberReasoning`); an agent or account (`rememberAgent`, as before). Persistent stays unremembered. A workflow chat records an agent or account chosen, and a model or reasoning chosen without changing the agent workflows start with (`rememberWorkflowAgent`'s `agent`).
+- Checked: `npm run check`; `npx vitest related` on the changed files (1,078 tests) with `performance-guards`, `style-selectors` and `web`; new cases in `domain.test.ts` and `workflow-preferences.test.ts`; a new case in `tests/remembered-agent.spec.ts` (opening an Opus/Max chat, replying there and turning on its Fast mode and Plan mode leave new chats on the Sonnet/Low chosen last; High chosen there goes to Opus alone and survives a reload; a model chosen in an existing chat is a choice), which fails on the previous code where the new chat showed Opus; 27 specs that use the agents, pickers, workflows, comparisons and phone layouts in Edge after `npm run build` (219 tests; the three of `workflow-followups.spec.ts` that failed under that load passed alone).
+- Not exercised: the native app, and a workflow chat's pickers in the browser.
+
+## Calls Claude Code holds back say they wait — 2026-12-20
+
+The user asked why a picture in progress showed nothing, its row reading Viewing E:/bluevox-qa/…/review/s2.jpg for seconds, and whether reading a picture should take that long.
+
+- Found: in the user's chat (Claude Code 2.1.353), the model wrote a command that waits for a scouting run and then draws `review/s2.jpg`, and the read of `s2.jpg` in the same message. Claude Code runs a call that changes something alone, so the read began when the command ended, 4m 35s later, and took 0.1 s; the row said Viewing the whole time, and the picture did not exist in its new form until then. In that chat's transcript every slow picture read (2 to 57 s) followed a command of its message by about 0.1 s, and reads not behind one took 0.05 to 0.5 s. A Haiku probe with `--output-format stream-json` showed the same: a read after `sleep 8; echo slept > out.txt` arrived 14 ms after the command's result, one after `sleep 8; echo slept` (read-only) at once, and no line says when a held call begins.
+- Change: the decoder tells it by Claude Code's rules (`protocol/activity/queue.rs`), marks a held call `waiting` and records its wait as `waitMs`; the window says Waiting to view …, without sheen or time, and counts the call's own time in its rows, its group and the time report.
+- Checked: 7 Rust tests of the queue, one replaying the lines of that probe; the protocol tests; unit tests of the waiting wording, every running form included, and of the time report; `tests/live-activity.spec.ts` in Edge; `npm run check`.
+- Not exercised: a real reply in the app with the change, and a read-only command, which Claude Code runs beside later calls while the row says those wait.
+
 ## The VPS runs the server built without a webview — 2026-12-20
 
 The user asked to work on ticket 9 of docs/RUST-MIGRATION.md: "Switch the VPS over", done when there is no webview on the VPS.

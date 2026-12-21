@@ -12,6 +12,8 @@ import {
   liveGroupItems,
   liveMemory,
   replyParts,
+  runningForms,
+  waitingVerb,
   type LiveGroupItem,
 } from './activity-groups';
 import { applyRunEvent, type ToolActivity } from './activity';
@@ -979,6 +981,37 @@ describe('activity groups', () => {
       verb: 'Started in the background',
       target: 'npm run dev',
     });
+  });
+
+  it('says a call Claude Code holds back waits, in a form for every running one', () => {
+    const image = tool('shot', {
+      name: 'View image',
+      operation: 'viewImage',
+      path: '/repo/review/s2.jpg',
+      status: 'running',
+      waiting: true,
+    });
+    expect(liveAction(image, 'running', { folder: '/repo' })).toMatchObject({
+      verb: 'Waiting to view',
+      target: 'review/s2.jpg',
+    });
+    // Once it ended, or its reply did, it reads as any other call.
+    expect(liveAction({ ...image, status: 'complete' }, 'complete').verb).toBe('Viewed');
+    expect(liveAction(image, 'unknown').verb).toBe('Image');
+    const command = tool('build', {
+      name: 'Run command',
+      commandRun: true,
+      operation: 'command',
+      command: 'cargo build',
+      status: 'running',
+      waiting: true,
+    });
+    expect(liveAction(command, 'running').verb).toBe('Waiting to run');
+    for (const form of runningForms()) {
+      const waiting = waitingVerb(form);
+      expect(waiting, form).toMatch(/^Waiting /);
+      if (!form.startsWith('Waiting')) expect(waiting, form).toMatch(/^Waiting to [a-z]/);
+    }
   });
 
   it('keeps a sub-agent’s own outcome apart from the calls it made', () => {

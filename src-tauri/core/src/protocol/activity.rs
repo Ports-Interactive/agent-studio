@@ -8,6 +8,7 @@ mod acp;
 mod hooks;
 mod output;
 mod progress;
+mod queue;
 mod subagents;
 pub(crate) use output::terminal_text;
 use output::{claude_error_text, claude_exit_code, result_parts, unwrap_shell};
@@ -69,6 +70,14 @@ pub struct ToolActivity {
     /// the call runs: the rest is the call's own time.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub write_ms: Option<u64>,
+    /// Claude Code holds the call back until calls before it in its message end (`queue`): it
+    /// has not begun.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub waiting: bool,
+    /// How much of `elapsed_ms` the call waited so, once it began: past `write_ms`, the rest is
+    /// the call's own time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress: Option<ToolProgress>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -152,7 +161,8 @@ impl ToolActivity {
     /// What the reply waits for while this record runs. Nothing for a sub-agent's own calls,
     /// which its sub-agent stands for, nor for work that went on in the background.
     pub fn wait(&self) -> Option<Wait> {
-        if self.parent_id.is_some() {
+        // A call held back waits on the call that holds it, which says so itself.
+        if self.parent_id.is_some() || self.waiting {
             return None;
         }
         match self.category.as_str() {
@@ -281,6 +291,8 @@ fn fresh(id: String, category: &str, name: &str) -> ToolActivity {
         elapsed_ms: None,
         start_ms: None,
         write_ms: None,
+        waiting: false,
+        wait_ms: None,
         progress: None,
         parent_id: None,
         detail: None,
@@ -641,6 +653,10 @@ pub struct ToolDecoder {
     /// When the reply began, which its records count their start from. None for a transcript
     /// read after the fact, whose records carry no times of their own.
     origin: Option<std::time::Instant>,
+    /// The calls of the message each agent writes now, by the call that started the agent, and
+    /// the records of those Claude Code holds back (`queue`).
+    batches: HashMap<Option<String>, queue::Batch>,
+    waiting: std::collections::HashSet<String>,
     /// Sub-agents that run: since when, and what each ran before this stretch.
     agent_clocks: HashMap<String, (std::time::Instant, u64)>,
     /// What the agent said it will do after its next rest, and what it had done until then, which
@@ -884,12 +900,22 @@ impl ToolDecoder {
             if tool.write_ms.is_none() {
                 tool.write_ms = previous.write_ms;
             }
+            if tool.wait_ms.is_none() {
+                tool.wait_ms = previous.wait_ms;
+            }
             tool.start_ms = previous.start_ms;
         } else {
             tool.start_ms = self.since_origin();
         }
         if let Some(written) = self.written.get(&tool.id) {
             tool.write_ms = Some(*written);
+        }
+        // Only a call that has not begun waits: one that ended, or went on in the background,
+        // has begun, whatever its turn seemed.
+        tool.waiting =
+            tool.status == "running" && !tool.background && self.waiting.contains(&tool.id);
+        if !tool.waiting {
+            self.waiting.remove(&tool.id);
         }
         self.time_tool(&mut tool);
         if let Some(index) = self.tools.iter().position(|t| t.id == tool.id) {
@@ -1661,6 +1687,11 @@ impl ToolDecoder {
         self.capture(tool, output);
     }
     fn claude(&mut self, v: &Value, out: &mut Vec<ToolActivity>) {
+        self.claude_line(v, out);
+        // A call that ended lets those it held back begin.
+        self.start_released(out);
+    }
+    fn claude_line(&mut self, v: &Value, out: &mut Vec<ToolActivity>) {
         if self.claude_progress(v, out) {
             return;
         }
@@ -1678,10 +1709,17 @@ impl ToolDecoder {
             let event = &v["event"];
             let key = format!("{}:{}", parent.as_deref().unwrap_or("root"), event["index"]);
             match event["type"].as_str().unwrap_or_default() {
+                "message_start" => {
+                    self.begin_message(parent.clone(), field(&event["message"], "id"))
+                }
                 "content_block_start" => {
                     let block = &event["content_block"];
                     if matches!(block["type"].as_str(), Some("tool_use" | "server_tool_use")) {
                         if let (Some(id), Some(name)) = (field(block, "id"), field(block, "name")) {
+                            // The API runs a server tool's call as it writes the message.
+                            if block["type"] == "tool_use" {
+                                self.enqueue(&parent, &id, &name);
+                            }
                             self.claude_tool(&id, &name, &block["input"], parent.clone(), out);
                             self.partial.insert(
                                 key,
@@ -1720,11 +1758,17 @@ impl ToolDecoder {
                 _ => {}
             }
         }
+        if kind == "assistant" {
+            self.begin_message(parent.clone(), field(&v["message"], "id"));
+        }
         if matches!(kind, "assistant" | "user") {
             for block in v["message"]["content"].as_array().into_iter().flatten() {
                 match block["type"].as_str().unwrap_or_default() {
                     "tool_use" | "server_tool_use" => {
                         if let (Some(id), Some(name)) = (field(block, "id"), field(block, "name")) {
+                            if block["type"] == "tool_use" {
+                                self.enqueue(&parent, &id, &name);
+                            }
                             self.claude_tool(&id, &name, &block["input"], parent.clone(), out);
                         }
                     }

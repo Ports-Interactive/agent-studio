@@ -777,7 +777,7 @@ export function restoreWorkspace(
       };
     });
     const remember = (settings: ChatSettings) => {
-      rememberSettings(data.preferences, settings);
+      rememberModel(data.preferences, settings);
       rememberAgent(data.preferences, settings);
     };
     for (const agent of old.agents) remember(migrateSettings(agent));
@@ -824,9 +824,23 @@ function migrateSettings(agent: Agent): ChatSettings {
   return { provider: agent.provider, model, reasoning, instructions: agent.instructions };
 }
 
-// The model per provider and the reasoning per provider and model, from any chat's settings.
-export function rememberSettings(preferences: Preferences, settings: ChatSettings) {
+// The model the user last chose for an agent, with the reasoning it took, which new chats of that
+// agent start with. Only a choice in the Model picker remembers it: opening, sending in or changing
+// another setting of a chat on another model never does (requested 2026-12-20: "only my manual
+// pick should matter").
+export function rememberModel(
+  preferences: Preferences,
+  settings: Pick<ChatSettings, 'provider' | 'model' | 'reasoning'>,
+) {
   preferences.modelByProvider[settings.provider] = settings.model;
+  rememberReasoning(preferences, settings);
+}
+// The reasoning the user last chose for a model, which new chats on it start with. It leaves the
+// model new chats start with as it was, also when chosen in a chat on another model.
+export function rememberReasoning(
+  preferences: Preferences,
+  settings: Pick<ChatSettings, 'provider' | 'model' | 'reasoning'>,
+) {
   preferences.reasoningByProvider[settings.provider] = {
     ...preferences.reasoningByProvider[settings.provider],
     [settings.model]: settings.reasoning,

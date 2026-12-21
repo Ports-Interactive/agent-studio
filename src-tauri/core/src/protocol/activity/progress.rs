@@ -18,6 +18,15 @@ pub(super) struct ToolClock {
     reported: Option<u64>,
 }
 
+impl ToolClock {
+    /// The time counted so far, unrounded.
+    pub(super) fn observed(&self) -> u64 {
+        self.base
+            .saturating_add(self.at.elapsed().as_millis() as u64)
+            .min(MAX_ELAPSED_MS)
+    }
+}
+
 pub(super) fn duration_ms(value: &Value) -> Option<u64> {
     value.as_u64().filter(|n| *n <= MAX_ELAPSED_MS)
 }
@@ -78,11 +87,11 @@ impl ToolDecoder {
         let mut out = vec![];
         // Only running calls advance, so the rest of a long reply is not copied every second. A
         // rest says when it ends instead: it can last for hours, through which the reply then
-        // reports nothing, and no device saves or syncs it.
+        // reports nothing, and no device saves or syncs it. A call held back has not begun (`queue`).
         let running: Vec<_> = self
             .tools
             .iter()
-            .filter(|t| t.status == "running" && !t.is_rest())
+            .filter(|t| t.status == "running" && !t.is_rest() && !t.waiting)
             .cloned()
             .collect();
         for tool in running {

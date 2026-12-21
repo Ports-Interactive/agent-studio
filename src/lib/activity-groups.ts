@@ -626,6 +626,48 @@ const liveForms: Record<keyof typeof phrases, Forms> = {
   rest: ['Resting', 'Rested', 'Rest'],
   tool: ['Using', 'Used', ''],
 };
+// What a running form does, for a call Claude Code holds back until the calls before it in its
+// message end: Waiting to view, Waiting to run. A form that waits already reads as it is.
+const verbBases: Record<string, string> = {
+  Checking: 'check',
+  Choosing: 'choose',
+  Deleting: 'delete',
+  Drawing: 'draw',
+  Editing: 'edit',
+  Entering: 'enter',
+  Finding: 'find',
+  Generating: 'generate',
+  Listing: 'list',
+  Messaging: 'message',
+  Opening: 'open',
+  Pinning: 'pin',
+  Presenting: 'present',
+  Publishing: 'publish',
+  Reading: 'read',
+  Receiving: 'receive',
+  Releasing: 'release',
+  Replying: 'reply',
+  Reserving: 'reserve',
+  Resolving: 'resolve',
+  Resting: 'rest',
+  Running: 'run',
+  Saving: 'save',
+  Searching: 'search',
+  Starting: 'start',
+  Stopping: 'stop',
+  Unpinning: 'unpin',
+  Updating: 'update',
+  Using: 'use',
+  Viewing: 'view',
+  Watching: 'watch',
+  Working: 'work',
+  Writing: 'write',
+};
+export function waitingVerb(running: string): string {
+  const [first, ...rest] = running.split(' ');
+  const base = verbBases[first];
+  return base ? ['Waiting to', base, ...rest].join(' ') : running;
+}
 // Claude Code's other artifact actions, by their call's title, naming the artifact they act on.
 const artifactForms: Record<string, Forms> = {
   'List artifacts': ['Listing artifacts', 'Listed artifacts', 'Artifact list'],
@@ -718,6 +760,11 @@ const iconForms: Partial<Record<ToolIconKey, Forms>> = {
   workflow: ['Running workflow', 'Ran workflow', 'Workflow'],
   toolSearch: ['Searching tools for', 'Searched tools for', 'Tool search for'],
 };
+/** Every form a running call's row can read, so a test can tell that each has its waiting form. */
+export const runningForms = () =>
+  [liveForms, artifactForms, namedForms, iconForms].flatMap((table) =>
+    Object.values(table).map((forms) => forms![0]),
+  );
 
 const artifactForm = (visual: ToolVisual) =>
   visual.icon === 'artifact' && Object.hasOwn(artifactForms, visual.title)
@@ -757,7 +804,7 @@ export function liveAction(
     status === 'running' ? 0 : ['complete', 'background', 'left'].includes(status) ? 1 : 2;
   return {
     icon: visual.icon,
-    verb: forms[form],
+    verb: status === 'running' && tool.waiting ? waitingVerb(forms[0]) : forms[form],
     ...liveTarget(tool, kind, visual, options.folder),
   };
 }

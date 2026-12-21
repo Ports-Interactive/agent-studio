@@ -53,13 +53,19 @@ export function workflowAgent(provider?: ProviderId): WorkflowAgent {
     reasoning: reasoning.success && last.reasoning !== undefined ? reasoning.data : initial[chosen],
   };
 }
-/** Remembers the agent chosen for a workflow chat or step. */
-export function rememberWorkflowAgent(choice: Partial<WorkflowAgent> & { provider: ProviderId }) {
+/**
+ * Remembers what was chosen for a workflow chat or step. A model or reasoning chosen alone
+ * (`agent` false) leaves the agent workflows start with as it was.
+ */
+export function rememberWorkflowAgent(
+  choice: Partial<WorkflowAgent> & { provider: ProviderId },
+  agent = true,
+) {
   const saved = read();
   const before = saved.byProvider?.[choice.provider] ?? {};
   write({
     ...saved,
-    provider: choice.provider,
+    ...(agent ? { provider: choice.provider } : {}),
     byProvider: {
       ...saved.byProvider,
       [choice.provider]: {

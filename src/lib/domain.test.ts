@@ -5,7 +5,8 @@ import {
   restoreWorkspace,
   chatSettingsSchema,
   rememberAgent,
-  rememberSettings,
+  rememberModel,
+  rememberReasoning,
   settingsFor,
   type Conversation,
 } from './domain';
@@ -108,7 +109,7 @@ describe('portable conversation state', () => {
     // Antigravity's plans list different models, so none is named for every account.
     for (const provider of ['codex', 'claude', 'gemini'] as const)
       expect(settingsFor(preferences, provider)).toMatchObject({ model: '', reasoning: '' });
-    rememberSettings(preferences, {
+    rememberModel(preferences, {
       ...settingsFor(preferences, 'gemini'),
       model: 'gemini-4-hydrogen',
       reasoning: 'low',
@@ -124,9 +125,9 @@ describe('portable conversation state', () => {
   it('remembers the model per provider and reasoning per provider/model without changing chats', () => {
     const workspace = initialWorkspace();
     const settings = settingsFor(workspace.preferences);
-    rememberSettings(workspace.preferences, { ...settings, model: 'model-a', reasoning: 'high' });
-    rememberSettings(workspace.preferences, { ...settings, model: 'model-b', reasoning: 'low' });
-    rememberSettings(workspace.preferences, {
+    rememberModel(workspace.preferences, { ...settings, model: 'model-a', reasoning: 'high' });
+    rememberModel(workspace.preferences, { ...settings, model: 'model-b', reasoning: 'low' });
+    rememberModel(workspace.preferences, {
       ...settings,
       provider: 'claude',
       model: 'model-a',
@@ -148,18 +149,31 @@ describe('portable conversation state', () => {
     expect(settings.model).toBe('');
     expect(settings.reasoning).toBe('');
   });
+  it('keeps the model new chats start with when a reasoning is chosen on another model', () => {
+    const preferences = initialWorkspace().preferences;
+    const claude = settingsFor(preferences, 'claude');
+    rememberModel(preferences, { ...claude, model: 'opus', reasoning: 'max' });
+    // A level chosen in a chat on Sonnet is Sonnet's, and new chats stay on Opus.
+    rememberReasoning(preferences, { ...claude, model: 'sonnet', reasoning: 'low' });
+    expect(settingsFor(preferences, 'claude')).toMatchObject({ model: 'opus', reasoning: 'max' });
+    expect(preferences.reasoningByProvider.claude?.sonnet).toBe('low');
+    rememberModel(preferences, { ...claude, model: 'sonnet', reasoning: 'low' });
+    expect(settingsFor(preferences, 'claude')).toMatchObject({ model: 'sonnet', reasoning: 'low' });
+    expect(preferences.reasoningByProvider.claude?.opus).toBe('max');
+  });
   it('starts new chats with the agent and account last chosen', () => {
     const workspace = initialWorkspace();
     const chosen = crypto.randomUUID();
     const other = crypto.randomUUID();
     rememberAgent(workspace.preferences, { provider: 'codex', connectionId: other });
     rememberAgent(workspace.preferences, { provider: 'claude', connectionId: chosen });
-    // A reply or a model change in a chat on another account keeps that choice.
-    rememberSettings(workspace.preferences, {
+    // A model chosen in a chat on another account keeps that choice.
+    const elsewhere = {
       ...settingsFor(workspace.preferences, 'claude'),
       connectionId: crypto.randomUUID(),
       model: 'sonnet',
-    });
+    };
+    rememberModel(workspace.preferences, elsewhere);
     // Choosing an agent without an account keeps the account remembered for it.
     rememberAgent(workspace.preferences, { provider: 'claude' });
     const restored = restoreWorkspace(JSON.parse(JSON.stringify(workspace)));

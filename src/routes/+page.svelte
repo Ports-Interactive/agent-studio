@@ -159,7 +159,8 @@
     messageSchema,
     messageText,
     settingsFor,
-    rememberSettings,
+    rememberModel,
+    rememberReasoning,
     rememberAgent,
     type ChatSettings,
     type Reasoning,
@@ -2908,16 +2909,20 @@
       : []),
   ]);
   const reasoningChosen = $derived(persistent ? persistentStop : selectedSettings.reasoning);
-  // A chat keeps the level it had, which new chats go on starting with.
+  // A level chosen is what new chats on the chat's model start with. Persistent is never
+  // remembered: new chats start at the level chosen before it.
   function chooseReasoning(value: string) {
+    if (value === persistentStop) {
+      changeSettings({ ...selectedSettings, persistent: true });
+      return;
+    }
     changeSettings(
-      value === persistentStop
-        ? { ...selectedSettings, persistent: true }
-        : {
-            ...selectedSettings,
-            reasoning: value as Reasoning,
-            ...(persistent ? { persistent: false } : {}),
-          },
+      {
+        ...selectedSettings,
+        reasoning: value as Reasoning,
+        ...(persistent ? { persistent: false } : {}),
+      },
+      'reasoning',
     );
   }
   const recent = $derived(
@@ -6851,7 +6856,7 @@
       void refreshModels(true);
   }
   // A new chat never starts on a model its account's list leaves out (`unlistedModel`): it takes
-  // CLI default, which this device then remembers in place of that model.
+  // CLI default, while this device keeps the model chosen for the accounts that list it.
   function leaveUnlistedModel() {
     if (!active && unlistedModel(models, selectedSettings.provider, selectedSettings.model))
       changeSettings({ ...selectedSettings, model: '', reasoning: '' });
@@ -7056,8 +7061,12 @@
       ? `${persistentName} reasoning for the next reply.`
       : `This model has no ${persistentName} reasoning.`;
   }
-  // `chosen` marks an agent or account the user picked, which new chats then start with.
-  function changeSettings(settings: ChatSettings, remember = true, chosen = false) {
+  // `picked` names what the user chose in the Agent, Model or Reasoning picker, which new chats
+  // then start with. Nothing else is remembered (requested 2026-12-20: "The app shouldn't update
+  // the last selected option (model and reasoning) just because I went to a chat with a different
+  // configuration (only my manual pick should matter)"): neither a chat's own settings as it is
+  // opened or sent in, nor Fast mode, Plan mode, instructions or what the app chooses by itself.
+  function changeSettings(settings: ChatSettings, picked?: 'agent' | 'model' | 'reasoning') {
     if (!loaded) return;
     // Only the next request's account, model, reasoning, Fast mode and Persistent mode may change
     // while a reply is running.
@@ -7080,19 +7089,27 @@
     )
       return;
     settingsRevision++;
-    if (workflowChat)
-      rememberWorkflowAgent({
-        provider: settings.provider,
-        connectionId: settings.connectionId ?? '',
-        model: settings.model,
-        reasoning: settings.reasoning,
-      });
-    else {
-      if (remember) rememberSettings(workspace.preferences, settings);
-      if (chosen) rememberAgent(workspace.preferences, settings);
-    }
+    if (workflowChat) {
+      // A model or reasoning chosen leaves the agent workflows start with as it was.
+      if (picked === 'agent')
+        rememberWorkflowAgent({
+          provider: settings.provider,
+          connectionId: settings.connectionId ?? '',
+        });
+      else if (picked)
+        rememberWorkflowAgent(
+          {
+            provider: settings.provider,
+            ...(picked === 'model' ? { model: settings.model } : {}),
+            reasoning: settings.reasoning,
+          },
+          false,
+        );
+    } else if (picked === 'agent') rememberAgent(workspace.preferences, settings);
+    else if (picked === 'model') rememberModel(workspace.preferences, settings);
+    else if (picked === 'reasoning') rememberReasoning(workspace.preferences, settings);
     // An account chosen for a new chat stays, whatever the accounts' usage.
-    if (chosen && !active) followBalance(false);
+    if (picked === 'agent' && !active) followBalance(false);
     if (active) {
       active.settings = settings;
       active.updatedAt = new Date().toISOString();
@@ -7132,8 +7149,7 @@
         instructions: selectedSettings.instructions,
         outputSchema: settings.provider === 'gemini' ? undefined : selectedSettings.outputSchema,
       },
-      true,
-      true,
+      'agent',
     );
   }
   function chooseAgent(value: string) {
@@ -7149,7 +7165,7 @@
       // next message on, also while a reply runs.
       if (!option.connectionId || !switchableConnections.some((c) => c.id === option.connectionId))
         return;
-      changeSettings({ ...selectedSettings, connectionId: option.connectionId }, true, true);
+      changeSettings({ ...selectedSettings, connectionId: option.connectionId }, 'agent');
       return;
     }
     if (!option.id.startsWith('connection:')) {
@@ -7168,8 +7184,7 @@
         instructions: selectedSettings.instructions,
         outputSchema: settings.provider === 'gemini' ? undefined : selectedSettings.outputSchema,
       },
-      true,
-      true,
+      'agent',
     );
   }
   // Connections opened for an account scrolls to it and marks it until the page is left, so
@@ -7194,12 +7209,15 @@
         '');
     // Codex refuses a model its Persistent mode, unlike a Fast tier it does not offer.
     const leaves = persistent && !chosen?.persistent;
-    changeSettings({
-      ...selectedSettings,
-      model,
-      reasoning,
-      ...(leaves ? { persistent: false } : {}),
-    });
+    changeSettings(
+      {
+        ...selectedSettings,
+        model,
+        reasoning,
+        ...(leaves ? { persistent: false } : {}),
+      },
+      'model',
+    );
   }
   // A chat started on a computer or in a folder is revealed in the sidebar and focused, unless
   // `reveal` is false, as when Move to history continues in the folder it left. `connectionId`
@@ -7315,10 +7333,9 @@
       if (location) collapsedGroups[`${computerKey}/${locationKey(location)}`] = false;
       void tick().then(() => composerInput?.focus());
     }
-    // Chat from Connections and `/new` name the agent and account to start with. An account
-    // balancing chooses is no choice of the user's to remember.
+    // Chat from Connections and `/new` name the agent and account to start with, never a model or
+    // reasoning. An account balancing chooses is no choice of the user's to remember.
     if (provider && !flow) {
-      rememberSettings(workspace.preferences, draftSettings);
       rememberAgent(
         workspace.preferences,
         draftBalanced ? { provider: draftSettings.provider } : draftSettings,
@@ -7414,8 +7431,8 @@
       locationPending = false;
       draftComputerId = locationComputerId(location);
       rememberLocation(workspace, location);
-      // Automatic computer defaults must not replace the user's remembered account elsewhere.
-      changeSettings(settings, sameComputer);
+      // What a computer gives the chat by itself is no choice of the user's to remember.
+      changeSettings(settings);
       const revision = settingsRevision;
       // The folder joins this device's recent ones; new connections belong to every device.
       if (workspace.fleet.connections.length !== connections) await persistSettings();
@@ -7436,8 +7453,7 @@
         const resolved = sameComputer
           ? selectedSettings
           : settingsAtLocation(selectedSettings, location);
-        if (JSON.stringify(resolved) !== JSON.stringify(selectedSettings))
-          changeSettings(resolved, sameComputer);
+        if (JSON.stringify(resolved) !== JSON.stringify(selectedSettings)) changeSettings(resolved);
       })().catch((e) => {
         notice = String(e);
       });
@@ -9426,7 +9442,6 @@
     void startReply(conversation, {
       now,
       modelName: selectedModelName(model, modelChoices(catalog, provider, model)),
-      remember: activeId === id,
       takeOver: {
         reply,
         wait: target.wait,
@@ -9758,7 +9773,6 @@
       ...(goal ? { goal } : {}),
       ...(review ? { review } : {}),
       created: isNewConversation,
-      remember: !bound,
       ...(bound?.mission ? { mission: bound.mission } : {}),
       ...(bound?.assistant ? { assistant: true } : {}),
     });
@@ -10032,8 +10046,8 @@
       withholdMessages(id);
     }
   }
-  // Answer the conversation's latest messages and follow the reply until it ends. A reply sent
-  // from the queue of a conversation that is not open leaves remembered choices unchanged.
+  // Answer the conversation's latest messages and follow the reply until it ends. No reply changes
+  // what new chats start with, which only a choice in a picker does (`changeSettings`).
   // A message that takes over a reply waiting for background work (`takeOver`) joins the
   // conversation only once the host confirms that reply handed over its process; until then it
   // stays queued, and a refusal leaves it there. A reply this computer ran on through a reload of
@@ -10045,7 +10059,6 @@
       modelName: string;
       compact?: boolean;
       created?: boolean;
-      remember?: boolean;
       takeOver?: { reply: Message; wait: number; user: Message; itemId: string };
       // The mission a workflow's orchestrator chat drives, which gives it the mission tools.
       mission?: { runId: string; role: 'orchestrator' };
@@ -10115,7 +10128,6 @@
           !!m.settings?.connectionId &&
           m.settings.connectionId !== responseSettings.connectionId,
       );
-    if (options.remember) rememberSettings(workspace.preferences, responseSettings);
     const placeholder: Message = resume ?? {
       id: assistantId,
       role: 'assistant',

@@ -1,5 +1,30 @@
 # Verification — 2026-09-08
 
+## A run's chats stay with it while the window waits for its store — 2026-12-21
+
+The user asked, with a screenshot of the sidebar's Active tab listing the 17 chats of the run "Art style pivot: 17 styles built by Astra 6.3 max", one per folder: "I had refreshed the app once and then when it loaded again it showed a lot of chats that I never started myself (they were from the workflow), can you investigate what happened there and fix it?"
+
+- Found:
+  - The screenshot is from 2026-12-18 at about 13:24 UTC, on the installed 1.5.9. Two replies running in it, 50m 4s and 1h 2m, are those that began at 12:34:02 and 12:21:34 that day. WebView2's history shows the page loading again at 13:23:18 in the same app session, and the user moved the 17 chats to History by hand from 13:24:44 to 13:25:09, seconds apart in the sidebar's order. The run had started them at 03:13 and no app start had put them away since.
+  - The page knows which chats are the workflows' only from the run summaries of the store it lists (`WorkflowClient.chats`). Until it has chosen a store and listed it, the page treats every run chat as the user's: listed in Active or History, with a composer, alerts and the pending count. 1.5.9 chose the relay's store only once the relay connection counted as made, which on this desktop came after reading the 1.8 GB sync checkpoint. Meanwhile it read this computer's own store, which holds nothing since everything moved to the relay. At 08:58 on 2026-12-21 the window's own `workflow_list` named every run but the two created after it, and the relay's copies of the chats and of the run were whole and unchanged since 2026-12-18.
+  - Development: the app waits up to 20 s at a start for the relay it is paired with to name its store, then reads its own. The window lists nothing while the app has yet to choose, and nothing the app's own store lacks while that store stands in for a relay that has not answered.
+  - Every chat a run started on this computer had a first message the workflow sent (`sentBy: 'workflow'`): 667 static steps, 61 dynamic workers and 12 orchestrators. The one orchestrator whose first message was the user's is the chat a dynamic workflow was started in. No chat outside the store's documents had such a first message.
+- Change:
+  - `WorkflowClient.settled`: the store in use has listed its documents since it was chosen, and it is not this computer's own standing in for the relay's. Until then the chats a workflow started (`workflowStarted`, from `+page.svelte`) and the chats the stores used before named (`previous`) count among `chats` and `isolated`, and are read-only. A store switch keeps what it left (`leaveStore`), and an unlisted store is listed at once rather than at the next 10 s look.
+  - The app tells its window `standIn` (`supervisor.rs`): it chose its own store while the relay it is paired with is unverified. Where the page runs the workflows itself, its own store stands in while the relay connection is still being made (`relayPending`).
+  - Once settled, the store's runs decide alone: a chat a workflow started that none names, such as one a run deleted with its chats kept leaves, is the user's, as before.
+- Tests:
+  - `tests/app-workflows.spec.ts`, over an app mock whose store answers name the store it says it reads: two chats of a run and one of a deleted run stay out of History while the app has yet to choose its store (24 of 27), and while its own store stands in. Once the relay's store lists the run, the deleted run's chat is listed (25) and the run's are not. Without the change History listed 27 at once.
+  - `tests/workflows.spec.ts`: where the window runs the workflows, the same three chats stay out while its relay connection keeps failing and its own store is listed, and the deleted run's chat is listed once a try finds no relay. Without the change that chat was listed at once.
+  - Rust `workflows/tests.rs`: `this_computer_s_store_stands_in_while_the_relay_it_is_paired_with_is_silent`, paired with a relay no poll reached, tells `standIn` once it reads its own store after the wait, and not once the relay names its store. The tests with no relay and with the relay's store assert it false.
+- Checked:
+  - `npm run check`; `npx vitest related` on the changed files and the tests that read them or the whole source (324 tests).
+  - The 11 specs that touch workflows, after `npm run build`, in Edge and WebKit: 185 of 188. Two WebKit tests that failed to load in 5 s passed alone. The third, the graph's right-click menus, failed at its first page load on the committed code too, once in two tries and twice in three with the change, then passed, while two other chats ran whole browser suites and the computer stayed at 100% CPU.
+  - `cargo fmt --all --check`, Clippy with warnings denied, and the core's `workflows::` tests (34, 1 opt-in ignored).
+  - A probe of 1.5.9's page in Edge with the 17 chats and the run's documents copied from the user's data: the chats stayed out of the lists once the run was in the store, and with it missing they were listed in History.
+- Not exercised: the native app; a phone's Viewer, which follows the same rule until the relay's store has listed.
+- Choices of mine, not confirmed: a workflow's chat known by its first message rather than by a new field the relay would strip until it is updated; a deleted run's kept chats yours once the store settled; a static workflow's assistant and the chat a dynamic workflow was started in, whose first messages are the user's, still listed until the store lists at a start; the app's sends still hearing an empty set from a standing-in store, as before.
+
 ## The page reaches the app through one interface API — 2026-12-21
 
 The user asked to work on ticket 11 of docs/RUST-MIGRATION.md: "One interface API", done when the page uses nothing else, and a test drives a chat from start to end through it without a window.

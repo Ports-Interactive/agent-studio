@@ -10,6 +10,14 @@
 //! the reply asks as its first request begins, at each of its first few while the answer is still
 //! the model's own window, at the first request after a compaction and at one another model
 //! answers. An answer runs to some 35 KB, too much to ask at every request of a long reply.
+//!
+//! A /compact reply makes no request of the conversation after its compaction, so it asks once
+//! the compaction is confirmed, and the CLI's count of what the compacted context holds is the
+//! reading it leaves (`measure`, requested 2026-12-20: "when it autocompacts it stops showing the
+//! context size"). The size Claude reports with the compaction (`post_tokens`) counts its summary
+//! alone: some 20K to 35K where the next request carried 65K to 110K, in the user's transcripts,
+//! while this count came within 3% of it (20,646 against 21,130 in a probe with Claude Code
+//! 2.1.353).
 
 use serde_json::Value;
 
@@ -40,6 +48,10 @@ pub struct Questions {
     /// A compaction completed since the last answer.
     compacted: bool,
     answer: Option<Answer>,
+    /// The question a /compact reply asked once its compaction completed, until it is answered.
+    measuring: Option<String>,
+    /// What the CLI counted in the compacted context, and the model it named, until taken.
+    measured: Option<(u64, Option<String>)>,
 }
 
 /// Model ids name the same model with or without a suffix such as `[1m]`.
@@ -81,12 +93,33 @@ impl Questions {
         if !due {
             return None;
         }
+        Some(self.question(turn))
+    }
+    /// The question to write once a /compact reply's compaction completed, unless the CLI refused
+    /// one or one waits for its answer: what the compacted context holds (`measured`).
+    pub fn measure(&mut self, turn: u64) -> Option<String> {
+        if self.refused || self.pending.is_some() {
+            return None;
+        }
+        let question = self.question(turn);
+        self.measuring.clone_from(&self.pending);
+        Some(question)
+    }
+    /// Whether the question `measure` wrote still waits for its answer.
+    pub fn measuring(&self) -> bool {
+        self.measuring.is_some()
+    }
+    /// What the CLI counted in the compacted context, with the model it named, once.
+    pub fn measured(&mut self) -> Option<(u64, Option<String>)> {
+        self.measured.take()
+    }
+    fn question(&mut self, turn: u64) -> String {
         self.asked += 1;
         self.compacted = false;
         let id = format!("{PREFIX}{turn}-{}", self.asked);
         let question = serde_json::json!({"type":"control_request","request_id":id,"request":{"subtype":"get_context_usage","detail":"summary"}});
         self.pending = Some(id);
-        Some(question.to_string())
+        question.to_string()
     }
     /// A compaction completed: the CLI may have raised the window it counts against.
     pub fn compacted(&mut self) {
@@ -104,6 +137,10 @@ impl Questions {
         };
         if self.pending.as_deref() == Some(id) {
             self.pending = None;
+        }
+        let measure = self.measuring.as_deref() == Some(id);
+        if measure {
+            self.measuring = None;
         }
         if value["response"]["subtype"] != "success" {
             self.refused = true;
@@ -127,6 +164,12 @@ impl Questions {
                 }),
             settling: body["autocompactSource"] == "model-default",
         };
+        if measure {
+            self.measured = body["totalTokens"]
+                .as_u64()
+                .filter(|total| *total > 0)
+                .map(|total| (total, answer.model.clone()));
+        }
         let reported = |answer: Option<&Answer>| {
             answer.and_then(|a| a.window.map(|window| (a.model.clone(), window)))
         };
@@ -262,5 +305,52 @@ mod tests {
         ));
         assert!(q.ask(&start("claude-opus-5-5"), 4).is_none());
         assert_eq!(q.of(opus), (None, None));
+    }
+
+    #[test]
+    fn a_compact_reply_measures_what_its_compaction_left() {
+        let mut q = Questions::default();
+        let question = q.measure(5).expect("asks once the compaction completed");
+        assert_eq!(
+            serde_json::from_str::<Value>(&question).unwrap()["request"]["subtype"],
+            "get_context_usage"
+        );
+        assert!(q.measuring());
+        // One question at a time.
+        assert!(q.measure(5).is_none());
+        assert!(q.ask(&start("claude-opus-5-5"), 5).is_none());
+        // The answer counts the whole context: system prompt, tools, memory and the summary.
+        assert!(q.answer(
+            &answer(&id(&question), serde_json::json!({"model":"claude-opus-5-5","totalTokens":70412,"rawMaxTokens":400000,"autoCompactThreshold":367000,"isAutoCompactEnabled":true,"autocompactSource":"experiment","apiUsage":null})),
+            None,
+        ));
+        assert!(!q.measuring());
+        assert_eq!(
+            q.measured(),
+            Some((70412, Some("claude-opus-5-5".to_string())))
+        );
+        assert_eq!(q.measured(), None);
+        assert_eq!(q.of(Some("claude-opus-5-5")), (Some(400000), Some(367000)));
+        // The answers to the questions requests ask are no count of the compacted context.
+        q.compacted();
+        let later = q.ask(&start("claude-opus-5-5"), 6).unwrap();
+        q.answer(
+            &answer(
+                &id(&later),
+                serde_json::json!({"totalTokens":71000,"rawMaxTokens":400000}),
+            ),
+            None,
+        );
+        assert_eq!(q.measured(), None);
+        // A CLI that refuses the question ends the wait without a count, and is not asked again.
+        let mut q = Questions::default();
+        let question = q.measure(7).unwrap();
+        q.answer(
+            &serde_json::json!({"type":"control_response","response":{"subtype":"error","request_id":id(&question),"error":"Unsupported control request"}}),
+            None,
+        );
+        assert!(!q.measuring());
+        assert_eq!(q.measured(), None);
+        assert!(q.measure(7).is_none());
     }
 }

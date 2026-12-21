@@ -666,7 +666,14 @@
         </div>
       {:else if group.kind === 'compaction'}
         {@const sizes = compactionTokens(group.compaction)}
-        <div class="compaction-entry" role="group" aria-label="Context compaction">
+        <div
+          class="compaction-entry"
+          role="group"
+          aria-label="Context compaction"
+          title={group.compaction.preTokens != null
+            ? `${group.compaction.preTokens.toLocaleString()} tokens before`
+            : undefined}
+        >
           {#if live && group.compaction.status === 'running'}<Spinner
               size={16}
             />{:else}<FoldVertical size={16} aria-hidden="true" />{/if}

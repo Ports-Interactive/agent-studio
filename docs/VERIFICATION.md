@@ -12,6 +12,23 @@ The user asked to work on ticket 10 of docs/RUST-MIGRATION.md: "Settings out of 
 - Not exercised: macOS and Linux, whose webviews take the same script; a downgrade to an earlier release, which reads WebView2's copies as they were at the update.
 - Choices of mine, not confirmed: settings kept by name as the page's text rather than as typed fields; WebView2's copies left in place after the copy; the three hand-offs between pages of one run left in WebView2's storage; a failed save asked again after 1 s, doubling up to a minute; a file this version cannot understand counted as nothing kept, so that the next copy replaces it.
 
+## A compaction is one quiet row, the meter keeps its size, and a live one is green — 2026-12-20
+
+The user asked, with a screenshot of an idle compaction (its notice, then a whole Fable 5.2 reply with Work history, **Context compacted · 370.480 tokens before → 25.294 after**, the answer "Context compacted.", a footer of times, usage and Files edited 0, and Fork from here): "I feel currently the auto compact looks weird and off from the rest (too much information and a complete separated area), can you improve the UI/UX of it? Also when it autocompacts it stops showing the context size, and additionally make the "live" compact back to green, only the auto idle compaction should be gray".
+
+- Found:
+  - A `/compact` reply rendered as any reply: heading, a Work history of its startup notes and the compact `SessionStart` hook, Agent Studio's stand-in answer, the footer and Fork; an idle one had a notice row above it besides.
+  - `contextFor` read no `/compact` reply, from the moment one began, and a Claude `/compact` makes no request after its compaction, so the meter said Not measured yet until the next message.
+  - Claude's `post_tokens`, shown as the size after, counts the summary alone: in 40 compactions of the user's transcripts it said 14K to 41K where the next request carried 60K to 111K. A Haiku probe through the installed Claude Code 2.1.353 (about $0.01): after `/compact`, `post_tokens` 7,518, `get_context_usage`'s `totalTokens` 20,646, and the next request 21,130.
+  - The 2026-12-16 change had made the heading's Compacting context and the sidebar's `CompactingMark` grey for every compaction.
+- Change:
+  - `CompactionRow.svelte` in place of the reply: icon, Compacting context… with its time, Context compacted or Compacted while idle with **370.5K → 70.4K tokens**, Compaction stopped, not confirmed, or failed with the provider's words and Retry, then a hairline on to the edge; when, why, exact counts and duration on hover. The idle `/compact` itself shows nothing (`absorbed`).
+  - After a confirmed compaction a Claude `/compact` reply asks `get_context_usage` once and waits at most 5 s (`measure` in `compact_window.rs`, `MEASURE_GRACE` in `runner.rs`), and records `totalTokens` as its reading with its window, without a cache. `contextFor` keeps the earlier reading while a compaction runs and reads a `/compact` reply's reading taken after it. Sizes read as the meter's (`compactionTokens`), and the size after is never `postTokens`.
+  - Live compaction in the accent again, heading and sidebar mark; Agent Studio's idle compaction grey, its row's mark and running time too. A `/compact` reply marks its row from its start (`compactingNow`).
+- Checked: the core's protocol, compaction window and runner tests (161, the fixture CLI now answering after a `/compact`, which the reply records as 21,130 against 400K and 367K); `npm run check`; `npx vitest related` on the changed files (1,136 tests) with the tests that read the source; `compaction.spec.ts`, `idle-compact.spec.ts` and `sidebar-motion.spec.ts` in Edge and WebKit (22); close-ups at 2× in dark and light of the idle row running and done, the user's `/compact` running and both sidebar rows; none of the 102 `/compact` replies saved in the user's chats holds a reading, so none shows an old one.
+- Not exercised: a real idle compaction in the native app; Codex, whose `/compact` reply still leaves no reading until the next reply.
+- Choices of mine, not confirmed: the row's form, a hairline to the edge rather than a centred division; Compacted while idle, with the reason on hover; no time, cost or Fork on a finished row; Work history's markers naming the compacted size alone; the 5 seconds; the idle row's running time grey as well.
+
 ## New chats keep the model and reasoning last chosen — 2026-12-20
 
 The user asked: "The app shouldn't update the last selected option (model and reasoning) just because I went to a chat with a different configuration (only my manual pick should matter)".

@@ -1248,6 +1248,10 @@ const FOLLOW_UP_GRACE: Duration = if cfg!(test) {
 } else {
     Duration::from_secs(15)
 };
+/// How long a /compact reply waits, once its compaction is confirmed, for the CLI's count of what
+/// the compacted context holds (`Decoder::measure_compacted`), which it answers in milliseconds
+/// from its own state. A CLI that does not answer by then ends the reply without that reading.
+const MEASURE_GRACE: Duration = Duration::from_secs(5);
 /// Asks the CLI to end its turn in-band, so that it stays usable for the next reply.
 async fn interrupt(process: &mut crate::pool::Process, id: &str) -> std::io::Result<()> {
     let line = format!("{{\"type\":\"control_request\",\"request_id\":\"{id}\",\"request\":{{\"subtype\":\"interrupt\"}}}}\n");
@@ -1411,6 +1415,11 @@ async fn take_turn(
     let follow_up_deadline = tokio::time::sleep(FOLLOW_UP_GRACE);
     tokio::pin!(follow_up_deadline);
     let mut awaiting_follow_up = false;
+    // A /compact reply asks what its compaction left before it ends (`MEASURE_GRACE`): asked,
+    // then over once answered, refused or out of time.
+    let measure_deadline = tokio::time::sleep(MEASURE_GRACE);
+    tokio::pin!(measure_deadline);
+    let (mut measure_asked, mut measure_over) = (false, false);
     let mut steering: HashMap<String, crate::providers::steering::Delivery> = HashMap::new();
     // What other chats write to this one, which it reads at once while it only waits, and the id of
     // such a message handed to the idle CLI until the CLI replays it, having taken it.
@@ -1447,7 +1456,8 @@ async fn take_turn(
                 }
                 if let Some(watch) = &process.background { watch.tick(); }
             }
-            _ = cancel.cancelled(), if !interrupting => {
+            // The compaction it confirmed stands: Stop waits the moment its count takes.
+            _ = cancel.cancelled(), if !interrupting && !(measure_asked && !measure_over) => {
                 if let Some(q) = &questions { q.close(); }
                 if let Some(q) = &questions { q.elicitation.close(); }
                 if let Some(q) = &questions { q.workflow.close(); }
@@ -1486,6 +1496,11 @@ async fn take_turn(
                 awaiting_follow_up = false;
                 input_lifetime.awaited.release();
                 turn_ended = prompt_replayed;
+            }
+            _ = &mut measure_deadline, if measure_asked && !measure_over => {
+                // The CLI did not count the compacted context: the reply ends without it.
+                measure_over = true;
+                turn_ended = true;
             }
             Some(delivery) =async { match answer_rx { Some(rx) => rx.recv().await, None => std::future::pending().await } }, if !interrupting => {
                 let result = if stdin_open && questions.as_ref().unwrap().can_deliver(&delivery) {
@@ -1841,6 +1856,11 @@ async fn take_turn(
                 handed = Some(id);
             }
         }
+        // The CLI counted the compacted context, or refused to: the /compact reply ends now.
+        if measure_asked && !measure_over && !decoder.measuring() {
+            measure_over = true;
+            turn_ended = true;
+        }
         if turn_ended {
             if let Some(q) = &questions {
                 q.close();
@@ -1880,6 +1900,31 @@ async fn take_turn(
                     if !decoder.compactions.completed() {
                         process.healthy = false;
                         break Err("Claude ended without confirming compaction. The conversation was preserved.".into());
+                    }
+                    // No request follows the compaction in its own reply, so the reply asks the
+                    // CLI what the compacted context holds, the reading it leaves.
+                    if !measure_asked {
+                        measure_asked = true;
+                        let question = decoder.measure_compacted(process.turns + 1);
+                        let asked = match question {
+                            Some(question) => process
+                                .stdin
+                                .write_all(format!("{question}\n").as_bytes())
+                                .await
+                                .is_ok(),
+                            None => false,
+                        };
+                        if asked {
+                            measure_deadline
+                                .as_mut()
+                                .reset(tokio::time::Instant::now() + MEASURE_GRACE);
+                            continue;
+                        }
+                        measure_over = true;
+                    }
+                    // Another line ended a turn meanwhile: the count is still due.
+                    if !measure_over {
+                        continue;
                     }
                     if let Some(channel) = channel {
                         let _ = channel.send(RunEvent::Text {

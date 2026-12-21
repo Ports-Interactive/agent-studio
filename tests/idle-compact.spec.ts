@@ -91,6 +91,18 @@ test('an idle Claude chat compacts before its prompt cache expires, without an a
   expect(request.messages.at(-1)).toEqual({ role: 'user', text: '/compact' });
   // The chat still waits for its reader, so the pending count stays as it was.
   expect(await page.evaluate(() => localStorage.getItem('test-badge-count'))).toBe('1');
+  // Its row shows the compaction in grey, mark and time, since no reply of the user's is at work
+  // (requested 2026-12-20: "only the auto idle compaction should be gray").
+  const muted = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement('span'));
+    probe.style.color = 'var(--text-muted)';
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  const row = page.locator('.conversation-item').first();
+  await expect(row.locator('.conversation-compacting')).toHaveCSS('color', muted);
+  await expect(row.locator('span.conversation-running')).toHaveCSS('color', muted);
   await page.evaluate(() => {
     const w = window as any;
     w.emitCapability({
@@ -103,6 +115,16 @@ test('an idle Claude chat compacts before its prompt cache expires, without an a
         preTokens: 250000,
         postTokens: 9000,
       },
+    });
+    // What the compacted context holds, as the CLI counts it once the reply asks.
+    w.emitCapability({
+      kind: 'usage',
+      revision: 1,
+      scope: 'reply',
+      contextInput: 31000,
+      model: 'claude-opus-5-5',
+      compactWindow: 400000,
+      compactAt: 367000,
     });
     w.emitCapability({ kind: 'text', text: 'Context compacted.' });
     w.finishCapabilities('complete');
@@ -123,13 +145,20 @@ test('an idle Claude chat compacts before its prompt cache expires, without an a
     ['assistant', true, true],
   ]);
 
-  // The chat shows Agent Studio's own compaction, never as a message of the user's.
+  // The chat shows Agent Studio's own compaction as one grey row, never as a message of the
+  // user's nor as a reply with a heading, answer and footer (requested 2026-12-20).
   await settings.click();
-  const note = page.locator('.message.continued');
-  await expect(note).toHaveText('Compacted before the prompt cache expired');
-  await expect(note.getByRole('button', { name: 'Rewind here' })).toHaveCount(0);
+  const compaction = page.getByLabel('Context compaction');
+  await expect(compaction).toHaveText('Compacted while idle · 250K → 31K tokens');
+  await expect(compaction).toHaveAttribute('title', /Compacted before the prompt cache expired/);
+  await expect(compaction).toHaveCSS('color', muted);
+  await expect(page.locator('.message.absorbed')).toBeHidden();
+  await expect(page.locator('.message.continued')).toHaveCount(0);
   await expect(page.locator('.message.user')).toHaveCount(1);
-  await expect(page.getByLabel('Context compaction')).toContainText('Context compacted');
+  // The meter shows what the compacted context holds, rather than nothing until the next message.
+  await expect(page.getByRole('button', { name: /Show context usage details/ })).toContainText(
+    '31K / 400K',
+  );
   await page.screenshot({ path: 'artifacts/idle-compact/compacted.png' });
   // Nothing was cached after the compaction, so nothing compacts again.
   await page.getByRole('button', { name: /Show context usage details/ }).click();

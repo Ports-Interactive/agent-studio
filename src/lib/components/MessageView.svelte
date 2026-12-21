@@ -13,7 +13,6 @@
     AppWindow,
     Mail,
     ExternalLink,
-    FoldVertical,
     ShipWheel,
     TimerReset,
     Workflow,
@@ -54,7 +53,7 @@
   import ToolActivity from './ToolActivity.svelte';
   import { closingComment, replyParts } from '$lib/activity-groups';
   import { placedSteering } from '$lib/steering';
-  import { compactionLabel, compactionTokens } from '$lib/compaction';
+  import CompactionRow from './CompactionRow.svelte';
   import ReplyFooter from './ReplyFooter.svelte';
   import ImageAttachments from './ImageAttachments.svelte';
   import type { BackgroundRun } from '$lib/background-work';
@@ -266,6 +265,8 @@
   });
   // A steer, or a message of the agent's, nothing has followed yet: the reply is about to go on.
   const steered = $derived(parts.length > 1 && !parts.at(-1)!.entries.length);
+  // A /compact reply is one row of its own (CompactionRow.svelte).
+  const compaction = $derived(message.role === 'assistant' && !!message.compact);
   // The first part that shows, which opens the reply.
   const opening = $derived(
     parts.findIndex(
@@ -396,10 +397,8 @@
   const waiting = $derived(heldForAnswer(message));
   // Its agent rests between two checks, until something is due or a message wakes it.
   const rest = $derived(restsNow(message));
-  // A /compact reply, or one whose latest compaction runs, compacts its context now.
-  const compacting = $derived(
-    !!message.compact || message.compactions?.at(-1)?.status === 'running',
-  );
+  // Its latest compaction runs: it compacts its context now, a reply at work.
+  const compacting = $derived(message.compactions?.at(-1)?.status === 'running');
   // It waits for nothing a card names and for no answer, so its heading says what it does.
   const free = $derived(!waiting && !hold && !arriving);
   function linkClick(event: MouseEvent) {
@@ -493,17 +492,6 @@
 
 <!-- What a reply shows after its work: its answer and everything that came with it. -->
 {#snippet outcome()}
-  <!-- A /compact reply is its compaction; any other reply's are entries of its work above. -->
-  {#if message.compact && message.compactions?.length}
-    <div class="compaction-history" aria-label="Context compaction">
-      {#each message.compactions as item (item.id)}
-        {@const sizes = compactionTokens(item)}
-        <p role="status">
-          {compactionLabel(item, message.status)}{#if sizes}<span>{` · ${sizes}`}</span>{/if}
-        </p>
-      {/each}
-    </div>
-  {/if}
   {#if structured && text}
     <div class="prose" aria-label="Structured output">
       <pre><code class="hljs language-json">{#if jsonHighlight}{@html jsonHighlight.html}{:else}{text}{/if}</code></pre>
@@ -698,7 +686,9 @@
     !message.senders &&
     !message.fromWork}
   class:continued={message.role === 'user' &&
-    (message.sentBy === 'limit' || !!message.idleCompact || !!message.fromWork || ended.length > 0)}
+    (message.sentBy === 'limit' || !!message.fromWork || ended.length > 0)}
+  class:compaction
+  class:absorbed={message.role === 'user' && !!message.idleCompact}
   class:entering={fresh(message.createdAt)}
   data-testid="message"
   data-message-id={message.id}
@@ -724,10 +714,8 @@
       <TimerReset size={13} aria-hidden="true" />Continued after the usage limit reset
     </p>
   {:else if message.role === 'user' && message.idleCompact}
-    <!-- The /compact Agent Studio sent while the chat was idle (src/lib/idle-compact.ts). -->
-    <p class="reply-switch">
-      <FoldVertical size={13} aria-hidden="true" />Compacted before the prompt cache expired
-    </p>
+    <!-- The /compact Agent Studio sent while the chat was idle (src/lib/idle-compact.ts), which
+         the row of its reply tells of (CompactionRow.svelte). -->
   {:else if message.role === 'user' && message.fromWork}
     <!-- What began a turn the chat's CLI took by itself for its background work, which its agent
          answers below (src/lib/peer-replies.ts). -->
@@ -801,6 +789,13 @@
           ><Rewind size={13} />Rewind here</button
         >
       </div>{/if}
+  {:else if compaction}
+    <CompactionRow
+      {message}
+      problem={limit?.text}
+      retry={canRetry && !message.workflowDefinition ? retry : undefined}
+      {retryDisabled}
+    />
   {:else}
     <!-- The reply's work divides where the user steered it: each steer stands between two parts
          as a message of the user's own, and the reply goes on below it under its own heading. It
@@ -895,23 +890,13 @@
       opacity: 1;
     }
   }
-  .compaction-history {
-    margin: 8px 0;
-    font-size: var(--text-sm);
-    color: var(--text-muted);
+  /* A /compact reply is one quiet row between the messages around it. */
+  .message.compaction {
+    padding: 8px 0 14px;
   }
-  .compaction-history p {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 4px 0;
-    color: inherit;
-  }
-  .compaction-history p::before {
-    content: '';
-    flex: 0 0 14px;
-    height: 1px;
-    background: var(--border-strong);
+  /* The idle chat's /compact is told by the row of its reply. */
+  .message.absorbed {
+    display: none;
   }
   /* A steer is a message of the user's own between two parts of the reply: their bubble at the
      right edge of the conversation, marked as a steer above it. */

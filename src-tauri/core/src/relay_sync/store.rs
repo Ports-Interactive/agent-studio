@@ -76,8 +76,9 @@ fn save(
             .map_err(|_| "Cannot read the saved workspace")?
         {
             Found::Listed(listed) => listed,
-            // A computer that never saved a workspace starts one with what the sync takes in.
-            Found::Nothing => crate::chat_files::Listed::empty(super::initial_index()),
+            // A computer that never saved a workspace starts one with what the sync takes in, but
+            // not one whose list is gone beside its chats (`fresh_list`).
+            Found::Nothing => crate::workspace_file::fresh_list(root)?,
             Found::Whole => return Err("Cannot read the saved workspace".into()),
         };
         let entries: HashMap<&str, &crate::chat_files::Entry> = listed
@@ -224,7 +225,8 @@ fn save(
             .map(|id| (*id, texts.get(*id).map(|text| &**text)))
             .collect();
         let index = crate::workspace_file::index_of(Value::Object(index))?;
-        crate::workspace_file::save(root, held, &index, &chats)?;
+        // A window reading the chats as it opens goes on, as with a reply's record (reply_record.rs).
+        crate::workspace_file::save_keeping_reads(root, held, &index, &chats)?;
         // Each interface builds on what it holds, until it takes these.
         let mut views = views.lock().map_err(|_| "Sync state failed")?;
         for view in views.others(None) {

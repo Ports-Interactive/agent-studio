@@ -158,6 +158,15 @@ pub async fn connect(
     Ok(())
 }
 
+/// Whether this app holds a pairing that `resume` restores, its service's or one this computer
+/// saved, restored yet or not: until it is, what the app finds here may be only a stand-in for what
+/// the relay holds (workflows/supervisor.rs).
+pub fn restorable(identifier: &str, environment: &str) -> bool {
+    crate::server::pairing().is_some()
+        || credentials::load(&credentials::target(identifier, environment))
+            .is_ok_and(|saved| saved.is_some())
+}
+
 pub async fn resume(
     state: &Relay,
     identifier: &str,

@@ -627,6 +627,78 @@ async fn a_restart_reads_only_what_moved_since_its_checkpoint() {
     let _ = Path::new("");
 }
 
+/// The app started again on its data folder, paired with `relay`.
+async fn started_again(app: &App, relay: &Relay) -> App {
+    let restarted = App::headless(app.path().app_local_data_dir().unwrap().as_path());
+    crate::manage_states(&restarted);
+    let environment = crate::profiles::installation(&restarted).unwrap().id;
+    restarted
+        .state::<crate::relay::Relay>()
+        .pair_unsaved(&relay.url, TOKEN, &environment)
+        .await
+        .unwrap();
+    restarted
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workspace_whose_list_is_gone_deletes_no_chat() {
+    let relay = Relay::start().await;
+    let ids: Vec<String> = (1..=3)
+        .map(|n| format!("a0000000-0000-4000-8000-00000000000{n}"))
+        .collect();
+    let chats: Vec<Value> = ids.iter().map(|id| chat(id, "Chat", vec![])).collect();
+    let desktop = Computer::new(&relay, &chats).await;
+    desktop.sync_all().await;
+    let root = desktop.app.path().app_local_data_dir().unwrap();
+    // The list goes while the chats' files and the checkpoint stay, as a restore cut short leaves
+    // them: no window opens such a workspace, and neither the sync nor anything else of the app
+    // writes a list over the chats or takes them for deleted.
+    std::fs::remove_file(root.join("workspace.json")).unwrap();
+    let restarted = started_again(&desktop.app, &relay).await;
+    let refused = poll(&restarted, false).await.unwrap_err();
+    assert!(refused.contains("workspace.json is missing"), "{refused}");
+    let registered = crate::with_workspace(&restarted, |root, held| {
+        workspace_file::change_own(root, held, None, |_, index| {
+            let mut index = index.clone();
+            index.insert("lastAgent".into(), "claude".into());
+            Ok(workspace_file::Edited {
+                text: None,
+                index: Some(index),
+            })
+        })
+    });
+    assert!(registered.is_err());
+    let new = "a0000000-0000-4000-8000-000000000009";
+    let added = crate::with_workspace(&restarted, |root, held| {
+        workspace_file::add(root, held, new, chat(new, "New", vec![]).to_string())
+    });
+    assert!(added.is_err());
+    assert!(!root.join("workspace.json").exists());
+    assert!(WORKSPACE.holds_files(&root));
+    assert_eq!(relay.held.lock().unwrap().chats.len(), 3);
+    // With the chats' files gone too, the checkpoint left names chats this computer no longer
+    // holds: they are taken in again, as a new computer takes them, and none is deleted.
+    std::fs::remove_dir_all(root.join("chats")).unwrap();
+    let again = started_again(&desktop.app, &relay).await;
+    for _ in 0..10 {
+        if poll(&again, true).await.unwrap().left == 0 {
+            break;
+        }
+    }
+    assert_eq!(relay.held.lock().unwrap().chats.len(), 3);
+    let taken = crate::with_workspace(&again, workspace_file::read_whole)
+        .unwrap()
+        .unwrap();
+    let mut held: Vec<&str> = taken["conversations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|chat| chat["id"].as_str().unwrap())
+        .collect();
+    held.sort_unstable();
+    assert_eq!(held, ids);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_upload_refused_for_another_devices_goes_out_with_the_next_poll() {
     let relay = Relay::start().await;
@@ -734,6 +806,49 @@ async fn a_change_the_window_builds_on_a_copy_the_sync_replaced_keeps_both() {
     desktop.sync().await;
     phone.sync().await;
     assert_eq!(phone.chat(CHAT), Some(saved));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conflict_copy_of_a_window_s_change_stays_through_its_next_one() {
+    let relay = Relay::start().await;
+    let first = chat(
+        CHAT,
+        "Plan",
+        vec![message(ASK, "user", "Do it", "complete")],
+    );
+    let other_id = "a0000000-0000-4000-8000-000000000002";
+    let other = chat(other_id, "Other", vec![]);
+    let desktop = Computer::new(&relay, &[first.clone(), other.clone()]).await;
+    let phone = Computer::new(&relay, &[]).await;
+    desktop.sync_all().await;
+    phone.sync_all().await;
+    desktop
+        .app
+        .state::<Sync>()
+        .views
+        .lock()
+        .unwrap()
+        .of(WINDOW)
+        .opened();
+    // The phone edits the message, and the desktop's sync saves that.
+    let mut there = first.clone();
+    there["messages"][0]["blocks"][0]["text"] = "Do it later".into();
+    phone.change(&[there, other.clone()]);
+    phone.sync().await;
+    desktop.sync().await;
+    // The desktop's window, which holds the chat as it read it, edits the same message otherwise:
+    // both stand, the window's as a conflict copy.
+    let mut here = first.clone();
+    here["messages"][0]["blocks"][0]["text"] = "Do it now".into();
+    desktop.change(&[here.clone(), other.clone()]);
+    assert_eq!(desktop.saved().len(), 3);
+    // Its next change, of the other chat, whose order cannot name the conflict copy it has yet to
+    // take, keeps that copy.
+    let mut renamed = other.clone();
+    renamed["title"] = "Renamed".into();
+    desktop.change(&[here, renamed]);
+    assert_eq!(desktop.saved().len(), 3, "the conflict copy stays");
+    assert_eq!(desktop.chat(other_id).unwrap()["title"], "Renamed");
 }
 
 /// The relay itself (relay/server.ts), started with node from the repository's root for a test.

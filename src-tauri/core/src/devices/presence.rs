@@ -203,17 +203,31 @@ pub(super) async fn beat(app: &App, asked: bool) -> Result<Vec<Value>, String> {
     checks::look(app);
     // An app that is quitting takes no more work: what it leaves is another start's, if one comes
     // before the relay gives up on it. The relay hands each request over once, so an answer that
-    // takes long is waited for, beside the heartbeats that follow.
+    // takes long is waited for, on a task of its own, beside the heartbeats that follow: awaited
+    // here, it held them back, and the relay took this computer for gone.
     if !crate::sends::paused(app) {
-        if let Ok(_one) = devices.taking.try_lock() {
-            let (status, work) = ask(app, link, "GET", "v1/jobs", None).await?;
-            if status != 200 {
-                return Err(reason(status, &work));
+        let app = app.clone();
+        crate::runtime::spawn(async move {
+            let devices = app.state::<Devices>();
+            let Ok(_one) = devices.taking.try_lock() else {
+                return;
+            };
+            if crate::sends::paused(&app) {
+                return;
             }
-            if let Value::Array(work) = work {
-                jobs::begin(app, link, work);
-            }
-        }
+            let taken = async {
+                let (status, work) = ask(&app, link, "GET", "v1/jobs", None).await?;
+                if status != 200 {
+                    return Err(reason(status, &work));
+                }
+                if let Value::Array(work) = work {
+                    jobs::begin(&app, link, work);
+                }
+                Ok(())
+            };
+            // A panic ends this taking alone, with its report (panics.rs).
+            let _ = crate::panics::caught(taken).await;
+        });
     }
     Ok(peers)
 }

@@ -96,6 +96,9 @@ pub struct Ask {
     pub workflow_assistant: bool,
     #[serde(default)]
     pub rewound: bool,
+    /// The settings the reply runs with, as the interface held them when its user sent the message.
+    #[serde(default)]
+    pub settings: Option<Value>,
 }
 
 /// What became of it.
@@ -160,6 +163,7 @@ pub async fn send(app: &App, interface: u64, ask: Ask) -> Result<Answer, String>
         mission: ask.mission,
         assistant: ask.workflow_assistant,
         rewound: ask.rewound,
+        settings: ask.settings,
         ..Letter::default()
     };
     let by = chats::By::Interface(interface);

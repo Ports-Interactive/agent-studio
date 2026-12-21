@@ -39,6 +39,10 @@ export function createChangeMarks(
   // What the sync under way took and has neither published nor handed back yet, which still
   // counts as changed here (`pending`).
   let publishing: ChangeSet | undefined;
+  // What saves took to write and have not written yet, queued behind other work or under way,
+  // which still counts as unsaved to a read that would put the app's copy of a conversation or of
+  // the settings in place of this device's (`takeForSave`).
+  const writing = new Set<{ chats: Set<string> | undefined; index: boolean }>();
   return {
     /**
      * A conversation changed here, or every conversation when none is named. `messageId` names
@@ -109,13 +113,17 @@ export function createChangeMarks(
     unsaved(): boolean {
       return index || !unsaved || unsaved.size > 0;
     },
-    /** Whether the next save has the workspace beside its conversations to write. */
+    /** Whether a save has yet to write the workspace beside its conversations. */
     unsavedIndex(): boolean {
-      return index;
+      return index || [...writing].some((taken) => taken.index);
     },
-    /** Whether the next save has this conversation to write. */
+    /** Whether a save has yet to write this conversation. */
     unsavedChat(id: string): boolean {
-      return !unsaved || unsaved.has(id);
+      return (
+        !unsaved ||
+        unsaved.has(id) ||
+        [...writing].some((taken) => !taken.chats || taken.chats.has(id))
+      );
     },
     /** Takes the conversations the next save must send; `undefined` asks for all of them. */
     takeUnsaved(): Set<string> | undefined {
@@ -123,6 +131,17 @@ export function createChangeMarks(
       unsaved = new Set();
       index = false;
       return pending;
+    },
+    /**
+     * Takes what the next save writes, as `takeUnsaved` does, which counts as unsaved until
+     * `written` says that save ended, however long it waits behind other work.
+     */
+    takeForSave(): { chats: Set<string> | undefined; written: () => void } {
+      const taken = { chats: unsaved, index };
+      writing.add(taken);
+      unsaved = new Set();
+      index = false;
+      return { chats: taken.chats, written: () => void writing.delete(taken) };
     },
     /** A save that failed must never leave its conversations looking saved. */
     failedSave() {

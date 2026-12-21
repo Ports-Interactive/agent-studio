@@ -145,12 +145,15 @@ export function relayDrafts(
     write(drafts: SentDraft[], since: number) {
       const changed = new Map<string, DraftEntry>();
       for (const { base, ...sent } of drafts) {
-        const { key, updatedAt, images } = sent;
+        const { key, updatedAt } = sent;
+        const current = changed.get(key) ?? held.get(key)?.entry;
+        // An app that knows of no images in drafts names none, and leaves those the draft named as
+        // they are, its text cleared too: only an `images` list, `[]` included, says which stay.
+        const images = sent.images ?? current?.images;
         const entry: DraftEntry =
           sent.cleared && !images?.length
             ? { key, updatedAt, cleared: true, ...(images ? { images } : {}) }
-            : sent;
-        const current = changed.get(entry.key) ?? held.get(entry.key)?.entry;
+            : { ...sent, ...(images ? { images } : {}) };
         if (current && jsonEqual(current, entry)) continue;
         const seen = !current || current.updatedAt <= (base ?? -1);
         if (seen && entry.updatedAt > (current?.updatedAt ?? -1)) changed.set(entry.key, entry);

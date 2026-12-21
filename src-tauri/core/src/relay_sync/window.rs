@@ -142,6 +142,11 @@ impl View {
         if file == current {
             self.chats.remove(id);
             self.removed.remove(id);
+        } else if let (Some(text), None) = (&text, current) {
+            // It took a copy the sync removed since: the chat stays gone from its order, and what it
+            // took is what a change of it builds on.
+            self.chats.remove(id);
+            self.removed.insert(id.to_owned(), text.clone());
         } else if let Some(text) = text {
             self.removed.remove(id);
             self.chats.insert(id.to_owned(), Some(text));
@@ -304,6 +309,13 @@ mod tests {
         view.remember("c", Some("c.2.json"), Some(r#"{"v":2}"#));
         view.acknowledge("c", Some("c.2.json"), Some("c.3.json"));
         assert_eq!(view.base("c"), Some(r#"{"v":2}"#));
+        // A copy taken of a chat the sync removed since stays gone from the window's order, with
+        // what it took as the base of a change it makes of it.
+        view.remember("d", Some("d.4.json"), Some(r#"{"v":4}"#));
+        view.acknowledge("d", Some("d.4.json"), None);
+        assert_eq!(view.gone("d"), Some(r#"{"v":4}"#));
+        assert_eq!(view.base("d"), None);
+        assert_eq!(view.order(&["d".into(), "c".into()], &["c".into()]), ["c"]);
     }
 
     #[test]

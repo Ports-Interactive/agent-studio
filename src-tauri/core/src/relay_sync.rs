@@ -162,7 +162,14 @@ pub fn json_same(a: &Value, b: &Value) -> bool {
 /// is saved. `urgent` sends what changed without waiting for a conversation's turn.
 pub async fn poll(app: &App, urgent: bool) -> Result<Outcome, String> {
     let sync = app.state::<Sync>();
-    poll::poll(app, &sync, urgent).await
+    caught_poll(app, &sync, urgent).await
+}
+
+/// A poll whose panic is its error (panics.rs), as a window's call's is: the app polls by itself
+/// from every start, and after a reply's question or end, so a chat it cannot merge would otherwise
+/// end the app at each start, and a server at each restart of its service.
+async fn caught_poll(app: &App, sync: &Sync, urgent: bool) -> Result<Outcome, String> {
+    crate::panics::caught(poll::poll(app, sync, urgent)).await
 }
 
 /// How the last poll no window asked for went, for a window that opens.
@@ -188,7 +195,7 @@ pub fn keep_synced(app: &App) {
             if recent || relay.link().is_none() {
                 continue;
             }
-            let outcome = poll::poll(&app, &sync, false).await;
+            let outcome = caught_poll(&app, &sync, false).await;
             if let Ok(mut last) = sync.unattended.lock() {
                 *last = Some(outcome);
             };

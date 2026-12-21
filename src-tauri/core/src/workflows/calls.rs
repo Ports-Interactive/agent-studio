@@ -189,8 +189,14 @@ pub fn check_waits(app: &App) {
     let Some(backend) = flows.backend() else {
         return;
     };
+    // Only the waits held before the replies' calls are read may be let go: one asked for since
+    // may be missing from what was read, and is looked at by the next check.
+    let before: Vec<String> = lock(&waits.0).keys().cloned().collect();
     if let Some(asked) = asked(app) {
-        lock(&waits.0).retain(|id, _| asked.contains(id));
+        let mut held = lock(&waits.0);
+        for id in before.iter().filter(|id| !asked.contains(*id)) {
+            held.remove(id);
+        }
     }
     let ids: Vec<(String, String)> = lock(&waits.0)
         .iter()

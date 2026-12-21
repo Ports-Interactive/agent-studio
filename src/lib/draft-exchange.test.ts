@@ -522,6 +522,32 @@ describe('drafts between devices', () => {
     expect(old.uploads).toEqual([]);
   });
 
+  it('keep their images on the relay when an app that knows of none writes, for a device that never saw them', async () => {
+    const { drafts: relay, held } = imageStore(directory);
+    const phone = device(() => relay, 0, held);
+    phone.write('Look');
+    phone.attach('photo');
+    await phone.settle();
+    // An earlier app writes on while no device that saw the image is there.
+    let [{ updatedAt }] = relay.read(0).drafts;
+    relay.write([{ key, text: 'Look at this', updatedAt: updatedAt + 1, base: updatedAt }], 0);
+    expect(namesOf(relay.read(0).drafts[0].images)).toEqual(['photo']);
+    // A device that never saw it shows it, and so does the draft that app empties.
+    const fresh = device(() => relay, 0, held);
+    await fresh.settle();
+    expect([fresh.text(), fresh.images()]).toEqual(['Look at this', ['photo']]);
+    ({ updatedAt } = relay.read(0).drafts[0]);
+    relay.write([{ key, cleared: true, updatedAt: updatedAt + 1, base: updatedAt }], 0);
+    expect(relay.read(0).drafts[0]).toMatchObject({
+      cleared: true,
+      images: [expect.objectContaining({ name: 'photo' })],
+    });
+    // Only a list says which stay, an empty one none.
+    ({ updatedAt } = relay.read(0).drafts[0]);
+    relay.write([{ key, cleared: true, images: [], updatedAt: updatedAt + 1, base: updatedAt }], 0);
+    expect(relay.read(0).drafts[0].images ?? []).toEqual([]);
+  });
+
   it('try an image that fails again ever later, one the relay refuses not at all', async () => {
     const { drafts: relay, held } = imageStore(directory);
     const desktop = device(() => relay, 0, held);

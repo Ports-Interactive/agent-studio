@@ -1343,18 +1343,24 @@ fn never_woken(app: &App, chat: &str) -> bool {
     supervisor::run_chats(&flows).contains(chat) || supervisor::orchestrates(&flows, chat)
 }
 
-/// The started chats whose replies are at work for their starters, which no Chat trigger takes for
-/// the user's.
+/// The started chats that work for their starters, which no Chat trigger takes for the user's: those
+/// whose latest message is their starter's, at work or ended, as the window's `startedChats` tells
+/// them (`worksForStarter`). A chat that ended its work for a workflow's agent would otherwise start
+/// that workflow again with its end, run after run.
 pub fn at_work_for_starters(app: &App) -> HashSet<String> {
     let studio = supervisor::host(app);
     studio
         .chats()
         .iter()
-        .filter(|head| head.started_by.is_some() && head.status == "running")
+        .filter(|head| head.started_by.is_some())
         .filter(|head| {
-            studio
-                .whole(&head.id)
-                .is_some_and(|chat| run_for_starter(&chat).is_some())
+            studio.whole(&head.id).is_some_and(|chat| {
+                starter_of(&chat)
+                    .filter(|_| !apart(&chat))
+                    .is_some_and(|starter| {
+                        works_for_starter(list(&chat, "messages"), starter, None)
+                    })
+            })
         })
         .map(|head| head.id.clone())
         .collect()
@@ -1514,8 +1520,15 @@ fn settle_waits(app: &App) {
         return;
     };
     let studio = supervisor::host(app);
+    // Only the waits held before the replies' calls are read may be let go: one asked for since
+    // may be missing from what was read, and is looked at by the next settle.
+    let before: HashSet<String> = lock(&chats.waits)
+        .iter()
+        .map(|wait| wait.call.id.clone())
+        .collect();
     if let Some(asked) = crate::workflows::calls::asked(app) {
-        lock(&chats.waits).retain(|wait| asked.contains(&wait.call.id));
+        lock(&chats.waits)
+            .retain(|wait| asked.contains(&wait.call.id) || !before.contains(&wait.call.id));
     }
     let waits: Vec<(String, Vec<String>)> = lock(&chats.waits)
         .iter()

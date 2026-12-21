@@ -32,6 +32,11 @@ export type SendAsk = {
   workflowAssistant?: boolean;
   /** A rewind came before this message, which the chat no longer shows. */
   rewound?: boolean;
+  /**
+   * The settings the reply runs with, as they were when the message was sent: a choice made after
+   * it, or one whose save has yet to reach the app, is the next reply's.
+   */
+  settings?: Conversation['settings'];
 };
 
 export const sendAnswerSchema = z.discriminatedUnion('kind', [

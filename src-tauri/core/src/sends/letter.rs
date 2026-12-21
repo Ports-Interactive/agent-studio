@@ -43,6 +43,10 @@ pub struct Letter {
     /// The reply waiting for background work that hands this one its process: its message's id and
     /// the idle stretch it is in.
     pub takes_over: Option<(String, Target)>,
+    /// The settings its sender chose for this reply (agent, account, model, Plan or Build), as its
+    /// window held them when the message was sent; none takes the chat's as they are saved. A choice
+    /// made after the message, or not yet saved as it goes, changes only the next reply.
+    pub settings: Option<Value>,
 }
 
 /// A model's name as the CLI of an account (its provider and connection) listed it.
@@ -143,7 +147,10 @@ pub fn compose(
         .map_err(|_| UNREADABLE)?;
     messages.extend(added.as_deref());
 
-    let mut settings = parsed(field("settings"))
+    let mut settings = letter
+        .settings
+        .clone()
+        .or_else(|| parsed(field("settings")))
         .filter(Value::is_object)
         .ok_or(UNREADABLE)?;
     // An orchestrator's turns end, for its workflow to wake it with what happened.
@@ -209,6 +216,10 @@ pub fn compose(
         "runId": letter.run_id,
         "conversationId": id,
         "historyRevision": parsed(field("historyRevision")).unwrap_or(0.into()),
+        // The reply the request answers in its chat, by which a computer whose window answers its
+        // devices (1.5.9 and earlier) finds it to save what the reply reports: without it that
+        // computer runs the reply and saves none of it.
+        "assistantId": letter.reply_id,
         "compact": letter.compact,
         "agent": settings,
         "claudeInstructions": (provider == "claude")
@@ -582,6 +593,21 @@ mod tests {
             request::estimated_tokens("Be brief.", &request.messages)
         );
         assert!(reply.get("compact").is_none() && reply.get("tookOver").is_none());
+        // Another computer, of this release or an earlier one, finds the reply it runs by its id.
+        assert_eq!(made.written["assistantId"], reply["id"]);
+        assert_eq!(made.written["runId"], id(91));
+        // The settings sent with a message are its reply's, whatever the chat has saved meanwhile.
+        let mut chosen = settings();
+        chosen["reasoning"] = "low".into();
+        chosen["planMode"] = true.into();
+        let sent = Letter {
+            settings: Some(chosen.clone()),
+            ..letter(Some(said(3, "And plan it")))
+        };
+        let planned = composed(&chat, &sent);
+        assert_eq!(planned.reply["settings"], chosen);
+        assert_eq!(planned.request.agent.reasoning, "low");
+        assert_eq!(planned.written["agent"], chosen);
         // A Standalone chat names no folder.
         chat["location"]["path"] = "".into();
         assert!(composed(&chat, &letter(Some(said(3, "x"))))

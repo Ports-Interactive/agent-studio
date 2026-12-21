@@ -41,6 +41,41 @@ it('publishes what a reply the app records reports, which the app alone saves', 
   });
 });
 
+it('counts what a save took as unsaved until that save is written', () => {
+  const marks = createChangeMarks();
+  marks.takeUnsaved();
+  // A message queued in a chat's settings, whose save waits behind a read of what the app synced.
+  marks.meta();
+  marks.chat('b');
+  const first = marks.takeForSave();
+  expect(first.chats).toEqual(new Set(['b']));
+  expect(marks.unsaved()).toBe(false);
+  expect([marks.unsavedIndex(), marks.unsavedChat('b'), marks.unsavedChat('c')]).toEqual([
+    true,
+    true,
+    false,
+  ]);
+  // A save of every conversation keeps every one unsaved until it is written.
+  marks.chat();
+  const all = marks.takeForSave();
+  expect(all.chats).toBeUndefined();
+  expect(marks.unsavedChat('c')).toBe(true);
+  all.written();
+  expect([marks.unsavedIndex(), marks.unsavedChat('b'), marks.unsavedChat('c')]).toEqual([
+    true,
+    true,
+    false,
+  ]);
+  first.written();
+  expect([marks.unsavedIndex(), marks.unsavedChat('b')]).toEqual([false, false]);
+  // One that failed leaves everything unsaved.
+  marks.chat('a');
+  const failed = marks.takeForSave();
+  marks.failedSave();
+  failed.written();
+  expect([marks.unsavedIndex(), marks.unsavedChat('c')]).toEqual([true, true]);
+});
+
 it('marks everything when a change names no conversation', () => {
   const marks = createChangeMarks();
   marks.takeUnsaved();

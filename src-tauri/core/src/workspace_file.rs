@@ -77,6 +77,18 @@ pub fn open(root: &Path, held: &mut Held) -> Result<Option<Opened>, String> {
     }))
 }
 
+/// The list a computer that never saved a workspace starts with, for the save that writes it. One
+/// whose list is gone while the files of its conversations are still there is no such computer: an
+/// empty list written over them would drop each of them here, and a sync would take each for deleted
+/// here and delete it on every device. So nothing writes or syncs it while that lasts, as no window
+/// opens it (`open`), until the list is put back.
+pub(crate) fn fresh_list(root: &Path) -> Result<Listed, String> {
+    if WORKSPACE.holds_files(root) {
+        return Err(LIST_GONE.into());
+    }
+    Ok(Listed::empty(crate::relay_sync::initial_index()))
+}
+
 /// Opens a workspace that holds its conversations itself.
 fn open_whole(root: &Path, held: &mut Held) -> Result<Option<Opened>, String> {
     let bytes = std::fs::read(root.join("workspace.json")).map_err(|_| CANNOT_READ)?;
@@ -672,7 +684,7 @@ pub fn change_own(
         Found::Listed(listed) => listed,
         // A computer that never saved a workspace starts one with a change beside the chats, as a
         // window's first save did with the computer it registered (server/fleet.rs).
-        Found::Nothing if id.is_none() => Listed::empty(crate::relay_sync::initial_index()),
+        Found::Nothing if id.is_none() => fresh_list(root)?,
         _ => return Ok(None),
     };
     let before = match id {
@@ -712,7 +724,7 @@ pub fn add(root: &Path, held: &mut Held, id: &str, text: String) -> Result<bool,
     let listed = match WORKSPACE.read(root).map_err(unreadable)? {
         Found::Listed(listed) => listed,
         // A computer that never saved a workspace starts one with it.
-        Found::Nothing => Listed::empty(crate::relay_sync::initial_index()),
+        Found::Nothing => fresh_list(root)?,
         Found::Whole => return Err(CANNOT_READ.into()),
     };
     if listed.chats.iter().any(|chat| chat.id == id) {
@@ -748,6 +760,52 @@ pub(crate) fn save(
     saved::keep_fleet(root, index.get("fleet"));
     held.saves += 1;
     held.opened = None;
+    Ok(())
+}
+
+/// Saves as `save` does, and leaves a window's read of the conversations going on where every
+/// conversation it reads is still listed, each read from its file now, as `write_one` does: what the
+/// sync takes in while a window opens the workspace again, as a reply on another computer goes on,
+/// would otherwise move it on every few seconds, and a window that loads again would never finish.
+pub(crate) fn save_keeping_reads(
+    root: &Path,
+    held: &mut Held,
+    index: &Map<String, Value>,
+    chats: &[(&str, Option<&RawValue>)],
+) -> Result<(), String> {
+    std::fs::create_dir_all(root).map_err(|_| "Cannot create app data directory")?;
+    back_up(root)?;
+    let none = Chats::new();
+    let kept = match &held.opened {
+        Some(Reading::Texts(texts)) => texts,
+        _ => &none,
+    };
+    WORKSPACE
+        .save(root, index, chats, kept, &HashSet::new())
+        .map_err(unsaved)?;
+    saved::keep_fleet(root, index.get("fleet"));
+    let reading = match (&mut held.opened, WORKSPACE.read(root)) {
+        (Some(Reading::Files(files)), Ok(Found::Listed(now))) => {
+            let entries: HashMap<&str, &Entry> = now
+                .chats
+                .iter()
+                .map(|chat| (chat.id.as_str(), chat))
+                .collect();
+            let listed = files.keys().all(|id| entries.contains_key(id.as_str()));
+            if listed {
+                for (id, entry) in files.iter_mut() {
+                    *entry = entries[id.as_str()].clone();
+                }
+            }
+            listed
+        }
+        (None, _) => true,
+        _ => false,
+    };
+    if !reading {
+        held.saves += 1;
+        held.opened = None;
+    }
     Ok(())
 }
 
@@ -1385,6 +1443,29 @@ mod tests {
         patch(root, &mut held, vec![text(&chat(B, "Again"))], &[B, "odd"]).unwrap();
         assert_eq!(files(root)[1], kept[1]);
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), file);
+    }
+
+    #[test]
+    fn a_window_reads_on_through_what_the_sync_saves_of_the_chats_it_reads() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let mut held = Held::default();
+        let index = index().as_object().unwrap().clone();
+        let (a, b) = (text(&chat(A, "First")), text(&chat(B, "Second")));
+        save(root, &mut held, &index, &[(A, Some(&*a)), (B, Some(&*b))]).unwrap();
+        let (_, _, number, _) = parts_of(root, &mut held);
+        // The sync takes in a change of a chat the window reads, and one it adds.
+        let renamed = text(&chat(A, "Renamed"));
+        let added = text(&chat(C, "Added"));
+        let chats = [(A, Some(&*renamed)), (B, None), (C, Some(&*added))];
+        save_keeping_reads(root, &mut held, &index, &chats).unwrap();
+        assert_eq!(
+            read(root, &held, number, &[A, B]).unwrap(),
+            format!("[{},{}]", renamed.get(), b.get())
+        );
+        // One that removes a chat the window reads starts it again.
+        save_keeping_reads(root, &mut held, &index, &[(A, None), (C, None)]).unwrap();
+        assert_eq!(read(root, &held, number, &[A]).unwrap_err(), MOVED);
     }
 
     #[test]

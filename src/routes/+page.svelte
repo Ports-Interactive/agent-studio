@@ -5970,7 +5970,9 @@
     // conversation twice. The queued save keeps this workspace and writes its newest state,
     // which is what the file should hold; a later reassignment cannot redirect it.
     const saved = workspace;
-    const pending = marks.takeUnsaved();
+    // What it takes stays unsaved until it is written, so that what the app synced, which the window
+    // may be reading as this waits behind it, takes nothing's place that this save has yet to write.
+    const { chats: pending, written } = marks.takeForSave();
     const next = saveQueue.catch(() => {}).then(async () => {
       const started = performance.now();
       lastSavedAt = Date.now();
@@ -6003,6 +6005,7 @@
       storageError = `Changes could not be saved: ${String(e)}`;
       throw e;
     } finally {
+      written();
       clearTimeout(unanswered);
       savesUnderWay--;
     }
@@ -10204,6 +10207,7 @@
             ...(mission ? { mission } : {}),
             ...(assistant ? { workflowAssistant: true } : {}),
             ...(rewound ? { rewound: true } : {}),
+            settings: responseSettings,
           })
         : undefined;
       if (!asks && joined && !resume) await within(persistChat(conversation.id), replySaveWait);

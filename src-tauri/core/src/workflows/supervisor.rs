@@ -125,6 +125,8 @@ pub struct Workflows {
     pub(super) stale: AtomicBool,
     /// One look at a time.
     looking: Mutex<()>,
+    /// One claim at a time, taken before `drivers`: a look and a run just created both claim.
+    claiming: Mutex<()>,
     /// Whether a look ran since the app started, which a tool call waits for.
     pub(super) looked: AtomicBool,
     /// Whether a window told that it started, or none came in time.
@@ -147,6 +149,7 @@ impl Default for Workflows {
             relay: Mutex::default(),
             stale: AtomicBool::new(true),
             looking: Mutex::default(),
+            claiming: Mutex::default(),
             looked: AtomicBool::new(false),
             window: AtomicBool::new(false),
             watch: Mutex::default(),
@@ -268,6 +271,13 @@ pub fn host(app: &App) -> Arc<Studio> {
         .clone()
 }
 
+/// Whether this app holds a relay pairing that it restores, restored yet or not (relay.rs).
+fn restorable(app: &App) -> bool {
+    crate::profiles::installation(app).is_ok_and(|installation| {
+        crate::relay::restorable(&app.config().identifier, &installation.id)
+    })
+}
+
 /// One look: the store chosen and read again, the runs claimed and advanced, the triggers fired.
 pub fn look(app: &App) {
     let flows = app.state::<Workflows>();
@@ -288,6 +298,9 @@ pub fn look(app: &App) {
     let Some(backend) = flows.backend() else {
         return;
     };
+    // What the triggers saw comes first: an event's overlap reads it, and memory that a trigger began
+    // empty would neither hold what was saved nor ever be saved.
+    flows.load_memory(app);
     let due = lock(&flows.inner)
         .refreshed
         .is_none_or(|at| at.elapsed() >= REFRESH);
@@ -316,13 +329,18 @@ fn choose(app: &App, flows: &Workflows) -> bool {
             .is_some_and(|sync| sync.verified(link))
     };
     let named = (*lock(&flows.relay)).filter(|(at, _)| Some(*at) == link && verified(*at));
+    // A pairing the app or its window has yet to restore counts as one: until then this computer's
+    // store holds none of the relay's workflows, whose triggers' memory it would take for deleted.
+    let restoring = link.is_none() && restorable(app);
     let next = match named {
         Some((link, _)) => Backend::Relay {
             app: app.clone(),
             link,
         },
         // A relay it is paired with names its store with the first poll, which a start waits for.
-        None if link.is_some() && flows.started.elapsed() < RELAY_WAIT => return false,
+        None if (link.is_some() || restoring) && flows.started.elapsed() < RELAY_WAIT => {
+            return false
+        }
         None => match flows.local(app) {
             Some(store) => Backend::Local(store),
             None => return false,
@@ -330,8 +348,8 @@ fn choose(app: &App, flows: &Workflows) -> bool {
     };
     // This computer's own store stands in for the relay's while the relay it is paired with has yet
     // to answer; one that answered without naming a store keeps none, so this computer's is the one.
-    flows.shared().stand_in =
-        matches!(next, Backend::Local(_)) && link.is_some_and(|link| !verified(link));
+    flows.shared().stand_in = matches!(next, Backend::Local(_))
+        && (restoring || link.is_some_and(|link| !verified(link)));
     let previous = flows.backend();
     if previous
         .as_ref()
@@ -562,8 +580,13 @@ fn supervise(app: &App, flows: &Workflows, host: &Arc<Studio>, backend: &Backend
     }
 }
 
-/// Takes a run this computer may drive, under its lease.
+/// Takes a run this computer may drive, under its lease. A look and a run just created both claim,
+/// and the lease is this computer's either way: one at a time, so the run gets one driver here.
 pub(super) fn claim(flows: &Workflows, host: &Arc<Studio>, backend: &Backend, id: &str) -> bool {
+    let _one = lock(&flows.claiming);
+    if flows.held(id).is_some() {
+        return false;
+    }
     let me = host.here().environment;
     let granted = backend.lease(id, &me, LEASE, false);
     if !granted.is_ok_and(|lease| lease["granted"] == true) {
@@ -1275,8 +1298,13 @@ fn fire_watches(app: &App, flows: &Workflows, host: &Arc<Studio>, backend: &Back
             }));
         }
     }
-    // What watches of workflows deleted since saw goes with them.
-    if flows.shared().revision > 0 {
+    // What watches of workflows deleted since saw goes with them, but not while this computer's store
+    // stands in for the relay's, which holds workflows this one does not.
+    let (revision, stand_in) = {
+        let inner = flows.shared();
+        (inner.revision, inner.stand_in)
+    };
+    if revision > 0 && !stand_in {
         let known: HashSet<String> = flows.shared().summaries.keys().cloned().collect();
         let forgot = {
             let mut memory = lock(&flows.memory);
@@ -1518,7 +1546,11 @@ fn gate(waiting: &str) -> &'static str {
 /// Starts the waiting events whose earlier run ended, one at a time for each trigger and item.
 fn fire_queue(app: &App, flows: &Workflows, backend: &Backend) {
     flows.load_memory(app);
-    if flows.shared().revision == 0 {
+    let (revision, stand_in) = {
+        let inner = flows.shared();
+        (inner.revision, inner.stand_in)
+    };
+    if revision == 0 {
         return;
     }
     let host = host(app);
@@ -1527,7 +1559,9 @@ fn fire_queue(app: &App, flows: &Workflows, backend: &Backend) {
     let queue = {
         let mut memory = lock(&flows.memory);
         let memory = memory.get_or_insert_default();
-        // A run that ended, with nothing waiting for it, needs remembering no longer.
+        // A run that ended, with nothing waiting for it, needs remembering no longer. While this
+        // computer's store stands in for the relay's, it lists none of the relay's runs, which may
+        // still go on.
         let tracks: HashSet<String> = memory
             .queue
             .iter()
@@ -1535,7 +1569,7 @@ fn fire_queue(app: &App, flows: &Workflows, backend: &Backend) {
             .collect();
         let runs = std::mem::take(&mut memory.runs);
         for (track, started) in runs {
-            if still_going(flows, &started, now) || tracks.contains(&track) {
+            if stand_in || still_going(flows, &started, now) || tracks.contains(&track) {
                 memory.runs.insert(track, started);
             } else {
                 changed = true;
@@ -1549,6 +1583,10 @@ fn fire_queue(app: &App, flows: &Workflows, backend: &Backend) {
             continue;
         }
         let summary = flows.shared().summaries.get(&event.definition_id).cloned();
+        // The workflow of an event may be the relay's, which a stand-in does not hold: it waits.
+        if summary.is_none() && stand_in {
+            continue;
+        }
         let going = lock(&flows.memory)
             .as_ref()
             .and_then(|memory| memory.runs.get(&event.track).cloned())

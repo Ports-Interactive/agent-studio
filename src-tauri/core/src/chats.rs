@@ -545,6 +545,11 @@ fn merge_with_sync(
         }
     }
     *order = view.order(order, &saved_ids);
+    // A conflict copy made here is one the window does not hold yet: its next change, whose order
+    // cannot name it, keeps it until the window took it (`acknowledge`), as one the sync added.
+    for id in &added {
+        view.synced(id, None);
+    }
     order.extend(added);
     Ok(())
 }

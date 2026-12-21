@@ -160,23 +160,28 @@ fn refusal(status: u64, body: &Value, fallback: &str) -> String {
 struct Lists {
     here: Listed,
     there: Option<Listed>,
+    /// No workspace is saved here: what the relay holds is taken in, as a new computer does.
+    fresh: bool,
 }
 
 fn read_lists(app: &App) -> Result<(PathBuf, Lists), String> {
     crate::with_storage(app, |root, state| {
         // Files of releases up to 1.5.0 become lists first, which tell their conversations apart.
         crate::workspace_file::listed(root, &mut state.workspace)?;
-        let here = match WORKSPACE.read(root).map_err(|_| UNREADABLE)? {
-            Found::Listed(listed) => listed,
-            // A computer that never saved a workspace starts one with what it takes in.
-            Found::Nothing => Listed::empty(super::initial_index()),
+        let (here, fresh) = match WORKSPACE.read(root).map_err(|_| UNREADABLE)? {
+            Found::Listed(listed) => (listed, false),
+            // A computer that never saved a workspace starts one with what it takes in, and one
+            // whose list is gone beside its chats syncs nothing until it is back (`fresh_list`).
+            Found::Nothing => (crate::workspace_file::fresh_list(root)?, true),
             Found::Whole => return Err(UNREADABLE.into()),
         };
+        // A checkpoint beside no workspace names chats this computer no longer holds, each of which
+        // a merge would take for deleted here and delete everywhere: they are taken in instead.
         let there = match CHECKPOINT.read(root).map_err(|_| UNREADABLE)? {
-            Found::Listed(listed) => Some(listed),
+            Found::Listed(listed) if !fresh => Some(listed),
             _ => None,
         };
-        Ok((root.to_owned(), Lists { here, there }))
+        Ok((root.to_owned(), Lists { here, there, fresh }))
     })
 }
 
@@ -577,6 +582,17 @@ async fn run(
             .await
             .map_err(|_| UNREADABLE)??
     };
+    // A workspace gone since the connection began leaves a baseline of chats this computer no longer
+    // holds, which a merge would take for deleted here: the sync begins again from nothing.
+    if lists.fresh
+        && poller
+            .baseline
+            .as_ref()
+            .is_some_and(|baseline| !baseline.ids.is_empty() || !baseline.chats.is_empty())
+    {
+        poller.baseline = Some(Baseline::empty());
+        taken.chats = None;
+    }
     let baseline = poller.baseline.as_ref().ok_or(UNREADABLE)?;
     // Where nothing names what changed here, as after a start of the app, the files tell: those
     // saved otherwise than the checkpoint holds them, and those whose baseline it does not hold yet.

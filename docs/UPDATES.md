@@ -215,16 +215,20 @@ betas between, from 1.5.6 to 1.6.10 for instance.
    The [Desktop builds workflow](../.github/workflows/desktop-build.yml) builds and signs every
    platform, then the **Publish release** job checks signatures and versions and creates the
    pre-release `v<version>` with the installers, their `.sig` files, and `latest.json`, and
-   updates the beta feed. A fix is a new version, bumped and pushed to `beta` again.
+   updates the beta feed. The Linux build also builds the server the VPS runs, with no window
+   and no webview, and signs it for its version: `Agent-Studio-Server_<version>_amd64` and its
+   `.sig`, which no installed app updates from. A fix is a new version, bumped and pushed to
+   `beta` again.
 5. To publish to everyone, push the beta you tested to `main` as it is
    (`git push origin beta:main`): the workflow makes that pre-release the stable release, without
    building again. Or push a new version to `main` directly, which is built and published as a
    stable release. The release notes, on GitHub and in the app's update details, are plain text
    from `CHANGELOG.md` ([betas](#betas)). `gh` keeps a new release a draft until every asset is
    uploaded.
-6. The production VPS installs each stable release by itself and replaces its public Windows
-   download; it never installs a beta. It deploys only releases whose NSIS installer carries this
-   key's signature for their version. See [automatic VPS updates](DEPLOYMENT.md#automatic-updates).
+6. The production VPS installs each stable release by itself, replaces its public Windows
+   download and runs the release's server as its host; it never installs a beta. It deploys only
+   releases whose NSIS installer carries this key's signature for their version, and runs only a
+   server signed for it too. See [automatic VPS updates](DEPLOYMENT.md#automatic-updates).
 
 A push whose version is already published publishes nothing and shows a warning; published
 releases are never replaced. Running the workflow manually on `main` or `beta` retries a failed

@@ -1,16 +1,16 @@
-//! The desktop window as the core's interface (core/src/app.rs): what the core tells it reaches
-//! the page as Tauri events, pages open in the browser through Tauri's opener, and alerts are the
-//! system's own (alerts.rs). Commands take the core as their `Core` argument, and the window's own
-//! modules reach it with `CoreExt::core`.
+//! The desktop window as the interface the core runs in (core/src/app.rs): pages open in the browser
+//! through Tauri's opener, alerts are the system's own (alerts.rs), and what the app measures for
+//! it is read while the window shows. What the core tells reaches the page through the window's
+//! connection to the app's API (forward.rs). The window's own commands take the core as their
+//! `Core` argument, and its modules reach it with `CoreExt::core`.
 use agent_studio_core::app::{Alert, App, Interface};
-use serde_json::value::RawValue;
 use std::{
     ops::Deref,
     sync::{Arc, OnceLock},
 };
 use tauri::{
     ipc::{CommandArg, CommandItem, InvokeError},
-    AppHandle, Emitter, Manager, Runtime,
+    AppHandle, Manager, Runtime,
 };
 
 /// The desktop window, as the core's interface: the core starts before Tauri builds the window's
@@ -32,14 +32,6 @@ impl Desktop {
 }
 
 impl Interface for Desktop {
-    fn emit(&self, event: &str, payload: &RawValue) -> Result<(), String> {
-        // Nothing listens before the window is built.
-        let Ok(app) = self.app() else {
-            return Ok(());
-        };
-        app.emit(event, payload).map_err(|error| error.to_string())
-    }
-
     fn open_url(&self, url: &str) -> bool {
         use tauri_plugin_opener::OpenerExt;
         self.app()
@@ -56,6 +48,23 @@ impl Interface for Desktop {
 
     fn chime(&self) -> Result<(), String> {
         crate::alerts::chime()
+    }
+
+    // A window hidden in the tray tells its page it shows: nothing is read for nobody.
+    fn shown(&self) -> bool {
+        self.app().is_ok_and(crate::window_recovery::shown)
+    }
+
+    fn window_handle(&self) -> Option<isize> {
+        #[cfg(windows)]
+        {
+            let window = self.app().ok()?.get_webview_window("main")?;
+            window.hwnd().ok().map(|hwnd| hwnd.0 as isize)
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
     }
 }
 

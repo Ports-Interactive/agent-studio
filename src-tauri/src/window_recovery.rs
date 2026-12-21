@@ -12,8 +12,6 @@
 //! menu and Ctrl+R build the window again on purpose, at once (`reload`, requested 2026-12-09), and
 //! each repair and reload first lets a page that still runs save what it holds. See
 //! docs/DIAGNOSTICS.md.
-#[cfg(windows)]
-use crate::interface::CoreExt;
 use crate::window_health::Reason;
 use serde::Serialize;
 use std::{
@@ -549,7 +547,9 @@ fn restore(
         return false;
     }
     // The document that followed the replies is gone; the next one follows them again.
-    app.core().state::<crate::runner::Runs>().reloaded();
+    if let Some(window) = app.try_state::<crate::forward::Window>() {
+        window.reloaded();
+    }
     match repair {
         Repair::Page => match app.get_webview_window(MAIN) {
             Some(window) => match window.reload() {

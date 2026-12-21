@@ -65,7 +65,7 @@ test('drafts written on the desktop show on the phone, and the phone’s on the 
         args = w.studioCallArguments(command, args);
         if (command === 'relay_resume') return url;
         if (command === 'relay_request') return w.relayBridge(args.method, args.path, args.body);
-        if (command === 'load_sync_state') return sync;
+        if (command === 'open_sync_state') return { whole: sync };
         if (command === 'save_sync_state') {
           sync = w.studioCheckpoint(sync, args);
           return;
@@ -282,7 +282,7 @@ test('a draft has the same images on the phone and the desktop, through restarts
           const data = await w.downloadImage(args.hash);
           return Uint8Array.from(atob(data), (c) => c.charCodeAt(0)).buffer;
         }
-        if (command === 'load_sync_state') return sync;
+        if (command === 'open_sync_state') return { whole: sync };
         if (command === 'save_sync_state') {
           sync = w.studioCheckpoint(sync, args);
           return;

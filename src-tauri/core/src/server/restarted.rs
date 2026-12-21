@@ -108,7 +108,7 @@ pub(super) async fn settle(
     for id in changing {
         let (before, after, host, app_live) =
             (before.clone(), after.clone(), host.clone(), app.clone());
-        let changed = chats::change_own(app, Some(&id), true, move |text, _| {
+        let changed = chats::change_own(app, Some(&id), chats::By::App, move |text, _| {
             let mut chat: Value = serde_json::from_str(text).map_err(|_| "Unreadable chat")?;
             let live = |run: &str| crate::runner::live(&app_live, run);
             if !restart(&mut chat, &before, &after, &host, &live) {

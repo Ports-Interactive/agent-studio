@@ -88,8 +88,8 @@ async function desktop(page: Page) {
           switch (command) {
             case 'get_installation':
               return installation;
-            case 'load_workspace':
-              return w.savedWorkspace();
+            case 'open_workspace':
+              return { whole: await w.savedWorkspace() };
             case 'stage_workspace_changes':
               return w.studioStage(args);
             case 'change_workspace': {
@@ -107,8 +107,8 @@ async function desktop(page: Page) {
                 (w.saves.wholeChats ?? 0) + args.changes.filter((c: any) => c.whole).length;
               return;
             }
-            case 'load_sync_state':
-              return sync;
+            case 'open_sync_state':
+              return { whole: sync };
             case 'save_sync_state':
               w.checkpoints.push(args);
               sync = w.studioCheckpoint(sync, args);

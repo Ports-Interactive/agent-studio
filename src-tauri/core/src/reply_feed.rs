@@ -11,6 +11,10 @@
 //! arriving while its reply is ahead follows it again from that number (`src/lib/reply-feed.ts`),
 //! so a message that never reached it costs a moment rather than the rest of the reply: Tauri's
 //! channel delivers its messages in order and waits for good for one that never comes.
+//!
+//! Every interface the app serves follows a reply on its own (docs/RUST-MIGRATION.md, ticket 11):
+//! each under the id it listens to the app with (app.rs), so two follow the same reply at once,
+//! and a reload of one, or a follower that replaces its own, leaves the other's as it was.
 use crate::protocol::RunEvent;
 use std::{
     collections::HashMap,
@@ -33,6 +37,9 @@ pub type Window = Arc<dyn Fn(Delivery) -> Result<(), String> + Send + Sync>;
 
 /// How they reach the request of another device that asked for the reply (devices/jobs.rs).
 pub type Heard = Arc<dyn Fn(&RunEvent) + Send + Sync>;
+
+/// The interface that follows a reply: the id it listens to the app under (app.rs).
+pub type Follower = u64;
 
 /// How many events a window that follows a reply again receives in one message. Each message is
 /// a script posted to the window thread, and Windows keeps at most 10,000 posted messages for a
@@ -100,7 +107,8 @@ struct State {
     events: Vec<(u64, RunEvent)>,
     /// Where each event that a later report replaces took its place.
     places: HashMap<String, usize>,
-    window: Option<Window>,
+    /// The interfaces following the reply, each with how its events reach it.
+    followers: Vec<(Follower, Window)>,
     /// The number of the newest event: each event the reply reports takes the next one.
     seq: u64,
 }
@@ -157,12 +165,14 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Feeds {
-    /// Starts keeping what the reply `run_id` reports, for `window`, the window that started it.
+    /// Starts keeping what the reply `run_id` reports, for `window`, the window of the interface
+    /// `follower` that started it.
     pub fn open(
         &self,
         run_id: &str,
         conversation: Option<String>,
         job: bool,
+        follower: Follower,
         window: Window,
     ) -> Arc<Feed> {
         let feed = Arc::new(Feed {
@@ -172,7 +182,7 @@ impl Feeds {
             heard: None,
             begun: None,
             state: Mutex::new(State {
-                window: Some(window),
+                followers: vec![(follower, window)],
                 ..State::default()
             }),
             end: watch::Sender::new(None),
@@ -234,11 +244,14 @@ impl Feeds {
         feed
     }
 
-    /// The window reloaded: its new document cannot receive what the old one followed, so each
-    /// reply keeps its events until the new one follows it.
-    pub fn detach_all(&self) {
+    /// The interface `follower` reloaded: its new document cannot receive what the old one
+    /// followed, so each reply keeps its events until the new one follows it. Other interfaces
+    /// follow on.
+    pub fn detach(&self, follower: Follower) {
         for feed in lock(&self.0).values() {
-            lock(&feed.state).window = None;
+            lock(&feed.state)
+                .followers
+                .retain(|(following, _)| *following != follower);
         }
     }
 
@@ -280,13 +293,14 @@ impl Feeds {
         }
     }
 
-    /// Forgets a reply once `window`, which followed it, has its end. A window that reloaded
-    /// meanwhile, or that another follower replaced, leaves it for the window that follows now.
-    pub fn release(&self, feed: &Arc<Feed>, window: &Window) {
+    /// Forgets a reply once `window`, which followed it for `follower`, has its end. A window
+    /// that reloaded meanwhile, or that its interface replaced since, leaves it for the window that
+    /// follows now. Another interface that follows it has its end as well, from its own call.
+    pub fn release(&self, feed: &Arc<Feed>, follower: Follower, window: &Window) {
         let current = lock(&feed.state)
-            .window
-            .as_ref()
-            .is_some_and(|following| Arc::ptr_eq(following, window));
+            .followers
+            .iter()
+            .any(|(following, kept)| *following == follower && Arc::ptr_eq(kept, window));
         if current {
             self.remove(feed);
         }
@@ -301,13 +315,13 @@ impl Feeds {
     pub fn finish(self: &Arc<Self>, feed: &Arc<Feed>, end: End) {
         feed.end.send_replace(Some(end));
         let recorded = feed.record.get().is_some() || feed.heard.is_some();
-        if !recorded && lock(&feed.state).window.is_none() {
+        if !recorded && lock(&feed.state).followers.is_empty() {
             return;
         }
         let (feeds, feed) = (self.clone(), feed.clone());
         tokio::spawn(async move {
             tokio::time::sleep(KEPT_AFTER_END).await;
-            if recorded || lock(&feed.state).window.is_some() {
+            if recorded || !lock(&feed.state).followers.is_empty() {
                 feeds.remove(&feed);
             }
         });
@@ -338,7 +352,7 @@ impl Feed {
         *lock(&self.joins) = Some(Box::new(join));
     }
 
-    /// Sends an event to the window following the reply, keeping it for a window that reloads,
+    /// Sends an event to each window following the reply, keeping it for a window that reloads,
     /// once the reply's record took it and the device that asked for the reply heard it. A window
     /// that no longer takes events is let go: the reply runs on whatever happens to it, and the
     /// window, whose channel then waits for the event it missed, follows it again once it finds the
@@ -359,28 +373,30 @@ impl Feed {
         let mut state = lock(&self.state);
         state.seq += 1;
         let seq = state.seq;
-        if let Some(window) = &state.window {
+        state.followers.retain(|(_, window)| {
             let delivery = Delivery {
                 events: vec![event.clone()],
                 seq,
             };
-            if window(delivery).is_err() {
-                state.window = None;
-            }
-        }
+            window(delivery).is_ok()
+        });
         state.keep(seq, event);
         Ok(())
     }
 
-    /// Follows the reply from `window`: sends what it reported after the number `after`, or all
-    /// of it, forwards the rest, and answers with its end. A later follower takes its place. A
-    /// window that missed part of what was sent again is not fed, since its channel waits for
-    /// that part: it follows again from what it holds.
-    pub async fn follow(&self, window: Window, after: Option<u64>) -> End {
+    /// Follows the reply from `window` for the interface `follower`: sends what it reported after
+    /// the number `after`, or all of it, forwards the rest, and answers with its end. A later
+    /// follower of the same interface takes its place; another interface's follows on beside it. A
+    /// window that missed part of what was sent again is not fed, since its channel waits for that
+    /// part: it follows again from what it holds.
+    pub async fn follow(&self, follower: Follower, window: Window, after: Option<u64>) -> End {
         {
             let mut state = lock(&self.state);
+            state
+                .followers
+                .retain(|(following, _)| *following != follower);
             if state.replay(&window, after) {
-                state.window = Some(window);
+                state.followers.push((follower, window));
             }
         }
         let mut end = self.end.subscribe();
@@ -457,6 +473,9 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+    /// The interface the tests follow replies from, as the desktop window does.
+    const WINDOW: Follower = 1;
+
     /// What a window received: its events, and each message's size and number.
     type Received = (Arc<Mutex<Vec<RunEvent>>>, Arc<Mutex<Vec<(usize, u64)>>>);
 
@@ -505,7 +524,7 @@ mod tests {
     fn keeps_each_thing_where_it_was_first_reported_at_its_latest_report() {
         let feeds = Feeds::default();
         let (window, _) = recorder();
-        let feed = feeds.open("run", Some("chat".into()), false, window);
+        let feed = feeds.open("run", Some("chat".into()), false, WINDOW, window);
         for event in [
             text("He"),
             progress("p1", 0, "Reading"),
@@ -538,9 +557,9 @@ mod tests {
     async fn a_reloaded_window_follows_the_reply_from_its_start() {
         let feeds = Arc::new(Feeds::default());
         let (first, seen_first) = recorder();
-        let feed = feeds.open("run", Some("chat".into()), true, first);
+        let feed = feeds.open("run", Some("chat".into()), true, WINDOW, first);
         feed.send(progress("p1", 0, "Reading")).unwrap();
-        feeds.detach_all();
+        feeds.detach(WINDOW);
         // Nothing reaches the document that reloaded, and the reply runs on.
         feed.send(text("Answer")).unwrap();
         assert_eq!(lock(&seen_first).len(), 1);
@@ -559,7 +578,7 @@ mod tests {
         let (second, seen_second) = recorder();
         let follower = {
             let feed = feed.clone();
-            tokio::spawn(async move { feed.follow(second, None).await })
+            tokio::spawn(async move { feed.follow(WINDOW, second, None).await })
         };
         tokio::task::yield_now().await;
         while lock(&seen_second).len() < 2 {
@@ -575,23 +594,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn two_interfaces_follow_one_reply_and_a_reload_of_one_leaves_the_other() {
+        const OTHER: Follower = 2;
+        let feeds = Arc::new(Feeds::default());
+        let (window, seen_by_window) = recorder();
+        let feed = feeds.open("run", Some("chat".into()), false, WINDOW, window);
+        feed.send(text("He")).unwrap();
+        // The other interface takes the reply up from its start, and each hears what comes.
+        let (other, seen_by_other) = recorder();
+        let following = {
+            let (feed, other) = (feed.clone(), other.clone());
+            tokio::spawn(async move { feed.follow(OTHER, other, None).await })
+        };
+        while lock(&feed.state).followers.len() < 2 {
+            tokio::task::yield_now().await;
+        }
+        feed.send(text("Hello")).unwrap();
+        assert_eq!(texts(&lock(&seen_by_window)), ["text He", "text Hello"]);
+        assert_eq!(texts(&lock(&seen_by_other)), ["text He", "text Hello"]);
+        // The window reloads: the other follows on, and the window's new document takes it up.
+        feeds.detach(WINDOW);
+        feed.send(text("Hello!")).unwrap();
+        assert_eq!(lock(&seen_by_window).len(), 2);
+        assert_eq!(texts(&lock(&seen_by_other)).last().unwrap(), "text Hello!");
+        let (reloaded, seen_after_reload) = recorder();
+        let refollowed = {
+            let (feed, reloaded) = (feed.clone(), reloaded.clone());
+            tokio::spawn(async move { feed.follow(WINDOW, reloaded, Some(1)).await })
+        };
+        while lock(&feed.state).followers.len() < 2 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(texts(&lock(&seen_after_reload)), ["text Hello!"]);
+        feeds.finish(&feed, Ok("complete".into()));
+        assert_eq!(following.await.unwrap(), Ok("complete".into()));
+        assert_eq!(refollowed.await.unwrap(), Ok("complete".into()));
+        // The first that has the end lets the reply go; the other has it all the same.
+        feeds.release(&feed, OTHER, &other);
+        assert!(feeds.live().is_empty());
+        feeds.release(&feed, WINDOW, &reloaded);
+    }
+
+    #[tokio::test]
     async fn a_reply_that_ended_unfollowed_waits_for_a_window() {
         let feeds = Arc::new(Feeds::default());
         let (window, _) = recorder();
-        let feed = feeds.open("run", None, false, window);
+        let feed = feeds.open("run", None, false, WINDOW, window);
         feed.send(text("Done")).unwrap();
-        feeds.detach_all();
+        feeds.detach(WINDOW);
         feeds.finish(&feed, Err("The provider failed".into()));
         tokio::time::sleep(Duration::from_millis(10)).await;
         assert!(feeds.live()[0].ended);
         let (later, seen) = recorder();
         let feed = feeds.get("run").unwrap();
         assert_eq!(
-            feed.follow(later.clone(), None).await,
+            feed.follow(WINDOW, later.clone(), None).await,
             Err("The provider failed".into())
         );
         assert_eq!(texts(&lock(&seen)), ["text Done"]);
-        feeds.release(&feed, &later);
+        feeds.release(&feed, WINDOW, &later);
         assert!(feeds.live().is_empty());
     }
 
@@ -599,30 +660,30 @@ mod tests {
     async fn a_follower_that_reloaded_leaves_the_reply_to_the_next_one() {
         let feeds = Arc::new(Feeds::default());
         let (window, _) = recorder();
-        let feed = feeds.open("run", None, false, window);
-        feeds.detach_all();
+        let feed = feeds.open("run", None, false, WINDOW, window);
+        feeds.detach(WINDOW);
         let (first, _) = recorder();
         let following = {
             let (feed, first) = (feed.clone(), first.clone());
-            tokio::spawn(async move { feed.follow(first, None).await })
+            tokio::spawn(async move { feed.follow(WINDOW, first, None).await })
         };
         tokio::task::yield_now().await;
-        while lock(&feed.state).window.is_none() {
+        while lock(&feed.state).followers.is_empty() {
             tokio::task::yield_now().await;
         }
-        feeds.detach_all();
+        feeds.detach(WINDOW);
         feeds.finish(&feed, Ok("complete".into()));
         assert_eq!(following.await.unwrap(), Ok("complete".into()));
-        feeds.release(&feed, &first);
+        feeds.release(&feed, WINDOW, &first);
         assert!(feeds.live()[0].ended, "the next window still takes the end");
         let (second, seen) = recorder();
         feed.send(text("late")).unwrap();
         assert_eq!(
-            feed.follow(second.clone(), None).await,
+            feed.follow(WINDOW, second.clone(), None).await,
             Ok("complete".into())
         );
         assert_eq!(texts(&lock(&seen)), ["text late"]);
-        feeds.release(&feed, &second);
+        feeds.release(&feed, WINDOW, &second);
         assert!(feeds.live().is_empty());
     }
 
@@ -655,11 +716,11 @@ mod tests {
         feeds.finish(&feed, Ok("complete".into()));
         let (window, seen) = recorder();
         assert_eq!(
-            feed.follow(window.clone(), None).await,
+            feed.follow(WINDOW, window.clone(), None).await,
             Ok("complete".into())
         );
         assert_eq!(texts(&lock(&seen)), ["text Thanks"]);
-        feeds.release(&feed, &window);
+        feeds.release(&feed, WINDOW, &window);
         assert!(feeds.live().is_empty());
         // One begun for a report lists it in the message's place.
         let report = crate::peer_replies::ReportTurn {
@@ -682,7 +743,7 @@ mod tests {
         // Replies a window asked for list no message.
         let feeds = Arc::new(Feeds::default());
         let (window, _) = recorder();
-        feeds.open("asked", None, false, window);
+        feeds.open("asked", None, false, WINDOW, window);
         let listed = serde_json::to_value(&feeds.live()[0]).unwrap();
         assert!(listed.get("peer").is_none() && listed.get("report").is_none());
     }
@@ -699,13 +760,13 @@ mod tests {
         let (window, seen) = recorder();
         let following = {
             let feed = feed.clone();
-            tokio::spawn(async move { feed.follow(window, None).await })
+            tokio::spawn(async move { feed.follow(WINDOW, window, None).await })
         };
-        while lock(&feed.state).window.is_none() {
+        while lock(&feed.state).followers.is_empty() {
             tokio::task::yield_now().await;
         }
         feed.send(text("Hello")).unwrap();
-        feeds.detach_all();
+        feeds.detach(WINDOW);
         // What a window never replays reaches the device too.
         feed.send(RunEvent::SkillsChanged).unwrap();
         assert_eq!(
@@ -724,7 +785,7 @@ mod tests {
     async fn an_end_its_window_received_is_kept_only_a_while() {
         let feeds = Arc::new(Feeds::default());
         let (window, _) = recorder();
-        let feed = feeds.open("run", None, false, window);
+        let feed = feeds.open("run", None, false, WINDOW, window);
         feeds.finish(&feed, Ok("complete".into()));
         tokio::time::sleep(KEPT_AFTER_END / 2).await;
         assert_eq!(feeds.live().len(), 1, "a reload may still take it");
@@ -741,10 +802,10 @@ mod tests {
             flag.store(true, Ordering::SeqCst);
             Err("closed".into())
         });
-        let feed = feeds.open("run", None, false, window);
+        let feed = feeds.open("run", None, false, WINDOW, window);
         assert!(feed.send(text("a")).is_ok());
         assert!(failed.load(Ordering::SeqCst));
-        assert!(lock(&feed.state).window.is_none());
+        assert!(lock(&feed.state).followers.is_empty());
         assert!(feed.send(text("ab")).is_ok());
         assert_eq!(texts(&feed.kept()), ["text ab"]);
     }
@@ -753,7 +814,7 @@ mod tests {
     fn each_event_takes_the_next_number_and_a_window_follows_again_from_what_it_holds() {
         let feeds = Feeds::default();
         let (window, (_, live)) = numbered();
-        let feed = feeds.open("run", None, false, window);
+        let feed = feeds.open("run", None, false, WINDOW, window);
         for event in [
             progress("p1", 0, "Reading"),
             text("Hello"),
@@ -796,7 +857,7 @@ mod tests {
         // that failed from then on.
         let feeds = Feeds::default();
         let (window, _) = recorder();
-        let feed = feeds.open("run", None, false, window);
+        let feed = feeds.open("run", None, false, WINDOW, window);
         for index in 0..15_000 {
             feed.send(progress(&format!("p{index}"), 0, "Working"))
                 .unwrap();
@@ -819,12 +880,12 @@ mod tests {
     async fn a_window_that_missed_part_of_the_replay_is_not_fed_and_follows_again() {
         let feeds = Arc::new(Feeds::default());
         let (window, _) = recorder();
-        let feed = feeds.open("run", None, false, window);
+        let feed = feeds.open("run", None, false, WINDOW, window);
         for index in 0..(REPLAY_BATCH + 10) {
             feed.send(progress(&format!("p{index}"), 0, "Working"))
                 .unwrap();
         }
-        feeds.detach_all();
+        feeds.detach(WINDOW);
         // The second message of the replay never reaches the window.
         let calls = Arc::new(AtomicUsize::new(0));
         let counted = calls.clone();
@@ -834,13 +895,13 @@ mod tests {
         });
         let following = {
             let (feed, broken) = (feed.clone(), broken.clone());
-            tokio::spawn(async move { feed.follow(broken, None).await })
+            tokio::spawn(async move { feed.follow(WINDOW, broken, None).await })
         };
         while calls.load(Ordering::SeqCst) < 2 {
             tokio::task::yield_now().await;
         }
         tokio::task::yield_now().await;
-        assert!(lock(&feed.state).window.is_none());
+        assert!(lock(&feed.state).followers.is_empty());
         // What the reply reports later goes to no window whose channel waits for a lost message.
         feed.send(text("Later")).unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 2);
@@ -848,9 +909,9 @@ mod tests {
         let (again, (seen, messages)) = numbered();
         let refollowed = {
             let (feed, again) = (feed.clone(), again.clone());
-            tokio::spawn(async move { feed.follow(again, Some(0)).await })
+            tokio::spawn(async move { feed.follow(WINDOW, again, Some(0)).await })
         };
-        while lock(&feed.state).window.is_none() {
+        while lock(&feed.state).followers.is_empty() {
             tokio::task::yield_now().await;
         }
         assert_eq!(lock(&seen).len(), REPLAY_BATCH + 11);
@@ -864,7 +925,7 @@ mod tests {
         // Both calls answer with the reply's end.
         assert_eq!(following.await.unwrap(), Ok("complete".into()));
         assert_eq!(refollowed.await.unwrap(), Ok("complete".into()));
-        feeds.release(&feed, &again);
+        feeds.release(&feed, WINDOW, &again);
         assert!(feeds.live().is_empty());
     }
 }

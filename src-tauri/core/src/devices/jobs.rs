@@ -686,7 +686,7 @@ async fn answer(app: &App, request: &Arc<Request>, asked: Asked) -> Result<Value
                 undo.run_id,
                 Some(undo.connection_id),
                 undo.commit,
-                true,
+                crate::chats::By::App,
             )
             .await?;
             if undone.undone {

@@ -677,12 +677,12 @@ async fn send_queued(
             ends_in(standing, &last) && !standing.running && queue::waits(index, &waits)
         }),
     };
-    deliver(app, chat, letter, Some(own)).await.is_ok()
+    deliver(app, chat, letter, Ok(own)).await.is_ok()
 }
 
 /// Holds queued messages whose reply stopped or failed, for whoever wrote them to take back.
 async fn hold(app: &App, ids: HashSet<String>) {
-    let _ = chats::change_own(app, None, true, move |_, index| {
+    let _ = chats::change_own(app, None, chats::By::App, move |_, index| {
         Ok((
             Edited {
                 text: None,
@@ -873,7 +873,7 @@ pub(super) fn join_at_take_over(app: &App, chat: &str, feed: &Arc<Feed>, joins: 
             };
             let _ = crate::panics::caught(joined).await;
             crate::reply_record::publish_now(&app);
-            began(&app, &chat, &run_id);
+            began(&app, chats::By::App, &chat, &run_id);
         });
         *saving.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(save);
     });
@@ -886,7 +886,7 @@ async fn join(app: &App, chat: &str, joins: Joins) {
     for wait in [0, 1, 5, 30] {
         tokio::time::sleep(Duration::from_secs(wait)).await;
         let joins = joins.clone();
-        let added = chats::change_own(app, Some(chat), true, move |text, index| {
+        let added = chats::change_own(app, Some(chat), chats::By::App, move |text, index| {
             let Joins {
                 message,
                 reply,
@@ -937,7 +937,7 @@ async fn plan_to_go_on(
 /// message with the plan as saved.
 async fn save_plan(app: &App, chat: &str, last: &Value, plan: Value) -> Option<Value> {
     let before = last.clone();
-    chats::change_own(app, Some(chat), true, move |body, _| {
+    chats::change_own(app, Some(chat), chats::By::App, move |body, _| {
         let standing = Standing::of(body).ok_or(super::request::UNREADABLE)?;
         // A plan the user cancelled or put away meanwhile stands.
         let same = get(&standing.last, "autoContinue") == get(&before, "autoContinue");
@@ -1020,7 +1020,7 @@ async fn go_on(app: &App, chat: &str, standing: &mut Standing, body: &str, fleet
                             && limits::plan(&standing.last).is_some_and(|plan| !limits::held(plan))
                     }),
                 };
-                return deliver(app, chat, letter, Some(own)).await.is_ok();
+                return deliver(app, chat, letter, Ok(own)).await.is_ok();
             }
         }
     }
@@ -1100,7 +1100,7 @@ async fn compact(
                 && !queue::by_chat(index).contains_key(&id)
         }),
     };
-    deliver(app, chat, letter, Some(own)).await.is_ok()
+    deliver(app, chat, letter, Ok(own)).await.is_ok()
 }
 
 /// The comparison a chat is a run of.
@@ -1156,7 +1156,7 @@ async fn next_run(
         still: Box::new(|standing, _| !standing.answered && !standing.running),
     };
     let letter = letter(app, &id, None, now_iso());
-    match deliver(app, &id, letter, Some(own)).await {
+    match deliver(app, &id, letter, Ok(own)).await {
         Ok(_) | Err(Unsent::Busy | Unsent::Changed) => {}
         // Its own reply says what failed once it began.
         Err(Unsent::Failed(_)) => {}

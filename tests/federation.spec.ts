@@ -252,11 +252,10 @@ async function host(
               localStorage.getItem('fixture-wsl') ?? '{"distributions":[],"warning":null}',
             );
           }
-          // This fixture's app hands its files over whole, as apps did before they opened them
-          // for the page to read in parts: it answers nothing when asked to open one.
-          if (command === 'open_workspace' || command === 'open_sync_state') return null;
-          if (command === 'load_workspace')
-            return JSON.parse(localStorage.getItem('fixture-workspace') ?? 'null');
+          // This fixture's app hands its files over whole, as the app does with a file of an
+          // earlier version, which it cannot take apart for the page to read in parts.
+          if (command === 'open_workspace')
+            return { whole: JSON.parse(localStorage.getItem('fixture-workspace') ?? 'null') };
           if (command === 'stage_workspace_changes') return w.studioStage(args);
           if (command === 'change_workspace') {
             if (w.holdAccountSave)
@@ -275,8 +274,8 @@ async function host(
             );
             return;
           }
-          if (command === 'load_sync_state')
-            return JSON.parse(localStorage.getItem('fixture-sync') ?? 'null');
+          if (command === 'open_sync_state')
+            return { whole: JSON.parse(localStorage.getItem('fixture-sync') ?? 'null') };
           if (command === 'save_sync_state') {
             const before = JSON.parse(localStorage.getItem('fixture-sync') ?? 'null');
             localStorage.setItem('fixture-sync', JSON.stringify(w.studioCheckpoint(before, args)));

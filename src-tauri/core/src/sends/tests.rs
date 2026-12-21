@@ -85,15 +85,10 @@ impl Played {
     }
 }
 
-/// What the app told its interface.
+/// What the app told the interface listening to it.
 type Told = Arc<Mutex<Vec<(String, Value)>>>;
-struct Listening(Told);
-impl Interface for Listening {
-    fn emit(&self, event: &str, payload: &RawValue) -> Result<(), String> {
-        let payload = serde_json::from_str(payload.get()).unwrap();
-        self.0.lock().unwrap().push((event.into(), payload));
-        Ok(())
-    }
+struct Quiet;
+impl Interface for Quiet {
     fn open_url(&self, _url: &str) -> bool {
         false
     }
@@ -115,6 +110,8 @@ pub(crate) struct Theater {
     pub stage: mpsc::UnboundedReceiver<Played>,
     pub computer: String,
     pub data: tempfile::TempDir,
+    /// The interface that hears what the app tells, as a window would.
+    listening: crate::app::Listening,
 }
 
 impl Theater {
@@ -142,8 +139,14 @@ impl Theater {
                 product_name: None,
             },
             Paths::at(data.path(), None),
-            Listening(told.clone()),
+            Quiet,
         );
+        let into = told.clone();
+        let listening = app.listen(Arc::new(move |event: &str, payload: &RawValue| {
+            let payload = serde_json::from_str(payload.get()).unwrap();
+            into.lock().unwrap().push((event.into(), payload));
+            Ok(())
+        }));
         crate::manage_states(&app);
         let (play, stage) = mpsc::unbounded_channel();
         if staged {
@@ -158,7 +161,12 @@ impl Theater {
             stage,
             computer,
             data,
+            listening,
         }
+    }
+    /// The id of the interface that listens, as the window's calls carry it.
+    pub(crate) fn window(&self) -> u64 {
+        self.listening.id()
     }
     pub(crate) fn index(&self) -> Value {
         json!({
@@ -202,17 +210,22 @@ impl Theater {
     }
     /// Queues messages as a window does while a reply runs.
     async fn queue(&self, messages: Vec<Value>) {
-        chats::change_own(&self.app, None, false, move |_, index| {
-            let mut index = index.clone();
-            index.insert("queuedMessages".into(), messages.into());
-            Ok((
-                Edited {
-                    text: None,
-                    index: Some(index),
-                },
-                (),
-            ))
-        })
+        chats::change_own(
+            &self.app,
+            None,
+            chats::By::Interface(self.window()),
+            move |_, index| {
+                let mut index = index.clone();
+                index.insert("queuedMessages".into(), messages.into());
+                Ok((
+                    Edited {
+                        text: None,
+                        index: Some(index),
+                    },
+                    (),
+                ))
+            },
+        )
         .await
         .unwrap();
         changed(&self.app, &[], true);
@@ -331,7 +344,7 @@ async fn a_message_is_added_to_its_chat_and_answered_with_no_window() {
     let Answer::Sent {
         message: kept,
         reply,
-    } = send(&theater.app, asked).await.unwrap()
+    } = send(&theater.app, theater.window(), asked).await.unwrap()
     else {
         panic!("it was sent");
     };
@@ -368,30 +381,34 @@ async fn one_reply_of_a_chat_runs_at_a_time() {
     theater.save(&[chat(CHAT, &[]), chat(OTHER, &[])], |_| {});
     let first = ask(CHAT, Some(said("One")));
     let run = first.run_id.clone();
-    send(&theater.app, first).await.unwrap();
+    send(&theater.app, theater.window(), first).await.unwrap();
     let playing = theater.next().await;
     let before = theater.chat(CHAT);
     assert!(matches!(
-        send(&theater.app, ask(CHAT, Some(said("Two")))).await,
+        send(&theater.app, theater.window(), ask(CHAT, Some(said("Two")))).await,
         Ok(Answer::Busy)
     ));
     assert_eq!(theater.chat(CHAT), before);
     // Another chat replies beside it.
-    send(&theater.app, ask(OTHER, Some(said("Three"))))
-        .await
-        .unwrap();
+    send(
+        &theater.app,
+        theater.window(),
+        ask(OTHER, Some(said("Three"))),
+    )
+    .await
+    .unwrap();
     theater.next().await.completes();
     // Once it is stopped, the next message waits for it to let go, and then goes.
     theater.app.state::<Runs>().0.lock().unwrap()[&run]
         .cancel
         .cancel();
-    send(&theater.app, ask(CHAT, Some(said("Two"))))
+    send(&theater.app, theater.window(), ask(CHAT, Some(said("Two"))))
         .await
         .unwrap();
     drop(playing);
     assert_eq!(theater.next().await.texts(), ["One", "Two"]);
     // A chat that is not saved here takes nothing.
-    let lost = send(&theater.app, ask(&id(), Some(said("x")))).await;
+    let lost = send(&theater.app, theater.window(), ask(&id(), Some(said("x")))).await;
     assert_eq!(lost.unwrap_err(), NOT_SAVED);
     assert!(theater.app.state::<Runs>().0.lock().unwrap().len() <= 1);
 }
@@ -402,7 +419,7 @@ async fn a_reply_that_cannot_start_says_why_in_the_chat() {
     let mut broken = chat(CHAT, &[]);
     broken["settings"]["model"] = "--dangerous".into();
     theater.save(&[broken], |_| {});
-    send(&theater.app, ask(CHAT, Some(said("Go"))))
+    send(&theater.app, theater.window(), ask(CHAT, Some(said("Go"))))
         .await
         .unwrap();
     theater.ends(CHAT, "error").await;
@@ -425,14 +442,19 @@ async fn a_queued_message_is_sent_once_its_reply_ends_with_no_window() {
     theater
         .app
         .state::<crate::relay_sync::Sync>()
-        .view
+        .views
         .lock()
         .unwrap()
+        .of(theater.window())
         .opened();
     watch::keep_sending(&theater.app);
-    send(&theater.app, ask(CHAT, Some(said("Fix it"))))
-        .await
-        .unwrap();
+    send(
+        &theater.app,
+        theater.window(),
+        ask(CHAT, Some(said("Fix it"))),
+    )
+    .await
+    .unwrap();
     let played = theater.next().await;
     played.says("Fixed.");
     played.completes();
@@ -465,7 +487,13 @@ async fn a_queued_message_is_sent_once_its_reply_ends_with_no_window() {
         theater.app.state::<crate::reply_record::Records>(),
     );
     crate::with_workspace(&theater.app, |root, held| {
-        chats::change(root, held, asked, Some(&sync), Some(&records))
+        chats::change(
+            root,
+            held,
+            asked,
+            Some((&sync, theater.window())),
+            Some(&records),
+        )
     })
     .unwrap();
     assert_eq!(theater.saved()["queuedMessages"], json!([second]));
@@ -542,7 +570,9 @@ async fn messages_wait_for_their_writer_once_the_reply_before_them_stops_or_fail
         workspace["queuedMessages"] = json!([one, two]);
     });
     for id in [CHAT, OTHER] {
-        send(&theater.app, ask(id, Some(said("Go")))).await.unwrap();
+        send(&theater.app, theater.window(), ask(id, Some(said("Go"))))
+            .await
+            .unwrap();
         let played = theater.next().await;
         if id == CHAT {
             played.fails("Provider overloaded");
@@ -596,9 +626,13 @@ async fn a_reply_waiting_for_background_work_hands_the_next_message_its_process(
     let mut theater = Theater::open();
     let next = queued(CHAT, "And document it", 1);
     theater.save(&[chat(CHAT, &[])], |_| {});
-    send(&theater.app, ask(CHAT, Some(said("Build it"))))
-        .await
-        .unwrap();
+    send(
+        &theater.app,
+        theater.window(),
+        ask(CHAT, Some(said("Build it"))),
+    )
+    .await
+    .unwrap();
     let waiting = theater.next().await;
     let before = waiting.request.run_id.clone();
     waiting.says("Building in the background.");
@@ -650,7 +684,7 @@ async fn a_message_taken_back_is_held_before_anybody_sends_it() {
     theater.save(&[chat(CHAT, &[])], |workspace| {
         workspace["queuedMessages"] = json!([one, two]);
     });
-    send(&theater.app, ask(CHAT, Some(said("Go"))))
+    send(&theater.app, theater.window(), ask(CHAT, Some(said("Go"))))
         .await
         .unwrap();
     let played = theater.next().await;
@@ -684,9 +718,13 @@ async fn a_message_its_waiting_reply_refused_stays_queued_for_the_next_stretch()
     theater.save(&[chat(CHAT, &[])], |workspace| {
         workspace["queuedMessages"] = json!([next]);
     });
-    send(&theater.app, ask(CHAT, Some(said("Build it"))))
-        .await
-        .unwrap();
+    send(
+        &theater.app,
+        theater.window(),
+        ask(CHAT, Some(said("Build it"))),
+    )
+    .await
+    .unwrap();
     let waiting = theater.next().await;
     waiting.reports(RunEvent::BackgroundWait { wait: Some(1) });
     theater.looks().await;
@@ -724,9 +762,13 @@ async fn a_message_its_waiting_reply_refused_stays_queued_for_the_next_stretch()
 async fn a_chat_a_usage_limit_stopped_plans_to_go_on_and_does() {
     let mut theater = Theater::open();
     theater.save(&[chat(CHAT, &[])], |_| {});
-    send(&theater.app, ask(CHAT, Some(said("Build it"))))
-        .await
-        .unwrap();
+    send(
+        &theater.app,
+        theater.window(),
+        ask(CHAT, Some(said("Build it"))),
+    )
+    .await
+    .unwrap();
     let played = theater.next().await;
     let line = "You've hit your session limit · resets 11:59pm (UTC)";
     played.says("Half of it.");
@@ -833,7 +875,7 @@ async fn a_workflow_s_chat_waits_for_its_workflow() {
     );
     let mut asked = ask(CHAT, Some(said("Go")));
     asked.workflow_assistant = true;
-    send(&theater.app, asked).await.unwrap();
+    send(&theater.app, theater.window(), asked).await.unwrap();
     let played = theater.next().await;
     assert!(played.request.workflow_assistant);
     let line = "You've hit your session limit · resets 11:59pm (UTC)";
@@ -855,7 +897,7 @@ async fn a_workflow_s_chat_waits_for_its_workflow() {
     // What is queued for an orchestrator's chat goes with its mission, until that ended.
     let mut asked = ask(OTHER, Some(said("Go")));
     asked.mission = Some(json!({"runId": mission, "role": "orchestrator"}));
-    send(&theater.app, asked).await.unwrap();
+    send(&theater.app, theater.window(), asked).await.unwrap();
     let messages = vec![queued(OTHER, "And this", 1), queued(OTHER, "Thanks", 2)];
     theater.queue(messages).await;
     theater.next().await.completes();
@@ -985,7 +1027,9 @@ async fn a_comparison_s_next_run_begins_as_the_one_before_it_ends() {
         },
     );
     // The task is in each run's chat already, which its reply answers.
-    send(&theater.app, ask(CHAT, None)).await.unwrap();
+    send(&theater.app, theater.window(), ask(CHAT, None))
+        .await
+        .unwrap();
     let played = theater.next().await;
     assert_eq!(played.texts(), ["Try it"]);
     theater.nothing().await;
@@ -1091,7 +1135,7 @@ async fn installed_claude_answers_a_queued_message_with_no_window() {
     });
     watch::keep_sending(&theater.app);
     let first = "Remember the word marimba. Answer with exactly the word Noted.";
-    send(&theater.app, ask(CHAT, Some(said(first))))
+    send(&theater.app, theater.window(), ask(CHAT, Some(said(first))))
         .await
         .unwrap();
     let messages = played_out(&theater, |messages| {
@@ -1130,7 +1174,7 @@ async fn installed_claude_hands_a_waiting_reply_to_a_queued_message_with_no_wind
     watch::keep_sending(&theater.app);
     let first = "This is an Agent Studio integration test in a disposable folder. Start exactly one sub-agent in the background with the Agent tool (run_in_background: true) whose task is: run the shell command sleep 40 && echo AGENT_DONE and report its output. Do not wait for it: end your turn right away, saying only that the agent started. When it reports back, reply with its output.";
     let next = "A quick question while the agent works: what is 17 + 25? Answer with the number only, and do not wait for the agent for this answer.";
-    send(&theater.app, ask(CHAT, Some(said(first))))
+    send(&theater.app, theater.window(), ask(CHAT, Some(said(first))))
         .await
         .unwrap();
     theater.queue(vec![queued(CHAT, next, 1)]).await;

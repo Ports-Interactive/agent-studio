@@ -35,34 +35,46 @@ pub struct Run {
     pub conversation: Option<String>,
     pub cancel: CancellationToken,
 }
-/// The replies and file Undos this app runs, the window reloads counted, and what each reply
-/// reported, for a reloaded window to follow (reply_feed.rs).
+/// The replies and file Undos this app runs, the reloads of each interface's page counted, and what
+/// each reply reported, for a reloaded page to follow (reply_feed.rs).
 #[derive(Default)]
 pub struct Runs(
     pub Mutex<HashMap<String, Run>>,
-    AtomicU64,
+    /// How often each interface's page loaded again, by the id the interface listens under.
+    Mutex<HashMap<u64, u64>>,
     pub Arc<crate::reply_feed::Feeds>,
 );
 impl Runs {
-    /// The window reloaded. Its replies run on, and the new document follows them again; a
-    /// request the old document left waiting to begin is refused, since nothing would follow it.
-    pub fn reloaded(&self) {
+    /// The page of the interface `interface` reloaded. Its replies run on, and the new document
+    /// follows them again; a request the old document left waiting to begin is refused, since
+    /// nothing would follow it. Other interfaces go on as they were.
+    pub fn reloaded(&self, interface: u64) {
         if let Ok(_active) = self.0.lock() {
-            self.1.fetch_add(1, Ordering::SeqCst);
-            self.2.detach_all();
+            *self.documents().entry(interface).or_default() += 1;
+            self.2.detach(interface);
         }
     }
 
-    /// The window's document, which a reload replaces.
-    pub fn document(&self) -> u64 {
-        self.1.load(Ordering::SeqCst)
+    /// The document of the interface `interface`, which a reload of its page replaces.
+    pub fn document(&self, interface: u64) -> u64 {
+        self.documents()
+            .get(&interface)
+            .copied()
+            .unwrap_or_default()
     }
 
-    /// Starts keeping what the admitted reply `id` reports for the window that asked for it in
+    fn documents(&self) -> std::sync::MutexGuard<'_, HashMap<u64, u64>> {
+        self.1
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Starts keeping what the admitted reply `id` reports for the interface that asked for it in
     /// `document`. A reload since then refuses it, so a reply never runs that no document follows:
     /// the new document listed the replies to follow before this one would have joined them.
     pub fn open_feed(
         &self,
+        interface: u64,
         document: u64,
         id: &str,
         conversation: Option<String>,
@@ -70,11 +82,11 @@ impl Runs {
         window: crate::reply_feed::Window,
     ) -> Result<Arc<crate::reply_feed::Feed>, String> {
         let mut active = self.0.lock().map_err(|_| "Run registry lock failed")?;
-        if self.1.load(Ordering::SeqCst) != document {
+        if self.document(interface) != document {
             active.remove(id);
             return Err(RELOADED.into());
         }
-        Ok(self.2.open(id, conversation, job, window))
+        Ok(self.2.open(id, conversation, job, interface, window))
     }
 
     /// Admit work for a conversation. Different conversations run side by side; one
@@ -82,15 +94,17 @@ impl Runs {
     /// until its process has exited and released the conversation's native session. A reply
     /// that continues one waiting for background work (`after`) is admitted beside that
     /// reply only while it runs, and takes over its process once it hands it over. A reload
-    /// of the window refuses it meanwhile.
+    /// of the page of the interface that asked (`interface`) refuses it meanwhile.
     pub async fn begin(
         &self,
+        interface: u64,
         id: &str,
         conversation: Option<&str>,
         cancel: CancellationToken,
         after: Option<&str>,
     ) -> Result<(), String> {
-        self.admit(id, conversation, cancel, after, Some(self.document()))
+        let document = (interface, self.document(interface));
+        self.admit(id, conversation, cancel, after, Some(document))
             .await
     }
 
@@ -111,13 +125,15 @@ impl Runs {
         conversation: Option<&str>,
         cancel: CancellationToken,
         after: Option<&str>,
-        document: Option<u64>,
+        document: Option<(u64, u64)>,
     ) -> Result<(), String> {
         let deadline = tokio::time::Instant::now() + STOPPING_WAIT;
         loop {
             {
                 let mut active = self.0.lock().map_err(|_| "Run registry lock failed")?;
-                if document.is_some_and(|document| document != self.document()) {
+                if document
+                    .is_some_and(|(interface, document)| document != self.document(interface))
+                {
                     return Err(RELOADED.into());
                 }
                 let same = |run: &Run| {
@@ -2018,33 +2034,36 @@ mod claude_native_tests;
 mod tests {
     use super::*;
 
+    /// The interface that asks for the tests' replies, as the desktop window does.
+    const WINDOW: u64 = 1;
+
     #[tokio::test]
     async fn conversations_run_side_by_side_but_each_admits_one_reply() {
         let runs = Runs::default();
         let other_app = Runs::default();
         let current = CancellationToken::new();
         let unrelated = CancellationToken::new();
-        runs.begin("current", Some("a"), current.clone(), None)
+        runs.begin(WINDOW, "current", Some("a"), current.clone(), None)
             .await
             .unwrap();
         other_app
-            .begin("other", Some("a"), unrelated.clone(), None)
+            .begin(WINDOW, "other", Some("a"), unrelated.clone(), None)
             .await
             .unwrap();
         assert!(runs
-            .begin("next", Some("a"), CancellationToken::new(), None)
+            .begin(WINDOW, "next", Some("a"), CancellationToken::new(), None)
             .await
             .unwrap_err()
             .contains("already responding"));
         let beside = CancellationToken::new();
-        runs.begin("beside", Some("b"), beside.clone(), None)
+        runs.begin(WINDOW, "beside", Some("b"), beside.clone(), None)
             .await
             .unwrap();
-        runs.begin("unscoped", None, CancellationToken::new(), None)
+        runs.begin(WINDOW, "unscoped", None, CancellationToken::new(), None)
             .await
             .unwrap();
         assert!(!current.is_cancelled() && !beside.is_cancelled());
-        runs.reloaded();
+        runs.reloaded(WINDOW);
         assert!(
             !current.is_cancelled() && !beside.is_cancelled() && !unrelated.is_cancelled(),
             "a reload stops no reply"
@@ -2056,17 +2075,24 @@ mod tests {
     async fn a_message_that_continues_a_reply_runs_beside_only_that_running_reply() {
         let runs = Runs::default();
         let waiting = CancellationToken::new();
-        runs.begin("waiting", Some("a"), waiting.clone(), None)
+        runs.begin(WINDOW, "waiting", Some("a"), waiting.clone(), None)
             .await
             .unwrap();
         let refused = |result: Result<(), String>| result.unwrap_err() == take_over::ENDED;
         // A reply that is not the conversation's running one cannot be continued.
         assert!(refused(
-            runs.begin("stray", Some("a"), CancellationToken::new(), Some("other"))
-                .await
+            runs.begin(
+                WINDOW,
+                "stray",
+                Some("a"),
+                CancellationToken::new(),
+                Some("other")
+            )
+            .await
         ));
         assert!(refused(
             runs.begin(
+                WINDOW,
                 "elsewhere",
                 Some("b"),
                 CancellationToken::new(),
@@ -2074,12 +2100,19 @@ mod tests {
             )
             .await
         ));
-        runs.begin("next", Some("a"), CancellationToken::new(), Some("waiting"))
-            .await
-            .unwrap();
+        runs.begin(
+            WINDOW,
+            "next",
+            Some("a"),
+            CancellationToken::new(),
+            Some("waiting"),
+        )
+        .await
+        .unwrap();
         // Only one message continues it, and nothing else starts meanwhile.
         assert!(refused(
             runs.begin(
+                WINDOW,
                 "again",
                 Some("a"),
                 CancellationToken::new(),
@@ -2088,7 +2121,7 @@ mod tests {
             .await
         ));
         assert!(runs
-            .begin("plain", Some("a"), CancellationToken::new(), None)
+            .begin(WINDOW, "plain", Some("a"), CancellationToken::new(), None)
             .await
             .unwrap_err()
             .contains("already responding"));
@@ -2096,8 +2129,14 @@ mod tests {
         // A stopping reply no longer waits for anything.
         waiting.cancel();
         assert!(refused(
-            runs.begin("late", Some("a"), CancellationToken::new(), Some("waiting"))
-                .await
+            runs.begin(
+                WINDOW,
+                "late",
+                Some("a"),
+                CancellationToken::new(),
+                Some("waiting")
+            )
+            .await
         ));
     }
 
@@ -2105,19 +2144,25 @@ mod tests {
     async fn a_reply_keeps_its_conversation_across_a_reload() {
         let runs = Runs::default();
         let old = CancellationToken::new();
-        runs.begin("old", Some("a"), old.clone(), None)
+        runs.begin(WINDOW, "old", Some("a"), old.clone(), None)
             .await
             .unwrap();
-        runs.reloaded();
+        runs.reloaded(WINDOW);
         // The reloaded window follows the running reply rather than starting another.
         assert!(runs
-            .begin("new", Some("a"), CancellationToken::new(), None)
+            .begin(WINDOW, "new", Some("a"), CancellationToken::new(), None)
             .await
             .unwrap_err()
             .contains("already responding"));
-        runs.begin("elsewhere", Some("b"), CancellationToken::new(), None)
-            .await
-            .unwrap();
+        runs.begin(
+            WINDOW,
+            "elsewhere",
+            Some("b"),
+            CancellationToken::new(),
+            None,
+        )
+        .await
+        .unwrap();
         assert!(!old.is_cancelled());
     }
 
@@ -2125,21 +2170,27 @@ mod tests {
     async fn replacement_waits_for_a_stopped_reply_to_end() {
         let runs = Runs::default();
         let old = CancellationToken::new();
-        runs.begin("old", Some("a"), old.clone(), None)
+        runs.begin(WINDOW, "old", Some("a"), old.clone(), None)
             .await
             .unwrap();
         old.cancel();
         let replacement = CancellationToken::new();
-        let next = runs.begin("new", Some("a"), replacement.clone(), None);
+        let next = runs.begin(WINDOW, "new", Some("a"), replacement.clone(), None);
         tokio::pin!(next);
         assert!(tokio::time::timeout(Duration::from_millis(75), &mut next)
             .await
             .is_err());
         assert!(!runs.0.lock().unwrap().contains_key("new"));
         // Another conversation does not wait for this one's process to exit.
-        runs.begin("elsewhere", Some("b"), CancellationToken::new(), None)
-            .await
-            .unwrap();
+        runs.begin(
+            WINDOW,
+            "elsewhere",
+            Some("b"),
+            CancellationToken::new(),
+            None,
+        )
+        .await
+        .unwrap();
         runs.0.lock().unwrap().remove("old");
         next.await.unwrap();
         assert!(runs.0.lock().unwrap().contains_key("new"));
@@ -2150,29 +2201,49 @@ mod tests {
     async fn a_reload_refuses_a_request_waiting_in_the_previous_document() {
         let runs = Runs::default();
         let old = CancellationToken::new();
-        runs.begin("old", Some("a"), old.clone(), None)
+        runs.begin(WINDOW, "old", Some("a"), old.clone(), None)
             .await
             .unwrap();
         old.cancel();
-        let next = runs.begin("stale", Some("a"), CancellationToken::new(), None);
+        let next = runs.begin(WINDOW, "stale", Some("a"), CancellationToken::new(), None);
         tokio::pin!(next);
         assert!(tokio::time::timeout(Duration::from_millis(75), &mut next)
             .await
             .is_err());
-        runs.reloaded();
+        runs.reloaded(WINDOW);
         runs.0.lock().unwrap().remove("old");
         assert!(next.await.unwrap_err().contains("app reloaded"));
         assert!(runs.0.lock().unwrap().is_empty());
-        runs.begin("current", Some("a"), CancellationToken::new(), None)
+        runs.begin(WINDOW, "current", Some("a"), CancellationToken::new(), None)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_reload_of_one_interface_refuses_nothing_another_asked_for() {
+        const OTHER: u64 = 2;
+        let runs = Runs::default();
+        let old = CancellationToken::new();
+        runs.begin(WINDOW, "old", Some("a"), old.clone(), None)
+            .await
+            .unwrap();
+        old.cancel();
+        let next = runs.begin(OTHER, "next", Some("a"), CancellationToken::new(), None);
+        tokio::pin!(next);
+        assert!(tokio::time::timeout(Duration::from_millis(75), &mut next)
+            .await
+            .is_err());
+        runs.reloaded(WINDOW);
+        runs.0.lock().unwrap().remove("old");
+        next.await.unwrap();
+        assert!(runs.0.lock().unwrap().contains_key("next"));
     }
 
     #[tokio::test]
     async fn a_reload_refuses_nothing_the_app_or_another_device_began() {
         let runs = Runs::default();
         let old = CancellationToken::new();
-        runs.begin("old", Some("a"), old.clone(), None)
+        runs.begin(WINDOW, "old", Some("a"), old.clone(), None)
             .await
             .unwrap();
         old.cancel();
@@ -2181,7 +2252,7 @@ mod tests {
         assert!(tokio::time::timeout(Duration::from_millis(75), &mut next)
             .await
             .is_err());
-        runs.reloaded();
+        runs.reloaded(WINDOW);
         runs.0.lock().unwrap().remove("old");
         next.await.unwrap();
         assert!(runs.0.lock().unwrap().contains_key("next"));
@@ -2191,23 +2262,30 @@ mod tests {
     async fn a_reply_asked_for_before_a_reload_never_runs_unfollowed() {
         let runs = Runs::default();
         let window: crate::reply_feed::Window = Arc::new(|_| Ok(()));
-        let document = runs.document();
-        runs.begin("late", Some("a"), CancellationToken::new(), None)
+        let document = runs.document(WINDOW);
+        runs.begin(WINDOW, "late", Some("a"), CancellationToken::new(), None)
             .await
             .unwrap();
-        runs.reloaded();
-        let refused = runs.open_feed(document, "late", Some("a".into()), false, window.clone());
+        runs.reloaded(WINDOW);
+        let refused = runs.open_feed(
+            WINDOW,
+            document,
+            "late",
+            Some("a".into()),
+            false,
+            window.clone(),
+        );
         assert_eq!(refused.err().as_deref(), Some(RELOADED));
         assert!(runs.0.lock().unwrap().is_empty());
         assert!(runs.2.live().is_empty());
         // A request of the current document joins the replies a reload would list.
-        let document = runs.document();
-        runs.begin("current", Some("a"), CancellationToken::new(), None)
+        let document = runs.document(WINDOW);
+        runs.begin(WINDOW, "current", Some("a"), CancellationToken::new(), None)
             .await
             .unwrap();
-        runs.open_feed(document, "current", Some("a".into()), false, window)
+        runs.open_feed(WINDOW, document, "current", Some("a".into()), false, window)
             .unwrap();
-        runs.reloaded();
+        runs.reloaded(WINDOW);
         assert_eq!(runs.2.live().len(), 1);
     }
 

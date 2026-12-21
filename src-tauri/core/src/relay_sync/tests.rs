@@ -15,6 +15,8 @@ use std::sync::{Arc, Mutex as StdMutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub(crate) const TOKEN: &str = "a-pairing-key-of-at-least-32-characters";
+/// The interface the tests change chats from, as the desktop window does.
+const WINDOW: u64 = 1;
 
 #[derive(Default)]
 pub(crate) struct Held {
@@ -483,7 +485,7 @@ impl Computer {
         let sync = self.app.state::<Sync>();
         crate::with_workspace(&self.app, |root_held, held| {
             let _ = &root;
-            changes::change(root_held, held, asked, Some(&sync), None)
+            changes::change(root_held, held, asked, Some((&sync, WINDOW)), None)
         })
         .unwrap();
     }
@@ -701,7 +703,14 @@ async fn a_change_the_window_builds_on_a_copy_the_sync_replaced_keeps_both() {
     desktop.sync_all().await;
     phone.sync_all().await;
     // The window of the desktop reads the chat.
-    desktop.app.state::<Sync>().view.lock().unwrap().opened();
+    desktop
+        .app
+        .state::<Sync>()
+        .views
+        .lock()
+        .unwrap()
+        .of(WINDOW)
+        .opened();
     // The phone moves it to History, and the desktop's sync saves that.
     let mut archived = first.clone();
     archived["archived"] = true.into();
@@ -872,7 +881,7 @@ async fn chats_sync_through_the_real_relay() {
         };
         let sync = app.state::<Sync>();
         crate::with_workspace(app, |root, held| {
-            changes::change(root, held, asked, Some(&sync), None)
+            changes::change(root, held, asked, Some((&sync, WINDOW)), None)
         })
         .unwrap();
     }

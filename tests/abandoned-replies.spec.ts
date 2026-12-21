@@ -147,8 +147,8 @@ async function pairedHost(page: Page) {
           switch (command) {
             case 'get_installation':
               return here;
-            case 'load_workspace':
-              return w.saved ?? w.savedWorkspace();
+            case 'open_workspace':
+              return { whole: w.saved ?? (await w.savedWorkspace()) };
             case 'stage_workspace_changes':
               return w.studioStage(args);
             case 'change_workspace': {
@@ -157,8 +157,8 @@ async function pairedHost(page: Page) {
               w.saved = JSON.parse(JSON.stringify({ ...args.index, conversations }));
               return;
             }
-            case 'load_sync_state':
-              return sync;
+            case 'open_sync_state':
+              return { whole: sync };
             case 'save_sync_state':
               sync = w.studioCheckpoint(sync, args);
               w.synced = true;

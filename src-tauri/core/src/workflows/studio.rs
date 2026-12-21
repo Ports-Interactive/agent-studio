@@ -344,27 +344,35 @@ impl Studio {
             return false;
         }
         let chat = chat.id().to_owned();
-        let ended = crate::chats::change_own(&self.app, Some(&chat), true, move |saved, _| {
-            let mut whole: Value = serde_json::from_str(saved).map_err(|_| "Unreadable chat")?;
-            let Some(last) = whole["messages"]
-                .as_array_mut()
-                .and_then(|messages| messages.last_mut())
-                .filter(|last| text(last, "runId") == Some(&run) && last["status"] == "running")
-            else {
-                return Ok((Edited::default(), false));
-            };
-            if let Some(last) = last.as_object_mut() {
-                crate::reply_record::apply::end(last, &Err(INTERRUPTED.into()), 0);
-            }
-            let text = serde_json::to_string(&whole).map_err(|_| "Unreadable chat")?;
-            Ok((
-                Edited {
-                    text: Some(text),
-                    index: None,
-                },
-                true,
-            ))
-        });
+        let ended = crate::chats::change_own(
+            &self.app,
+            Some(&chat),
+            crate::chats::By::App,
+            move |saved, _| {
+                let mut whole: Value =
+                    serde_json::from_str(saved).map_err(|_| "Unreadable chat")?;
+                let Some(last) = whole["messages"]
+                    .as_array_mut()
+                    .and_then(|messages| messages.last_mut())
+                    .filter(|last| {
+                        text(last, "runId") == Some(&run) && last["status"] == "running"
+                    })
+                else {
+                    return Ok((Edited::default(), false));
+                };
+                if let Some(last) = last.as_object_mut() {
+                    crate::reply_record::apply::end(last, &Err(INTERRUPTED.into()), 0);
+                }
+                let text = serde_json::to_string(&whole).map_err(|_| "Unreadable chat")?;
+                Ok((
+                    Edited {
+                        text: Some(text),
+                        index: None,
+                    },
+                    true,
+                ))
+            },
+        );
         self.block(ended).ok().flatten().unwrap_or(false)
     }
 
@@ -558,19 +566,24 @@ impl Studio {
         settings: Option<Value>,
     ) -> Result<(), String> {
         if let Some(settings) = settings {
-            let changed = crate::chats::change_own(&self.app, Some(chat), true, move |saved, _| {
-                let mut whole: Value =
-                    serde_json::from_str(saved).map_err(|_| "Unreadable chat")?;
-                whole["settings"] = settings;
-                let text = serde_json::to_string(&whole).map_err(|_| "Unreadable chat")?;
-                Ok((
-                    Edited {
-                        text: Some(text),
-                        index: None,
-                    },
-                    (),
-                ))
-            });
+            let changed = crate::chats::change_own(
+                &self.app,
+                Some(chat),
+                crate::chats::By::App,
+                move |saved, _| {
+                    let mut whole: Value =
+                        serde_json::from_str(saved).map_err(|_| "Unreadable chat")?;
+                    whole["settings"] = settings;
+                    let text = serde_json::to_string(&whole).map_err(|_| "Unreadable chat")?;
+                    Ok((
+                        Edited {
+                            text: Some(text),
+                            index: None,
+                        },
+                        (),
+                    ))
+                },
+            );
             self.block(changed)?;
         }
         let mut written = crate::sends::letter::user_message(message, &js::iso(self.now()));
@@ -945,20 +958,26 @@ impl Host for Studio {
     }
     fn switch_account(&self, chat: &str, connection: &str) {
         let connection = connection.to_owned();
-        let switched = crate::chats::change_own(&self.app, Some(chat), true, move |saved, _| {
-            let mut whole: Value = serde_json::from_str(saved).map_err(|_| "Unreadable chat")?;
-            if let Some(settings) = whole["settings"].as_object_mut() {
-                settings.insert("connectionId".into(), connection.into());
-            }
-            let text = serde_json::to_string(&whole).map_err(|_| "Unreadable chat")?;
-            Ok((
-                Edited {
-                    text: Some(text),
-                    index: None,
-                },
-                (),
-            ))
-        });
+        let switched = crate::chats::change_own(
+            &self.app,
+            Some(chat),
+            crate::chats::By::App,
+            move |saved, _| {
+                let mut whole: Value =
+                    serde_json::from_str(saved).map_err(|_| "Unreadable chat")?;
+                if let Some(settings) = whole["settings"].as_object_mut() {
+                    settings.insert("connectionId".into(), connection.into());
+                }
+                let text = serde_json::to_string(&whole).map_err(|_| "Unreadable chat")?;
+                Ok((
+                    Edited {
+                        text: Some(text),
+                        index: None,
+                    },
+                    (),
+                ))
+            },
+        );
         let _ = self.block(switched);
     }
     fn readiness(&self, settings: &Value, location: Option<&Place>) -> Readiness {

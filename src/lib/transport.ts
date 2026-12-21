@@ -2240,14 +2240,17 @@ async function acceptRelay(url: string, generation: number, restoring = false) {
     return true;
   }
   // The checkpoint holds every conversation, so the app hands it over opened: everything else
-  // first, then the conversations a few megabytes at a time (src/lib/saved-parts.ts). An app
-  // that only knows the whole file answers nothing, and a file it cannot take apart comes whole.
+  // first, then the conversations a few megabytes at a time (src/lib/saved-parts.ts). A file it
+  // cannot take apart, of an earlier version, comes whole; none at all is no checkpoint.
   const opened = await invoke<Opened | null>('open_sync_state');
   const parts = opened && 'parts' in opened ? opened.parts : undefined;
-  const whole = opened && 'whole' in opened ? opened.whole : undefined;
-  const checkpoint = (
-    parts ? parts.rest : opened ? whole : await invoke('load_sync_state')
-  ) as { url: string; instanceId: string; base: unknown; revisions?: unknown } | null;
+  const whole = opened && 'whole' in opened ? opened.whole : null;
+  const checkpoint = (parts ? parts.rest : whole) as {
+    url: string;
+    instanceId: string;
+    base: unknown;
+    revisions?: unknown;
+  } | null;
   let nextBaseline = emptyShared();
   let resumed = false;
   try {
@@ -4837,9 +4840,10 @@ export async function loadWorkspace(
 /**
  * The workspace file as this computer's app holds it. The app hands it over opened: everything
  * but its conversations, which are then read a few megabytes at a time
- * (src/lib/saved-parts.ts). An app that only knows the whole file answers nothing, and a file it
- * cannot take apart comes whole. `held` says the app has the conversations it handed over, each
- * by its id, for the saves that follow to complete from, and `lost` how many it could not read.
+ * (src/lib/saved-parts.ts), and never the whole workspace (src-tauri/core/src/api.rs), but for a
+ * file of an earlier version it cannot take apart, which comes whole, once. `held` says the app
+ * has the conversations it handed over, each by its id, for the saves that follow to complete
+ * from, and `lost` how many it could not read.
  */
 async function readSavedWorkspace(): Promise<{
   value: unknown;
@@ -4850,7 +4854,8 @@ async function readSavedWorkspace(): Promise<{
   storeLight = false;
   for (let attempt = 0; ; attempt++) {
     const opened = await invoke<Opened | null>('open_workspace');
-    if (!opened) return { value: await invoke<unknown>('load_workspace'), held: false };
+    // Taken for nothing saved, the order of the first change would remove every chat.
+    if (!opened) throw new Error('The app answered without the saved workspace.');
     if ('whole' in opened) return { value: opened.whole, held: false };
     // A computer that starts the app for the first time holds light what it then takes in.
     if ('fresh' in opened) {

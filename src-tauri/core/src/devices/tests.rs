@@ -294,7 +294,7 @@ async fn a_reply_that_ended_before_its_chat_came_is_saved_whole_once_it_does() {
     let played = plays(&mut scene).await;
     played.says("Fixed.");
     // A reload of the window meanwhile is nothing to it.
-    scene.theater.app.state::<Runs>().reloaded();
+    scene.theater.app.state::<Runs>().reloaded(1);
     played.completes();
     assert_eq!(scene.ended(&sent.run).await["status"], "complete");
     assert_eq!(scene.theater.saved()["conversations"], json!([]));

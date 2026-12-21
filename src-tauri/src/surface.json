@@ -1,0 +1,31 @@
+{
+  "calls": [
+    "app_session",
+    "app_update_status",
+    "check_app_update",
+    "claude_page",
+    "close_claude_pages",
+    "install_app_update",
+    "installed_fonts",
+    "load_workspace",
+    "record_ipc_fallback",
+    "record_reply_feed",
+    "record_window_stall",
+    "save_workspace",
+    "set_app_update_channel",
+    "set_close_to_tray",
+    "set_pending_chat_badge",
+    "set_window_look",
+    "window_behavior",
+    "window_heartbeat",
+    "window_reload_ready"
+  ],
+  "events": [
+    "studio-app-update",
+    "studio-claude-page-ended",
+    "studio-claude-page-failed",
+    "studio-claude-page-focus",
+    "studio-notification-open",
+    "studio-reloading"
+  ]
+}

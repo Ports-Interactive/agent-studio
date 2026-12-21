@@ -339,34 +339,32 @@ pub async fn release(app: &App, conversation: &str, closed: bool) -> Result<(), 
     Ok(())
 }
 
-/// Takes back the files a reply edited, or with `commit` off tells which it would. `told`: the
-/// window hears of the chat it changed, since it did not ask for it itself.
+/// Takes back the files a reply edited, or with `commit` off tells which it would. `by`: the
+/// interface that asked marks its own copy of the chat, and every other interface hears of the
+/// chat it changed; one another device asked for, every interface hears of, and a reload of a
+/// window refuses it at no time.
 pub async fn undo_files(
     app: App,
     conversation: String,
     run: String,
     connection: Option<String>,
     commit: bool,
-    told: bool,
+    by: crate::chats::By,
 ) -> Result<undo::Preview, String> {
     let runs = app.state::<runner::Runs>();
     let operation = uuid::Uuid::new_v4().to_string();
-    runs.begin(
-        &operation,
-        Some(&conversation),
-        CancellationToken::new(),
-        None,
-    )
-    .await?;
-    let result = undo(
-        &app,
-        &conversation,
-        &run,
-        connection.as_deref(),
-        commit,
-        told,
-    )
-    .await;
+    let cancel = CancellationToken::new();
+    match by.interface() {
+        Some(interface) => {
+            runs.begin(interface, &operation, Some(&conversation), cancel, None)
+                .await?
+        }
+        None => {
+            runs.begin_unfollowed(&operation, Some(&conversation), cancel, None)
+                .await?
+        }
+    }
+    let result = undo(&app, &conversation, &run, connection.as_deref(), commit, by).await;
     runs.forget(&operation);
     // What its chat waited to send goes now.
     app.state::<sends::Sends>().wake();
@@ -379,7 +377,7 @@ async fn undo(
     run: &str,
     connection: Option<&str>,
     commit: bool,
-    told: bool,
+    by: crate::chats::By,
 ) -> Result<undo::Preview, String> {
     let root = app
         .path()
@@ -445,7 +443,7 @@ async fn undo(
         // The receipt is saved here even if whoever asked is gone before the answer reaches it.
         // Undoing again changes nothing.
         let run = run.to_owned();
-        crate::chats::change_own(app, Some(chat), told, move |text, _| {
+        crate::chats::change_own(app, Some(chat), by, move |text, _| {
             Ok((
                 crate::workspace_file::Edited {
                     text: undone(text, &run),

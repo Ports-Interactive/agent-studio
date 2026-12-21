@@ -149,8 +149,8 @@ async function newComputer(page: Page) {
           switch (command) {
             case 'get_installation':
               return here;
-            case 'load_workspace':
-              return (await w.stored('saved')) ?? null;
+            case 'open_workspace':
+              return { whole: (await w.stored('saved')) ?? null };
             case 'stage_workspace_changes':
               return w.studioStage(args);
             case 'change_workspace': {
@@ -160,8 +160,8 @@ async function newComputer(page: Page) {
               await w.stored('saved', { ...args.index, conversations });
               return;
             }
-            case 'load_sync_state':
-              return w.stored('sync');
+            case 'open_sync_state':
+              return { whole: await w.stored('sync') };
             case 'save_sync_state':
               await w.stored('sync', w.studioCheckpoint(await w.stored('sync'), args));
               return;

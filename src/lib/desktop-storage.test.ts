@@ -77,7 +77,7 @@ const workspaceOf = (chats: Conversation[]): Workspace => ({
  * This computer's app, as far as it keeps the workspace file (src-tauri/core/src/parts.rs) and
  * applies the changes the window asks for (src-tauri/core/src/chats.rs).
  */
-function app(file?: Workspace, { parts = true } = {}) {
+function app(file?: Workspace, { parts = true, answers = true } = {}) {
   const text = (c: Conversation) => JSON.stringify(c);
   const state = {
     index: undefined as Record<string, unknown> | undefined,
@@ -116,7 +116,9 @@ function app(file?: Workspace, { parts = true } = {}) {
     if (failure >= 0) throw state.fail.splice(failure, 1)[0].reason;
     switch (command) {
       case 'open_workspace':
-        if (!parts) return file ? null : { whole: null };
+        // A file of an earlier version comes whole, and an app that answers nothing is broken.
+        if (!answers) return null;
+        if (!parts) return { whole: whole() ?? null };
         if (!state.saved) return { whole: null };
         return {
           parts: {
@@ -125,8 +127,6 @@ function app(file?: Workspace, { parts = true } = {}) {
             read: state.written,
           },
         };
-      case 'load_workspace':
-        return whole() ?? null;
       case 'read_workspace_chats': {
         if (args.read !== state.written || !state.saved) throw moved;
         const list = args.ids.map((id: string) => state.saved!.get(id));
@@ -194,7 +194,6 @@ it('reads the workspace a few conversations at a time', async () => {
     [chats[0].id, chats[1].id],
     [chats[2].id, chats[3].id],
   ]);
-  expect(host.calls('load_workspace')).toEqual([]);
   expect(workspace.conversations.map((c) => c.title)).toEqual(chats.map((c) => c.title));
   expect(workspace.conversations[1].messages[0]).toMatchObject({
     status: 'cancelled',
@@ -237,14 +236,15 @@ it('reads the workspace again when a save replaced the file between two reads', 
   await expect(transport.loadWorkspace()).rejects.toBe(moved);
 });
 
-it('reads the workspace whole from an app that hands it over so', async () => {
+it('reads a file of an earlier version whole, as the app hands it over', async () => {
   const chats = [chat(1), chat(2, 'running')];
-  // An app that only knows the whole file answers nothing when asked to open it.
+  // The app hands over whole a file whose conversations it cannot tell apart, which the page
+  // brings up to date; it never answers the whole workspace otherwise (src-tauri/core/src/api.rs).
   const host = app(workspaceOf(chats), { parts: false });
   const transport = await import('./transport');
   const loaded: { unsaved?: Set<string> } = {};
   const workspace = await transport.loadWorkspace(undefined, [], loaded);
-  expect(host.names()).toBe('open_workspace load_workspace');
+  expect(host.names()).toBe('open_workspace');
   expect(workspace.conversations.map((c) => c.id)).toEqual(chats.map((c) => c.id));
   // Nothing says the app can complete a save from the file: the first save sends everything.
   expect(loaded.unsaved).toBeUndefined();
@@ -253,6 +253,12 @@ it('reads the workspace whole from an app that hands it over so', async () => {
   const fresh = await transport.loadWorkspace(undefined, [], loaded);
   expect(fresh.conversations).toEqual([]);
   expect(loaded.unsaved).toBeUndefined();
+  // An app that answers nothing is no empty workspace: the first change's order would remove
+  // every chat.
+  app(workspaceOf(chats), { answers: false });
+  await expect(transport.loadWorkspace()).rejects.toThrow(
+    'The app answered without the saved workspace.',
+  );
 });
 
 it('asks for every conversation in one call while they fit, as detached copies', async () => {

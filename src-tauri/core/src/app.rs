@@ -1,8 +1,10 @@
-//! The app as its core runs it, apart from the interface that shows it (docs/RUST-MIGRATION.md,
-//! ticket 1): the work it keeps (`state`), its folders (`path`), its name (`config`), and what it
-//! asks of that interface (`Interface`): telling it what changed, opening a page in the browser,
-//! and desktop alerts. The desktop window implements the interface with Tauri
-//! (src-tauri/src/interface.rs); a server or another window can put its own on the same core.
+//! The app as its core runs it, apart from the interfaces that show it (docs/RUST-MIGRATION.md,
+//! tickets 1 and 11): the work it keeps (`state`), its folders (`path`), its name (`config`), what
+//! it asks of the interface it runs in (`Interface`): opening a page in the browser, desktop alerts
+//! and whether anyone sees it, and the interfaces listening to what changed (`listen`), however
+//! many. The desktop window implements the interface with Tauri (src-tauri/src/interface.rs) and
+//! listens through the app's API (api.rs); a server runs with none, and another window can put its
+//! own on the same core.
 use serde::Serialize;
 use serde_json::value::RawValue;
 use std::{
@@ -11,13 +13,14 @@ use std::{
     fmt,
     ops::Deref,
     path::{Path, PathBuf},
-    sync::{Arc, PoisonError, RwLock},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, PoisonError, RwLock,
+    },
 };
 
-/// What the core asks of the interface that shows the app.
+/// What the core asks of the interface it runs in: the desktop window, or none on a server.
 pub trait Interface: Send + Sync + 'static {
-    /// Tells the interface that `event` happened, with its payload as JSON.
-    fn emit(&self, event: &str, payload: &RawValue) -> Result<(), String>;
     /// Opens `url` in the user's browser: false when none opened.
     fn open_url(&self, url: &str) -> bool;
     /// Readies desktop alerts, asking the system's permission where it must, or says why they
@@ -27,7 +30,19 @@ pub trait Interface: Send + Sync + 'static {
     fn alert(&self, alert: &Alert) -> Result<(), String>;
     /// Plays the alerts' chime.
     fn chime(&self) -> Result<(), String>;
+    /// Whether anyone can see the interface now: what the app measures for it is read only then.
+    fn shown(&self) -> bool {
+        false
+    }
+    /// The native handle of the window the system's dialogs belong to, where there is one.
+    fn window_handle(&self) -> Option<isize> {
+        None
+    }
 }
+
+/// How what changed reaches an interface that listens (`App::listen`): each event with its payload
+/// as JSON. An interface that no longer takes events answers an error, which changes nothing.
+pub type Listener = Arc<dyn Fn(&str, &RawValue) -> Result<(), String> + Send + Sync>;
 
 /// A desktop alert (notifications.rs), its text already cut to fit.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,14 +55,10 @@ pub struct Alert {
     pub action: Option<&'static str>,
 }
 
-/// An interface that shows nothing: what the core tells it goes nowhere. For tests, and for a
-/// core that runs with no one at its screen.
+/// An interface that shows nothing. For tests, and for a core that runs with no one at its screen.
 pub struct Headless;
 
 impl Interface for Headless {
-    fn emit(&self, _event: &str, _payload: &RawValue) -> Result<(), String> {
-        Ok(())
-    }
     fn open_url(&self, _url: &str) -> bool {
         false
     }
@@ -109,15 +120,13 @@ impl Paths {
     }
 }
 
-/// What the app's folders and its interface fail with.
+/// What the app's folders and what it tells fail with.
 #[derive(Debug)]
 pub enum Error {
     /// The system named no such folder.
     UnknownPath,
     /// A payload that cannot be written as JSON.
     Encode(serde_json::Error),
-    /// The interface refused what it was told.
-    Interface(String),
 }
 
 impl fmt::Display for Error {
@@ -125,7 +134,6 @@ impl fmt::Display for Error {
         match self {
             Self::UnknownPath => formatter.write_str("unknown path"),
             Self::Encode(error) => write!(formatter, "cannot encode the payload: {error}"),
-            Self::Interface(error) => formatter.write_str(error),
         }
     }
 }
@@ -141,6 +149,7 @@ struct Inner {
     paths: Paths,
     interface: Box<dyn Interface>,
     states: States,
+    listeners: Listeners,
 }
 
 impl App {
@@ -157,6 +166,7 @@ impl App {
             paths,
             interface: Box::new(interface),
             states: States::default(),
+            listeners: Listeners::default(),
         }))
     }
 
@@ -184,12 +194,64 @@ impl App {
         self.0.interface.as_ref()
     }
 
-    /// Tells the interface that `event` happened, with `payload`.
+    /// Tells every interface that listens that `event` happened, with `payload`.
     pub fn emit<S: Serialize>(&self, event: &str, payload: S) -> Result<(), Error> {
+        self.tell(None, event, payload)
+    }
+
+    /// Tells every interface that listens but the one that listens as `except`: one whose own
+    /// change it is, which holds it already.
+    pub fn emit_except<S: Serialize>(
+        &self,
+        except: u64,
+        event: &str,
+        payload: S,
+    ) -> Result<(), Error> {
+        self.tell(Some(except), event, payload)
+    }
+
+    /// Tells the interface that listens as `id` alone: what concerns the change it asked for.
+    pub fn emit_to<S: Serialize>(&self, id: u64, event: &str, payload: S) -> Result<(), Error> {
+        let Some(listener) = self.0.listeners.one(id) else {
+            return Ok(());
+        };
         let payload = serde_json::value::to_raw_value(&payload).map_err(Error::Encode)?;
-        self.interface()
-            .emit(event, &payload)
-            .map_err(Error::Interface)
+        let _ = listener(event, &payload);
+        Ok(())
+    }
+
+    fn tell<S: Serialize>(
+        &self,
+        except: Option<u64>,
+        event: &str,
+        payload: S,
+    ) -> Result<(), Error> {
+        // Every event the app tells is one the API lists for its interfaces (api.rs).
+        #[cfg(test)]
+        assert!(
+            crate::api::EVENTS.contains(&event) || event.starts_with("test-"),
+            "the API lists no event {event}"
+        );
+        let listening = self.0.listeners.all(except);
+        if listening.is_empty() {
+            return Ok(());
+        }
+        let payload = serde_json::value::to_raw_value(&payload).map_err(Error::Encode)?;
+        for listener in listening {
+            // One that no longer listens costs the others nothing.
+            let _ = listener(event, &payload);
+        }
+        Ok(())
+    }
+
+    /// Has `listener` hear what the app tells from now on, until the answer goes: an interface
+    /// that connects, as many as there are. Each listens under an id of its own.
+    pub fn listen(&self, listener: Listener) -> Listening {
+        let id = self.0.listeners.add(listener);
+        Listening {
+            app: self.clone(),
+            id,
+        }
     }
 
     /// Opens `url` in the user's browser: false when none opened.
@@ -217,6 +279,67 @@ impl App {
     /// The state of type `T` the app keeps, if it keeps one.
     pub fn try_state<T: Send + Sync + 'static>(&self) -> Option<State<'static, T>> {
         self.0.states.get::<T>().map(State)
+    }
+}
+
+/// An interface listening to what the app tells (`App::listen`), until this goes.
+pub struct Listening {
+    app: App,
+    id: u64,
+}
+
+impl Listening {
+    /// The id it listens under, which no other listener of this app had or will have.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// The app it listens to.
+    pub fn app(&self) -> &App {
+        &self.app
+    }
+}
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        self.app.0.listeners.remove(self.id);
+    }
+}
+
+/// The interfaces that listen, by id.
+#[derive(Default)]
+struct Listeners {
+    next: AtomicU64,
+    by: RwLock<Vec<(u64, Listener)>>,
+}
+
+impl Listeners {
+    fn add(&self, listener: Listener) -> u64 {
+        let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut by = self.by.write().unwrap_or_else(PoisonError::into_inner);
+        by.push((id, listener));
+        id
+    }
+
+    fn remove(&self, id: u64) {
+        let mut by = self.by.write().unwrap_or_else(PoisonError::into_inner);
+        by.retain(|(listening, _)| *listening != id);
+    }
+
+    fn one(&self, id: u64) -> Option<Listener> {
+        let by = self.by.read().unwrap_or_else(PoisonError::into_inner);
+        by.iter()
+            .find(|(listening, _)| *listening == id)
+            .map(|(_, listener)| listener.clone())
+    }
+
+    /// Those that listen, but `except`, taken out of the lock so a listener may listen or stop.
+    fn all(&self, except: Option<u64>) -> Vec<Listener> {
+        let by = self.by.read().unwrap_or_else(PoisonError::into_inner);
+        by.iter()
+            .filter(|(id, _)| Some(*id) != except)
+            .map(|(_, listener)| listener.clone())
+            .collect()
     }
 }
 
@@ -280,17 +403,24 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    #[derive(Default)]
-    struct Told(Mutex<Vec<(String, String)>>);
+    /// What an interface heard: each event with its payload's JSON.
+    type Told = Arc<Mutex<Vec<(String, String)>>>;
 
-    struct Recording(Arc<Told>);
-
-    impl Interface for Recording {
-        fn emit(&self, event: &str, payload: &RawValue) -> Result<(), String> {
-            let mut told = self.0 .0.lock().unwrap();
-            told.push((event.into(), payload.get().into()));
+    fn recording() -> (Listener, Told) {
+        let told = Told::default();
+        let into = told.clone();
+        let listener: Listener = Arc::new(move |event, payload| {
+            into.lock()
+                .unwrap()
+                .push((event.into(), payload.get().into()));
             Ok(())
-        }
+        });
+        (listener, told)
+    }
+
+    struct Opening;
+
+    impl Interface for Opening {
         fn open_url(&self, url: &str) -> bool {
             url.starts_with("https://")
         }
@@ -330,8 +460,7 @@ mod tests {
     }
 
     #[test]
-    fn tells_its_interface_what_changed_as_json() {
-        let told = Arc::new(Told::default());
+    fn tells_each_listening_interface_what_changed_as_json() {
         let folder = tempfile::tempdir().unwrap();
         let app = App::with_paths(
             Config {
@@ -339,18 +468,42 @@ mod tests {
                 product_name: Some("Example".into()),
             },
             Paths::at(folder.path(), None),
-            Recording(told.clone()),
+            Opening,
         );
-        app.emit("studio-test", serde_json::json!({"count": 2}))
+        // Nothing listens yet: what it tells goes nowhere.
+        app.emit("test-early", 1).unwrap();
+        let (window, heard_by_window) = recording();
+        let (other, heard_by_other) = recording();
+        let listening = app.listen(window);
+        let second = app.listen(other);
+        assert_ne!(listening.id(), second.id());
+        app.emit("test-changed", serde_json::json!({"count": 2}))
             .unwrap();
-        app.emit("studio-other", "text").unwrap();
+        // Each but the one whose change it is.
+        app.emit_except(second.id(), "test-other", "text").unwrap();
+        // And the one whose change it is alone.
+        app.emit_to(second.id(), "test-own", 3).unwrap();
         assert_eq!(
-            *told.0.lock().unwrap(),
+            *heard_by_window.lock().unwrap(),
             [
-                ("studio-test".to_string(), r#"{"count":2}"#.to_string()),
-                ("studio-other".to_string(), r#""text""#.to_string()),
+                ("test-changed".to_string(), r#"{"count":2}"#.to_string()),
+                ("test-other".to_string(), r#""text""#.to_string()),
             ]
         );
+        assert_eq!(
+            *heard_by_other.lock().unwrap(),
+            [
+                ("test-changed".to_string(), r#"{"count":2}"#.to_string()),
+                ("test-own".to_string(), "3".to_string()),
+            ]
+        );
+        // One that stopped listening hears no more, and one that fails keeps no other from hearing.
+        drop(listening);
+        let failing = app.listen(Arc::new(|_, _| Err("gone".into())));
+        app.emit("test-last", true).unwrap();
+        assert_eq!(heard_by_window.lock().unwrap().len(), 2);
+        assert_eq!(heard_by_other.lock().unwrap().len(), 3);
+        drop(failing);
         assert!(app.open_url("https://example.com"));
         assert!(!app.open_url("http://example.com"));
         assert_eq!(app.config().identifier, "com.example.test");

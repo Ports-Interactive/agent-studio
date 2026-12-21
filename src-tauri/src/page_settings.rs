@@ -5,9 +5,10 @@
 //! over in a script that runs before the page's own (src/lib/device-storage.ts), which a window
 //! made again carries as they are then, and a reload of the page takes from the page itself.
 //! Earlier releases kept them in WebView2's own storage, which a fresh WebView2 profile loses
-//! (docs/RUST-MIGRATION.md, ticket 10).
-use crate::interface::{Core, CoreExt};
-use agent_studio_core::device_settings::{self, Changes, Values};
+//! (docs/RUST-MIGRATION.md, ticket 10). The page keeps each change through the app's API
+//! (`change_device_settings`).
+use crate::interface::CoreExt;
+use agent_studio_core::device_settings::{self, Values};
 use tauri::{utils::config::WindowConfig, AppHandle, WebviewWindowBuilder, Wry};
 
 /// The name the page finds them under.
@@ -51,24 +52,6 @@ fn script(origins: &[String], values: Option<&Values>) -> String {
     format!(
         "(() => {{\n  if (window.top !== window || !{origins}.includes(location.origin)) return;\n  const values = {values};\n  Object.defineProperty(window, '{GLOBAL}', {{\n    value: Object.freeze({{ values: values && Object.freeze(values) }}),\n  }});\n}})();\n"
     )
-}
-
-/// Keeps a change the page made: each name with its new text, or none to forget it. `copied`
-/// changes are what an earlier release kept in WebView2's storage, which the app takes only while
-/// it keeps nothing.
-#[tauri::command]
-pub async fn change_device_settings(
-    app: Core,
-    call: crate::calls::Call,
-    changes: Changes,
-    copied: Option<bool>,
-) -> Result<(), String> {
-    crate::panics::caught(call.once(device_settings::change(
-        app.0,
-        changes,
-        copied.unwrap_or(false),
-    )))
-    .await
 }
 
 #[cfg(test)]

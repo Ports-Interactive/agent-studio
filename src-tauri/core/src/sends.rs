@@ -141,9 +141,10 @@ fn now_iso() -> String {
     crate::diagnostics::rfc3339(crate::diagnostics::now_ms())
 }
 
-/// Sends a message an interface asks for: adds it and its reply to the chat, starts the reply and
-/// answers, while the reply runs on. The interface follows it by its run.
-pub async fn send(app: &App, ask: Ask) -> Result<Answer, String> {
+/// Sends a message the interface `interface` asks for: adds it and its reply to the chat, starts the
+/// reply and answers, while the reply runs on. The interface follows it by its run, and the others
+/// hear of the chat and of the reply as of those the app sends by itself.
+pub async fn send(app: &App, interface: u64, ask: Ask) -> Result<Answer, String> {
     for id in [&ask.conversation_id, &ask.reply_id, &ask.run_id] {
         uuid::Uuid::parse_str(id).map_err(|_| "This message could not be read.")?;
     }
@@ -161,7 +162,8 @@ pub async fn send(app: &App, ask: Ask) -> Result<Answer, String> {
         rewound: ask.rewound,
         ..Letter::default()
     };
-    match deliver(app, &ask.conversation_id, letter, None).await {
+    let by = chats::By::Interface(interface);
+    match deliver(app, &ask.conversation_id, letter, Err(by)).await {
         Ok(made) => Ok(Answer::Sent {
             message: made.message,
             reply: made.reply,
@@ -201,7 +203,7 @@ pub async fn by_app(
                 queued: None,
                 still: Box::new(|_, _| true),
             };
-            deliver(app, chat, letter, Some(own)).await
+            deliver(app, chat, letter, Ok(own)).await
         }
     };
     match delivered {
@@ -256,12 +258,14 @@ struct Delivered {
     reply: Value,
 }
 
-/// Adds a letter's message and the reply that answers it to the chat, and starts the reply.
+/// Adds a letter's message and the reply that answers it to the chat, and starts the reply: one the
+/// app sends by itself (`Ok`), which every interface hears of, or one an interface asked for
+/// (`Err`), which the others hear of.
 async fn deliver(
     app: &App,
     chat: &str,
     letter: Letter,
-    own: Option<Own>,
+    own: Result<Own, chats::By>,
 ) -> Result<Delivered, Unsent> {
     let runs = app.state::<Runs>();
     let run_id = letter.run_id.clone();
@@ -282,11 +286,11 @@ async fn deliver(
         runs.2.forget(&feed);
         Err(unsent)
     };
-    let told = own.is_some();
+    let by = *own.as_ref().err().unwrap_or(&chats::By::App);
     let handle = app.clone();
-    let made = chats::change_own(app, Some(chat), told, move |text, index| {
+    let made = chats::change_own(app, Some(chat), by, move |text, index| {
         let mut left = None;
-        if let Some(own) = own {
+        if let Ok(own) = own {
             let standing = Standing::of(text).ok_or(request::UNREADABLE)?;
             if !(own.still)(&standing, index) {
                 return Ok((Edited::default(), None));
@@ -331,15 +335,15 @@ async fn deliver(
         feed,
         cancel,
     ));
-    if told {
-        began(app, chat, &run_id);
-    }
+    began(app, by, chat, &run_id);
     Ok(Delivered { message, reply })
 }
 
-/// Tells the window that a reply the app sent by itself runs in a chat it already heard changed.
-fn began(app: &App, chat: &str, run_id: &str) {
-    let _ = app.emit(
+/// Tells each interface but the one that asked for it (`by`) that a reply runs in a chat it already
+/// heard changed, which it then follows.
+fn began(app: &App, by: chats::By, chat: &str, run_id: &str) {
+    by.tell(
+        app,
         BEGAN,
         serde_json::json!({"conversationId": chat, "runId": run_id}),
     );
@@ -501,7 +505,7 @@ pub fn window_started(app: &App) {
 /// background work, stays with its chat.
 pub async fn hold_queued(app: &App, ids: Vec<String>) -> Result<Vec<String>, String> {
     let handle = app.clone();
-    let held = chats::change_own(app, None, true, move |_, index| {
+    let held = chats::change_own(app, None, chats::By::App, move |_, index| {
         let ids: std::collections::HashSet<String> = {
             let sends = handle.state::<Sends>();
             let waiting = queue::by_chat(index);
@@ -612,7 +616,7 @@ pub async fn for_device(
             Some(watch::join_at_take_over(&app, chat, &feed, joins))
         }
         (_, Some(chat)) => {
-            began(&app, chat, &request.run_id);
+            began(&app, chats::By::App, chat, &request.run_id);
             None
         }
         _ => None,
@@ -643,23 +647,31 @@ pub async fn for_device(
 
 /// Runs a request a window made itself, which does not know that the app sends, or that it answers
 /// other devices (`job`: another device asked for the reply through the relay). `document` is the
-/// window's document that asked: a reload before the reply joins those a window follows refuses it.
+/// document of the interface `interface` that asked: a reload of its page before the reply joins
+/// those it follows refuses it.
 pub async fn requested(
     app: App,
     request: RunRequest,
     connection: Option<String>,
     job: bool,
-    document: u64,
+    (interface, document): (u64, u64),
     window: Window,
 ) -> Result<String, String> {
     let runs = app.state::<Runs>();
     let (request, profile) = prepared(&app, request, connection.as_deref()).await?;
     let cancel = CancellationToken::new();
     let chat = request.conversation_id.as_deref();
-    runs.begin(&request.run_id, chat, cancel.clone(), waiting(&request))
-        .await?;
+    runs.begin(
+        interface,
+        &request.run_id,
+        chat,
+        cancel.clone(),
+        waiting(&request),
+    )
+    .await?;
     // What the reply reports outlives the window's document: a reload follows it again.
     let feed = runs.open_feed(
+        interface,
         document,
         &request.run_id,
         request.conversation_id.clone(),

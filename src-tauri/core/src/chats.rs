@@ -113,29 +113,32 @@ enum Refused {
 /// What a change saved: how many bytes of conversations it wrote, and what the window is to take
 /// from the app because the sync's save of it and the window's change were merged (relay_sync.rs),
 /// with the conversations it changed and whether the workspace's settings changed, which tell the
-/// app what may have come to send (sends.rs).
+/// app what may have come to send (sends.rs), and what the other interfaces that hold the chats are
+/// to take, as they take what the sync saved (`others`).
 #[derive(Default, Debug)]
 pub struct Changed {
     pub bytes: u64,
     pub told: Told,
     pub chats: Vec<String>,
     pub settings: bool,
+    pub others: Told,
 }
 
 /// Applies the changes a window asks for to the conversations as they are saved, and saves those
 /// that changed with everything else the workspace holds. Nothing is saved when a change cannot be
 /// applied: it fails with `SEND_WHOLE` or `light::NEEDS_WORK` and the ids of the conversations
 /// the window is to send otherwise, or with `NEEDS_WHOLE` when the changes sent ahead of it are gone
-/// or `order` does not name each one sent. With `sync`, a change of a chat the sync saved over the
-/// copy the window builds on is merged with what the sync saved, as are the window's order of its
-/// chats and its settings (relay_sync/window.rs), and what it changes marks what the next poll
-/// publishes. With `records`, the copies of the replies this app records or recorded that a change
-/// carries are merged with the app's (reply_record.rs).
+/// or `order` does not name each one sent. With `sync` and the interface that asks, a change of a
+/// chat the sync, the app or another interface saved over the copy that interface builds on is
+/// merged with what they saved, as are its order of its chats and its settings
+/// (relay_sync/window.rs); what it changes marks what the next poll publishes, and what each other
+/// interface that holds the chats is to take from the app. With `records`, the copies of the replies
+/// this app records or recorded that a change carries are merged with the app's (reply_record.rs).
 pub fn change(
     root: &Path,
     held: &mut Held,
     asked: Asked,
-    sync: Option<&relay_sync::Sync>,
+    sync: Option<(&relay_sync::Sync, u64)>,
     records: Option<&crate::reply_record::Records>,
 ) -> Result<Changed, String> {
     let Asked {
@@ -213,11 +216,16 @@ pub fn change(
     }
     let mut told = Told::default();
     let mut meta_changed = false;
-    if let Some(sync) = sync {
-        let mut view = sync.view.lock().map_err(|_| "Sync state failed")?;
+    // The views of the interfaces that hold the chats, while this change is worked out and saved,
+    // and what the others held of what it changes, for each to merge its next change with this one.
+    let mut views = None;
+    let mut before = Before::default();
+    if let Some((sync, interface)) = sync {
+        let mut held_views = sync.views.lock().map_err(|_| "Sync state failed")?;
         let saved = workspace_file::saved(root, held)?;
         let saved_meta = saved.rest().map(window::shared);
-        // What the window took from the app since its last change, which this one builds on.
+        let view = held_views.of(interface);
+        // What the interface took from the app since its last change, which this one builds on.
         for chat in &adopted {
             let current = saved.file(&chat.id);
             view.acknowledge(&chat.id, chat.file.as_deref(), current.as_deref());
@@ -228,7 +236,7 @@ pub fn change(
             }
         }
         if !view.current() {
-            merge_with_sync(&mut view, &saved, &asked, &mut texts, &mut order, &mut told)?;
+            merge_with_sync(view, &saved, &asked, &mut texts, &mut order, &mut told)?;
             if let Some(saved_meta) = &saved_meta {
                 let merged = view.settings(&window::shared(&index), saved_meta);
                 if !settings::same_meta(&merged, &window::shared(&index)) {
@@ -241,6 +249,11 @@ pub fn change(
         meta_changed = saved_meta
             .as_ref()
             .is_none_or(|saved| !settings::same_meta(saved, &window::shared(&index)));
+        // Every other interface hears what changed; those that hold the chats merge with it.
+        let holding = held_views.others_hold(interface);
+        let meta = meta_changed.then_some(saved_meta).flatten();
+        before = Before::of(&saved, &texts, &order, meta, holding)?;
+        views = Some((held_views, interface));
     }
     // A change that changes nothing writes nothing.
     if texts.is_empty() && listed {
@@ -255,19 +268,120 @@ pub fn change(
         .map(|id| (id.as_str(), texts.get(id.as_str()).map(|text| &**text)))
         .collect();
     workspace_file::save(root, held, &index, &chats)?;
-    if let Some(sync) = sync {
+    if let Some((sync, _)) = sync {
         sync.mark_chats(texts.keys().map(String::as_str), meta_changed);
     }
+    let others = match views {
+        Some((mut views, interface)) => before.tell(views.others(Some(interface))),
+        None => Told::default(),
+    };
     Ok(Changed {
         bytes,
         told,
         chats: texts.into_keys().collect(),
         settings: meta_changed,
+        others,
     })
+}
+
+/// What a change of one interface changed, as the chats were saved before it: each chat it wrote
+/// as it was saved, or none for one it added, each it removed, and the settings where it changed
+/// them. The other interfaces that hold the chats take these as what the sync saved; the texts are
+/// read only where one does.
+#[derive(Default)]
+struct Before {
+    written: Vec<(String, Option<String>)>,
+    removed: Vec<(String, Option<String>)>,
+    meta: Option<Value>,
+}
+
+impl Before {
+    fn of(
+        saved: &workspace_file::Saved,
+        texts: &HashMap<String, Box<RawValue>>,
+        order: &[String],
+        meta: Option<Value>,
+        holding: bool,
+    ) -> Result<Self, String> {
+        let text = |id: &str| -> Result<Option<String>, String> {
+            if holding {
+                saved.text(id)
+            } else {
+                Ok(None)
+            }
+        };
+        let mut written = Vec::new();
+        for id in texts.keys() {
+            written.push((id.clone(), text(id)?));
+        }
+        let listed: HashSet<&str> = order.iter().map(String::as_str).collect();
+        let mut removed = Vec::new();
+        for id in saved.ids() {
+            if !listed.contains(id.as_str()) {
+                let was = text(&id)?;
+                removed.push((id, was));
+            }
+        }
+        written.sort();
+        removed.sort();
+        Ok(Self {
+            written,
+            removed,
+            meta,
+        })
+    }
+
+    /// Marks each other interface's view, and says what they are to take.
+    fn tell<'a>(self, views: impl Iterator<Item = &'a mut window::View>) -> Told {
+        for view in views {
+            for (id, was) in &self.written {
+                view.synced(id, was.as_deref());
+            }
+            for (id, was) in &self.removed {
+                if let Some(was) = was {
+                    view.unsaved(id, was);
+                }
+            }
+            if let Some(meta) = &self.meta {
+                view.meta_synced(meta);
+            }
+        }
+        Told {
+            chats: self.written.into_iter().map(|(id, _)| id).collect(),
+            removed: self.removed.into_iter().map(|(id, _)| id).collect(),
+            meta: self.meta.is_some(),
+        }
+    }
 }
 
 /// A change the app makes by itself, and what it answers.
 pub type Own<T> = Result<(workspace_file::Edited, T), String>;
+
+/// Who a change the app makes asked for it: the app itself or another device, which every
+/// interface hears of, or an interface, which holds it already while the others hear of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    App,
+    Interface(u64),
+}
+
+impl By {
+    /// The interface that holds the change already, which nobody tells of it.
+    pub fn interface(self) -> Option<u64> {
+        match self {
+            Self::App => None,
+            Self::Interface(interface) => Some(interface),
+        }
+    }
+
+    /// Tells every interface but the one that asked.
+    pub fn tell<S: serde::Serialize>(self, app: &crate::App, event: &str, payload: S) {
+        let _ = match self {
+            Self::App => app.emit(event, payload),
+            Self::Interface(interface) => app.emit_except(interface, event, payload),
+        };
+    }
+}
 
 /// Adds a chat the app starts itself, as a workflow or another chat's agent starts one, first in the
 /// lists: the window hears of it as of one the sync saved, and it goes to the relay with the next
@@ -278,8 +392,10 @@ pub async fn add_own(app: &crate::App, id: &str, text: String) -> Result<bool, S
         let added = crate::with_workspace(&app, |root, held| {
             let added = workspace_file::add(root, held, &id, text.clone())?;
             if let (true, Some(sync)) = (added, app.try_state::<relay_sync::Sync>()) {
-                let mut view = sync.view.lock().map_err(|_| "Sync state failed")?;
-                view.synced(&id, None);
+                let mut views = sync.views.lock().map_err(|_| "Sync state failed")?;
+                for view in views.others(None) {
+                    view.synced(&id, None);
+                }
             }
             Ok(added)
         })?;
@@ -303,13 +419,13 @@ pub async fn add_own(app: &crate::App, id: &str, text: String) -> Result<bool, S
 /// Changes the chat `chat` and the workspace's settings beside it in one save, or the settings alone,
 /// as the app does when it sends a message by itself (sends.rs): `edit` gets the chat's text and those
 /// settings as they are saved. Answers what `edit` did, or `None` for a chat that is not saved. What
-/// it changed goes to the relay with the next poll. With `told`, the window hears of it and takes it
-/// as it takes what the sync saved, and a change it asks for meanwhile is merged with it; without,
-/// the window that asked for this already holds it.
+/// it changed goes to the relay with the next poll. Each interface hears of it and takes it as it
+/// takes what the sync saved, and a change it asks for meanwhile is merged with it, but the one
+/// that asked for this (`by`), which already holds it.
 pub async fn change_own<T: Send + 'static>(
     app: &crate::App,
     chat: Option<&str>,
-    told: bool,
+    by: By,
     edit: impl FnOnce(&str, &serde_json::Map<String, Value>) -> Own<T> + Send + 'static,
 ) -> Result<Option<T>, String> {
     let (app, chat) = (app.clone(), chat.map(str::to_owned));
@@ -337,13 +453,15 @@ pub async fn change_own<T: Send + 'static>(
                     Ok(edited)
                 })?;
             let sync = app.try_state::<relay_sync::Sync>();
-            if let (Some(sync), Some(replaced), true) = (sync, &replaced, told) {
-                let mut view = sync.view.lock().map_err(|_| "Sync state failed")?;
-                if let (Some(chat), Some(text)) = (&chat, &replaced.text) {
-                    view.synced(chat, Some(text));
-                }
-                if let Some(index) = &replaced.index {
-                    view.meta_synced(&window::shared(index));
+            if let (Some(sync), Some(replaced)) = (sync, &replaced) {
+                let mut views = sync.views.lock().map_err(|_| "Sync state failed")?;
+                for view in views.others(by.interface()) {
+                    if let (Some(chat), Some(text)) = (&chat, &replaced.text) {
+                        view.synced(chat, Some(text));
+                    }
+                    if let Some(index) = &replaced.index {
+                        view.meta_synced(&window::shared(index));
+                    }
                 }
             }
             Ok(replaced)
@@ -357,14 +475,12 @@ pub async fn change_own<T: Send + 'static>(
             if let Some(sync) = app.try_state::<relay_sync::Sync>() {
                 sync.mark_chats(chats.iter().map(String::as_str), meta);
             }
-            if told {
-                let told = Told {
-                    chats,
-                    removed: Vec::new(),
-                    meta,
-                };
-                let _ = app.emit(relay_sync::EVENT, told);
-            }
+            let told = Told {
+                chats,
+                removed: Vec::new(),
+                meta,
+            };
+            by.tell(&app, relay_sync::EVENT, told);
         }
         Ok(answer)
     })

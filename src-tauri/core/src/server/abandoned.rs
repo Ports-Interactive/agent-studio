@@ -283,7 +283,7 @@ async fn asked_of_nobody(relay: &Relay, run: &str) -> Result<bool, String> {
 
 /// Ends the abandoned reply `message` of a chat as stopped, unless it no longer runs.
 async fn end(app: &App, chat: &str, message: String) -> Result<Option<bool>, String> {
-    chats::change_own(app, Some(chat), true, move |text, _| {
+    chats::change_own(app, Some(chat), chats::By::App, move |text, _| {
         let mut whole: Value = serde_json::from_str(text).map_err(|_| "Unreadable chat")?;
         let found = whole["messages"]
             .as_array_mut()

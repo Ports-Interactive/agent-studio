@@ -10,6 +10,10 @@
 //! as two devices' changes are. The same goes for the chats the sync added or removed, which the
 //! window's order of its chats does not know of, and for the replicated settings, which come with
 //! every change it asks for.
+//!
+//! Each interface the app serves keeps a view of its own (docs/RUST-MIGRATION.md, ticket 11): what
+//! another interface changes reaches it as what the sync saves does, so two that hold the chats at
+//! once each merge their changes with the other's rather than write over them.
 use super::{chats, json::same, settings};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -17,6 +21,38 @@ use std::collections::{HashMap, HashSet};
 /// A copy of a chat the window read to take it: the file it was read from and its text, or neither
 /// for a chat that was not saved.
 type Read = (Option<String>, Option<String>);
+
+/// The view of each interface that holds the chats, by the id it listens to the app under.
+#[derive(Default)]
+pub struct Views(HashMap<u64, View>);
+
+impl Views {
+    /// The view of the interface `interface`.
+    pub fn of(&mut self, interface: u64) -> &mut View {
+        self.0.entry(interface).or_default()
+    }
+
+    /// The views of every interface but `except`: all of them for what the sync or the app
+    /// changed, the others' for what one interface changed.
+    pub fn others(&mut self, except: Option<u64>) -> impl Iterator<Item = &mut View> {
+        self.0
+            .iter_mut()
+            .filter(move |(interface, _)| Some(**interface) != except)
+            .map(|(_, view)| view)
+    }
+
+    /// Whether another interface than `except` holds the chats.
+    pub fn others_hold(&self, except: u64) -> bool {
+        self.0
+            .iter()
+            .any(|(interface, view)| *interface != except && view.open)
+    }
+
+    /// An interface that went holds nothing any more.
+    pub fn forget(&mut self, interface: u64) {
+        self.0.remove(&interface);
+    }
+}
 
 /// What the sync changed since the window last took the app's copies.
 #[derive(Default)]

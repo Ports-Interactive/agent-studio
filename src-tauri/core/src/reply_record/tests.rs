@@ -389,7 +389,7 @@ async fn a_reply_is_saved_in_full_without_a_window() {
         vec![chat(CHAT, vec![user(), placeholder()]), chat(OTHER, vec![])],
     );
     let feeds = Feeds::default();
-    let feed = feeds.open(RUN, Some(CHAT.into()), false, no_window());
+    let feed = feeds.open(RUN, Some(CHAT.into()), false, 1, no_window());
     let record = start(&app, &request(), &feed).expect("the app records the reply");
     for event in [
         RunEvent::Activity {
@@ -495,7 +495,7 @@ async fn a_reply_whose_message_comes_later_is_recorded_once_the_chat_holds_it() 
     // A message that takes over a reply joins its chat once the reply has begun.
     save(&app, vec![chat(CHAT, vec![user()])]);
     let feeds = Feeds::default();
-    let feed = feeds.open(RUN, Some(CHAT.into()), false, no_window());
+    let feed = feeds.open(RUN, Some(CHAT.into()), false, 1, no_window());
     let record = start(&app, &request(), &feed).unwrap();
     feed.send(RunEvent::Text {
         text: "Early".into(),
@@ -527,7 +527,7 @@ async fn a_window_s_copy_of_a_reply_takes_nothing_from_the_record() {
     let (_dir, app) = app();
     save(&app, vec![chat(CHAT, vec![user(), placeholder()])]);
     let feeds = Feeds::default();
-    let feed = feeds.open(RUN, Some(CHAT.into()), false, no_window());
+    let feed = feeds.open(RUN, Some(CHAT.into()), false, 1, no_window());
     let record = start(&app, &request(), &feed).unwrap();
     feed.send(RunEvent::Text {
         text: "Recorded".into(),
@@ -574,7 +574,7 @@ async fn a_window_reading_the_chats_goes_on_past_a_reply_s_save() {
     })
     .unwrap();
     let feeds = Feeds::default();
-    let feed = feeds.open(RUN, Some(CHAT.into()), false, no_window());
+    let feed = feeds.open(RUN, Some(CHAT.into()), false, 1, no_window());
     let record = start(&app, &request(), &feed).unwrap();
     feed.send(RunEvent::Text {
         text: "Saved meanwhile".into(),
@@ -598,7 +598,7 @@ async fn background_work_that_reports_after_the_end_goes_into_its_reply() {
     let (_dir, app) = app();
     save(&app, vec![chat(CHAT, vec![user(), placeholder()])]);
     let feeds = Feeds::default();
-    let feed = feeds.open(RUN, Some(CHAT.into()), false, no_window());
+    let feed = feeds.open(RUN, Some(CHAT.into()), false, 1, no_window());
     let record = start(&app, &request(), &feed).unwrap();
     record.take(
         json!({"kind": "tool", "tool": tool("bg", 1, "running", 0)}),
@@ -796,7 +796,7 @@ async fn installed_claude_reply_is_saved_in_full_without_a_window() {
     let feed = app
         .state::<crate::runner::Runs>()
         .2
-        .open(RUN, Some(CHAT.into()), false, window);
+        .open(RUN, Some(CHAT.into()), false, 1, window);
     let profile = crate::profiles::resolve(&app, "claude", None).unwrap();
     let ended = tokio::time::timeout(
         Duration::from_secs(300),

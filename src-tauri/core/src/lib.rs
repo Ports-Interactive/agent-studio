@@ -2,6 +2,7 @@
 //! they run, sync, workflows, screens and reservations (docs/RUST-MIGRATION.md). It builds and runs
 //! its tests without Tauri: what it asks of the interface goes through `App` (app.rs), and the
 //! desktop window's crate (src-tauri/src) implements that with Tauri.
+pub mod api;
 pub mod app;
 pub mod artifacts;
 pub mod background_work;
@@ -91,6 +92,7 @@ pub struct StorageState {
 
 /// The states the core keeps for the app's life, each found by its type (`App::state`).
 pub fn manage_states(app: &App) {
+    app.manage(api::Calls::default());
     app.manage(cli_updates::CliUpdates::default());
     app.manage(runner::Runs::default());
     app.manage(pool::Pool::default());

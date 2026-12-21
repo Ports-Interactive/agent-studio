@@ -85,16 +85,17 @@ kept: Send the image bytes**. Restarting the app cleared both.
 - The page names every call with a fresh `studio-call` header (`invoke` in
   `src/lib/window-answers.ts`). Tauri sends a call's second copy with the same options, so the
   name survives the move to `postMessage`.
-- A command that acts takes a `calls::Call` and runs its work through `call.once`
-  (`src-tauri/src/calls.rs`). The first arrival runs the work, and a copy waits for its answer
+- The app's API runs each call that acts once per name (`src-tauri/core/src/api/once.rs`), and so
+  does a window command that acts, through `call.once` (`src-tauri/src/calls.rs`). The first
+  arrival runs the work, and a copy waits for its answer
   and returns the same one. Answers are kept ten minutes, and names a day: a copy after that is
   refused rather than run again. Replies, file Undo, question answers, MCP forms, steering,
   sign-ins and their codes, titles, folder icons, console runs, screen actions, CLI installs and
   update checks, plugin, MCP and account management, Claude file sharing, exports and artifact
   downloads run once. Reads, saves, imports and desktop alerts, which their tag deduplicates, end
   the same when repeated.
-- `run_agent` keeps the copy's handle on the window's channel until the reply answers, because
-  Tauri ends a channel in the page when a handle on it goes.
+- The window keeps a copy's handle on the page's channel until its call answers, because
+  Tauri ends a channel in the page when a handle on it goes (`src-tauri/src/forward.rs`).
 - `store_chat_image` takes the image bytes raw or as the array of numbers `postMessage` carries.
   The page reads `read_chat_image` and `read_tool_output_model_file` answers either way
   (`answerBytes`).
@@ -506,7 +507,8 @@ thread waits in.
 - `src/lib/window-answers.test.ts`: when a stall begins and ends, hidden checks, and the record
   of waiting calls; each call's name in a header that survives JSON, the fallback noticed once
   with the calls then waiting, and bytes answered raw or as numbers.
-- `src-tauri/src/calls.rs` tests: a copy that arrives while the work runs, or after it ended, gets
+- `src-tauri/core/src/api/once.rs` and `src-tauri/src/calls.rs` tests: a copy that arrives while
+  the work runs, or after it ended, gets
   its answer (errors too) without running it again, work dropped unanswered tells its copies,
   answers are kept ten minutes and names a day, and only plain short names count.
   `chat_images` tests take image bytes raw or as numbers and refuse anything else, and

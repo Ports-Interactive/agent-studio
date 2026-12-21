@@ -63,8 +63,9 @@ impl Default for Marks {
 pub struct Sync {
     poller: tokio::sync::Mutex<poll::Poller>,
     marks: Mutex<Marks>,
-    /// What the window holds of the chats the sync changed.
-    pub view: Mutex<window::View>,
+    /// What each interface that holds the chats holds of those the sync, the app or another
+    /// interface changed.
+    pub views: Mutex<window::Views>,
     /// When a poll last ended, and how the last one the window did not ask for went.
     last: Mutex<Option<Instant>>,
     unattended: Mutex<Option<Result<Outcome, String>>>,
@@ -199,8 +200,14 @@ pub fn keep_synced(app: &App) {
 /// replies (light.rs), and the settings with `meta`: the bytes of a JSON object holding `chats`,
 /// each `{"id", "file", "chat", "kept"}` with `chat` null for one that is not saved, and `index`,
 /// the workspace without its conversations. The window names those it took, by `file`, in its
-/// next change (chats.rs), and builds on them from then on.
-pub fn adopt(app: &App, whole: &[String], light: &[String], meta: bool) -> Result<Vec<u8>, String> {
+/// next change (chats.rs), and builds on them from then on. `interface` is the one that takes them.
+pub fn adopt(
+    app: &App,
+    interface: u64,
+    whole: &[String],
+    light: &[String],
+    meta: bool,
+) -> Result<Vec<u8>, String> {
     let sync = app.state::<Sync>();
     crate::with_workspace(app, |root, _| {
         let Found::Listed(listed) = WORKSPACE
@@ -222,7 +229,8 @@ pub fn adopt(app: &App, whole: &[String], light: &[String], meta: bool) -> Resul
             first = false;
             let entry = listed.chats.iter().find(|chat| &chat.id == id);
             let id_text = serde_json::to_string(id).map_err(|_| "Invalid workspace")?;
-            let mut view = sync.view.lock().map_err(|_| "Sync state failed")?;
+            let mut views = sync.views.lock().map_err(|_| "Sync state failed")?;
+            let view = views.of(interface);
             match entry {
                 None => {
                     view.remember(id, None, None);
@@ -255,9 +263,10 @@ pub fn adopt(app: &App, whole: &[String], light: &[String], meta: bool) -> Resul
         if meta {
             out.push_str(r#","index":"#);
             out.push_str(&serde_json::to_string(&listed.rest).map_err(|_| "Invalid workspace")?);
-            sync.view
+            sync.views
                 .lock()
                 .map_err(|_| "Sync state failed")?
+                .of(interface)
                 .remember_meta(&window::shared(&listed.rest));
         }
         out.push('}');

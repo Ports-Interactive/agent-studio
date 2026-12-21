@@ -54,7 +54,7 @@ pub(super) async fn apply(
     let _ = sync;
     let saved = crate::panics::spawn_blocking(move || {
         let sync = app.state::<Sync>();
-        save(&app, &sync.view, &read, apply, forget, meta, &read_meta)
+        save(&app, &sync.views, &read, apply, forget, meta, &read_meta)
     })
     .await
     .map_err(|_| "Cannot save the workspace")??;
@@ -63,7 +63,7 @@ pub(super) async fn apply(
 
 fn save(
     app: &App,
-    view: &std::sync::Mutex<window::View>,
+    views: &std::sync::Mutex<window::Views>,
     read: &HashMap<String, Value>,
     apply: Vec<(String, Value)>,
     forget: Vec<String>,
@@ -225,19 +225,21 @@ fn save(
             .collect();
         let index = crate::workspace_file::index_of(Value::Object(index))?;
         crate::workspace_file::save(root, held, &index, &chats)?;
-        // The window builds on what it holds, until it takes these.
-        let mut view = view.lock().map_err(|_| "Sync state failed")?;
-        for id in texts.keys() {
-            let was = before.get(id).cloned().flatten();
-            view.synced(id, was.as_deref());
-        }
-        for id in &gone {
-            if let Some(Some(was)) = before.get(id) {
-                view.unsaved(id, was);
+        // Each interface builds on what it holds, until it takes these.
+        let mut views = views.lock().map_err(|_| "Sync state failed")?;
+        for view in views.others(None) {
+            for id in texts.keys() {
+                let was = before.get(id).cloned().flatten();
+                view.synced(id, was.as_deref());
             }
-        }
-        if saved.meta {
-            view.meta_synced(&saved_meta);
+            for id in &gone {
+                if let Some(Some(was)) = before.get(id) {
+                    view.unsaved(id, was);
+                }
+            }
+            if saved.meta {
+                view.meta_synced(&saved_meta);
+            }
         }
         let mut written: Vec<String> = texts.keys().cloned().collect();
         written.sort();

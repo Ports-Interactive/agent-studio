@@ -114,7 +114,8 @@ function tauriCommands() {
   return new Map(sources('src-tauri/src', ['.rs']).flatMap(({ text }) => commandsIn(text)));
 }
 
-// Every command the app registers, so a declaration the scan cannot read fails too.
+// Every command the window registers, so a declaration the scan cannot read fails too. The page's
+// other calls go to the app's API (src-tauri/src/forward.rs), which runs each on the app's runtime.
 function registeredCommands() {
   const lib = readFileSync('src-tauri/src/lib.rs', 'utf8');
   const [, list = ''] = /tauri::generate_handler!\[([\s\S]*?)\]/.exec(lib) ?? [];
@@ -165,7 +166,7 @@ describe('performance guards', () => {
   it('runs no native command on the UI thread', () => {
     const commands = tauriCommands();
     const registered = registeredCommands();
-    expect(registered.length).toBeGreaterThan(40);
+    expect(registered.length).toBeGreaterThanOrEqual(15);
     expect(registered.filter((name) => !commands.has(name))).toEqual([]);
     expect(
       [...commands]

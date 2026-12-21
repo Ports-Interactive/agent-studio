@@ -16,7 +16,7 @@ pub(super) async fn deliver(
 ) -> Result<Delivered, Unsent> {
     let handle = app.clone();
     let run_id = letter.run_id.clone();
-    let made = chats::change_own(app, Some(chat), true, move |text, index| {
+    let made = chats::change_own(app, Some(chat), chats::By::App, move |text, index| {
         let made = compose(&handle, text, index, &letter)?;
         let joined = letter::joined(
             text,
@@ -59,7 +59,7 @@ pub(super) async fn deliver(
 /// the sync brought holds its end already.
 async fn ended(app: &App, chat: &str, run: &str, error: &str) {
     let (run, error) = (run.to_owned(), error.to_owned());
-    let _ = chats::change_own(app, Some(chat), true, move |saved, _| {
+    let _ = chats::change_own(app, Some(chat), chats::By::App, move |saved, _| {
         let mut chat: Value = serde_json::from_str(saved).map_err(|_| "Unreadable chat")?;
         let messages = chat["messages"].as_array_mut();
         let reply = messages.and_then(|messages| {

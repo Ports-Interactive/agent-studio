@@ -272,7 +272,7 @@ pub(super) async fn register(
     installation: &Installation,
 ) -> Result<(Value, Value), String> {
     let installation = installation.clone();
-    let registered = chats::change_own(app, None, true, move |_, index| {
+    let registered = chats::change_own(app, None, chats::By::App, move |_, index| {
         let mut index = index.clone();
         let before = index.get("fleet").cloned().unwrap_or(Value::Null);
         let mut after = before.clone();
@@ -337,7 +337,7 @@ pub(super) async fn look(app: &App, installation: &Installation) -> Result<usize
             identities.connections.insert(connection, login);
         }
     }
-    let added = chats::change_own(app, None, true, move |_, index| {
+    let added = chats::change_own(app, None, chats::By::App, move |_, index| {
         let mut index = index.clone();
         let mut fleet = index.get("fleet").cloned().unwrap_or(Value::Null);
         let added =

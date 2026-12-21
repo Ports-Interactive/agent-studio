@@ -1721,7 +1721,7 @@ function remoteTarget(connectionId?: string, environmentId?: string) {
 // Only the execution host can declare a run dead. After it restarts, an unfinished reply it
 // owns can never finish; a viewer or another computer must keep following the live host.
 /** Whether the computer `host` runs this reply, through its account's environment or the chat's. */
-function runsOn(fleet: Fleet, conversation: Conversation, message: Message, host: string) {
+export function runsOn(fleet: Fleet, conversation: Conversation, message: Message, host: string) {
   const connection = fleet.connections.find((c) => c.id === message.settings?.connectionId);
   const environmentId =
     connection?.environmentId ??

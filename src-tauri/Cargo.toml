@@ -1,8 +1,8 @@
 [workspace]
 # The core builds without Tauri (core/, docs/RUST-MIGRATION.md); this package is the desktop
-# window that shows it.
-members = ["core"]
-default-members = [".", "core"]
+# window that shows it, and server/ the core alone, as a server runs it with no window.
+members = ["core", "server"]
+default-members = [".", "core", "server"]
 
 [workspace.package]
 version = "1.5.9"

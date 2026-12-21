@@ -36,6 +36,27 @@ pub fn execution_host<'a>(fleet: &'a Value, environment: &'a str) -> &'a str {
         .unwrap_or(environment)
 }
 
+/// Whether the computer `host` runs a reply of a chat in `location` on the account `connection`:
+/// the account's computer, else the chat's (`runsOn` in src/lib/transport.ts).
+pub fn runs_on(
+    fleet: &Value,
+    location: Option<&Value>,
+    connection_id: Option<&str>,
+    host: &str,
+) -> bool {
+    let environment = connection_id
+        .and_then(|id| connection(fleet, id))
+        .and_then(|connection| connection.get("environmentId"))
+        .or_else(|| location.and_then(|place| place.get("executionEnvironmentId")))
+        .or_else(|| location.and_then(|place| place.get("environmentId")))
+        .and_then(Value::as_str);
+    let Some(environment) = environment else {
+        return false;
+    };
+    found(fleet, "environments", environment).is_some()
+        && execution_host(fleet, environment) == host
+}
+
 /// The computer that runs a chat's next reply, by its account, else by its folder.
 pub fn host<'a>(
     fleet: &'a Value,

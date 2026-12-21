@@ -304,53 +304,12 @@ fn dead_run(app: &App, fleet: &Value, host: &str, conversation: &Value, message:
     else {
         return false;
     };
-    let list = |key: &str| {
-        fleet
-            .get(key)
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
-    };
     let connection_id = message
         .get("settings")
         .and_then(|s| s.get("connectionId"))
         .and_then(Value::as_str);
-    let connection = list("connections")
-        .iter()
-        .find(|c| connection_id.is_some() && c.get("id").and_then(Value::as_str) == connection_id);
-    let location = conversation.get("location");
-    let environment = connection
-        .and_then(|c| c.get("environmentId"))
-        .or_else(|| location.and_then(|l| l.get("executionEnvironmentId")))
-        .or_else(|| location.and_then(|l| l.get("environmentId")))
-        .and_then(Value::as_str);
-    let Some(environment) = environment else {
-        return false;
-    };
-    let Some(found) = list("environments")
-        .iter()
-        .find(|e| e.get("id").and_then(Value::as_str) == Some(environment))
-    else {
-        return false;
-    };
-    let runs_here = found
-        .get("discoveredOn")
-        .and_then(Value::as_str)
-        .unwrap_or(environment)
-        == host;
-    if !runs_here {
-        return false;
-    }
-    let runs = app.state::<crate::runner::Runs>();
-    let active = runs
-        .0
-        .lock()
-        .map(|active| active.contains_key(run))
-        .unwrap_or(true);
-    let asked = app
-        .try_state::<crate::devices::Devices>()
-        .is_some_and(|devices| devices.holds(run));
-    !active && runs.2.get(run).is_none() && !asked
+    crate::sends::places::runs_on(fleet, conversation.get("location"), connection_id, host)
+        && !crate::runner::live(app, run)
 }
 
 /// What a poll looks at, given what each side reports (`involvedChats` in incremental-sync.ts).

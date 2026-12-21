@@ -20,12 +20,14 @@ is published; run it on the commit a release publishes. Pushes to `development`
 start no hosted run and run only the checks their change can affect
 ([checks before a push](#checks-before-a-push)).
 
-The Rust side is a workspace of two crates in `src-tauri`: the core
+The Rust side is a workspace of three crates in `src-tauri`: the core
 (`src-tauri/core`, `agent-studio-core`), which holds what the app does and
-builds and runs its tests without Tauri, and the desktop window (`src-tauri/src`),
-which shows it with Tauri (docs/RUST-MIGRATION.md). Cargo's build, Clippy and
-test commands cover both; `cargo fmt` given `--manifest-path` formats only the
-window's crate unless it also gets `--all`.
+builds and runs its tests without Tauri; the desktop window (`src-tauri/src`),
+which shows it with Tauri; and the server (`src-tauri/server`,
+`agent-studio-server`), the core alone as a server runs it with no window
+(docs/RUST-MIGRATION.md). Cargo's build, Clippy and test commands cover all
+three; `cargo fmt` given `--manifest-path` formats only the window's crate
+unless it also gets `--all`.
 
 The shell scripts under `src-tauri/core/src/*.sh` are compiled into the desktop
 binary with `include_str!` and executed by bash inside WSL, so they must keep

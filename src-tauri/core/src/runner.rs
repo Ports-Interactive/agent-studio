@@ -13,6 +13,15 @@ use std::{
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
+/// Whether this app holds a run of the reply `run`: one it runs, one whose events it keeps, or a
+/// request another device made of it (`deadRunHere` in src/lib/transport.ts).
+pub fn live(app: &crate::App, run: &str) -> bool {
+    app.state::<Runs>().holds(run)
+        || app
+            .try_state::<crate::devices::Devices>()
+            .is_some_and(|devices| devices.holds(run))
+}
+
 /// A request a document asked for just before the window reloaded, which no document follows.
 pub const RELOADED: &str =
     "This response was interrupted when the app reloaded. Retry from the current window.";
@@ -203,6 +212,17 @@ impl Runs {
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+
+    /// Whether the reply `run` runs here now, or its events are still kept for a window to follow
+    /// (reply_feed.rs). Unknown, as when its lock failed, counts as running.
+    pub fn holds(&self, run: &str) -> bool {
+        let active = self
+            .0
+            .lock()
+            .map(|active| active.contains_key(run))
+            .unwrap_or(true);
+        active || self.2.get(run).is_some()
     }
 
     /// The runs of a conversation now, each with whether it was stopped.

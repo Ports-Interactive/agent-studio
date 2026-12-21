@@ -121,6 +121,61 @@ pub fn manage_states(app: &App) {
     app.manage(started_chats::StartedChats::default());
 }
 
+/// Starts what the app does for its life, whatever interface shows it: a window (src-tauri/src) or
+/// none (`server::serve`). Its panics are reported from here on only once `panics::install` ran,
+/// which each interface does first.
+pub fn start(app: &App) {
+    // The app syncs the chats with the relay itself, when no window polls too.
+    relay_sync::keep_synced(app);
+    // And sends what its chats wait for: queued messages, and those a usage limit stopped.
+    sends::keep_sending(app);
+    // And tells the other devices it is here, and does what they ask.
+    devices::keep_answering(app);
+    // And runs the workflows, their schedules and triggers, and follows the chats agents started.
+    workflows::keep_running(app);
+    let reservations = reservations_broker(app);
+    app.manage(reservations.clone());
+    // A workflow's commands and screen actions wait at the same gate as chats' commands.
+    let _ = app
+        .state::<std::sync::Arc<screens::Screens>>()
+        .reservations
+        .set(reservations.clone());
+    // Codex chats' gate asks on a named pipe of its own (reservations/codex_gate.rs).
+    #[cfg(windows)]
+    reservations::codex_gate::serve(reservations);
+    #[cfg(not(windows))]
+    drop(reservations);
+    // Remove kept tool results of deleted chats and old runs once startup settles.
+    let handle = app.clone();
+    runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        let pending = handle
+            .state::<std::sync::Arc<tool_output::Pending>>()
+            .inner()
+            .clone();
+        if let Ok(root) = tool_output::root(&handle) {
+            let _ = panics::spawn_blocking(move || tool_output::sweep(&root, &pending)).await;
+        }
+        prune_chat_images(&handle);
+        // Worktrees of deleted chats that something still used when they were to go.
+        worktrees::chats::finish(handle).await;
+    });
+    // Drop parked CLI processes that exited on their own. Idle ones stay until the user closes
+    // their chat.
+    let handle = app.clone();
+    runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            handle.state::<pool::Pool>().sweep().await;
+            handle
+                .state::<mcp::Management>()
+                .sweep(&handle, false)
+                .await;
+        }
+    });
+    cli_updates::start(app);
+}
+
 /// Reads or writes the checkpoint under the storage lock, in this app's data folder.
 pub fn with_sync_state<T>(
     app: &App,

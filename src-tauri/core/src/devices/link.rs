@@ -24,7 +24,8 @@ pub(super) fn keep_linked(app: &App) {
                 wait = TRY_AFTER;
                 continue;
             }
-            if started.elapsed() < WINDOW_WAIT {
+            // A server with no window connects at once, since none will.
+            if started.elapsed() < WINDOW_WAIT && !crate::server::windowless(&app) {
                 continue;
             }
             // A failure, or a computer that is paired with none, waits longer for the next try.

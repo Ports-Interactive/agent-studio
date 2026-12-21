@@ -1907,7 +1907,8 @@ pub fn run() {
         .any(|arg| arg == "--check-startup");
     if let Err(message) = startup::verify(&context.config().identifier) {
         eprintln!("{message}");
-        if !check_only {
+        // No one sees a server's dialog, which would keep it from ending.
+        if !check_only && !server::active() {
             startup::show_error(message);
         }
         std::process::exit(1);
@@ -1917,6 +1918,14 @@ pub fn run() {
         return;
     }
     session::started();
+    // A server opens no window: the core alone does what the window did, with neither a webview nor
+    // a display (docs/RUST-MIGRATION.md, ticket 8).
+    if server::active() {
+        std::process::exit(server::serve(app::Config {
+            identifier: context.config().identifier.clone(),
+            product_name: context.config().product_name.clone(),
+        }));
+    }
     // The window opens in the background its page last had.
     let appearance = appearance::Appearance::saved(&context.config().identifier);
     for window in &mut context.config_mut().app.windows {
@@ -1981,27 +1990,9 @@ pub fn run() {
                 panics::install(data.join(diagnostics::FOLDER));
             }
             desktop.attach(app.handle().clone());
-            // The app syncs the chats with the relay itself, when no window polls too.
-            relay_sync::keep_synced(&core);
-            // And sends what its chats wait for: queued messages, and those a usage limit stopped.
-            sends::keep_sending(&core);
-            // And tells the other devices it is here, and does what they ask.
-            devices::keep_answering(&core);
-            // And runs the workflows, their schedules and triggers, and follows the chats agents
-            // started.
-            workflows::keep_running(&core);
-            let reservations = reservations_broker(&core);
-            core.manage(reservations.clone());
-            // A workflow's commands and screen actions wait at the same gate as chats' commands.
-            let _ = core
-                .state::<std::sync::Arc<screens::Screens>>()
-                .reservations
-                .set(reservations.clone());
-            // Codex chats' gate asks on a named pipe of its own (reservations/codex_gate.rs).
-            #[cfg(windows)]
-            reservations::codex_gate::serve(reservations);
-            #[cfg(not(windows))]
-            drop(reservations);
+            // What the app does for its life, the window or not: sync, sends, the other devices,
+            // workflows, reservations and the sweeps of what deleted chats left.
+            agent_studio_core::start(&core);
             tray::setup(app.handle());
             if let Some(window) = app.get_webview_window("main") {
                 app.state::<appearance::Appearance>().opened(&window);
@@ -2033,38 +2024,7 @@ pub fn run() {
                     })
                 }));
             }
-            // Remove kept tool results of deleted chats and old runs once startup settles.
-            let handle = core.clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
-                let pending = handle
-                    .state::<std::sync::Arc<tool_output::Pending>>()
-                    .inner()
-                    .clone();
-                if let Ok(root) = tool_output::root(&handle) {
-                    let _ =
-                        crate::panics::spawn_blocking(move || tool_output::sweep(&root, &pending))
-                            .await;
-                }
-                prune_chat_images(&handle);
-                // Worktrees of deleted chats that something still used when they were to go.
-                worktrees::chats::finish(handle).await;
-            });
-            // Drop parked CLI processes that exited on their own. Idle ones stay until the
-            // user closes their chat.
-            let handle = core.clone();
-            tauri::async_runtime::spawn(async move {
-                loop {
-                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-                    handle.state::<pool::Pool>().sweep().await;
-                    handle
-                        .state::<mcp::Management>()
-                        .sweep(&handle, false)
-                        .await;
-                }
-            });
             updates::start(app.handle());
-            cli_updates::start(&core);
             Ok(())
         })
         .on_page_load(|webview, payload| {

@@ -668,8 +668,12 @@ pub fn change_own(
 ) -> Result<Option<Replaced>, String> {
     // A workspace of a release up to 1.5.0 holds its conversations itself until its first save.
     settle(root, held)?;
-    let Found::Listed(listed) = WORKSPACE.read(root).map_err(unreadable)? else {
-        return Ok(None);
+    let listed = match WORKSPACE.read(root).map_err(unreadable)? {
+        Found::Listed(listed) => listed,
+        // A computer that never saved a workspace starts one with a change beside the chats, as a
+        // window's first save did with the computer it registered (server/fleet.rs).
+        Found::Nothing if id.is_none() => Listed::empty(crate::relay_sync::initial_index()),
+        _ => return Ok(None),
     };
     let before = match id {
         Some(id) => match listed.chats.iter().find(|chat| chat.id == id) {

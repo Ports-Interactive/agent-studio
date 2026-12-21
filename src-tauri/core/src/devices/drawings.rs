@@ -16,6 +16,8 @@ pub const EVENT: &str = "studio-draw-model";
 /// How long a window may take to say that it draws.
 const TAKES: Duration = Duration::from_secs(10);
 const NO_WINDOW: &str = "Open Agent Studio on the computer that keeps this model to see its views.";
+/// What a server with no window answers (server.rs): none will ever draw there.
+const WINDOWLESS: &str = "The computer that keeps this model has no window to draw its views.";
 
 type Views = Result<Value, String>;
 
@@ -54,6 +56,9 @@ impl Drawings {
         index: usize,
         takes: Duration,
     ) -> Views {
+        if crate::server::windowless(app) {
+            return Err(WINDOWLESS.into());
+        }
         let id = uuid::Uuid::new_v4().to_string();
         let (taken, took) = oneshot::channel();
         let (views, answer) = oneshot::channel();
@@ -137,5 +142,20 @@ mod tests {
         assert_eq!(views, Err(NO_WINDOW.into()));
         // An answer nobody waits for any more changes nothing.
         drawings.answer("gone", Some(Err("late".into())));
+    }
+
+    #[tokio::test]
+    async fn a_server_with_no_window_says_so_at_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let app = App::headless(folder.path());
+        app.manage(crate::server::NoWindow);
+        let drawings = Drawings::default();
+        let asked = tokio::time::timeout(
+            Duration::from_secs(1),
+            drawings.draw_within(&app, "run", "tool", 0, Duration::from_secs(60)),
+        )
+        .await;
+        assert_eq!(asked, Ok(Err(WINDOWLESS.into())));
+        assert!(drawings.lock().is_empty());
     }
 }

@@ -6,7 +6,33 @@
 //! every start. `AGENT_STUDIO_COMPUTER_NAME` names the computer the first time it starts. The
 //! settings are read once, before any thread or process starts, and removed from this process's
 //! environment, so no CLI or command an agent runs inherits them. See docs/DEPLOYMENT.md.
+//!
+//! A server opens no window (docs/RUST-MIGRATION.md, ticket 8): `serve` runs the app with no
+//! interface, needing neither a webview nor a display, and does itself what the window did as it
+//! started and while it ran (serve.rs).
+use crate::App;
 use std::{path::PathBuf, sync::OnceLock};
+
+mod abandoned;
+#[cfg(test)]
+mod differential_tests;
+mod fleet;
+mod liveness;
+mod restarted;
+mod serve;
+#[cfg(test)]
+mod tests;
+
+pub use serve::serve;
+
+/// Kept by an app that runs with no window and never will: nothing waits for one to start, take
+/// a connection or draw.
+pub struct NoWindow;
+
+/// Whether this app runs with no window (`NoWindow`).
+pub fn windowless(app: &App) -> bool {
+    app.try_state::<NoWindow>().is_some()
+}
 
 const ENABLE: &str = "AGENT_STUDIO_SERVER";
 const RELAY: &str = "AGENT_STUDIO_RELAY_URL";
@@ -32,8 +58,21 @@ static SERVER: OnceLock<Option<Server>> = OnceLock::new();
 /// Reads the service's settings, once, and takes them out of the environment. Call it first, while
 /// this process has no other thread.
 pub fn init() {
+    take(false);
+}
+
+/// Reads the service's settings as `init` does, for a program that is a server whatever they say
+/// (src-tauri/server), which needs no `AGENT_STUDIO_SERVER`.
+pub fn init_always() {
+    take(true);
+}
+
+fn take(always: bool) {
     SERVER.get_or_init(|| {
-        let server = settings(|name| std::env::var(name).ok());
+        let server = settings(|name| match name {
+            ENABLE if always => Some("1".into()),
+            _ => std::env::var(name).ok(),
+        });
         if server.is_some() {
             for name in [ENABLE, RELAY, KEY_FILE, CREDENTIALS, NAME] {
                 std::env::remove_var(name);
@@ -96,7 +135,7 @@ fn read_pairing(server: &Server) -> Result<(String, String), String> {
 }
 
 #[cfg(test)]
-mod tests {
+mod settings_tests {
     use super::*;
     use std::collections::HashMap;
 

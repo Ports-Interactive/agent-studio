@@ -6248,6 +6248,8 @@ const appWatchSchema = z.object({
 /** What the app shows of the workflows it runs (`state` in workflows/supervisor.rs). */
 export const appWorkflowsSchema = z.object({
   mode: z.enum(['loading', 'local', 'relay']),
+  /** Whether its own store stands in for the relay's until the relay it pairs with names one. */
+  standIn: z.boolean().default(false),
   revision: z.number(),
   error: z.string(),
   memoryError: z.string(),

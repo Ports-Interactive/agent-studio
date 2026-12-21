@@ -36,6 +36,8 @@ const definition = {
   updatedBy: { kind: 'user' },
 };
 const workflowMode = (page: Page) => page.getByRole('tab', { name: /^Workflow/ });
+const historyCount = (page: Page) =>
+  page.locator('#conversation-tab-history .conversation-tab-count');
 /** What the window asked of the workflow store, in order. */
 const asked = async (page: Page) =>
   ((await called(page, 'workflow_store')) as any[]).map((args) => args.request);
@@ -108,4 +110,113 @@ test('the window shows the workflows its app runs and leaves running them to it'
     (window as any).app.workflows({ error: 'The workflow store answered 503.' }),
   );
   await expect(page.getByText('The workflow store answered 503.')).toBeVisible(loading);
+});
+
+test("a run's chats stay out of yours while the window waits for the store that names them", async ({
+  page,
+}) => {
+  // Reported 2026-12-21: a window that loaded again listed a run's 17 chats as the user's while it
+  // waited for the relay's store. Two chats of a run, and one a workflow started whose run was
+  // deleted with its chats kept: the workflow sent the first message of each.
+  const run = '55555555-5555-4555-8555-555555555555';
+  const id = (n: number) => `66666666-6666-4666-8666-${n.toString(16).padStart(12, '0')}`;
+  const titles = ['Style 1A', 'Style 1B', 'Kept from a deleted run'];
+  const flows = memoryWorkflows();
+  await desktop(
+    page,
+    (workspace) => {
+      const { location, settings } = workspace.conversations[0] as any;
+      workspace.conversations.unshift(
+        ...titles.map((title, i) => ({
+          id: id(i),
+          location: { ...location },
+          settings: { ...settings },
+          title,
+          titleStatus: 'generated',
+          createdAt: at,
+          updatedAt: at,
+          messages: [
+            {
+              id: id(100 + i),
+              role: 'user',
+              sentBy: 'workflow',
+              blocks: [{ type: 'markdown', text: `Build ${title}.` }],
+              status: 'complete',
+              createdAt: at,
+            },
+            {
+              id: id(200 + i),
+              role: 'assistant',
+              settings: { ...settings },
+              modelName: 'Opus',
+              executionLabel: 'Account 1 · Desktop / Windows',
+              runId: id(300 + i),
+              promptTokensEstimate: 12,
+              blocks: [{ type: 'markdown', text: 'Paused.' }],
+              status: 'complete',
+              createdAt: at,
+            },
+          ],
+        })),
+      );
+    },
+    { workflows: flows },
+  );
+  // History counts what it lists, as the search filters it.
+  const listed = async (search: string) => {
+    await page.getByLabel('Search conversations').fill(search);
+    return historyCount(page);
+  };
+  // The app has yet to choose its store as the window starts.
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.workflowsState = { ...w.workflowsState, mode: 'loading' };
+  });
+  await page.goto('/');
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible(loading);
+  // The start put every chat away: History lists the 24 of yours and none a workflow started.
+  await expect(historyCount(page)).toHaveText('24', loading);
+  await expect(await listed('Style 1')).toHaveText('0');
+  await expect(await listed('Kept from')).toHaveText('0');
+  // Its own store stands in while the relay it is paired with is silent, and names no run.
+  await page.evaluate(() => (window as any).app.workflows({ mode: 'local', standIn: true }));
+  await expect
+    .poll(async () => (await asked(page)).filter((request) => request.op === 'list').length)
+    .toBeGreaterThan(0);
+  await expect(await listed('Style 1')).toHaveText('0');
+  await expect(await listed('Kept from')).toHaveText('0');
+  await expect(await listed('')).toHaveText('24');
+  // The relay names its store, which holds the run: its chats stay with it, and the one a deleted
+  // run left is yours.
+  await flows.put({
+    id: run,
+    kind: 'run',
+    expected: null,
+    body: {
+      mode: 'static',
+      title: 'Art style pivot',
+      status: 'completed',
+      detail: '',
+      createdAt: at,
+      updatedAt: at,
+      startedAt: at,
+      endedAt: at,
+      createdBy: { kind: 'user' },
+      driver: { preferred: installation.id },
+      agents: [0, 1].map((i) => ({
+        conversationId: id(i),
+        role: 'step',
+        status: 'done',
+        title: titles[i],
+      })),
+    },
+  });
+  const { revision } = await flows.list(0);
+  await page.evaluate(
+    (revision) => (window as any).app.workflows({ mode: 'relay', standIn: false, revision }),
+    revision,
+  );
+  await expect(historyCount(page)).toHaveText('25', loading);
+  await expect(await listed('Kept from')).toHaveText('1');
+  await expect(await listed('Style 1')).toHaveText('0');
 });

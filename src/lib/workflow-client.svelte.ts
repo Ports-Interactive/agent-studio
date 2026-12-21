@@ -203,6 +203,16 @@ export type WorkflowOptions = {
    * for ones of yours, as it leaves the chats of workflows out unless told otherwise.
    */
   startedChats?: () => Iterable<string>;
+  /**
+   * The chats a workflow started, known by their first message, which it sent: the workflows'
+   * until the store has listed its runs (`settled`).
+   */
+  workflowStarted?: () => ReadonlySet<string>;
+  /**
+   * Whether this computer's relay connection is still being made, while its own store stands in
+   * for the relay's, where the page runs the workflows itself.
+   */
+  relayPending?: () => boolean;
 };
 
 export type OpenDoc = {
@@ -266,19 +276,53 @@ export class WorkflowClient {
     running: 0,
     missions: {},
   });
+  /** Whether the store in use listed its documents since it was chosen. */
+  private listed = $state(false);
+  /** Whether the app reads this computer's store only while the relay it pairs with is silent. */
+  private standIn = $state(false);
+  /** What the stores used before named, kept until the one in use has listed (`settled`). */
+  private previous = $state.raw<ReadonlyMap<string, WorkflowSummary>>(new Map());
 
   constructor(private options: WorkflowOptions) {
     this.firstPass = new Promise((resolve) => (this.settleFirst = resolve));
   }
 
   /**
+   * Whether the store's runs name every chat of the workflows: it listed its documents since it
+   * was chosen, and it is the workspace's own, not this computer's standing in while the relay it
+   * is paired with has yet to answer. Until then a page that started or loaded again, or chose
+   * another store, keeps with the workflows what the stores before named and the chats a workflow
+   * started (requested 2026-12-21, after a window that loaded again listed a run's 17 chats as
+   * yours while it waited for the relay).
+   */
+  get settled(): boolean {
+    if (!this.listed) return false;
+    if (this.onApp) return !this.standIn;
+    return !(this.mode === 'local' && this.options.relayPending?.());
+  }
+  /**
+   * The summaries that name the workflows' chats: the store's, and the earlier stores' until it
+   * settled.
+   */
+  private named(): Iterable<WorkflowSummary> {
+    if (this.settled || !this.previous.size) return this.summaries.values();
+    return [
+      ...this.summaries.values(),
+      ...[...this.previous.values()].filter((summary) => !this.summaries.has(summary.id)),
+    ];
+  }
+  /** Whether a chat is one a workflow started while the store has yet to settle. */
+  private unsettledStart(conversationId: string) {
+    return !this.settled && !!this.options.workflowStarted?.().has(conversationId);
+  }
+  /**
    * Chats the chat lists and their counts leave out: workflows' assistants and every chat a run
    * started, so those lists hold only the chats you started (requested 2026-12-01).
    */
   get chats(): Set<string> {
     const chats = new Set(this.ownChats);
-    for (const summary of this.summaries.values())
-      for (const id of ownedChats(summary)) chats.add(id);
+    for (const summary of this.named()) for (const id of ownedChats(summary)) chats.add(id);
+    if (!this.settled) for (const id of this.options.workflowStarted?.() ?? []) chats.add(id);
     return chats;
   }
   /**
@@ -287,8 +331,9 @@ export class WorkflowClient {
    */
   get isolated(): Set<string> {
     const chats = new Set(this.ownChats);
-    for (const summary of this.summaries.values())
+    for (const summary of this.named())
       if (summary.kind === 'run') for (const id of ownedChats(summary)) chats.add(id);
+    if (!this.settled) for (const id of this.options.workflowStarted?.() ?? []) chats.add(id);
     return chats;
   }
   /**
@@ -346,10 +391,10 @@ export class WorkflowClient {
   readOnly(conversationId: string): boolean {
     const yours = (mode?: string, parent?: unknown, chat?: string) =>
       mode === 'dynamic' && !parent && chat === conversationId;
-    for (const summary of this.summaries.values())
+    for (const summary of this.named())
       if (summary.kind === 'run' && ownedChats(summary).includes(conversationId))
         return !yours(summary.mode, summary.parent, summary.chat);
-    if (!this.ownChats.includes(conversationId)) return false;
+    if (!this.ownChats.includes(conversationId)) return this.unsettledStart(conversationId);
     // A chat a run driven here started a moment ago, before the store lists it: the app names
     // only its agents' chats.
     if (this.onApp) return true;
@@ -417,12 +462,14 @@ export class WorkflowClient {
   private heard(state: AppWorkflows) {
     if (state.mode !== this.mode) {
       // Its runs go on from the other store.
+      this.leaveStore();
       this.summaries.clear();
       this.docs.clear();
       this.leases = {};
       this.revision = 0;
       this.mode = state.mode;
     }
+    this.standIn = state.standIn;
     this.error = state.error;
     this.memoryError = state.memoryError;
     if (JSON.stringify(state.watches) !== JSON.stringify(this.watches)) this.watches = state.watches;
@@ -430,7 +477,8 @@ export class WorkflowClient {
     const own = [...new Set([...state.own, ...this.mine])];
     if (own.join() !== this.ownChats.join()) this.ownChats = own;
     this.options.unheard?.(state.unheard);
-    if (state.mode !== 'loading' && state.revision !== this.revision) void this.refresh();
+    if (state.mode !== 'loading' && (state.revision !== this.revision || !this.listed))
+      void this.refresh();
   }
   stop() {
     this.onApp = false;
@@ -456,6 +504,7 @@ export class WorkflowClient {
     } else this.backend = next === 'relay' ? relayBackend() : undefined;
     // Runs driven against the other store go on from this one.
     for (const [id] of this.drivers) this.drivers.delete(id);
+    this.leaveStore();
     this.summaries.clear();
     this.docs.clear();
     this.leases = {};
@@ -463,6 +512,16 @@ export class WorkflowClient {
     this.mode = next;
     if (next === 'relay' && previous?.kind !== 'relay' && desktop()) await this.moveUp();
     await this.refresh();
+  }
+  /**
+   * Keeps what the store left behind names, with what the stores before it named unless it had
+   * settled, until the next one has listed its documents.
+   */
+  private leaveStore() {
+    const kept = new Map(this.settled ? [] : this.previous);
+    for (const [id, summary] of this.summaries) kept.set(id, summary);
+    this.previous = kept;
+    this.listed = false;
   }
   /** Moves this computer's own workflows to the relay's store, once it has one. */
   private async moveUp() {
@@ -533,6 +592,8 @@ export class WorkflowClient {
     }
     this.leases = list.leases;
     this.revision = list.revision;
+    this.listed = true;
+    if (this.settled && this.previous.size) this.previous = new Map();
     if (alerts.length) this.alertOnce(alerts);
     if (this.waits.size) void this.checkWaits();
     // Open documents and runs driven elsewhere that moved.

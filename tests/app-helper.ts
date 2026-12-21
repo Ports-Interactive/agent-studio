@@ -38,15 +38,13 @@ export async function desktop(
   if (workflows)
     await page.exposeFunction('appWorkflowStore', async (request: any) => {
       const { op, ...asked } = request;
-      const answer =
-        op === 'list'
-          ? await workflows.list(asked.since)
-          : op === 'read'
-            ? await workflows.read(asked.ids, asked.events)
-            : op === 'put'
-              ? await workflows.put(asked)
-              : await workflows.remove(asked.id, asked.expected);
-      return { ...answer, store: 'local' };
+      return op === 'list'
+        ? await workflows.list(asked.since)
+        : op === 'read'
+          ? await workflows.read(asked.ids, asked.events)
+          : op === 'put'
+            ? await workflows.put(asked)
+            : await workflows.remove(asked.id, asked.expected);
     });
   const runsWorkflows = !!workflows;
   await page.addInitScript(
@@ -137,6 +135,7 @@ export async function desktop(
       // What the app tells of the workflows it runs.
       w.workflowsState = {
         mode: 'local',
+        standIn: false,
         revision: 0,
         error: '',
         memoryError: '',
@@ -332,7 +331,11 @@ export async function desktop(
             case 'app_runs_workflows':
               return runsWorkflows;
             case 'workflow_store':
-              return w.appWorkflowStore(args.request);
+              // Answered from the store the app says it reads.
+              return {
+                ...(await w.appWorkflowStore(args.request)),
+                store: w.workflowsState.mode === 'relay' ? 'relay' : 'local',
+              };
             case 'workflows_state':
               return w.workflowsState;
             case 'relay_resume':

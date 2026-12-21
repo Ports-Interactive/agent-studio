@@ -1440,3 +1440,132 @@ test('on a phone the drawer stays open on the mode it switches to @webkit', asyn
   await page.getByRole('button', { name: 'Close conversations' }).click();
   await expect(sidebar).not.toHaveClass(/mobile-open/);
 });
+
+test("a run's chats stay out of yours while this computer's store stands in for the relay's", async ({
+  page,
+}) => {
+  // Where the window runs the workflows itself (no app that says it does), from this computer's
+  // own store while the relay connection is still being made: a run's two chats, and one whose run
+  // was deleted with its chats kept, the workflow having sent the first message of each.
+  await mockDesktop(page);
+  await page.goto('/');
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible();
+  const titles = ['Style 1A', 'Style 1B', 'Kept from a deleted run'];
+  await page.evaluate((titles) => {
+    const id = (n: number) => `66666666-6666-4666-8666-${n.toString(16).padStart(12, '0')}`;
+    const run = '55555555-5555-4555-8555-555555555555';
+    const definition = '44444444-4444-4444-8444-444444444444';
+    const at = new Date().toISOString();
+    const saved = JSON.parse(localStorage.getItem('test-workspace')!);
+    const settings = {
+      provider: 'claude',
+      model: '',
+      reasoning: '',
+      instructions: '',
+      connectionId: saved.fleet.connections[0].id,
+    };
+    saved.conversations = [
+      ...titles.map((title, i) => ({
+        id: id(i),
+        settings,
+        title,
+        titleStatus: 'generated',
+        createdAt: at,
+        updatedAt: at,
+        messages: [
+          {
+            id: id(100 + i),
+            role: 'user',
+            sentBy: 'workflow',
+            blocks: [{ type: 'markdown', text: `Build ${title}.` }],
+            status: 'complete',
+            createdAt: at,
+          },
+          {
+            id: id(200 + i),
+            role: 'assistant',
+            settings,
+            modelName: 'Opus',
+            executionLabel: 'Desktop · CLI login',
+            runId: id(300 + i),
+            promptTokensEstimate: 12,
+            blocks: [{ type: 'markdown', text: 'Paused.' }],
+            status: 'complete',
+            createdAt: at,
+          },
+        ],
+      })),
+      ...saved.conversations,
+    ];
+    localStorage.setItem('test-workspace', JSON.stringify(saved));
+    const doc = (id: string, kind: string, body: object) =>
+      JSON.stringify({ id, kind, revision: 1, updatedAt: at, changedAt: 1, seq: 0, body });
+    localStorage.setItem(
+      'test-workflow-files',
+      JSON.stringify({
+        [`doc-${definition}.json`]: doc(definition, 'definition', {
+          name: 'Nightly review',
+          description: '',
+          graph: { nodes: [], edges: [] },
+          createdAt: at,
+          updatedAt: at,
+          createdBy: { kind: 'user' },
+          updatedBy: { kind: 'user' },
+        }),
+        [`doc-${run}.json`]: doc(run, 'run', {
+          mode: 'static',
+          title: 'Art style pivot',
+          status: 'completed',
+          detail: '',
+          createdAt: at,
+          updatedAt: at,
+          startedAt: at,
+          endedAt: at,
+          createdBy: { kind: 'user' },
+          driver: { preferred: crypto.randomUUID() },
+          agents: [0, 1].map((i) => ({
+            conversationId: id(i),
+            role: 'step',
+            status: 'done',
+            title: titles[i],
+          })),
+        }),
+      }),
+    );
+    localStorage.setItem(
+      'test-app-session',
+      JSON.stringify({ id: crypto.randomUUID(), startedAt: Date.now() }),
+    );
+  }, titles);
+  // The app starts again, and its relay connection fails, so the window starts its workflows from
+  // this computer's store while it tries again.
+  await page.addInitScript(() => {
+    const w = window as any;
+    const tauri = w.__TAURI_INTERNALS__;
+    const invoke = tauri.invoke;
+    w.relayFails = true;
+    tauri.invoke = (command: string, ...rest: unknown[]) =>
+      command === 'relay_resume' && w.relayFails
+        ? Promise.reject('The relay did not answer.')
+        : invoke.call(tauri, command, ...rest);
+  });
+  await page.reload();
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible();
+  // This computer's store was read: it lists the saved workflow.
+  await expect(
+    (await workflowList(page)).locator('.workflow-item').filter({ hasText: 'Nightly review' }),
+  ).toBeVisible();
+  await agentMode(page).click();
+  // History counts what it lists, as the search filters it.
+  const listed = async (search: string) => {
+    await page.getByLabel('Search conversations').fill(search);
+    return page.locator('#conversation-tab-history .conversation-tab-count');
+  };
+  await expect(await listed('Style 1')).toHaveText('0');
+  await expect(await listed('Kept from')).toHaveText('0');
+  // The next try finds no relay paired: this computer's store is the one, and the chat a deleted
+  // run left is yours while the run's stay with it.
+  await page.evaluate(() => ((window as any).relayFails = false));
+  await expect(await listed('Kept from')).toHaveText('1', { timeout: 10_000 });
+  await expect(await listed('Style 1')).toHaveText('0');
+});

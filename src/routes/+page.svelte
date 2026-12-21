@@ -859,6 +859,13 @@
   let workflowDraftModule: Promise<typeof import('$lib/components/WorkflowDraft.svelte')> | undefined;
   const workflowDraftView = () =>
     (workflowDraftModule ??= import('$lib/components/WorkflowDraft.svelte'));
+  // The chats a workflow started, known by their first message, which it sent: the workflows'
+  // until their store has listed its runs (`WorkflowClient.settled`), read only until then.
+  const workflowStartedChats = $derived(
+    new Set(
+      workspace.conversations.flatMap((c) => (c.messages[0]?.sentBy === 'workflow' ? [c.id] : [])),
+    ),
+  );
   // Definitions and runs, and the runs this desktop drives.
   const workflows = new WorkflowClient({
     host: () => (loaded && installation ? workflowHost : undefined),
@@ -874,6 +881,8 @@
     unheard: (chats) => {
       chatCallsState.unheard = chats;
     },
+    workflowStarted: () => workflowStartedChats,
+    relayPending: () => relayRestorePending,
   });
   // The chats agents start with chat_start, as this computer follows them for the chats that
   // started them (src/lib/chat-calls.ts, docs/CAPABILITIES.md).

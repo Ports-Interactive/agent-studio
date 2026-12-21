@@ -103,6 +103,10 @@ pub(super) struct Inner {
     refreshed: Option<Instant>,
     /// Whether the chosen store was read, so the chats its workflows drive are known.
     listed: bool,
+    /// Whether the chosen store is this computer's own only while the relay it is paired with has
+    /// yet to answer: the chats its runs name are not all the workflows', which the window keeps
+    /// with them meanwhile.
+    stand_in: bool,
     /// Whether sends heard of them once.
     roles_told: bool,
     /// What the window last heard.
@@ -324,6 +328,10 @@ fn choose(app: &App, flows: &Workflows) -> bool {
             None => return false,
         },
     };
+    // This computer's own store stands in for the relay's while the relay it is paired with has yet
+    // to answer; one that answered without naming a store keeps none, so this computer's is the one.
+    flows.shared().stand_in =
+        matches!(next, Backend::Local(_)) && link.is_some_and(|link| !verified(link));
     let previous = flows.backend();
     if previous
         .as_ref()
@@ -1821,6 +1829,7 @@ pub fn state(app: &App) -> Value {
     let inner = flows.shared();
     json!({
         "mode": if inner.mode.is_empty() { "loading" } else { inner.mode },
+        "standIn": inner.stand_in,
         "revision": inner.revision,
         "error": inner.error,
         "memoryError": inner.memory_error,

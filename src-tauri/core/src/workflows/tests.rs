@@ -139,6 +139,12 @@ async fn a_scheduled_workflow_runs_from_start_to_end_with_no_window() {
     let listed = ask(&theater, Request::List { since: 0 }).await;
     let runs = listed["docs"].as_array().unwrap();
     assert_eq!(runs.iter().filter(|doc| doc["kind"] == "run").count(), 1);
+    // With no relay paired, this computer's store is the workspace's.
+    let state = super::state(&theater.app);
+    assert_eq!(
+        (&state["mode"], &state["standIn"]),
+        (&json!("local"), &json!(false))
+    );
 }
 
 #[tokio::test]
@@ -187,6 +193,47 @@ async fn a_relay_s_store_takes_this_computer_s_workflows_and_their_runs() {
         .read(&[run.as_str().unwrap().to_owned()], &Default::default())
         .unwrap();
     assert_eq!(found["docs"][0]["body"]["status"], "completed");
+    let state = super::state(&theater.app);
+    assert_eq!(
+        (&state["mode"], &state["standIn"]),
+        (&json!("relay"), &json!(false))
+    );
+}
+
+/// What the app tells its window of workflows, once `done` takes it.
+async fn state_when(theater: &Theater, what: &str, done: impl Fn(&Value) -> bool) -> Value {
+    for _ in 0..400 {
+        let state = super::state(&theater.app);
+        if done(&state) {
+            return state;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("never {what}: {}", super::state(&theater.app));
+}
+
+#[tokio::test]
+async fn this_computer_s_store_stands_in_while_the_relay_it_is_paired_with_is_silent() {
+    // Reported 2026-12-21: a window that waited for the relay's store listed a run's chats as the
+    // user's. The app tells its window when its own store only stands in for the relay's.
+    let theater = with_workflow(json!({"trigger": "manual"}), &[]);
+    let relay = TestRelay::start().await;
+    let kept = tempfile::tempdir().unwrap();
+    relay.held.lock().unwrap().workflows = Some(Arc::new(Store::new(kept.path().into())));
+    relay.keep_fleet(theater.index()["fleet"].clone());
+    let pairing = theater.app.state::<crate::relay::Relay>();
+    pairing
+        .pair_unsaved(&relay.url, TOKEN, &theater.computer)
+        .await
+        .unwrap();
+    // No poll has reached the relay: after waiting for it the app reads its own store.
+    super::keep_running(&theater.app);
+    let state = state_when(&theater, "local", |state| state["mode"] == "local").await;
+    assert_eq!(state["standIn"], true);
+    // The relay answers and names its store, which the app reads from then on.
+    crate::relay_sync::keep_synced(&theater.app);
+    let state = state_when(&theater, "relay", |state| state["mode"] == "relay").await;
+    assert_eq!(state["standIn"], false);
 }
 
 #[tokio::test]

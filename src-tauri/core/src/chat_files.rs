@@ -556,7 +556,7 @@ pub fn replace(file: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
 
 /// Tries for a while what Windows denies for a moment: a file that is being removed or replaced, or
 /// that another program, such as a virus scanner, has open.
-fn patiently<T>(mut work: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+pub(crate) fn patiently<T>(mut work: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     #[cfg(windows)]
     for _ in 0..20 {
         match work() {

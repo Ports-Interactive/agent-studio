@@ -246,8 +246,16 @@ describe('what the settings write over theme.css', () => {
 
 describe('before the app has loaded', () => {
   const script = /<script>([\s\S]*?)<\/script>/.exec(readFileSync('src/app.html', 'utf8'))![1];
-  /** What the script in app.html shows with this kept on the device. */
-  function opening(saved: Record<string, string> | undefined, systemLight = false) {
+  /**
+   * What the script in app.html shows with this kept on the device: in the browser's storage, or
+   * as the desktop app hands it over (`handed`), which a reload of the window keeps in the
+   * session's storage (`reloaded`, src/lib/device-storage.ts).
+   */
+  function opening(
+    saved: Record<string, string> | undefined,
+    systemLight = false,
+    { handed, reloaded }: { handed?: Record<string, string> | null; reloaded?: string } = {},
+  ) {
     const style: Record<string, string> = {};
     const root = {
       dataset: {} as { theme?: string },
@@ -264,7 +272,17 @@ describe('before the app has loaded', () => {
     };
     const page = { documentElement: root, querySelector: () => bar };
     const media = () => ({ matches: systemLight });
-    new Function('localStorage', 'matchMedia', 'document', script)(storage, media, page);
+    const window = handed === undefined ? {} : { __AGENT_STUDIO_SETTINGS__: { values: handed } };
+    const session = {
+      getItem: (key: string) => (key === 'agent-studio.device-settings' ? (reloaded ?? null) : null),
+    };
+    new Function('localStorage', 'sessionStorage', 'window', 'matchMedia', 'document', script)(
+      storage,
+      session,
+      window,
+      media,
+      page,
+    );
     expect(style['--bg']).toBe(style.backgroundColor);
     expect(bar.content).toBe(style.backgroundColor);
     return [root.dataset.theme, style.backgroundColor];
@@ -302,5 +320,27 @@ describe('before the app has loaded', () => {
       'dark',
       '#201a30',
     ]);
+  });
+
+  it('shows what the desktop app handed over, or what a reload of its window kept', () => {
+    const settings = changed({ themes: { dark: 'nord', light: 'paper' } });
+    const kept = {
+      'agent-studio.theme': 'light',
+      'agent-studio.opening-looks': openingLooks(settings),
+    };
+    const paper = ['light', presetTheme('paper')!.colors.background];
+    const nord = ['dark', presetTheme('nord')!.colors.background];
+    // The browser's own storage, which an earlier release kept, no longer counts.
+    const earlier = { 'agent-studio.theme': 'dark' };
+    expect(opening(earlier, false, { handed: kept })).toEqual(paper);
+    expect(opening(undefined, false, { handed: kept })).toEqual(paper);
+    const dark = JSON.stringify({ values: { ...kept, 'agent-studio.theme': 'dark' }, changed: [] });
+    expect(opening(earlier, false, { handed: kept, reloaded: dark })).toEqual(nord);
+    // A copy of the session that cannot be read leaves what was handed over.
+    for (const reloaded of ['not JSON', '"x"', '[]', '{"values":{"a":1}}', '{"values":{},"copy":5}'])
+      expect(opening(earlier, false, { handed: kept, reloaded }), reloaded).toEqual(paper);
+    // Until the app keeps anything, what the browser kept shows, which the page copies over.
+    expect(opening(kept, false, { handed: null })).toEqual(paper);
+    expect(opening(kept, false, { handed: null, reloaded: dark })).toEqual(nord);
   });
 });

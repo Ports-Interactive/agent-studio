@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { deviceStorage } from '$lib/device-storage';
   import {
     ArrowUp,
     ChevronRight,
@@ -134,7 +135,7 @@
   }
   onMount(() => {
     try {
-      showHidden = localStorage.getItem(HIDDEN_KEY) === '1';
+      showHidden = deviceStorage()?.getItem(HIDDEN_KEY) === '1';
     } catch {
       showHidden = false;
     }
@@ -162,7 +163,7 @@
   function rememberHidden(value: boolean) {
     showHidden = value;
     try {
-      localStorage.setItem(HIDDEN_KEY, value ? '1' : '0');
+      deviceStorage()?.setItem(HIDDEN_KEY, value ? '1' : '0');
     } catch {
       // Per-viewer convenience only.
     }

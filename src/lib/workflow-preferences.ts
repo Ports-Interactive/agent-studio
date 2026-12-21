@@ -1,10 +1,11 @@
+import { deviceStorage } from './device-storage';
 import { providerIds, reasoningSchema, type ProviderId, type Reasoning } from './domain';
 
 /**
  * The agent workflows start with on this device (docs/WORKFLOWS.md): Claude at its maximum
  * reasoning until you choose otherwise, then the agent, account, model and reasoning you chose
- * last, for new workflow and mission chats and for new Agent and Screen steps. Kept in this
- * browser's storage only, never synced.
+ * last, for new workflow and mission chats and for new Agent and Screen steps. Kept on this device
+ * only (src/lib/device-storage.ts), never synced.
  */
 export type WorkflowAgent = {
   provider: ProviderId;
@@ -24,7 +25,7 @@ const initial: Record<ProviderId, Reasoning> = { claude: 'max', codex: 'xhigh', 
 
 function read(): Saved {
   try {
-    const value = JSON.parse(localStorage.getItem(key) ?? '{}') as Saved;
+    const value = JSON.parse(deviceStorage()?.getItem(key) ?? '{}') as Saved;
     return value && typeof value === 'object' ? value : {};
   } catch {
     return {};
@@ -32,7 +33,7 @@ function read(): Saved {
 }
 function write(saved: Saved) {
   try {
-    localStorage.setItem(key, JSON.stringify(saved));
+    deviceStorage()?.setItem(key, JSON.stringify(saved));
   } catch {
     // The choice holds for this window.
   }

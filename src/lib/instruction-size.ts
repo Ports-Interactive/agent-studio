@@ -11,6 +11,7 @@
 // and remembers on this device which warnings the reader dismissed
 // (instruction-dismissals.svelte.ts). A cut cannot be dismissed.
 import type { ContextSnapshot } from './context';
+import { deviceStorage } from './device-storage';
 import { formatBytes } from './tool-output';
 
 /** Claude Code warns about an instruction file from this many characters (200K context window). */
@@ -150,7 +151,7 @@ export function instructionTokens(chars: number): number {
 
 const storageKey = 'agent-studio.instruction-warnings';
 type Store = Pick<Storage, 'getItem' | 'setItem'> | undefined;
-const deviceStore = (): Store => (typeof localStorage === 'undefined' ? undefined : localStorage);
+const deviceStore = (): Store => deviceStorage();
 
 /** The keys of the warnings this device's reader dismissed: never synced or exported. */
 export function storedDismissals(storage: Store = deviceStore()): string[] {

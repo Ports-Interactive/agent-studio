@@ -12,6 +12,7 @@ pub mod cli_queries;
 pub mod cli_updates;
 pub mod console;
 pub mod context;
+pub mod device_settings;
 pub mod devices;
 pub mod diagnostics;
 pub mod drafts;
@@ -99,6 +100,7 @@ pub fn manage_states(app: &App) {
     app.manage(folder_icons::FolderIcons::default());
     app.manage(Storage::default());
     app.manage(drafts::DraftStorage::default());
+    app.manage(device_settings::DeviceSettings::default());
     app.manage(workflow_files::WorkflowFiles::default());
     app.manage(notifications::Notifications::default());
     app.manage(relay::Relay::default());

@@ -229,7 +229,8 @@ Zoom is the desktop window's own, in a browser's steps from 50% to 300%: Ctrl (C
 
 ### Where the look is kept
 
-Local storage holds it, never the workspace, exports or sync: `agent-studio.theme` is `dark`,
+This device's settings hold it, never the workspace, exports or sync (`src/lib/device-storage.ts`:
+app data on the desktop, local storage in a browser): `agent-studio.theme` is `dark`,
 `light` or `system`, and `agent-studio.appearance` holds only what differs from the app's own look,
 each value read by itself, so one this release cannot read is the app's own again. Nothing shows in
 another theme first: a script in `app.html` paints the background before the app has loaded, from

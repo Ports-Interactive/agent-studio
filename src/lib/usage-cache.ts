@@ -5,9 +5,11 @@
 // credits and the model's context capacity, never the live account details (sign-in mode, plan,
 // Claude's refusal), which stay in session memory, and never a reading made of live updates
 // alone, which does not list the account's limits. Never synced, and forgotten for connections the
-// workspace no longer holds. The desktop keeps them in its storage; a Viewer under its
-// workspace's key, cleared with that workspace's copy.
+// workspace no longer holds. The desktop keeps them with this device's other settings
+// (src/lib/device-storage.ts); a Viewer under its workspace's key, cleared with that workspace's
+// copy.
 import { z } from 'zod';
+import { deviceStorage } from './device-storage';
 import { providerIds } from './domain';
 import type { UsageSnapshot } from './usage';
 
@@ -67,8 +69,7 @@ const keyOf = (key: string, reading: Pick<UsageSnapshot, 'provider' | 'connectio
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 export function usageCache(
-  storage: () => Storage | undefined = () =>
-    typeof localStorage === 'undefined' ? undefined : localStorage,
+  storage: () => Storage | undefined = deviceStorage,
 ) {
   return {
     /**

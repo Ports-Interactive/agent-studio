@@ -89,6 +89,7 @@ import {
 import { workflowRoles, type WorkflowChats } from './app-sends';
 import type { Schedule } from './workflow-model';
 import { isChatTool } from './chat-tools';
+import { deviceStorage } from './device-storage';
 import type { QuestionAnswer } from './questions';
 
 /**
@@ -546,7 +547,7 @@ export class WorkflowClient {
     if (!this.options.alert) return;
     let seen: string[] = [];
     try {
-      seen = JSON.parse(localStorage.getItem(alertReceipts) ?? '[]');
+      seen = JSON.parse(deviceStorage()?.getItem(alertReceipts) ?? '[]');
     } catch {
       seen = [];
     }
@@ -559,7 +560,7 @@ export class WorkflowClient {
       const at = Date.parse(alert.at);
       if (Number.isFinite(at) && at > now - 600_000) this.options.alert(summary, alert);
     }
-    if (changed) localStorage.setItem(alertReceipts, JSON.stringify(seen.slice(-500)));
+    if (changed) deviceStorage()?.setItem(alertReceipts, JSON.stringify(seen.slice(-500)));
   }
 
   /** Follows a document while a view shows it. */

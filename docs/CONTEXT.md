@@ -60,7 +60,7 @@ A file the agent loads from 40,000 characters, where Claude Code's own `/status`
 
 Meanwhile the toolbar's Model context button carries a dot, red while a file is cut and in the warning colour while a large file is not dismissed, also on the button that folds the toolbar's actions in a narrow chat, and its description names it. For a chat this computer runs outside WSL, the app measures the files without starting the CLI (`read_instruction_files`) once the chat's computer is known, again after two minutes at most; every reading Model context makes counts too, and it is all a WSL chat or a chat on another computer has, since the badge starts no distribution and sends nothing through the relay.
 
-Dismissals stay on this device, in local storage (`agent-studio.instruction-warnings`), never synced or exported. Each names the environment, the file and its reason, so the same path on another computer still warns.
+Dismissals stay on this device, with its other settings (`agent-studio.instruction-warnings`, `src/lib/device-storage.ts`), never synced or exported. Each names the environment, the file and its reason, so the same path on another computer still warns.
 
 ## Sources and evidence
 

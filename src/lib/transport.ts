@@ -252,8 +252,14 @@ import {
   type Conversation,
   type Message,
 } from './domain';
+import { sendDeviceSettingsWith } from './device-storage';
 
 export const desktop = () => isTauri();
+// The desktop app keeps this device's settings, which the page asks it to change
+// (src-tauri/core/src/device_settings.rs).
+sendDeviceSettingsWith((changes, copied) =>
+  invoke('change_device_settings', { changes, copied }),
+);
 
 /** The version this frontend was built from. */
 export const buildVersion: string = packageVersion;

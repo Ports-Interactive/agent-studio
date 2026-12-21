@@ -8,6 +8,7 @@ mod calls;
 mod claude_pages;
 mod interface;
 mod page_guard;
+mod page_settings;
 #[cfg(windows)]
 mod reload_key;
 mod sent;
@@ -1930,6 +1931,10 @@ pub fn run() {
     let appearance = appearance::Appearance::saved(&context.config().identifier);
     for window in &mut context.config_mut().app.windows {
         appearance.opening(window);
+        // Built in `setup`, with what its page keeps (page_settings.rs).
+        if window.label == "main" {
+            window.create = false;
+        }
     }
     // The core starts first, with the window as its interface once Tauri has built it, and Tauri
     // runs its commands on the core's runtime.
@@ -1988,6 +1993,11 @@ pub fn run() {
             // anywhere else the app, each after its report (the core's panics.rs).
             if let Ok(data) = core.path().app_local_data_dir() {
                 panics::install(data.join(diagnostics::FOLDER));
+            }
+            // The window, with what its page keeps, before anything tells it what changed.
+            let main = app.config().app.windows.iter().find(|w| w.label == "main");
+            if let Some(config) = main.cloned() {
+                page_settings::window(app.handle(), &config)?.build()?;
             }
             desktop.attach(app.handle().clone());
             // What the app does for its life, the window or not: sync, sends, the other devices,
@@ -2226,6 +2236,7 @@ pub fn run() {
             manage_screen,
             export_workspace,
             appearance::set_window_look,
+            page_settings::change_device_settings,
             appearance::installed_fonts,
             tray::window_behavior,
             tray::set_close_to_tray,

@@ -13,6 +13,7 @@ import {
   zoomSteps,
   type AppearanceSettings,
 } from './appearance-settings';
+import { deviceStorage } from './device-storage';
 import type { ThemeLook, ThemeMode } from './themes';
 import { desktop, setWindowLook } from './transport';
 
@@ -95,9 +96,10 @@ function crossOver() {
 
 function read() {
   try {
-    const saved = localStorage.getItem(modeKey);
+    const storage = deviceStorage();
+    const saved = storage?.getItem(modeKey);
     appearance.preference = saved === 'light' || saved === 'system' ? saved : 'dark';
-    appearance.settings = readAppearance(localStorage.getItem(settingsKey));
+    appearance.settings = readAppearance(storage?.getItem(settingsKey) ?? null);
   } catch {
     // Storage can be unavailable in private windows; the app's own look still applies.
   }
@@ -109,11 +111,12 @@ function save() {
   saving = undefined;
   const { preference, settings } = appearance;
   try {
-    localStorage.setItem(modeKey, preference);
+    const storage = deviceStorage();
+    storage?.setItem(modeKey, preference);
     const text = appearanceText(settings);
-    if (text) localStorage.setItem(settingsKey, text);
-    else localStorage.removeItem(settingsKey);
-    localStorage.setItem(openingKey, openingLooks(settings));
+    if (text) storage?.setItem(settingsKey, text);
+    else storage?.removeItem(settingsKey);
+    storage?.setItem(openingKey, openingLooks(settings));
   } catch {
     // The choices still apply for this session.
   }

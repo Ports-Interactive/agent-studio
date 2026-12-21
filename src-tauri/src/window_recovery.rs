@@ -599,7 +599,7 @@ fn rebuild(app: &AppHandle, recovery: &Recovery, failed: &mut dyn FnMut(String))
         if ending(app) {
             break false;
         }
-        match tauri::WebviewWindowBuilder::from_config(app, &config)
+        match crate::page_settings::window(app, &config)
             .and_then(|builder| builder.visible(false).focused(place.shown.focused).build())
         {
             Ok(window) => {

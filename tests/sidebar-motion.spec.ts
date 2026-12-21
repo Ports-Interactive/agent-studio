@@ -382,10 +382,11 @@ test('a chat compacting its context presses a line flat in its row until the com
     compaction: { id: 'c1', revision: 1, status: 'running', trigger: 'auto' },
   });
   await expect(mark).toBeVisible();
-  // It shows in muted grey, apart from the accent its reply's running time shows in (requested
-  // 2026-12-16: "a different color for automatic compaction rather than green", then grey).
-  const [compacting, accent] = await page.evaluate(() =>
-    ['--text-muted', '--accent-text'].map((token) => {
+  // A reply compacting its context is at work, in the accent its running time shows in too; only
+  // Agent Studio's compaction of an idle chat is grey (requested 2026-12-20: "make the "live"
+  // compact back to green, only the auto idle compaction should be gray"; idle-compact.spec.ts).
+  const [strong, accent, muted] = await page.evaluate(() =>
+    ['--accent-strong', '--accent-text', '--text-muted'].map((token) => {
       const probe = document.body.appendChild(document.createElement('span'));
       probe.style.color = `var(${token})`;
       const color = getComputedStyle(probe).color;
@@ -393,8 +394,8 @@ test('a chat compacting its context presses a line flat in its row until the com
       return color;
     }),
   );
-  expect(compacting).not.toBe(accent);
-  await expect(mark).toHaveCSS('color', compacting);
+  expect(strong).not.toBe(muted);
+  await expect(mark).toHaveCSS('color', strong);
   await expect(reader.locator('span.conversation-running')).toHaveCSS('color', accent);
   await expect(reader).toHaveAttribute('title', /Compacting context/);
   await expect(reader).toHaveAttribute('aria-label', /compacting context/);

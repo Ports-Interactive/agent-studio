@@ -389,24 +389,27 @@ export function contextFor(
     other.model === settings.model &&
     other.reasoning === settings.reasoning &&
     other.instructions === settings.instructions;
-  // A pending reply keeps the last reading until it supplies a new one. A later
-  // finished reply with missing usage must not silently revive an older reading.
+  // A pending reply keeps the last reading until it supplies a new one, or until a compaction
+  // completes in it: a /compact reply too, whose context holds until then. A later finished reply
+  // with missing usage must not silently revive an older reading.
   const latest = conversation?.messages.findLast(
     (m) =>
       m.role === 'assistant' &&
       (m.status !== 'running' ||
         m.usage?.contextInput != null ||
-        m.compact ||
         m.compactions?.some((c) => c.status === 'complete')),
   );
   const compatible = sameSettings(latest?.settings);
+  // A completed compaction leaves no reading until a later one: the next request's, or in a
+  // /compact reply the CLI's count of what the compacted context holds (requested 2026-12-20:
+  // "when it autocompacts it stops showing the context size").
   const compacted = latest?.compactions?.some(
     (c) => c.status === 'complete' && (c.usageRevision ?? 0) >= (latest.usage?.revision ?? 0),
   );
   // A reply saved before 2026-09-30 whose last message was Claude Code's own, such as its line
   // about a usage limit, reported that message's zero request as its context.
   const reported =
-    compatible && !compacted && !latest?.compact && latest?.usage?.model !== syntheticModel
+    compatible && !compacted && latest?.usage?.model !== syntheticModel
       ? (latest?.usage?.contextInput ?? null)
       : null;
   // Claude Code counts the context against a window of its own and compacts short of its end

@@ -11112,7 +11112,9 @@
            2026-12-16), which the row's hover says in full. It comes before the plan's count, which
            stays beside the reply's time (requested 2026-12-07).
       -->{#if icon?.kind === 'compacting'}<CompactingMark
-          class="conversation-compacting"
+          class={runningReply?.idleCompact
+            ? 'conversation-compacting idle'
+            : 'conversation-compacting'}
         />{:else if icon?.kind === 'snoozed'}<AlarmClock
           size={14}
           class="conversation-snoozed"
@@ -11144,8 +11146,10 @@
           aria-hidden="true"
         />{:else if runningReply}{@const started = Date.parse(
           runningReply.createdAt,
-        )}{#if Number.isFinite(started)}<span class="conversation-running" aria-hidden="true"
-            >{toolElapsed(Math.max(0, clock.now - started))}</span
+        )}{#if Number.isFinite(started)}<span
+            class="conversation-running"
+            class:idle={!!runningReply.idleCompact}
+            aria-hidden="true">{toolElapsed(Math.max(0, clock.now - started))}</span
           >{:else}<Spinner size={14} class="conversation-running" />{/if}{/if}{#if finished || told}<i
           class="conversation-finished"
           aria-hidden="true"

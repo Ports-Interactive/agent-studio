@@ -472,6 +472,15 @@ impl Decoder {
     pub fn compact_question(&mut self, value: &Value, turn: u64) -> Option<String> {
         self.compact_window.ask(value, turn)
     }
+    /// The question to write once a /compact reply's compaction is confirmed: no request follows
+    /// it, so the CLI's count of what the compacted context holds is the reply's reading.
+    pub fn measure_compacted(&mut self, turn: u64) -> Option<String> {
+        self.compact_window.measure(turn)
+    }
+    /// Whether that question still waits for its answer.
+    pub fn measuring(&self) -> bool {
+        self.compact_window.measuring()
+    }
     /// The reply's reading again, once the CLI said where it compacts and that changed it.
     fn compact_reading(&mut self) -> Option<RunEvent> {
         let reading = self.reading.as_mut()?;
@@ -736,6 +745,14 @@ impl Decoder {
         if provider == "claude" {
             if self.compact_window.answer(v, self.model.as_deref()) {
                 events.extend(self.compact_reading());
+            }
+            // What the context a /compact reply compacted holds now, as the CLI counts it.
+            if let Some((total, model)) = self.compact_window.measured() {
+                self.context_input = Some(total);
+                if self.model.is_none() {
+                    self.model = model;
+                }
+                events.extend(self.context_reading());
             }
             if let Some(compaction) = self.compactions.claude(v) {
                 if compaction.status == "complete" {

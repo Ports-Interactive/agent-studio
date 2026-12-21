@@ -33,6 +33,8 @@ $reported = ',"origin":{"kind":"task-notification","producer":"session-task","ru
 # The callbacks the host registered for compactions, which the CLI calls together after each
 # summary, keeping their answers in order.
 $compactHooks = @()
+# A /compact just completed, after which the host asks what the context holds now.
+$compacted = $false
 function CompactHook {
     $n = 0
     foreach ($id in $script:compactHooks) {
@@ -67,6 +69,13 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             if ($matcher) { $gateHooks += @($matcher.hookCallbackIds) }
         }
         [Console]::WriteLine('{"type":"control_response","response":{"subtype":"success","request_id":"' + $value.request_id + '"}}')
+        continue
+    }
+    if ($value.type -eq 'control_request' -and $value.request.subtype -eq 'get_context_usage' -and $compacted) {
+        # What the context holds after a compaction, as the CLI counts it from its own state: the
+        # summary with the system prompt, tools and memory, more than the boundary's post_tokens.
+        $compacted = $false
+        [Console]::WriteLine('{"type":"control_response","response":{"subtype":"success","request_id":"' + $value.request_id + '","response":{"model":"fixture-model","totalTokens":21130,"rawMaxTokens":400000,"maxTokens":400000,"autoCompactThreshold":367000,"isAutoCompactEnabled":true,"autocompactSource":"experiment","apiUsage":null}}}')
         continue
     }
     if ($value.type -eq 'control_request' -and $value.request.subtype -eq 'stop_task') {
@@ -110,6 +119,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             if ($value.message.content[0].text -ne '/compact missing') {
                 [Console]::WriteLine('{"type":"system","subtype":"compact_boundary","uuid":"boundary","compact_metadata":{"trigger":"manual","pre_tokens":90000,"post_tokens":5000}}')
                 CompactHook
+                $compacted = $true
             }
             [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":""}')
             continue
@@ -2468,6 +2478,41 @@ async fn manual_compaction_requires_a_boundary_and_keeps_the_native_process() {
             assert!(events.iter().any(
                 |e| matches!(e, RunEvent::Compaction{compaction} if compaction.status == "complete")
             ));
+            // It leaves what the compacted context holds as the CLI counts it, against the window
+            // it compacts in, rather than the summary's size the boundary reports.
+            let reading = events
+                .iter()
+                .rev()
+                .find_map(|e| match e {
+                    RunEvent::Usage { usage } => Some(usage),
+                    _ => None,
+                })
+                .expect("a reading after the compaction");
+            assert_eq!(
+                (
+                    reading.context_input,
+                    reading.compact_window,
+                    reading.compact_at,
+                    reading.model.as_deref(),
+                    reading.cache.is_none(),
+                ),
+                (
+                    Some(21130),
+                    Some(400000),
+                    Some(367000),
+                    Some("fixture-model"),
+                    true
+                )
+            );
+            let compacted = events
+                .iter()
+                .position(|e| matches!(e, RunEvent::Compaction{compaction} if compaction.status == "complete"))
+                .unwrap();
+            let measured = events
+                .iter()
+                .rposition(|e| matches!(e, RunEvent::Usage { usage } if usage.context_input == Some(21130)))
+                .unwrap();
+            assert!(measured > compacted);
             // The hook the first reply's process registered is answered by this one.
             assert!(compaction_answer(root.path())
                 .unwrap()

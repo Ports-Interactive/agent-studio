@@ -8,7 +8,7 @@ cbuffer BackdropBlurUniforms: register(b2) {
     float4 backdrop_region;       // left, top, width, height read and drawn over in the frame
     float4 backdrop_shape;        // left, top, width, height of the element
     float4 backdrop_radii;        // top left, top right, bottom right, bottom left
-    float4 backdrop_tint;         // straight sRGB
+    float4 backdrop_tint;         // straight, in the display's colors
     float4 backdrop_reduced;      // the reduced picture's size: whole, then as it is
     float4 backdrop_pass;         // the axis blurred along, the reduction, the opacity
     float4 backdrop_sample_count;

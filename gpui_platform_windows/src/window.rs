@@ -28,6 +28,7 @@ use windows::{
     core::*,
 };
 
+use crate::color_profile::display_colors;
 use crate::direct_manipulation::DirectManipulationHandler;
 use crate::graphics::{GraphicsRenderer, GraphicsSession};
 use crate::native_view::{NativeViews, WindowsNativeView};
@@ -151,7 +152,8 @@ impl WindowsWindowState {
         let font_params = system_font_rendering_params();
         #[cfg(feature = "d3d11")]
         let font_params = font_params.into();
-        let renderer = graphics.create_renderer(hwnd, font_params)?;
+        let mut renderer = graphics.create_renderer(hwnd, font_params)?;
+        renderer.set_display_colors(display_colors(display.handle));
         let callbacks = Callbacks::default();
         let input_handler = None;
         let pending_surrogate = None;

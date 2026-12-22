@@ -98,6 +98,10 @@ mod unavailable {
             match *self {}
         }
 
+        pub(crate) fn set_display_colors(&mut self, _to_display: Option<[[f32; 3]; 3]>) -> bool {
+            match *self {}
+        }
+
         pub(crate) fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
             match *self {}
         }

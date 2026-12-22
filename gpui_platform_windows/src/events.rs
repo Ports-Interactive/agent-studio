@@ -17,6 +17,7 @@ use windows::{
     core::PCWSTR,
 };
 
+use crate::color_profile::display_colors;
 #[cfg(feature = "d3d11")]
 use crate::graphics::GraphicsSession;
 use crate::*;
@@ -851,6 +852,10 @@ impl WindowsWindowInner {
 
         self.executor
             .spawn(async move {
+                // Windows tells no window of another profile, which the user chose elsewhere.
+                if activated {
+                    this.follow_display_colors();
+                }
                 if let Some(mut func) = this.state.callbacks.active_status_change.take() {
                     func(activated);
                     this.state.callbacks.active_status_change.set(Some(func));
@@ -980,12 +985,23 @@ impl WindowsWindowInner {
         let this = self.clone();
         self.executor
             .spawn(async move {
+                this.follow_display_colors();
                 if let Some(mut callback) = this.state.callbacks.display_changed.take() {
                     callback();
                     this.state.callbacks.display_changed.set(Some(callback));
                 }
             })
             .detach();
+    }
+
+    /// Draws anew where the display now makes something else of colors, since the window moved to
+    /// another or the user chose another profile.
+    fn follow_display_colors(&self) {
+        let colors = display_colors(self.state.display.get().handle);
+        let mut renderer = self.state.renderer.borrow_mut();
+        if renderer.set_display_colors(colors) {
+            self.state.force_render_pending.set(true);
+        }
     }
 
     fn handle_hit_test_msg(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {

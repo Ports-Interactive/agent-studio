@@ -6,6 +6,11 @@ cbuffer GlobalParams: register(b0) {
     uint is_bgr;
     float depth_scale;
     uint2 global_pad;
+    // From linear sRGB to the display's own primaries, a row for each, whose last number says
+    // whether there is anything to convert.
+    float4 display_red;
+    float4 display_green;
+    float4 display_blue;
 };
 
 cbuffer BatchParams: register(b1) {
@@ -203,6 +208,32 @@ float4 hsla_to_rgba(Hsla hsla) {
     return rgba;
 }
 
+// An sRGB color in the display's own primaries, as the frame holds them. What is drawn is
+// converted before it is blended, as browsers do.
+float3 as_displayed(float3 color) {
+    if (display_red.w == 0.0) {
+        return color;
+    }
+    float3 low = color / 12.92;
+    float3 high = pow(max((color + 0.055) / 1.055, 1e-4), 2.4);
+    float3 light = float3(
+        color.r <= 0.04045 ? low.r : high.r,
+        color.g <= 0.04045 ? low.g : high.g,
+        color.b <= 0.04045 ? low.b : high.b);
+    light = saturate(float3(
+        dot(display_red.rgb, light), dot(display_green.rgb, light), dot(display_blue.rgb, light)));
+    low = light * 12.92;
+    high = 1.055 * pow(max(light, 1e-6), 1.0 / 2.4) - 0.055;
+    return float3(
+        light.r <= 0.0031308 ? low.r : high.r,
+        light.g <= 0.0031308 ? low.g : high.g,
+        light.b <= 0.0031308 ? low.b : high.b);
+}
+
+float4 as_displayed(float4 color) {
+    return float4(as_displayed(color.rgb), color.a);
+}
+
 // Converts a sRGB color to the Oklab color space.
 // Reference: https://bottosson.github.io/posts/oklab/#converting-from-linear-srgb-to-oklab
 float4 srgb_to_oklab(float4 color) {
@@ -325,7 +356,7 @@ PreparedBackground prepare_background(Background background) {
             output.color1 = srgb_to_oklab(output.color1);
         }
     } else {
-        output.color0 = hsla_to_rgba(background.solid);
+        output.color0 = as_displayed(hsla_to_rgba(background.solid));
     }
 
     return output;
@@ -388,6 +419,7 @@ float4 background_color(PreparedBackground prepared, Background background, Boun
             if (background.color_space == 1) {
                 color = oklab_to_srgb(color);
             }
+            color = as_displayed(color);
 
             // Dither to reduce banding in gradients (especially dark/alpha).
             float dither = dither_offset(position);
@@ -542,7 +574,7 @@ QuadFragmentInput quad_vertex(uint vertex_id: SV_VertexID, uint instance_id: SV_
     ClippedVertex vertex = clip_to_mask(unit_vertex, quad.bounds, quad.content_mask);
     float4 device_position = to_device_position_impl(vertex.position);
 
-    float4 border_color = hsla_to_rgba(quad.border_color);
+    float4 border_color = as_displayed(hsla_to_rgba(quad.border_color));
 
     QuadFragmentInput output;
     output.position = device_position;
@@ -860,7 +892,7 @@ OpaqueQuadFragmentInput opaque_quad_vertex(uint vertex_id: SV_VertexID, uint ins
 
     output.position = to_device_position_impl(vertex.position);
     output.position.z = quad_depth(quad_id);
-    output.color = hsla_to_rgba(quad.background.solid);
+    output.color = as_displayed(hsla_to_rgba(quad.background.solid));
     return output;
 }
 
@@ -968,7 +1000,7 @@ ShadowFragmentInput shadow_vertex(uint vertex_id: SV_VertexID, uint instance_id:
 
     ClippedVertex vertex = clip_to_mask(unit_vertex, shadow.bounds, shadow.content_mask);
     float4 device_position = to_device_position_impl(vertex.position);
-    float4 color = hsla_to_rgba(shadow.color);
+    float4 color = as_displayed(hsla_to_rgba(shadow.color));
 
     ShadowFragmentInput output;
     output.position = device_position;
@@ -1209,7 +1241,7 @@ UnderlineFragmentInput underline_vertex(uint vertex_id: SV_VertexID, uint instan
     Underline underline = underlines[underline_id];
     ClippedVertex vertex = clip_to_mask(unit_vertex, underline.bounds, underline.content_mask);
     float4 device_position = to_device_position_impl(vertex.position);
-    float4 color = hsla_to_rgba(underline.color);
+    float4 color = as_displayed(hsla_to_rgba(underline.color));
 
     UnderlineFragmentInput output;
     output.position = device_position;
@@ -1265,7 +1297,8 @@ struct MonochromeSpriteFragmentInput {
     float4 position: SV_Position;
     float2 tile_position: POSITION;
     nointerpolation float4 color: COLOR;
-    nointerpolation float ink: TEXCOORD0;
+    // How bright the text is, which says how heavy it gets: a channel at a time, and in all.
+    nointerpolation float4 ink: TEXCOORD0;
     nointerpolation uint is_text: TEXCOORD1;
     float4 clip_distance: SV_ClipDistance;
 };
@@ -1318,8 +1351,8 @@ MonochromeSpriteFragmentInput monochrome_sprite_vertex(uint vertex_id: SV_Vertex
     MonochromeSpriteFragmentInput output;
     output.position = device_position;
     output.tile_position = tile_position;
-    output.color = color;
-    output.ink = text_brightness(color.rgb);
+    output.color = as_displayed(color);
+    output.ink = float4(text_brightness_steps(color.rgb), text_brightness(color.rgb));
     // Icons, which name an animation or none to come, are drawn as covered.
     output.is_text = sprite.animation == 0xffffffffu;
     output.clip_distance = clip_distance;
@@ -1329,7 +1362,7 @@ MonochromeSpriteFragmentInput monochrome_sprite_vertex(uint vertex_id: SV_Vertex
 float4 monochrome_sprite_fragment(MonochromeSpriteFragmentInput input): SV_Target {
     float coverage = t_sprite.Sample(s_sprite, input.tile_position).r;
     if (input.is_text) {
-        coverage = text_coverage(coverage.xxx, input.ink.xxx).x;
+        coverage = text_coverage(coverage.xxx, input.ink.www).x;
     }
     return float4(input.color.rgb, input.color.a * coverage);
 }
@@ -1343,7 +1376,7 @@ SubpixelSpriteFragmentOutput subpixel_sprite_fragment(MonochromeSpriteFragmentIn
     if (is_bgr) {
         sample = sample.bgr;
     }
-    float3 alpha_corrected = text_coverage(sample, text_brightness_steps(input.color.rgb));
+    float3 alpha_corrected = text_coverage(sample, input.ink.rgb);
     // Skia keeps the coverage of a pixel's three colors in five, six and five bits.
     uint3 kept = uint3(alpha_corrected * 255.0f + 0.5f) >> uint3(3, 2, 3);
     alpha_corrected = float3(kept) / float3(31.0f, 63.0f, 31.0f);
@@ -1400,7 +1433,7 @@ PolychromeSpriteFragmentInput polychrome_sprite_vertex(uint vertex_id: SV_Vertex
 float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Target {
     float4 color = t_sprite.Sample(s_sprite, input.tile_position);
     if ((input.sprite_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
-        return float4(color.rgb, color.a * input.opacity);
+        return float4(as_displayed(color.rgb), color.a * input.opacity);
     }
 
     PolychromeSprite sprite = poly_sprites[input.sprite_id];
@@ -1409,5 +1442,5 @@ float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Targe
     }
     float distance = quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
     color.a *= input.opacity * saturate(0.5 - distance);
-    return color;
+    return as_displayed(color);
 }

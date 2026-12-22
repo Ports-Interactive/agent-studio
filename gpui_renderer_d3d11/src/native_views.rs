@@ -31,6 +31,7 @@ use crate::directx_renderer::{
     shader_resources::{ShaderModule, ShaderStage, shader_bytes},
     update_buffer,
 };
+use crate::display_colors::DisplayColors;
 
 /// Where a view shows, in device pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -172,6 +173,7 @@ impl NativeVisuals {
         context: &ID3D11DeviceContext,
         device: &ID3D11Device,
         frame: [f32; 2],
+        display: &DisplayColors,
     ) -> Result<()> {
         if self.views.is_empty() {
             return Ok(());
@@ -206,7 +208,7 @@ impl NativeVisuals {
             .iter()
             .rev()
             .find(|view| self.views.contains_key(&view.id))
-            .map(|view| Rgba::from(view.background));
+            .map(|view| display.show(view.background.into()));
         changed |= self.backdrop.show(background, context, device, frame)?;
         if changed {
             unsafe { self.device.Commit()? };

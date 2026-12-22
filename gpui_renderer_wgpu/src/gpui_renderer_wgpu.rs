@@ -1,5 +1,10 @@
 mod backdrop_blur;
 mod cosmic_text_system;
+mod frame_picture;
+mod group_opacity;
+// The headless renderer draws through Vulkan or OpenGL, which Apple's systems lack.
+#[cfg(all(test, not(any(target_family = "wasm", target_vendor = "apple"))))]
+mod test_scene;
 mod wgpu_atlas;
 mod wgpu_context;
 mod wgpu_renderer;

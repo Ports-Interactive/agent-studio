@@ -1,6 +1,6 @@
 // Backdrop blurs, in the passes gpui::BackdropBlurUniforms describes: the part of the frame an
 // element covers, reduced, blurred along x and then y, and drawn back enlarged under the
-// element's tint. Every pass covers its viewport.
+// element's tint. Every pass covers its viewport, as frame_picture.wgsl does.
 //
 // A uniform buffer, a texture and a sampler are all this reads, so it serves WebGL as it is.
 
@@ -18,15 +18,9 @@ struct BackdropBlurUniforms {
     samples: array<vec4<f32>, 16>,  // distance, weight
 }
 
-@group(0) @binding(0) var<uniform> blur: BackdropBlurUniforms;
-@group(1) @binding(0) var t_picture: texture_2d<f32>;
-@group(1) @binding(1) var s_picture: sampler;
-
-@vertex
-fn vs_cover_viewport(@builtin(vertex_index) vertex_id: u32) -> @builtin(position) vec4<f32> {
-    let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
-    return vec4<f32>(unit_vertex * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0);
-}
+@group(0) @binding(0) var t_picture: texture_2d<f32>;
+@group(0) @binding(1) var s_picture: sampler;
+@group(1) @binding(0) var<uniform> blur: BackdropBlurUniforms;
 
 fn picture_at(position: vec2<f32>) -> vec4<f32> {
     let size = vec2<f32>(textureDimensions(t_picture));
@@ -99,10 +93,4 @@ fn fs_composite(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
     let tint = vec4<f32>(blur.tint.rgb * blur.tint.a, blur.tint.a);
     let color = tint + blurred * (1.0 - tint.a);
     return color * (saturate(0.5 - shape_distance(pixel.xy)) * blur.opacity);
-}
-
-// The picture as it is, pixel for pixel.
-@fragment
-fn fs_copy(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
-    return textureLoad(t_picture, vec2<i32>(pixel.xy), 0);
 }

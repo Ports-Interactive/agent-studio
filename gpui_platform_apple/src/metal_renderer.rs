@@ -818,6 +818,7 @@ impl MetalRenderer {
                         return Err(error);
                     }
                 }
+                PrimitiveBatch::BackdropBlurs(_) => {}
                 PrimitiveBatch::NativeViews(range) => {
                     self.draw_native_views(range, instance_bindings, &command_encoder)
                 }

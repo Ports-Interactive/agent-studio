@@ -9,9 +9,10 @@ use std::{
 
 use anyhow::{Context, Result};
 use gpui::{
-    AtlasTextureId, DevicePixels, GpuSpecs, MonochromeSprite, PaintSurface, PaintedPath, PathCurve,
-    PathPaint, PathTile, PlatformAtlas, PolychromeSprite, PrimitiveBatch, Quad, Scene, Shadow,
-    Size, SubpixelSprite, Underline, WindowBackgroundAppearance, quad_depth, quad_depth_scale,
+    AtlasTextureId, BackdropBlur, DevicePixels, GpuSpecs, MonochromeSprite, PaintSurface,
+    PaintedPath, PathCurve, PathPaint, PathTile, PlatformAtlas, PolychromeSprite, PrimitiveBatch,
+    Quad, Scene, Shadow, Size, SubpixelSprite, Underline, WindowBackgroundAppearance, quad_depth,
+    quad_depth_scale,
 };
 use gpui_util::ResultExt;
 #[cfg(feature = "test-support")]
@@ -55,8 +56,8 @@ use windows::{
                 },
                 DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_PRESENT, DXGI_SCALING_NONE, DXGI_SCALING_STRETCH,
                 DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
-                DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter1, IDXGIDevice, IDXGIFactory6,
-                IDXGISwapChain1,
+                DXGI_USAGE_RENDER_TARGET_OUTPUT, DXGI_USAGE_SHADER_INPUT, IDXGIAdapter1,
+                IDXGIDevice, IDXGIFactory6, IDXGISwapChain1,
             },
         },
     },
@@ -64,11 +65,12 @@ use windows::{
 };
 
 use crate::FontRenderingParams;
+use crate::backdrop_blur::{BackdropBlurs, Frame};
 use crate::directx_atlas::DirectXAtlas;
 use crate::directx_devices::{DirectXDevices, try_to_recover_from_device_lost};
 use crate::directx_renderer::shader_resources::{ShaderModule, ShaderStage, shader_bytes};
 
-const RENDER_TARGET_FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
+pub(crate) const RENDER_TARGET_FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
 const MAX_INSTANCE_BUFFER_SIZE: usize = 256 * 1024 * 1024;
 
 /// Renders GPUI scenes into a window using Direct3D 11.
@@ -110,6 +112,8 @@ struct DirectXResources {
     swap_chain: IDXGISwapChain1,
     render_target: Option<ID3D11Texture2D>,
     render_target_view: Option<ID3D11RenderTargetView>,
+    /// The frame as it stands, which backdrop blurs read.
+    render_target_resource: Option<ID3D11ShaderResourceView>,
     depth_stencil_texture: ID3D11Texture2D,
     depth_stencil_view: Option<ID3D11DepthStencilView>,
 
@@ -128,6 +132,7 @@ struct DirectXRenderPipelines {
     mono_sprites: PipelineState<MonochromeSprite>,
     subpixel_sprites: PipelineState<SubpixelSprite>,
     poly_sprites: PipelineState<PolychromeSprite>,
+    backdrop_blurs: BackdropBlurs,
 }
 
 struct DirectXGlobalElements {
@@ -436,15 +441,25 @@ impl D3D11Renderer {
             .and_then(|devices| devices.annotation.clone())
             .filter(|annotation| unsafe { annotation.GetStatus().as_bool() });
 
-        if !scene.quads.is_empty() {
+        // Opaque quads are drawn ahead of everything else. What reads the frame as it stands when
+        // its turn comes would find those painted over it there already, so they wait until it has
+        // been drawn, and then come ahead of what follows it.
+        let mut stretches = opaque_stretches(scene).into_iter();
+        let mut draw_opaque_stretch = |renderer: &Self| -> Result<()> {
+            let quads = stretches.next().unwrap_or_default();
+            if quads.is_empty() {
+                return Ok(());
+            }
             let _annotation = annotation.as_ref().map(|annotation| {
                 Annotation::new(
                     annotation,
-                    HSTRING::from(format!("opaque quads ({})", scene.quads.len())),
+                    HSTRING::from(format!("opaque quads ({})", quads.len())),
                 )
             });
-            self.draw_opaque_quads(scene.quads.len())?;
-        }
+            renderer.set_viewport_depth_range(0.0, 1.0)?;
+            renderer.draw_opaque_quads(quads)
+        };
+        draw_opaque_stretch(self)?;
 
         let mut quad_cursor: u32 = 0;
         let mut path_tile_cursor = 0;
@@ -489,6 +504,12 @@ impl D3D11Renderer {
                 PrimitiveBatch::Surfaces(range) => self.draw_surfaces(&scene.surfaces[range]),
                 // Native views are only composited on macOS.
                 PrimitiveBatch::NativeViews(_) => Ok(()),
+                PrimitiveBatch::BackdropBlurs(range) => scene.backdrop_blurs[range]
+                    .iter()
+                    .try_for_each(|blur| {
+                        self.draw_backdrop_blur(blur)?;
+                        draw_opaque_stretch(self)
+                    }),
             }
             .with_context(|| {
                 format!(
@@ -604,7 +625,24 @@ impl D3D11Renderer {
         Ok(())
     }
 
-    fn draw_opaque_quads(&self, quad_count: usize) -> Result<()> {
+    fn draw_backdrop_blur(&mut self, blur: &BackdropBlur) -> Result<()> {
+        let devices = self.devices.as_ref().context("devices missing")?;
+        let resources = self.resources.as_ref().context("resources missing")?;
+        self.pipelines.backdrop_blurs.draw(
+            &devices.device,
+            &devices.device_context,
+            Frame {
+                target: &resources.render_target_view,
+                resource: &resources.render_target_resource,
+                depth_stencil: resources.depth_stencil_view.as_ref(),
+                viewport: &resources.viewport,
+                sampler: &self.globals.sampler,
+            },
+            blur,
+        )
+    }
+
+    fn draw_opaque_quads(&self, quads: Range<usize>) -> Result<()> {
         let devices = self.devices.as_ref().context("devices missing")?;
         self.pipelines.opaque_quad_pipeline.draw(
             &devices.device_context,
@@ -613,7 +651,7 @@ impl D3D11Renderer {
                 .batch_params_buffer
                 .as_ref()
                 .context("batch params buffer missing")?,
-            quad_count as u32,
+            quads.start as u32..quads.end as u32,
         )
     }
 
@@ -641,6 +679,8 @@ impl D3D11Renderer {
         let resources = self.resources.as_mut().context("resources missing")?;
         resources.render_target.take();
         resources.render_target_view.take();
+        resources.render_target_resource.take();
+        self.pipelines.backdrop_blurs.release_pictures();
 
         // Resizing the swap chain requires a call to the underlying DXGI adapter, which can return the device removed error.
         // The app might have moved to a monitor that's attached to a different graphics device.
@@ -970,6 +1010,7 @@ impl DirectXResources {
         let (
             render_target,
             render_target_view,
+            render_target_resource,
             depth_stencil_texture,
             depth_stencil_view,
             viewport,
@@ -980,6 +1021,7 @@ impl DirectXResources {
             swap_chain,
             render_target: Some(render_target),
             render_target_view,
+            render_target_resource,
             depth_stencil_texture,
             depth_stencil_view,
             viewport,
@@ -996,12 +1038,14 @@ impl DirectXResources {
         let (
             render_target,
             render_target_view,
+            render_target_resource,
             depth_stencil_texture,
             depth_stencil_view,
             viewport,
         ) = create_resources(devices, &self.swap_chain, width, height)?;
         self.render_target = Some(render_target);
         self.render_target_view = render_target_view;
+        self.render_target_resource = render_target_resource;
         self.depth_stencil_texture = depth_stencil_texture;
         self.depth_stencil_view = depth_stencil_view;
         self.viewport = viewport;
@@ -1075,6 +1119,7 @@ impl DirectXRenderPipelines {
             mono_sprites,
             subpixel_sprites,
             poly_sprites,
+            backdrop_blurs: BackdropBlurs::new(device)?,
         })
     }
 }
@@ -1343,22 +1388,23 @@ impl OpaqueQuadPipeline {
         })
     }
 
-    /// Draws every quad, last first. The vertex shader drops all but opaque
+    /// Draws the quads, last first. The vertex shader drops all but opaque
     /// rectangles.
     fn draw(
         &self,
         device_context: &ID3D11DeviceContext,
         quad_pipeline: &PipelineState<Quad>,
         batch_params_buffer: &ID3D11Buffer,
-        quad_count: u32,
+        quads: Range<u32>,
     ) -> Result<()> {
-        if quad_count == 0 {
+        if quads.is_empty() {
             return Ok(());
         }
-        quad_pipeline.ensure_range(0, quad_count)?;
+        let quad_count = quads.end - quads.start;
+        quad_pipeline.ensure_range(quads.start, quad_count)?;
         // Drawing front to back lets the depth test skip pixels that a later
         // quad already covers.
-        update_batch_start(device_context, batch_params_buffer, quad_count - 1)?;
+        update_batch_start(device_context, batch_params_buffer, quads.end - 1)?;
         set_pipeline_state(
             device_context,
             slice::from_ref(&quad_pipeline.instances.view),
@@ -1371,6 +1417,20 @@ impl OpaqueQuadPipeline {
         unsafe { device_context.DrawInstanced(4, quad_count, 0, 0) };
         Ok(())
     }
+}
+
+/// The scene's quads in the stretches their opaque ones are drawn in: up to the first primitive
+/// that reads the frame, from there to the next, and so on. Within one draw order quads come first.
+fn opaque_stretches(scene: &Scene) -> Vec<Range<usize>> {
+    let mut stretches = Vec::with_capacity(scene.backdrop_blurs.len() + 1);
+    let mut start = 0;
+    for blur in &scene.backdrop_blurs {
+        let end = scene.quads.partition_point(|quad| quad.order <= blur.order);
+        stretches.push(start..end);
+        start = end;
+    }
+    stretches.push(start..scene.quads.len());
+    stretches
 }
 
 impl Drop for D3D11Renderer {
@@ -1402,7 +1462,8 @@ fn create_swap_chain_for_composition(
             Count: 1,
             Quality: 0,
         },
-        BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+        // Backdrop blurs read the frame they are drawn over.
+        BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT | DXGI_USAGE_SHADER_INPUT,
         BufferCount: BUFFER_COUNT as u32,
         // Composition SwapChains only support the DXGI_SCALING_STRETCH Scaling.
         Scaling: DXGI_SCALING_STRETCH,
@@ -1431,7 +1492,8 @@ fn create_swap_chain(
             Count: 1,
             Quality: 0,
         },
-        BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+        // Backdrop blurs read the frame they are drawn over.
+        BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT | DXGI_USAGE_SHADER_INPUT,
         BufferCount: BUFFER_COUNT as u32,
         Scaling: DXGI_SCALING_NONE,
         SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
@@ -1453,18 +1515,20 @@ fn create_resources(
 ) -> Result<(
     ID3D11Texture2D,
     Option<ID3D11RenderTargetView>,
+    Option<ID3D11ShaderResourceView>,
     ID3D11Texture2D,
     Option<ID3D11DepthStencilView>,
     D3D11_VIEWPORT,
 )> {
-    let (render_target, render_target_view) =
-        create_render_target_and_its_view(swap_chain, &devices.device)?;
+    let (render_target, render_target_view, render_target_resource) =
+        create_render_target_and_its_views(swap_chain, &devices.device)?;
     let (depth_stencil_texture, depth_stencil_view) =
         create_depth_stencil_texture_and_view(&devices.device, width, height)?;
     let viewport = set_viewport(&devices.device_context, width as f32, height as f32);
     Ok((
         render_target,
         render_target_view,
+        render_target_resource,
         depth_stencil_texture,
         depth_stencil_view,
         viewport,
@@ -1472,14 +1536,22 @@ fn create_resources(
 }
 
 #[inline]
-fn create_render_target_and_its_view(
+fn create_render_target_and_its_views(
     swap_chain: &IDXGISwapChain1,
     device: &ID3D11Device,
-) -> Result<(ID3D11Texture2D, Option<ID3D11RenderTargetView>)> {
+) -> Result<(
+    ID3D11Texture2D,
+    Option<ID3D11RenderTargetView>,
+    Option<ID3D11ShaderResourceView>,
+)> {
     let render_target: ID3D11Texture2D = unsafe { swap_chain.GetBuffer(0) }?;
     let mut render_target_view = None;
-    unsafe { device.CreateRenderTargetView(&render_target, None, Some(&mut render_target_view))? };
-    Ok((render_target, render_target_view))
+    let mut render_target_resource = None;
+    unsafe {
+        device.CreateRenderTargetView(&render_target, None, Some(&mut render_target_view))?;
+        device.CreateShaderResourceView(&render_target, None, Some(&mut render_target_resource))?;
+    }
+    Ok((render_target, render_target_view, render_target_resource))
 }
 
 #[inline]
@@ -1637,7 +1709,10 @@ fn create_blend_state_for_subpixel_rendering(device: &ID3D11Device) -> Result<ID
 }
 
 #[inline]
-fn create_vertex_shader(device: &ID3D11Device, bytes: &[u8]) -> Result<ID3D11VertexShader> {
+pub(crate) fn create_vertex_shader(
+    device: &ID3D11Device,
+    bytes: &[u8],
+) -> Result<ID3D11VertexShader> {
     unsafe {
         let mut shader = None;
         device.CreateVertexShader(bytes, None, Some(&mut shader))?;
@@ -1646,7 +1721,10 @@ fn create_vertex_shader(device: &ID3D11Device, bytes: &[u8]) -> Result<ID3D11Ver
 }
 
 #[inline]
-fn create_fragment_shader(device: &ID3D11Device, bytes: &[u8]) -> Result<ID3D11PixelShader> {
+pub(crate) fn create_fragment_shader(
+    device: &ID3D11Device,
+    bytes: &[u8],
+) -> Result<ID3D11PixelShader> {
     unsafe {
         let mut shader = None;
         device.CreatePixelShader(bytes, None, Some(&mut shader))?;
@@ -1655,7 +1733,7 @@ fn create_fragment_shader(device: &ID3D11Device, bytes: &[u8]) -> Result<ID3D11P
 }
 
 #[inline]
-fn create_constant_buffer<T>(device: &ID3D11Device) -> Result<Option<ID3D11Buffer>> {
+pub(crate) fn create_constant_buffer<T>(device: &ID3D11Device) -> Result<Option<ID3D11Buffer>> {
     const { assert!(std::mem::size_of::<T>() != 0 && std::mem::size_of::<T>().is_multiple_of(16)) };
     let desc = D3D11_BUFFER_DESC {
         ByteWidth: std::mem::size_of::<T>() as u32,
@@ -1705,7 +1783,7 @@ fn create_buffer_view(
 }
 
 #[inline]
-fn update_buffer<T>(
+pub(crate) fn update_buffer<T>(
     device_context: &ID3D11DeviceContext,
     buffer: &ID3D11Buffer,
     data: &[T],
@@ -1780,6 +1858,9 @@ pub(crate) mod shader_resources {
         MonochromeSprite,
         SubpixelSprite,
         PolychromeSprite,
+        BackdropReduce,
+        BackdropBlur,
+        BackdropComposite,
     }
 
     #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -1823,6 +1904,24 @@ pub(crate) mod shader_resources {
             }
             (ShaderModule::PolychromeSprite, ShaderStage::Fragment) => {
                 compiled_shader!("polychrome_sprite_ps")
+            }
+            (ShaderModule::BackdropReduce, ShaderStage::Vertex) => {
+                compiled_shader!("backdrop_reduce_vs")
+            }
+            (ShaderModule::BackdropReduce, ShaderStage::Fragment) => {
+                compiled_shader!("backdrop_reduce_ps")
+            }
+            (ShaderModule::BackdropBlur, ShaderStage::Vertex) => {
+                compiled_shader!("backdrop_blur_vs")
+            }
+            (ShaderModule::BackdropBlur, ShaderStage::Fragment) => {
+                compiled_shader!("backdrop_blur_ps")
+            }
+            (ShaderModule::BackdropComposite, ShaderStage::Vertex) => {
+                compiled_shader!("backdrop_composite_vs")
+            }
+            (ShaderModule::BackdropComposite, ShaderStage::Fragment) => {
+                compiled_shader!("backdrop_composite_ps")
             }
         };
         // The build script emits empty placeholders when it cannot run fxc.exe.

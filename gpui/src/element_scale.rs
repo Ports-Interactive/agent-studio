@@ -2,8 +2,9 @@
 //! changes size around a point, while layout and hit testing stay where they are.
 
 use crate::{
-    Bounds, ContentMask, Corners, MonochromeSprite, Pixels, Point, PolychromeSprite, Primitive,
-    Quad, ScaledPixels, Shadow, SubpixelSprite, TransformationMatrix, Underline, Window, point,
+    BackdropBlur, Bounds, ContentMask, Corners, MonochromeSprite, Pixels, Point, PolychromeSprite,
+    Primitive, Quad, ScaledPixels, Shadow, SubpixelSprite, TransformationMatrix, Underline, Window,
+    point,
 };
 
 /// A uniform scale followed by a translation, in device pixels: `point * scale + offset`.
@@ -120,6 +121,13 @@ impl ElementScale {
                 content_mask: self.mask(sprite.content_mask),
                 corner_radii: self.corners(sprite.corner_radii),
                 ..sprite
+            }),
+            Primitive::BackdropBlur(blur) => Primitive::BackdropBlur(BackdropBlur {
+                sigma: blur.sigma * self.scale,
+                bounds: self.bounds(blur.bounds),
+                content_mask: self.mask(blur.content_mask),
+                corner_radii: self.corners(blur.corner_radii),
+                ..blur
             }),
             primitive => primitive,
         }

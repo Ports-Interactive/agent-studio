@@ -1,5 +1,6 @@
 #![cfg(target_os = "windows")]
 
+mod backdrop_blur;
 mod directx_atlas;
 mod directx_devices;
 mod directx_renderer;

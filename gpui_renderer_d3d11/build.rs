@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const SHADER_MODULES: [&str; 8] = [
+const SHADER_MODULES: [&str; 11] = [
     "quad",
     "opaque_quad",
     "shadow",
@@ -14,7 +14,19 @@ const SHADER_MODULES: [&str; 8] = [
     "monochrome_sprite",
     "subpixel_sprite",
     "polychrome_sprite",
+    "backdrop_reduce",
+    "backdrop_blur",
+    "backdrop_composite",
 ];
+
+/// The file a module's entry points are in.
+fn shader_file(module: &str) -> &'static str {
+    if module.starts_with("backdrop_") {
+        "backdrop_blur.hlsl"
+    } else {
+        "shaders.hlsl"
+    }
+}
 
 /// Pairs of (entry point suffix, compiled file suffix).
 const SHADER_STAGES: [(&str, &str); 2] = [("vertex", "vs"), ("fragment", "ps")];
@@ -32,6 +44,7 @@ fn shader_object_name(module: &str, file_suffix: &str) -> String {
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/shaders.hlsl");
+    println!("cargo:rerun-if-changed=src/backdrop_blur.hlsl");
     println!("cargo:rerun-if-env-changed=GPUI_FXC_PATH");
     println!("cargo:rerun-if-env-changed=GPUI_SHADERS_DIR");
 
@@ -98,8 +111,7 @@ mod shader_compilation {
     };
 
     pub fn compile_shaders(out_dir: &Path, debug_assertions: bool) {
-        let shader_path =
-            PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("src/shaders.hlsl");
+        let shader_folder = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("src");
         let fxc_path = find_fxc_compiler();
 
         let optimization_flags: &[&str] = if debug_assertions {
@@ -117,7 +129,7 @@ mod shader_compilation {
                     .args(["/nologo", "/T", &profile, "/E", &entry_point, "/Fo"])
                     .arg(&output_path)
                     .args(optimization_flags)
-                    .arg(&shader_path)
+                    .arg(shader_folder.join(super::shader_file(module)))
                     .output();
 
                 match output {

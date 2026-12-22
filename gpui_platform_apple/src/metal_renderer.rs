@@ -1,3 +1,4 @@
+use crate::backdrop_blur::{BackdropBlurs, opaque_stretches};
 use crate::metal_atlas::MetalAtlas;
 use anyhow::{Context as _, Result};
 use block2::RcBlock;
@@ -140,6 +141,7 @@ pub struct MetalRenderer {
     depth_write_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
     depth_test_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
     depth_texture: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
+    backdrop_blurs: BackdropBlurs,
     instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
     sprite_atlas: Arc<MetalAtlas>,
     core_video_texture_cache: CFRetained<CVMetalTextureCache>,
@@ -365,6 +367,7 @@ impl MetalRenderer {
 
         let depth_write_state = build_depth_stencil_state(&device, true)?;
         let depth_test_state = build_depth_stencil_state(&device, false)?;
+        let backdrop_blurs = BackdropBlurs::new(&device, &library)?;
 
         let command_queue = device.newCommandQueue().context("creating command queue")?;
         let supports_shared_storage = cfg!(target_os = "ios") || is_apple_gpu;
@@ -407,6 +410,7 @@ impl MetalRenderer {
             depth_write_state,
             depth_test_state,
             depth_texture: None,
+            backdrop_blurs,
             instance_buffer_pool,
             sprite_atlas,
             core_video_texture_cache,
@@ -717,36 +721,54 @@ impl MetalRenderer {
             .context("creating command buffer")?;
         let alpha = if self.opaque { 1. } else { 0. };
         let depth_texture = self.depth_texture_matching(texture)?;
+        self.backdrop_blurs
+            .prepare(&self.device, &scene.backdrop_blurs, viewport_size)?;
 
-        let command_encoder = new_command_encoder_for_texture(
-            &command_buffer,
-            texture,
-            &depth_texture,
-            viewport_size,
-            MTLClearColor {
-                red: 0.,
-                green: 0.,
-                blue: 0.,
-                alpha,
-            },
-        )?;
         let depth_scale = quad_depth_scale(scene.quads.len());
-        // SAFETY: Metal copies both values, which match every vertex shader's
-        // `GlobalInputIndex_ViewportSize` and `GlobalInputIndex_DepthScale` arguments.
-        unsafe {
-            command_encoder.setVertexBytes_length_atIndex(
-                ptr::NonNull::from(&viewport_size).cast(),
-                mem::size_of_val(&viewport_size),
-                GlobalInputIndex::ViewportSize as usize,
-            );
-            command_encoder.setVertexBytes_length_atIndex(
-                ptr::NonNull::from(&depth_scale).cast(),
-                mem::size_of_val(&depth_scale),
-                GlobalInputIndex::DepthScale as usize,
-            );
-        }
+        let begin_encoding = |texture: &ProtocolObject<dyn MTLTexture>, load_action| {
+            let command_encoder = new_command_encoder_for_texture(
+                &command_buffer,
+                texture,
+                &depth_texture,
+                viewport_size,
+                load_action,
+                MTLClearColor {
+                    red: 0.,
+                    green: 0.,
+                    blue: 0.,
+                    alpha,
+                },
+            )?;
+            // SAFETY: Metal copies both values, which match every vertex shader's
+            // `GlobalInputIndex_ViewportSize` and `GlobalInputIndex_DepthScale` arguments.
+            unsafe {
+                command_encoder.setVertexBytes_length_atIndex(
+                    ptr::NonNull::from(&viewport_size).cast(),
+                    mem::size_of_val(&viewport_size),
+                    GlobalInputIndex::ViewportSize as usize,
+                );
+                command_encoder.setVertexBytes_length_atIndex(
+                    ptr::NonNull::from(&depth_scale).cast(),
+                    mem::size_of_val(&depth_scale),
+                    GlobalInputIndex::DepthScale as usize,
+                );
+            }
+            anyhow::Ok(command_encoder)
+        };
+        let mut command_encoder = begin_encoding(
+            self.backdrop_blurs.frame().unwrap_or(texture),
+            MTLLoadAction::Clear,
+        )?;
 
-        self.draw_opaque_quads(scene.quads.len(), instance_bindings, &command_encoder);
+        // Opaque quads are drawn ahead of everything else. A backdrop blur would find those
+        // painted over it in the frame it reads, so they wait until it has been drawn, and then
+        // come ahead of what follows it.
+        let mut stretches = opaque_stretches(scene);
+        self.draw_opaque_quads(
+            stretches.next().unwrap_or_default(),
+            instance_bindings,
+            &command_encoder,
+        );
         command_encoder.setDepthStencilState(Some(&self.depth_test_state));
 
         let mut quad_cursor: u32 = 0;
@@ -760,14 +782,7 @@ impl MetalRenderer {
                 let depth = quad_depth(quad_cursor, depth_scale) as f64;
                 (depth, depth)
             };
-            command_encoder.setViewport(MTLViewport {
-                originX: 0.0,
-                originY: 0.0,
-                width: i32::from(viewport_size.width) as f64,
-                height: i32::from(viewport_size.height) as f64,
-                znear,
-                zfar,
-            });
+            command_encoder.setViewport(whole_viewport(viewport_size, znear, zfar));
 
             match batch {
                 PrimitiveBatch::Shadows(range) => {
@@ -818,7 +833,27 @@ impl MetalRenderer {
                         return Err(error);
                     }
                 }
-                PrimitiveBatch::BackdropBlurs(_) | PrimitiveBatch::GroupOpacities(_) => {}
+                PrimitiveBatch::BackdropBlurs(range) => {
+                    for index in range {
+                        if self.backdrop_blurs.shows(index) {
+                            // The blur reads what has been encoded, so that pass ends first.
+                            command_encoder.endEncoding();
+                            self.backdrop_blurs.blur(&command_buffer, index)?;
+                            let (target, load_action) =
+                                self.backdrop_blurs.frame_after(index, texture);
+                            command_encoder = begin_encoding(target, load_action)?;
+                            self.backdrop_blurs.composite(index, &command_encoder);
+                        }
+                        command_encoder.setViewport(whole_viewport(viewport_size, 0.0, 1.0));
+                        self.draw_opaque_quads(
+                            stretches.next().unwrap_or_default(),
+                            instance_bindings,
+                            &command_encoder,
+                        );
+                        command_encoder.setDepthStencilState(Some(&self.depth_test_state));
+                    }
+                }
+                PrimitiveBatch::GroupOpacities(_) => {}
                 PrimitiveBatch::NativeViews(range) => {
                     self.draw_native_views(range, instance_bindings, &command_encoder)
                 }
@@ -866,18 +901,19 @@ impl MetalRenderer {
 
     fn draw_opaque_quads(
         &self,
-        quad_count: usize,
+        quads: Range<usize>,
         instance_bindings: &InstanceBindings,
         command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
     ) {
-        if quad_count == 0 {
+        if quads.is_empty() {
             return;
         }
-        let quad_count_value = quad_count as u32;
+        // The shader counts back from the last of these many quads.
+        let quad_count_value = quads.end as u32;
 
         command_encoder.setRenderPipelineState(&self.opaque_quads_pipeline_state);
         command_encoder.setDepthStencilState(Some(&self.depth_write_state));
-        // SAFETY: The scene's quads and the copied count match the shader layouts and slots.
+        // SAFETY: The scene's quad range and the copied count match the shader layouts and slots.
         // Metal retains the buffer, and writer.finish publishes its writes.
         unsafe {
             command_encoder.setVertexBuffer_offset_atIndex(
@@ -894,7 +930,7 @@ impl MetalRenderer {
                 MTLPrimitiveType::TriangleStrip,
                 0,
                 4,
-                quad_count,
+                quads.len(),
                 0,
             );
         }
@@ -1286,11 +1322,17 @@ impl MetalRenderer {
     }
 }
 
+/// Begins a pass that draws the scene, or what is left of it after a backdrop blur.
+///
+/// The depth buffer starts out cleared either way, so it never has to outlast a pass, which
+/// memoryless storage can't. Nothing is lost: only opaque quads write depth, and whatever follows
+/// a blur lies in front of every quad before it.
 fn new_command_encoder_for_texture(
     command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
     texture: &ProtocolObject<dyn MTLTexture>,
     depth_texture: &ProtocolObject<dyn MTLTexture>,
     viewport_size: Size<DevicePixels>,
+    load_action: MTLLoadAction,
     clear_color: MTLClearColor,
 ) -> Result<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>> {
     let render_pass_descriptor = MTLRenderPassDescriptor::new();
@@ -1302,7 +1344,7 @@ fn new_command_encoder_for_texture(
     };
     color_attachment.setTexture(Some(texture));
     color_attachment.setStoreAction(MTLStoreAction::Store);
-    color_attachment.setLoadAction(MTLLoadAction::Clear);
+    color_attachment.setLoadAction(load_action);
     color_attachment.setClearColor(clear_color);
 
     let depth_attachment = render_pass_descriptor.depthAttachment();
@@ -1315,15 +1357,19 @@ fn new_command_encoder_for_texture(
     let command_encoder = command_buffer
         .renderCommandEncoderWithDescriptor(&render_pass_descriptor)
         .context("creating render command encoder")?;
-    command_encoder.setViewport(MTLViewport {
+    command_encoder.setViewport(whole_viewport(viewport_size, 0.0, 1.0));
+    Ok(command_encoder)
+}
+
+fn whole_viewport(size: Size<DevicePixels>, znear: f64, zfar: f64) -> MTLViewport {
+    MTLViewport {
         originX: 0.0,
         originY: 0.0,
-        width: i32::from(viewport_size.width) as f64,
-        height: i32::from(viewport_size.height) as f64,
-        znear: 0.0,
-        zfar: 1.0,
-    });
-    Ok(command_encoder)
+        width: i32::from(size.width) as f64,
+        height: i32::from(size.height) as f64,
+        znear,
+        zfar,
+    }
 }
 
 #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
@@ -1788,6 +1834,107 @@ mod tests {
         for (width, height) in [(0, 0), (0, 64), (64, 0)] {
             renderer.update_drawable_size(size(DevicePixels(width), DevicePixels(height)));
             assert!(renderer.render_to_image(&Scene::default()).is_err());
+        }
+        Ok(())
+    }
+
+    /// Draws a color on the left half of a 64 by 32 frame, and a blur over all of it, into a
+    /// texture that shaders can't read, as a layer's drawables are.
+    fn draw_blurred(renderer: &mut MetalRenderer, color: gpui::Hsla) -> Result<RgbaImage> {
+        let bounds = |width: f32| Bounds {
+            origin: Point::default(),
+            size: size(ScaledPixels(width), ScaledPixels(32.0)),
+        };
+        let mut scene = Scene::default();
+        scene.insert_primitive(gpui::Quad {
+            bounds: bounds(32.0),
+            content_mask: ContentMask {
+                bounds: bounds(32.0),
+            },
+            background: color.into(),
+            ..Default::default()
+        });
+        scene.insert_primitive(gpui::BackdropBlur {
+            sigma: 6.0,
+            bounds: bounds(64.0),
+            content_mask: ContentMask {
+                bounds: bounds(64.0),
+            },
+            opacity: 1.0,
+            ..Default::default()
+        });
+        scene.finish();
+
+        let descriptor = MTLTextureDescriptor::new();
+        // SAFETY: The dimensions are positive and this descriptor creates a 2D texture.
+        unsafe {
+            descriptor.setWidth(64);
+            descriptor.setHeight(32);
+        }
+        descriptor.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+        descriptor.setUsage(MTLTextureUsage::RenderTarget);
+        let uses_shared_storage = cfg!(target_os = "ios") || renderer.is_apple_gpu;
+        descriptor.setStorageMode(if uses_shared_storage {
+            MTLStorageMode::Shared
+        } else {
+            MTLStorageMode::Managed
+        });
+        let target = renderer
+            .device
+            .newTextureWithDescriptor(&descriptor)
+            .context("allocating render target")?;
+        let frame = size(DevicePixels(64), DevicePixels(32));
+        let command_buffer = renderer.render_frame(&scene, &target, frame)?;
+        if !uses_shared_storage {
+            let blit = command_buffer
+                .blitCommandEncoder()
+                .context("creating blit command encoder")?;
+            blit.synchronizeResource(ProtocolObject::from_ref(&*target));
+            blit.endEncoding();
+        }
+        command_buffer.commit();
+        command_buffer.waitUntilCompleted();
+        anyhow::ensure!(
+            command_buffer.status() == MTLCommandBufferStatus::Completed,
+            "{:?}",
+            command_buffer.error()
+        );
+        read_texture_to_image(&target)
+    }
+
+    #[test]
+    fn a_backdrop_blur_reads_and_leaves_premultiplied_colors() -> Result<()> {
+        for (opaque, color) in [(true, gpui::red()), (false, gpui::red().opacity(0.5))] {
+            let mut renderer = MetalRenderer::new_headless(Default::default())?;
+            renderer.opaque = opaque;
+            let image = draw_blurred(&mut renderer, color)?;
+            for (x, _, pixel) in image.enumerate_pixels() {
+                let [red, green, blue, alpha] = pixel.0;
+                assert_eq!([green, blue], [0, 0], "{x} is {pixel:?}");
+                // A transparent frame has as much red as there is of it.
+                assert!(
+                    if opaque {
+                        alpha == 255
+                    } else {
+                        red.abs_diff(alpha) <= 1
+                    },
+                    "{x} is {pixel:?}"
+                );
+            }
+            // The blur is drawn over the frame, which shows through it where it is transparent:
+            // a half over a half far from the color's edge, a quarter over a half and over
+            // nothing on its two sides.
+            let expected = match opaque {
+                true => [(2, 1.0), (31, 0.5), (32, 0.5), (61, 0.0)],
+                false => [(2, 0.75), (31, 0.625), (32, 0.25), (61, 0.0)],
+            };
+            for (x, expected) in expected {
+                let red = image.get_pixel(x, 16).0[0] as f32 / 255.0;
+                assert!(
+                    (red - expected).abs() < 0.04,
+                    "{x} is {red}, not {expected}"
+                );
+            }
         }
         Ok(())
     }

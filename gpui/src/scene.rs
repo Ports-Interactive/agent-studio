@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AtlasTextureId, AtlasTile, BackdropBlur, Background, Bounds, ContentMask, Corners, Edges,
-    HitboxId, Hsla, NativeViewId, Path, PathTiles, Pixels, Point, Radians, ScaledPixels, Size,
-    TimedTransformation, bounds_tree::BoundsTree, element_scale::ElementScale,
+    GroupOpacity, HitboxId, Hsla, NativeViewId, Path, PathTiles, Pixels, Point, Radians,
+    ScaledPixels, Size, TimedTransformation, bounds_tree::BoundsTree, element_scale::ElementScale,
+    group_opacity::assign_slots,
 };
 use smallvec::SmallVec;
 use std::{
@@ -43,8 +44,8 @@ struct Layer {
     bounds: Bounds<ScaledPixels>,
     max_kind: PrimitiveKind,
     max_shared_kind: PrimitiveKind,
-    /// Whether a native view or a backdrop blur was painted in the layer, which
-    /// then can't be drawn as one: what was painted after it has to cover it.
+    /// Whether a native view, a backdrop blur or the edge of a group that fades was
+    /// painted in the layer, which then can't be drawn as one: what was painted after it has to cover it.
     has_native_view: bool,
 }
 
@@ -65,6 +66,10 @@ pub struct Scene {
     pub surfaces: Vec<PaintSurface>,
     pub native_views: Vec<PaintNativeView>,
     pub backdrop_blurs: Vec<BackdropBlur>,
+    pub group_opacities: Vec<GroupOpacity>,
+    /// How many groups began, and those that have not ended.
+    groups: usize,
+    open_groups: Vec<usize>,
     animations: Vec<SpriteAnimation>,
     /// Scales what is inserted while it is set (`Window::with_scale`).
     pub(crate) element_scale: Option<ElementScale>,
@@ -89,9 +94,17 @@ impl Scene {
         self.surfaces.clear();
         self.native_views.clear();
         self.backdrop_blurs.clear();
+        self.group_opacities.clear();
+        self.groups = 0;
+        self.open_groups.clear();
         self.animations.clear();
         self.element_scale = None;
         self.replaying = false;
+    }
+
+    /// Whether what is inserted now fades with others as one picture.
+    pub(crate) fn is_fading(&self) -> bool {
+        !self.open_groups.is_empty()
     }
 
     /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
@@ -241,6 +254,11 @@ impl Scene {
             return false;
         }
 
+        let primitive = match primitive {
+            Primitive::GroupOpacity(edge) => Primitive::GroupOpacity(self.pair_group_edge(edge)),
+            primitive => primitive,
+        };
+
         let kind = primitive.kind();
         if let Some(&layer) = self.layer_stack.last()
             && let Some(layer) = self.layers.get_mut(layer)
@@ -263,6 +281,19 @@ impl Scene {
         self.paint_operations
             .push(PaintOperation::Primitive(primitive));
         true
+    }
+
+    /// Gives a group's beginning and its end the same number, which a replayed scene's would share
+    /// with others.
+    fn pair_group_edge(&mut self, edge: GroupOpacity) -> GroupOpacity {
+        let group = if edge.opacity.is_none() {
+            self.open_groups.push(self.groups);
+            self.groups += 1;
+            self.groups - 1
+        } else {
+            self.open_groups.pop().unwrap_or_default()
+        };
+        GroupOpacity { group, ..edge }
     }
 
     fn push_primitive(&mut self, primitive: Primitive, order: DrawOrder) {
@@ -295,6 +326,9 @@ impl Scene {
             }),
             Primitive::BackdropBlur(blur) => {
                 self.backdrop_blurs.push(BackdropBlur { order, ..blur })
+            }
+            Primitive::GroupOpacity(edge) => {
+                self.group_opacities.push(GroupOpacity { order, ..edge })
             }
         }
     }
@@ -345,6 +379,8 @@ impl Scene {
         self.native_views
             .sort_by_key(|native_view| native_view.order);
         self.backdrop_blurs.sort_by_key(|blur| blur.order);
+        self.group_opacities.sort_by_key(|edge| edge.order);
+        assign_slots(&mut self.group_opacities);
         self.keep_first_painted_native_views();
 
         // Sorting moved the sprites, so animations learn where theirs ended up.
@@ -414,6 +450,8 @@ impl Scene {
             native_views_iter: self.native_views.iter().peekable(),
             backdrop_blurs_start: 0,
             backdrop_blurs_iter: self.backdrop_blurs.iter().peekable(),
+            group_opacities_start: 0,
+            group_opacities_iter: self.group_opacities.iter().peekable(),
         }
     }
 }
@@ -491,15 +529,20 @@ pub(crate) enum PrimitiveKind {
     /// Last, so that within one draw order it comes after everything it blurs,
     /// and whatever is painted over it needs a later order.
     BackdropBlur,
+    /// After everything the group holds, or lies over where it begins.
+    GroupOpacity,
 }
 
 impl PrimitiveKind {
-    const LAST: Self = Self::BackdropBlur;
+    const LAST: Self = Self::GroupOpacity;
 
     /// Whether what was painted before it in a layer must be drawn before it,
     /// and what was painted after it, after it.
     fn is_drawn_alone(self) -> bool {
-        matches!(self, Self::NativeView | Self::BackdropBlur)
+        matches!(
+            self,
+            Self::NativeView | Self::BackdropBlur | Self::GroupOpacity
+        )
     }
 
     /// We guarantee that overlapping primitives are drawn in paint order.
@@ -537,6 +580,7 @@ pub enum Primitive {
     Surface(PaintSurface),
     NativeView(PaintNativeView),
     BackdropBlur(BackdropBlur),
+    GroupOpacity(GroupOpacity),
 }
 
 #[expect(missing_docs)]
@@ -553,6 +597,7 @@ impl Primitive {
             Primitive::Surface(_) => PrimitiveKind::Surface,
             Primitive::NativeView(_) => PrimitiveKind::NativeView,
             Primitive::BackdropBlur(_) => PrimitiveKind::BackdropBlur,
+            Primitive::GroupOpacity(_) => PrimitiveKind::GroupOpacity,
         }
     }
 
@@ -568,6 +613,7 @@ impl Primitive {
             Primitive::Surface(surface) => &surface.bounds,
             Primitive::NativeView(native_view) => &native_view.bounds,
             Primitive::BackdropBlur(blur) => &blur.bounds,
+            Primitive::GroupOpacity(edge) => &edge.bounds,
         }
     }
 
@@ -597,6 +643,7 @@ impl Primitive {
             Primitive::Surface(surface) => &surface.content_mask,
             Primitive::NativeView(native_view) => &native_view.content_mask,
             Primitive::BackdropBlur(blur) => &blur.content_mask,
+            Primitive::GroupOpacity(edge) => &edge.content_mask,
         }
     }
 }
@@ -629,6 +676,8 @@ struct BatchIterator<'a> {
     native_views_iter: Peekable<slice::Iter<'a, PaintNativeView>>,
     backdrop_blurs_start: usize,
     backdrop_blurs_iter: Peekable<slice::Iter<'a, BackdropBlur>>,
+    group_opacities_start: usize,
+    group_opacities_iter: Peekable<slice::Iter<'a, GroupOpacity>>,
 }
 
 impl<'a> Iterator for BatchIterator<'a> {
@@ -674,6 +723,10 @@ impl<'a> Iterator for BatchIterator<'a> {
             (
                 self.backdrop_blurs_iter.peek().map(|blur| blur.order),
                 PrimitiveKind::BackdropBlur,
+            ),
+            (
+                self.group_opacities_iter.peek().map(|edge| edge.order),
+                PrimitiveKind::GroupOpacity,
             ),
         ];
         orders_and_kinds.sort_by_key(|(order, kind)| (order.unwrap_or(u32::MAX), *kind));
@@ -843,6 +896,12 @@ impl<'a> Iterator for BatchIterator<'a> {
                 self.backdrop_blurs_start = start + 1;
                 Some(PrimitiveBatch::BackdropBlurs(start..start + 1))
             }
+            PrimitiveKind::GroupOpacity => {
+                let start = self.group_opacities_start;
+                self.group_opacities_iter.next();
+                self.group_opacities_start = start + 1;
+                Some(PrimitiveBatch::GroupOpacities(start..start + 1))
+            }
         }
     }
 }
@@ -877,6 +936,7 @@ pub enum PrimitiveBatch {
     Surfaces(Range<usize>),
     NativeViews(Range<usize>),
     BackdropBlurs(Range<usize>),
+    GroupOpacities(Range<usize>),
 }
 
 impl PrimitiveBatch {
@@ -911,6 +971,7 @@ impl PrimitiveBatch {
             Self::Surfaces(range) => format!("surfaces ({})", range.len()),
             Self::NativeViews(range) => format!("native views ({})", range.len()),
             Self::BackdropBlurs(range) => format!("backdrop blurs ({})", range.len()),
+            Self::GroupOpacities(range) => format!("group opacities ({})", range.len()),
         }
     }
 }

@@ -4,6 +4,7 @@ mod backdrop_blur;
 mod directx_atlas;
 mod directx_devices;
 mod directx_renderer;
+mod group_opacity;
 #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
 mod headless;
 mod native_views;

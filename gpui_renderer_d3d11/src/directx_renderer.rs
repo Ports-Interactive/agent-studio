@@ -9,10 +9,10 @@ use std::{
 
 use anyhow::{Context, Result};
 use gpui::{
-    AtlasTextureId, BackdropBlur, DevicePixels, GpuSpecs, MonochromeSprite, NativeViewId,
-    PaintNativeView, PaintSurface, PaintedPath, PathCurve, PathPaint, PathTile, PlatformAtlas,
-    PolychromeSprite, PrimitiveBatch, Quad, Scene, Shadow, Size, SubpixelSprite, Underline,
-    WindowBackgroundAppearance, quad_depth, quad_depth_scale,
+    AtlasTextureId, BackdropBlur, DevicePixels, GpuSpecs, GroupOpacity, MonochromeSprite,
+    NativeViewId, PaintNativeView, PaintSurface, PaintedPath, PathCurve, PathPaint, PathTile,
+    PlatformAtlas, PolychromeSprite, PrimitiveBatch, Quad, Scene, Shadow, Size, SubpixelSprite,
+    Underline, WindowBackgroundAppearance, quad_depth, quad_depth_scale,
 };
 use gpui_util::ResultExt;
 #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
@@ -69,6 +69,7 @@ use crate::backdrop_blur::{BackdropBlurs, Frame};
 use crate::directx_atlas::DirectXAtlas;
 use crate::directx_devices::{DirectXDevices, try_to_recover_from_device_lost};
 use crate::directx_renderer::shader_resources::{ShaderModule, ShaderStage, shader_bytes};
+use crate::group_opacity::GroupOpacities;
 use crate::native_views::{NativeViewEraser, NativeViewPlace, NativeVisuals};
 
 pub(crate) const RENDER_TARGET_FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -162,6 +163,7 @@ struct DirectXRenderPipelines {
     poly_sprites: PipelineState<PolychromeSprite>,
     backdrop_blurs: BackdropBlurs,
     native_view_eraser: NativeViewEraser,
+    group_opacities: GroupOpacities,
 }
 
 struct DirectXGlobalElements {
@@ -624,6 +626,12 @@ impl D3D11Renderer {
                         self.draw_backdrop_blur(blur)?;
                         draw_opaque_stretch(self)
                     }),
+                PrimitiveBatch::GroupOpacities(range) => scene.group_opacities[range]
+                    .iter()
+                    .try_for_each(|edge| {
+                        self.draw_group_edge(edge)?;
+                        draw_opaque_stretch(self)
+                    }),
             }
             .with_context(|| {
                 format!(
@@ -759,6 +767,28 @@ impl D3D11Renderer {
             .erase(&devices.device_context, view)
     }
 
+    /// Keeps the frame where a group that fades begins, and blends it back where it ends.
+    fn draw_group_edge(&mut self, edge: &GroupOpacity) -> Result<()> {
+        let devices = self.devices.as_ref().context("devices missing")?;
+        let resources = self.resources.as_ref().context("resources missing")?;
+        let frame = resources
+            .render_target
+            .as_ref()
+            .context("render target missing")?;
+        let context = &devices.device_context;
+        self.pipelines.group_opacities.draw(
+            &devices.device,
+            context,
+            frame,
+            &resources.render_target_view,
+            [self.width, self.height],
+            edge,
+        )?;
+        let target = std::slice::from_ref(&resources.render_target_view);
+        unsafe { context.OMSetRenderTargets(Some(target), resources.depth_stencil_view.as_ref()) };
+        Ok(())
+    }
+
     fn draw_backdrop_blur(&mut self, blur: &BackdropBlur) -> Result<()> {
         let devices = self.devices.as_ref().context("devices missing")?;
         let resources = self.resources.as_ref().context("resources missing")?;
@@ -815,6 +845,7 @@ impl D3D11Renderer {
         resources.render_target_view.take();
         resources.render_target_resource.take();
         self.pipelines.backdrop_blurs.release_pictures();
+        self.pipelines.group_opacities.release_frames();
 
         // Resizing the swap chain requires a call to the underlying DXGI adapter, which can return the device removed error.
         // The app might have moved to a monitor that's attached to a different graphics device.
@@ -1268,6 +1299,7 @@ impl DirectXRenderPipelines {
             poly_sprites,
             backdrop_blurs: BackdropBlurs::new(device)?,
             native_view_eraser: NativeViewEraser::new(device)?,
+            group_opacities: GroupOpacities::new(device)?,
         })
     }
 }
@@ -1574,11 +1606,12 @@ impl OpaqueQuadPipeline {
 
 /// The scene's quads in the stretches their opaque ones are drawn in: up to the first primitive
 /// that reads or clears the frame, from there to the next, and so on. Within one draw order quads
-/// come first, then native views, then blurs.
+/// come first, then native views, then blurs, then the edges of groups that fade.
 fn opaque_stretches(scene: &Scene) -> Vec<Range<usize>> {
     let views = scene.native_views.iter().map(|view| view.order);
     let blurs = scene.backdrop_blurs.iter().map(|blur| blur.order);
-    let mut orders: Vec<_> = views.chain(blurs).collect();
+    let edges = scene.group_opacities.iter().map(|edge| edge.order);
+    let mut orders: Vec<_> = views.chain(blurs).chain(edges).collect();
     orders.sort_unstable();
     let mut stretches = Vec::with_capacity(orders.len() + 1);
     let mut start = 0;
@@ -2080,6 +2113,7 @@ pub(crate) mod shader_resources {
         PolychromeSprite,
         BackdropReduce,
         BackdropBlur,
+        GroupOpacity,
         BackdropComposite,
         NativeViewErase,
     }
@@ -2131,6 +2165,12 @@ pub(crate) mod shader_resources {
             }
             (ShaderModule::BackdropReduce, ShaderStage::Fragment) => {
                 compiled_shader!("backdrop_reduce_ps")
+            }
+            (ShaderModule::GroupOpacity, ShaderStage::Vertex) => {
+                compiled_shader!("group_opacity_vs")
+            }
+            (ShaderModule::GroupOpacity, ShaderStage::Fragment) => {
+                compiled_shader!("group_opacity_ps")
             }
             (ShaderModule::BackdropBlur, ShaderStage::Vertex) => {
                 compiled_shader!("backdrop_blur_vs")

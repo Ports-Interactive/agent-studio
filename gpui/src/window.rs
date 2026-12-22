@@ -5861,6 +5861,12 @@ impl Window {
             return false;
         }
 
+        // A browser draws what is scaled, and what fades as one picture, on a layer of its own,
+        // which is not opaque.
+        if self.next_frame.scene.element_scale.is_some() || self.next_frame.scene.is_fading() {
+            return false;
+        }
+
         let mode = match self.text_rendering_mode.get() {
             TextRenderingMode::PlatformDefault => self
                 .text_system()

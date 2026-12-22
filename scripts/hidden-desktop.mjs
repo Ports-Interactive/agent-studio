@@ -33,7 +33,8 @@ export function hiddenDesktop(env) {
       }));
   return {
     /** Starts a program and tells its process id. */
-    start: (program, folder) => ask('start', { program, folder }),
+    start: (program, folder, args = []) =>
+      ask('start', { program, folder, arguments: args.map((arg) => `"${arg}"`).join(' ') }),
     /** The top-level windows of a process. */
     windows: (process) => ask('windows', { process }),
     /** Every window inside one. */
@@ -44,6 +45,8 @@ export function hiddenDesktop(env) {
     focused: (window) => ask('focused', { window }),
     /** Types into whatever has the keyboard, a character every `every` ms. */
     type: (window, text, every = 40) => ask('type', { window, text, every }),
+    /** Presses a key by its virtual code, with others held, such as 17 for Ctrl. */
+    press: (window, key, held = []) => ask('press', { window, key, held }),
     /** `ShowWindow`: 0 hides it, 4 shows it and 7 minimizes it, none activating it. */
     show: (window, command) => ask('show', { window, command }),
     picture: (window, path) => ask('picture', { window, path }),

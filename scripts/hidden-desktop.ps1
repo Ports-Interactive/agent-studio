@@ -52,7 +52,11 @@ public static class HiddenDesktop {
   [DllImport("user32.dll")] static extern IntPtr SetActiveWindow(IntPtr window);
   [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr window);
   [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr window, int command);
+  [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] keys);
+  [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] keys);
+  [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint kind);
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr window, IntPtr target, uint flags);
   [StructLayout(LayoutKind.Sequential)]
   struct Spot { public int X, Y; }
@@ -88,11 +92,11 @@ public static class HiddenDesktop {
     if (failure != null) throw new Exception(failure.Message);
     return result;
   }
-  // The program gets this process's environment.
-  public static int Start(string program, string folder) {
+  // The program gets this process's environment, and arguments written as a command line has them.
+  public static int Start(string program, string arguments, string folder) {
     var startup = new Startup { Size = Marshal.SizeOf(typeof(Startup)), Desktop = "winsta0\\" + name };
     Started started;
-    if (!CreateProcess(program, new StringBuilder("\"" + program + "\""), IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, folder, ref startup, out started)) throw new Win32Exception();
+    if (!CreateProcess(program, new StringBuilder("\"" + program + "\" " + arguments), IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, folder, ref startup, out started)) throw new Win32Exception();
     CloseHandle(started.Thread);
     CloseHandle(started.Process);
     return started.ProcessId;
@@ -166,6 +170,28 @@ public static class HiddenDesktop {
       return true;
     });
   }
+  // Presses a key, by its virtual code, while others are held, as Ctrl is for a shortcut: the app's
+  // own input queue is told they are down.
+  public static bool Press(IntPtr window, int key, int[] held) {
+    return There(() => {
+      int process;
+      uint here = GetCurrentThreadId(), there = GetWindowThreadProcessId(window, out process);
+      AttachThreadInput(here, there, true);
+      byte[] before = new byte[256], keys = new byte[256];
+      GetKeyboardState(before);
+      foreach (var code in held) keys[code] = 0x80;
+      SetKeyboardState(keys);
+      var focus = FocusOf(window);
+      var scan = (int)MapVirtualKey((uint)key, 0) << 16;
+      PostMessage(focus, 0x0100, new IntPtr(key), new IntPtr(scan | 1)); // WM_KEYDOWN
+      Thread.Sleep(80);
+      PostMessage(focus, 0x0101, new IntPtr(key), new IntPtr(scan | 1)); // WM_KEYUP
+      Thread.Sleep(80);
+      SetKeyboardState(before);
+      AttachThreadInput(here, there, false);
+      return true;
+    });
+  }
   public static bool Show(IntPtr window, int command) {
     return There(() => ShowWindowAsync(window, command));
   }
@@ -195,10 +221,23 @@ public static class HiddenDesktop {
       ScreenToClient(at, ref spot);
       var place = new IntPtr((spot.Y << 16) | (spot.X & 0xFFFF));
       PostMessage(at, 0x0200, IntPtr.Zero, place); // WM_MOUSEMOVE
+      Thread.Sleep(100);
+      // A window that draws its own caption says which of its buttons the pointer is on.
+      var screen = new IntPtr((y << 16) | (x & 0xFFFF));
+      var part = SendMessage(at, 0x0084, IntPtr.Zero, screen); // WM_NCHITTEST
+      var told = Describe(at);
+      told["part"] = part.ToInt64();
+      if (part.ToInt64() > 1) { // HTCLIENT
+        PostMessage(at, 0x00A0, part, screen); // WM_NCMOUSEMOVE
+        PostMessage(at, 0x00A1, part, screen); // WM_NCLBUTTONDOWN
+        Thread.Sleep(60);
+        PostMessage(at, 0x00A2, part, screen); // WM_NCLBUTTONUP
+        return told;
+      }
       PostMessage(at, 0x0201, new IntPtr(1), place); // WM_LBUTTONDOWN, MK_LBUTTON
       Thread.Sleep(60);
       PostMessage(at, 0x0202, IntPtr.Zero, place); // WM_LBUTTONUP
-      return Describe(at);
+      return told;
     });
   }
   // Moves and sizes a window without activating it.
@@ -227,12 +266,13 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     $request = $line | ConvertFrom-Json
     $window = [IntPtr][long]$request.window
     $result = switch ($request.action) {
-      'start' { [HiddenDesktop]::Start($request.program, $request.folder) }
+      'start' { [HiddenDesktop]::Start($request.program, $request.arguments, $request.folder) }
       'windows' { , @([HiddenDesktop]::Windows($request.process)) }
       'children' { , @([HiddenDesktop]::Children($window)) }
       'focused' { , @([HiddenDesktop]::Focused($window)) }
       'activate' { [HiddenDesktop]::Activate($window) }
       'type' { [HiddenDesktop]::Type($window, $request.text, $request.every) }
+      'press' { [HiddenDesktop]::Press($window, $request.key, [int[]]@($request.held)) }
       'show' { [HiddenDesktop]::Show($window, $request.command) }
       'picture' { [HiddenDesktop]::Picture($window, $request.path) }
       'stack' { , @([HiddenDesktop]::Stack($window)) }

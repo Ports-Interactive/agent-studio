@@ -1,3 +1,4 @@
+use crate::backdrop_blur::{BackdropBlurs, opaque_stretches};
 use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext};
 use anyhow::{Context as _, Result};
 use bytemuck::{Pod, Zeroable};
@@ -70,7 +71,7 @@ struct GlobalParams {
     pad: u32,
 }
 
-const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 struct DepthTexture {
     texture: wgpu::Texture,
@@ -225,6 +226,7 @@ struct WgpuRendererCore {
     transient_attachments: bool,
     adapter_info: wgpu::AdapterInfo,
     depth_texture: Option<DepthTexture>,
+    backdrop_blurs: BackdropBlurs,
     /// Read by the headless renderer to create its render target.
     #[cfg(all(
         not(target_family = "wasm"),
@@ -1276,6 +1278,7 @@ impl WgpuRendererCore {
             ],
         });
         let max_texture_size = device.limits().max_texture_dimension_2d;
+        let backdrop_blurs = BackdropBlurs::new(&device, target_format);
 
         Self {
             resources: WgpuResources {
@@ -1301,6 +1304,7 @@ impl WgpuRendererCore {
             transient_attachments: context.supports_transient_attachments(),
             adapter_info: context.adapter.get_info(),
             depth_texture: None,
+            backdrop_blurs,
             #[cfg(all(
                 not(target_family = "wasm"),
                 any(test, feature = "bench-support", feature = "test-support")
@@ -1327,6 +1331,7 @@ impl WgpuRendererCore {
             self.dual_source_blending,
             self.uses_texture_instance_data,
         );
+        self.backdrop_blurs = BackdropBlurs::new(&self.resources.device, surface_format);
     }
 
     fn resources_mut(&mut self) -> &mut WgpuResources {
@@ -1377,7 +1382,7 @@ impl WgpuRendererCore {
     fn record_frame(
         &mut self,
         scene: &Scene,
-        frame_view: &wgpu::TextureView,
+        target_view: &wgpu::TextureView,
         size: Size<DevicePixels>,
         clear_color: wgpu::Color,
         mut queries: Option<&mut (dyn FrameQueries + 'static)>,
@@ -1413,6 +1418,12 @@ impl WgpuRendererCore {
             bytemuck::bytes_of(&globals),
         );
         self.prepare_texture_bind_groups(scene);
+        self.backdrop_blurs.prepare(
+            &self.resources.device,
+            &self.resources.queue,
+            &scene.backdrop_blurs,
+            size,
+        );
         self.ensure_depth_texture(size);
         let depth_view = &self
             .depth_texture
@@ -1432,41 +1443,31 @@ impl WgpuRendererCore {
                 });
 
         {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("main_pass"),
-                timestamp_writes: queries
-                    .as_deref_mut()
-                    .and_then(|queries| queries.timestamp_writes()),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: frame_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(clear_color),
-                        store: wgpu::StoreOp::Store,
-                    },
-                    depth_slice: None,
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: depth_view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(0.0),
-                        store: wgpu::StoreOp::Discard,
-                    }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
-            if let Some(queries) = queries.as_deref_mut() {
-                queries.pass_began(&mut pass);
-            }
+            let blurs = &self.backdrop_blurs;
+            let mut pass = begin_main_pass(
+                &mut encoder,
+                blurs.frame().unwrap_or(target_view),
+                wgpu::LoadOp::Clear(clear_color),
+                depth_view,
+                queries.as_deref_mut(),
+            );
             pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
 
-            self.draw_instances(
-                &instance_bindings.quads,
-                &self.resources().pipelines.opaque_quads,
-                instance_range(0..scene.quads.len()),
-                &mut pass,
-            );
+            // Opaque quads are drawn ahead of everything else. A backdrop blur would find those
+            // painted over it in the frame it reads, so they wait until it has been drawn, and
+            // then come ahead of what follows it.
+            let mut stretches = opaque_stretches(scene);
+            let draw_opaque_quads = |quads: Range<usize>, pass: &mut wgpu::RenderPass<'_>| {
+                // The vertex shader counts from the last quad back.
+                let quad_count = scene.quads.len();
+                self.draw_instances(
+                    &instance_bindings.quads,
+                    &self.resources().pipelines.opaque_quads,
+                    instance_range(quad_count - quads.end..quad_count - quads.start),
+                    pass,
+                );
+            };
+            draw_opaque_quads(stretches.next().unwrap_or_default(), &mut pass);
 
             let viewport_width = size.width.0 as f32;
             let viewport_height = size.height.0 as f32;
@@ -1562,7 +1563,31 @@ impl WgpuRendererCore {
                     PrimitiveBatch::Surfaces(_surfaces) => {}
                     // Native views are only composited by the Metal renderer.
                     PrimitiveBatch::NativeViews(_) => {}
-                    PrimitiveBatch::BackdropBlurs(_) | PrimitiveBatch::GroupOpacities(_) => {}
+                    PrimitiveBatch::BackdropBlurs(range) => {
+                        for index in range {
+                            if blurs.shows(index) {
+                                // The blur reads what the pass has drawn, so the pass ends first.
+                                if let Some(queries) = queries.as_deref_mut() {
+                                    queries.pass_ending(&mut pass);
+                                }
+                                drop(pass);
+                                blurs.blur(&mut encoder, index, queries.as_deref_mut());
+                                let (view, load) = blurs.frame_after(index, target_view);
+                                pass = begin_main_pass(
+                                    &mut encoder,
+                                    view,
+                                    load,
+                                    depth_view,
+                                    queries.as_deref_mut(),
+                                );
+                                blurs.composite(index, &mut pass);
+                                pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
+                            }
+                            pass.set_viewport(0.0, 0.0, viewport_width, viewport_height, 0.0, 1.0);
+                            draw_opaque_quads(stretches.next().unwrap_or_default(), &mut pass);
+                        }
+                    }
+                    PrimitiveBatch::GroupOpacities(_) => {}
                 }
             }
             if let Some(queries) = queries {
@@ -2794,7 +2819,7 @@ impl gpui::PlatformHeadlessRenderer for WgpuHeadlessRenderer {
 }
 
 /// GPU queries a benchmark records around each render pass of a frame.
-trait FrameQueries {
+pub(crate) trait FrameQueries {
     /// Called before each render pass begins, for the pass's timestamp writes.
     fn timestamp_writes(&mut self) -> Option<wgpu::RenderPassTimestampWrites<'_>>;
 
@@ -2807,6 +2832,48 @@ trait FrameQueries {
 
 fn instance_range(range: Range<usize>) -> Range<u32> {
     range.start as u32..range.end as u32
+}
+
+/// Begins a pass that draws the scene, or what is left of it after a backdrop blur.
+///
+/// The depth buffer starts out cleared either way, so it never has to outlast a pass, which a
+/// transient attachment can't. Nothing is lost: only opaque quads write depth, and whatever
+/// follows a blur lies in front of every quad before it.
+fn begin_main_pass<'encoder>(
+    encoder: &'encoder mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    load: wgpu::LoadOp<wgpu::Color>,
+    depth_view: &wgpu::TextureView,
+    mut queries: Option<&mut (dyn FrameQueries + 'static)>,
+) -> wgpu::RenderPass<'encoder> {
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("main_pass"),
+        timestamp_writes: queries
+            .as_deref_mut()
+            .and_then(|queries| queries.timestamp_writes()),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load,
+                store: wgpu::StoreOp::Store,
+            },
+            depth_slice: None,
+        })],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: depth_view,
+            depth_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(0.0),
+                store: wgpu::StoreOp::Discard,
+            }),
+            stencil_ops: None,
+        }),
+        ..Default::default()
+    });
+    if let Some(queries) = queries {
+        queries.pass_began(&mut pass);
+    }
+    pass
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -3088,6 +3155,139 @@ mod tests {
         // Rejection must leave the renderer usable.
         let image = renderer.render_scene_to_image(&Scene::default(), device_size(4, 4))?;
         assert_eq!(image.dimensions(), (4, 4));
+        Ok(())
+    }
+
+    /// A color on the left half of a 64 by 32 frame, and a blur over all of it.
+    #[cfg(not(target_vendor = "apple"))]
+    fn blurred_scene(color: Hsla) -> (Scene, Size<DevicePixels>) {
+        let bounds = |width: f32| Bounds {
+            origin: Point::default(),
+            size: Size {
+                width: width.into(),
+                height: 32.0.into(),
+            },
+        };
+        let mut scene = Scene::default();
+        scene.insert_primitive(Quad {
+            bounds: bounds(32.0),
+            content_mask: ContentMask {
+                bounds: bounds(32.0),
+            },
+            background: color.into(),
+            ..Default::default()
+        });
+        scene.insert_primitive(gpui::BackdropBlur {
+            sigma: 6.0,
+            bounds: bounds(64.0),
+            content_mask: ContentMask {
+                bounds: bounds(64.0),
+            },
+            opacity: 1.0,
+            ..Default::default()
+        });
+        scene.finish();
+        let size = Size {
+            width: DevicePixels(64),
+            height: DevicePixels(32),
+        };
+        (scene, size)
+    }
+
+    #[cfg(not(target_vendor = "apple"))]
+    #[test]
+    fn backdrop_blurs_follow_a_change_of_format() -> anyhow::Result<()> {
+        use gpui::PlatformHeadlessRenderer as _;
+
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let (scene, size) = blurred_scene(gpui::red());
+        let image = renderer.render_scene_to_image(&scene, size)?;
+        let other_format = match renderer.core.target_format {
+            wgpu::TextureFormat::Rgba8Unorm => wgpu::TextureFormat::Bgra8Unorm,
+            _ => wgpu::TextureFormat::Rgba8Unorm,
+        };
+        renderer
+            .core
+            .rebuild_pipelines(other_format, wgpu::CompositeAlphaMode::Opaque);
+        renderer.core.target_format = other_format;
+        renderer.render_target = None;
+        assert!(renderer.render_scene_to_image(&scene, size)? == image);
+        Ok(())
+    }
+
+    #[cfg(not(target_vendor = "apple"))]
+    #[test]
+    fn a_backdrop_blur_reads_and_leaves_premultiplied_colors() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let (scene, size) = blurred_scene(gpui::red().opacity(0.5));
+        for alpha_mode in [
+            wgpu::CompositeAlphaMode::PreMultiplied,
+            wgpu::CompositeAlphaMode::Opaque,
+        ] {
+            let format = renderer.core.target_format;
+            renderer.core.rebuild_pipelines(format, alpha_mode);
+            renderer.ensure_render_target(size)?;
+            let view = renderer
+                .render_target
+                .as_ref()
+                .map(|target| target.view.clone())
+                .context("missing render target")?;
+            renderer
+                .core
+                .render_frame(&scene, &view, size, wgpu::Color::TRANSPARENT, None)?;
+            let image = renderer.read_image()?;
+            // Whatever the target makes of its alpha, there is as much red as there is of it.
+            for (x, _, pixel) in image.enumerate_pixels() {
+                let [red, green, blue, alpha] = pixel.0;
+                assert!(
+                    red.abs_diff(alpha) <= 1 && green == 0 && blue == 0,
+                    "{x} is {pixel:?} for {alpha_mode:?}"
+                );
+            }
+            // The blur is drawn over the frame, which shows through it here: a half over a half
+            // far from the color's edge, a quarter over a half and over nothing on its two sides.
+            for (x, expected) in [(2, 0.75), (31, 0.625), (32, 0.25), (61, 0.0)] {
+                let alpha = image.get_pixel(x, 16).0[3] as f32 / 255.0;
+                assert!(
+                    (alpha - expected).abs() < 0.02,
+                    "{x} is {alpha}, not {expected}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(all(feature = "bench-support", not(target_vendor = "apple")))]
+    #[test]
+    fn the_passes_of_backdrop_blurs_are_measured_with_their_frame() -> anyhow::Result<()> {
+        use gpui::PlatformHeadlessRenderer as _;
+
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let Some(profiler) = &renderer.gpu_frame_profiler else {
+            return Ok(());
+        };
+        let has_timestamps = profiler.timestamps.is_some();
+        let has_pass_statistics = profiler.pass_statistics.is_some();
+        let (blurred, size) = blurred_scene(gpui::red());
+        let empty = Scene::default();
+        for scene in [&empty, &blurred, &empty] {
+            renderer.render_scene(scene, size)?;
+        }
+        let stats = renderer.take_gpu_stats()?;
+        assert_eq!(stats.frame_times.len(), if has_timestamps { 3 } else { 0 });
+        if has_pass_statistics {
+            let [before, blurred, after] = stats.fragment_shader_invocations[..] else {
+                anyhow::bail!("measured {:?}", stats.fragment_shader_invocations);
+            };
+            assert_eq!([before, after], [0, 0]);
+            // The quad, the blur's three passes over a quarter of the frame each, and the frame
+            // copied and covered.
+            let frame = 64 * 32;
+            assert!(
+                blurred >= frame / 2 + 3 * frame / 4 + 2 * frame,
+                "{blurred}"
+            );
+        }
         Ok(())
     }
 

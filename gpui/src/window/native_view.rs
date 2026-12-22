@@ -1,6 +1,6 @@
 use crate::{Action, KeyBinding, KeyDownEvent, PlatformInput};
 use crate::{
-    AnyWindowHandle, App, Bounds, Element, ElementId, FocusHandle, FocusId, Focusable,
+    AnyWindowHandle, App, Bounds, Corners, Element, ElementId, FocusHandle, FocusId, Focusable,
     GlobalElementId, Hitbox, HitboxBehavior, HitboxId, Hsla, InspectorElementId,
     InteractiveElement, IntoElement, LayoutId, PaintNativeView, ParentElement, Pixels, Point,
     Style, Styled, Window, div,
@@ -81,6 +81,7 @@ pub(crate) struct NativeViewState {
     window: AnyWindowHandle,
     focus_handle: FocusHandle,
     background: Cell<Hsla>,
+    corner_radii: Cell<Corners<Pixels>>,
     /// The hitbox of the occurrence that shows the view, which is the one
     /// painted first in a frame that paints the view more than once.
     shown_hitbox: Cell<Option<HitboxId>>,
@@ -118,6 +119,7 @@ impl NativeView {
             window: window.handle,
             focus_handle: cx.focus_handle(),
             background: Cell::new(Hsla::transparent_black()),
+            corner_radii: Cell::new(Corners::default()),
             shown_hitbox: Cell::new(None),
             reserved_actions: RefCell::default(),
             _attachment: attachment,
@@ -145,6 +147,12 @@ impl NativeView {
         cx.defer(move |cx| {
             window.update(cx, |_, window, _| window.refresh()).ok();
         });
+    }
+
+    /// Rounds the view's corners, as CSS `border-radius` with `overflow: hidden` does. Like the
+    /// view's place, it takes hold with the next frame that paints the view.
+    pub fn set_corner_radii(&self, radii: impl Into<Corners<Pixels>>) {
+        self.0.corner_radii.set(radii.into());
     }
 
     /// Makes key bindings for `A` apply before the view sees the key.
@@ -268,6 +276,9 @@ impl Element for NativeViewElement {
             bounds,
             content_mask,
             background: self.0.0.background.get(),
+            corner_radii: (self.0.0.corner_radii.get())
+                .scale(window.scale_factor())
+                .clamp_radii_for_quad_size(bounds.size),
         });
     }
 }
@@ -607,6 +618,26 @@ mod tests {
                     .map(|native_view| native_view.background)
                     .collect::<Vec<_>>();
                 assert_eq!(backgrounds, [Hsla::from(rgb(0x00ff00))]);
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn native_view_corners_are_no_rounder_than_the_view(cx: &mut TestAppContext) {
+        let window = open_window(cx);
+        window
+            .update(cx, |view, _, cx| {
+                view.native_view.set_corner_radii(px(9999.));
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        window
+            .update(cx, |_, window, _| {
+                let view = &window.rendered_frame.scene.native_views[0];
+                let half = view.bounds.size.width.min(view.bounds.size.height) / 2.;
+                assert_eq!(view.corner_radii, Corners::all(half));
             })
             .unwrap();
     }

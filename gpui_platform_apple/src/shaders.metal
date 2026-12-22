@@ -968,26 +968,34 @@ fragment float4 surface_fragment(SurfaceFragmentInput input [[stage_in]],
   return ycbcrToRGBTransform * ycbcr;
 }
 
-struct NativeViewVertexOutput {
+struct NativeViewFragmentInput {
   float4 position [[position]];
+  uint native_view_id [[flat]];
 };
 
-vertex NativeViewVertexOutput native_view_vertex(
+vertex NativeViewFragmentInput native_view_vertex(
     uint vertex_id [[vertex_id]], uint native_view_id [[instance_id]],
-    constant SurfaceBounds *native_views [[buffer(SurfaceInputIndex_Surfaces)]],
+    constant NativeViewBounds *native_views
+    [[buffer(SurfaceInputIndex_Surfaces)]],
     constant Size_DevicePixels *viewport_size
     [[buffer(GlobalInputIndex_ViewportSize)]]) {
   float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
-  SurfaceBounds native_view = native_views[native_view_id];
+  NativeViewBounds native_view = native_views[native_view_id];
   ClippedVertex clipped = clip_to_mask(unit_vertex, native_view.bounds,
                                        native_view.content_mask.bounds);
-  return NativeViewVertexOutput{
-      to_device_position_impl(clipped.position, viewport_size)};
+  return NativeViewFragmentInput{
+      to_device_position_impl(clipped.position, viewport_size), native_view_id};
 }
 
-// The pipeline does not blend, so this erases what was drawn beneath the view.
-fragment float4 native_view_fragment(NativeViewVertexOutput input [[stage_in]]) {
-  return float4(0.);
+// How much of the pixel the view covers. The pipeline takes that away from what
+// was drawn beneath the view, and so erases it.
+fragment float4 native_view_fragment(NativeViewFragmentInput input [[stage_in]],
+                                     constant NativeViewBounds *native_views
+                                     [[buffer(SurfaceInputIndex_Surfaces)]]) {
+  NativeViewBounds native_view = native_views[input.native_view_id];
+  float distance = quad_sdf(input.position.xy, native_view.bounds,
+                            native_view.corner_radii);
+  return float4(0., 0., 0., saturate(0.5 - distance));
 }
 
 float4 hsla_to_rgba(Hsla hsla) {

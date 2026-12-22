@@ -4,7 +4,7 @@ use core_foundation::{
     attributed_string::CFMutableAttributedString,
     base::{CFRange, CFType, TCFType},
     number::CFNumber,
-    string::CFString,
+    string::{CFString, CFStringRef},
 };
 use core_graphics::{
     base::{CGFloat, CGGlyph, kCGImageAlphaPremultipliedLast},
@@ -59,6 +59,11 @@ use crate::open_type::apply_features_and_fallbacks;
 #[allow(non_upper_case_globals)]
 const kCGImageAlphaOnly: u32 = 7;
 
+unsafe extern "C" {
+    /// Room added after each letter, in points. macOS 11 and iOS 14 brought it.
+    static kCTTrackingAttributeName: CFStringRef;
+}
+
 /// Apple text system using CoreText for font shaping.
 pub struct AppleTextSystem(RwLock<AppleTextSystemState>);
 
@@ -83,6 +88,8 @@ struct AppleTextSystemState {
     font_selections: FxHashMap<Font, FontId>,
     font_ids_by_postscript_name: FxHashMap<String, FontId>,
     font_ids_by_font_key: FxHashMap<FontKey, SmallVec<[FontId; 4]>>,
+    /// How much further apart the letters of some fonts are set, in em.
+    letter_spacing_by_font_id: FxHashMap<FontId, f32>,
     has_color_glyphs: Vec<bool>,
     tab_paragraph_styles: FxHashMap<(FontId, Pixels), TabParagraphStyle>,
     /// CoreText rebuilds its glyph advance cache for every new `CTFont`, so `layout_line`
@@ -103,6 +110,7 @@ impl AppleTextSystem {
             font_selections: FxHashMap::default(),
             font_ids_by_postscript_name: FxHashMap::default(),
             font_ids_by_font_key: FxHashMap::default(),
+            letter_spacing_by_font_id: FxHashMap::default(),
             has_color_glyphs: Vec::new(),
             tab_paragraph_styles: FxHashMap::default(),
             sized_fonts: FxHashMap::default(),
@@ -171,6 +179,11 @@ impl PlatformTextSystem for AppleTextSystem {
             } else {
                 let font_ids =
                     lock.load_family(&font.family, &font.features, font.fallbacks.as_ref())?;
+                let letter_spacing = font.features.letter_spacing();
+                if letter_spacing != 0.0 {
+                    lock.letter_spacing_by_font_id
+                        .extend(font_ids.iter().map(|font_id| (*font_id, letter_spacing)));
+                }
                 lock.font_ids_by_font_key.insert(font_key.clone(), font_ids);
                 lock.font_ids_by_font_key[&font_key].as_ref()
             };
@@ -607,6 +620,10 @@ impl AppleTextSystemState {
                         kCTFontAttributeName,
                         &self.sized_font(run.font_id, font_size),
                     );
+                }
+                if let Some(em) = self.letter_spacing_by_font_id.get(&run.font_id) {
+                    let after = CFNumber::from((em * f32::from(font_size)) as f64);
+                    unsafe { string.set_attribute(cf_range, kCTTrackingAttributeName, &after) };
                 }
                 if length > 0 {
                     break_ligature = !break_ligature;

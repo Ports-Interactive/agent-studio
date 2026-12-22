@@ -73,6 +73,8 @@ struct FontInfo {
     font_family_h: HSTRING,
     font_face: IDWriteFontFace3,
     features: IDWriteTypography,
+    /// How much further apart its letters are set, in em.
+    letter_spacing: f32,
     fallbacks: Option<IDWriteFontFallback>,
     font_collection: IDWriteFontCollection1,
 }
@@ -449,6 +451,7 @@ impl DirectWriteState {
                     font_family_h: font_family_h.clone(),
                     font_face,
                     features: direct_write_features,
+                    letter_spacing: features.letter_spacing(),
                     fallbacks,
                     font_collection: collection.clone(),
                 };
@@ -613,6 +616,7 @@ impl DirectWriteState {
                     length: current_text_utf16_length,
                 };
                 layout.SetTypography(&font_info.features, text_range)?;
+                set_letter_spacing(&layout, font_info, font_size, text_range)?;
                 utf16_offset += current_text_utf16_length;
 
                 layout
@@ -642,6 +646,7 @@ impl DirectWriteState {
                 utf16_offset += current_text_utf16_length;
                 text_layout.SetFontCollection(collection, text_range)?;
                 text_layout.SetFontFamilyName(&font_info.font_family_h, text_range)?;
+                set_letter_spacing(&text_layout, font_info, font_size, text_range)?;
                 let font_size = if break_ligatures {
                     font_size.as_f32().next_up()
                 } else {
@@ -1746,6 +1751,23 @@ fn font_face_to_font(font_face: &IDWriteFontFace3, locale: &HSTRING) -> Option<F
 }
 
 // https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ne-dwrite-dwrite_font_feature_tag
+fn set_letter_spacing(
+    layout: &IDWriteTextLayout,
+    font: &FontInfo,
+    font_size: Pixels,
+    range: DWRITE_TEXT_RANGE,
+) -> Result<()> {
+    if font.letter_spacing != 0.0 {
+        let after = font.letter_spacing * font_size.as_f32();
+        unsafe {
+            layout
+                .cast::<IDWriteTextLayout1>()?
+                .SetCharacterSpacing(0.0, after, 0.0, range)?
+        };
+    }
+    Ok(())
+}
+
 fn apply_font_features(
     direct_write_features: &IDWriteTypography,
     features: &FontFeatures,

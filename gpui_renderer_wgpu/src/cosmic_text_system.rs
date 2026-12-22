@@ -64,6 +64,7 @@ struct CosmicTextSystemState {
 struct LoadedFont {
     font: Arc<CosmicTextFont>,
     features: CosmicFontFeatures,
+    letter_spacing: f32,
     has_color_glyphs: bool,
     /// resolved at load time so `layout_line` shares one chain across faces.
     /// `Arc` keeps clone cheap on the per-run hot path.
@@ -76,18 +77,24 @@ struct FontMatchProperties {
     style: Style,
     weight: Weight,
     features: CosmicFontFeatures,
+    letter_spacing: f32,
     fallback_chain: Arc<[(FontId, SharedString)]>,
 }
 
 impl FontMatchProperties {
     fn attributes<'a>(&'a self, font_id: FontId, family_name: &'a str) -> Attrs<'a> {
-        Attrs::new()
+        let attributes = Attrs::new()
             .metadata(font_id.0)
             .family(Family::Name(family_name))
             .stretch(self.stretch)
             .style(self.style)
             .weight(self.weight)
-            .font_features(self.features.clone())
+            .font_features(self.features.clone());
+        if self.letter_spacing == 0.0 {
+            attributes
+        } else {
+            attributes.letter_spacing(self.letter_spacing)
+        }
     }
 }
 
@@ -305,6 +312,7 @@ impl CosmicTextSystemState {
             style: face.style,
             weight: face.weight,
             features: loaded_font.features.clone(),
+            letter_spacing: loaded_font.letter_spacing,
             fallback_chain: Arc::clone(&loaded_font.user_fallback_chain),
         })
     }
@@ -436,6 +444,7 @@ impl CosmicTextSystemState {
             self.loaded_fonts.push(LoadedFont {
                 font,
                 features: cosmic_features.clone(),
+                letter_spacing: features.letter_spacing(),
                 has_color_glyphs: has_color_glyphs(self.font_system.db(), database_id),
                 user_fallback_chain: Arc::clone(&user_fallback_chain),
             });
@@ -581,6 +590,7 @@ impl CosmicTextSystemState {
             self.loaded_fonts.push(LoadedFont {
                 font,
                 features: CosmicFontFeatures::new(),
+                letter_spacing: 0.0,
                 has_color_glyphs: has_color_glyphs(self.font_system.db(), id),
                 user_fallback_chain: Arc::from(Vec::new()),
             });
@@ -1131,7 +1141,7 @@ fn charmap_covers(loaded_fonts: &[LoadedFont], id: FontId, ch: char) -> bool {
 
 fn cosmic_font_features(features: &FontFeatures) -> Result<CosmicFontFeatures> {
     let mut result = CosmicFontFeatures::new();
-    for feature in features.0.iter() {
+    for feature in features.tag_value_list() {
         let name_bytes: [u8; 4] = feature
             .0
             .as_bytes()

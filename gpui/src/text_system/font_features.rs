@@ -16,7 +16,32 @@ impl Default for FontFeatures {
     }
 }
 
+/// Names letter spacing among a font's features: no OpenType feature, whose names have four letters.
+const LETTER_SPACING: &str = "letter-spacing";
+/// What one em of letter spacing is kept as.
+const EM: f32 = 100_000.0;
+
 impl FontFeatures {
+    /// These features with every letter `em` further apart, or closer together below zero, as CSS
+    /// `letter-spacing` sets them. Text is shaped and measured with it, like any other feature.
+    pub fn with_letter_spacing(&self, em: f32) -> Self {
+        let mut features = self.tag_value_list().to_vec();
+        let value = (em * EM).round() as i32;
+        if value != 0 {
+            // Last, where `tag_value_list` leaves it out.
+            features.push((LETTER_SPACING.into(), value as u32));
+        }
+        Self(Arc::new(features))
+    }
+
+    /// How much further apart letters are set, in em: 0 unless `with_letter_spacing` said so.
+    pub fn letter_spacing(&self) -> f32 {
+        match self.0.last() {
+            Some((name, value)) if name == LETTER_SPACING => *value as i32 as f32 / EM,
+            _ => 0.0,
+        }
+    }
+
     /// Disables `calt`.
     pub fn disable_ligatures() -> Self {
         Self(Arc::new(vec![("calt".into(), 0)]))
@@ -25,7 +50,10 @@ impl FontFeatures {
     /// Get the tag name list of the font OpenType features
     /// only enabled or disabled features are returned
     pub fn tag_value_list(&self) -> &[(String, u32)] {
-        self.0.as_slice()
+        match self.0.as_slice() {
+            [features @ .., (name, _)] if name == LETTER_SPACING => features,
+            features => features,
+        }
     }
 
     /// Returns whether the `calt` feature is enabled.
@@ -44,6 +72,9 @@ impl std::fmt::Debug for FontFeatures {
         let mut debug = f.debug_struct("FontFeatures");
         for (tag, value) in self.tag_value_list() {
             debug.field(tag, value);
+        }
+        if self.letter_spacing() != 0.0 {
+            debug.field(LETTER_SPACING, &self.letter_spacing());
         }
 
         debug.finish()
@@ -160,4 +191,23 @@ impl JsonSchema for FontFeatures {
 
 fn is_valid_feature_tag(tag: &str) -> bool {
     tag.len() == 4 && tag.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+#[cfg(test)]
+mod letter_spacing_tests {
+    use super::*;
+
+    #[test]
+    fn letter_spacing_is_kept_beside_the_features_a_font_is_asked_for() {
+        let kerned = FontFeatures(Arc::new(vec![("kern".into(), 1)]));
+        assert_eq!(kerned.letter_spacing(), 0.0);
+        let tighter = kerned.with_letter_spacing(-0.022);
+        assert_eq!(tighter.letter_spacing(), -0.022);
+        // No font sees it as a feature of its own.
+        assert_eq!(tighter.tag_value_list(), kerned.tag_value_list());
+        assert_ne!(tighter, kerned);
+        // Another takes its place, and none leaves the features as they were.
+        assert_eq!(tighter.with_letter_spacing(0.06).letter_spacing(), 0.06);
+        assert_eq!(tighter.with_letter_spacing(0.0), kerned);
+    }
 }

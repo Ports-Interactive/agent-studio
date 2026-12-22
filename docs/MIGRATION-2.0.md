@@ -58,8 +58,8 @@ app's CSS values:
 | Inline code chips, site icons | Match, through Kit's text view |
 | A live page in the chat | Scrolls, is clipped under the toolbar, keeps its rounded corners, menus draw over it, clicks and hover reach it; under a dialog, a still of it is blurred |
 
-Also found: GPUI's text comes out about 1.7% wider than Chromium's with the same font and size,
-and Kit always underlines links. The three crates' changes came to 1,291 lines.
+Also found: GPUI's text comes out about 1.7% wider than Chromium's with the same font and size
+(matched since: ticket 4), and Kit always underlines links. The three crates' changes came to 1,291 lines.
 
 ## Branches
 
@@ -79,6 +79,21 @@ window. Its last two are what the native window stands on: the settings out of W
 storage (10), and one interface API (11).
 
 ## Part 1. The native app's foundations (2.0)
+
+Built on 2026-12-21 and 22 (`native/`; [native/README.md](../native/README.md) says what is where
+and how it is checked). It stands on Windows. No Mac has run any of it: the crate and the fork
+type-check for macOS from Windows, and web content has no views there yet.
+
+| Ticket | Where it stands |
+|---|---|
+| 1. The GPUI fork | Six crates, 19 changes, each a commit over 0.3.0 ([native/FORK.md](../native/FORK.md)). Beside the prototype's three: Chromium's text, layout and colors for the display's profile, groups that fade as one picture, letter spacing, zoom, and an appearance for the window's frame on Windows. GPUI's own suite passes on Windows. Open: a run on a Mac, and the offer upstream, which GPUI wants a person to begin |
+| 2. The window | Done on Windows: a 2.0 build installed over 1.x opens on its chats and updates itself. Starting with Windows is new, and off unless chosen |
+| 3. The design system | Done: 131 pictures of every control, the cards and the title bar match 1.x's own components, dark and light. The controls only one screen has come with that screen |
+| 4. Pictures and tests | The checks stand: pictures beside 1.x, controls driven in windows nobody sees, real windows, frame budgets. GPUI's text was wider because it left out the fonts' kerning, which browsers apply; it is matched. Each screen of part 2 brings its own |
+| 5. Web content | Done on Windows: everything of a reply or a panel shows as in 1.x, and a chat of 40 visuals scrolls at 240 Hz with 1 to 1.6% of its frames late, where 1.x's own had 2 to 4%, with stalls, until each had shown once |
+
+What web content does not do yet: files dropped on a page, screen readers inside a page, and a
+start of WebView2 before the first page needs it.
 
 ### 1. The GPUI fork
 

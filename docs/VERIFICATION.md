@@ -1,5 +1,23 @@
 # Verification — 2026-09-08
 
+## The foundations of 2.0's native window — 2026-12-22
+
+The user asked: "Work on the first part of the MIGRATION-2.0", which was taken as the whole of its part 1: the GPUI fork, the window, the design system, pictures and tests, web content. All of it is in `native/` on the branch `2.0` (native/README.md); docs/MIGRATION-2.0.md says where each ticket stands.
+
+- Checks, on Windows 11 at 150% on a 240 Hz 4K display:
+  - GPUI's own suite over the fork: 593 tests of `gpui`, its Direct3D 11 renderer and its Windows platform (without `test_clipboard`), and 69 of its wgpu renderer. The Apple crates and the native crate pass Clippy for `aarch64-apple-darwin` from Windows (`scripts/native-macos-check.mjs`), and the Metal shaders gave the other renderers' pictures when built as C++. Moving the fork to GPUI's own branch, 320 commits on, met eight small conflicts in two files.
+  - 109 unit tests of the native crate, 2 opt-in ignored; Clippy with warnings denied on every target; `cargo fmt --check`.
+  - `node native/pictures/compare.mjs`: 131 pictures of the controls, the update card in six states, the title bar and the web content beside 1.x's own components in Edge, dark and light, none with a part out of place, too different or in a color of its own.
+  - `node scripts/native-web-smoke.mjs`: 576 colors equal within one step in pages, beside them and in stills; pages and drawing cover one another in order; the pointer, cursor, typing, Tab, zoom keys and wheel; at most 4 of 40 visuals live in a small window. `pace` at 3750 by 2010 pixels: text, a dialog's blur and a theme change at most 0.2% of frames late; 40 visuals 1.3 to 1.6% late the first way through and 0.7 to 1.1% on the way back.
+  - `node scripts/native-window-smoke.mjs`: the window opens on 60 chats, hides in the tray, shows for a second launch, is built again by Ctrl+R in its place, keeps its last minutes, and ends once told not to stay in the tray.
+  - `node scripts/native-updates-smoke.mjs`: an installed 1.x downloads 2.0 and restarts into it on the same chats, 2.0 updates itself, and an idle close installs the next one.
+- Measured on the way:
+  - Late frames of a scrolling chat came from the display's compositor, not from the window's thread, which worked for 0.3 to 1 ms in each: it waits while the browser makes, sizes, hides or shows a view. Reusing the views of pages out of sight, never shrinking one and hiding none while anything moves took the late frames from 6.3 to 7.8% down to 1.4 to 1.9% (clean runs under a reservation). 1.x's own chat of the same visuals in Edge had 3.6 and 2.2%, with stalls of 178 and 853 ms, until each had shown once, and almost none after.
+  - GPUI laid text out 1.7% wider than Chromium because it asked for no kerning. Chromium converts colors to the display's ICC profile, which GPUI did not.
+- Not exercised: any Mac or Linux computer; a touchpad; a claude.ai page and a sound in a real window; the count on the real taskbar, a real alert and the chime from the native window; starting with Windows after a real sign-in; a screen reader.
+- Found in 1.x, not changed: `ScreenView.svelte` passes a bare arrow function where an `$effect` was meant, so its `runningChanged` is never called.
+- Choices of mine, not confirmed: Start with Windows, off unless chosen and hidden in the tray; one Reload window for 1.x's two; a page out of sight gives its view away but for the last one; screens and claude.ai pages stay live; colors follow the display's profile, as 1.x's do; the shell and the settings page stand in until part 2.
+
 ## What the 1.5.10 release review found, and what it fixed — 2026-12-21
 
 The user asked: "Can you make a patch release? I made the entire rust migration on this version and it's on development check if it's safe to release, ask Astra 6.3 for a independent review of the changes and fix what's critical".

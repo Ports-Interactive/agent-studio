@@ -29,6 +29,11 @@ which shows it with Tauri; and the server (`src-tauri/server`,
 three; `cargo fmt` given `--manifest-path` formats only the window's crate
 unless it also gets `--all`.
 
+The native window of 2.0 (`native/`, on the branch `2.0`) is a workspace of its
+own on a newer compiler, over the same core: `cargo` run in that folder takes the
+one its `rust-toolchain.toml` names. [native/README.md](../native/README.md) says
+how to run and check it.
+
 The shell scripts under `src-tauri/core/src/*.sh` are compiled into the desktop
 binary with `include_str!` and executed by bash inside WSL, so they must keep
 LF line endings on every checkout. `.gitattributes` pins `*.sh` to `eol=lf`,

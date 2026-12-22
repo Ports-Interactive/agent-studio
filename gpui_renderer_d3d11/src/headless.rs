@@ -403,6 +403,47 @@ mod tests {
     }
 
     #[test]
+    fn colors_are_drawn_for_the_display() -> Result<()> {
+        use crate::display_colors::tests::{SHOWN, WIDE};
+
+        let mut renderer = D3D11HeadlessRenderer::new()?;
+        let mut scene = Scene::default();
+        for (at, (color, _)) in SHOWN.into_iter().enumerate() {
+            let [r, g, b] = color.map(|value| f32::from(value) / 255.0);
+            let color = gpui::Rgba { r, g, b, a: 1.0 }.into();
+            let mut quad = solid_quad(at as f32 * 16.0, 0.0, 16.0, 16.0, color);
+            // Every other one is drawn by the shader of rounded ones.
+            quad.corner_radii.top_left = ((at % 2) as f32).into();
+            scene.insert_primitive(quad);
+        }
+        scene.finish();
+        let size = device_size(SHOWN.len() as i32 * 16, 16);
+
+        let as_they_are = renderer.render_scene_to_image(&scene, size)?;
+        assert!(renderer.renderer.set_display_colors(WIDE.0));
+        assert!(!renderer.renderer.set_display_colors(WIDE.0));
+        let shown = renderer.render_scene_to_image(&scene, size)?;
+        for (at, (color, display)) in SHOWN.into_iter().enumerate() {
+            let pixel = |image: &image::RgbaImage| {
+                let [r, g, b, _] = image.get_pixel(at as u32 * 16 + 8, 8).0;
+                [r, g, b]
+            };
+            let is_near = |got: [u8; 3], want: [u8; 3]| {
+                got.iter()
+                    .zip(want)
+                    .all(|(got, want)| got.abs_diff(want) <= 1)
+            };
+            assert!(is_near(pixel(&as_they_are), color), "{color:?}");
+            assert!(
+                is_near(pixel(&shown), display),
+                "{color:?}: {:?}",
+                pixel(&shown)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn headless_renderer_captures_each_requested_size() -> Result<()> {
         let mut renderer = D3D11HeadlessRenderer::new()?;
         let mut scene = Scene::default();

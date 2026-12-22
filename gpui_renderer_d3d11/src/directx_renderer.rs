@@ -69,6 +69,7 @@ use crate::backdrop_blur::{BackdropBlurs, Frame};
 use crate::directx_atlas::DirectXAtlas;
 use crate::directx_devices::{DirectXDevices, try_to_recover_from_device_lost};
 use crate::directx_renderer::shader_resources::{ShaderModule, ShaderStage, shader_bytes};
+use crate::display_colors::DisplayColors;
 use crate::group_opacity::GroupOpacities;
 use crate::native_views::{NativeViewEraser, NativeViewPlace, NativeVisuals};
 
@@ -111,6 +112,7 @@ pub struct D3D11Renderer {
     pipelines: DirectXRenderPipelines,
     direct_composition: Option<DirectComposition>,
     font_rendering_params: FontRenderingParams,
+    display_colors: DisplayColors,
     invalidate_devices: Arc<AtomicBool>,
 
     width: u32,
@@ -291,11 +293,20 @@ impl D3D11Renderer {
             pipelines,
             direct_composition,
             font_rendering_params,
+            display_colors: DisplayColors::default(),
             invalidate_devices,
             width: 1,
             height: 1,
             skip_draws: false,
         })
+    }
+
+    /// Draws the next frames for a display whose colors come of linear sRGB through
+    /// `to_display`, a row for each of its primaries, or for one that shows sRGB as it is.
+    /// Answers whether that changes anything.
+    pub fn set_display_colors(&mut self, to_display: Option<[[f32; 3]; 3]>) -> bool {
+        let colors = DisplayColors(to_display);
+        std::mem::replace(&mut self.display_colors, colors) != colors
     }
 
     /// Returns the atlas used to store sprites for this renderer.
@@ -357,6 +368,7 @@ impl D3D11Renderer {
                 is_bgr: is_bgr as u32,
                 depth_scale,
                 _pad: [0; 2],
+                display_colors: self.display_colors.uniforms(),
             }],
         )?;
         unsafe {
@@ -501,6 +513,7 @@ impl D3D11Renderer {
             &devices.device_context,
             &devices.device,
             [self.width as f32, self.height as f32],
+            &self.display_colors,
         )
     }
 
@@ -803,6 +816,7 @@ impl D3D11Renderer {
                 sampler: &self.globals.sampler,
             },
             blur,
+            &self.display_colors,
         )
     }
 
@@ -1373,6 +1387,7 @@ struct GlobalParams {
     is_bgr: u32,
     depth_scale: f32,
     _pad: [u32; 2],
+    display_colors: [[f32; 4]; 3],
 }
 
 #[derive(Clone, Copy, Debug, Default)]

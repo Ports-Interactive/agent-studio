@@ -21,6 +21,7 @@ use crate::directx_renderer::{
     shader_resources::{ShaderModule, ShaderStage, shader_bytes},
     update_buffer,
 };
+use crate::display_colors::DisplayColors;
 
 struct Shaders {
     vertex: ID3D11VertexShader,
@@ -134,11 +135,14 @@ impl BackdropBlurs {
         context: &ID3D11DeviceContext,
         frame: Frame,
         blur: &BackdropBlur,
+        display: &DisplayColors,
     ) -> Result<()> {
         let (width, height) = (frame.viewport.Width as u32, frame.viewport.Height as u32);
-        let Some(plan) = blur.plan(width, height) else {
+        let Some(mut plan) = blur.plan(width, height) else {
             return Ok(());
         };
+        let tint = display.show(blur.tint.into());
+        plan.uniforms.tint = [tint.r, tint.g, tint.b, tint.a];
         self.pictures(device, plan.reduced)?;
         let Some((_, [first, second])) = &self.pictures else {
             return Ok(());

@@ -398,6 +398,24 @@ impl Path {
         }
     }
 
+    /// The path moved by `by`.
+    pub(crate) fn translated(&self, by: Point<Pixels>) -> Self {
+        let moved = |at: Point<f32>| point(at.x + by.x.0, at.y + by.y.0);
+        Self {
+            // The curves' other terms are relative to their ends.
+            curves: self
+                .curves
+                .iter()
+                .map(|curve| PathCurve {
+                    p0: moved(curve.p0),
+                    p1: moved(curve.p1),
+                    ..*curve
+                })
+                .collect(),
+            even_odd: self.even_odd,
+        }
+    }
+
     pub(crate) fn even_odd(&self) -> bool {
         self.even_odd
     }

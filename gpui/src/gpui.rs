@@ -33,6 +33,7 @@ mod assets;
 mod bounds_tree;
 mod color;
 mod element;
+mod element_scale;
 mod elements;
 mod executor;
 mod geometry;

@@ -5605,8 +5605,16 @@ impl Window {
     pub fn paint_path(&mut self, path: Path, color: impl Into<Background>) {
         self.invalidator.debug_assert_paint();
 
-        let scale_factor = self.scale_factor();
-        let content_mask = self.content_mask();
+        let mut path = path;
+        let mut scale_factor = self.scale_factor();
+        let mut content_mask = self.content_mask();
+        // Under `with_scale` a path is binned at the size it is shown at.
+        if let Some(scale) = self.next_frame.scene.element_scale {
+            let offset = scale.path_offset(scale_factor);
+            path = path.translated(offset);
+            content_mask.bounds.origin += offset;
+            scale_factor *= scale.scale;
+        }
         let opacity = self.element_opacity();
         let color: Background = color.into();
         self.next_frame.scene.insert_primitive(PaintedPath::new(
@@ -5680,8 +5688,16 @@ impl Window {
         self.invalidator.debug_assert_paint();
 
         let element_opacity = self.element_opacity();
-        let scale_factor = self.scale_factor();
-        let glyph_origin = origin.scale(scale_factor);
+        // Under `with_scale` a glyph is rasterized at the size it is shown at, as a browser draws
+        // scaled text again: stretching its raster would tear ClearType's subpixels apart and
+        // sample its neighbors in the atlas.
+        let scale = self.next_frame.scene.element_scale;
+        let mut scale_factor = self.scale_factor();
+        let mut glyph_origin = origin.scale(scale_factor);
+        if let Some(scale) = scale {
+            glyph_origin = scale.point(glyph_origin);
+            scale_factor *= scale.scale;
+        }
 
         let quantized_origin = Point::new(
             round_half_toward_zero(glyph_origin.x.0 * SUBPIXEL_VARIANTS_X as f32)
@@ -5715,29 +5731,34 @@ impl Window {
                 origin: integer_origin + raster_bounds.origin.map(Into::into),
                 size: tile.bounds.size.map(Into::into),
             };
-            let content_mask = self.snapped_content_mask();
-
-            if subpixel_rendering {
-                self.next_frame.scene.insert_primitive(SubpixelSprite {
-                    order: 0,
-                    pad: 0,
-                    bounds,
-                    content_mask,
-                    color: color.opacity(element_opacity),
-                    tile,
-                    transformation: TransformationMatrix::unit(),
-                });
-            } else {
-                self.next_frame.scene.insert_primitive(MonochromeSprite {
-                    order: 0,
-                    animation: SpriteAnimationId::NONE,
-                    bounds,
-                    content_mask,
-                    color: color.opacity(element_opacity),
-                    tile,
-                    transformation: TransformationMatrix::unit(),
-                });
+            let mut content_mask = self.snapped_content_mask();
+            if let Some(scale) = scale {
+                content_mask = scale.mask(content_mask);
             }
+
+            self.without_scale(|window| {
+                if subpixel_rendering {
+                    window.next_frame.scene.insert_primitive(SubpixelSprite {
+                        order: 0,
+                        pad: 0,
+                        bounds,
+                        content_mask,
+                        color: color.opacity(element_opacity),
+                        tile,
+                        transformation: TransformationMatrix::unit(),
+                    });
+                } else {
+                    window.next_frame.scene.insert_primitive(MonochromeSprite {
+                        order: 0,
+                        animation: SpriteAnimationId::NONE,
+                        bounds,
+                        content_mask,
+                        color: color.opacity(element_opacity),
+                        tile,
+                        transformation: TransformationMatrix::unit(),
+                    });
+                }
+            });
         }
         Ok(())
     }
@@ -5780,8 +5801,13 @@ impl Window {
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
-        let scale_factor = self.scale_factor();
-        let glyph_origin = origin.scale(scale_factor);
+        let scale = self.next_frame.scene.element_scale;
+        let mut scale_factor = self.scale_factor();
+        let mut glyph_origin = origin.scale(scale_factor);
+        if let Some(scale) = scale {
+            glyph_origin = scale.point(glyph_origin);
+            scale_factor *= scale.scale;
+        }
         let integer_origin = glyph_origin.map(|c| ScaledPixels(round_half_toward_zero(c.0)));
         let params = RenderGlyphParams {
             font_id,
@@ -5802,18 +5828,23 @@ impl Window {
                 origin: integer_origin + raster_bounds.origin.map(Into::into),
                 size: tile.bounds.size.map(Into::into),
             };
-            let content_mask = self.snapped_content_mask();
+            let mut content_mask = self.snapped_content_mask();
+            if let Some(scale) = scale {
+                content_mask = scale.mask(content_mask);
+            }
             let opacity = self.element_opacity();
 
-            self.next_frame.scene.insert_primitive(PolychromeSprite {
-                order: 0,
-                pad: 0,
-                grayscale: false.into(),
-                bounds,
-                corner_radii: Default::default(),
-                content_mask,
-                tile,
-                opacity,
+            self.without_scale(|window| {
+                window.next_frame.scene.insert_primitive(PolychromeSprite {
+                    order: 0,
+                    pad: 0,
+                    grayscale: false.into(),
+                    bounds,
+                    corner_radii: Default::default(),
+                    content_mask,
+                    tile,
+                    opacity,
+                });
             });
         }
         Ok(())

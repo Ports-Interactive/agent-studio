@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, HitboxId, Hsla,
     NativeViewId, Path, PathTiles, Pixels, Point, Radians, ScaledPixels, Size, TimedTransformation,
-    bounds_tree::BoundsTree,
+    bounds_tree::BoundsTree, element_scale::ElementScale,
 };
 use smallvec::SmallVec;
 use std::{
@@ -65,6 +65,10 @@ pub struct Scene {
     pub surfaces: Vec<PaintSurface>,
     pub native_views: Vec<PaintNativeView>,
     animations: Vec<SpriteAnimation>,
+    /// Scales what is inserted while it is set (`Window::with_scale`).
+    pub(crate) element_scale: Option<ElementScale>,
+    /// Set while the last frame's primitives, which were scaled then, are inserted again.
+    replaying: bool,
 }
 
 #[expect(missing_docs)]
@@ -84,6 +88,8 @@ impl Scene {
         self.surfaces.clear();
         self.native_views.clear();
         self.animations.clear();
+        self.element_scale = None;
+        self.replaying = false;
     }
 
     /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
@@ -223,6 +229,10 @@ impl Scene {
 
     /// Returns whether the primitive was kept, rather than clipped away.
     fn try_insert_primitive(&mut self, primitive: Primitive) -> bool {
+        let primitive = match self.element_scale {
+            Some(scale) if !self.replaying => scale.apply(primitive),
+            _ => primitive,
+        };
         let clipped_bounds = primitive.clipped_bounds();
         if clipped_bounds.is_empty() {
             return false;
@@ -284,6 +294,12 @@ impl Scene {
     }
 
     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
+        let replaying = std::mem::replace(&mut self.replaying, true);
+        self.replay_operations(range, prev_scene);
+        self.replaying = replaying;
+    }
+
+    fn replay_operations(&mut self, range: Range<usize>, prev_scene: &Scene) {
         for operation in &prev_scene.paint_operations[range] {
             match operation {
                 PaintOperation::Primitive(primitive) => {

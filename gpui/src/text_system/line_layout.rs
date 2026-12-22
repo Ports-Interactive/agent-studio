@@ -16,6 +16,10 @@ use std::{
 
 use super::LineWrapper;
 
+/// How much narrower than its text a line's room may be and still show it whole: layout keeps
+/// lengths in fractions of a pixel, so text can come back a hair short of the width it measured.
+pub(crate) const SHORT: Pixels = Pixels(1.0 / 1024.0);
+
 /// A laid out and styled line of text
 #[derive(Default, Debug)]
 pub struct LineLayout {
@@ -448,7 +452,7 @@ impl LineLayout {
             let next_x = glyphs.peek().map_or(self.width, |(_, _, x)| *x);
             let width = next_x - last_boundary_x;
 
-            if width > wrap_width && boundary > last_boundary {
+            if width > wrap_width + SHORT && boundary > last_boundary {
                 // When used line_clamp, we should limit the number of lines.
                 if let Some(max_lines) = max_lines
                     && boundaries.len() >= max_lines.saturating_sub(1)

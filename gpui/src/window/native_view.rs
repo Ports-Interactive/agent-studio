@@ -29,7 +29,8 @@ impl NativeViewId {
 
 /// A view owned by the platform's UI toolkit, shown inside a GPUI window.
 ///
-/// Only macOS shows native views so far, where the view is an `NSView`.
+/// macOS and Windows show native views: an `NSView` there, and here what draws
+/// into a DirectComposition visual (`gpui_platform_windows::WindowsNativeView`).
 /// [`NativeView::new`] fails on every other platform.
 ///
 /// The view is composited beneath the window's GPUI content and shows through
@@ -46,7 +47,8 @@ impl NativeViewId {
 /// mouse press there before the view is, and keeps the press, and the drag and
 /// release that follow it, by stopping its propagation or preventing its
 /// default. Otherwise it shares the press with the view, as it would with an
-/// element behind it. It hears no mouse moves or scrolling over the view. The
+/// element behind it. It hears no mouse moves or scrolling over the view, but
+/// for scrolling the view leaves, which goes on to what holds the view. The
 /// window's own content is still told of a mouse press on the view, as a press
 /// outside every element behind it. An element behind the view hears
 /// no mouse moves while the pointer is over it, so follow a drag that can cross
@@ -95,13 +97,14 @@ impl NativeView {
     /// # Errors
     ///
     /// Fails on platforms that cannot composite native views, which is every
-    /// platform but macOS for now.
+    /// platform but macOS and Windows for now, and on Windows without
+    /// DirectComposition.
     ///
     /// # Safety
     ///
     /// `view` must point to a live view of the kind the window's platform
     /// embeds, which is an `NSView` on macOS, and that view must not be in
-    /// another view hierarchy.
+    /// another view hierarchy, or an `Rc<dyn WindowsNativeView>` on Windows.
     ///
     /// GPUI retains the view and puts it inside a view of its own, until the
     /// last clone of the returned handle is dropped. Until then GPUI decides the
@@ -241,8 +244,9 @@ impl Element for NativeViewElement {
                 .any(|hitbox| hitbox.id == shown)
         });
         let shows_view = is_visible && !is_shown_elsewhere;
+        // Scrolling only gets here once the view has left it to what holds it.
         let behavior = if shows_view {
-            HitboxBehavior::BlockMouse
+            HitboxBehavior::BlockMouseExceptScroll
         } else {
             HitboxBehavior::Normal
         };

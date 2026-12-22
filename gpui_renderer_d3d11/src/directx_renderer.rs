@@ -9,10 +9,10 @@ use std::{
 
 use anyhow::{Context, Result};
 use gpui::{
-    AtlasTextureId, BackdropBlur, DevicePixels, GpuSpecs, MonochromeSprite, PaintSurface,
-    PaintedPath, PathCurve, PathPaint, PathTile, PlatformAtlas, PolychromeSprite, PrimitiveBatch,
-    Quad, Scene, Shadow, Size, SubpixelSprite, Underline, WindowBackgroundAppearance, quad_depth,
-    quad_depth_scale,
+    AtlasTextureId, BackdropBlur, DevicePixels, GpuSpecs, MonochromeSprite, NativeViewId,
+    PaintNativeView, PaintSurface, PaintedPath, PathCurve, PathPaint, PathTile, PlatformAtlas,
+    PolychromeSprite, PrimitiveBatch, Quad, Scene, Shadow, Size, SubpixelSprite, Underline,
+    WindowBackgroundAppearance, quad_depth, quad_depth_scale,
 };
 use gpui_util::ResultExt;
 #[cfg(feature = "test-support")]
@@ -69,6 +69,7 @@ use crate::backdrop_blur::{BackdropBlurs, Frame};
 use crate::directx_atlas::DirectXAtlas;
 use crate::directx_devices::{DirectXDevices, try_to_recover_from_device_lost};
 use crate::directx_renderer::shader_resources::{ShaderModule, ShaderStage, shader_bytes};
+use crate::native_views::{NativeViewEraser, NativeViewPlace, NativeVisuals};
 
 pub(crate) const RENDER_TARGET_FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
 const MAX_INSTANCE_BUFFER_SIZE: usize = 256 * 1024 * 1024;
@@ -133,6 +134,7 @@ struct DirectXRenderPipelines {
     subpixel_sprites: PipelineState<SubpixelSprite>,
     poly_sprites: PipelineState<PolychromeSprite>,
     backdrop_blurs: BackdropBlurs,
+    native_view_eraser: NativeViewEraser,
 }
 
 struct DirectXGlobalElements {
@@ -159,7 +161,10 @@ impl Drop for Annotation<'_> {
 struct DirectComposition {
     comp_device: IDCompositionDevice,
     comp_target: IDCompositionTarget,
+    /// Holds the native views' visuals and, over them, the frame's.
+    root_visual: IDCompositionVisual,
     comp_visual: IDCompositionVisual,
+    native_visuals: NativeVisuals,
 }
 
 impl DirectXRendererDevices {
@@ -412,7 +417,55 @@ impl D3D11Renderer {
             return Ok(());
         }
         self.render(scene, background_appearance)?;
-        self.present()
+        self.present()?;
+        self.follow_native_views(scene)
+    }
+
+    /// Shows the native views where the frame just presented has them.
+    fn follow_native_views(&mut self, scene: &Scene) -> Result<()> {
+        let (Some(composition), Some(devices)) = (&mut self.direct_composition, &self.devices)
+        else {
+            return Ok(());
+        };
+        composition.native_visuals.follow(
+            scene,
+            &devices.device_context,
+            &devices.device,
+            [self.width as f32, self.height as f32],
+        )
+    }
+
+    /// Makes a DirectComposition visual for a native view to draw into, beneath the window's
+    /// content: hidden until a frame shows the view, and gone once the view is detached or the
+    /// graphics device is lost, after which the view needs another.
+    pub fn attach_native_view(&mut self, id: NativeViewId) -> Result<IDCompositionVisual> {
+        self.direct_composition
+            .as_mut()
+            .context("native views need DirectComposition")?
+            .native_visuals
+            .attach(id)
+    }
+
+    /// Takes a native view's visual out of the window.
+    pub fn detach_native_view(&mut self, id: NativeViewId) -> Result<()> {
+        match &mut self.direct_composition {
+            Some(composition) => composition.native_visuals.detach(id),
+            None => Ok(()),
+        }
+    }
+
+    /// Shows what a native view changed of its visual, such as the content it draws into it, which
+    /// otherwise waits for a frame that moves a view.
+    pub fn commit_native_views(&self) -> Result<()> {
+        match &self.direct_composition {
+            Some(composition) => composition.native_visuals.commit(),
+            None => Ok(()),
+        }
+    }
+
+    /// Where the last frame showed a native view, if it did.
+    pub fn native_view_place(&self, id: NativeViewId) -> Option<NativeViewPlace> {
+        self.direct_composition.as_ref()?.native_visuals.place(id)
     }
 
     /// Clear the render target for `background_appearance` and encode every
@@ -502,8 +555,12 @@ impl D3D11Renderer {
                     self.draw_polychrome_sprites(texture_id, range.start, range.len())
                 }
                 PrimitiveBatch::Surfaces(range) => self.draw_surfaces(&scene.surfaces[range]),
-                // Native views are only composited on macOS.
-                PrimitiveBatch::NativeViews(_) => Ok(()),
+                PrimitiveBatch::NativeViews(range) => scene.native_views[range]
+                    .iter()
+                    .try_for_each(|view| {
+                        self.erase_for_native_view(view)?;
+                        draw_opaque_stretch(self)
+                    }),
                 PrimitiveBatch::BackdropBlurs(range) => scene.backdrop_blurs[range]
                     .iter()
                     .try_for_each(|blur| {
@@ -623,6 +680,21 @@ impl D3D11Renderer {
                 .RSSetViewports(Some(slice::from_ref(&viewport)))
         };
         Ok(())
+    }
+
+    /// Clears the frame where a native view attached to the window shows through it.
+    fn erase_for_native_view(&self, view: &PaintNativeView) -> Result<()> {
+        let is_attached = self
+            .direct_composition
+            .as_ref()
+            .is_some_and(|composition| composition.native_visuals.contains(view.id));
+        if !is_attached {
+            return Ok(());
+        }
+        let devices = self.devices.as_ref().context("devices missing")?;
+        self.pipelines
+            .native_view_eraser
+            .erase(&devices.device_context, view)
     }
 
     fn draw_backdrop_blur(&mut self, blur: &BackdropBlur) -> Result<()> {
@@ -1120,6 +1192,7 @@ impl DirectXRenderPipelines {
             subpixel_sprites,
             poly_sprites,
             backdrop_blurs: BackdropBlurs::new(device)?,
+            native_view_eraser: NativeViewEraser::new(device)?,
         })
     }
 }
@@ -1128,19 +1201,24 @@ impl DirectComposition {
     pub fn new(dxgi_device: &IDXGIDevice, hwnd: HWND) -> Result<Self> {
         let comp_device = get_comp_device(dxgi_device)?;
         let comp_target = unsafe { comp_device.CreateTargetForHwnd(hwnd, false) }?;
+        let root_visual = unsafe { comp_device.CreateVisual() }?;
         let comp_visual = unsafe { comp_device.CreateVisual() }?;
+        unsafe { root_visual.AddVisual(&comp_visual, true, None::<&IDCompositionVisual>)? };
+        let native_visuals = NativeVisuals::new(&comp_device, &root_visual, &comp_visual)?;
 
         Ok(Self {
             comp_device,
             comp_target,
+            root_visual,
             comp_visual,
+            native_visuals,
         })
     }
 
     pub fn set_swap_chain(&self, swap_chain: &IDXGISwapChain1) -> Result<()> {
         unsafe {
             self.comp_visual.SetContent(swap_chain)?;
-            self.comp_target.SetRoot(&self.comp_visual)?;
+            self.comp_target.SetRoot(&self.root_visual)?;
             self.comp_device.Commit()?;
         }
         Ok(())
@@ -1420,12 +1498,17 @@ impl OpaqueQuadPipeline {
 }
 
 /// The scene's quads in the stretches their opaque ones are drawn in: up to the first primitive
-/// that reads the frame, from there to the next, and so on. Within one draw order quads come first.
+/// that reads or clears the frame, from there to the next, and so on. Within one draw order quads
+/// come first, then native views, then blurs.
 fn opaque_stretches(scene: &Scene) -> Vec<Range<usize>> {
-    let mut stretches = Vec::with_capacity(scene.backdrop_blurs.len() + 1);
+    let views = scene.native_views.iter().map(|view| view.order);
+    let blurs = scene.backdrop_blurs.iter().map(|blur| blur.order);
+    let mut orders: Vec<_> = views.chain(blurs).collect();
+    orders.sort_unstable();
+    let mut stretches = Vec::with_capacity(orders.len() + 1);
     let mut start = 0;
-    for blur in &scene.backdrop_blurs {
-        let end = scene.quads.partition_point(|quad| quad.order <= blur.order);
+    for order in orders {
+        let end = scene.quads.partition_point(|quad| quad.order <= order);
         stretches.push(start..end);
         start = end;
     }
@@ -1861,6 +1944,7 @@ pub(crate) mod shader_resources {
         BackdropReduce,
         BackdropBlur,
         BackdropComposite,
+        NativeViewErase,
     }
 
     #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -1922,6 +2006,12 @@ pub(crate) mod shader_resources {
             }
             (ShaderModule::BackdropComposite, ShaderStage::Fragment) => {
                 compiled_shader!("backdrop_composite_ps")
+            }
+            (ShaderModule::NativeViewErase, ShaderStage::Vertex) => {
+                compiled_shader!("native_view_erase_vs")
+            }
+            (ShaderModule::NativeViewErase, ShaderStage::Fragment) => {
+                compiled_shader!("native_view_erase_ps")
             }
         };
         // The build script emits empty placeholders when it cannot run fxc.exe.

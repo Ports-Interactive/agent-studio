@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const SHADER_MODULES: [&str; 11] = [
+const SHADER_MODULES: [&str; 12] = [
     "quad",
     "opaque_quad",
     "shadow",
@@ -17,12 +17,15 @@ const SHADER_MODULES: [&str; 11] = [
     "backdrop_reduce",
     "backdrop_blur",
     "backdrop_composite",
+    "native_view_erase",
 ];
 
 /// The file a module's entry points are in.
 fn shader_file(module: &str) -> &'static str {
     if module.starts_with("backdrop_") {
         "backdrop_blur.hlsl"
+    } else if module.starts_with("native_view_") {
+        "native_views.hlsl"
     } else {
         "shaders.hlsl"
     }
@@ -45,6 +48,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/shaders.hlsl");
     println!("cargo:rerun-if-changed=src/backdrop_blur.hlsl");
+    println!("cargo:rerun-if-changed=src/native_views.hlsl");
     println!("cargo:rerun-if-env-changed=GPUI_FXC_PATH");
     println!("cargo:rerun-if-env-changed=GPUI_SHADERS_DIR");
 

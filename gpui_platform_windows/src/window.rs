@@ -30,6 +30,7 @@ use windows::{
 
 use crate::direct_manipulation::DirectManipulationHandler;
 use crate::graphics::{GraphicsRenderer, GraphicsSession};
+use crate::native_view::{NativeViews, WindowsNativeView};
 use crate::*;
 use gpui::*;
 
@@ -91,10 +92,13 @@ pub struct WindowsWindowState {
     hwnd: HWND,
     pub(crate) a11y: RefCell<Option<A11yState>>,
     pub mouse_position: Cell<Point<Pixels>>,
+    pub(crate) native_views: NativeViews,
+    /// The mouse buttons held when the last mouse message came, as `MK_` flags.
+    pub(crate) native_view_buttons: Cell<u32>,
 }
 
 pub(crate) struct WindowsWindowInner {
-    hwnd: HWND,
+    pub(crate) hwnd: HWND,
     platform: Weak<WindowsPlatformInner>,
     pub(crate) destroyed: Cell<bool>,
     pub(crate) dialog_owner: Rc<crate::dialog::DialogOwner>,
@@ -195,6 +199,8 @@ impl WindowsWindowState {
             direct_manipulation,
             a11y: RefCell::new(None),
             mouse_position: Cell::new(Point::default()),
+            native_views: NativeViews::default(),
+            native_view_buttons: Cell::new(0),
         })
     }
 
@@ -1061,12 +1067,42 @@ impl PlatformWindow for WindowsWindow {
             .set(Some(callback));
     }
 
+    unsafe fn attach_native_view(
+        &self,
+        id: NativeViewId,
+        view: std::ptr::NonNull<std::ffi::c_void>,
+    ) -> Option<Box<dyn std::any::Any>> {
+        // SAFETY: the caller hands over the address of an `Rc<dyn WindowsNativeView>`.
+        let view = unsafe { view.cast::<Rc<dyn WindowsNativeView>>().as_ref() }.clone();
+        self.inner.attach_native_view(id, view).log_err()
+    }
+
+    fn set_focused_native_view(&self, id: Option<NativeViewId>) {
+        self.inner.focus_native_view(id);
+    }
+
+    fn on_hit_test_native_view(
+        &self,
+        callback: Box<dyn FnMut(Point<Pixels>) -> Option<NativeViewId>>,
+    ) {
+        self.state.native_views.hit_test.set(Some(callback));
+    }
+
+    fn on_native_view_focused(&self, callback: Box<dyn FnMut(NativeViewId)>) {
+        self.state.native_views.view_focused.set(Some(callback));
+    }
+
+    fn on_key_down_before_native_view(&self, callback: Box<dyn FnMut(KeyDownEvent) -> bool>) {
+        self.state.native_views.key_down_before.set(Some(callback));
+    }
+
     fn draw(&self, scene: &Scene) {
         self.state
             .renderer
             .borrow_mut()
             .draw(scene, self.state.background_appearance.get())
             .log_err();
+        self.inner.tell_native_views_placed();
     }
 
     #[cfg(feature = "test-support")]

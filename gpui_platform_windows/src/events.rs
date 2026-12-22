@@ -87,6 +87,12 @@ impl WindowsWindowInner {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
+        let native_view = self.native_view_event(handle, msg, wparam, lparam);
+        if let Some(event) = &native_view
+            && self.turn_wheel_over_native_view(event)
+        {
+            return LRESULT(0);
+        }
         let handled = match msg {
             // `DefWindowProc` answers `MA_NOACTIVATE` for a left click on `HTCAPTION`.
             // The activation is only triggered when `DefWindowProc` handles the following `WM_NCLBUTTONDOWN`.
@@ -96,6 +102,10 @@ impl WindowsWindowInner {
             // So, let's eagerly activate the window.
             WM_MOUSEACTIVATE => Some(MA_ACTIVATE as isize),
             WM_ACTIVATE => self.handle_activate_msg(wparam),
+            WM_SETFOCUS => {
+                self.give_native_view_keyboard_input();
+                None
+            }
             WM_CREATE => self.handle_create_msg(handle),
             WM_MOVE => self.handle_move_msg(handle, lparam),
             WM_SIZE => self.handle_size_msg(wparam, lparam),
@@ -167,6 +177,9 @@ impl WindowsWindowInner {
             WM_GPUI_GPU_DEVICE_LOST => self.handle_gpui_events(handle, msg, wparam, lparam),
             _ => None,
         };
+        if let Some(event) = native_view {
+            self.tell_native_view(event, handled == Some(0));
+        }
         if let Some(n) = handled {
             LRESULT(n)
         } else {
@@ -1188,7 +1201,9 @@ impl WindowsWindowInner {
             Some(HCURSOR(lparam.0 as _))
         });
 
-        if had_cursor != self.state.current_cursor.get().is_some() {
+        if had_cursor != self.state.current_cursor.get().is_some()
+            && !self.state.native_view_has_pointer()
+        {
             unsafe { SetCursor(self.state.current_cursor.get()) };
         }
 
@@ -1210,6 +1225,9 @@ impl WindowsWindowInner {
             )
         {
             return None;
+        }
+        if self.show_native_view_cursor() {
+            return Some(1);
         }
         let cursor = if self.state.cursor_visible.load(Ordering::Relaxed) {
             self.state.current_cursor.get()
@@ -1357,6 +1375,7 @@ impl WindowsWindowInner {
         if let Err(err) = graphics.recover_renderer(&mut self.state.renderer.borrow_mut()) {
             panic!("Device lost: {err}");
         }
+        self.attach_native_views_again();
         // Make sure the first `draw_window` after recovery (whether it comes
         // from the forced WM_GPUI_FORCE_UPDATE_WINDOW or a stray WM_PAINT in
         // between) is treated as a forced render so it both clears
@@ -1366,7 +1385,11 @@ impl WindowsWindowInner {
     }
 
     fn handle_dm_pointer_hit_test(&self, wparam: WPARAM) -> Option<isize> {
-        self.state.direct_manipulation.on_pointer_hit_test(wparam);
+        // Over a native view a touchpad's pan is left to Windows, which tells of it in turns of
+        // the wheel, as the view takes them.
+        if !self.state.native_view_has_pointer() {
+            self.state.direct_manipulation.on_pointer_hit_test(wparam);
+        }
         None
     }
 
@@ -1540,7 +1563,7 @@ impl Drop for ImeContext {
     }
 }
 
-fn handle_key_event<F>(
+pub(crate) fn handle_key_event<F>(
     wparam: WPARAM,
     lparam: LPARAM,
     state: &WindowsWindowState,

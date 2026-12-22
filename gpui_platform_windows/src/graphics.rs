@@ -1,18 +1,21 @@
 #[cfg(feature = "d3d11")]
 pub(crate) use gpui_renderer_d3d11::{
-    D3D11Renderer as GraphicsRenderer, D3D11Session as GraphicsSession,
+    D3D11Renderer as GraphicsRenderer, D3D11Session as GraphicsSession, NativeViewPlace,
 };
 
 #[cfg(not(feature = "d3d11"))]
-pub(crate) use unavailable::{GraphicsRenderer, GraphicsSession};
+pub(crate) use unavailable::{GraphicsRenderer, GraphicsSession, NativeViewPlace};
 
 #[cfg(not(feature = "d3d11"))]
 mod unavailable {
     use std::sync::Arc;
 
     use anyhow::Result;
-    use gpui::{DevicePixels, GpuSpecs, PlatformAtlas, Scene, Size, WindowBackgroundAppearance};
-    use windows::Win32::Foundation::HWND;
+    use gpui::{
+        DevicePixels, GpuSpecs, NativeViewId, PlatformAtlas, Scene, Size,
+        WindowBackgroundAppearance,
+    };
+    use windows::Win32::{Foundation::HWND, Graphics::DirectComposition::IDCompositionVisual};
 
     #[derive(Clone, Copy)]
     pub(crate) enum GraphicsSession {}
@@ -42,6 +45,12 @@ mod unavailable {
         }
     }
 
+    #[derive(Clone, Copy, PartialEq)]
+    pub(crate) struct NativeViewPlace {
+        pub origin: [f32; 2],
+        pub size: [f32; 2],
+    }
+
     pub(crate) enum GraphicsRenderer {}
 
     impl GraphicsRenderer {
@@ -67,6 +76,25 @@ mod unavailable {
             _scene: &Scene,
             _background_appearance: WindowBackgroundAppearance,
         ) -> Result<image::RgbaImage> {
+            match *self {}
+        }
+
+        pub(crate) fn attach_native_view(
+            &mut self,
+            _id: NativeViewId,
+        ) -> Result<IDCompositionVisual> {
+            match *self {}
+        }
+
+        pub(crate) fn detach_native_view(&mut self, _id: NativeViewId) -> Result<()> {
+            match *self {}
+        }
+
+        pub(crate) fn native_view_place(&self, _id: NativeViewId) -> Option<NativeViewPlace> {
+            match *self {}
+        }
+
+        pub(crate) fn commit_native_views(&self) -> Result<()> {
             match *self {}
         }
 

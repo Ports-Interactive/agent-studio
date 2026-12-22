@@ -237,7 +237,7 @@ fn blend_state(device: &ID3D11Device, covers: bool) -> Result<ID3D11BlendState> 
 }
 
 /// Neither tests nor writes depth.
-fn no_depth_state(device: &ID3D11Device) -> Result<ID3D11DepthStencilState> {
+pub(crate) fn no_depth_state(device: &ID3D11Device) -> Result<ID3D11DepthStencilState> {
     let desc = D3D11_DEPTH_STENCIL_DESC {
         DepthEnable: false.into(),
         DepthWriteMask: D3D11_DEPTH_WRITE_MASK_ZERO,

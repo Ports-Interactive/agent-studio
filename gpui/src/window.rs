@@ -71,6 +71,7 @@ use std::{
 use uuid::Uuid;
 
 pub(crate) mod a11y;
+pub(crate) mod content_zoom;
 mod native_view;
 mod prompts;
 
@@ -1566,6 +1567,8 @@ pub struct Window {
     modifiers: Modifiers,
     capslock: Capslock,
     scale_factor: f32,
+    /// How much larger than usual the window shows what it holds (`content_zoom.rs`).
+    content_zoom: f32,
     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
     appearance: WindowAppearance,
     pub(crate) appearance_observers: SingleSubscriberSet<AnyObserver>,
@@ -2583,7 +2586,10 @@ impl Window {
             let mut cx = cx.to_async();
             Box::new(move |event| {
                 handle
-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
+                    .update(&mut cx, |_, window, cx| {
+                        let event = content_zoom::input(event, window.content_zoom);
+                        window.dispatch_event(event, cx)
+                    })
                     .with_context(|| {
                         format!("dispatching input for window {:?}", handle.window_id())
                     })
@@ -2620,7 +2626,10 @@ impl Window {
                 // updated, in which case the event stays with GPUI.
                 handle
                     .update(&mut cx, |_, window, _| {
-                        window.hit_test_native_view(position)
+                        window.hit_test_native_view(content_zoom::position(
+                            position,
+                            window.content_zoom,
+                        ))
                     })
                     .ok()
                     .flatten()
@@ -2770,6 +2779,7 @@ impl Window {
             modifiers,
             capslock,
             scale_factor,
+            content_zoom: 1.0,
             bounds_observers: SingleSubscriberSet::new(),
             appearance,
             appearance_observers: SingleSubscriberSet::new(),
@@ -3453,16 +3463,17 @@ impl Window {
     /// the platform window, then notifies observers. Normally called automatically
     /// by the platform's resize callback, but exposed publicly for test infrastructure.
     pub fn bounds_changed(&mut self, cx: &mut App) {
-        let scale_factor = self.platform_window.scale_factor();
+        let zoom = self.content_zoom;
+        let scale_factor = self.platform_window.scale_factor() * zoom;
         if self.scale_factor != scale_factor {
             self.scale_factor = scale_factor;
             if let Some(layout_engine) = self.layout_engine.as_mut() {
                 layout_engine.clear_layout_cache();
             }
         }
-        self.viewport_size = self.platform_window.content_size();
+        self.viewport_size = self.platform_window.content_size().map(|side| side / zoom);
         cx.sync_window_update_display(self);
-        self.mouse_position = self.platform_window.mouse_position();
+        self.mouse_position = content_zoom::position(self.platform_window.mouse_position(), zoom);
 
         self.refresh();
 
@@ -3625,7 +3636,10 @@ impl Window {
     /// During drawing this is a consistent frame snapshot. Outside drawing it
     /// reflects the latest platform sample, not a synchronous geometry query.
     pub fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
-        self.platform_window.visual_viewport_bounds()
+        content_zoom::platform_bounds(
+            self.platform_window.visual_viewport_bounds(),
+            1.0 / self.content_zoom,
+        )
     }
 
     /// Returns a conservative rectangle avoiding platform-known obscured content.
@@ -3686,7 +3700,8 @@ impl Window {
 
     /// Opens the native title bar context menu, useful when implementing client side decorations (Wayland and X11)
     pub fn show_window_menu(&self, position: Point<Pixels>) {
-        self.platform_window.show_window_menu(position)
+        self.platform_window
+            .show_window_menu(position.map(|value| value * self.content_zoom))
     }
 
     /// Handle window movement for Linux and macOS.
@@ -7720,7 +7735,12 @@ impl Window {
         self.on_next_frame(|window, cx| {
             if let Some(mut input_handler) = window.platform_window.take_input_handler() {
                 if let Some(bounds) = input_handler.selected_bounds(window, cx) {
-                    window.platform_window.update_ime_position(bounds);
+                    window
+                        .platform_window
+                        .update_ime_position(content_zoom::platform_bounds(
+                            bounds,
+                            window.content_zoom,
+                        ));
                 }
                 window.platform_window.set_input_handler(input_handler);
             }

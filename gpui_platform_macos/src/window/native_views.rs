@@ -15,8 +15,8 @@ use super::{
 };
 use crate::events::platform_input_from_native;
 use gpui::{
-    Bounds, KeyDownEvent, ModifiersChangedEvent, NativeViewId, Pixels, PlatformInput, Point, Rgba,
-    ScaledPixels, Scene, WindowBackgroundAppearance,
+    Bounds, Corners, KeyDownEvent, ModifiersChangedEvent, NativeViewId, Pixels, PlatformInput,
+    Point, Rgba, ScaledPixels, Scene, WindowBackgroundAppearance,
 };
 use objc2::{
     class, msg_send,
@@ -103,14 +103,19 @@ struct Placement {
     container: [f64; 4],
     /// The whole view, in its container.
     view: [f64; 4],
+    /// The radii, in points, of the container's top left, top right, bottom
+    /// right and bottom left corners. A corner is the view's own, and round,
+    /// only where the clip leaves it.
+    corner_radii: [f64; 4],
 }
 
 impl Placement {
-    /// Places a view with the given bounds and clip, both in device pixels
-    /// from the top left of the GPUI view, whose frame is `gpui_frame`.
+    /// Places a view with the given bounds, corners and clip, all in device
+    /// pixels from the top left of the GPUI view, whose frame is `gpui_frame`.
     /// Returns `None` if the clip leaves none of the view visible.
     fn new(
         bounds: Bounds<ScaledPixels>,
+        corner_radii: Corners<ScaledPixels>,
         content_mask: Bounds<ScaledPixels>,
         scale_factor: f64,
         gpui_frame: [f64; 4],
@@ -119,10 +124,10 @@ impl Placement {
         if visible.is_empty() {
             return None;
         }
+        let to_points = |value: ScaledPixels| f64::from(value) / scale_factor;
         // AppKit measures from the bottom left of the enclosing view.
         let to_frame = |bounds: Bounds<ScaledPixels>| {
             let [gpui_x, gpui_y, _, gpui_height] = gpui_frame;
-            let to_points = |value: ScaledPixels| f64::from(value) / scale_factor;
             let height = to_points(bounds.size.height);
             [
                 gpui_x + to_points(bounds.origin.x),
@@ -133,10 +138,46 @@ impl Placement {
         };
         let container = to_frame(visible);
         let [x, y, width, height] = to_frame(bounds);
+        let (left, right) = (
+            visible.left() == bounds.left(),
+            visible.right() == bounds.right(),
+        );
+        let (top, bottom) = (
+            visible.top() == bounds.top(),
+            visible.bottom() == bounds.bottom(),
+        );
+        let radius = |is_own: bool, radius| if is_own { to_points(radius) } else { 0. };
         Some(Self {
             container,
             view: [x - container[0], y - container[1], width, height],
+            corner_radii: [
+                radius(top && left, corner_radii.top_left),
+                radius(top && right, corner_radii.top_right),
+                radius(bottom && right, corner_radii.bottom_right),
+                radius(bottom && left, corner_radii.bottom_left),
+            ],
         })
+    }
+
+    /// The radius a layer rounds the container's corners by, and a
+    /// `CACornerMask` of those it rounds.
+    ///
+    /// A layer has one radius for all of them, so where they differ it takes
+    /// the smallest, which cuts nothing off that shows through the frame. The
+    /// frame, in front of the view, rounds each corner by its own.
+    fn layer_corners(&self) -> (f64, usize) {
+        // AppKit's y axis points up, so a layer's MaxY corners are the upper ones.
+        const MIN_X_MIN_Y: usize = 1 << 0;
+        const MAX_X_MIN_Y: usize = 1 << 1;
+        const MIN_X_MAX_Y: usize = 1 << 2;
+        const MAX_X_MAX_Y: usize = 1 << 3;
+        let corners = [MIN_X_MAX_Y, MAX_X_MAX_Y, MAX_X_MIN_Y, MIN_X_MIN_Y];
+        self.corner_radii
+            .into_iter()
+            .zip(corners)
+            .filter(|(radius, _)| *radius > 0.)
+            .reduce(|(smallest, mask), (radius, corner)| (smallest.min(radius), mask | corner))
+            .unwrap_or_default()
     }
 }
 
@@ -403,6 +444,7 @@ pub(super) fn plan_layout(state: &MacWindowState, scene: &Scene) -> Layout {
             .and_then(|native_view| {
                 Placement::new(
                     native_view.bounds,
+                    native_view.corner_radii,
                     native_view.content_mask.bounds,
                     scale_factor,
                     gpui_frame,
@@ -485,6 +527,7 @@ pub(super) fn apply_layout(window_state: &Rc<Mutex<MacWindowState>>, layout: Lay
             Some(placement) => {
                 container.setFrame(to_rect(placement.container));
                 view.setFrame(to_rect(placement.view));
+                round_corners(&container, &placement);
                 container.setHidden(false);
             }
             None => {
@@ -517,6 +560,27 @@ pub(super) fn apply_layout(window_state: &Rc<Mutex<MacWindowState>>, layout: Lay
     }
     // A view that GPUI focused while it was hidden can take keyboard input now.
     reconcile_first_responder(window_state);
+}
+
+/// Clips what a container holds to the corners its placement rounds.
+fn round_corners(container: &NSView, placement: &Placement) {
+    let (radius, corners) = placement.layer_corners();
+    // Only a layer has corners to round, so a container without one gets it as
+    // soon as it needs it.
+    if corners != 0 {
+        container.setWantsLayer(true);
+    }
+    // SAFETY: The container's layer is live or null, and the selectors take these types: a
+    // `CGFloat`, a `CACornerMask`, which is an `NSUInteger`, and a `BOOL`.
+    unsafe {
+        let layer: *mut AnyObject = msg_send![container, layer];
+        if layer.is_null() {
+            return;
+        }
+        let _: () = msg_send![layer, setCornerRadius: radius];
+        let _: () = msg_send![layer, setMaskedCorners: corners];
+        let _: () = msg_send![layer, setMasksToBounds: true];
+    }
 }
 
 /// The order to give the content view's subviews.
@@ -1481,29 +1545,88 @@ mod tests {
         // bottom of the content view.
         let gpui_frame = [0., 10., 400., 300.];
         let bounds = scaled(100., 40., 200., 400.);
+        let place =
+            |content_mask| Placement::new(bounds, Corners::default(), content_mask, 2., gpui_frame);
 
-        let unclipped = Placement::new(bounds, scaled(0., 0., 800., 600.), 2., gpui_frame);
+        let unclipped = place(scaled(0., 0., 800., 600.));
         assert_eq!(
             unclipped,
             Some(Placement {
                 container: [50., 90., 100., 200.],
                 view: [0., 0., 100., 200.],
+                corner_radii: [0.; 4],
             })
         );
 
         // Clipping the top 60 and left 20 pixels shrinks the container, and the
         // view keeps its size and stays where it was in the window.
-        let clipped = Placement::new(bounds, scaled(120., 100., 800., 600.), 2., gpui_frame);
+        let clipped = place(scaled(120., 100., 800., 600.));
         assert_eq!(
             clipped,
             Some(Placement {
                 container: [60., 90., 90., 170.],
                 view: [-10., 0., 100., 200.],
+                corner_radii: [0.; 4],
             })
         );
 
-        let hidden = Placement::new(bounds, scaled(0., 500., 800., 100.), 2., gpui_frame);
+        let hidden = place(scaled(0., 500., 800., 100.));
         assert_eq!(hidden, None);
+    }
+
+    #[test]
+    fn placement_rounds_the_corners_its_clip_leaves_the_view() {
+        let scaled = |x: f32, y: f32, width: f32, height: f32| Bounds {
+            origin: point(ScaledPixels::from(x), ScaledPixels::from(y)),
+            size: size(ScaledPixels::from(width), ScaledPixels::from(height)),
+        };
+        // From 100 to 300 across and from 40 to 440 down, at twice the scale.
+        let bounds = scaled(100., 40., 200., 400.);
+        let place = |radii: [f32; 4], content_mask| {
+            let [top_left, top_right, bottom_right, bottom_left] = radii.map(ScaledPixels::from);
+            let corner_radii = Corners {
+                top_left,
+                top_right,
+                bottom_right,
+                bottom_left,
+            };
+            Placement::new(bounds, corner_radii, content_mask, 2., [0., 0., 400., 300.]).unwrap()
+        };
+        let (min_x_min_y, max_x_min_y, min_x_max_y, max_x_max_y) = (1, 2, 4, 8);
+
+        // Whole, also in a clip that ends where it does.
+        for clip in [scaled(0., 0., 800., 600.), bounds] {
+            let placement = place([24., 20., 16., 12.], clip);
+            assert_eq!(placement.corner_radii, [12., 10., 8., 6.]);
+            assert_eq!(placement.layer_corners(), (6., 0b1111));
+        }
+        // Scrolled under the top of what holds it, its upper corners are cut off square.
+        let scrolled = place([24., 20., 16., 12.], scaled(0., 41., 800., 600.));
+        assert_eq!(scrolled.corner_radii, [0., 0., 8., 6.]);
+        assert_eq!(scrolled.layer_corners(), (6., max_x_min_y | min_x_min_y));
+        // Each side cut off takes its two corners.
+        let without_left = place([24.; 4], scaled(120., 0., 800., 600.));
+        assert_eq!(without_left.corner_radii, [0., 12., 12., 0.]);
+        assert_eq!(
+            without_left.layer_corners(),
+            (12., max_x_max_y | max_x_min_y)
+        );
+        let without_right = place([24.; 4], scaled(0., 0., 299., 600.));
+        assert_eq!(without_right.corner_radii, [12., 0., 0., 12.]);
+        assert_eq!(
+            without_right.layer_corners(),
+            (12., min_x_max_y | min_x_min_y)
+        );
+        let without_bottom = place([24.; 4], scaled(0., 0., 800., 400.));
+        assert_eq!(without_bottom.corner_radii, [12., 12., 0., 0.]);
+        assert_eq!(
+            without_bottom.layer_corners(),
+            (12., min_x_max_y | max_x_max_y)
+        );
+        // A corner without a radius neither counts nor sets the others'.
+        let one = place([0., 30., 0., 0.], scaled(0., 0., 800., 600.));
+        assert_eq!(one.layer_corners(), (15., max_x_max_y));
+        assert_eq!(place([0.; 4], bounds).layer_corners(), (0., 0));
     }
 
     #[test]

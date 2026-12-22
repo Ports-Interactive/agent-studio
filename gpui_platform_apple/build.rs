@@ -63,6 +63,7 @@ mod apple_build {
             "PolychromeSprite".into(),
             "SurfaceInputIndex".into(),
             "SurfaceBounds".into(),
+            "NativeViewBounds".into(),
             "TransformationMatrix".into(),
         ]);
         config.no_includes = true;

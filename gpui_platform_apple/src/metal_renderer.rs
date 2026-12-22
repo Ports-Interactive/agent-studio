@@ -3,8 +3,8 @@ use crate::metal_atlas::MetalAtlas;
 use anyhow::{Context as _, Result};
 use block2::RcBlock;
 use gpui::{
-    AtlasTextureId, Bounds, ContentMask, DevicePixels, PaintSurface, PaintedPath, PrimitiveBatch,
-    ScaledPixels, Scene, Size, quad_depth, quad_depth_scale, size,
+    AtlasTextureId, Bounds, ContentMask, Corners, DevicePixels, PaintSurface, PaintedPath,
+    PrimitiveBatch, ScaledPixels, Scene, Size, quad_depth, quad_depth_scale, size,
 };
 #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
 use image::RgbaImage;
@@ -354,15 +354,15 @@ impl MetalRenderer {
             MTLPixelFormat::BGRA8Unorm,
             true,
         )?;
-        // Blending is off so that the transparent output replaces what was drawn beneath it.
-        let native_views_pipeline_state = build_pipeline_state(
+        // Nothing is added to what the output's alpha leaves of the frame beneath it.
+        let native_views_pipeline_state = build_pipeline_state_with_source_factors(
             &device,
             &library,
             "native_views",
             "native_view_vertex",
             "native_view_fragment",
             MTLPixelFormat::BGRA8Unorm,
-            false,
+            Some([MTLBlendFactor::Zero, MTLBlendFactor::Zero]),
         )?;
 
         let depth_write_state = build_depth_stencil_state(&device, true)?;
@@ -947,10 +947,15 @@ impl MetalRenderer {
         }
 
         command_encoder.setRenderPipelineState(&self.native_views_pipeline_state);
-        // SAFETY: The SurfaceBounds instances match the shader layout and slot.
+        // SAFETY: The NativeViewBounds instances match the shader layouts and slots.
         // Metal retains the buffer, and writer.finish publishes its writes.
         unsafe {
             command_encoder.setVertexBuffer_offset_atIndex(
+                Some(&instance_bindings.native_views.buffer),
+                instance_bindings.native_views.offset,
+                SurfaceInputIndex::Surfaces as usize,
+            );
+            command_encoder.setFragmentBuffer_offset_atIndex(
                 Some(&instance_bindings.native_views.buffer),
                 instance_bindings.native_views.offset,
                 SurfaceInputIndex::Surfaces as usize,
@@ -1413,6 +1418,28 @@ fn build_pipeline_state(
     pixel_format: MTLPixelFormat,
     blending: bool,
 ) -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
+    build_pipeline_state_with_source_factors(
+        device,
+        library,
+        label,
+        vertex_fn_name,
+        fragment_fn_name,
+        pixel_format,
+        blending.then_some([MTLBlendFactor::SourceAlpha, MTLBlendFactor::One]),
+    )
+}
+
+/// Builds a pipeline whose output replaces what is there, or, given how much counts of its color
+/// and of its alpha, is added to what the alpha leaves of it.
+fn build_pipeline_state_with_source_factors(
+    device: &ProtocolObject<dyn MTLDevice>,
+    library: &ProtocolObject<dyn MTLLibrary>,
+    label: &str,
+    vertex_fn_name: &str,
+    fragment_fn_name: &str,
+    pixel_format: MTLPixelFormat,
+    source_factors: Option<[MTLBlendFactor; 2]>,
+) -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
     let vertex_fn = library
         .newFunctionWithName(&NSString::from_str(vertex_fn_name))
         .with_context(|| format!("locating vertex function {vertex_fn_name}"))?;
@@ -1427,13 +1454,15 @@ fn build_pipeline_state(
     // SAFETY: Index zero is within the pipeline's color attachment array.
     let color_attachment = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
     color_attachment.setPixelFormat(pixel_format);
-    color_attachment.setBlendingEnabled(blending);
-    color_attachment.setRgbBlendOperation(MTLBlendOperation::Add);
-    color_attachment.setAlphaBlendOperation(MTLBlendOperation::Add);
-    color_attachment.setSourceRGBBlendFactor(MTLBlendFactor::SourceAlpha);
-    color_attachment.setSourceAlphaBlendFactor(MTLBlendFactor::One);
-    color_attachment.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-    color_attachment.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+    if let Some([color_factor, alpha_factor]) = source_factors {
+        color_attachment.setBlendingEnabled(true);
+        color_attachment.setRgbBlendOperation(MTLBlendOperation::Add);
+        color_attachment.setAlphaBlendOperation(MTLBlendOperation::Add);
+        color_attachment.setSourceRGBBlendFactor(color_factor);
+        color_attachment.setSourceAlphaBlendFactor(alpha_factor);
+        color_attachment.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+        color_attachment.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+    }
     descriptor.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
 
     device
@@ -1493,9 +1522,10 @@ fn write_instances(scene: &Scene, writer: &mut InstanceBufferWriter) -> Result<I
             content_mask: surface.content_mask,
         }))?,
         native_views: writer.write_iter(scene.native_views.iter().map(|native_view| {
-            SurfaceBounds {
+            NativeViewBounds {
                 bounds: native_view.bounds,
                 content_mask: native_view.content_mask,
+                corner_radii: native_view.corner_radii,
             }
         }))?,
     })
@@ -1689,6 +1719,15 @@ enum PathTileInputIndex {
 pub struct SurfaceBounds {
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
+}
+
+/// Where a native view shows through the frame: inside its rounded corners and its clip.
+#[derive(Clone, Debug, PartialEq)]
+#[repr(C)]
+pub struct NativeViewBounds {
+    pub bounds: Bounds<ScaledPixels>,
+    pub content_mask: ContentMask<ScaledPixels>,
+    pub corner_radii: Corners<ScaledPixels>,
 }
 
 #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
@@ -1933,6 +1972,81 @@ mod tests {
                 assert!(
                     (red - expected).abs() < 0.04,
                     "{x} is {red}, not {expected}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_native_view_shows_through_its_rounded_corners() -> Result<()> {
+        let area = |x: f32, y: f32, width: f32, height: f32| Bounds {
+            origin: gpui::point(ScaledPixels(x), ScaledPixels(y)),
+            size: size(ScaledPixels(width), ScaledPixels(height)),
+        };
+        let quad = |bounds: Bounds<ScaledPixels>, color: gpui::Hsla| gpui::Quad {
+            bounds,
+            content_mask: ContentMask { bounds },
+            background: color.into(),
+            ..Default::default()
+        };
+        let bounds = area(4., 6., 60., 50.);
+        let corner_radii = Corners {
+            top_left: ScaledPixels(8.),
+            top_right: ScaledPixels(17.),
+            bottom_right: ScaledPixels(12.),
+            bottom_left: ScaledPixels(0.),
+        };
+        let covered = area(20., 20., 10., 10.);
+        let mut renderer = MetalRenderer::new_headless(Default::default())?;
+        // Not clipped, clipped beside its lower corners, and through the round part of one.
+        for clip in [
+            area(0., 0., 80., 64.),
+            area(0., 0., 80., 40.),
+            area(0., 0., 59., 50.),
+        ] {
+            let mut scene = Scene::default();
+            scene.insert_primitive(quad(area(0., 0., 80., 64.), gpui::white()));
+            scene.insert_primitive(gpui::PaintNativeView {
+                order: 0,
+                id: gpui::NativeViewId::for_test(1),
+                hitbox_id: gpui::HitboxId::placeholder(),
+                bounds,
+                content_mask: ContentMask { bounds: clip },
+                background: gpui::Hsla::default(),
+                corner_radii,
+            });
+            // What is painted after the view covers it.
+            scene.insert_primitive(quad(covered, gpui::white()));
+            scene.finish();
+            let frame = size(DevicePixels(80), DevicePixels(64));
+            let image = renderer.render_scene_to_image(&scene, frame)?;
+            for (x, y, pixel) in image.enumerate_pixels() {
+                let center =
+                    gpui::point(ScaledPixels(x as f32 + 0.5), ScaledPixels(y as f32 + 0.5));
+                // How far it is from the view's rounded edge, negative inside.
+                let radius = match (center.x.0 < 34., center.y.0 < 31.) {
+                    (true, true) => corner_radii.top_left.0,
+                    (false, true) => corner_radii.top_right.0,
+                    (false, false) => corner_radii.bottom_right.0,
+                    (true, false) => corner_radii.bottom_left.0,
+                };
+                let past_x = (center.x.0 - 34.).abs() - 30. + radius;
+                let past_y = (center.y.0 - 31.).abs() - 25. + radius;
+                let edge =
+                    past_x.max(0.).hypot(past_y.max(0.)) + past_x.max(past_y).min(0.) - radius;
+                let shown = if covered.contains(&center) || !clip.contains(&center) {
+                    0.
+                } else {
+                    (0.5 - edge).clamp(0., 1.)
+                };
+                let left = 255. * (1. - shown);
+                assert!(
+                    pixel
+                        .0
+                        .iter()
+                        .all(|value| (*value as f32 - left).abs() <= 1.),
+                    "({x}, {y}) is {pixel:?} rather than {left}, clipped to {clip:?}"
                 );
             }
         }

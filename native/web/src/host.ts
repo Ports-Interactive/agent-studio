@@ -1,0 +1,69 @@
+// The page every web view of the native window holds (native/src/web): it shows one piece of web
+// content, as 1.x's window shows it and with the same modules, and tells the app what it needs to
+// place it. A visual, an artifact or a screen runs in the same sandboxed frame as in 1.x, apart
+// from this page and from the app.
+import theme from '../../../src/lib/theme.css?raw';
+import './host.css';
+import { appearanceLook, readAppearance } from '$lib/appearance-settings';
+import { teller, type FromApp, type Look, type Page, type Shown } from './app';
+import { artifactFrame, screenFrame, visualFrame } from './frame';
+import { mediaPage } from './media';
+import { modelPage } from './model';
+
+// The app's tokens, without its fonts: this page writes no text of its own.
+document.head.append(
+  Object.assign(document.createElement('style'), {
+    textContent: theme.replace(/@import[^;]*;/g, ''),
+  }),
+);
+
+let page: Page | undefined;
+let written: string[] = [];
+
+/** The look on the root element, as src/lib/appearance.svelte.ts writes it. */
+function shows({ appearance, mode, surface }: Look): Shown {
+  const settings = readAppearance(appearance);
+  const look = appearanceLook(settings, mode);
+  const { dataset, style } = document.documentElement;
+  dataset.theme = look.base;
+  style.colorScheme = look.base;
+  style.background = surface;
+  for (const name of written) style.removeProperty(name);
+  written = Object.keys(look.tokens);
+  for (const [name, value] of Object.entries(look.tokens)) style.setProperty(name, value);
+  return { look, settings };
+}
+
+function hear(message: FromApp) {
+  if (message.type === 'show') {
+    page?.close();
+    const shown = shows(message.look);
+    const content = message.page;
+    const tell = teller(message.turn);
+    switch (content.kind) {
+      case 'visual':
+        page = visualFrame(content, shown, tell);
+        break;
+      case 'artifact':
+        page = artifactFrame(content, shown, tell);
+        break;
+      case 'screen':
+        page = screenFrame(content, shown, tell);
+        break;
+      case 'model':
+        page = modelPage(content, tell);
+        break;
+      default:
+        page = mediaPage(content, tell);
+    }
+    document.body.replaceChildren(page.element);
+  } else if (message.type === 'rest') {
+    page?.close();
+    page = undefined;
+    document.body.replaceChildren();
+  } else if (message.type === 'look') page?.restyle?.(shows(message.look));
+  else page?.hear?.(message);
+}
+
+window.chrome?.webview?.addEventListener('message', ({ data }) => hear(data as FromApp));
+teller(0)({ type: 'ready' });

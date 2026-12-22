@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Release notes</title>
+    <style>
+      :root {
+        --page: #faf8f3;
+        --ink: #24211b;
+        --quiet: #6d675b;
+        --line: #ddd6c8;
+        --mark: #0f6b57;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --page: #15171c;
+          --ink: #e6e3dc;
+          --quiet: #97938a;
+          --line: #2c3038;
+          --mark: #63c7ac;
+        }
+      }
+      body {
+        margin: 0;
+        padding: 24px 28px;
+        background: var(--page);
+        color: var(--ink);
+        font: 15px/1.6 'Segoe UI', sans-serif;
+      }
+      h1 { margin: 0 0 4px; font-size: 24px; }
+      p { margin: 0 0 14px; }
+      .quiet { color: var(--quiet); }
+      a { color: var(--mark); }
+      li { margin: 6px 0; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+    </style>
+  </head>
+  <body>
+    <h1>Release notes</h1>
+    <p class="quiet">What changed, week by week</p>
+    <p>A page of its own, light or dark as the window is, with <a href="#more">a link</a>.</p>
+    <ol>
+      <li>Chats open where they were left.</li>
+      <li>Pages scroll by themselves before the chat does.</li>
+      <li>Models turn under the pointer.</li>
+      <li>Sounds play on while the chat scrolls.</li>
+      <li>Videos open where they stopped.</li>
+      <li>Screens keep what they were doing.</li>
+      <li>Dialogs blur what lies beneath them.</li>
+      <li id="more">And so on, further down.</li>
+      <li>One more, past the edge.</li>
+      <li>The last one.</li>
+    </ol>
+  </body>
+</html>

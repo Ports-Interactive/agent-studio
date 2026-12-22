@@ -1,0 +1,435 @@
+[
+ {
+  "id": "graphite",
+  "name": "Graphite",
+  "mode": "dark",
+  "colors": {
+   "accent": "#c4e88c",
+   "background": "#111113",
+   "text": "#ececee",
+   "sidebar": "#0c0c0e"
+  }
+ },
+ {
+  "id": "black",
+  "name": "Black",
+  "mode": "dark",
+  "colors": {
+   "accent": "#c4e88c",
+   "background": "#000000",
+   "text": "#ededf0",
+   "sidebar": "#000000",
+   "surface": "#0b0b0d",
+   "code": "#08080a"
+  }
+ },
+ {
+  "id": "midnight",
+  "name": "Midnight",
+  "mode": "dark",
+  "colors": {
+   "accent": "#7cc4ff",
+   "background": "#0e1320",
+   "text": "#e3e9f5",
+   "sidebar": "#0a0e18"
+  }
+ },
+ {
+  "id": "github-dark",
+  "name": "GitHub Dark",
+  "mode": "dark",
+  "colors": {
+   "accent": "#58a6ff",
+   "background": "#0d1117",
+   "text": "#e6edf3",
+   "sidebar": "#010409",
+   "surface": "#151b23",
+   "success": "#3fb950",
+   "warning": "#d29922",
+   "danger": "#f85149",
+   "info": "#58a6ff",
+   "keyword": "#ff7b72",
+   "string": "#a5d6ff",
+   "number": "#79c0ff",
+   "title": "#d2a8ff",
+   "type": "#ffa657",
+   "comment": "#8b949e"
+  }
+ },
+ {
+  "id": "one-dark",
+  "name": "One Dark",
+  "mode": "dark",
+  "colors": {
+   "accent": "#61afef",
+   "background": "#282c34",
+   "text": "#c5cad3",
+   "sidebar": "#21252b",
+   "code": "#21252b",
+   "success": "#98c379",
+   "warning": "#e5c07b",
+   "danger": "#e06c75",
+   "info": "#61afef",
+   "keyword": "#c678dd",
+   "string": "#98c379",
+   "number": "#d19a66",
+   "title": "#61afef",
+   "type": "#e5c07b",
+   "comment": "#7f848e"
+  }
+ },
+ {
+  "id": "tokyo-night",
+  "name": "Tokyo Night",
+  "mode": "dark",
+  "colors": {
+   "accent": "#7aa2f7",
+   "background": "#1a1b26",
+   "text": "#c0caf5",
+   "sidebar": "#16161e",
+   "code": "#16161e",
+   "success": "#9ece6a",
+   "warning": "#e0af68",
+   "danger": "#f7768e",
+   "info": "#7dcfff",
+   "keyword": "#bb9af7",
+   "string": "#9ece6a",
+   "number": "#ff9e64",
+   "title": "#7aa2f7",
+   "type": "#2ac3de",
+   "comment": "#6b75a3"
+  }
+ },
+ {
+  "id": "catppuccin-mocha",
+  "name": "Catppuccin Mocha",
+  "mode": "dark",
+  "colors": {
+   "accent": "#cba6f7",
+   "background": "#1e1e2e",
+   "text": "#cdd6f4",
+   "sidebar": "#181825",
+   "code": "#181825",
+   "success": "#a6e3a1",
+   "warning": "#f9e2af",
+   "danger": "#f38ba8",
+   "info": "#89b4fa",
+   "keyword": "#cba6f7",
+   "string": "#a6e3a1",
+   "number": "#fab387",
+   "title": "#89b4fa",
+   "type": "#f9e2af",
+   "comment": "#9399b2"
+  }
+ },
+ {
+  "id": "dracula",
+  "name": "Dracula",
+  "mode": "dark",
+  "colors": {
+   "accent": "#bd93f9",
+   "background": "#282a36",
+   "text": "#f8f8f2",
+   "sidebar": "#21222c",
+   "code": "#21222c",
+   "success": "#50fa7b",
+   "warning": "#ffb86c",
+   "danger": "#ff6e6e",
+   "info": "#8be9fd",
+   "keyword": "#ff79c6",
+   "string": "#f1fa8c",
+   "number": "#bd93f9",
+   "title": "#50fa7b",
+   "type": "#8be9fd",
+   "comment": "#7c8bbd"
+  }
+ },
+ {
+  "id": "nord",
+  "name": "Nord",
+  "mode": "dark",
+  "colors": {
+   "accent": "#88c0d0",
+   "background": "#2e3440",
+   "text": "#eceff4",
+   "sidebar": "#292e39",
+   "code": "#292e39",
+   "success": "#a3be8c",
+   "warning": "#ebcb8b",
+   "danger": "#e08d95",
+   "info": "#81a1c1",
+   "keyword": "#81a1c1",
+   "string": "#a3be8c",
+   "number": "#c8a3c1",
+   "title": "#88c0d0",
+   "type": "#8fbcbb",
+   "comment": "#8490a8"
+  }
+ },
+ {
+  "id": "rose-pine",
+  "name": "Rosé Pine",
+  "mode": "dark",
+  "colors": {
+   "accent": "#c4a7e7",
+   "background": "#191724",
+   "text": "#e0def4",
+   "sidebar": "#16141f",
+   "surface": "#1f1d2e",
+   "code": "#16141f",
+   "success": "#9ccfd8",
+   "warning": "#f6c177",
+   "danger": "#eb6f92",
+   "info": "#c4a7e7",
+   "keyword": "#5fa8c4",
+   "string": "#f6c177",
+   "number": "#ebbcba",
+   "title": "#ebbcba",
+   "type": "#9ccfd8",
+   "comment": "#908caa"
+  }
+ },
+ {
+  "id": "gruvbox-dark",
+  "name": "Gruvbox Dark",
+  "mode": "dark",
+  "colors": {
+   "accent": "#fabd2f",
+   "background": "#282828",
+   "text": "#ebdbb2",
+   "sidebar": "#1d2021",
+   "code": "#1d2021",
+   "success": "#b8bb26",
+   "warning": "#fabd2f",
+   "danger": "#fb6a57",
+   "info": "#83a598",
+   "keyword": "#fb6a57",
+   "string": "#b8bb26",
+   "number": "#d3869b",
+   "title": "#8ec07c",
+   "type": "#fabd2f",
+   "comment": "#a39485"
+  }
+ },
+ {
+  "id": "everforest-dark",
+  "name": "Everforest Dark",
+  "mode": "dark",
+  "colors": {
+   "accent": "#a7c080",
+   "background": "#2d353b",
+   "text": "#d3c6aa",
+   "sidebar": "#232a2e",
+   "code": "#232a2e",
+   "success": "#a7c080",
+   "warning": "#dbbc7f",
+   "danger": "#e67e80",
+   "info": "#7fbbb3",
+   "keyword": "#e67e80",
+   "string": "#a7c080",
+   "number": "#d699b6",
+   "title": "#83c092",
+   "type": "#dbbc7f",
+   "comment": "#96a39b"
+  }
+ },
+ {
+  "id": "solarized-dark",
+  "name": "Solarized Dark",
+  "mode": "dark",
+  "colors": {
+   "accent": "#2aa198",
+   "background": "#002b36",
+   "text": "#a9b7b7",
+   "sidebar": "#00212b",
+   "code": "#00212b",
+   "success": "#95a810",
+   "warning": "#c99a0b",
+   "danger": "#f0655f",
+   "info": "#3d9fe4",
+   "keyword": "#95a810",
+   "string": "#2fb5ab",
+   "number": "#e368a5",
+   "title": "#3d9fe4",
+   "type": "#c99a0b",
+   "comment": "#728c95"
+  }
+ },
+ {
+  "id": "paper",
+  "name": "Paper",
+  "mode": "light",
+  "colors": {
+   "accent": "#bde37c",
+   "background": "#ffffff",
+   "text": "#18181b",
+   "sidebar": "#f6f6f7"
+  }
+ },
+ {
+  "id": "sepia",
+  "name": "Sepia",
+  "mode": "light",
+  "colors": {
+   "accent": "#a85f2a",
+   "background": "#f8f1e3",
+   "text": "#3b2f22",
+   "sidebar": "#efe6d3",
+   "code": "#f1e8d6"
+  }
+ },
+ {
+  "id": "github-light",
+  "name": "GitHub Light",
+  "mode": "light",
+  "colors": {
+   "accent": "#0969da",
+   "background": "#ffffff",
+   "text": "#1f2328",
+   "sidebar": "#f6f8fa",
+   "code": "#f6f8fa",
+   "success": "#1a7f37",
+   "warning": "#9a6700",
+   "danger": "#cf222e",
+   "info": "#0969da",
+   "keyword": "#cf222e",
+   "string": "#0a3069",
+   "number": "#0550ae",
+   "title": "#6639ba",
+   "type": "#953800",
+   "comment": "#6e7781"
+  }
+ },
+ {
+  "id": "one-light",
+  "name": "One Light",
+  "mode": "light",
+  "colors": {
+   "accent": "#3568d8",
+   "background": "#fafafa",
+   "text": "#383a42",
+   "sidebar": "#f0f0f1",
+   "code": "#f0f0f1",
+   "success": "#357f34",
+   "warning": "#956600",
+   "danger": "#d2402f",
+   "info": "#3568d8",
+   "keyword": "#a626a4",
+   "string": "#357f34",
+   "number": "#986801",
+   "title": "#3568d8",
+   "type": "#956600",
+   "comment": "#83858c"
+  }
+ },
+ {
+  "id": "catppuccin-latte",
+  "name": "Catppuccin Latte",
+  "mode": "light",
+  "colors": {
+   "accent": "#8839ef",
+   "background": "#eff1f5",
+   "text": "#4c4f69",
+   "sidebar": "#e6e9ef",
+   "code": "#e6e9ef",
+   "success": "#2f7f1e",
+   "warning": "#a35f00",
+   "danger": "#d20f39",
+   "info": "#1e66f5",
+   "keyword": "#8839ef",
+   "string": "#2f7f1e",
+   "number": "#c04a00",
+   "title": "#1e66f5",
+   "type": "#a35f00",
+   "comment": "#7c7f93"
+  }
+ },
+ {
+  "id": "rose-pine-dawn",
+  "name": "Rosé Pine Dawn",
+  "mode": "light",
+  "colors": {
+   "accent": "#286983",
+   "background": "#faf4ed",
+   "text": "#464261",
+   "sidebar": "#f2e9e1",
+   "code": "#f4ece4",
+   "success": "#2f7482",
+   "warning": "#a3650d",
+   "danger": "#a8526a",
+   "info": "#7b6297",
+   "keyword": "#286983",
+   "string": "#a3650d",
+   "number": "#b25a55",
+   "title": "#b25a55",
+   "type": "#2f7482",
+   "comment": "#797593"
+  }
+ },
+ {
+  "id": "gruvbox-light",
+  "name": "Gruvbox Light",
+  "mode": "light",
+  "colors": {
+   "accent": "#af3a03",
+   "background": "#fbf1c7",
+   "text": "#3c3836",
+   "sidebar": "#f2e5bc",
+   "code": "#f2e5bc",
+   "success": "#6d690c",
+   "warning": "#95600c",
+   "danger": "#9d0006",
+   "info": "#076678",
+   "keyword": "#9d0006",
+   "string": "#6d690c",
+   "number": "#8f3f71",
+   "title": "#38694a",
+   "type": "#95600c",
+   "comment": "#7c6f64"
+  }
+ },
+ {
+  "id": "everforest-light",
+  "name": "Everforest Light",
+  "mode": "light",
+  "colors": {
+   "accent": "#627b00",
+   "background": "#fdf6e3",
+   "text": "#4f5b62",
+   "sidebar": "#f4f0d9",
+   "code": "#f4f0d9",
+   "success": "#627b00",
+   "warning": "#a06800",
+   "danger": "#d03a38",
+   "info": "#2577a8",
+   "keyword": "#d03a38",
+   "string": "#627b00",
+   "number": "#b34b93",
+   "title": "#24825a",
+   "type": "#a06800",
+   "comment": "#7b8876"
+  }
+ },
+ {
+  "id": "solarized-light",
+  "name": "Solarized Light",
+  "mode": "light",
+  "colors": {
+   "accent": "#1c74b3",
+   "background": "#fdf6e3",
+   "text": "#4b6068",
+   "sidebar": "#eee8d5",
+   "code": "#f4edda",
+   "success": "#637200",
+   "warning": "#8d6a00",
+   "danger": "#cb2a27",
+   "info": "#1c74b3",
+   "keyword": "#637200",
+   "string": "#1b7a73",
+   "number": "#c42c78",
+   "title": "#1c74b3",
+   "type": "#8d6a00",
+   "comment": "#748488"
+  }
+ }
+]

@@ -1,0 +1,597 @@
+//! What the pages do as the reader scrolls, opens a dialog or works in them, over a browser that
+//! draws nothing.
+use super::{page::SETTLE, pool::KEPT, *};
+use crate::{
+    look,
+    testing::{Stage, focused, keys, settle, stage},
+    ui::{Button, dialog},
+};
+use futures::channel::mpsc::UnboundedSender;
+use gpui_kit::{
+    Context, Entity, Focusable, InteractiveElement, IntoElement, Modifiers, NativeView,
+    ParentElement, Rgba, ScrollHandle, StatefulInteractiveElement, Styled, TestAppContext,
+    VisualTestContext, Window, div, point, prelude::*, px,
+};
+use serde_json::{Value, json};
+use std::{
+    cell::{Cell, RefCell},
+    ptr::NonNull,
+    time::Duration,
+};
+
+/// A view the stand-in opened, for one page after another.
+struct Opened {
+    told: RefCell<UnboundedSender<Told>>,
+    view: NativeView,
+    /// What it opened for, until it is told what to show.
+    source: String,
+    heard: RefCell<Vec<Value>>,
+    /// It loaded what it was last told to show.
+    loaded: Cell<bool>,
+    visible: Cell<bool>,
+    /// It waits for the next page.
+    rests: Cell<bool>,
+    closed: Cell<bool>,
+    entered: Cell<Option<bool>>,
+    /// Whether its pictures take their time, and who waits for one.
+    slow: Cell<bool>,
+    taking: Cell<Option<Taken>>,
+}
+
+impl Opened {
+    /// Loads and shows what it was given, as a browser does.
+    fn load(&self, cx: &mut VisualTestContext) {
+        self.loaded.set(true);
+        if self.heard("show").is_empty() {
+            self.say(Told::Ready, cx);
+        }
+        self.say(Told::Shown, cx);
+    }
+
+    /// What it shows, or is to show.
+    fn shows(&self) -> String {
+        let shown = self.heard("show");
+        let page = shown.last().map(|shown| shown["page"].clone());
+        let named = page.and_then(|page| {
+            let name = page["source"].as_str().or(page["name"].as_str());
+            name.map(str::to_owned)
+        });
+        named.unwrap_or_else(|| self.source.clone())
+    }
+
+    /// Whether a page has it.
+    fn serves(&self) -> bool {
+        !self.closed.get() && !self.rests.get()
+    }
+
+    fn say(&self, told: Told, cx: &mut VisualTestContext) {
+        let _ = self.told.borrow().unbounded_send(told);
+        settle(cx);
+    }
+
+    fn heard(&self, kind: &str) -> Vec<Value> {
+        let heard = self.heard.borrow();
+        let of = heard.iter().filter(|message| message["type"] == kind);
+        of.cloned().collect()
+    }
+}
+
+struct Handle(Rc<Opened>);
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        self.0.closed.set(true);
+    }
+}
+
+impl Live for Handle {
+    fn hand_over(&self, _: &Source, told: UnboundedSender<Told>) {
+        self.0.heard.borrow_mut().clear();
+        let _ = told.unbounded_send(Told::Ready);
+        *self.0.told.borrow_mut() = told;
+        self.0.rests.set(false);
+        self.0.loaded.set(false);
+    }
+    fn rest(&self) {
+        self.0.rests.set(true);
+        self.0.visible.set(false);
+    }
+    fn view(&self) -> NativeView {
+        self.0.view.clone()
+    }
+    fn send(&self, message: &Value) {
+        self.0.heard.borrow_mut().push(message.clone());
+    }
+    fn show(&self, visible: bool) {
+        self.0.visible.set(visible);
+    }
+    fn scale(&self, _: f32) {}
+    fn surface(&self, _: Rgba) {}
+    fn dark(&self, _: bool) {}
+    fn moved(&self) {}
+    fn picture(&self, taken: Taken) {
+        if self.0.slow.get() {
+            return self.0.taking.set(Some(taken));
+        }
+        let mut png = Vec::new();
+        let picture = image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]));
+        let mut file = std::io::Cursor::new(&mut png);
+        picture
+            .write_to(&mut file, image::ImageFormat::Png)
+            .unwrap();
+        taken(Some(png));
+    }
+    fn enter(&self, back: bool) {
+        self.0.entered.set(Some(back));
+    }
+}
+
+/// Every view it opened, the last one last.
+#[derive(Clone, Default)]
+struct Browsing(Rc<RefCell<Vec<Rc<Opened>>>>);
+
+impl Browser for Browsing {
+    fn open(
+        &self,
+        opening: Opening,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> anyhow::Result<Rc<dyn Live>> {
+        let opened = Rc::new(Opened {
+            told: RefCell::new(opening.told),
+            // SAFETY: GPUI's test platform never reads the view it is given.
+            view: unsafe { NativeView::new(NonNull::dangling(), window, cx) }?,
+            source: match opening.source {
+                Source::App(Content::Visual { source }) => source.clone(),
+                Source::App(Content::Video { name, .. }) => name.clone(),
+                Source::App(Content::Screen { source, .. }) => source.clone(),
+                other => panic!("no test opens {other:?}"),
+            },
+            heard: RefCell::default(),
+            loaded: Cell::new(false),
+            visible: Cell::new(true),
+            rests: Cell::new(false),
+            closed: Cell::new(false),
+            entered: Cell::new(None),
+            slow: Cell::new(false),
+            taking: Cell::new(None),
+        });
+        self.0.borrow_mut().push(opened.clone());
+        Ok(Rc::new(Handle(opened)))
+    }
+}
+
+impl Browsing {
+    /// The view of `source`, now that a page has one.
+    fn of(&self, source: &str) -> Rc<Opened> {
+        let opened = self.0.borrow();
+        let mut serving = opened.iter().filter(|view| view.serves());
+        let found = serving.find(|view| view.shows() == source);
+        found
+            .unwrap_or_else(|| panic!("{source} did not open"))
+            .clone()
+    }
+    /// How many views opened.
+    fn count(&self) -> usize {
+        self.0.borrow().len()
+    }
+    /// Loads what the views show and have not loaded yet.
+    fn load(&self, cx: &mut VisualTestContext) {
+        let opened = self.0.borrow().clone();
+        for view in opened
+            .iter()
+            .filter(|view| view.serves() && !view.loaded.get())
+        {
+            view.load(cx);
+        }
+    }
+}
+
+/// A chat of visuals in a window 700 pixels high, each 200 high.
+struct Chat {
+    pages: Vec<Entity<WebPage>>,
+    scroll: ScrollHandle,
+    dialog: bool,
+}
+
+fn chat(
+    count: usize,
+    content: impl Fn(usize) -> Content,
+    cx: &mut TestAppContext,
+) -> (
+    Browsing,
+    Rc<RefCell<Chat>>,
+    Entity<Stage>,
+    &mut VisualTestContext,
+) {
+    let browsing = Browsing::default();
+    let browser = browsing.clone();
+    let pages = cx.update(|cx| {
+        Pool::init(Rc::new(browser), cx);
+        (0..count)
+            .map(|at| WebPage::new(Source::App(content(at)), cx))
+            .collect()
+    });
+    let chat = Rc::new(RefCell::new(Chat {
+        pages,
+        scroll: ScrollHandle::new(),
+        dialog: false,
+    }));
+    let drawn = chat.clone();
+    let (view, cx) = stage(cx, move |_, _| {
+        let chat = drawn.borrow();
+        let pages = chat.pages.iter().map(|page| {
+            let page = web_view(page).rounded(px(8.));
+            div().flex_none().h(px(200.)).child(page)
+        });
+        div()
+            .size_full()
+            .child(Button::new("before", "Before"))
+            .child(
+                div()
+                    .id("chat")
+                    .h(px(600.))
+                    .overflow_y_scroll()
+                    .track_scroll(&chat.scroll)
+                    .flex()
+                    .flex_col()
+                    .children(pages),
+            )
+            .child(Button::new("after", "After"))
+            .when(chat.dialog, |this| this.child(dialog("over", "Over it")))
+            .into_any_element()
+    });
+    (browsing, chat, view, cx)
+}
+
+fn visual(at: usize) -> Content {
+    Content::Visual {
+        source: format!("visual {at}"),
+    }
+}
+
+/// Changes what the chat shows and draws it.
+fn change(
+    chat: &Rc<RefCell<Chat>>,
+    view: &Entity<Stage>,
+    cx: &mut VisualTestContext,
+    change: impl FnOnce(&mut Chat),
+) {
+    change(&mut chat.borrow_mut());
+    view.update(cx, |_, cx: &mut Context<Stage>| cx.notify());
+    settle(cx);
+}
+
+/// Shows the `at`th page at the top.
+fn scroll_to(
+    at: usize,
+    chat: &Rc<RefCell<Chat>>,
+    view: &Entity<Stage>,
+    cx: &mut VisualTestContext,
+) {
+    change(chat, view, cx, |chat| {
+        chat.scroll.set_offset(point(px(0.), px(-200. * at as f32)));
+    });
+}
+
+fn phase(page: &Entity<WebPage>, cx: &mut VisualTestContext) -> Phase {
+    page.read_with(cx, |page, _| page.phase().clone())
+}
+
+#[gpui_kit::test]
+fn a_page_opens_once_it_stays_on_screen(cx: &mut TestAppContext) {
+    let (browsing, chat, view, cx) = chat(20, visual, cx);
+    // Three of them fit, and the rest open nothing.
+    assert_eq!(browsing.count(), 3);
+    let first = browsing.of("visual 0");
+    first.load(cx);
+    let shown = first.heard("show");
+    assert_eq!(shown.len(), 1);
+    let page = json!({ "kind": "visual", "source": "visual 0", "height": null });
+    assert_eq!(shown[0]["page"], page);
+    assert_eq!(shown[0]["look"]["mode"], "dark");
+    let page = chat.borrow().pages[0].clone();
+    assert_eq!(phase(&page, cx), Phase::Shown);
+    first.say(Told::Said(json!({ "type": "height", "height": 321.5 })), cx);
+    assert_eq!(page.read_with(cx, |page, _| page.height()), px(321.5));
+    // One scrolled past opens nothing either.
+    for at in 1..12 {
+        chat.borrow()
+            .scroll
+            .set_offset(point(px(0.), px(-200. * at as f32)));
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        cx.executor().advance_clock(SETTLE / 4);
+    }
+    assert_eq!(browsing.count(), 3);
+    settle(cx);
+    // Two of the three take the views of pages out of sight, all but the last of which they can.
+    assert_eq!(browsing.count(), 4);
+    for at in 11..14 {
+        browsing.of(&format!("visual {at}"));
+    }
+}
+
+#[gpui_kit::test]
+fn few_pages_stay_live_out_of_sight(cx: &mut TestAppContext) {
+    let (browsing, chat, view, cx) = chat(20, visual, cx);
+    let page = |at: usize| chat.borrow().pages[at].clone();
+    browsing.load(cx);
+    // The reader works in the second one.
+    let (first, second) = (browsing.of("visual 0"), browsing.of("visual 1"));
+    second.say(Told::Touched, cx);
+    for at in [3, 6, 9, 12] {
+        scroll_to(at, &chat, &view, cx);
+        browsing.load(cx);
+        assert_eq!(cx.update(|_, cx| Pool::live(cx)), 4, "at {at}");
+    }
+    // The one worked in stayed, asleep, and the others rest as stills.
+    assert!(second.serves() && !second.visible.get());
+    assert_eq!(second.shows(), "visual 1");
+    assert_eq!(phase(&page(0), cx), Phase::Closed);
+    assert!(page(0).read_with(cx, |page, _| page.still().is_some()));
+    // Its view went on to another, so that few had to open.
+    assert!(!first.serves() || first.shows() != "visual 0");
+    assert_eq!(browsing.count(), 4);
+    // Back at the top, it is awake at once and the first opens again over its still.
+    scroll_to(0, &chat, &view, cx);
+    assert!(second.visible.get() && second.shows() == "visual 1");
+    assert_eq!(phase(&page(1), cx), Phase::Shown);
+    assert_eq!(phase(&page(0), cx), Phase::Opening);
+    assert!(page(0).read_with(cx, |page, _| page.still().is_some()));
+    assert_eq!(browsing.count(), 4);
+    browsing.load(cx);
+    assert!(page(0).read_with(cx, |page, _| page.still().is_none()));
+}
+
+#[gpui_kit::test]
+fn pages_worked_in_keep_their_views_longest(cx: &mut TestAppContext) {
+    let (browsing, chat, view, cx) = chat(20, visual, cx);
+    for at in [0, 3, 6, 9, 12] {
+        scroll_to(at, &chat, &view, cx);
+        browsing.load(cx);
+        for shown in at..at + 3 {
+            browsing
+                .of(&format!("visual {shown}"))
+                .say(Told::Touched, cx);
+        }
+        let live = cx.update(|_, cx| Pool::live(cx));
+        assert_eq!(live, 3 + KEPT.min(at), "at {at}");
+    }
+    // None was taken from them, but past those kept the first ones went.
+    let live = |at: usize| chat.borrow().pages[at].read_with(cx, |page, _| page.is_live());
+    let lives: Vec<usize> = (0..20).filter(|at| live(*at)).collect();
+    assert_eq!(lives, [8, 9, 10, 11, 12, 13, 14]);
+}
+
+#[gpui_kit::test]
+fn a_view_shows_its_page_until_it_was_pictured(cx: &mut TestAppContext) {
+    let (browsing, chat, view, cx) = chat(20, visual, cx);
+    browsing.load(cx);
+    let first = browsing.of("visual 0");
+    first.slow.set(true);
+    for at in [3, 6] {
+        scroll_to(at, &chat, &view, cx);
+        browsing.load(cx);
+        assert_eq!(first.shows(), "visual 0", "it is not pictured yet");
+    }
+    let taken = first.taking.take().expect("a picture was asked for");
+    taken(None);
+    settle(cx);
+    scroll_to(9, &chat, &view, cx);
+    assert_ne!(first.shows(), "visual 0");
+}
+
+#[gpui_kit::test]
+fn a_page_nothing_draws_any_more_goes_to_rest(cx: &mut TestAppContext) {
+    let (browsing, chat, view, cx) = chat(2, visual, cx);
+    browsing.load(cx);
+    let first = browsing.of("visual 0");
+    let page = chat.borrow().pages[0].clone();
+    // Its chat drops it from what it lays out, as a long one does, or shows another chat.
+    change(&chat, &view, cx, |chat| {
+        chat.pages.remove(0);
+    });
+    assert!(!page.read_with(cx, |page, _| page.is_on_screen()));
+    assert!(!first.visible.get());
+    change(&chat, &view, cx, |chat| chat.pages.insert(0, page.clone()));
+    assert!(first.visible.get());
+    // Without anything that holds it, its view waits for another page, and goes when none comes.
+    change(&chat, &view, cx, |chat| chat.pages.clear());
+    drop(page);
+    settle(cx);
+    assert!(
+        browsing
+            .0
+            .borrow()
+            .iter()
+            .all(|view| view.rests.get() && !view.visible.get())
+    );
+    cx.executor().advance_clock(Duration::from_secs(61));
+    settle(cx);
+    assert!(browsing.0.borrow().iter().all(|view| view.closed.get()));
+}
+
+#[gpui_kit::test]
+fn stills_stand_under_a_dialog(cx: &mut TestAppContext) {
+    let (browsing, chat, view, cx) = chat(2, visual, cx);
+    browsing.of("visual 0").load(cx);
+    let covered = |at: usize, cx: &mut VisualTestContext| {
+        let page = chat.borrow().pages[at].clone();
+        page.read_with(cx, |page, _| page.still().is_some())
+    };
+    assert!(!covered(0, cx));
+    change(&chat, &view, cx, |chat| chat.dialog = true);
+    assert!(covered(0, cx), "the dialog blurs a still of it");
+    assert!(!covered(1, cx), "the second has nothing to show yet");
+    // What shows only now is covered as well.
+    browsing.of("visual 1").load(cx);
+    assert!(covered(1, cx));
+    change(&chat, &view, cx, |chat| chat.dialog = false);
+    assert!(!covered(0, cx) && !covered(1, cx));
+    assert!(browsing.0.borrow().iter().all(|page| page.visible.get()));
+}
+
+#[gpui_kit::test]
+fn another_look_reaches_the_open_pages(cx: &mut TestAppContext) {
+    let (browsing, _, _, cx) = chat(1, visual, cx);
+    let page = browsing.of("visual 0");
+    page.load(cx);
+    assert!(page.heard("look").is_empty());
+    cx.update(|_, cx| look::change(cx, false, |settings| settings.sizes.chat = 18.));
+    settle(cx);
+    let looks = page.heard("look");
+    assert_eq!(looks.len(), 1);
+    let appearance = looks[0]["look"]["appearance"].as_str().unwrap();
+    let appearance: Value = serde_json::from_str(appearance).unwrap();
+    assert_eq!(appearance["sizes"]["chat"], 18.);
+}
+
+#[gpui_kit::test]
+fn a_visual_opens_again_as_high_as_it_was(cx: &mut TestAppContext) {
+    let (browsing, chat, view, cx) = chat(20, visual, cx);
+    browsing.load(cx);
+    let first = browsing.of("visual 0");
+    first.say(Told::Said(json!({ "type": "height", "height": 180. })), cx);
+    for at in [3, 6, 9, 12] {
+        scroll_to(at, &chat, &view, cx);
+        browsing.load(cx);
+    }
+    scroll_to(0, &chat, &view, cx);
+    let page = chat.borrow().pages[0].clone();
+    assert_eq!(page.read_with(cx, |page, _| page.height()), px(180.));
+    browsing.load(cx);
+    let again = browsing.of("visual 0");
+    assert_eq!(again.heard("show")[0]["page"]["height"], 180.);
+}
+
+#[gpui_kit::test]
+fn a_screen_goes_on_out_of_sight(cx: &mut TestAppContext) {
+    let content = |at: usize| match at {
+        0 => Content::Screen {
+            source: "A screen".into(),
+            screen: Named {
+                id: "id".into(),
+                title: "A screen".into(),
+            },
+            values: json!({}),
+            shell: "bash".into(),
+        },
+        at => visual(at),
+    };
+    let (browsing, chat, view, cx) = chat(20, content, cx);
+    browsing.load(cx);
+    let screen = browsing.of("A screen");
+    for at in [3, 6, 9, 12, 15] {
+        scroll_to(at, &chat, &view, cx);
+        browsing.load(cx);
+    }
+    // Its page keeps what it did, though nobody sees it.
+    assert!(screen.serves() && !screen.visible.get());
+    assert_eq!(screen.shows(), "A screen");
+}
+
+#[gpui_kit::test]
+fn a_page_whose_browser_ends_opens_again_once(cx: &mut TestAppContext) {
+    let (browsing, chat, _, cx) = chat(1, visual, cx);
+    browsing.of("visual 0").load(cx);
+    browsing.of("visual 0").say(Told::Ended, cx);
+    assert_eq!(browsing.count(), 2);
+    browsing.of("visual 0").load(cx);
+    let page = chat.borrow().pages[0].clone();
+    assert_eq!(phase(&page, cx), Phase::Shown);
+    // Again so soon, something is wrong with it.
+    browsing.of("visual 0").say(Told::Ended, cx);
+    assert_eq!(browsing.count(), 2);
+    assert!(matches!(phase(&page, cx), Phase::Failed(_)));
+    cx.update(|window, cx| page.update(cx, |page, cx| page.reload(window, cx)));
+    settle(cx);
+    assert_eq!(browsing.count(), 3);
+    // Much later it may.
+    browsing.of("visual 0").load(cx);
+    cx.executor().advance_clock(Duration::from_secs(60));
+    browsing.of("visual 0").say(Told::Ended, cx);
+    assert_eq!(browsing.count(), 4);
+}
+
+#[gpui_kit::test]
+fn a_player_goes_on_out_of_sight(cx: &mut TestAppContext) {
+    let video = |at: usize| match at {
+        0 => Content::Video {
+            name: "A video".into(),
+            url: "http://studio-file.localhost/run/0/tool".into(),
+            time: 0.,
+        },
+        at => visual(at),
+    };
+    let (browsing, chat, view, cx) = chat(20, video, cx);
+    let player = browsing.of("A video");
+    player.load(cx);
+    let media = |playing: bool, time: f64| {
+        Told::Said(json!({ "type": "media", "playing": playing, "time": time }))
+    };
+    player.say(media(true, 1.5), cx);
+    for at in [3, 6, 9, 12, 15] {
+        scroll_to(at, &chat, &view, cx);
+    }
+    assert!(player.visible.get() && player.shows() == "A video");
+    // Once it ends it rests like any other, and opens where it was.
+    player.say(media(false, 42.), cx);
+    for at in [12, 9] {
+        scroll_to(at, &chat, &view, cx);
+    }
+    assert!(!player.serves() || player.shows() != "A video");
+    scroll_to(0, &chat, &view, cx);
+    let again = browsing.of("A video");
+    again.load(cx);
+    assert_eq!(again.heard("show")[0]["page"]["time"], 42.);
+}
+
+#[gpui_kit::test]
+fn tab_goes_through_a_page(cx: &mut TestAppContext) {
+    let (browsing, chat, _, cx) = chat(1, visual, cx);
+    browsing.of("visual 0").load(cx);
+    let page = chat.borrow().pages[0].clone();
+    let in_page = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let view = page.read(cx).view().unwrap();
+            view.focus_handle(cx).is_focused(window)
+        })
+    };
+    keys("tab", cx);
+    assert_eq!(focused(cx).as_deref(), Some("before"));
+    keys("tab", cx);
+    assert!(in_page(cx));
+    assert_eq!(browsing.of("visual 0").entered.take(), Some(false));
+    browsing
+        .of("visual 0")
+        .say(Told::LeftByTab { back: false }, cx);
+    assert_eq!(focused(cx).as_deref(), Some("after"));
+    cx.simulate_modifiers_change(Modifiers::shift());
+    keys("shift-tab", cx);
+    assert!(in_page(cx));
+    assert_eq!(browsing.of("visual 0").entered.take(), Some(true));
+    browsing
+        .of("visual 0")
+        .say(Told::LeftByTab { back: true }, cx);
+    assert_eq!(focused(cx).as_deref(), Some("before"));
+    assert!(!in_page(cx));
+}
+
+#[gpui_kit::test]
+fn a_system_without_web_views_says_so(cx: &mut TestAppContext) {
+    struct Nothing;
+    impl Browser for Nothing {
+        fn open(&self, _: Opening, _: &mut Window, _: &mut App) -> anyhow::Result<Rc<dyn Live>> {
+            anyhow::bail!("This build holds no web content.")
+        }
+    }
+    let page = cx.update(|cx| {
+        Pool::init(Rc::new(Nothing), cx);
+        WebPage::new(Source::App(visual(0)), cx)
+    });
+    let shown = page.clone();
+    let (_, cx) = stage(cx, move |_, _| web_view(&shown).into_any_element());
+    let failed = Phase::Failed("This build holds no web content.".into());
+    assert_eq!(phase(&page, cx), failed);
+}

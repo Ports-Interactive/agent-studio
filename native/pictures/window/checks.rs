@@ -1,0 +1,369 @@
+//! What web pages do in a real window, with what the system sends one.
+use crate::{
+    scenes::web::{
+        Chat, ROW, SCROLLS, SWATCH, Stack, State, Swatches, VISUAL, VISUALS, colors, shown,
+    },
+    window::Stage,
+};
+use agent_studio_native::{
+    look::{self, HasLook, Mode, appearance::Preference},
+    web::{Content, Phase, Source, WebPage},
+};
+use anyhow::{Result, ensure};
+use gpui_kit::{App, AsyncApp, Entity, Window, WindowAppearance, point, px};
+use std::time::{Duration, Instant};
+use windows_sys::Win32::UI::{
+    Input::KeyboardAndMouse::{VK_CONTROL, VK_OEM_PLUS, VK_SHIFT, VK_TAB},
+    WindowsAndMessaging::{IDC_ARROW, IDC_HAND, IDC_IBEAM, LoadCursorW},
+};
+
+pub async fn run(
+    named: &[String],
+    say: &impl Fn(&str),
+    scale: f32,
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    let is_asked = |name: &str| named.is_empty() || named.iter().any(|named| named == name);
+    if is_asked("frame") {
+        the_frame_follows_the_look(say, scale, cx).await?;
+    }
+    if is_asked("colors") {
+        colors_match(say, scale, cx).await?;
+        what_is_drawn_later_covers(say, scale, cx).await?;
+    }
+    if is_asked("pages") {
+        pages_work(say, scale, cx).await?;
+    }
+    if is_asked("chat") {
+        a_chat_scrolls(say, scale, cx).await?;
+    }
+    if is_asked("pace") {
+        crate::pace::frames_keep_pace(say, scale, cx).await?;
+    }
+    Ok(())
+}
+
+/// The system draws the frame of a window dark or light as the look is, and as itself under System.
+async fn the_frame_follows_the_look(
+    say: &impl Fn(&str),
+    scale: f32,
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    let stage = Stage::open("colors", [400., 300.], scale, cx).await?;
+    let system = cx.update(|cx| {
+        look::prefer(Preference::System, cx);
+        cx.window_appearance() == WindowAppearance::Dark
+    });
+    for (preference, dark) in [
+        (Preference::Light, false),
+        (Preference::Dark, true),
+        (Preference::System, system),
+        (Preference::Light, false),
+    ] {
+        cx.update(|cx| look::prefer(preference, cx));
+        stage.rest(400, cx).await;
+        let is_dark = stage.is_framed_dark()?;
+        ensure!(
+            is_dark == dark,
+            "under {preference:?} it is dark: {is_dark}"
+        );
+        let mode = cx.update(|cx| cx.look().mode);
+        ensure!((mode == Mode::Dark) == dark, "{preference:?} is {mode:?}");
+    }
+    let another = Stage::open("colors", [400., 300.], scale, cx).await?;
+    ensure!(!another.is_framed_dark()?, "a new window is dark");
+    say("ok - the frame of a window follows the look, and the system under System");
+    another.close(cx).await;
+    stage.close(cx).await;
+    cx.update(|cx| look::prefer(Preference::Dark, cx));
+    Ok(())
+}
+
+/// Colors look the same in a page and beside it, whatever the display's own profile makes of them,
+/// and in a still of the page.
+async fn colors_match(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp) -> Result<()> {
+    // So high that the dialog lies below the swatches.
+    let stage = Stage::open("swatches", [800., 900.], scale, cx).await?;
+    let is_drawn = |_: &mut Window, cx: &mut App| {
+        let page = &shown::<Swatches>(cx).read(cx).page;
+        *page.read(cx).phase() == Phase::Shown
+    };
+    stage.until("the swatches", cx, is_drawn).await?;
+    stage.rest(600, cx).await;
+    let off = furthest(&stage, scale, cx).await?;
+    ensure!(off <= 1, "a color is {off} away from the page's");
+    say("ok - pages and the window show 576 colors alike");
+    cx.update(|cx| {
+        let state = shown::<Swatches>(cx).clone();
+        state.update(cx, |state, cx| {
+            state.open = true;
+            cx.notify();
+        });
+    });
+    stage.rest(1200, cx).await;
+    let off = furthest(&stage, scale, cx).await?;
+    ensure!(
+        off <= 3,
+        "under a dialog a color is {off} away from the page's"
+    );
+    say("ok - and so does a still of the page, blurred under a dialog");
+    stage.close(cx).await;
+    Ok(())
+}
+
+/// Pages and what the window draws cover one another in the order they are drawn in.
+async fn what_is_drawn_later_covers(
+    say: &impl Fn(&str),
+    scale: f32,
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    let stage = Stage::open("stack", [400., 320.], scale, cx).await?;
+    let are_drawn = |_: &mut Window, cx: &mut App| {
+        let mut pages = shown::<Stack>(cx).read(cx).0.iter();
+        pages.all(|page| *page.read(cx).phase() == Phase::Shown)
+    };
+    stage.until("both pages", cx, are_drawn).await?;
+    stage.rest(600, cx).await;
+    let size = [400., 300.].map(|length| (length * scale) as u32);
+    let picture = stage.picture(size, cx).await?;
+    for (at, channel, what) in [
+        ([50., 50.], 0, "the first page"),
+        ([125., 50.], 1, "the window over it"),
+        ([175., 150.], 2, "the second page over both"),
+        ([250., 150.], 2, "the second page over the window"),
+        ([320., 250.], 2, "the second page alone"),
+    ] {
+        let [x, y] = at.map(|at| (at * scale) as u32);
+        let pixel = picture.get_pixel(x, y).0;
+        let strongest = (0..3).max_by_key(|channel| pixel[*channel]);
+        ensure!(strongest == Some(channel), "not {what}: {pixel:?}");
+    }
+    say("ok - pages and the window's own drawing cover one another in their order");
+    stage.close(cx).await;
+    Ok(())
+}
+
+/// How far any swatch of the page is from the one drawn beside it, by the channel furthest apart.
+async fn furthest(stage: &Stage, scale: f32, cx: &AsyncApp) -> Result<u8> {
+    let wide = ROW as f32 * SWATCH;
+    let size = [wide * 2., 400.].map(|length| (length * scale) as u32);
+    let picture = stage.picture(size, cx).await?;
+    let mut furthest = 0;
+    for at in 0..colors().len() {
+        let (row, column) = (at / ROW, at % ROW);
+        // A blur mixes the outermost ones with what lies beside them.
+        if column == 0 || column + 1 == ROW || row == 0 {
+            continue;
+        }
+        let pixel = |left: f32| {
+            let x = (left + (column as f32 + 0.5) * SWATCH) * scale;
+            let y = (row as f32 + 0.5) * SWATCH * scale;
+            picture.get_pixel(x as u32, y as u32).0
+        };
+        for (page, window) in pixel(0.).into_iter().zip(pixel(wide)) {
+            furthest = furthest.max(page.abs_diff(window));
+        }
+    }
+    Ok(furthest)
+}
+
+/// Where the sample screen has its parts, in the window (../samples/screen.html).
+const RUN: [f32; 2] = [1036., 235.];
+const NAME: [f32; 2] = [907., 235.];
+const LINK: [f32; 2] = [879., 277.];
+const BARE: [f32; 2] = [1100., 300.];
+
+/// The pointer, the keyboard and the wheel reach the pages, and leave them.
+async fn pages_work(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp) -> Result<()> {
+    let stage = Stage::open("web", [1200., 720.], scale, cx).await?;
+    let took = stage.shown(cx).await?;
+    say(&format!(
+        "ok - six pages show within {} ms",
+        took.as_millis()
+    ));
+    let heard = |what: &'static str| {
+        move |_: &mut Window, cx: &mut App| {
+            let state = shown::<State>(cx).read(cx);
+            state.heard.iter().any(|heard| heard == what)
+        }
+    };
+    let forget = |cx: &mut AsyncApp| {
+        cx.update(|cx| {
+            let state = shown::<State>(cx).clone();
+            state.update(cx, |state, _| state.heard.clear());
+        });
+    };
+
+    stage.point_at(RUN, cx).await;
+    stage.until("the hover", cx, heard("hovered")).await?;
+    for (at, name, cursor) in [
+        (LINK, "hand", IDC_HAND),
+        (NAME, "text", IDC_IBEAM),
+        (BARE, "arrow", IDC_ARROW),
+    ] {
+        // SAFETY: the system's own cursors.
+        let expected = unsafe { LoadCursorW(std::ptr::null_mut(), cursor) };
+        let began = Instant::now();
+        while stage.cursor_at(at, cx).await != expected {
+            ensure!(began.elapsed() < Duration::from_secs(5), "no {name} cursor");
+        }
+    }
+    say("ok - a page answers the pointer and names its cursor");
+
+    stage.click_at(RUN, cx).await;
+    stage.until("the click", cx, heard("clicked")).await?;
+    let in_page = |name: &'static str| {
+        move |window: &mut Window, cx: &mut App| {
+            let page = shown::<State>(cx).read(cx).page(name).clone();
+            page.read(cx).has_focus(window, cx)
+        }
+    };
+    stage.until("the focus", cx, in_page("screen")).await?;
+    stage.click_at(NAME, cx).await;
+    stage.until("the field", cx, heard("focus name")).await?;
+    stage.write("abc", cx).await;
+    stage.until("the text", cx, heard("typed abc")).await?;
+    say("ok - clicks and typing reach it, and the window knows it has the keyboard");
+
+    forget(cx);
+    stage.key(VK_TAB, &[], cx).await;
+    stage
+        .until("Tab to the button", cx, heard("focus run"))
+        .await?;
+    stage.key(VK_TAB, &[], cx).await;
+    stage
+        .until("Tab to the link", cx, heard("focus link"))
+        .await?;
+    stage.key(VK_TAB, &[], cx).await;
+    stage
+        .until("Tab past the last", cx, in_page("model"))
+        .await?;
+    forget(cx);
+    stage.key(VK_TAB, &[VK_SHIFT], cx).await;
+    stage.until("Shift+Tab back", cx, in_page("screen")).await?;
+    stage
+        .until("its last element", cx, heard("focus link"))
+        .await?;
+    say("ok - Tab goes through a page and on, and Shift+Tab back into it");
+
+    let zoom = |cx: &App| look::settings(cx).zoom;
+    let before = cx.update(|cx| zoom(cx));
+    stage.key(VK_OEM_PLUS, &[VK_CONTROL], cx).await;
+    stage
+        .until("the zoom", cx, move |_, cx| zoom(cx) > before)
+        .await?;
+    ensure!(
+        !stage.update(cx, |window, cx| heard("key Ctrl+=")(window, cx))?,
+        "the page heard a key of the window's"
+    );
+    cx.update(|cx| look::step_zoom(None, cx));
+    say("ok - the window's own keys work while a page has the keyboard");
+
+    stage.wheel([594., 174.], 2);
+    stage
+        .until("the artifact's scroll", cx, |_, cx| {
+            let artifact = shown::<State>(cx).read(cx).page("artifact").read(cx);
+            matches!(
+                artifact.source(),
+                Source::App(Content::Artifact { scroll, .. }) if !scroll.is_empty()
+            )
+        })
+        .await?;
+    say("ok - the wheel scrolls an artifact, which says where it was left");
+    stage.close(cx).await;
+    Ok(())
+}
+
+/// A long chat of visuals keeps few of them live and scrolls as one of text does.
+async fn a_chat_scrolls(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp) -> Result<()> {
+    let stage = Stage::open("chat", [1200., 720.], scale, cx).await?;
+    let on_screen_show = |_: &mut Window, cx: &mut App| {
+        let chat = shown::<Chat>(cx).read(cx);
+        let pages = chat.on_screen(cx);
+        !pages.is_empty() && pages.iter().all(|(_, phase)| *phase == Phase::Shown)
+    };
+    let first = stage.until("the first visuals", cx, on_screen_show).await?;
+    say(&format!(
+        "ok - a chat's first visuals show within {} ms",
+        first.as_millis()
+    ));
+    stage.rest(500, cx).await;
+
+    let offset = |cx: &App| shown::<Chat>(cx).read(cx).scroll.offset().y.as_f32();
+    let place = |at: usize, down: f32| [600., at as f32 * VISUAL + down];
+    // One that cannot scroll leaves the wheel to the chat.
+    stage.wheel(place(0, 120.), 1);
+    stage
+        .until("the chat's scroll", cx, move |_, cx| offset(cx) < 0.)
+        .await?;
+    let moved = cx.update(|cx| offset(cx));
+    say(&format!(
+        "ok - the wheel over a visual scrolls the chat, by {} px",
+        -moved
+    ));
+    // One that scrolls keeps it until it is at its end, and then gives it to the next movement.
+    stage.rest(700, cx).await;
+    let over = place(SCROLLS, 130. + moved);
+    stage.point_at(over, cx).await;
+    stage.rest(200, cx).await;
+    stage.wheel(over, 1);
+    stage.rest(700, cx).await;
+    ensure!(
+        cx.update(|cx| offset(cx)) == moved,
+        "the chat scrolled with the visual"
+    );
+    for _ in 0..40 {
+        stage.wheel(over, 2);
+        stage.rest(20, cx).await;
+    }
+    ensure!(
+        cx.update(|cx| offset(cx)) == moved,
+        "one movement went on in the chat"
+    );
+    stage.rest(900, cx).await;
+    stage.wheel(over, 1);
+    stage
+        .until("the chat's scroll again", cx, move |_, cx| {
+            offset(cx) < moved
+        })
+        .await?;
+    say("ok - a visual that scrolls keeps the wheel until its end, then the chat has it");
+
+    // Through the whole chat, a visual at a time.
+    let mut slowest = Duration::ZERO;
+    let mut most = 0;
+    for at in (3..VISUALS - 3).step_by(3) {
+        scroll_to(at, cx);
+        stage.rest(60, cx).await;
+        slowest = slowest.max(stage.until("the visuals", cx, on_screen_show).await?);
+        most = most.max(cx.update(|cx| shown::<Chat>(cx).read(cx).live(cx)));
+    }
+    ensure!(most <= 9, "{most} of {VISUALS} visuals were live at once");
+    say(&format!(
+        "ok - at most {most} of {VISUALS} visuals are live, the slowest shown within {} ms",
+        slowest.as_millis()
+    ));
+    scroll_to(0, cx);
+    stage.rest(60, cx).await;
+    let page =
+        |at: usize, cx: &App| -> Entity<WebPage> { shown::<Chat>(cx).read(cx).pages[at].clone() };
+    let stands = cx.update(|cx| page(0, cx).read(cx).stands());
+    ensure!(stands, "nothing stood for a visual scrolled back to");
+    stage
+        .until("the first visuals again", cx, on_screen_show)
+        .await?;
+    say("ok - a visual scrolled back to shows its last picture until it is live");
+    stage.close(cx).await;
+    Ok(())
+}
+
+fn scroll_to(at: usize, cx: &mut AsyncApp) {
+    cx.update(|cx| {
+        let state = shown::<Chat>(cx).clone();
+        state.update(cx, |chat, cx| {
+            let down = at as f32 * VISUAL;
+            chat.scroll.set_offset(point(px(0.), px(-down)));
+            cx.notify();
+        });
+    });
+}

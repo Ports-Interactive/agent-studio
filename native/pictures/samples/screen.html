@@ -1,0 +1,25 @@
+<h1>Build status</h1>
+<table>
+  <tr><th>Branch</th><th>State</th><th>Took</th></tr>
+  <tr><td>development</td><td>Passed</td><td>12 min</td></tr>
+  <tr><td>2.0</td><td>Running</td><td>4 min</td></tr>
+</table>
+<p>
+  <input id="name" placeholder="Branch" size="14" />
+  <button id="run">Run again</button>
+</p>
+<p><a id="link" href="#more">What failed last</a></p>
+<script>
+  // Everything the page hears, told to whoever drives it.
+  const heard = [];
+  const note = (what) => {
+    heard.push(what);
+    studio.save('heard', heard);
+  };
+  document.getElementById('run').addEventListener('click', () => note('clicked'));
+  document.getElementById('name').addEventListener('input', ({ target }) => note(`typed ${target.value}`));
+  document.addEventListener('focusin', ({ target }) => note(`focus ${target.id || target.tagName}`));
+  document.addEventListener('keydown', ({ key, ctrlKey }) => note(`key ${ctrlKey ? 'Ctrl+' : ''}${key}`));
+  document.getElementById('run').addEventListener('mouseenter', () => note('hovered'));
+  note('started');
+</script>

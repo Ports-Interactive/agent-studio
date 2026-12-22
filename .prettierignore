@@ -4,6 +4,12 @@ build
 src-tauri/target
 src-tauri/gen
 src-tauri/icons
+native/target
+native/vendor
+native/assets
+native/src/look/looks.json
+native/src/look/presets.json
+native/gpui-fork.json
 package-lock.json
 artifacts
 test-results

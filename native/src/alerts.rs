@@ -1,0 +1,176 @@
+//! The desktop's notifications, as the window shows them for the core (its notifications.rs): a
+//! banner of the system's own, whose click brings the window back and opens the chat or workflow
+//! it names, and the chime. The same banners as 1.x's, under the same identity, so what the user
+//! set for them in the system goes on.
+use crate::desktop::{Ask, Desktop};
+#[cfg(not(target_os = "macos"))]
+use crate::identity::IDENTIFIER;
+use agent_studio_core::app::Alert;
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+const CHIME: &[u8] = include_bytes!("../../src-tauri/sounds/agent-chime.wav");
+const UNSENT: &str = "Could not send a desktop notification. Check your system notification settings and try the test again.";
+static AUDIO: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Readies the banners: Windows shows none of an app it knows no identity of, so this registers
+/// the app's, without changing the system's sounds.
+pub fn prepare() -> Result<(), String> {
+    // macOS remembers its answer and will not ask again.
+    #[cfg(target_os = "macos")]
+    if !notify_rust::request_auth_blocking().map_err(
+        |_| "Cannot request notification permission. Open the installed Agent Studio app.",
+    )? {
+        return Err("Allow Agent Studio notifications in System Settings to enable alerts.".into());
+    }
+    #[cfg(windows)]
+    {
+        const UNREGISTERED: &str = "Cannot register Agent Studio notifications";
+        let (key, _) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+            .create_subkey(format!("Software\\Classes\\AppUserModelId\\{IDENTIFIER}"))
+            .map_err(|_| UNREGISTERED)?;
+        key.set_value("DisplayName", &crate::identity::PRODUCT_NAME)
+            .map_err(|_| UNREGISTERED)?;
+    }
+    Ok(())
+}
+
+pub fn chime() -> Result<(), String> {
+    // Do not overlap or queue a chorus when several computers finish together.
+    let Ok(mut last) = AUDIO.try_lock() else {
+        return Ok(());
+    };
+    if last.is_some_and(|time| time.elapsed() < Duration::from_secs(2)) {
+        return Ok(());
+    }
+    let mut stream = rodio::DeviceSinkBuilder::open_default_sink().map_err(
+        |_| "Notification sent, but no audio output is available. Check your sound device.",
+    )?;
+    stream.log_on_drop(false);
+    let player = rodio::play(stream.mixer(), std::io::Cursor::new(CHIME))
+        .map_err(|_| "Notification sent, but the Agent Studio chime could not play.")?;
+    *last = Some(Instant::now());
+    player.sleep_until_end();
+    Ok(())
+}
+
+#[cfg(windows)]
+pub fn show(desktop: &Desktop, alert: &Alert) -> Result<(), String> {
+    prepare()?;
+    let Alert {
+        title,
+        body,
+        target,
+        action: _,
+    } = alert.clone();
+    // The callback outlives the banner, for a click in the Notification Center later.
+    let desktop = desktop.clone();
+    tauri_winrt_notification::Toast::new(IDENTIFIER)
+        .title(&title)
+        .text1(&body)
+        .sound(None)
+        .on_activated(move |_| {
+            open(&desktop, target.as_deref());
+            Ok(())
+        })
+        .show()
+        .map_err(|_| UNSENT.to_string())
+}
+
+#[cfg(not(windows))]
+pub fn show(desktop: &Desktop, alert: &Alert) -> Result<(), String> {
+    prepare()?;
+    let Alert {
+        title,
+        body,
+        target,
+        action,
+    } = alert.clone();
+    #[cfg(not(target_os = "macos"))]
+    let body = if notify_rust::get_capabilities()
+        .is_ok_and(|capabilities| capabilities.iter().any(|c| c == "body-markup"))
+    {
+        escape_markup(&body)
+    } else {
+        body
+    };
+    let mut notification = notify_rust::Notification::new();
+    notification
+        .appname(crate::identity::PRODUCT_NAME)
+        .summary(&title)
+        .body(&body)
+        .timeout(10_000);
+    // macOS plays no sound of its own when none is named. Linux is told so.
+    #[cfg(not(target_os = "macos"))]
+    notification
+        .hint(notify_rust::Hint::SuppressSound(true))
+        .hint(notify_rust::Hint::DesktopEntry(IDENTIFIER.into()));
+    if let Some(action) = action {
+        notification.action("default", action);
+    }
+    let handle = notification.show().map_err(|_| UNSENT)?;
+    // Every banner keeps a listener for its click. Some Linux notification servers never report a
+    // dismissal, so such a listener waits until the app quits.
+    let desktop = desktop.clone();
+    std::thread::spawn(move || {
+        let _ = handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
+            use notify_rust::NotificationResponse::{Action, Default};
+            if matches!(response, Default)
+                || matches!(response, Action(action) if action == "default")
+            {
+                open(&desktop, target.as_deref());
+            }
+        });
+    });
+    Ok(())
+}
+
+/// Linux servers that render body markup would read <, > and & in chat text as markup.
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+fn escape_markup(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// Brings the window back, which may be hidden in the tray, on what the alert named.
+fn open(desktop: &Desktop, target: Option<&str>) {
+    desktop.ask(match target {
+        Some(target) => Ask::Open(target.into()),
+        None => Ask::Show,
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bundled_chime_is_short_and_heard_without_clipping() {
+        use rodio::Source;
+        let source = rodio::Decoder::try_from(std::io::Cursor::new(CHIME)).unwrap();
+        let duration = source.total_duration().unwrap().as_secs_f32();
+        assert!((0.5..1.5).contains(&duration));
+        let peak = source.map(f32::abs).fold(0.0, f32::max);
+        assert!((0.1..0.8).contains(&peak));
+    }
+
+    #[test]
+    fn chat_text_is_no_markup() {
+        assert_eq!(
+            escape_markup("a < b && c > d"),
+            "a &lt; b &amp;&amp; c &gt; d"
+        );
+    }
+
+    #[test]
+    fn a_click_opens_what_the_alert_named() {
+        let (desktop, mut asked) = Desktop::new();
+        open(&desktop, Some("chat"));
+        open(&desktop, None);
+        assert_eq!(asked.try_recv().unwrap(), Ask::Open("chat".into()));
+        assert_eq!(asked.try_recv().unwrap(), Ask::Show);
+    }
+}

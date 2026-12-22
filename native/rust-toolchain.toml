@@ -1,0 +1,4 @@
+# GPUI's crates need a newer compiler than src-tauri, which keeps the default one.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]

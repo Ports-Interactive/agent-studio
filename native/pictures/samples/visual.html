@@ -1,0 +1,41 @@
+<style>
+  .bars {
+    display: grid;
+    gap: 8px;
+    margin: 12px 0;
+  }
+  .bar {
+    height: 18px;
+    border-radius: 4px;
+  }
+  .more {
+    height: 40px;
+  }
+</style>
+<h3>Replies by hour</h3>
+<p>The chat's own type and colors, with <strong>bold</strong> and <em>italic</em> words.</p>
+<div class="bars">
+  <div class="bar" style="width: 40%; background: var(--viz-series-1)"></div>
+  <div class="bar" style="width: 75%; background: var(--viz-series-2)"></div>
+  <div class="bar" style="width: 58%; background: var(--viz-series-3)"></div>
+</div>
+<svg viewBox="0 0 360 60" width="100%" height="60" role="img" aria-label="A line">
+  <polyline
+    points="4,50 60,20 120,38 180,10 240,30 300,16 356,44"
+    fill="none"
+    stroke="var(--primary)"
+    stroke-width="2"
+  />
+  <text x="4" y="14" font-size="12" fill="var(--muted-foreground)">120 replies</text>
+</svg>
+<div class="viz-controls">
+  <button
+    id="grow"
+    onclick="
+      document.body.append(Object.assign(document.createElement('div'), { className: 'more' }))
+    "
+  >
+    Grow
+  </button>
+  <span class="text-small">Last 24 hours</span>
+</div>

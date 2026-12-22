@@ -1,0 +1,133 @@
+{
+  "commits": {
+    "google/fonts": "ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9",
+    "antijingoist/opendyslexic": "1824da5c0e41dc3e13ffc7f3a636dcaf695d61b7"
+  },
+  "files": {
+    "Geist.ttf": {
+      "repository": "google/fonts",
+      "path": "ofl/geist/Geist[wght].ttf",
+      "sha256": "73894e0448cae90a92b6c2f8732b7bb9acb7b94c418bff559dad4a18e1de9659"
+    },
+    "Geist-Italic.ttf": {
+      "repository": "google/fonts",
+      "path": "ofl/geist/Geist-Italic[wght].ttf",
+      "sha256": "a464348abe41a6392f18d04c0ac2ad3c26619357ff5fdd76aff3059116f45e62"
+    },
+    "Geist-OFL.txt": {
+      "repository": "google/fonts",
+      "path": "ofl/geist/OFL.txt",
+      "sha256": "1781d2806a07d91c4edf4740b88449fab7d0eadad53f7c351b94cd4d4eb8c00f"
+    },
+    "GeistMono.ttf": {
+      "repository": "google/fonts",
+      "path": "ofl/geistmono/GeistMono[wght].ttf",
+      "sha256": "d00e590b8eb3a59acc329b2d044fd143ae935090b7da33199ebee27cc7de8196"
+    },
+    "GeistMono-Italic.ttf": {
+      "repository": "google/fonts",
+      "path": "ofl/geistmono/GeistMono-Italic[wght].ttf",
+      "sha256": "70c15be47d55f637197f7e38570dbca16b35777ea647dc3598f61bf3961d2b0d"
+    },
+    "GeistMono-OFL.txt": {
+      "repository": "google/fonts",
+      "path": "ofl/geistmono/OFL.txt",
+      "sha256": "1781d2806a07d91c4edf4740b88449fab7d0eadad53f7c351b94cd4d4eb8c00f"
+    },
+    "Inter.ttf": {
+      "repository": "google/fonts",
+      "path": "ofl/inter/Inter[opsz,wght].ttf",
+      "sha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031"
+    },
+    "Inter-Italic.ttf": {
+      "repository": "google/fonts",
+      "path": "ofl/inter/Inter-Italic[opsz,wght].ttf",
+      "sha256": "acd98e64795781b2058f07b18475e0ecee2a0fe2b42a49e2f9e37d0d6bf66ce6"
+    },
+    "Inter-OFL.txt": {
+      "repository": "google/fonts",
+      "path": "ofl/inter/OFL.txt",
+      "sha256": "5b9321a4298cfeb6b34354164a1c3afc3db114569984c502b9b35d988fd58c57"
+    },
+    "AtkinsonHyperlegibleNext.ttf": {
+      "repository": "google/fonts",
+      "path": "ofl/atkinsonhyperlegiblenext/AtkinsonHyperlegibleNext[wght].ttf",
+      "sha256": "5a455d1cfa099b601ab70751bb9673e8fe1854dc4500c80e1a220d0d75e31745"
+    },
+    "AtkinsonHyperlegibleNext-Italic.ttf": {
+      "repository": "google/fonts",
+      "path": "ofl/atkinsonhyperlegiblenext/AtkinsonHyperlegibleNext-Italic[wght].ttf",
+      "sha256": "ce9cffed32742ad2d9238c561a93220385e5934cdc02b8eb4097a50efa957dc6"
+    },
+    "AtkinsonHyperlegibleNext-OFL.txt": {
+      "repository": "google/fonts",
+      "path": "ofl/atkinsonhyperlegiblenext/OFL.txt",
+      "sha256": "aca6a428580965d2297d1b718042dd427c2a9443ece3b0d02d758e161e0c4030"
+    },
+    "SourceSerif4.ttf": {
+      "repository": "google/fonts",
+      "path": "ofl/sourceserif4/SourceSerif4[opsz,wght].ttf",
+      "sha256": "97b2d4da6e3cb494b5a1e66ae176914d852ccabef49e0c02c0df25f3e39aca0b"
+    },
+    "SourceSerif4-Italic.ttf": {
+      "repository": "google/fonts",
+      "path": "ofl/sourceserif4/SourceSerif4-Italic[opsz,wght].ttf",
+      "sha256": "15fbc7e4679489a501998c3669272637a6646388ef7e4bd77eebb5bf967a1f42"
+    },
+    "SourceSerif4-OFL.txt": {
+      "repository": "google/fonts",
+      "path": "ofl/sourceserif4/OFL.txt",
+      "sha256": "5f94c3fd3a23131a417ab5a0c8452de57e70c3cfb9f604d88241f7065ebf9fd9"
+    },
+    "JetBrainsMono.ttf": {
+      "repository": "google/fonts",
+      "path": "ofl/jetbrainsmono/JetBrainsMono[wght].ttf",
+      "sha256": "48715a42ec242c21e9f02692891e147d022299a52e48d5e413e1a942193ffeda"
+    },
+    "JetBrainsMono-Italic.ttf": {
+      "repository": "google/fonts",
+      "path": "ofl/jetbrainsmono/JetBrainsMono-Italic[wght].ttf",
+      "sha256": "85ae2a5cd3f56baf1ce1c21a851322c58e3d8fbe8e8ad4a4d090a820dd7fe558"
+    },
+    "JetBrainsMono-OFL.txt": {
+      "repository": "google/fonts",
+      "path": "ofl/jetbrainsmono/OFL.txt",
+      "sha256": "b2fe5e8987594e9ffd1d2ca52a2f5d73eb8335243893c5d6254b5ad69269591d"
+    },
+    "FiraCode.ttf": {
+      "repository": "google/fonts",
+      "path": "ofl/firacode/FiraCode[wght].ttf",
+      "sha256": "9335b082b3c7850d98a64b584f3417f65355f3471278bb5eeb8c6c0e8657aeeb"
+    },
+    "FiraCode-OFL.txt": {
+      "repository": "google/fonts",
+      "path": "ofl/firacode/OFL.txt",
+      "sha256": "926041dac670e6922505e35ac1661a4e8d20f1ffeabbbcb5edb5544370702369"
+    },
+    "OpenDyslexic-Regular.otf": {
+      "repository": "antijingoist/opendyslexic",
+      "path": "compiled/OpenDyslexic-Regular.otf",
+      "sha256": "32f5840fb2bf844bdabafe372591ddfb9286e98117f5b21950aaf54ea856919a"
+    },
+    "OpenDyslexic-Italic.otf": {
+      "repository": "antijingoist/opendyslexic",
+      "path": "compiled/OpenDyslexic-Italic.otf",
+      "sha256": "dfa0185bb0d47cb76cb5d082531822d0dca03152f5b6ec6c9f6e3f8d00b71782"
+    },
+    "OpenDyslexic-Bold.otf": {
+      "repository": "antijingoist/opendyslexic",
+      "path": "compiled/OpenDyslexic-Bold.otf",
+      "sha256": "5d690ea4c87ccb0d5d5d81487826a395e9b20a6c1d606f1f262c060d2bef4f03"
+    },
+    "OpenDyslexic-BoldItalic.otf": {
+      "repository": "antijingoist/opendyslexic",
+      "path": "compiled/OpenDyslexic-Bold-Italic.otf",
+      "sha256": "b50779f4f547917a648d38976a664cab8952563112ce03209ff568b1eb364090"
+    },
+    "OpenDyslexic-OFL.txt": {
+      "repository": "antijingoist/opendyslexic",
+      "path": "OFL.txt",
+      "sha256": "caafcccfb70fc72458fcbda812ec8f0a06cb300cbabb87eabbb30b946124394b"
+    }
+  }
+}

@@ -1,0 +1,62 @@
+/* The view's own page: what it shows fills it, over what the window has around it. */
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+iframe {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+}
+.artifact,
+.screen {
+  height: 100%;
+}
+/* An artifact's page is drawn on the canvas of ArtifactViewer.svelte. */
+.artifact {
+  background: var(--artifact-canvas);
+}
+.artifact > iframe,
+.screen > iframe {
+  height: 100%;
+}
+.artifact.visualization-preview {
+  box-sizing: border-box;
+  padding: 16px;
+  background: var(--bg);
+  overflow: hidden;
+}
+/* ModelStage.svelte's stage and its canvas. */
+.model-stage {
+  position: relative;
+  height: 100%;
+  outline: none;
+  background: radial-gradient(120% 90% at 50% 0%, var(--hover), transparent 70%), var(--code-bg);
+  overflow: hidden;
+}
+.model-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+  cursor: grab;
+}
+.model-canvas:active {
+  cursor: grabbing;
+}
+/* VideoView.svelte's box. */
+.video {
+  height: 100%;
+  background: var(--viewer-scrim);
+}
+.video > video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}

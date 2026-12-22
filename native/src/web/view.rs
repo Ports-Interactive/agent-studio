@@ -1,0 +1,120 @@
+//! The element that shows a page, as wide and as high as what holds it, or for a visual as high as
+//! the page is.
+use super::page::{Phase, Place, WebPage};
+use crate::{
+    look::HasLook,
+    pictures::picture,
+    ui::{TextStyles, spinner},
+};
+use gpui_kit::{
+    App, Corners, Entity, Hsla, IntoElement, ParentElement, Pixels, RenderOnce, Styled, Window,
+    canvas, div, prelude::*, px,
+};
+
+#[derive(IntoElement)]
+pub struct WebView {
+    page: Entity<WebPage>,
+    corners: Corners<Pixels>,
+    surface: Option<Hsla>,
+}
+
+pub fn web_view(page: &Entity<WebPage>) -> WebView {
+    WebView {
+        page: page.clone(),
+        corners: Corners::default(),
+        surface: None,
+    }
+}
+
+impl WebView {
+    /// Rounds it, as `overflow: hidden` and a radius do.
+    pub fn rounded(mut self, corners: impl Into<Corners<Pixels>>) -> Self {
+        self.corners = corners.into();
+        self
+    }
+
+    /// What it lies on, which shows wherever the page draws nothing: the window's own background
+    /// unless said.
+    pub fn on(mut self, surface: Hsla) -> Self {
+        self.surface = Some(surface);
+        self
+    }
+}
+
+impl RenderOnce for WebView {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let look = cx.look();
+        let key = ("web-view", self.page.entity_id());
+        window.use_keyed_state(key, cx, |window, cx| Place::new(&self.page, window, cx));
+        let scale = window.scale_factor();
+        let surface = self.surface.unwrap_or(look.bg);
+        self.page
+            .update(cx, |page, cx| page.follow(scale, surface, cx));
+        let page = self.page.read(cx);
+        let sizes_itself = page.source().sizes_itself();
+        let height = page.height();
+        let (phase, still) = (page.phase().clone(), page.still());
+        let entry = page.entry().clone();
+        let view = page.view().filter(|_| page.is_on_screen());
+        if let Some(view) = &view {
+            view.set_corner_radii(self.corners);
+        }
+        // Over a live view too, which may still hold what it showed another page.
+        let waiting = still.is_none() && phase != Phase::Shown;
+        let corners = self.corners;
+        let shown = self.page.clone();
+        div()
+            .track_focus(&entry)
+            .relative()
+            .w_full()
+            .map(|this| match sizes_itself {
+                true => this.h(height),
+                false => this.h_full(),
+            })
+            // Where it is on screen, asked as each frame lays it out.
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let on_screen = bounds.intersects(&window.content_mask().bounds);
+                        if shown.read(cx).is_on_screen() != on_screen {
+                            let shown = shown.clone();
+                            window.defer(cx, move |window, cx| {
+                                shown.update(cx, |page, cx| page.place(on_screen, window, cx));
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .children(view.map(|view| div().absolute().inset_0().child(view)))
+            .children(still.map(|still| {
+                let still = picture(&still, corners);
+                div().absolute().inset_0().child(still)
+            }))
+            .when(waiting, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded_tl(corners.top_left)
+                        .rounded_tr(corners.top_right)
+                        .rounded_br(corners.bottom_right)
+                        .rounded_bl(corners.bottom_left)
+                        .bg(surface)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .p(px(12.))
+                        .sized(look.text_sm, &look)
+                        .text_color(look.text_muted)
+                        .map(|this| match phase {
+                            Phase::Failed(reason) => this.child(reason),
+                            _ if sizes_itself => this,
+                            _ => this.child(spinner(16., look.text_faint, cx)),
+                        }),
+                )
+            })
+    }
+}

@@ -1,0 +1,133 @@
+[package]
+name = "agent-studio-native"
+version = "1.5.10"
+description = "Agent Studio's native window"
+authors = ["Vinicius Portela <vinicius.portela.stm@gmail.com>"]
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+# Agent Studio 2.0's window, drawn in Rust with GPUI over the same core as 1.x's
+# (docs/MIGRATION-2.0.md). A workspace of its own: GPUI needs a newer compiler than src-tauri.
+[workspace]
+
+[lib]
+name = "agent_studio_native"
+
+[[bin]]
+name = "agent-studio"
+path = "src/main.rs"
+
+# What native/pictures and scripts/native-web-smoke.mjs show in windows of their own.
+[[bin]]
+name = "native-checks"
+path = "pictures/window/main.rs"
+required-features = ["checks"]
+
+[[example]]
+name = "pictures"
+path = "pictures/native/main.rs"
+required-features = ["pictures"]
+
+[features]
+# Draws scenes to pictures and drives the window from a script, for native/pictures.
+pictures = ["gpui-kit/test-support", "gpui_platform_windows/test-support"]
+checks = []
+
+[build-dependencies]
+serde_json = "1"
+# The executable's icon and version on Windows. GPUI brings the manifest through it.
+embed-resource = "3"
+
+[dependencies]
+agent-studio-core = { path = "../src-tauri/core" }
+# GPUI and the unstyled controls Agent Studio's own are built on. GPUI Kit pins the GPUI it was
+# made for and moves to another only in a minor release.
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "x11"] }
+anyhow = "1"
+smallvec = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+futures = "0.3"
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tempfile = "3"
+# Pages open in the browser as 1.x opens them (Tauri's opener).
+open = "5"
+# The chime, as 1.x plays it.
+rodio = { version = "0.22.2", default-features = false, features = ["playback", "wav"] }
+# The window's native handle, for what the system asks one for.
+raw-window-handle = "0.6"
+# Updates, read from the release feed 1.x reads and checked against the same key (src/updates).
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+semver = { version = "1", features = ["serde"] }
+url = { version = "2", features = ["serde"] }
+minisign-verify = "0.2"
+base64 = "0.22"
+# Web content (src/web): what the pages load.
+http = "1"
+# Pictures (src/pictures.rs), in the colors their files say they are in.
+image = { version = "0.25", default-features = false, features = ["png"] }
+moxcms = "0.8"
+
+[target.'cfg(windows)'.dependencies]
+# GPUI's own window on Windows, whose native views show web content beneath the frame.
+gpui_platform_windows = "=0.3.0"
+# The same toasts, tray and registry entries as 1.x's.
+tauri-winrt-notification = "0.7.3"
+tray-icon = { version = "0.24", default-features = false }
+winreg = "0.55"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_Storage_Xps", "Win32_System_DataExchange", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_StationsAndDesktops", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# COM calls, to Explorer's taskbar and WebView2 among others. GPUI uses this version.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_DirectComposition", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Memory", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# The web views' browser, by its own interfaces (src/web/webview2.rs).
+webview2-com = "0.39"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tray-icon = { version = "0.24", default-features = false }
+# The count on the Dock's icon.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
+flate2 = "1"
+tar = "0.4"
+
+[target.'cfg(unix)'.dependencies]
+notify-rust = { version = "4.18.0", features = ["preview-macos-un"] }
+libc = "0.2"
+
+[dev-dependencies]
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "x11", "test-support"] }
+
+# The GPUI fork: what each crate changes is a commit of its own (FORK.md).
+[patch.crates-io]
+gpui = { path = "vendor/gpui" }
+gpui_platform_apple = { path = "vendor/gpui_platform_apple" }
+gpui_platform_macos = { path = "vendor/gpui_platform_macos" }
+gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
+gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
+gpui_renderer_wgpu = { path = "vendor/gpui_renderer_wgpu" }
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# What the picture checks draw with (native/pictures): built as a release is, its shaders included,
+# but for the whole-program optimization, which takes minutes.
+[profile.pictures]
+inherits = "release"
+codegen-units = 16
+incremental = true
+lto = false
+strip = false
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+# As in src-tauri: a panic in a reply ends that reply, and one anywhere else the app.
+panic = "unwind"
+strip = true

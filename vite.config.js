@@ -93,8 +93,15 @@ export default defineConfig(() => ({
         }
       : undefined,
     watch: {
-      // 3. tell Vite to ignore watching `src-tauri`
-      ignored: ['**/src-tauri/**', '**/artifacts/**', '**/test-results/**', '**/.relay-data/**'],
+      // 3. tell Vite to ignore watching `src-tauri`, and what the native app builds and vendors
+      ignored: [
+        '**/src-tauri/**',
+        '**/native/target/**',
+        '**/native/vendor/**',
+        '**/artifacts/**',
+        '**/test-results/**',
+        '**/.relay-data/**',
+      ],
     },
     fs: {
       deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.relay-data/**', '**/artifacts/**'],

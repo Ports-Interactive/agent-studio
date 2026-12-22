@@ -158,6 +158,24 @@ impl NativeView {
         self.0.corner_radii.set(radii.into());
     }
 
+    /// Whether the window's last frame painted a backdrop blur over the view
+    /// ([`Window::paint_backdrop_blur`]). The platform shows the view beneath
+    /// the frame, so it stays sharp there: a picture of it, painted in its
+    /// place, is blurred like everything else.
+    pub fn is_behind_blur(&self, window: &Window) -> bool {
+        let scene = &window.rendered_frame.scene;
+        let shown = scene.native_views.iter().find(|view| view.id == self.0.id);
+        let Some(view) = shown.filter(|_| self.0.window == window.handle) else {
+            return false;
+        };
+        let shown = view.bounds.intersect(&view.content_mask.bounds);
+        scene.backdrop_blurs.iter().any(|blur| {
+            let blurred = blur.bounds.intersect(&blur.content_mask.bounds);
+            // Of those that share a place in the drawing order, blurs come last.
+            blur.order >= view.order && blurred.intersects(&shown)
+        })
+    }
+
     /// Makes key bindings for `A` apply before the view sees the key.
     ///
     /// The view otherwise sees every key first and can keep any of them, so
@@ -423,7 +441,7 @@ mod tests {
     use crate::{
         Context, Entity, FocusHandle, InputHandler, KeyBinding, Keystroke, Modifiers, MouseButton,
         Render, ScaledPixels, TestAppContext, UTF16Selection, VisualTestContext, WindowHandle,
-        canvas, point, prelude::*, px, rgb,
+        canvas, point, prelude::*, px, rgb, size,
     };
     use std::ops::Range;
 
@@ -709,6 +727,62 @@ mod tests {
                 assert_eq!(labels, ["quads (1)", "native views (1)", "quads (1)"]);
             })
             .unwrap();
+    }
+
+    #[gpui::test]
+    fn native_view_is_behind_a_blur_painted_over_it(cx: &mut TestAppContext) {
+        struct Blurred {
+            native_view: NativeView,
+            beneath: Option<Bounds<Pixels>>,
+            over: Option<Bounds<Pixels>>,
+        }
+        impl Render for Blurred {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let blur = |bounds| {
+                    canvas(
+                        |_, _, _| {},
+                        move |_, _, window, _| {
+                            let tint = Hsla::from(rgb(0x000000)).opacity(0.5);
+                            window.paint_backdrop_blur(bounds, Corners::default(), px(4.), tint);
+                        },
+                    )
+                    .absolute()
+                };
+                div()
+                    .size_full()
+                    .children(self.beneath.map(blur))
+                    .child(div().size(px(100.)).child(self.native_view.clone()))
+                    .children(self.over.map(blur))
+            }
+        }
+        let window = cx.add_window(|window, cx| Blurred {
+            native_view: new_native_view(window, cx),
+            beneath: None,
+            over: None,
+        });
+        let on_it = Bounds::new(point(px(50.), px(50.)), size(px(200.), px(200.)));
+        let beside_it = Bounds::new(point(px(100.), px(0.)), size(px(200.), px(200.)));
+        for (beneath, over, expected) in [
+            (None, None, false),
+            (None, Some(on_it), true),
+            (None, Some(beside_it), false),
+            (Some(on_it), None, false),
+            (Some(on_it), Some(on_it), true),
+        ] {
+            window
+                .update(cx, |view, _, cx| {
+                    (view.beneath, view.over) = (beneath, over);
+                    cx.notify();
+                })
+                .unwrap();
+            cx.run_until_parked();
+            let behind = window
+                .update(cx, |view, window, _| {
+                    view.native_view.is_behind_blur(window)
+                })
+                .unwrap();
+            assert_eq!(behind, expected, "beneath {beneath:?}, over {over:?}");
+        }
     }
 
     #[gpui::test]

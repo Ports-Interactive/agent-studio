@@ -134,23 +134,31 @@ mod apple_build {
             .to_path_buf()
     }
 
-    /// To enable runtime compilation, we need to "stitch" the shaders file with the generated header
-    /// so that it is self-contained.
+    /// The shaders, which are compiled as one: the backdrop blurs' use functions of the others.
+    fn read_shaders() -> std::io::Result<String> {
+        let mut shaders = String::new();
+        for path in ["./src/shaders.metal", "./src/backdrop_blur.metal"] {
+            println!("cargo:rerun-if-changed={path}");
+            shaders.push_str(&std::fs::read_to_string(path)?);
+            shaders.push('\n');
+        }
+        Ok(shaders)
+    }
+
+    /// To enable runtime compilation, we need to "stitch" the shaders with the generated header
+    /// so that they are self-contained.
     #[cfg(feature = "runtime_shaders")]
     fn emit_stitched_shaders(header_path: &Path) {
-        fn stitch_header(header: &Path, shader_path: &Path) -> std::io::Result<PathBuf> {
+        fn stitch_header(header: &Path) -> std::io::Result<PathBuf> {
             let header_contents = std::fs::read_to_string(header)?;
-            let shader_contents = std::fs::read_to_string(shader_path)?;
+            let shader_contents = read_shaders()?;
             let stitched_contents = format!("{header_contents}\n{shader_contents}");
             let out_path =
                 PathBuf::from(env::var("OUT_DIR").unwrap()).join("stitched_shaders.metal");
             std::fs::write(&out_path, stitched_contents)?;
             Ok(out_path)
         }
-        let shader_source_path = "./src/shaders.metal";
-        let shader_path = PathBuf::from(shader_source_path);
-        stitch_header(header_path, &shader_path).unwrap();
-        println!("cargo:rerun-if-changed={shader_source_path}");
+        stitch_header(header_path).unwrap();
     }
 
     #[cfg(not(feature = "runtime_shaders"))]
@@ -185,18 +193,16 @@ mod apple_build {
             OsString::from(sdk)
         };
 
-        let shader_path = "./src/shaders.metal";
         let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
         let air_output_path = out_dir.join("shaders.air");
         let metallib_output_path = out_dir.join("shaders.metallib");
-        println!("cargo:rerun-if-changed={}", shader_path);
 
         // The metal compiler records the resolved absolute path of its input
-        // unconditionally. Compile a copy staged in OUT_DIR so the recorded
+        // unconditionally. Compile the shaders staged in OUT_DIR so the recorded
         // location is the build's canonical output directory, never the
         // checkout (corgi rejects artifacts that embed the build path).
         let staged_shader_path = out_dir.join("shaders.metal");
-        std::fs::copy(shader_path, &staged_shader_path).unwrap();
+        std::fs::write(&staged_shader_path, read_shaders().unwrap()).unwrap();
 
         // When targeting macOS 12+, both `metal` and `metallib` also record
         // their working directory in the metallib. Run them from OUT_DIR so

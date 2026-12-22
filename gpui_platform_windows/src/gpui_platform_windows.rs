@@ -39,4 +39,11 @@ pub use native_view::{
 };
 pub use platform::WindowsPlatform;
 
+// `cfg(test)` here doesn't build `gpui_renderer_d3d11`'s headless renderer; only its features do.
+#[cfg(all(
+    feature = "d3d11",
+    any(feature = "test-support", feature = "bench-support")
+))]
+pub use gpui_renderer_d3d11::D3D11HeadlessRenderer;
+
 pub(crate) use windows::Win32::Foundation::HWND;

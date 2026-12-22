@@ -535,7 +535,9 @@ impl PlatformWindow for TestWindow {
     }
 
     fn is_subpixel_rendering_supported(&self) -> bool {
-        false
+        let state = self.0.lock();
+        let renderer = state.renderer.as_ref();
+        renderer.is_some_and(|renderer| renderer.is_subpixel_rendering_supported())
     }
 
     fn set_title(&mut self, title: &str) {

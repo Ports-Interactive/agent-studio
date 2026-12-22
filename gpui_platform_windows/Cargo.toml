@@ -30,6 +30,10 @@ resolver = "2"
 ignored = ["scap"]
 
 [features]
+bench-support = [
+    "gpui/bench-support",
+    "gpui_renderer_d3d11?/bench-support",
+]
 d3d11 = ["dep:gpui_renderer_d3d11"]
 default = [
     "gpui/default",

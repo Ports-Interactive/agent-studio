@@ -774,13 +774,22 @@ impl DirectWriteState {
         Ok((rendering_mode, grid_fit_mode))
     }
 
+    /// Whether a glyph is drawn for the three subpixels of each pixel.
+    ///
+    /// Grayscale glyphs are too while the system smooths text with ClearType, and each pixel then
+    /// takes the mean of its three, as in Chromium on a display too fine for ClearType: steadier
+    /// stems than DirectWrite's grayscale, which knows 16 amounts of coverage.
+    fn takes_subpixels(components: &DirectWriteComponents, params: &RenderGlyphParams) -> bool {
+        params.subpixel_rendering || (components.system_subpixel_rendering && !params.is_emoji)
+    }
+
     fn glyph_analysis(
         &self,
         components: &DirectWriteComponents,
         params: &RenderGlyphParams,
     ) -> Result<IDWriteGlyphRunAnalysis> {
         let (rendering_mode, grid_fit_mode) = self.rendering_mode(params)?;
-        let antialias_mode = if params.subpixel_rendering {
+        let antialias_mode = if Self::takes_subpixels(components, params) {
             DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE
         } else {
             DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE
@@ -878,7 +887,7 @@ impl DirectWriteState {
                 .map(|layer| layer.analysis)
                 .collect()
         };
-        let texture_type = if params.subpixel_rendering {
+        let texture_type = if Self::takes_subpixels(components, params) {
             DWRITE_TEXTURE_CLEARTYPE_3x1
         } else {
             DWRITE_TEXTURE_ALIASED_1x1
@@ -945,7 +954,7 @@ impl DirectWriteState {
         glyph_bounds: Bounds<DevicePixels>,
     ) -> Result<Vec<u8>> {
         let glyph_analysis = self.glyph_analysis(components, params)?;
-        if !params.subpixel_rendering {
+        if !Self::takes_subpixels(components, params) {
             let mut bitmap_data =
                 vec![0u8; glyph_bounds.size.width.0 as usize * glyph_bounds.size.height.0 as usize];
             unsafe {
@@ -981,6 +990,16 @@ impl DirectWriteState {
                 },
                 &mut bitmap_data[..pixel_count * 3],
             )?;
+        }
+
+        if !params.subpixel_rendering {
+            for pixel_ix in 0..pixel_count {
+                let subpixels = &bitmap_data[pixel_ix * 3..pixel_ix * 3 + 3];
+                let sum: u32 = subpixels.iter().map(|&subpixel| u32::from(subpixel)).sum();
+                bitmap_data[pixel_ix] = (sum / 3) as u8;
+            }
+            bitmap_data.truncate(pixel_count);
+            return Ok(bitmap_data);
         }
 
         // The output buffer expects RGBA data, so pad the alpha channel with zeros.
@@ -1239,7 +1258,9 @@ fn to_unorm8(value: f32) -> u8 {
     (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
 }
 
-// These mirror the functions of the same names in `gpui_renderer_d3d11`'s `shaders.hlsl`.
+// Adapted from https://github.com/microsoft/terminal/blob/1283c0f5b99a2961673249fa77c6b986efb5086c/src/renderer/atlas/dwrite.hlsl
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
 
 fn color_brightness([red, green, blue]: [f32; 3]) -> f32 {
     red * 0.30 + green * 0.59 + blue * 0.11

@@ -1253,7 +1253,7 @@ float4 underline_fragment(UnderlineFragmentInput input): SV_Target {
 
 struct MonochromeSprite {
     uint order;
-    uint pad;
+    uint animation;
     AtlasTile tile;
     Bounds bounds;
     Bounds content_mask;
@@ -1265,8 +1265,43 @@ struct MonochromeSpriteFragmentInput {
     float4 position: SV_Position;
     float2 tile_position: POSITION;
     nointerpolation float4 color: COLOR;
+    nointerpolation float ink: TEXCOORD0;
+    nointerpolation uint is_text: TEXCOORD1;
     float4 clip_distance: SV_ClipDistance;
 };
+
+// Text is as heavy as Skia draws it, and with it Chromium on Windows, which looks up what each
+// amount of coverage comes to in a table for the text's brightness (SkMaskGamma): dark text gains
+// contrast, and both blend as light does and not as the numbers of its colors. Brightness is cut
+// to eight steps, a channel at a time and then in all.
+static const float TEXT_GAMMA = 2.2f;
+
+float3 text_brightness_steps(float3 brightness) {
+    uint3 bits = uint3(saturate(brightness) * 255.0f + 0.5f) >> 5;
+    return float3((bits << 5) | (bits << 2) | (bits >> 1)) / 255.0f;
+}
+
+float text_brightness(float3 color) {
+    float3 steps = text_brightness_steps(color) * 255.0f;
+    float brightness = floor(dot(steps, float3(54.0f, 183.0f, 19.0f)) / 256.0f + 0.001f);
+    return text_brightness_steps((brightness / 255.0f).xxx).x;
+}
+
+float3 text_coverage(float3 coverage, float3 ink) {
+    // What the text most likely stands on: its own opposite. Optimized, one that should be 0 comes
+    // to a hair below it, which has no power, and fxc takes out any guard against less than 0,
+    // which it knows cannot be: so neither is quite 0.
+    static const float LEAST = 1.0f / 65536.0f;
+    ink = max(ink, LEAST);
+    float3 paper = max(1.0f - ink, LEAST);
+    float3 ink_light = pow(ink, TEXT_GAMMA);
+    float3 paper_light = pow(paper, TEXT_GAMMA);
+    float3 contrast = grayscale_enhanced_contrast * paper_light;
+    float3 contrasted = coverage + (1.0f - coverage) * contrast * coverage;
+    float3 mixed = pow(abs(lerp(paper_light, ink_light, contrasted)), 1.0f / TEXT_GAMMA);
+    // The steps keep ink and paper apart.
+    return saturate((mixed - paper) / (ink - paper));
+}
 
 StructuredBuffer<MonochromeSprite> mono_sprites: register(t1);
 
@@ -1284,64 +1319,19 @@ MonochromeSpriteFragmentInput monochrome_sprite_vertex(uint vertex_id: SV_Vertex
     output.position = device_position;
     output.tile_position = tile_position;
     output.color = color;
+    output.ink = text_brightness(color.rgb);
+    // Icons, which name an animation or none to come, are drawn as covered.
+    output.is_text = sprite.animation == 0xffffffffu;
     output.clip_distance = clip_distance;
     return output;
 }
 
-// Adapted from https://github.com/microsoft/terminal/blob/1283c0f5b99a2961673249fa77c6b986efb5086c/src/renderer/atlas/dwrite.hlsl
-// Copyright (c) Microsoft Corporation.
-// Licensed under the MIT license.
-
-float color_brightness(float3 color) {
-    // REC. 601 luminance coefficients for perceived brightness
-    return dot(color, float3(0.30f, 0.59f, 0.11f));
-}
-
-float light_on_dark_contrast(float enhancedContrast, float3 color) {
-    float brightness = color_brightness(color);
-    float multiplier = saturate(4.0f * (0.75f - brightness));
-    return enhancedContrast * multiplier;
-}
-
-float enhance_contrast(float alpha, float k) {
-    return alpha * (k + 1.0f) / (alpha * k + 1.0f);
-}
-
-float3 enhance_contrast3(float3 alpha, float k) {
-    return alpha * (k + 1.0f) / (alpha * k + 1.0f);
-}
-
-float apply_alpha_correction(float a, float b, float4 g) {
-    float brightness_adjustment = g.x * b + g.y;
-    float correction = brightness_adjustment * a + (g.z * b + g.w);
-    return a + a * (1.0f - a) * correction;
-}
-
-float3 apply_alpha_correction3(float3 a, float3 b, float4 g) {
-    float3 brightness_adjustment = g.x * b + g.y;
-    float3 correction = brightness_adjustment * a + (g.z * b + g.w);
-    return a + a * (1.0f - a) * correction;
-}
-
-float apply_contrast_and_gamma_correction(float sample, float3 color, float enhanced_contrast_factor, float4 gamma_ratios) {
-    float enhanced_contrast = light_on_dark_contrast(enhanced_contrast_factor, color);
-    float brightness = color_brightness(color);
-
-    float contrasted = enhance_contrast(sample, enhanced_contrast);
-    return apply_alpha_correction(contrasted, brightness, gamma_ratios);
-}
-
-float3 apply_contrast_and_gamma_correction3(float3 sample, float3 color, float enhanced_contrast_factor, float4 gamma_ratios) {
-    float enhanced_contrast = light_on_dark_contrast(enhanced_contrast_factor, color);
-
-    float3 contrasted = enhance_contrast3(sample, enhanced_contrast);
-    return apply_alpha_correction3(contrasted, color, gamma_ratios);
-}
-
 float4 monochrome_sprite_fragment(MonochromeSpriteFragmentInput input): SV_Target {
-    float sample = t_sprite.Sample(s_sprite, input.tile_position).r;
-    float alpha_corrected = apply_contrast_and_gamma_correction(sample, input.color.rgb, grayscale_enhanced_contrast, gamma_ratios);
-    return float4(input.color.rgb, input.color.a * alpha_corrected);
+    float coverage = t_sprite.Sample(s_sprite, input.tile_position).r;
+    if (input.is_text) {
+        coverage = text_coverage(coverage.xxx, input.ink.xxx).x;
+    }
+    return float4(input.color.rgb, input.color.a * coverage);
 }
 
 MonochromeSpriteFragmentInput subpixel_sprite_vertex(uint vertex_id: SV_VertexID, uint instance_id: SV_InstanceID) {
@@ -1353,7 +1343,10 @@ SubpixelSpriteFragmentOutput subpixel_sprite_fragment(MonochromeSpriteFragmentIn
     if (is_bgr) {
         sample = sample.bgr;
     }
-    float3 alpha_corrected = apply_contrast_and_gamma_correction3(sample, input.color.rgb, subpixel_enhanced_contrast, gamma_ratios);
+    float3 alpha_corrected = text_coverage(sample, text_brightness_steps(input.color.rgb));
+    // Skia keeps the coverage of a pixel's three colors in five, six and five bits.
+    uint3 kept = uint3(alpha_corrected * 255.0f + 0.5f) >> uint3(3, 2, 3);
+    alpha_corrected = float3(kept) / float3(31.0f, 63.0f, 31.0f);
 
     SubpixelSpriteFragmentOutput output;
     output.foreground = float4(input.color.rgb, 1.0f);

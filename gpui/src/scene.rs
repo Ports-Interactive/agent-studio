@@ -1131,14 +1131,18 @@ pub struct MonochromeSprite {
 /// Refers to an animation of the scene a sprite is inserted into.
 ///
 /// A single `u32` so it fits the sprite's existing padding and leaves the
-/// instance layout unchanged on every backend; renderers ignore it.
+/// instance layout unchanged on every backend. Renderers only tell text by it,
+/// which is never animated, from icons.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[repr(transparent)]
 pub struct SpriteAnimationId(u32);
 
 impl SpriteAnimationId {
-    /// No animation.
+    /// No animation, as text has none.
     pub const NONE: Self = Self(u32::MAX);
+    /// No animation, for an icon: its coverage is drawn as it is, without the
+    /// correction for contrast and gamma that text gets.
+    pub const STILL_ICON: Self = Self(u32::MAX - 1);
 }
 
 impl Default for SpriteAnimationId {

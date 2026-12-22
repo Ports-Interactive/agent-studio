@@ -104,6 +104,18 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npm run tauri -- build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
+      - name: Build the server
+        # The server built without a webview (src-tauri/server), which the VPS runs as its host,
+        # signed for its version as the packages are: the VPS accepts nothing else. See
+        # docs/DEPLOYMENT.md.
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          cargo build --manifest-path src-tauri/Cargo.toml --release --locked --target ${{ matrix.target }} -p agent-studio-server
+          npm run tauri -- signer sign --app-version "$(node scripts/release.ts version)" src-tauri/target/${{ matrix.target }}/release/agent-studio-server
       - name: Upload installers
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -119,6 +131,8 @@ jobs:
             src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
             src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz
             src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz.sig
+            src-tauri/target/${{ matrix.target }}/release/agent-studio-server
+            src-tauri/target/${{ matrix.target }}/release/agent-studio-server.sig
           if-no-files-found: error
           retention-days: 30
           compression-level: 0

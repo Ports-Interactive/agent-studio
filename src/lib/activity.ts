@@ -60,6 +60,10 @@ export const toolActivitySchema = z.object({
   startMs: z.number().int().min(0).max(31_536_000_000).optional(),
   // How much of that the model took to write the call, before it ran.
   writeMs: z.number().int().min(0).max(31_536_000_000).optional(),
+  // Claude Code holds the call back until calls before it in its message end: it has not begun.
+  waiting: z.boolean().optional(),
+  // How much of elapsedMs the call waited so, once it began; past writeMs, the rest is its own.
+  waitMs: z.number().int().min(0).max(31_536_000_000).optional(),
   progress: z
     .object({
       kind: z.enum(['heartbeat', 'output', 'terminal']),
@@ -119,6 +123,11 @@ export type ToolActivity = Omit<z.infer<typeof toolActivitySchema>, 'facts'> & {
   facts?: z.infer<typeof toolActivitySchema>['facts'];
 };
 
+/** How long a call took itself, without the time it waited for the calls before it to end. */
+export function toolOwnElapsed(tool: Pick<ToolActivity, 'elapsedMs' | 'waitMs'>) {
+  return tool.elapsedMs == null ? undefined : Math.max(0, tool.elapsedMs - (tool.waitMs ?? 0));
+}
+
 export function toolElapsed(ms: number): string {
   const seconds = Math.floor(ms / 1000);
   if (seconds < 60) return `${seconds}s`;
@@ -154,6 +163,54 @@ function blockKey(block: ContentBlock) {
   if (block.tool) return `tool\n${block.tool.id}`;
   if (block.progress) return `progress\n${block.progress.id}`;
   return `note\n${block.text}`;
+}
+
+// The key of a message's answer among its blocks' keys, which name no answer.
+const ANSWER = 'answer';
+
+/**
+ * Where each block of a message sits by its key, so that an event of a reply with thousands of
+ * calls reads one block rather than all of them. Through the page's state proxies, finding one
+ * among the 14,708 blocks of a Codex reply took 4.5 ms an event, and following that reply again
+ * after its window was built again 66 seconds (2026-12-19), longer than the minute after which
+ * the app builds a silent window again. A message's blocks are only appended to, edited in their
+ * place, or replaced by another array, which this indexes again.
+ */
+type Places = { blocks: ContentBlock[]; keys: Map<string, number>; indexed: number };
+const placesOf = new WeakMap<Message, Places>();
+
+/** Where the first block of `message` with `key` sits, or -1. */
+function placeOf(message: Message, key: string): number {
+  const blocks = message.blocks;
+  let places = placesOf.get(message);
+  if (!places || places.blocks !== blocks || places.indexed > blocks.length) {
+    places = { blocks, keys: new Map(), indexed: 0 };
+    placesOf.set(message, places);
+  }
+  for (const length = blocks.length; places.indexed < length; places.indexed++) {
+    const block = blocks[places.indexed];
+    const found = block.type === 'markdown' ? ANSWER : blockKey(block);
+    if (found !== undefined && !places.keys.has(found)) places.keys.set(found, places.indexed);
+  }
+  const index = places.keys.get(key);
+  if (index === undefined) return -1;
+  const block = blocks[index];
+  if ((block.type === 'markdown' ? ANSWER : blockKey(block)) === key) return index;
+  // A block became another in its place, which nothing does now: index them all again.
+  placesOf.delete(message);
+  return placeOf(message, key);
+}
+
+/** The first block of `message` with `key`. */
+function blockOf(message: Message, key: string): ContentBlock | undefined {
+  const index = placeOf(message, key);
+  return index < 0 ? undefined : message.blocks[index];
+}
+
+/** A message's call by its id, found through the same index rather than by reading every block. */
+export function toolOf(message: Message, id: string): ToolActivity | undefined {
+  const block = blockOf(message, `tool\n${id}`);
+  return block?.type === 'activity' ? block.tool : undefined;
 }
 
 export function mergeActivityBlocks(left: ContentBlock[], right: ContentBlock[]): ContentBlock[] {
@@ -337,7 +394,14 @@ export function applyRunEvent(message: Message, event: RunEvent): 'clock' | void
   if (event.kind === 'reasoning') {
     const parsed = reasoningBlockSchema.safeParse({ ...event, type: 'reasoning' });
     if (message.role !== 'assistant' || !parsed.success) return;
-    message.blocks = mergeActivityBlocks(message.blocks, [parsed.data]);
+    // As `mergeActivityBlocks` merges one block, without copying all of them.
+    const index = placeOf(message, blockKey(parsed.data)!);
+    if (index < 0) message.blocks.push(parsed.data);
+    else {
+      const block = message.blocks[index];
+      if (block.type === 'reasoning' && parsed.data.revision > block.revision)
+        message.blocks[index] = parsed.data;
+    }
   } else if (event.kind === 'accountusage') {
     const parsed = accountUsageSchema.safeParse(event.accountUsage);
     if (message.role === 'assistant' && parsed.success && message.runId === parsed.data.runId)
@@ -389,7 +453,7 @@ export function applyRunEvent(message: Message, event: RunEvent): 'clock' | void
     const parsed = toolActivitySchema.safeParse(event.tool);
     if (!parsed.success) return;
     const tool = parsed.data;
-    const block = message.blocks.find((b) => b.type === 'activity' && b.tool?.id === tool.id);
+    const block = blockOf(message, `tool\n${tool.id}`);
     const rest =
       message.role === 'assistant' && message.status === 'running' ? restOf(tool) : undefined;
     if (rest) message.resting = latestResting(rest, message.resting);
@@ -420,7 +484,7 @@ export function applyRunEvent(message: Message, event: RunEvent): 'clock' | void
       message.interim = mergeInterim(message.interim, [
         { id: event.id, ...(event.interim ? { at: event.interim } : {}) },
       ]);
-    const block = message.blocks.find((b) => b.type === 'activity' && b.progress?.id === event.id);
+    const block = blockOf(message, `progress\n${event.id}`);
     const progress = { id: event.id, revision: event.revision! };
     if (block?.type === 'activity') {
       if (progress.revision > (block.progress?.revision ?? -1)) {
@@ -441,15 +505,11 @@ export function applyRunEvent(message: Message, event: RunEvent): 'clock' | void
     // reply's work holds it as. Only text makes an answer, so an emptied one is always a later
     // state of the reply than the answer it held (`laterReply`).
     const text = event.text ?? '';
-    const block = message.blocks.find((b) => b.type === 'markdown');
+    const block = blockOf(message, ANSWER);
     if (block) block.text = text;
     else if (text) message.blocks.push({ type: 'markdown', text });
   } else if (event.kind === 'activity') {
-    if (
-      !message.blocks.some(
-        (b) => b.type === 'activity' && !b.tool && !b.progress && b.text === event.text,
-      )
-    )
+    if (placeOf(message, `note\n${event.text ?? ''}`) < 0)
       message.blocks.push({
         type: 'activity',
         text: event.text ?? '',
@@ -492,6 +552,11 @@ export function activityDisplayStatus(
 export type ActivityDisplayStatus = ReturnType<typeof activityDisplayStatus>;
 
 /** A sub-agent group runs only while one of its agents runs outside the background. */
+/** Whether a call of a running reply waits for the calls before it in its message to end. */
+export function toolWaits(tool: ToolActivity, replyStatus: Message['status']) {
+  return tool.waiting === true && toolDisplayStatus(tool, replyStatus) === 'running';
+}
+
 export function toolDisplayStatus(tool: ToolActivity, replyStatus: Message['status']) {
   const background =
     tool.agents.length > 0 && tool.agents.every((a) => a.status !== 'running' || a.background);

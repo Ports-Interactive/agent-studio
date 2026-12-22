@@ -109,11 +109,11 @@ describe('window answers', () => {
       throw new Error('no bridge');
     });
     const now = Date.now();
-    const slow = invoke<string>('save_workspace_patch', { index: {} });
+    const slow = invoke<string>('change_workspace', { index: {} });
     await expect(invoke('relay_request')).rejects.toThrow('refused');
     expect(() => invoke('window_heartbeat')).toThrow('no bridge');
     const waiting = waitingCalls(now + 3000);
-    expect(waiting).toEqual([{ command: 'save_workspace_patch', waitedMs: expect.any(Number) }]);
+    expect(waiting).toEqual([{ command: 'change_workspace', waitedMs: expect.any(Number) }]);
     expect(waiting[0].waitedMs).toBeGreaterThanOrEqual(2900);
     finish('saved');
     await expect(slow).resolves.toBe('saved');
@@ -196,7 +196,7 @@ describe('window answers', () => {
       noticedAt: 1,
       unansweredMs: 20_000,
       answeredAfterMs: null,
-      calls: [{ command: 'save_workspace_patch', waitedMs: 7_200_000 }],
+      calls: [{ command: 'change_workspace', waitedMs: 7_200_000 }],
     };
     expect(takeRememberedStall(storage)).toBeUndefined();
     rememberStall(stall, storage);

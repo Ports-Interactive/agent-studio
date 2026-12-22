@@ -24,7 +24,7 @@ async function recordReleases(page: Page) {
     native.invoke = async (command: string, args: any) => {
       if (command === 'release_conversation') {
         w.released.push(args.conversationId);
-        // A closed chat lets go of what its work held too (src-tauri/src/leases.rs).
+        // A closed chat lets go of what its work held too (src-tauri/core/src/leases.rs).
         if (args.closed) w.closedChats.push(args.conversationId);
         return;
       }
@@ -148,7 +148,7 @@ test('a chat deleted on another device releases its process here, but a History 
         args = w.studioCallArguments(command, args);
         if (command === 'relay_resume') return url;
         if (command === 'relay_request') return w.relayBridge(args.method, args.path, args.body);
-        if (command === 'load_sync_state') return sync;
+        if (command === 'open_sync_state') return { whole: sync };
         if (command === 'save_sync_state') {
           sync = w.studioCheckpoint(sync, args);
           return;

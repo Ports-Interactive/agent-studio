@@ -17,6 +17,7 @@ import {
   readDefinition,
   readRun,
   restartSchedules,
+  runActive,
   triggerOf,
   webhookSecret,
   type Actor,
@@ -51,6 +52,11 @@ export interface StoreAccess {
     expected: number | null,
     body: unknown,
   ): Promise<PutResult>;
+  /**
+   * Sends a run a pause, resume or stop, as its buttons do: the run as its driver left it once it
+   * took the command, or nothing while none has yet.
+   */
+  command(id: string, kind: RunControl): Promise<WorkflowRun | undefined>;
 }
 
 export const generalTools = [
@@ -59,9 +65,12 @@ export const generalTools = [
   'workflow_save',
   'workflow_run',
   'workflow_status',
+  'workflow_control',
   'dynamic_start',
 ] as const;
 export type GeneralTool = (typeof generalTools)[number];
+const controls = ['pause', 'resume', 'stop'] as const;
+export type RunControl = (typeof controls)[number];
 
 const nodeInput = z
   .object({
@@ -85,7 +94,8 @@ const edgeInput = z
     target: z.string().min(1),
   })
   .loose();
-const inputs = {
+/** What each tool takes, which the app reads its calls by too (src/lib/workflow-schema.test.ts). */
+export const inputs = {
   workflow_list: z.object({}).loose(),
   workflow_read: z.object({ id: z.string() }).strict(),
   workflow_save: z
@@ -109,6 +119,7 @@ const inputs = {
     })
     .strict(),
   workflow_status: z.object({ id: z.string(), wait: z.boolean().optional() }).strict(),
+  workflow_control: z.object({ id: z.string(), action: z.enum(controls) }).strict(),
   dynamic_start: z
     .object({
       goal: z.string().trim().min(1),
@@ -453,6 +464,19 @@ export async function generalCall(
       if (!doc || !run) throw new Error('No run has that id. workflow_list lists them.');
       return JSON.stringify(runStatus(host, run, doc.events), null, 2);
     }
+    case 'workflow_control': {
+      const { id, action } = parsed.data as z.infer<typeof inputs.workflow_control>;
+      const doc = await store.read(id, 0);
+      if (doc?.kind === 'definition') {
+        const definition = readDefinition(doc.body);
+        if (!definition) throw new Error('This workflow cannot be read by this release.');
+        return controlWorkflow(store, id, definition, action, caller, actor, now);
+      }
+      const run = doc?.kind === 'run' ? readRun(doc.body) : undefined;
+      if (!doc || !run)
+        throw new Error('No run or saved workflow has that id. workflow_list lists them.');
+      return controlRun(store, id, run, action, caller);
+    }
     case 'dynamic_start': {
       const input = parsed.data as z.infer<typeof inputs.dynamic_start>;
       const self = host.self();
@@ -501,6 +525,142 @@ export async function generalCall(
       return `Started the dynamic workflow ${id} "${run.title}". The user follows it under Workflows. ${waitHint}`;
     }
   }
+}
+
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+/** What a run does once its driver takes a command it has not taken yet. */
+const pendingControl: Record<RunControl, string> = {
+  pause: 'pauses',
+  resume: 'goes on',
+  stop: 'stops',
+};
+
+/**
+ * Pauses, resumes or stops a run for workflow_control, as its buttons in the Workflows view do
+ * (requested 2026-12-19, after an agent told the user only those buttons could stop or pause a
+ * run, and asked them to).
+ */
+async function controlRun(
+  store: StoreAccess,
+  id: string,
+  run: WorkflowRun,
+  action: RunControl,
+  caller: { conversationId: string },
+): Promise<string> {
+  const it = `run ${id} "${run.title}"`;
+  if (!runActive(run.status)) {
+    if (action === 'resume')
+      throw new Error(
+        `${capital(it)} has ended (${run.status}) and cannot go on. workflow_run starts another.`,
+      );
+    return `${capital(it)} has already ended (${run.status}).`;
+  }
+  if (action === 'pause' && run.status === 'paused') return `${capital(it)} is already paused.`;
+  if (action === 'resume' && run.status === 'running')
+    return `${capital(it)} is running, not paused.`;
+  // An orchestrator ends its dynamic workflow with what came of it, rather than stopping its own
+  // reply.
+  if (
+    action === 'stop' &&
+    run.mode === 'dynamic' &&
+    run.sessions.some((s) => !s.endedAt && s.conversationId === caller.conversationId)
+  )
+    throw new Error('You orchestrate this dynamic workflow: end it with dynamic_complete.');
+  const after = await store.command(id, action);
+  if (!after)
+    return `${capital(it)} ${pendingControl[action]} once the computer driving it takes the change. ${
+      action === 'stop'
+        ? 'workflow_status with wait: true answers once it has stopped.'
+        : 'workflow_status shows when it has.'
+    }`;
+  if (action === 'pause' && after.status === 'paused')
+    return `Paused ${it}: nothing more of it starts until workflow_control resumes it, while replies already running end by themselves.`;
+  // A run resumed may go on to its end at once.
+  if (action === 'resume')
+    return `Resumed ${it}.${after.status === 'running' ? '' : ` It is ${after.status} now.`}`;
+  if (action === 'stop' && after.status === 'stopped')
+    return `Stopped ${it}, with its running replies and commands.`;
+  // It ended otherwise before its driver took the command.
+  return `${capital(it)} is ${after.status}.`;
+}
+
+/** The runs of a workflow still going, as workflow_control's answers list them. */
+function runsGoing(runs: WorkflowSummary[]) {
+  return runs.length
+    ? `\nIts runs still going: ${runs.map((r) => `${r.id} "${r.title}" (${r.status})`).join(', ')}. workflow_control pauses, resumes or stops each by its id.`
+    : '\nNo run of it is going on.';
+}
+
+/**
+ * Pauses or resumes a saved workflow's triggers for workflow_control, as Automatic runs in its
+ * settings does, its schedules going on from now so the slots held back never start late; or
+ * stops every run of it still going.
+ */
+async function controlWorkflow(
+  store: StoreAccess,
+  id: string,
+  definition: WorkflowDefinition,
+  action: RunControl,
+  caller: { conversationId: string },
+  actor: Actor,
+  now: number,
+): Promise<string> {
+  const going = () =>
+    store
+      .summaries()
+      .filter((s) => s.kind === 'run' && s.definitionId === id && runActive(s.status));
+  if (action === 'stop') {
+    const triggered =
+      definition.automatic !== false &&
+      definition.graph.nodes.some((n) => n.type === 'start' && triggerOf(n) !== 'manual');
+    const more = triggered
+      ? '\nIts triggers still start runs by themselves: pause it to keep them from starting more.'
+      : '';
+    const runs = going();
+    if (!runs.length) return `No run of "${definition.name}" is going on.${more}`;
+    const lines = await Promise.all(
+      runs.map(async (summary) => {
+        try {
+          const doc = await store.read(summary.id, 0);
+          const run = doc?.kind === 'run' ? readRun(doc.body) : undefined;
+          if (!run) return `Run ${summary.id} is no longer saved.`;
+          return await controlRun(store, summary.id, run, 'stop', caller);
+        } catch (failure) {
+          return String(failure).replace(/^Error: /, '');
+        }
+      }),
+    );
+    return lines.join('\n') + more;
+  }
+  const at = new Date(now).toISOString();
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const doc = await store.read(id);
+    const current = doc?.kind === 'definition' ? readDefinition(doc.body) : undefined;
+    if (!doc || !current) throw new Error('This workflow is no longer saved.');
+    const paused = current.automatic === false;
+    if (action === 'pause' ? paused : !paused)
+      return `"${current.name}" ${
+        paused
+          ? 'is already paused: its triggers start no run by themselves.'
+          : 'is not paused: its triggers start runs by themselves.'
+      }${runsGoing(going())}`;
+    if (action === 'pause') current.automatic = false;
+    else {
+      delete current.automatic;
+      current.graph = restartSchedules(current, at).graph;
+    }
+    current.updatedAt = at;
+    current.updatedBy = actor;
+    const result = await store.put(id, 'definition', doc.revision, current);
+    // Someone else saved it first: the change applies again over their copy.
+    if (!result.ok) continue;
+    return `${
+      action === 'pause'
+        ? `Paused "${current.name}": its triggers start no run by themselves until workflow_control resumes it, while Run and workflow_run still start it.`
+        : `Resumed "${current.name}": its triggers start runs by themselves again, its schedules from now.`
+    }${runsGoing(going())}`;
+  }
+  throw new Error('This workflow kept changing. Try again.');
 }
 
 /** A run as workflow_status reports it. */

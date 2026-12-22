@@ -3,7 +3,7 @@ import type { FrameLook } from './frame-look.ts';
 
 /**
  * Screens (docs/SCREENS.md): lasting pages a chat saves in Agent Studio, kept on the computer
- * that runs their commands (src-tauri/src/screens.rs). Nothing here reaches the workspace: windows
+ * that runs their commands (src-tauri/core/src/screens.rs). Nothing here reaches the workspace: windows
  * read a screen, run its actions and commands as jobs and call its MCP tools through transport,
  * and a reply keeps only the card of each screen it saved. Nothing waits for an approval.
  */
@@ -148,7 +148,7 @@ export const screenRequestSchema = z.discriminatedUnion('op', [
     .strict(),
   z.object({ op: z.literal('revoke'), id: screenIdSchema }).strict(),
   z.object({ op: z.literal('delete'), id: screenIdSchema }).strict(),
-  // The groups the Screens tab files screens in (src-tauri/src/screens/groups.rs).
+  // The groups the Screens tab files screens in (src-tauri/core/src/screens/groups.rs).
   z
     .object({
       op: z.literal('createGroup'),

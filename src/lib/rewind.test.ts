@@ -88,7 +88,7 @@ describe('rewinding saved conversations', () => {
     const original = chat();
     original.messages[1].filesUndone = true;
     expect(historyFor(original)[1].text).toBe(`First answer${filesUndoneMark}`);
-    const host = readFileSync('src-tauri/src/providers/sessions.rs', 'utf8');
+    const host = readFileSync('src-tauri/core/src/providers/sessions.rs', 'utf8');
     expect(host).toContain(JSON.stringify(filesUndoneMark));
   });
   it('forks only retained messages and leaves the source rewind independently recoverable', () => {
@@ -226,8 +226,8 @@ describe('rewinding saved conversations', () => {
     const sentIds = sent.images.map((i) => i.id);
     expect(message.images.some((i) => sentIds.includes(i.id))).toBe(false);
     for (const image of message.images) {
-      expect(new Uint8Array(await image.blob.arrayBuffer())).toEqual(bytes);
-      expect(image.blob.type).toBe('image/png');
+      expect(new Uint8Array(await image.blob!.arrayBuffer())).toEqual(bytes);
+      expect(image.blob!.type).toBe('image/png');
     }
     await expect(
       rewoundMessage(conversation, conversation.messages[1].id, async () => new Blob()),

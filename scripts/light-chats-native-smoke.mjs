@@ -1,6 +1,6 @@
 // Opt-in check, in a real build, of the desktop window holding its chats light (docs/PERFORMANCE.md,
 // 2026-12-07): the app reads every conversation without the work of its replies
-// (src-tauri/src/light.rs), the window saves them so, and each file keeps its work; a chat that is
+// (src-tauri/core/src/light.rs), the window saves them so, and each file keeps its work; a chat that is
 // opened reads its own back. It reports what the page and the app's process hold.
 //
 //   npm run build
@@ -368,6 +368,54 @@ try {
   report.opened = await measure('with the largest chat open');
   // Changing it saves it whole again, and changes no other file.
   check('after opening a chat');
+
+  // The window asks the app for what a change of a chat changed, and the app alone writes it
+  // (src-tauri/core/src/chats.rs): rewinding the open chat to its last message of the user's sets
+  // that message and its reply aside with their work, and Undo rewind brings both back as they
+  // were.
+  const savedChat = (id) => {
+    try {
+      for (const conversation of savedChats(data)) if (conversation.id === id) return conversation;
+    } catch (error) {
+      // A save gave the conversation another file since the list was read.
+      if (!['ENOENT', 'EPERM', 'EBUSY'].includes(error.code)) throw error;
+    }
+  };
+  // What a rewind and its undo leave as it was.
+  const kept = ({ archived, location, historyRevision, updatedAt, rewind, ...rest }) => hash(rest);
+  const original = savedChat(largest.id);
+  const press = (label) =>
+    page.evaluate((label) => {
+      const buttons = [...document.querySelectorAll('button')].filter(
+        (button) => button.textContent.trim() === label && !button.disabled,
+      );
+      buttons.at(-1)?.click();
+      return buttons.length;
+    }, label);
+  assert((await press('Rewind here')) > 0, 'the open chat offers Rewind here');
+  const rewound = await until('the rewind to be saved', () => {
+    const now = savedChat(largest.id);
+    return now?.rewind?.removed.length === 2 ? now : undefined;
+  });
+  assert.equal(rewound.messages.length, original.messages.length - 2);
+  assert.deepEqual(
+    rewound.rewind.removed.map((m) => m.id),
+    original.messages.slice(-2).map((m) => m.id),
+  );
+  assert.equal(signature(rewound).work, signature(original).work, 'the work a rewind set aside');
+  log('rewound the open chat: its last message and reply set aside with their work');
+  await until('Undo rewind', async () => (await press('Undo rewind')) > 0);
+  const undone = await until('the undo to be saved', () => {
+    const now = savedChat(largest.id);
+    return now && !now.rewind && now.messages.length === original.messages.length
+      ? now
+      : undefined;
+  });
+  assert.equal(kept(undone), kept(original), 'the chat after Undo rewind');
+  assert.equal(signature(undone).work, signature(original).work, 'the work after Undo rewind');
+  expected.set(largest.id, signature(undone));
+  log('undid the rewind: the chat is saved as it was');
+  check('after a rewind and its undo');
 
   // A reload reads everything again.
   await page.cdp('Page.reload');

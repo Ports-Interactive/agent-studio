@@ -65,3 +65,55 @@ test('new chats start with the agent and account last chosen, not the last one r
   await expect(agent).toBeEnabled();
   await expect(agent).toHaveText(/Claude · Claude CLI login/);
 });
+
+test('new chats start with the model and reasoning last chosen, not those of a chat used since', async ({
+  page,
+}) => {
+  await mockDesktop(page);
+  await page.goto('/');
+  await chooseTestFolder(page);
+  await pick(page, 'Agent', 'Claude');
+  const model = page.getByRole('combobox', { name: 'Model', exact: true });
+  const reasoning = page.getByRole('combobox', { name: 'Reasoning', exact: true });
+  const newChat = page.getByRole('button', { name: 'New conversation', exact: true });
+  await pick(page, 'Model', 'Opus');
+  await chooseReasoning(page, 'Max');
+  await send(page, 'Chat on Opus', 1);
+  await newChat.click();
+  await expect(model).toContainText('Opus');
+  await pick(page, 'Model', 'Sonnet');
+  await chooseReasoning(page, 'Low');
+  await send(page, 'Chat on Sonnet', 1);
+
+  // Opening the Opus chat, replying there and changing its other settings keep the choice.
+  await page.getByRole('button', { name: 'Chat on Opus', exact: true }).click();
+  await expect(model).toContainText('Opus');
+  await expect(reasoning).toHaveText('Max');
+  await send(page, 'A follow-up on Opus', 2);
+  await page.getByRole('button', { name: 'Fast mode', exact: true }).click();
+  await pick(page, 'Mode', 'Plan');
+  await newChat.click();
+  await expect(model).toContainText('Sonnet');
+  await expect(reasoning).toHaveText('Low');
+
+  // A level chosen in the Opus chat is what new chats on Opus take; they stay on Sonnet.
+  await page.getByRole('button', { name: 'Chat on Opus', exact: true }).click();
+  await chooseReasoning(page, 'High');
+  await newChat.click();
+  await expect(model).toContainText('Sonnet');
+  await expect(reasoning).toHaveText('Low');
+  await page.reload();
+  await newChat.click();
+  await expect(model).toBeEnabled();
+  await expect(model).toContainText('Sonnet');
+  await expect(reasoning).toHaveText('Low');
+  await pick(page, 'Model', 'Opus');
+  await expect(reasoning).toHaveText('High');
+
+  // A model chosen in an existing chat is a choice as well.
+  await page.getByRole('tab', { name: /^History/ }).click();
+  await page.getByRole('button', { name: 'Chat on Sonnet', exact: true }).click();
+  await pick(page, 'Model', 'Fable');
+  await newChat.click();
+  await expect(model).toContainText('Fable');
+});

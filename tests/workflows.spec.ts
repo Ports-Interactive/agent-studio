@@ -460,12 +460,20 @@ test('a workflow runs in its graph, through an agent and a Confirm step, with it
   // Workflow, whose tab takes the focus its row had.
   await agentMode(page).click();
   const runRow = page.locator('.workflow-run-item').filter({ hasText: 'Poster' });
+  // Its agent's chat lies under its row there (requested 2026-12-20), and under its workflow's in
+  // the Workflow mode.
+  await expect.poll(async () => (await requests(page)).length).toBe(2);
+  const subchat = (within: ReturnType<Page['locator']>) =>
+    within
+      .getByRole('list', { name: 'Poster: sub-chats' })
+      .getByRole('button', { name: 'Poster · Draft', exact: true });
+  await expect(subchat(page.locator('.running-workflows'))).toBeVisible();
   await runRow.focus();
   await page.keyboard.press('Enter');
   await expect(workflowMode(page)).toBeFocused();
   await expect(graph.locator('.run-status')).toHaveText('Running');
+  await expect(subchat(page.locator('#sidebar-workflow'))).toBeVisible();
   // Its agent's chat opens where the workflow's chat goes, to read, with the way back.
-  await expect.poll(async () => (await requests(page)).length).toBe(2);
   const draft = (await requests(page))[1];
   expect(draft.workflowAssistant).toBeUndefined();
   await graph.getByRole('button', { name: 'Open the chat of Draft' }).click();
@@ -690,11 +698,85 @@ test('a reply waits for a workflow run it started and goes on with what the run 
   await reply(page, reply2.runId, 'The quarters are in.');
 });
 
-test('a run a chat starts works in the background: it alerts only for what it asks and counts nowhere', async ({
+test('an agent pauses, resumes and stops a run and pauses its workflow, as their buttons do', async ({
+  page,
+}) => {
+  // Requested 2026-12-19, after an agent told the user only the app's buttons could stop or pause
+  // a run, and asked them to.
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible();
+  const { workflowId } = await savedWorkflow(
+    page,
+    'Quarter logs',
+    (start) => [
+      start,
+      { key: 'art', type: 'agent', title: 'Art', config: { prompt: 'Make the quarters.' } },
+      { key: 'done', type: 'end', config: { output: 'made' } },
+    ],
+    (start) => [
+      { source: start, target: 'art' },
+      { source: 'art', target: 'done' },
+    ],
+  );
+  await send(page, 'Run it, then stop it.');
+  await expect.poll(async () => (await requests(page)).length).toBe(2);
+  const agent = (await requests(page))[1];
+  const started = await call(page, agent, 'workflow_run', { id: workflowId });
+  const runId = started.text.match(/Started run ([0-9a-f-]{36})/)![1];
+  await expect.poll(async () => (await requests(page)).length).toBe(3);
+  const art = (await requests(page))[2];
+  const control = (id: string, action: string) =>
+    call(page, agent, 'workflow_control', { id, action });
+  // Paused, the run shows it as its own Pause does, its agent's reply going on.
+  const paused = await control(runId, 'pause');
+  expect(paused.error).toBe(false);
+  expect(paused.text).toMatch(/^Paused run [0-9a-f-]{36} "Quarter logs": nothing more of it starts/);
+  const graph = page.locator('.workflow-main');
+  await graph.getByRole('combobox', { name: 'Runs', exact: true }).click();
+  await page.getByRole('option').filter({ hasText: 'Paused' }).click();
+  await expect(graph.locator('.run-status')).toHaveText('Paused');
+  await expect(graph.getByRole('button', { name: 'Resume', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).cancelCalls ?? [])).toEqual([]);
+  expect((await control(runId, 'pause')).text).toMatch(/is already paused\.$/);
+  // Resumed, and stopped with its agent's reply.
+  expect((await control(runId, 'resume')).text).toMatch(/^Resumed run [0-9a-f-]{36} "Quarter logs"\.$/);
+  await expect(graph.locator('.run-status')).toHaveText('Running');
+  const stopped = await control(runId, 'stop');
+  expect(stopped).toMatchObject({
+    error: false,
+    text: expect.stringMatching(/^Stopped run .*, with its running replies and commands\.$/),
+  });
+  await expect(graph.locator('.run-status')).toHaveText('Stopped');
+  expect(
+    await page.evaluate(() => (window as any).cancelCalls.map((c: { runId: string }) => c.runId)),
+  ).toContain(art.runId);
+  const historyButton = graph.getByRole('button', { name: 'History', exact: true });
+  if ((await historyButton.getAttribute('aria-pressed')) !== 'true') await historyButton.click();
+  const history = graph.getByRole('region', { name: 'History' });
+  for (const text of ['Paused', 'Resumed', 'Stopped']) await expect(history).toContainText(text);
+  const ended = await control(runId, 'resume');
+  expect(ended).toMatchObject({ error: true, text: expect.stringContaining('cannot go on') });
+  // Its workflow pauses as Automatic runs does, and goes on again.
+  await graph.getByRole('button', { name: 'Back to the workflow' }).click();
+  const pausedWorkflow = await control(workflowId, 'pause');
+  expect(pausedWorkflow.text).toBe(
+    'Paused "Quarter logs": its triggers start no run by themselves until workflow_control resumes it, while Run and workflow_run still start it.\nNo run of it is going on.',
+  );
+  await expect(graph).toContainText('Automatic runs off');
+  expect((await control(workflowId, 'resume')).text).toMatch(/^Resumed "Quarter logs"/);
+  await expect(graph).not.toContainText('Automatic runs off');
+  expect((await control(workflowId, 'stop')).text).toBe('No run of "Quarter logs" is going on.');
+  await reply(page, agent.runId, 'Stopped it.');
+});
+
+test('a run a chat starts works in the background under that chat: it alerts only for what it asks', async ({
   page,
 }) => {
   // Requested 2026-12-01, after the runs chats start to work on another account, as the
-  // cuboid-assets skill does for Fable, rang, pushed and stayed on the app's icon as they ended.
+  // cuboid-assets skill does for Fable, rang, pushed and stayed on the app's icon as they ended;
+  // then 2026-12-20: "Show subchats on the left sidemenu like it's a subitem of the chat, also
+  // count background/"hidden" workflows".
   await mockDesktop(page, 'capabilities');
   await page.goto('/');
   await expect(page.getByLabel('Message', { exact: true })).toBeVisible();
@@ -723,17 +805,43 @@ test('a run a chat starts works in the background: it alerts only for what it as
   await expect.poll(async () => (await requests(page)).length).toBe(3);
   const art = (await requests(page))[2];
   const wait = await emitCall(page, mine, 'workflow_status', { id: runId, wait: true });
-  // It runs, shown with its workflow, yet counts nowhere: the Workflow tab has no count, and the
-  // Active list holds neither the run nor its chat.
-  const item = (await workflowList(page))
-    .locator('.workflow-item')
-    .filter({ hasText: 'Quarter logs' });
+  // It runs, shown with its workflow, its chat under the workflow's row, and the Workflow tab
+  // counts it.
+  const list = await workflowList(page);
+  const item = list.locator('.workflow-item').filter({ hasText: 'Quarter logs' });
   await expect(item.locator('.conversation-running')).toBeVisible();
-  await expect(workflowMode(page).locator('.nav-count')).toHaveCount(0);
+  const underWorkflow = list
+    .getByRole('list', { name: 'Quarter logs: sub-chats' })
+    .getByRole('button', { name: 'Quarter logs · Art', exact: true });
+  await expect(underWorkflow).toBeVisible();
+  await expect(workflowMode(page).locator('.nav-count')).toHaveText('1');
+  // The Active list holds your chat alone, the run's chat under it, which shows what it uses and
+  // its running time; the run is not listed again above the chats.
   await agentMode(page).click();
   const active = page.locator('#conversation-panel-active');
   await expect(active.locator('.conversation-item')).toHaveCount(1);
   await expect(active.locator('.conversation-item')).toContainText('Make the quarter logs');
+  const entry = active.locator('.conversation-entry').filter({ hasText: 'Make the quarter logs' });
+  const subchat = entry.getByRole('button', { name: 'Quarter logs · Art', exact: true });
+  await expect(subchat).toBeVisible();
+  await expect(subchat.locator('.chat-uses')).toHaveCount(1);
+  await expect(subchat.locator('.conversation-running')).toHaveText(/^\d+s$/);
+  await expect(active.locator('.workflow-run-item')).toHaveCount(0);
+  // The chevron at the chat's row folds it away and back.
+  const fold = entry.getByRole('button', { name: /: sub-chats$/ });
+  await fold.click();
+  await expect(subchat).toHaveCount(0);
+  await expect(fold).toHaveAttribute('aria-expanded', 'false');
+  await fold.click();
+  await expect(subchat).toBeVisible();
+  // It opens where its workflow shows it, read-only, marked in its workflow's list.
+  await subchat.click();
+  await expect(page.locator('.page-title')).toHaveText('Quarter logs · Art');
+  await expect(page.getByLabel('Message', { exact: true })).toHaveCount(0);
+  await expect(workflowMode(page)).toHaveAttribute('aria-selected', 'true');
+  await expect(underWorkflow).toHaveAttribute('aria-current', 'page');
+  await agentMode(page).click();
+  await expect(page.locator('.page-title')).toContainText('Make the quarter logs');
   // What its agent asks reaches you: the run alerts and waits in the Active list for you.
   await page.evaluate((runId) => {
     const w = window as any;
@@ -758,14 +866,19 @@ test('a run a chat starts works in the background: it alerts only for what it as
   const alerted = async () =>
     (await notices()).filter((n) => n.workflowId === runId).map((n) => n.kind);
   await expect.poll(alerted, { timeout: 20_000 }).toEqual(['attention']);
+  // It waits for you under the chat that started it.
   await expect(
-    active.locator('.workflow-run-item').filter({ hasText: 'Quarter logs' }),
+    entry.getByRole('button', { name: 'Quarter logs · Art, waiting for you', exact: true }),
   ).toBeVisible({ timeout: 20_000 });
-  // Its end alerts no one: the chat that started it hears it.
+  await expect(entry.locator('.subchat-item .conversation-waiting')).toHaveCount(1);
+  await expect(active.locator('.workflow-run-item')).toHaveCount(0);
+  // Its end alerts no one: the chat that started it hears it, and its chat leaves that chat's row.
   await reply(page, art.runId, 'Made all seven quarters.');
   await expect.poll(() => answerOf(page, wait), { timeout: 20_000 }).toBeTruthy();
   expect(JSON.parse((await answerOf(page, wait))!.text).status).toBe('completed');
-  await expect(active.locator('.workflow-run-item')).toHaveCount(0, { timeout: 20_000 });
+  await expect(active.locator('.subchat-item')).toHaveCount(0, { timeout: 20_000 });
+  await expect(workflowMode(page).locator('.nav-count')).toHaveCount(0);
+  await expect(active.locator('.workflow-run-item')).toHaveCount(0);
   // Its workflow's row reads it ended once the page took in its end, and with it any alert.
   await workflowList(page);
   await expect(item.locator('.conversation-running')).toHaveCount(0, { timeout: 20_000 });
@@ -787,6 +900,107 @@ test('a run a chat starts works in the background: it alerts only for what it as
   await graph.getByRole('button', { name: 'Open the chat of Art' }).click();
   await expect(page.locator('.page-title')).toHaveText('Quarter logs · Art');
   await expect(page.getByLabel('Message', { exact: true })).toHaveCount(0);
+});
+
+test('Settings chooses what lies under rows: everything, the chats alone, or nothing', async ({
+  page,
+}) => {
+  // Requested 2026-12-20: "Also have a option to disable this (keep as is today) or to show only
+  // sub-workflows (so don't show for subagents)".
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible();
+  const { workflowId } = await savedWorkflow(
+    page,
+    'Quarter logs',
+    (start) => [
+      start,
+      { key: 'art', type: 'agent', title: 'Art', config: { prompt: 'Make the quarters.' } },
+      { key: 'done', type: 'end', config: { output: 'made' } },
+    ],
+    (start) => [
+      { source: start, target: 'art' },
+      { source: 'art', target: 'done' },
+    ],
+  );
+  await agentMode(page).click();
+  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  await send(page, 'Make the quarter logs, their art on Fable.');
+  await expect.poll(async () => (await requests(page)).length).toBe(2);
+  const mine = (await requests(page))[1];
+  await call(page, mine, 'workflow_run', { id: workflowId });
+  await expect.poll(async () => (await requests(page)).length).toBe(3);
+  const art = (await requests(page))[2];
+  await page.evaluate(
+    (runId) =>
+      (window as any).capabilityRuns[runId].emit({
+        kind: 'tool',
+        tool: {
+          id: 'claude:agents',
+          name: 'Sub-agents',
+          category: 'agent',
+          revision: 1,
+          status: 'running',
+          sources: [],
+          agents: [{ id: 'reader', name: 'Explore the auth flow', status: 'running' }],
+        },
+      }),
+    mine.runId,
+  );
+  const active = page.locator('#conversation-panel-active');
+  const entry = active.locator('.conversation-entry').filter({ hasText: 'Make the quarter logs' });
+  const rows = entry.locator('.subchat-item');
+  await expect(rows).toHaveText([/^Explore the auth flow/, /^Quarter logs · Art/]);
+  const saved = () =>
+    page.evaluate(() => JSON.parse(localStorage.getItem('agent-studio.appearance') ?? '{}'));
+  const settings = page.getByRole('button', { name: 'Settings', exact: true });
+  const choice = page.getByRole('radiogroup', { name: 'Sub-chats', exact: true });
+  const choose = async (name: string) => {
+    if (!(await choice.isVisible())) await settings.click();
+    await choice.getByRole('radio', { name, exact: true }).click();
+    await expect(choice.getByRole('radio', { name, exact: true })).toBeChecked();
+  };
+  // Chats: the run's chat stays under the chat, its sub-agent leaves.
+  await choose('Chats');
+  await expect(rows).toHaveText([/^Quarter logs · Art/]);
+  await expect.poll(saved).toMatchObject({ subchats: 'workflows' });
+  // Off: nothing lies under any row, and the run, working in the background for the chat, leads
+  // the Active tab only while it waits for you, as before; the Workflow tab still counts it.
+  await choose('Off');
+  await expect(entry.locator('.subchat-item, .subchat-toggle')).toHaveCount(0);
+  await expect(active.locator('.workflow-run-item')).toHaveCount(0);
+  await expect(workflowMode(page).locator('.nav-count')).toHaveText('1');
+  await page.evaluate((runId) => {
+    (window as any).capabilityRuns[runId].emit({
+      kind: 'question',
+      question: {
+        id: crypto.randomUUID(),
+        revision: 1,
+        status: 'pending',
+        questions: [
+          {
+            id: 'wood',
+            header: 'Wood',
+            question: 'Which wood?',
+            multiSelect: false,
+            options: [{ label: 'Oak', description: '' }],
+          },
+        ],
+      },
+    });
+  }, art.runId);
+  await expect(
+    active.locator('.workflow-run-item').filter({ hasText: 'Quarter logs' }),
+  ).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.running-workflows .subchat-item')).toHaveCount(0);
+  await expect((await workflowList(page)).locator('.subchat-item')).toHaveCount(0);
+  // All, as it was: the app's own choice, which is not saved.
+  await choose('All');
+  await agentMode(page).click();
+  await expect(rows).toHaveText([/^Explore the auth flow/, /^Quarter logs · Art/]);
+  await expect(rows.nth(1).locator('.conversation-waiting')).toHaveCount(1);
+  await expect(active.locator('.workflow-run-item')).toHaveCount(0);
+  await expect.poll(saved).not.toHaveProperty('subchats');
 });
 
 test('the graph has right-click menus, and step settings colour the values they name @webkit', async ({
@@ -1225,4 +1439,133 @@ test('on a phone the drawer stays open on the mode it switches to @webkit', asyn
   await expect(page.getByRole('heading', { name: 'What should it do?' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Close conversations' }).click();
   await expect(sidebar).not.toHaveClass(/mobile-open/);
+});
+
+test("a run's chats stay out of yours while this computer's store stands in for the relay's", async ({
+  page,
+}) => {
+  // Where the window runs the workflows itself (no app that says it does), from this computer's
+  // own store while the relay connection is still being made: a run's two chats, and one whose run
+  // was deleted with its chats kept, the workflow having sent the first message of each.
+  await mockDesktop(page);
+  await page.goto('/');
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible();
+  const titles = ['Style 1A', 'Style 1B', 'Kept from a deleted run'];
+  await page.evaluate((titles) => {
+    const id = (n: number) => `66666666-6666-4666-8666-${n.toString(16).padStart(12, '0')}`;
+    const run = '55555555-5555-4555-8555-555555555555';
+    const definition = '44444444-4444-4444-8444-444444444444';
+    const at = new Date().toISOString();
+    const saved = JSON.parse(localStorage.getItem('test-workspace')!);
+    const settings = {
+      provider: 'claude',
+      model: '',
+      reasoning: '',
+      instructions: '',
+      connectionId: saved.fleet.connections[0].id,
+    };
+    saved.conversations = [
+      ...titles.map((title, i) => ({
+        id: id(i),
+        settings,
+        title,
+        titleStatus: 'generated',
+        createdAt: at,
+        updatedAt: at,
+        messages: [
+          {
+            id: id(100 + i),
+            role: 'user',
+            sentBy: 'workflow',
+            blocks: [{ type: 'markdown', text: `Build ${title}.` }],
+            status: 'complete',
+            createdAt: at,
+          },
+          {
+            id: id(200 + i),
+            role: 'assistant',
+            settings,
+            modelName: 'Opus',
+            executionLabel: 'Desktop · CLI login',
+            runId: id(300 + i),
+            promptTokensEstimate: 12,
+            blocks: [{ type: 'markdown', text: 'Paused.' }],
+            status: 'complete',
+            createdAt: at,
+          },
+        ],
+      })),
+      ...saved.conversations,
+    ];
+    localStorage.setItem('test-workspace', JSON.stringify(saved));
+    const doc = (id: string, kind: string, body: object) =>
+      JSON.stringify({ id, kind, revision: 1, updatedAt: at, changedAt: 1, seq: 0, body });
+    localStorage.setItem(
+      'test-workflow-files',
+      JSON.stringify({
+        [`doc-${definition}.json`]: doc(definition, 'definition', {
+          name: 'Nightly review',
+          description: '',
+          graph: { nodes: [], edges: [] },
+          createdAt: at,
+          updatedAt: at,
+          createdBy: { kind: 'user' },
+          updatedBy: { kind: 'user' },
+        }),
+        [`doc-${run}.json`]: doc(run, 'run', {
+          mode: 'static',
+          title: 'Art style pivot',
+          status: 'completed',
+          detail: '',
+          createdAt: at,
+          updatedAt: at,
+          startedAt: at,
+          endedAt: at,
+          createdBy: { kind: 'user' },
+          driver: { preferred: crypto.randomUUID() },
+          agents: [0, 1].map((i) => ({
+            conversationId: id(i),
+            role: 'step',
+            status: 'done',
+            title: titles[i],
+          })),
+        }),
+      }),
+    );
+    localStorage.setItem(
+      'test-app-session',
+      JSON.stringify({ id: crypto.randomUUID(), startedAt: Date.now() }),
+    );
+  }, titles);
+  // The app starts again, and its relay connection fails, so the window starts its workflows from
+  // this computer's store while it tries again.
+  await page.addInitScript(() => {
+    const w = window as any;
+    const tauri = w.__TAURI_INTERNALS__;
+    const invoke = tauri.invoke;
+    w.relayFails = true;
+    tauri.invoke = (command: string, ...rest: unknown[]) =>
+      command === 'relay_resume' && w.relayFails
+        ? Promise.reject('The relay did not answer.')
+        : invoke.call(tauri, command, ...rest);
+  });
+  await page.reload();
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible();
+  // This computer's store was read: it lists the saved workflow.
+  await expect(
+    (await workflowList(page)).locator('.workflow-item').filter({ hasText: 'Nightly review' }),
+  ).toBeVisible();
+  await agentMode(page).click();
+  // History counts what it lists, as the search filters it.
+  const listed = async (search: string) => {
+    await page.getByLabel('Search conversations').fill(search);
+    return page.locator('#conversation-tab-history .conversation-tab-count');
+  };
+  await expect(await listed('Style 1')).toHaveText('0');
+  await expect(await listed('Kept from')).toHaveText('0');
+  // The next try finds no relay paired: this computer's store is the one, and the chat a deleted
+  // run left is yours while the run's stay with it.
+  await page.evaluate(() => ((window as any).relayFails = false));
+  await expect(await listed('Kept from')).toHaveText('1', { timeout: 10_000 });
+  await expect(await listed('Style 1')).toHaveText('0');
 });

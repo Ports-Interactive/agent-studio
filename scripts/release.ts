@@ -49,13 +49,19 @@ const versionFiles: VersionFile[] = [
     ],
   },
   { path: 'src-tauri/tauri.conf.json', patterns: [/^(  "version": ")[^"]+(")/m] },
+  // The window's crate, the core (src-tauri/core) and the server (src-tauri/server) share the
+  // workspace's version, and a lock file that names another version fails `cargo build --locked`.
   {
     path: 'src-tauri/Cargo.toml',
-    patterns: [/^(\[package\]\r?\n(?:.*\r?\n)*?version = ")[^"]+(")/m],
+    patterns: [/^(\[workspace\.package\]\r?\n(?:.*\r?\n)*?version = ")[^"]+(")/m],
   },
   {
     path: 'src-tauri/Cargo.lock',
-    patterns: [/(\[\[package\]\]\r?\nname = "agent-studio"\r?\nversion = ")[^"]+(")/],
+    patterns: [
+      /(\[\[package\]\]\r?\nname = "agent-studio"\r?\nversion = ")[^"]+(")/,
+      /(\[\[package\]\]\r?\nname = "agent-studio-core"\r?\nversion = ")[^"]+(")/,
+      /(\[\[package\]\]\r?\nname = "agent-studio-server"\r?\nversion = ")[^"]+(")/,
+    ],
   },
 ];
 
@@ -178,9 +184,19 @@ export function verifySignature(
   );
 }
 
-type Kind = 'nsis' | 'msi' | 'appimage' | 'deb' | 'dmg' | 'app';
-// Built package names and the updater manifest keys each one serves.
-const kinds: { kind: Kind; pattern: RegExp; asset: (v: string) => string; targets: string[] }[] = [
+/** The Linux x86-64 server's release asset: a program on its own, with nothing to unpack. */
+export const serverAsset = (version: string) => `Agent-Studio-Server_${version}_amd64`;
+
+type Kind = 'nsis' | 'msi' | 'appimage' | 'deb' | 'dmg' | 'app' | 'server';
+// Built package names and the updater manifest keys each one serves. A package with targets, or
+// marked signed, is published with its signature for its version.
+const kinds: {
+  kind: Kind;
+  pattern: RegExp;
+  asset: (v: string) => string;
+  targets: string[];
+  signed?: boolean;
+}[] = [
   {
     kind: 'nsis',
     pattern: /_x64-setup\.exe$/,
@@ -218,6 +234,16 @@ const kinds: { kind: Kind; pattern: RegExp; asset: (v: string) => string; target
     pattern: /\.app\.tar\.gz$/,
     asset: (v) => `Agent-Studio_${v}_universal.app.tar.gz`,
     targets: ['darwin-x86_64', 'darwin-x86_64-app', 'darwin-aarch64', 'darwin-aarch64-app'],
+  },
+  {
+    // The server built without a webview (src-tauri/server), which the VPS runs as its host
+    // (docs/DEPLOYMENT.md). No installed app updates from it, but the VPS accepts it only signed
+    // for its version, as it does the installer.
+    kind: 'server',
+    pattern: /^agent-studio-server$/,
+    asset: serverAsset,
+    targets: [],
+    signed: true,
   },
 ];
 
@@ -267,14 +293,14 @@ export function stageAssets(options: {
     platforms: {},
   };
   const staged: [string, string][] = [];
-  for (const { kind, pattern, asset, targets } of kinds) {
+  for (const { kind, pattern, asset, targets, signed: required } of kinds) {
     const matches = found.filter((path) => pattern.test(basename(path)));
     if (matches.length !== 1)
       throw new Error(`Expected one ${kind} package, found ${matches.length}.`);
     const [path] = matches;
     const name = asset(version);
     staged.push([path, name]);
-    if (!targets.length) continue;
+    if (!targets.length && !required) continue;
     const signature = readFileSync(`${path}.sig`, 'utf8').trim();
     const signed = verifySignature(readFileSync(path), signature, publicKey);
     // The app requires the signed version to match the version this manifest announces.

@@ -1,8 +1,10 @@
 // A desktop window that holds its chats light: the app reads each without the work of its replies
-// (src-tauri/src/light.rs), keeps that work in the chat's file, and puts it back into what the
-// window saves. On 2026-12-07 the window held 878 MB of chats, 851 of them that work, in a page of
-// 3.95 GB.
+// (src-tauri/core/src/light.rs), keeps that work in the chat's file, and puts it back into what the
+// window asks it to change (src-tauri/core/src/chats.rs). On 2026-12-07 the window held 878 MB of
+// chats, 851 of them that work, in a page of 3.95 GB.
 import { beforeEach, expect, it, vi } from 'vitest';
+import type { ChatChange } from './chat-changes';
+import { applyChanges } from './chat-changes-test-host';
 import {
   conversationSchema,
   initialWorkspace,
@@ -12,9 +14,6 @@ import {
   type Workspace,
 } from './domain';
 import { isLightMessage, lightChat } from './light-chats';
-
-const needsWhole = 'The whole workspace is needed to save this change.';
-const needsWork = 'These chats must be saved whole:';
 
 type Call = { command: string; args: any };
 const native = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -83,21 +82,11 @@ function app(file: Workspace, { light = true, fresh = false } = {}) {
     calls: [] as Call[],
     exported: undefined as Workspace | undefined,
   };
-  /** What light.rs does with a conversation a save sent light. */
-  const restore = (sent: Conversation, ids: string[]): Conversation | undefined => {
-    const saved = new Map((state.saved.get(sent.id)?.messages ?? []).map((m) => [m.id, m]));
-    const messages: Message[] = [];
-    for (const message of sent.messages) {
-      if (!ids.includes(message.id)) {
-        messages.push(message);
-        continue;
-      }
-      const kept = saved.get(message.id);
-      if (!kept || !isLightMessage(message)) return undefined;
-      if (JSON.stringify(texts(kept)) !== JSON.stringify(texts(message))) return undefined;
-      messages.push({ ...message, blocks: kept.blocks, fileChanges: kept.fileChanges });
-    }
-    return { ...sent, messages };
+  /** What light.rs does with a message a change sent light. */
+  const restore = (message: Message, kept: Message): Message | undefined => {
+    if (!isLightMessage(message)) return undefined;
+    if (JSON.stringify(texts(kept)) !== JSON.stringify(texts(message))) return undefined;
+    return { ...message, blocks: kept.blocks, fileChanges: kept.fileChanges };
   };
   const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).buffer;
   native.invoke.mockImplementation(async (command: string, sent?: unknown) => {
@@ -128,29 +117,17 @@ function app(file: Workspace, { light = true, fresh = false } = {}) {
         );
       case 'read_saved_chats':
         return bytes(args.ids.map((id: string) => state.saved.get(id) ?? null));
-      case 'save_workspace_patch': {
-        const chats = new Map<string, Conversation>(
-          args.upsert.map((c: Conversation) => [c.id, c]),
-        );
-        const refused: string[] = [];
-        for (const [id, ids] of Object.entries((args.restore ?? {}) as Record<string, string[]>)) {
-          const whole = chats.has(id) ? restore(chats.get(id)!, ids) : undefined;
-          if (whole) chats.set(id, whole);
-          else if (chats.has(id)) refused.push(id);
-        }
-        if (refused.length) throw `${needsWork} ${refused.join(' ')}`;
-        for (const id of args.order)
-          if (!chats.has(id)) {
-            const kept = state.saved.get(id);
-            if (!kept) throw needsWhole;
-            chats.set(id, kept);
-          }
+      case 'change_workspace': {
+        const { chats, changed } = applyChanges(state.saved, args.order, args.changes, restore);
         state.index = args.index;
         state.order = args.order;
-        state.saved = new Map(state.order.map((id) => [id, chats.get(id)!]));
+        state.saved = chats;
         state.written++;
-        return [...args.upsert].reduce((sum: number, c) => sum + JSON.stringify(c).length, 0);
+        return changed.reduce((sum, id) => sum + JSON.stringify(chats.get(id)).length, 0);
       }
+      case 'save_workspace':
+      case 'save_workspace_patch':
+        throw 'The window saved its chats itself.';
       case 'export_workspace': {
         const workspace = args.workspace as Workspace;
         state.exported = args.saved
@@ -208,7 +185,8 @@ it('keeps reading chats whole from an app that does not read them light', async 
   expect(workspace.conversations).toEqual(chats);
   expect(loaded.kept).toBeUndefined();
   await transport.saveWorkspace(workspace, undefined, workspace.conversations);
-  expect(host.calls('save_workspace_patch')[0].args.restore).toBeUndefined();
+  const [asked] = host.calls('change_workspace');
+  expect(asked.args.changes.every((change: ChatChange) => !change.kept)).toBe(true);
   expect(host.held()).toEqual(chats);
 });
 
@@ -219,11 +197,25 @@ it('saves a light chat with the work its file keeps', async () => {
   const renamed = { ...workspace.conversations[0], title: 'Renamed' };
   const next = { ...workspace, conversations: [renamed, workspace.conversations[1]] };
   await transport.saveWorkspace(next, undefined, [renamed], [renamed]);
-  const [patch] = host.calls('save_workspace_patch');
-  expect(patch.args.upsert).toEqual([renamed]);
-  expect(patch.args.restore).toEqual({ [renamed.id]: [chats[0].messages[1].id] });
+  const [asked] = host.calls('change_workspace');
+  expect(asked.args.changes).toEqual([
+    { id: renamed.id, whole: renamed, kept: [chats[0].messages[1].id] },
+  ]);
   expect(host.held()).toEqual([{ ...chats[0], title: 'Renamed' }, chats[1]]);
-  expect(host.calls('save_workspace')).toEqual([]);
+  // What changes in it next goes alone: a reply it holds light keeps its work in the file.
+  const reply = { ...renamed.messages[1], durationMs: 1200 };
+  const later = { ...renamed, messages: [renamed.messages[0], reply] };
+  await transport.saveWorkspace(
+    { ...workspace, conversations: [later, workspace.conversations[1]] },
+    undefined,
+    [later],
+    [later],
+  );
+  expect(host.calls('change_workspace')[1].args.changes).toEqual([
+    { id: later.id, put: [reply], kept: [reply.id] },
+  ]);
+  expect(host.held()[0].messages[1]).toEqual({ ...chats[0].messages[1], durationMs: 1200 });
+  expect(host.calls('save_workspace', 'save_workspace_patch')).toEqual([]);
 });
 
 it('names what a copy held when it was made, whatever the window reads meanwhile', async () => {
@@ -239,9 +231,9 @@ it('names what a copy held when it was made, whatever the window reads meanwhile
     return copy;
   });
   await save;
-  expect(host.calls('save_workspace_patch')[0].args.restore).toEqual({
-    [chats[0].id]: [chats[0].messages[1].id],
-  });
+  expect(host.calls('change_workspace')[0].args.changes[0].kept).toEqual([
+    chats[0].messages[1].id,
+  ]);
   expect(host.held()).toEqual(chats);
 });
 
@@ -260,11 +252,11 @@ it('sends a chat whole, with what its file has, when the file cannot complete it
   };
   const next = { ...workspace, conversations: [edited, workspace.conversations[1]] };
   await transport.saveWorkspace(next, undefined, [edited], [edited]);
-  const patches = host.calls('save_workspace_patch');
-  expect(patches).toHaveLength(2);
+  const asked = host.calls('change_workspace');
+  expect(asked).toHaveLength(2);
   expect(host.calls('read_saved_chats')[0].args.ids).toEqual([edited.id]);
   // Sent whole the second time: its own text, with the calls and file changes the file had.
-  expect(patches[1].args.restore).toBeUndefined();
+  expect(asked[1].args.changes[0].kept).toBeUndefined();
   const saved = host.held()[0].messages[1];
   expect(texts(saved)).toEqual(['Another answer']);
   expect(saved.blocks.filter((block) => block.type === 'activity')).toEqual(
@@ -294,11 +286,10 @@ it('holds light what a computer takes in from its first start on', async () => {
   const { transport, workspace } = await window(() => false);
   expect(transport.storeKeepsWork()).toBe(true);
   expect(workspace.conversations).toEqual([]);
-  // Its first save names no conversation, and still goes as a patch: a whole save would know of
-  // no work to keep.
+  // Its first save names no conversation, and still asks the app for the change.
   const first = chat(1);
   await transport.saveWorkspace({ ...workspace, conversations: [first] });
-  expect(host.calls('save_workspace')).toEqual([]);
-  expect(host.calls('save_workspace_patch')).toHaveLength(1);
+  expect(host.calls('save_workspace', 'save_workspace_patch')).toEqual([]);
+  expect(host.calls('change_workspace')).toHaveLength(1);
   expect(host.held()).toEqual([first]);
 });

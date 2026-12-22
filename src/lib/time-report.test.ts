@@ -376,6 +376,29 @@ describe('time report', () => {
     expect(hasTimeDetails(timeReport([reply({ durationMs: 5000 })]))).toBe(false);
   });
 
+  it('counts a call Claude Code held back behind the calls before it by its own time', () => {
+    const report = timeReport(
+      [
+        reply({ durationMs: 130_000 }, [
+          call('draw', { command: 'node draw.mjs', commandRun: true, elapsedMs: 120_000 }),
+          call('look', {
+            name: 'View image',
+            operation: 'viewImage',
+            path: 'C:\\repo\\review\\s2.jpg',
+            elapsedMs: 121_000,
+            writeMs: 400,
+            waitMs: 110_000,
+          }),
+        ]),
+      ],
+      { folder: 'C:\\repo' },
+    );
+    expect(report.ran.map((group) => [group.title, group.ms])).toEqual([
+      ['node draw.mjs', 120_000],
+      ['View image', 10_600],
+    ]);
+  });
+
   it('writes the report as Markdown that tables and code spans cannot break', () => {
     const report = timeReport([
       asked('Fix | it'),

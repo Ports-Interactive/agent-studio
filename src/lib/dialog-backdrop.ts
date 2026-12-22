@@ -68,3 +68,17 @@ export function closeOnScrim(dialog: HTMLDialogElement, close: () => void = () =
     dialog.removeEventListener('click', click);
   };
 }
+
+/**
+ * Frees a window held by a modal dialog nobody sees, at the first press in it. An open modal dialog
+ * keeps everything else in the window from answering, drawn or not: one inside something the page
+ * then hides leaves nothing that takes a press and nothing to close. Draw no dialog in such a place
+ * (`file-viewer.svelte.ts`). Should one be there, a press lands on the page's root element, and
+ * closes it here rather than leave a reload as the only way out.
+ */
+export function releaseHiddenDialogs(event: Event) {
+  const root = document.documentElement;
+  if (event.target !== root) return;
+  for (const dialog of root.querySelectorAll<HTMLDialogElement>('dialog:modal'))
+    if (!dialog.getClientRects().length) dialog.close();
+}

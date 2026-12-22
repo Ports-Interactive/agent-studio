@@ -149,23 +149,19 @@ async function newComputer(page: Page) {
           switch (command) {
             case 'get_installation':
               return here;
-            case 'load_workspace':
-              return (await w.stored('saved')) ?? null;
-            case 'save_workspace':
-              await w.stored('saved', args.workspace);
-              return;
-            case 'save_workspace_patch': {
+            case 'open_workspace':
+              return { whole: (await w.stored('saved')) ?? null };
+            case 'stage_workspace_changes':
+              return w.studioStage(args);
+            case 'change_workspace': {
               const saved = await w.stored('saved');
               const kept = new Map((saved?.conversations ?? []).map((c: any) => [c.id, c]));
-              const sent = new Map(args.upsert.map((c: any) => [c.id, c]));
-              const conversations = args.order.map((id: string) => sent.get(id) ?? kept.get(id));
-              if (conversations.some((c: unknown) => !c))
-                throw new Error('The whole workspace is needed to save this change.');
+              const { conversations } = w.studioChange(kept, args);
               await w.stored('saved', { ...args.index, conversations });
               return;
             }
-            case 'load_sync_state':
-              return w.stored('sync');
+            case 'open_sync_state':
+              return { whole: await w.stored('sync') };
             case 'save_sync_state':
               await w.stored('sync', w.studioCheckpoint(await w.stored('sync'), args));
               return;

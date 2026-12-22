@@ -10,6 +10,7 @@ import {
 } from './workflow-engine';
 import { readRun, type WorkflowDefinition, type WorkflowRun } from './workflow-model';
 import { memoryFiles, workflowStore } from './workflow-store';
+import { workflowTrace } from './workflow-test-trace';
 
 /** A page for workflow tests: chats that reply when told, accounts, usage and a clock. */
 export function testHost(options: { environmentId?: string } = {}) {
@@ -208,6 +209,8 @@ export function testHost(options: { environmentId?: string } = {}) {
         events,
       }),
   };
+  const { WORKFLOW_CASES } = process.env;
+  const trace = WORKFLOW_CASES ? workflowTrace(WORKFLOW_CASES, host, conversations) : undefined;
   return {
     host,
     store,
@@ -272,7 +275,11 @@ export function testHost(options: { environmentId?: string } = {}) {
         body: run as unknown as Record<string, unknown>,
       });
       if (!created.ok) throw new Error('Could not create the run.');
-      return new RunDriver(id, readRun(run)!, created.doc.revision, host, writer);
+      const { revision } = created.doc;
+      if (!trace) return new RunDriver(id, readRun(run)!, revision, host, writer);
+      return trace.follow(
+        new RunDriver(id, readRun(run)!, revision, trace.host(host), trace.writer(writer)),
+      );
     },
   };
 }

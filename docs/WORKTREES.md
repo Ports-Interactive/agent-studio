@@ -10,8 +10,8 @@ The controls are `src/lib/components/ChatStart.svelte`, in the composer's row, t
 `SwitchBranchDialog.svelte` and `WorktreeDialog.svelte`, the start itself `prepareStart` in
 `src/routes/+page.svelte`, and what devices and computers say to each other
 `src/lib/chat-worktrees.ts`. The computer that has the folder does the work, in
-`src-tauri/src/worktrees/branches.rs` and `chats.rs`, over the git and WSL handling that comparisons
-use (`src-tauri/src/worktrees.rs`, [COMPARISONS.md](COMPARISONS.md)).
+`src-tauri/core/src/worktrees/branches.rs` and `chats.rs`, over the git and WSL handling that comparisons
+use (`src-tauri/core/src/worktrees.rs`, [COMPARISONS.md](COMPARISONS.md)).
 
 ## Choosing
 
@@ -86,7 +86,7 @@ A worktree is a whole checkout of its commit, the files Git LFS stores included,
 of 33 GB takes 33 GB a worktree (reported 2026-12-07, when three runs of a comparison in an Unreal
 project copied for minutes until C: was full, then showed git's line for each file it could not
 write). Before a chat's worktree or a comparison's are made, the computer measures one checkout
-from git (`src-tauri/src/worktrees/room.rs`): the sizes `ls-tree` reports, each Git LFS pointer
+from git (`src-tauri/core/src/worktrees/room.rs`): the sizes `ls-tree` reports, each Git LFS pointer
 read with `cat-file --batch` and counted at the size of the object it names, every file rounded up
 to 4 KiB blocks. It compares that, times the worktrees to make, with the free space where they go:
 the disk's, and in a WSL distribution the less of the distribution's own and that of the Windows
@@ -121,7 +121,7 @@ Its replies read one line about it from the computer's own record, never from th
 made from as it is unless the user asks otherwise.
 
 A fork works in its source's worktree. `worktree` never changes, so a copy of the chat that comes
-back without it, through an older relay or app, gets it back (`sameWorktree` in `src/lib/sync.ts`,
+back without it, through an older relay or app, gets it back (`sameOrigin` in `src/lib/sync.ts`,
 and the relay's own).
 
 ## Removing one

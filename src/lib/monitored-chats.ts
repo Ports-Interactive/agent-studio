@@ -6,7 +6,7 @@
  * completed: no alert, chime, phone push or green dot, and no place in the pending counts. Then it
  * finishes as any chat does, told once.
  *
- * Only the computer that runs a chat knows its Monitors (src-tauri/src/background_work.rs). Its
+ * Only the computer that runs a chat knows its Monitors (src-tauri/core/src/background_work.rs). Its
  * window hears of them from the app, and its heartbeat names those chats to the relay and, through
  * it, to the other devices. Nothing of this is saved.
  */

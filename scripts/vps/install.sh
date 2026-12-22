@@ -45,10 +45,10 @@ for unit in agent-studio-update.service agent-studio-update.timer; do
   chmod 0644 "/etc/systemd/system/$unit"
 done
 
-# The server's host (the desktop app in server mode) runs as AGENT_STUDIO_HOST_USER, created when
-# missing, may run anything as root through sudo with AGENT_STUDIO_HOST_SUDO=on, and is named
-# AGENT_STUDIO_HOST_NAME; AGENT_STUDIO_HOST=off runs none. Given settings are kept in a drop-in,
-# which a later install without them leaves as it is.
+# The server's host (Agent Studio's server, with no window) runs as AGENT_STUDIO_HOST_USER,
+# created when missing, may run anything as root through sudo with AGENT_STUDIO_HOST_SUDO=on, and
+# is named AGENT_STUDIO_HOST_NAME; AGENT_STUDIO_HOST=off runs none. Given settings are kept in a
+# drop-in, which a later install without them leaves as it is.
 settings=()
 for name in HOST HOST_USER HOST_SUDO HOST_NAME; do
   value="$(printenv "AGENT_STUDIO_$name" || true)"

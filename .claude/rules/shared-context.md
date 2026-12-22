@@ -1,8 +1,8 @@
 ---
 paths:
-  - "src-tauri/src/{shared_context,linking,profiles}.rs"
-  - "src-tauri/src/linking/**"
-  - "src-tauri/src/wsl-share.sh"
+  - "src-tauri/core/src/{shared_context,linking,profiles}.rs"
+  - "src-tauri/core/src/linking/**"
+  - "src-tauri/core/src/wsl-share.sh"
   - "docs/SHARED-CONTEXT.md"
 ---
 

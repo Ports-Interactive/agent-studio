@@ -248,6 +248,44 @@ for (const mobile of [false, true])
     await expect(header).toContainText(/Completed\s*Sonnet 5\.5\s*Reasoning High\s*Sub-agent/);
   });
 
+test('a running reply’s sub-agents lie under its chat’s row in the sidebar and open beside it', async ({
+  page,
+}) => {
+  // Requested 2026-12-20: "Show subchats on the left sidemenu like it's a subitem of the chat".
+  const emit = await start(page, false);
+  await emit(agents(1, { startMs: 0, model: 'claude-sonnet-5-5' }, [watcher]));
+  const entry = page
+    .locator('#conversation-panel-active .conversation-entry')
+    .filter({ hasText: 'Explore the auth code' });
+  const rows = entry.getByRole('list', { name: /: sub-chats$/ }).getByRole('button');
+  // Each with what it runs where its chat's row has its own, and how long it has run.
+  await expect(rows).toHaveText([/^Explore the auth flow\s*\d+s$/, /^Watch the logs$/]);
+  await expect(rows.first().locator('.chat-uses')).toHaveAttribute('aria-label', /^Sonnet 5\.5/);
+  await expect(rows.nth(1).locator('.chat-uses')).toHaveCount(0);
+  // The chevron at the row's end folds them away and back, and stays while they are folded.
+  const fold = entry.getByRole('button', { name: 'Explore the auth code: sub-chats', exact: true });
+  await expect(fold).toHaveAttribute('aria-expanded', 'true');
+  await fold.click();
+  await expect(fold).toHaveAttribute('aria-expanded', 'false');
+  await expect(entry.locator('.subchat-item')).toHaveCount(0);
+  await page.mouse.move(0, 0);
+  await expect(fold).toHaveCSS('opacity', '1');
+  await fold.click();
+  await expect(rows).toHaveCount(2);
+  // From another chat, a row opens its chat with the sub-agent's conversation beside it.
+  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  await rows.first().click();
+  await expect(page.getByRole('dialog', { name: 'Explore the auth flow' })).toBeVisible();
+  await expect(rows.first()).toHaveAttribute('aria-current', 'true');
+  await expect(entry.locator('.conversation-item')).toHaveAttribute('aria-current', 'page');
+  // One that finished leaves the row, and the rest leave with the reply's end.
+  await emit(agents(2, { status: 'complete', result }, [watcher]));
+  await expect(rows).toHaveText([/^Watch the logs$/]);
+  await emit({ kind: 'text', text: 'Sessions expire after 30 minutes.' });
+  await page.evaluate(() => (window as any).finishCapabilities('complete'));
+  await expect(entry.locator('.subchat-item')).toHaveCount(0);
+});
+
 test('a sub-agent that carried on past failed calls reads as done, with its failures counted', async ({
   page,
 }) => {
@@ -428,3 +466,51 @@ test('a sub-agent another started shows the report its saved placeholder stood f
   // Its closing message is the report, and appears once, as the result.
   await expect(nested.getByText('All four files read in full.')).toHaveCount(1);
 });
+
+for (const mobile of [false, true])
+  test(`an image a sub-agent looked at opens over its panel, which stays as the image closes ${mobile ? 'mobile' : 'desktop'}`, async ({
+    page,
+  }) => {
+    const emit = await start(page, mobile);
+    // A 2×1 PNG: one red and one blue pixel.
+    const data =
+      'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGP4z8DAwPAfAAcAAf9+CLHQAAAAAElFTkSuQmCC';
+    await page.evaluate((data) => {
+      (window as any).toolOutputs = {
+        shot: { images: [{ mediaType: 'image/png', data, bytes: 72, width: 2, height: 1 }] },
+      };
+    }, data);
+    await emit(agents(1, { messages: early.slice(0, 1) }));
+    await emit(
+      call('shot', {
+        name: 'View image',
+        operation: 'viewImage',
+        path: '/fixture/login.png',
+        output: { lines: 0, bytes: 0, images: 1 },
+      }),
+    );
+    await page.locator('.reply-footer .progress-toggle', { hasText: 'Sub-agents' }).click();
+    await page.getByRole('region', { name: 'Sub-agents' }).getByRole('button').first().click();
+    const panel = page.getByRole('dialog', { name: 'Explore the auth flow' });
+    await expect(panel).toBeVisible();
+    await panel.locator('.live-row > summary').filter({ hasText: 'login.png' }).click();
+    await panel.getByRole('button', { name: /^Open image 1/ }).click();
+    const viewer = page.getByRole('dialog', { name: 'Image preview' });
+    const image = viewer.getByAltText('Full size image returned by View image');
+    await expect(image).toBeVisible();
+    const size = page.viewportSize()!;
+    expect(await viewer.boundingBox()).toEqual({ x: 0, y: 0, ...size });
+    // The sub-agent works on beneath it.
+    await emit(call('r1', { path: '/fixture/src/session.ts' }));
+    await emit(call('r2', { path: '/fixture/src/auth.ts' }));
+    await emit(agents(2, { messages: early }));
+    await expect(image).toBeVisible();
+    await expect(viewer.getByRole('button', { name: 'Close image preview' })).toBeFocused();
+    // Escape closes the image alone, then the panel.
+    await page.keyboard.press('Escape');
+    await expect(viewer).toBeHidden();
+    await expect(panel).toBeVisible();
+    await panel.getByRole('button', { name: 'Close sub-agent' }).focus();
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+  });

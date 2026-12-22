@@ -547,7 +547,9 @@ fn restore(
         return false;
     }
     // The document that followed the replies is gone; the next one follows them again.
-    app.state::<crate::runner::Runs>().reloaded();
+    if let Some(window) = app.try_state::<crate::forward::Window>() {
+        window.reloaded();
+    }
     match repair {
         Repair::Page => match app.get_webview_window(MAIN) {
             Some(window) => match window.reload() {
@@ -597,7 +599,7 @@ fn rebuild(app: &AppHandle, recovery: &Recovery, failed: &mut dyn FnMut(String))
         if ending(app) {
             break false;
         }
-        match tauri::WebviewWindowBuilder::from_config(app, &config)
+        match crate::page_settings::window(app, &config)
             .and_then(|builder| builder.visible(false).focused(place.shown.focused).build())
         {
             Ok(window) => {
@@ -690,6 +692,17 @@ impl Place {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A reply's end waits for the window that started it to save it (the core's reply_feed.rs).
+    #[test]
+    fn an_end_outlasts_the_repair_of_a_page_that_went_silent_as_it_arrived() {
+        // A minute to find the silence, the dump, the check of the app's own work, the browser
+        // process ending, and the longest pause before a repair.
+        let repair =
+            crate::watchdog::SILENCE + crate::watchdog::DUMP_TIME + ANSWER + ENDING + LONGEST;
+        let kept = crate::reply_feed::KEPT_AFTER_END;
+        assert!(kept > repair, "{kept:?} <= {repair:?}");
+    }
 
     #[test]
     fn only_an_ended_browser_or_page_renderer_needs_a_repair() {

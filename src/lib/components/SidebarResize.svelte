@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { appearance } from '$lib/appearance.svelte';
+  import { deviceStorage } from '$lib/device-storage';
 
   let { onresize }: { onresize: (width: number) => void } = $props();
   const storageKey = 'agent-studio.sidebar-width';
@@ -40,7 +41,7 @@
 
   onMount(() => {
     try {
-      const saved = Number(localStorage.getItem(storageKey));
+      const saved = Number(deviceStorage()?.getItem(storageKey));
       if (Number.isFinite(saved) && saved >= least) preferredWidth = saved;
     } catch {
       // This optional layout preference can stay in memory when storage is unavailable.
@@ -49,8 +50,8 @@
 
   function save() {
     try {
-      if (preferredWidth === undefined) localStorage.removeItem(storageKey);
-      else localStorage.setItem(storageKey, String(preferredWidth));
+      if (preferredWidth === undefined) deviceStorage()?.removeItem(storageKey);
+      else deviceStorage()?.setItem(storageKey, String(preferredWidth));
     } catch {
       // Resizing still works for this session.
     }

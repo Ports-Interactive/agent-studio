@@ -21,7 +21,6 @@ import {
   allowedUrl,
   authenticate,
   check,
-  appImageName,
   busPath,
   emptyState,
   fileDigest,
@@ -62,6 +61,7 @@ import {
   type Unit,
   type Work,
 } from '../../scripts/vps/update.ts';
+import { serverAsset } from '../../scripts/release.ts';
 
 const temporary: string[] = [];
 afterEach(() => {
@@ -90,7 +90,7 @@ function signer() {
 
 const trusted = signer();
 const installer = Buffer.from('Agent Studio installer fixture');
-const appImage = Buffer.from('Agent Studio AppImage fixture');
+const server = Buffer.from('Agent Studio server fixture');
 const sha = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 // The relay alone; the server's host has tests of its own below.
 const config = readConfig({ AGENT_STUDIO_UPDATE_HOST: 'off' });
@@ -101,7 +101,7 @@ function githubRelease(version: string, data = installer, linux = false) {
   const name = installerName(version);
   const base = `https://github.com/Ports-Interactive/agent-studio/releases/download/v${version}`;
   const url = `${base}/${name}`;
-  const image = appImageName(version);
+  const image = serverAsset(version);
   return {
     tag_name: `v${version}`,
     draft: false,
@@ -114,8 +114,8 @@ function githubRelease(version: string, data = installer, linux = false) {
         ? [
             {
               name: image,
-              size: appImage.length,
-              digest: `sha256:${sha(appImage)}`,
+              size: server.length,
+              digest: `sha256:${sha(server)}`,
               browser_download_url: `${base}/${image}`,
             },
             { name: `${image}.sig`, size: 420, browser_download_url: `${base}/${image}.sig` },
@@ -402,16 +402,13 @@ function fake() {
       return env.byTag[tag];
     },
     hostStaged: (version) => env.hostStaged.has(version),
-    extractHost: async (version, data) => {
-      calls.push(`extract host ${version} ${data.length}`);
+    installHost: async (version, data) => {
+      calls.push(`install host ${version} ${data.length}`);
       if (!env.serverCheck) return false;
       env.hostStaged.add(version);
       return true;
     },
     currentHost: () => env.host,
-    hostPackages: async () => {
-      calls.push('host packages');
-    },
     provisionHost: async () => {
       calls.push('provision host');
       if (env.provisionError) throw env.provisionError;
@@ -491,7 +488,7 @@ function fake() {
     options: {
       key?: ReturnType<typeof signer>;
       signedVersion?: string;
-      /** Publishes the Linux AppImage too, signed by `linuxKey` for `linuxVersion`. */
+      /** Publishes the Linux server too, signed by `linuxKey` for `linuxVersion`. */
       linux?: boolean;
       linuxKey?: ReturnType<typeof signer>;
       linuxVersion?: string;
@@ -508,11 +505,8 @@ function fake() {
     env.files[release.assets[0].browser_download_url] = installer;
     env.files[release.assets[1].browser_download_url] = Buffer.from(signature);
     if (options.linux) {
-      const image = (options.linuxKey ?? trusted).signData(
-        appImage,
-        options.linuxVersion ?? version,
-      );
-      env.files[release.assets[3].browser_download_url] = appImage;
+      const image = (options.linuxKey ?? trusted).signData(server, options.linuxVersion ?? version);
+      env.files[release.assets[3].browser_download_url] = server;
       env.files[release.assets[4].browser_download_url] = Buffer.from(image);
     }
   };
@@ -1872,7 +1866,7 @@ describe('server host', () => {
   ];
   const key = 'relay-pairing-key-'.repeat(3);
 
-  it('runs the release the relay runs, from its signed AppImage, once set up', async () => {
+  it('runs the release the relay runs, from its signed server, once set up', async () => {
     const f = fake();
     f.env.relayKey = key;
     f.publish('0.9.0', B, { linux: true });
@@ -1880,10 +1874,9 @@ describe('server host', () => {
     expect(f.calls).toEqual([
       ...relayCalls(B),
       'write host key',
-      'download Agent-Studio_0.9.0_amd64.AppImage',
-      'download Agent-Studio_0.9.0_amd64.AppImage.sig',
-      'host packages',
-      `extract host 0.9.0 ${appImage.length}`,
+      'download Agent-Studio-Server_0.9.0_amd64',
+      'download Agent-Studio-Server_0.9.0_amd64.sig',
+      `install host 0.9.0 ${server.length}`,
       'provision host',
       'select host 0.9.0',
       'restart host',
@@ -1907,10 +1900,9 @@ describe('server host', () => {
     expect(f.calls).toEqual([
       ...relayCalls(B, true),
       'write host key',
-      'download Agent-Studio_0.9.0_amd64.AppImage',
-      'download Agent-Studio_0.9.0_amd64.AppImage.sig',
-      'host packages',
-      `extract host 0.9.0 ${appImage.length}`,
+      'download Agent-Studio-Server_0.9.0_amd64',
+      'download Agent-Studio-Server_0.9.0_amd64.sig',
+      `install host 0.9.0 ${server.length}`,
       'provision host',
       'select host 0.9.0',
       'restart host',
@@ -1928,7 +1920,7 @@ describe('server host', () => {
     f.env.host = '0.8.9';
     f.env.running = 1;
     await f.run({ host });
-    expect(f.calls).toContain(`extract host 0.9.0 ${appImage.length}`);
+    expect(f.calls).toContain(`install host 0.9.0 ${server.length}`);
     expect(f.calls).not.toContain('restart host');
     expect(f.env.state.host).toMatchObject({ phase: 'staged', waiting: 'replies' });
     await f.run({ host });
@@ -1944,7 +1936,7 @@ describe('server host', () => {
     expect(f.env.state.host).toMatchObject({ phase: 'active', previous: '0.8.9' });
   });
 
-  it('refuses an AppImage from another key or for another version and keeps the host', async () => {
+  it('refuses a server from another key or for another version and keeps the host', async () => {
     for (const options of [{ linuxKey: signer() }, { linuxVersion: '0.8.0' }]) {
       const f = fake();
       f.env.host = '0.8.9';
@@ -1952,8 +1944,7 @@ describe('server host', () => {
       await expect(f.run({ host })).rejects.toThrow(/Could not stage the v0.9.0 host/);
       expect(f.env.state.release).toMatchObject({ phase: 'active' });
       expect(f.env.state.host).toMatchObject({ phase: 'failed' });
-      expect(f.calls.some((call) => call.startsWith('extract host'))).toBe(false);
-      expect(f.calls).not.toContain('host packages');
+      expect(f.calls.some((call) => call.startsWith('install host'))).toBe(false);
       expect(f.env.host).toBe('0.8.9');
       await f.run({ host });
     }
@@ -1971,7 +1962,7 @@ describe('server host', () => {
     f.calls.length = 0;
     await f.run({ host });
     expect(f.calls).toEqual([]);
-    // A release without an AppImage leaves it alone too.
+    // A release without the server leaves it alone too.
     const g = fake();
     g.publish('0.9.0', C);
     await g.run({ host });
@@ -2000,7 +1991,7 @@ describe('server host', () => {
     expect(g.calls.at(-1)).toBe('stop host');
   });
 
-  it('reads the AppImage of a release tracked before the updater knew of it', async () => {
+  it('reads the server of a release tracked before the updater knew of it', async () => {
     const f = fake();
     f.publish('0.9.0', B, { linux: true });
     f.env.current = B;
@@ -2018,6 +2009,92 @@ describe('server host', () => {
     await f.run({ host });
     expect(f.calls).toContain('release v0.9.0');
     expect(f.env.state.host).toMatchObject({ phase: 'active' });
+  });
+
+  // What an updater before the server left: its host ran the release's AppImage, under a virtual
+  // display, and its record says nothing of the server.
+  const appImageHost = (commit: string, version = '0.9.0') => ({
+    tag: `v${version}`,
+    version,
+    commit,
+    phase: 'active' as const,
+    attempts: 1,
+    seen: '2026-12-17T22:21:41Z',
+    staged: '2026-12-17T22:21:59Z',
+    previous: '0.8.9',
+    activated: '2026-12-17T23:17:30Z',
+  });
+
+  it('moves a host an earlier updater ran from the AppImage to the server', async () => {
+    const f = fake();
+    f.publish('0.9.0', B, { linux: true });
+    f.env.current = B;
+    await f.run();
+    // The release runs, and the host is the AppImage's, which the server's versions do not hold.
+    f.env.state.host = appImageHost(B);
+    f.env.relayKey = key;
+    f.env.hostKey = key;
+    f.calls.length = 0;
+    await f.run({ host });
+    expect(f.calls).toEqual([
+      'download Agent-Studio-Server_0.9.0_amd64',
+      'download Agent-Studio-Server_0.9.0_amd64.sig',
+      `install host 0.9.0 ${server.length}`,
+      'provision host',
+      'select host 0.9.0',
+      'restart host',
+      // Removes the AppImages with the versions of the server it does not keep.
+      'prune host 0.9.0',
+    ]);
+    expect(f.env.state.host).toMatchObject({ phase: 'active', windowless: true, commit: B });
+    // The AppImage is nothing to go back to: the host's unit runs the server alone.
+    expect(f.env.state.host?.previous).toBeUndefined();
+    f.calls.length = 0;
+    await f.run({ host });
+    expect(f.calls).toEqual([]);
+  });
+
+  it('leaves a host on the AppImage as it runs until a release has the server', async () => {
+    const f = fake();
+    f.publish('0.9.0', B);
+    f.env.current = B;
+    await f.run();
+    f.env.state.host = appImageHost(B);
+    f.calls.length = 0;
+    await f.run({ host });
+    expect(f.calls).toEqual(['release v0.9.0']);
+    expect(f.env.state.host).toMatchObject({ phase: 'unsupported', windowless: true });
+    expect(f.logs).toContain(
+      'The host keeps its release: v0.9.0 has no agent-studio-server for Linux.',
+    );
+    f.calls.length = 0;
+    await f.run({ host });
+    expect(f.calls).toEqual([]);
+    // The next release has it.
+    f.publish('0.9.1', C, { linux: true });
+    await f.run({ host });
+    expect(f.calls.slice(-4)).toEqual([
+      'provision host',
+      'select host 0.9.1',
+      'restart host',
+      'prune host 0.9.1',
+    ]);
+    expect(f.env.state.host).toMatchObject({ phase: 'active', version: '0.9.1', windowless: true });
+  });
+
+  it('stops a first server that does not stay up, since the AppImage before it needs a display', async () => {
+    const f = fake();
+    f.publish('0.9.0', B, { linux: true });
+    f.env.current = B;
+    await f.run();
+    f.env.state.host = appImageHost(B);
+    f.env.hostUp = () => false;
+    await expect(f.run({ host })).rejects.toThrow(
+      'The v0.9.0 host did not stay up and was stopped.',
+    );
+    expect(f.calls.slice(-3)).toEqual(['select host 0.9.0', 'restart host', 'stop host']);
+    expect(f.calls.some((call) => call.startsWith('prune host'))).toBe(false);
+    expect(f.env.state.host).toMatchObject({ phase: 'failed', windowless: true });
   });
 
   it('retries a host whose server could not be prepared', async () => {
@@ -2078,15 +2155,17 @@ describe('server host', () => {
     const unit = hostUnit({ ...readConfig({}), host: custom.host }, '/home/claude');
     for (const line of [
       'User=claude',
-      'Environment=AGENT_STUDIO_SERVER=1',
       'Environment=AGENT_STUDIO_RELAY_URL=http://127.0.0.1:4317',
       'Environment="AGENT_STUDIO_COMPUTER_NAME=Build server"',
       'Environment=PATH=/home/claude/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
       'LoadCredential=relay-key:/etc/agent-studio/host.key',
-      'ExecStart=/usr/bin/dbus-run-session -- /usr/bin/xvfb-run --auto-servernum "--server-args=-screen 0 1440x900x24 -nolisten tcp" /opt/agent-studio/host/current/AppRun',
+      'ExecStart=/opt/agent-studio/server/current/agent-studio-server',
       'Restart=always',
     ])
       expect(unit.split('\n')).toContain(line);
+    // The server needs neither a display, nor a session bus, nor a webview's settings, and is a
+    // server whatever its environment says.
+    expect(unit).not.toMatch(/xvfb|dbus|DISPLAY|WEBKIT|AppRun|AGENT_STUDIO_SERVER=/i);
   });
 
   it('reads the relay key from its environment file', () => {

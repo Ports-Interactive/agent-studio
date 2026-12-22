@@ -1,0 +1,20 @@
+{
+  "identifier": "com.vinicius.agentstudio.device-settings-qa",
+  "productName": "Agent Studio Device Settings QA",
+  "build": { "beforeBuildCommand": "", "beforeDevCommand": "" },
+  "app": {
+    "windows": [
+      {
+        "title": "Agent Studio Device Settings QA",
+        "decorations": false,
+        "dragDropEnabled": false,
+        "focus": false,
+        "width": 1380,
+        "height": 900,
+        "minWidth": 840,
+        "minHeight": 640,
+        "backgroundColor": "#111113"
+      }
+    ]
+  }
+}

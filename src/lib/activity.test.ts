@@ -586,6 +586,75 @@ describe('structured tool activity', () => {
       true,
     );
   });
+  it('applies an event to a reply with thousands of calls without reading every block', () => {
+    // 2026-12-19: a window that followed again a Codex reply of 14,708 blocks took 66 seconds
+    // to apply what it was sent, longer than the minute after which the app rebuilds it.
+    const m = message();
+    for (let i = 0; i < 20_000; i++) applyRunEvent(m, { kind: 'tool', tool: tool(String(i)) });
+    const started = performance.now();
+    for (let i = 0; i < 20_000; i++)
+      applyRunEvent(m, { kind: 'tool', tool: tool(String(i), 2, 'complete') });
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(m.blocks).toHaveLength(20_000);
+    expect(m.blocks.every((b) => b.type === 'activity' && b.tool?.revision === 2)).toBe(true);
+  });
+  it('finds each block by its identity as its reply grows and is replaced', () => {
+    const m = message();
+    const events: RunEvent[] = [
+      { kind: 'activity', text: 'Starting' },
+      { kind: 'tool', tool: tool('a') },
+      { kind: 'progress', id: 'p', revision: 0, text: 'Reading' },
+      { kind: 'reasoning', id: 'r', revision: 0, text: 'Thinking', truncated: false },
+      { kind: 'text', text: 'Hel' },
+    ];
+    for (const event of events) applyRunEvent(m, event);
+    const blocks = m.blocks;
+    // Later reports update each in its place; a note already there is not added again.
+    applyRunEvent(m, { kind: 'activity', text: 'Starting' });
+    applyRunEvent(m, { kind: 'tool', tool: tool('a', 2, 'complete') });
+    applyRunEvent(m, { kind: 'progress', id: 'p', revision: 1, text: 'Read the files' });
+    applyRunEvent(m, {
+      kind: 'reasoning',
+      id: 'r',
+      revision: 1,
+      text: 'Thought it through',
+      truncated: false,
+    });
+    applyRunEvent(m, { kind: 'reasoning', id: 'r', revision: 0, text: 'Stale', truncated: false });
+    applyRunEvent(m, { kind: 'text', text: 'Hello' });
+    expect(m.blocks).toBe(blocks);
+    expect(m.blocks.map((b) => [b.type, b.text])).toEqual([
+      ['activity', 'Starting'],
+      ['activity', 'Web search'],
+      ['activity', 'Read the files'],
+      ['reasoning', 'Thought it through'],
+      ['markdown', 'Hello'],
+    ]);
+    // Blocks replaced by another array, as a merge or a saved copy does, are found anew.
+    m.blocks = [
+      { type: 'activity', text: 'Web search', tool: { ...tool('b'), facts: [] } },
+      ...m.blocks.slice(1).reverse(),
+      { type: 'activity', text: 'Web search', tool: { ...tool('a', 2, 'complete'), facts: [] } },
+    ];
+    applyRunEvent(m, { kind: 'tool', tool: tool('a', 3, 'complete') });
+    applyRunEvent(m, { kind: 'tool', tool: tool('b', 2, 'complete') });
+    applyRunEvent(m, { kind: 'text', text: 'Hello there' });
+    applyRunEvent(m, { kind: 'activity', text: 'Starting' });
+    // The first of two blocks of one call is the one updated, as before.
+    expect(
+      m.blocks.map((b) =>
+        b.type === 'activity' && b.tool ? `${b.tool.id}@${b.tool.revision}` : b.text,
+      ),
+    ).toEqual([
+      'b@2',
+      'Hello there',
+      'Thought it through',
+      'Read the files',
+      'a@3',
+      'a@2',
+      'Starting',
+    ]);
+  });
   it('keeps background launches through restore and reads them by reply state', () => {
     const m = message();
     const launched: ToolActivity = {

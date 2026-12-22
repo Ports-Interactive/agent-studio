@@ -8,7 +8,7 @@ import { join } from 'node:path';
  * that carry conversations send their arguments as the bytes of their JSON (src/lib/chat-bytes.ts,
  * src-tauri/src/sent.rs): `studioCallArguments` reads them back. A checkpoint write may carry only
  * the conversations that changed beside the order of them all, which the app completes from the
- * checkpoint it replaces (src-tauri/src/sync_state.rs): `studioCheckpoint` does the same.
+ * checkpoint it replaces (src-tauri/core/src/sync_state.rs): `studioCheckpoint` does the same.
  *
  * With `verify`, each copy of a conversation the page syncs and saves is checked against a full
  * parse of it (src/lib/chat-snapshots.ts), and a copy that differs fails the run
@@ -38,9 +38,104 @@ export async function mockAppCalls(page: Page, { verify = true } = {}) {
         });
       w.studioCallArguments = (command: string, args: unknown) =>
         args instanceof Uint8Array &&
-        ['relay_request', 'save_workspace_patch', 'save_sync_state'].includes(command)
+        [
+          'relay_request',
+          'change_workspace',
+          'stage_workspace_changes',
+          'save_sync_state',
+        ].includes(command)
           ? JSON.parse(new TextDecoder().decode(args))
           : args;
+      // The app keeps the chats and applies the changes the window asks for
+      // (src-tauri/core/src/chats.rs). `studioStage` keeps the changes sent ahead of the call that
+      // asks for them, and `studioChange` gives the conversations in order once the changes `args`
+      // asks for are applied to `chats`, with the ids of those that changed, or fails as the app
+      // does. `restore` gives a message sent light the work its saved copy holds, or nothing where
+      // the two do not belong together; a mock without it keeps no work apart.
+      const staged = new Map<string, any[]>();
+      w.studioStage = (args: any) => {
+        staged.set(args.save, [...(staged.get(args.save) ?? []), ...args.changes]);
+      };
+      const wholeWorkspace = 'The whole workspace is needed to save this change.';
+      w.studioChange = (
+        chats: Map<string, any>,
+        args: any,
+        restore?: (sent: any, saved: any) => any,
+      ) => {
+        const ahead = args.staged ? staged.get(args.staged) : [];
+        staged.clear();
+        if (!ahead) throw wholeWorkspace;
+        const changes = new Map<string, any>(
+          [...ahead, ...(args.changes ?? [])].map((c: any) => [c.id, c]),
+        );
+        const order: string[] = args.order;
+        if (
+          new Set(order).size !== order.length ||
+          [...changes.keys()].some((id) => !order.includes(id))
+        )
+          throw wholeWorkspace;
+        const whole: string[] = [];
+        const work: string[] = [];
+        const changed: string[] = [];
+        const next = new Map<string, any>();
+        for (const [id, change] of changes) {
+          const before = chats.get(id);
+          const saved = new Map<string, any>(
+            [...(before?.messages ?? []), ...(before?.rewind?.removed ?? [])].map((m: any) => [
+              m.id,
+              m,
+            ]),
+          );
+          const kept = new Set<string>(change.kept ?? []);
+          let refused = false;
+          const withWork = (message: any) => {
+            if (!kept.has(message.id) || !restore) return message;
+            const found = saved.get(message.id);
+            const restored = found && restore(message, found);
+            if (!restored) refused = true;
+            return restored ?? message;
+          };
+          const rewound = (head: any) =>
+            head.rewind && kept.size
+              ? { rewind: { ...head.rewind, removed: head.rewind.removed.map(withWork) } }
+              : {};
+          let chat: any;
+          if (change.whole)
+            chat = {
+              ...change.whole,
+              messages: change.whole.messages.map(withWork),
+              ...rewound(change.whole),
+            };
+          else if (!before) {
+            whole.push(id);
+            continue;
+          } else {
+            const put = new Map<string, any>((change.put ?? []).map((m: any) => [m.id, m]));
+            const messages: any[] = [];
+            let missing = false;
+            for (const messageId of change.messages ?? before.messages.map((m: any) => m.id)) {
+              const message = put.get(messageId);
+              if (!message && !saved.has(messageId)) missing = true;
+              messages.push(message ? withWork(message) : saved.get(messageId));
+              put.delete(messageId);
+            }
+            if (missing || put.size) {
+              whole.push(id);
+              continue;
+            }
+            const head = change.head ?? before;
+            chat = { ...head, messages, ...(change.head ? rewound(change.head) : {}) };
+          }
+          if (refused) work.push(id);
+          next.set(id, chat);
+          if (JSON.stringify(chat) !== JSON.stringify(before)) changed.push(id);
+        }
+        if (whole.length) throw `These chats must be sent whole: ${whole.join(' ')}`;
+        if (work.length) throw `These chats must be saved whole: ${work.join(' ')}`;
+        const conversations = order.map((id) => next.get(id) ?? chats.get(id));
+        if (conversations.some((c) => !c)) throw wholeWorkspace;
+        return { conversations, changed };
+      };
       const needsWhole = 'The whole sync checkpoint is needed to save this change.';
       w.studioCheckpoint = (before: any, args: any) => {
         if (!args.order) return args.value;
@@ -184,7 +279,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
             return JSON.parse(localStorage.getItem('test-pc-history') ?? '[]');
           if (command === 'pc_settings')
             return JSON.parse(localStorage.getItem('test-pc-settings') ?? '{"lullMinutes":3}');
-          // This computer's CPU, memory and GPU (src-tauri/src/resources.rs): the reading a test
+          // This computer's CPU, memory and GPU (src-tauri/core/src/resources.rs): the reading a test
           // sets, with its history and details only when asked; none where it sets none.
           if (command === 'resource_usage') {
             (held.resourceAsks ??= []).push(args);
@@ -197,7 +292,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
               ...(args.details ? { details } : {}),
             };
           }
-          // What chats no longer open held here goes as the app starts (src-tauri/src/leases.rs).
+          // What chats no longer open held here goes as the app starts (src-tauri/core/src/leases.rs).
           if (command === 'prune_leases') {
             (held.prunedLeases ??= []).push(args.open);
             return 0;
@@ -206,7 +301,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
             localStorage.setItem('test-pc-settings', JSON.stringify(args.settings));
             return args.settings;
           }
-          // Where this computer keeps new worktrees (src-tauri/src/worktrees.rs): a folder the
+          // Where this computer keeps new worktrees (src-tauri/core/src/worktrees.rs): a folder the
           // user chose, where the app makes one of its own, or app data.
           const worktreesInAppData = 'C:\\Users\\test\\AppData\\Local\\agent-studio\\worktrees';
           if (command === 'worktree_folder')
@@ -309,7 +404,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
             }
             return behavior;
           }
-          // Shut down when chats finish (src-tauri/src/shutdown.rs). The watch outlives a reload, as
+          // Shut down when chats finish (src-tauri/core/src/shutdown.rs). The watch outlives a reload, as
           // in the app; a test lists the chats the app runs in `test-shutdown-running`, and each
           // shutdown it asks for in `test-shutdowns`.
           if (['shutdown_watch', 'set_shutdown_watch', 'shut_down_computer'].includes(command)) {
@@ -352,7 +447,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
           }
           if (command === 'relay_resume') return null;
           if (command === 'plugin:window|is_maximized') return false;
-          // This computer's workflow store (src-tauri/src/workflow_files.rs), kept across reloads,
+          // This computer's workflow store (src-tauri/core/src/workflow_files.rs), kept across reloads,
           // taking only the names the app takes.
           if (command.startsWith('workflow_file_')) {
             if (
@@ -508,7 +603,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
                       ? '/home/test/.local/bin/' + id
                       : null,
             }));
-          // A comparison's worktrees (src-tauri/src/worktrees.rs): tests read `worktreeCalls`,
+          // A comparison's worktrees (src-tauri/core/src/worktrees.rs): tests read `worktreeCalls`,
           // `test-worktree-error` fails making them and `test-worktree-changes` is what a run changed.
           if (
             [
@@ -538,7 +633,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
               );
             return null;
           }
-          // The repository of a new chat's folder (src-tauri/src/worktrees/): none unless a test
+          // The repository of a new chat's folder (src-tauri/core/src/worktrees/): none unless a test
           // gives `test-repository`. Tests read `repositoryCalls`, fail a request with
           // `test-repository-errors[op]`, hold it while `holdRepository` names it until
           // `releaseRepository()`, and say what a switch answers (`test-switched`, by what becomes
@@ -759,7 +854,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
             return JSON.parse(localStorage.getItem('test-workspace') ?? 'null');
           // The app opens the workspace for the page: everything but its conversations, which
           // the page then reads a few at a time and the app keeps for the saves that follow to
-          // complete from (src-tauri/src/parts.rs). Earlier versions come whole.
+          // complete from (src-tauri/core/src/parts.rs). Earlier versions come whole.
           if (command === 'open_workspace') {
             const saved = JSON.parse(localStorage.getItem('test-workspace') ?? 'null');
             if (saved?.version !== 3 || !Array.isArray(saved.conversations))
@@ -782,29 +877,19 @@ export async function mockDesktop(page: Page, mode = 'success') {
             if (list.includes(undefined)) throw 'The saved file changed while it was read.';
             return new TextEncoder().encode(JSON.stringify(list)).buffer;
           }
-          if (command === 'save_workspace') {
-            localStorage.setItem('test-workspace', JSON.stringify(args.workspace));
-            return;
-          }
-          // The host assembles a patch from the conversations it was sent and its last write,
-          // and asks for the whole workspace when it cannot. Mirror both so a partial save is
-          // as visible to these tests as a whole one.
-          if (command === 'save_workspace_patch') {
+          // The app keeps the chats: the window never saves one itself (docs/RUST-MIGRATION.md).
+          if (command === 'save_workspace' || command === 'save_workspace_patch')
+            throw 'The window saved its chats itself.';
+          // The app applies the changes the window asks for to the chats it saved, and asks for
+          // chats whole when it cannot (src-tauri/core/src/chats.rs). Mirror both so a change is
+          // as visible to these tests as a whole save.
+          if (command === 'stage_workspace_changes') return (window as any).studioStage(args);
+          if (command === 'change_workspace') {
             const saved = JSON.parse(localStorage.getItem('test-workspace') ?? 'null');
-            const kept = new Map<string, unknown>(
-              (saved?.conversations ?? []).map((c: { id: string }) => [c.id, c]),
+            const { conversations } = (window as any).studioChange(
+              new Map((saved?.conversations ?? []).map((c: { id: string }) => [c.id, c])),
+              args,
             );
-            const sent = new Map<string, unknown>(
-              args.upsert.map((c: { id: string }) => [c.id, c]),
-            );
-            const conversations = (args.order as string[]).map((id) => {
-              const conversation = sent.get(id) ?? kept.get(id);
-              if (!conversation)
-                throw new Error('The whole workspace is needed to save this change.');
-              sent.delete(id);
-              return conversation;
-            });
-            if (sent.size) throw new Error('The whole workspace is needed to save this change.');
             localStorage.setItem(
               'test-workspace',
               JSON.stringify({ ...args.index, conversations }),
@@ -968,7 +1053,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
                 (job: any) => job.screen === screen && job.record.state === 'running',
               ).length;
             // The groups the Screens tab files screens in, kept beside them as the computer
-            // keeps them (src-tauri/src/screens/groups.rs); `test-old-screen-host` answers as
+            // keeps them (src-tauri/core/src/screens/groups.rs); `test-old-screen-host` answers as
             // a release before groups did, and `refuseScreenGroups` refuses each change.
             const known: { groups: any[]; members: Record<string, string> } = JSON.parse(
               localStorage.getItem('test-screen-groups') ?? '{"groups":[],"members":{}}',
@@ -1675,7 +1760,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
             });
             return;
           }
-          // Replies the app ran on through a reload of the window (src-tauri/src/reply_feed.rs).
+          // Replies the app ran on through a reload of the window (src-tauri/core/src/reply_feed.rs).
           // A test lists them in `test-live-runs`, each with the `events` `follow_run` replays and
           // the `end` it answers with; without one, the follower waits for `endFollowed(runId,
           // end)`, and `emitFollowed(runId, event)` sends it more meanwhile.
@@ -1686,7 +1771,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
               job: !!run.job,
               ended: !!run.ended,
               // A reply that took over a turn its chat's parked CLI began for another chat's
-              // message, or for its background work's report (src-tauri/src/peer_replies.rs).
+              // message, or for its background work's report (src-tauri/core/src/peer_replies.rs).
               ...(run.peer ? { peer: run.peer } : {}),
               ...(run.report ? { report: run.report } : {}),
             }));
@@ -1699,7 +1784,11 @@ export async function mockDesktop(page: Page, mode = 'success') {
             if (!live) throw 'This response is no longer running.';
             const id = args.onEvent.id;
             let index = 0;
-            const emit = (message: unknown) => callbacks.get(id)?.({ message, index: index++ });
+            const emit = (message: unknown) =>
+              callbacks.get(id)?.({
+                message: { events: [message], seq: index + 1 },
+                index: index++,
+              });
             for (const message of live.events ?? []) emit(message);
             (w.followEmits ??= {})[args.runId] = emit;
             const end =
@@ -1715,7 +1804,11 @@ export async function mockDesktop(page: Page, mode = 'success') {
             localStorage.setItem('test-run-count', String(turnCount));
             const id = args.onEvent.id;
             let index = 0;
-            const emit = (message: unknown) => callbacks.get(id)?.({ message, index: index++ });
+            const emit = (message: unknown) =>
+              callbacks.get(id)?.({
+                message: { events: [message], seq: index + 1 },
+                index: index++,
+              });
             emit({ kind: 'activity', text: 'Connected' });
             if (mode === 'capabilities') {
               const takeOver = args.request.takeOver;

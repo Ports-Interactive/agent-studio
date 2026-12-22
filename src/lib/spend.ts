@@ -53,7 +53,7 @@ const counts = (usage: Counts | null | undefined): ReplyTokens => ({
 /**
  * The tokens a reply used. Codex reports its thread's running totals (`input` and the rest), which
  * go on across the chat's replies, parked or resumed: a reply its runner counted keeps its own
- * beside them (`own`, src-tauri/src/providers/codex_usage.rs), and one saved before that counts how
+ * beside them (`own`, src-tauri/core/src/providers/codex_usage.rs), and one saved before that counts how
  * far they moved since `previous`, the usage of the chat's latest earlier reply that reported
  * them, or all of them when one went back, as a new thread's start again from nothing.
  */

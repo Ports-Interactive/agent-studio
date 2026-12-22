@@ -45,7 +45,7 @@ export const isLighting = (value: unknown): value is Lighting =>
  * Why a model would not open, as a sentence the reader can act on. The loaders that decode
  * a compressed glTF fetch their own decoder, which this viewer refuses, so three.js reports
  * the missing one by name; a sender is told the same thing when the file is offered
- * (`undecodable_extension` in src-tauri/src/tool_output.rs), and this covers a file that
+ * (`undecodable_extension` in src-tauri/core/src/tool_output.rs), and this covers a file that
  * arrived before that check or names a compression it does not list.
  */
 export function describeModelFault(cause: unknown): string {

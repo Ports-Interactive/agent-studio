@@ -62,6 +62,7 @@ export type ToolIconKey =
   | 'plan'
   | 'question'
   | 'workflow'
+  | 'chat'
   | 'chart'
   | 'screen'
   | 'artifact'
@@ -931,6 +932,9 @@ export function toolVisual(
   // Agent Studio's own workflows, which a chat builds, runs and waits for.
   if (tool.operation === 'workflow' || tool.operation === 'workflowWait')
     return { icon: 'workflow', title: tool.name, detail: tool.detail };
+  // The chats a chat's agent starts, reads and waits for.
+  if (tool.operation === 'chat' || tool.operation === 'chatWait')
+    return { icon: 'chat', title: tool.name, detail: tool.detail };
   if (['visualize', 'mcp__agent_studio__visualize'].includes(tool.name))
     return { icon: 'chart', title: 'Visualize' };
   // The files a reply shows, alone or side by side.

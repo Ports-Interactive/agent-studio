@@ -46,7 +46,7 @@ system's or the user's. Agent Studio's part is the App's and every chat's.
 ## How it is read
 
 A shown window asks every two seconds (`ResourceWatch` in `src/lib/resource-watch.svelte.ts`, the
-`resource_usage` command, `src-tauri/src/resources.rs`), one ask at a time, and asks again at once
+`resource_usage` command, `src-tauri/core/src/resources.rs`), one ask at a time, and asks again at once
 when it shows again. The app reads the computer at most once every 1.8 seconds, and only while the
 window can be seen (`window_recovery::shown`: visible, not minimized, and on the desktop the
 keyboard uses, so not while the screen is locked): a window hidden in the tray tells its page it is

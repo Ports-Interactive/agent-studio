@@ -65,6 +65,15 @@ describe('sidebar motion', () => {
     expect(compactingNow(reply('cancelled', [running]))).toBe(false);
     expect(compactingNow(reply('running'))).toBe(false);
     expect(compactingNow(undefined)).toBe(false);
+    // A /compact reply compacts from its start, before the CLI says so, until it is confirmed.
+    const compact = (compactions?: Parameters<typeof reply>[1]) => ({
+      ...reply('running', compactions),
+      compact: true,
+    });
+    expect(compactingNow(compact())).toBe(true);
+    expect(compactingNow(compact([running]))).toBe(true);
+    expect(compactingNow(compact([{ ...running, revision: 2, status: 'complete' }]))).toBe(false);
+    expect(compactingNow({ ...compact(), status: 'complete' })).toBe(false);
   });
 
   it('groups the messages chats have not read by reader, and names who sent them', () => {

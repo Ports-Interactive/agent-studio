@@ -22,9 +22,17 @@ export const sidebarMoves = () =>
   document.documentElement.classList.contains('sidebar-motion') &&
   matchMedia('(prefers-reduced-motion: no-preference)').matches;
 
-/** A running reply compacts its context now, as its own live row says (`compactionLabel`). */
+/**
+ * A running reply compacts its context now, as its own live row says (`compactionLabel`): one
+ * whose compaction runs, or a /compact reply from its start until its compaction completed.
+ */
 export function compactingNow(reply: Message | undefined): boolean {
-  return reply?.status === 'running' && !!reply.compactions?.some((c) => c.status === 'running');
+  return (
+    reply?.status === 'running' &&
+    (reply.compact
+      ? !reply.compactions?.some((c) => c.status === 'complete')
+      : !!reply.compactions?.some((c) => c.status === 'running'))
+  );
 }
 
 /** The messages other chats sent each chat that its agent has not read yet, by reader. */

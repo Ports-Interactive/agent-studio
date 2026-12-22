@@ -53,7 +53,7 @@ const answer = (text: string, model: string): Message => ({
 describe('messages another chat sent', () => {
   it('reads in a run request as the computer records what the session received', () => {
     // The computer's binding knows such a message by how it begins (sessions.rs).
-    const rust = readFileSync('src-tauri/src/providers/sessions.rs', 'utf8');
+    const rust = readFileSync('src-tauri/core/src/providers/sessions.rs', 'utf8');
     const constant = rust.match(/pub\(crate\) const PEER_MESSAGE: &str = "([^"]*)";/)?.[1];
     expect(constant?.replaceAll('\\n', '\n')).toBe(peerMessage);
     expect(peerHistory({ name: 'Builder' }, 'Done')).toBe(
@@ -141,7 +141,7 @@ describe('reports of background work that began a turn', () => {
   };
 
   it('read in a run request as the computer records what the session received', () => {
-    const rust = readFileSync('src-tauri/src/providers/sessions.rs', 'utf8');
+    const rust = readFileSync('src-tauri/core/src/providers/sessions.rs', 'utf8');
     const constant = rust.match(/pub\(crate\) const REPORT_MESSAGE: &str = "([^"]*)";/)?.[1];
     expect(constant?.replaceAll('\\n', '\n')).toBe(reportMessage);
     expect(reportHistory('Done')).toBe(`${reportMessage}{"text":"Done"}`);
@@ -171,6 +171,19 @@ describe('reports of background work that began a turn', () => {
       { role: 'user', text: reportHistory(report.text) },
       { role: 'assistant', text: 'PR #5960 is ready for you to merge.' },
     ]);
+  });
+
+  it('take the ids the app gave them as it added them to the chat itself', () => {
+    // src-tauri/core/src/reply_record.rs adds the same two, so the chat holds them once.
+    const conversation = chat([user('Watch the PR'), answer('Watching.', 'claude-opus-5-5')]);
+    const [messageId, replyId] = [crypto.randomUUID(), crypto.randomUUID()];
+    const taken = peerReplySchema.parse({
+      runId: crypto.randomUUID(),
+      conversationId: conversation.id,
+      report: { ...report, messageId, replyId },
+    });
+    const { message, reply } = peerReplyMessages(conversation, taken);
+    expect([message.id, reply.id]).toEqual([messageId, replyId]);
   });
 
   it('keep a kind a later release names as background work', () => {

@@ -20,7 +20,16 @@ is published; run it on the commit a release publishes. Pushes to `development`
 start no hosted run and run only the checks their change can affect
 ([checks before a push](#checks-before-a-push)).
 
-The shell scripts under `src-tauri/src/*.sh` are compiled into the desktop
+The Rust side is a workspace of three crates in `src-tauri`: the core
+(`src-tauri/core`, `agent-studio-core`), which holds what the app does and
+builds and runs its tests without Tauri; the desktop window (`src-tauri/src`),
+which shows it with Tauri; and the server (`src-tauri/server`,
+`agent-studio-server`), the core alone as a server runs it with no window
+(docs/RUST-MIGRATION.md). Cargo's build, Clippy and test commands cover all
+three; `cargo fmt` given `--manifest-path` formats only the window's crate
+unless it also gets `--all`.
+
+The shell scripts under `src-tauri/core/src/*.sh` are compiled into the desktop
 binary with `include_str!` and executed by bash inside WSL, so they must keep
 LF line endings on every checkout. `.gitattributes` pins `*.sh` to `eol=lf`,
 which overrides `core.autocrlf` on Windows build runners, and
@@ -127,7 +136,7 @@ publish/release"):
   component, module, class or label (`grep -l` in `tests/`), with
   `npx playwright test <specs>`. Run `npm run build` first when one of them
   serves the Viewer from the build (`grep -l webDirectory tests/*.ts`).
-- Rust changed: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`
+- Rust changed: `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`
   and the changed modules' tests, such as
   `cargo test --manifest-path src-tauri/Cargo.toml reservations::`.
 - Documentation alone: only the tests that read the changed files, by the same

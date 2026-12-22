@@ -9,6 +9,11 @@
  * are never part of the workspace, its exports or its sync: they are kept in `drafts.json` beside
  * them, which only this store reads.
  *
+ * A draft names its images (requested 2026-12-20, after they stayed on the device that attached
+ * them), whose bytes a device puts in the image store first (relay/images.ts), which keeps them
+ * while a draft names them. One of images alone is `cleared` with its images, as it is to apps that
+ * know of none. An entry without `images` comes from such an app, and says nothing of them.
+ *
  * Its revision moves with each change, and the revision answer names it with the store's id, so a
  * device asks only for what changed since it last looked, and one that finds another id (the file
  * was lost or set aside) compares everything again.
@@ -37,10 +42,11 @@ const draft = {
   key: z.string().regex(draftKey),
   updatedAt: count,
   cleared: z.literal(true).optional(),
+  images: z.array(z.object({ hash: z.string().regex(/^[0-9a-f]{64}$/) }).loose()).optional(),
 };
 /**
  * A draft as devices read it: its key and the time it was written, with what a device saves of
- * it, kept as it came, or `cleared` alone once it is gone.
+ * it, kept as it came, or `cleared` alone once nothing of it is left.
  */
 const draftEntrySchema = z.object(draft).loose();
 /** One as a device sends it, with the time of the version it replaces, unless it knows of none. */
@@ -58,7 +64,12 @@ const fileSchema = z.object({
 
 export type DraftStore = ReturnType<typeof relayDrafts>;
 
-export function relayDrafts(directory: string, now: () => number) {
+/** `unnamed` hears of images a draft named and no longer does. */
+export function relayDrafts(
+  directory: string,
+  now: () => number,
+  unnamed: (hashes: string[]) => void = () => {},
+) {
   const file = join(directory, 'drafts.json');
   let id: string = randomUUID();
   let revision = 0;
@@ -123,6 +134,8 @@ export function relayDrafts(directory: string, now: () => number) {
   return {
     /** What the revision answer says of this store. */
     state: () => ({ id, revision }),
+    /** Every draft held, with the images it names. */
+    entries: () => [...held.values()].map((h) => h.entry),
     read: (since: number) => answer(since),
     /**
      * Takes each draft whose device had seen the one held under its key, and answers as `read`
@@ -132,19 +145,30 @@ export function relayDrafts(directory: string, now: () => number) {
     write(drafts: SentDraft[], since: number) {
       const changed = new Map<string, DraftEntry>();
       for (const { base, ...sent } of drafts) {
-        const entry: DraftEntry = sent.cleared
-          ? { key: sent.key, updatedAt: sent.updatedAt, cleared: true }
-          : sent;
-        const current = changed.get(entry.key) ?? held.get(entry.key)?.entry;
+        const { key, updatedAt } = sent;
+        const current = changed.get(key) ?? held.get(key)?.entry;
+        // An app that knows of no images in drafts names none, and leaves those the draft named as
+        // they are, its text cleared too: only an `images` list, `[]` included, says which stay.
+        const images = sent.images ?? current?.images;
+        const entry: DraftEntry =
+          sent.cleared && !images?.length
+            ? { key, updatedAt, cleared: true, ...(images ? { images } : {}) }
+            : { ...sent, ...(images ? { images } : {}) };
         if (current && jsonEqual(current, entry)) continue;
         const seen = !current || current.updatedAt <= (base ?? -1);
         if (seen && entry.updatedAt > (current?.updatedAt ?? -1)) changed.set(entry.key, entry);
       }
       if (changed.size) {
         const next = new Map(held);
-        for (const [key, entry] of changed)
+        const gone: string[] = [];
+        for (const [key, entry] of changed) {
+          const kept = new Set(entry.images?.map((image) => image.hash));
+          for (const { hash } of held.get(key)?.entry.images ?? [])
+            if (!kept.has(hash)) gone.push(hash);
           next.set(key, { entry, rev: revision + 1, seen: now() });
+        }
         write(next, revision + 1);
+        unnamed(gone);
       }
       return answer(since, new Set(drafts.map((draft) => draft.key)));
     },
@@ -154,7 +178,8 @@ export function relayDrafts(directory: string, now: () => number) {
       tidiedAt = now();
       const next = new Map(held);
       for (const [key, h] of held)
-        if (h.entry.cleared && now() - h.seen > clearedKept) next.delete(key);
+        if (h.entry.cleared && !h.entry.images?.length && now() - h.seen > clearedKept)
+          next.delete(key);
       if (next.size !== held.size) write(next, revision);
     },
   };

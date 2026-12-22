@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { webViewerCsp } from '../../relay/web.ts';
 import { artifactPageCsp, artifactPreviewCsp } from '../../relay/artifact-preview.ts';
 
-// The desktop renderer (src-tauri/src/artifacts.rs) and the browsers' (relay/artifact-preview.ts)
+// The desktop renderer (src-tauri/core/src/artifacts.rs) and the browsers' (relay/artifact-preview.ts)
 // sandbox artifacts under the same two policies.
 it('sandboxes artifacts under the same policies on desktop and in browsers', () => {
-  const rust = readFileSync('src-tauri/src/artifacts.rs', 'utf8');
+  const rust = readFileSync('src-tauri/core/src/artifacts.rs', 'utf8');
   const constant = (name: string) =>
     rust.match(new RegExp(`pub const ${name}: &str = "([^"]*)";`))?.[1];
   expect(constant('FRAME_CSP')).toBe(artifactPreviewCsp);
@@ -85,7 +85,7 @@ it('lets the window read its own fonts for a page in a frame', () => {
 });
 
 // A chat image is shown from the desktop's image store through the studio-image protocol
-// (src-tauri/src/chat_images.rs), which Windows serves as an http://studio-image.localhost
+// (src-tauri/core/src/chat_images.rs), which Windows serves as an http://studio-image.localhost
 // address and other systems under the scheme itself.
 describe.each(policies.filter(([label]) => !label.startsWith('relay/')))('%s', (_label, policy) => {
   it('lets a chat image load from the image store', () => {
@@ -96,7 +96,7 @@ describe.each(policies.filter(([label]) => !label.startsWith('relay/')))('%s', (
 });
 
 // A video a reply shows plays in this computer's window from the result store, streamed through
-// the studio-file protocol (src-tauri/src/tool_output.rs), and on other devices from memory, read
+// the studio-file protocol (src-tauri/core/src/tool_output.rs), and on other devices from memory, read
 // whole through the relay.
 describe.each(
   policies.filter(([label]) => label.startsWith('src-tauri/') || label.startsWith('relay/')),

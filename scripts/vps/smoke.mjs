@@ -2,7 +2,7 @@
 // server, using an isolated relay instance and a local stand-in for GitHub. Production releases,
 // data, services and downloads are only read. See docs/DEPLOYMENT.md.
 //
-//   node scripts/vps/smoke.mjs [--host agent-studio-vps] [--appimage <Linux AppImage>]
+//   node scripts/vps/smoke.mjs [--host agent-studio-vps] [--server <agent-studio-server for Linux>]
 //
 // Packages the committed HEAD, uploads it with this script, and runs the scenarios remotely as
 // root: install a signed release, wait for a running reply and for a relay that needs 45 seconds
@@ -23,11 +23,12 @@
 // check that cannot tell systemd of its start begins nothing. The first release is built from
 // source; the others are that build with another relay/start.ts, or a build that only waits or
 // only works. Each release also runs as
-// the server's host (agent-studio-qa-host.service): a stand-in AppImage that only stays up, or,
-// with --appimage, a real build of the app for the first release, which must pair with the QA
-// relay as a server and list a folder for another device. A host that does not stay up goes
-// back to the previous one. Everything it creates is removed afterwards, except the updater's
-// build account and npm cache.
+// the server's host (agent-studio-qa-host.service): a stand-in server that only stays up, or,
+// with --server, a real build of agent-studio-server for the first release, which must pair with
+// the QA relay as a server and list a folder for another device. The first one takes the place of
+// an AppImage that an earlier updater ran as the host under a virtual display, which must be gone
+// with its display and session bus. A host that does not stay up goes back to the previous one.
+// Everything it creates is removed afterwards, except the updater's build account and npm cache.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import {
@@ -40,6 +41,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -78,11 +80,11 @@ function local() {
   const upload = '/root/agent-studio-update-qa';
   const ssh = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes'];
   sh('ssh', [...ssh, host, `rm -rf ${upload} && install -d -m 0700 ${upload}`]);
-  const appImage = option('--appimage');
+  const realServer = option('--server');
   for (const [file, name] of [
     [archive, 'source.tar.gz'],
     [import.meta.filename, 'smoke.mjs'],
-    ...(appImage ? [[appImage, 'host.AppImage']] : []),
+    ...(realServer ? [[realServer, 'host-server']] : []),
   ])
     sh('ssh', [...ssh, host, `cat > ${upload}/${name}`], {
       input: readFileSync(file),
@@ -131,16 +133,11 @@ function signer() {
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
-// A stand-in AppImage: it unpacks an app that answers as a server and then stays up, or exits.
-const fakeAppImage = (stays) =>
+// A stand-in server: it answers as one, and then stays up, or exits.
+const fakeServer = (stays) =>
   Buffer.from(`#!/bin/sh
-if [ "$1" = "--appimage-extract" ]; then
-  mkdir -p squashfs-root
-  printf '%s\\n' '#!/bin/sh' 'if [ "$1" = "--server-check" ]; then echo "agent-studio-server 1"; exit 0; fi' '${stays ? 'exec sleep infinity' : 'exit 3'}' > squashfs-root/AppRun
-  chmod 755 squashfs-root/AppRun
-  exit 0
-fi
-exit 1
+if [ "$1" = "--server-check" ]; then echo "agent-studio-server 1"; exit 0; fi
+${stays ? 'exec sleep infinity' : 'exit 3'}
 `);
 
 async function remote(upload) {
@@ -164,8 +161,8 @@ async function remote(upload) {
   const hostKey = join(qa.state, 'host.key');
   const hostUnit = `/etc/systemd/system/${qa.hostService}.service`;
   const token = randomBytes(32).toString('hex');
-  const realHost = existsSync(join(upload, 'host.AppImage'))
-    ? readFileSync(join(upload, 'host.AppImage'))
+  const realHost = existsSync(join(upload, 'host-server'))
+    ? readFileSync(join(upload, 'host-server'))
     : undefined;
   const unit = `/etc/systemd/system/${qa.service}.service`;
   const work = join(qa.root, 'work');
@@ -212,6 +209,7 @@ async function remote(upload) {
     const seen = {
       current: link('/opt/agent-studio/current'),
       host: link('/opt/agent-studio/host/current'),
+      server: link('/opt/agent-studio/server/current'),
     };
     for (const [service, properties] of [
       ['agent-studio.service', process],
@@ -559,40 +557,40 @@ await import('./relay-start.ts');
     const relayPid = () => sh('systemctl', ['show', qa.service, '-p', 'MainPID', '--value']).trim();
     const trustFile = join(work, 'trust.json');
     writeFileSync(trustFile, JSON.stringify({ plugins: { updater: { pubkey: qaKey.key } } }));
-    for (const [version, tarball, key, appImage] of [
-      ['9.0.0', good, qaKey, realHost ?? fakeAppImage(true)],
-      ['9.0.1', good, qaKey, fakeAppImage(true)],
-      ['9.0.2', good, qaKey, fakeAppImage(true)],
-      ['9.0.3', good, qaKey, fakeAppImage(true)],
-      ['9.0.4', good, otherKey, fakeAppImage(true)],
-      ['9.0.5', good, qaKey, fakeAppImage(false)],
-      ['9.0.6', good, qaKey, fakeAppImage(true)],
-      ['9.0.7', good, qaKey, fakeAppImage(true)],
-      ['9.0.8', good, qaKey, fakeAppImage(true)],
-      ['9.0.9', good, qaKey, fakeAppImage(true)],
-      ['9.1.0', good, qaKey, fakeAppImage(true)],
-      ['9.1.1', good, qaKey, fakeAppImage(true)],
-      ['9.1.2', good, qaKey, fakeAppImage(true)],
-      ['9.1.3', good, qaKey, fakeAppImage(true)],
-      ['9.1.4', stuckBuild, qaKey, fakeAppImage(true)],
-      ['9.1.5', busyBuild, qaKey, fakeAppImage(true)],
-      ['8.0.0', good, qaKey, fakeAppImage(true)],
+    for (const [version, tarball, key, program] of [
+      ['9.0.0', good, qaKey, realHost ?? fakeServer(true)],
+      ['9.0.1', good, qaKey, fakeServer(true)],
+      ['9.0.2', good, qaKey, fakeServer(true)],
+      ['9.0.3', good, qaKey, fakeServer(true)],
+      ['9.0.4', good, otherKey, fakeServer(true)],
+      ['9.0.5', good, qaKey, fakeServer(false)],
+      ['9.0.6', good, qaKey, fakeServer(true)],
+      ['9.0.7', good, qaKey, fakeServer(true)],
+      ['9.0.8', good, qaKey, fakeServer(true)],
+      ['9.0.9', good, qaKey, fakeServer(true)],
+      ['9.1.0', good, qaKey, fakeServer(true)],
+      ['9.1.1', good, qaKey, fakeServer(true)],
+      ['9.1.2', good, qaKey, fakeServer(true)],
+      ['9.1.3', good, qaKey, fakeServer(true)],
+      ['9.1.4', stuckBuild, qaKey, fakeServer(true)],
+      ['9.1.5', busyBuild, qaKey, fakeServer(true)],
+      ['8.0.0', good, qaKey, fakeServer(true)],
     ]) {
       const installer = randomBytes(512 * 1024);
       releases.set(version, {
         tarball,
         installer,
         signature: Buffer.from(key.signData(installer, version)),
-        appImage,
-        appImageSignature: Buffer.from(key.signData(appImage, version)),
+        program,
+        programSignature: Buffer.from(key.signData(program, version)),
       });
     }
     const assetName = (version) => `Agent-Studio_${version}_x64-setup.exe`;
-    const appImageName = (version) => `Agent-Studio_${version}_amd64.AppImage`;
+    const programName = (version) => `Agent-Studio-Server_${version}_amd64`;
     const releaseOf = (version) => {
-      const { installer, signature, appImage, appImageSignature } = releases.get(version);
+      const { installer, signature, program, programSignature } = releases.get(version);
       const name = assetName(version);
-      const image = appImageName(version);
+      const image = programName(version);
       return JSON.stringify({
         tag_name: `v${version}`,
         draft: false,
@@ -611,13 +609,13 @@ await import('./relay-start.ts');
           },
           {
             name: image,
-            size: appImage.length,
-            digest: `sha256:${sha256(appImage)}`,
+            size: program.length,
+            digest: `sha256:${sha256(program)}`,
             browser_download_url: `${origin}/assets/${image}`,
           },
           {
             name: `${image}.sig`,
-            size: appImageSignature.length,
+            size: programSignature.length,
             browser_download_url: `${origin}/assets/${image}.sig`,
           },
         ],
@@ -636,12 +634,12 @@ await import('./relay-start.ts');
         return latest ? send(200, releaseOf(latest)) : send(404, '{"message":"Not Found"}');
       if ((match = /^\/repos\/qa\/agent-studio\/releases\/tags\/v([\d.]+)$/.exec(path)))
         return releases.has(match[1]) ? send(200, releaseOf(match[1])) : send(404, '{}');
-      if ((match = /^\/assets\/Agent-Studio_([\d.]+)_amd64\.AppImage(\.sig)?$/.exec(path))) {
+      if ((match = /^\/assets\/Agent-Studio-Server_([\d.]+)_amd64(\.sig)?$/.exec(path))) {
         const release = releases.get(match[1]);
         if (!release) return send(404, '{}');
         return send(
           200,
-          match[2] ? release.appImageSignature : release.appImage,
+          match[2] ? release.programSignature : release.program,
           'application/octet-stream',
         );
       }
@@ -780,7 +778,7 @@ await import('./relay-start.ts');
     const selected = () => basename(realpathSync(join(qa.root, 'current')));
     const hostVersion = () => {
       try {
-        return basename(realpathSync(join(qa.root, 'host', 'current')));
+        return basename(realpathSync(join(qa.root, 'server', 'current')));
       } catch {
         return undefined;
       }
@@ -805,6 +803,87 @@ await import('./relay-start.ts');
     run = await update('check');
     expect(run.status === 0 && run.output.trim() === '', `idle check was not quiet: ${run.output}`);
     passed('seeds the trusted key and stays quiet without a release');
+
+    // What an updater before the server left, as on production until ticket 9: the AppImage it
+    // unpacked, run as the host under a virtual display and a session bus of its own by the unit
+    // it wrote, and its record of it, which says nothing of the server.
+    const images = join(qa.root, 'host');
+    const image = join(images, '8.9.0');
+    mkdirSync(image, { recursive: true });
+    writeFileSync(join(image, 'AppRun'), '#!/bin/sh\nexec sleep infinity\n');
+    chmodSync(join(image, 'AppRun'), 0o755);
+    for (const mark of ['.built-by-updater', '.deployment-ready'])
+      writeFileSync(join(image, mark), '');
+    symlinkSync(image, join(images, 'current'));
+    writeFileSync(hostKey, `${token}\n`, { mode: 0o600 });
+    writeFileSync(
+      hostUnit,
+      `# Written by the Agent Studio updater (scripts/vps/update.ts); changes are replaced.
+[Unit]
+Description=Agent Studio host: chats run on this server for its workspace
+After=network-online.target ${qa.service}.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=${qa.hostUser}
+WorkingDirectory=~
+Environment=AGENT_STUDIO_SERVER=1
+Environment=AGENT_STUDIO_RELAY_URL=http://127.0.0.1:${qa.port}
+Environment="AGENT_STUDIO_COMPUTER_NAME=QA server"
+Environment=PATH=${qa.hostHome}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=WEBKIT_DISABLE_COMPOSITING_MODE=1
+LoadCredential=relay-key:${hostKey}
+ExecStart=/usr/bin/dbus-run-session -- /usr/bin/xvfb-run --auto-servernum "--server-args=-screen 0 1440x900x24 -nolisten tcp" ${images}/current/AppRun
+Restart=always
+RestartSec=10
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
+`,
+    );
+    sh('systemctl', ['daemon-reload']);
+    sh('systemctl', ['start', qa.hostService]);
+    // The programs the host's processes run.
+    const hostPrograms = () => {
+      const group = sh('systemctl', ['show', qa.hostService, '-p', 'ControlGroup', '--value']);
+      try {
+        return readFileSync(`/sys/fs/cgroup${group.trim()}/cgroup.procs`, 'utf8')
+          .split('\n')
+          .filter(Boolean)
+          .map((pid) => {
+            try {
+              return readlinkSync(`/proc/${pid}/exe`);
+            } catch {
+              return '';
+            }
+          })
+          .filter(Boolean);
+      } catch {
+        return [];
+      }
+    };
+    for (let waited = 0; waited < 100 && !hostPrograms().includes('/usr/bin/Xvfb'); waited++)
+      await settle(200);
+    expect(
+      active(qa.hostService) && hostPrograms().includes('/usr/bin/Xvfb'),
+      `the AppImage host does not run under a virtual display: ${hostPrograms().join(', ')}`,
+    );
+    const earlier = state();
+    earlier.host = {
+      tag: 'v8.9.0',
+      version: '8.9.0',
+      commit: 'e9'.repeat(20),
+      phase: 'active',
+      attempts: 1,
+      seen: new Date().toISOString(),
+      staged: new Date().toISOString(),
+      previous: '8.8.0',
+      activated: new Date().toISOString(),
+    };
+    earlier.hostKey = sha256(token);
+    writeFileSync(join(qa.state, 'state.json'), JSON.stringify(earlier, null, 2), { mode: 0o600 });
 
     // 1. A signed release is built in the sandbox, activated and published.
     latest = '9.0.0';
@@ -895,11 +974,11 @@ await import('./relay-start.ts');
       },
     );
 
-    // The release also runs as the server's host, from its signed AppImage.
+    // The release also runs as the server's host, from its signed server.
     expect(state().host?.phase === 'active', `host not active: ${JSON.stringify(state().host)}`);
     expect(hostVersion() === '9.0.0' && active(qa.hostService), 'host does not run v9.0.0');
     const hostFiles = sh('find', [
-      join(qa.root, 'host', '9.0.0'),
+      join(qa.root, 'server', '9.0.0'),
       '!',
       '-type',
       'l',
@@ -916,8 +995,34 @@ await import('./relay-start.ts');
     ]);
     expect(hostFiles.trim() === '', `host file writable by others or not root-owned: ${hostFiles}`);
     const unitText = readFileSync(hostUnit, 'utf8');
-    for (const line of [`User=${qa.hostUser}`, `LoadCredential=relay-key:${hostKey}`])
+    for (const line of [
+      `User=${qa.hostUser}`,
+      `LoadCredential=relay-key:${hostKey}`,
+      `ExecStart=${qa.root}/server/current/agent-studio-server`,
+    ])
       expect(unitText.split('\n').includes(line), `host unit lacks ${line}`);
+    // The AppImage an earlier updater ran is gone with what only its webview needed: no virtual
+    // display, no session bus, no unpacked AppImage, and a state that says the server runs.
+    expect(
+      !/xvfb|dbus|WEBKIT|AppRun/i.test(unitText),
+      `the host unit still runs a display or a webview:\n${unitText}`,
+    );
+    const programs = hostPrograms();
+    expect(
+      programs.length > 0 && !programs.some((program) => /Xvfb|dbus|xauth/.test(program)),
+      `the host still runs a display or a session bus: ${programs.join(', ')}`,
+    );
+    // The real server's own program is the service's process, from its version's folder.
+    if (realHost)
+      expect(
+        programs.includes(join(qa.root, 'server', '9.0.0', 'agent-studio-server')),
+        `the host does not run the server: ${programs.join(', ')}`,
+      );
+    expect(!existsSync(images), `the AppImage host was not removed: ${images}`);
+    expect(state().host?.windowless === true, `the host record: ${JSON.stringify(state().host)}`);
+    passed('takes the place of an AppImage host run under a virtual display, and removes it', {
+      programs,
+    });
     expect(
       readFileSync(hostKey, 'utf8').trim() === token && (statSync(hostKey).mode & 0o777) === 0o600,
       'host key is not the relay key, privately',
@@ -977,7 +1082,7 @@ await import('./relay-start.ts');
       // The app's own sync must not touch the checkpoints the next scenarios write.
       sh('systemctl', ['stop', qa.hostService]);
     }
-    passed('runs the release as the server host from its signed AppImage, with the relay key');
+    passed('runs the release as the server host from its signed server, with the relay key');
 
     // 2. Activation waits for a running reply, and for a relay that works 45 seconds before it
     // listens: what the 30-second check of earlier updaters rolled back on 2026-11-13.
@@ -1648,8 +1753,8 @@ await import('./relay-start.ts');
     );
     expect(hostPid() === hostProcess, 'a host that ran the version was restarted');
     await settle(1500);
-    const link = join(qa.root, 'host', 'current');
-    symlinkSync(join(qa.root, 'host', '9.1.3'), `${link}.again`);
+    const link = join(qa.root, 'server', 'current');
+    symlinkSync(join(qa.root, 'server', '9.1.3'), `${link}.again`);
     renameSync(`${link}.again`, link);
     expect(lstatSync(link).ctimeMs > Date.now() - 1000, 'the link was not set again');
     interrupt();

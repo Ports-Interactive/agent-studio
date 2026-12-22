@@ -3,6 +3,7 @@
 // places those readings fill, and the list keeps its width while it loads (requested 2026-11-12).
 // Remembered in this device's storage by connection: a hint for the layout alone, never a
 // reading, never synced, and forgotten for connections the workspace no longer holds.
+import { deviceStorage } from './device-storage';
 import { providerIds, type ProviderId } from './domain';
 import { limitSlots, type LimitSlot } from './usage';
 
@@ -11,8 +12,7 @@ const storageKey = 'agent-studio.shown-limits';
 type Shown = { provider: ProviderId; limits: LimitSlot[] };
 
 export function shownLimits(
-  storage: () => Pick<Storage, 'getItem' | 'setItem'> | undefined = () =>
-    typeof localStorage === 'undefined' ? undefined : localStorage,
+  storage: () => Pick<Storage, 'getItem' | 'setItem'> | undefined = deviceStorage,
 ) {
   let shown: Record<string, Shown> | undefined;
   function load() {

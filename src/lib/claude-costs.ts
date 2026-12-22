@@ -9,7 +9,7 @@
  * Checked that day against the requests Claude Code's own transcripts keep, at the CLI's prices,
  * 2,906 replies of one workspace had saved 1.95 times what they really cost.
  *
- * Replies now save where their cost was counted from (`costFrom`, src-tauri/src/protocol.rs). For
+ * Replies now save where their cost was counted from (`costFrom`, src-tauri/core/src/protocol.rs). For
  * those that did not, this reads it from what the chat's replies saved: which of them ran on a CLI
  * of their own, and where its total began, so that the costs left fit what each reply's tokens
  * cost. The whole chat is decided at once, since one wrong turn would put every later reply wrong.

@@ -61,6 +61,7 @@ import { pinsSchema } from './pins.ts';
 import { sidebarOrderSchema } from './sidebar-order.ts';
 import { comparisonsSchema } from './comparisons.ts';
 import { chatWorktreeSchema } from './chat-worktrees.ts';
+import { sendersSchema, startedBySchema } from './started-by.ts';
 import {
   workflowSchema,
   workflowProgressSchema,
@@ -212,12 +213,12 @@ export const tokenUsageSchema = z.object({
   contextInput: tokenCount,
   contextWindow: tokenCount,
   // The window Claude Code counts the context against, lower than its model's since 2.1.334,
-  // and the context it compacts at by itself (src-tauri/src/protocol/compact_window.rs).
+  // and the context it compacts at by itself (src-tauri/core/src/protocol/compact_window.rs).
   compactWindow: tokenCount,
   compactAt: tokenCount,
   // Claude: when the reply's latest request of its own began, on its computer's clock, and how
   // long the provider keeps the conversation's prompt cache from then, in seconds
-  // (src-tauri/src/protocol/prompt_cache.rs).
+  // (src-tauri/core/src/protocol/prompt_cache.rs).
   cache: z
     .object({
       at: z.string(),
@@ -226,7 +227,7 @@ export const tokenUsageSchema = z.object({
     .optional(),
   costUsd: z.number().nonnegative().nullable().optional(),
   // Claude: the session's running total that the reply's cost was counted from, where it was known
-  // (src-tauri/src/protocol.rs, src/lib/claude-costs.ts).
+  // (src-tauri/core/src/protocol.rs, src/lib/claude-costs.ts).
   costFrom: z.number().nonnegative().nullable().optional(),
   scope: z.enum(['session', 'reply']).optional(),
   sessionCredits: z
@@ -244,7 +245,7 @@ export const tokenUsageSchema = z.object({
     .nullable()
     .optional(),
   // Codex: what the reply itself used, where the counts above are its thread's running totals
-  // and `sessionCredits` the thread's credits so far (src-tauri/src/providers/codex_usage.rs).
+  // and `sessionCredits` the thread's credits so far (src-tauri/core/src/providers/codex_usage.rs).
   own: z
     .object({
       input: tokenCount,
@@ -351,6 +352,10 @@ export const messageSchema = z
     // agent answered in a reply of its own (src/lib/peer-replies.ts): a Monitor's event or end, or
     // a background command's end, which its text names.
     fromWork: fromWorkSchema.optional(),
+    // The chats whose agents wrote this message: the one that started this chat, or ones this
+    // chat's agent started, with what came of them (src/lib/started-chats.ts). Agent Studio sent it
+    // as it sends the user's, so it is replayed as theirs.
+    senders: sendersSchema.optional(),
   })
   .refine(
     (message) =>
@@ -402,6 +407,8 @@ export const conversationSchema = z.object({
   location: locationSchema.optional(),
   // The git worktree it works in, whose folder its location names.
   worktree: chatWorktreeSchema.optional(),
+  // The chat whose agent started it, under whose row the lists show it (src/lib/started-chats.ts).
+  startedBy: startedBySchema.optional(),
   archived: z.boolean().optional(),
   settings: chatSettingsSchema,
   title: z.string(),
@@ -770,7 +777,7 @@ export function restoreWorkspace(
       };
     });
     const remember = (settings: ChatSettings) => {
-      rememberSettings(data.preferences, settings);
+      rememberModel(data.preferences, settings);
       rememberAgent(data.preferences, settings);
     };
     for (const agent of old.agents) remember(migrateSettings(agent));
@@ -817,9 +824,23 @@ function migrateSettings(agent: Agent): ChatSettings {
   return { provider: agent.provider, model, reasoning, instructions: agent.instructions };
 }
 
-// The model per provider and the reasoning per provider and model, from any chat's settings.
-export function rememberSettings(preferences: Preferences, settings: ChatSettings) {
+// The model the user last chose for an agent, with the reasoning it took, which new chats of that
+// agent start with. Only a choice in the Model picker remembers it: opening, sending in or changing
+// another setting of a chat on another model never does (requested 2026-12-20: "only my manual
+// pick should matter").
+export function rememberModel(
+  preferences: Preferences,
+  settings: Pick<ChatSettings, 'provider' | 'model' | 'reasoning'>,
+) {
   preferences.modelByProvider[settings.provider] = settings.model;
+  rememberReasoning(preferences, settings);
+}
+// The reasoning the user last chose for a model, which new chats on it start with. It leaves the
+// model new chats start with as it was, also when chosen in a chat on another model.
+export function rememberReasoning(
+  preferences: Preferences,
+  settings: Pick<ChatSettings, 'provider' | 'model' | 'reasoning'>,
+) {
   preferences.reasoningByProvider[settings.provider] = {
     ...preferences.reasoningByProvider[settings.provider],
     [settings.model]: settings.reasoning,

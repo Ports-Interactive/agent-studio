@@ -12,7 +12,7 @@
   } from '$lib/transport';
 
   // Where this computer keeps new worktrees of comparisons and chats, chosen on its own system
-  // (src-tauri/src/worktrees.rs): a disk with room for them, since each is a whole checkout.
+  // (src-tauri/core/src/worktrees.rs): a disk with room for them, since each is a whole checkout.
   let folder = $state<WorktreeFolder>();
   let here = $state<Environment>();
   let choosing = $state(false);

@@ -9,6 +9,7 @@ import {
   type WindowStall,
 } from './window-answers';
 import type { WindowHealth } from './window-health';
+import { createReplyFeeds, type Delivery, type FeedChannel } from './reply-feed';
 import { mentionRequestSchema, mentionResultSchema, type MentionResult } from './mentions';
 import { getVersion } from '@tauri-apps/api/app';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -40,8 +41,8 @@ import { fallbackModels, type ModelCatalog } from './models';
 import type { FolderEntry, FolderPlace } from './folders';
 import { folderIconContext } from './folder-icons';
 import type { InstalledFont } from './fonts';
-import type { SavedDrafts } from './drafts';
-import type { DraftAnswer, DraftStore, SentDraft } from './draft-exchange';
+import { draftImageHashes, type SavedDrafts } from './drafts';
+import { RefusedImage, type DraftAnswer, type DraftStore, type SentDraft } from './draft-exchange';
 import type { UsageSnapshot } from './usage';
 import {
   AccountUpdateGate,
@@ -152,8 +153,11 @@ import {
   browserWorkspaceFromServer,
   clearBrowserWorkspace,
   discardOtherBrowserWorkspaces,
+  keepDraftImage,
+  pruneDraftImages,
   readBrowserIndex,
   readBrowserWorkspace,
+  readDraftImage,
   saveBrowserWorkspace,
   type BrowserWorkspaceScope,
   type Unpublished,
@@ -209,6 +213,13 @@ import {
 } from './saved-parts';
 import { jsonEqual } from './json-equal';
 import {
+  aheadChanges,
+  askArguments,
+  changeChunks,
+  changeSince,
+  type ChatChange,
+} from './chat-changes';
+import {
   holdsWork,
   lightChat,
   messageIds,
@@ -217,6 +228,16 @@ import {
   workIds,
 } from './light-chats';
 import { withSavedWork } from './kept-work';
+import {
+  begunReplySchema,
+  createWithheld,
+  queuedWaitsSchema,
+  sendAnswerSchema,
+  type BegunReply,
+  type SendAnswer,
+  type SendAsk,
+  type WorkflowChats,
+} from './app-sends';
 import {
   initialWorkspace,
   providerIds,
@@ -231,8 +252,14 @@ import {
   type Conversation,
   type Message,
 } from './domain';
+import { sendDeviceSettingsWith } from './device-storage';
 
 export const desktop = () => isTauri();
+// The desktop app keeps this device's settings, which the page asks it to change
+// (src-tauri/core/src/device_settings.rs).
+sendDeviceSettingsWith((changes, copied) =>
+  invoke('change_device_settings', { changes, copied }),
+);
 
 /** The version this frontend was built from. */
 export const buildVersion: string = packageVersion;
@@ -351,7 +378,7 @@ const createdWorktreesSchema = z.object({
 });
 /**
  * Has this computer make a git worktree for each run of a comparison in a project folder, from
- * one snapshot of the folder (src-tauri/src/worktrees.rs, docs/COMPARISONS.md).
+ * one snapshot of the folder (src-tauri/core/src/worktrees.rs, docs/COMPARISONS.md).
  */
 export async function createComparisonWorktrees(
   environmentId: string,
@@ -430,7 +457,7 @@ const installedFontsSchema = z.array(z.object({ family: z.string().min(1), mono:
 /** The fonts installed on this computer, by family. */
 export const installedFonts = async (): Promise<InstalledFont[]> =>
   installedFontsSchema.parse(await invoke('installed_fonts'));
-// Shut down when chats finish (src/lib/shutdown-watch.ts, src-tauri/src/shutdown.rs).
+// Shut down when chats finish (src/lib/shutdown-watch.ts, src-tauri/core/src/shutdown.rs).
 const shutdownStatusSchema = z.object({ armed: z.boolean(), running: z.array(z.string()) });
 export type ShutdownStatus = z.infer<typeof shutdownStatusSchema>;
 /** Whether this computer turns off once its chats finish, and the chats whose replies it runs. */
@@ -498,7 +525,7 @@ export function setShownTogether(chats: (id: string) => readonly string[]) {
 }
 let notificationViewId = '';
 let notificationViewRevision = 0;
-/** This desktop app runs as a server, with no one at its window (`src-tauri/src/server.rs`). */
+/** This desktop app runs as a server, with no one at its window (`src-tauri/core/src/server.rs`). */
 const serverHost = () => !!runtime?.installation.server;
 function foregroundConversation(): string | undefined {
   // A server's window is never read: a chat it shows must not hold back or close phone alerts.
@@ -632,9 +659,11 @@ export function noteMonitoredChats() {
   if (noticeWorkspace) notifyDesktop(noticeWorkspace);
   tellMonitoring();
 }
-// This computer's, as its last heartbeat named them.
+// This computer's, as its last heartbeat named them. An app that answers the other devices knows
+// those its Monitors keep at work, and hears from this window which wait for chats they started.
 let monitoringTold = '';
-const monitoringHere = () => (desktop() && runtime?.monitoring?.()) || [];
+const monitoringHere = () =>
+  (desktop() && (answersHere() ? runtime?.awaiting?.() : runtime?.monitoring?.())) || [];
 function tellMonitoring() {
   if (!desktop() || !relayConnected || !runtime) return;
   if (monitoringHere().join() === monitoringTold) return;
@@ -799,8 +828,13 @@ type RuntimeContext = {
   revision?: () => number;
   statuses: () => Record<string, ProviderStatus>;
   localRuns: () => string[];
-  /** The chats this computer's Monitors keep at work, which its heartbeat names. */
+  /**
+   * The chats that have not finished though their reply ended, which this computer's heartbeat
+   * names: those its Monitors keep at work, and those of `awaiting`.
+   */
   monitoring?: () => string[];
+  /** The chats that go on once chats their agents started have ended (src/lib/chat-calls.ts). */
+  awaiting?: () => string[];
   apply: (value: SharedWorkspace) => Promise<void>;
   /**
    * Replaces the Viewer's workspace. `unpublished` names what it changed and had not published,
@@ -826,8 +860,122 @@ type RuntimeContext = {
    * holds, after this window reloaded: it ends here, like a reply of this window's own.
    */
   followReply?: (runId: string) => void;
+  /**
+   * Takes in what this computer's app synced: the chats it saved and removed, and the settings
+   * when `meta` (`appSyncsChats`). Resolves once the window took what it could; a chat it holds
+   * changes of that it has not saved waits for its next change, which the app merges.
+   */
+  adoptSynced?: (chats: string[], removed: string[], meta: boolean) => Promise<void>;
 };
 type RelayState = { instanceId: string; revision: number; workspace: SharedWorkspace };
+// Whether this computer's app syncs the chats with the relay itself (src-tauri/core/src/relay_sync.rs,
+// docs/RUST-MIGRATION.md), as it says by answering `relay_sync`. The window then only takes in what
+// the app's sync saved (`adoptSynced`); a change it asks for meanwhile is merged there with the
+// sync's. An app that does not answer, as the browser tests' mocks, and a relay without
+// per-conversation revisions leave the sync to this file, as the Viewer's is.
+let appSyncs = false;
+/** Whether this computer's app syncs the chats with the relay, rather than this window. */
+export const appSyncsChats = () => appSyncs;
+const appOutcomeSchema = z.object({
+  left: z.number().int().nonnegative(),
+  notice: z.string(),
+  changed: z.array(z.string()),
+  removed: z.array(z.string()),
+  meta: z.boolean(),
+  probe: z.unknown().optional(),
+  whole: z.boolean(),
+});
+type AppOutcome = z.infer<typeof appOutcomeSchema>;
+/** One poll by this computer's app, or nothing when the app leaves the sync to this window. */
+async function appPoll(urgent: boolean): Promise<AppOutcome | undefined> {
+  const read = appOutcomeSchema.safeParse(await invoke<unknown>('relay_sync', { urgent }));
+  if (!read.success || read.data.whole) return undefined;
+  // The relay's revision answer, which names the stores of workflows and drafts.
+  if (read.data.probe) noteImageStore({ status: 200, body: read.data.probe });
+  syncLeft = read.data.left;
+  syncNotice = read.data.notice;
+  return read.data;
+}
+// The copies of chats this window took from the app's sync since its last change, by the file
+// each was read from, and whether it took the settings: its next change names them, and builds on
+// them (src-tauri/core/src/relay_sync/window.rs).
+let adoptedChats = new Map<string, string | null>();
+let adoptedMeta = false;
+/** This window took the app's copy of a chat, read from `file`, or took it as gone. */
+export function noteAdopted(id: string, file: string | null) {
+  adoptedChats.set(id, file);
+}
+/** This window took the app's copy of the replicated settings. */
+export function noteAdoptedMeta() {
+  adoptedMeta = true;
+}
+function takeAdopted() {
+  const taken = {
+    adopted: [...adoptedChats].map(([id, file]) => ({ id, file })),
+    adoptedMeta,
+  };
+  adoptedChats = new Map();
+  adoptedMeta = false;
+  return taken;
+}
+function restoreAdopted(taken: ReturnType<typeof takeAdopted>) {
+  for (const { id, file } of taken.adopted) if (!adoptedChats.has(id)) adoptedChats.set(id, file);
+  adoptedMeta ||= taken.adoptedMeta;
+}
+const adoptedAnswerSchema = z.object({
+  chats: z.array(
+    z.object({
+      id: z.string(),
+      file: z.string().nullable(),
+      chat: z.unknown(),
+      kept: z.array(z.string()).optional(),
+    }),
+  ),
+  index: z.record(z.string(), z.unknown()).optional(),
+});
+/**
+ * The app's copies of chats its sync saved, for this window to take: `whole` and `light` as the
+ * window holds them, the latter without their replies' work, whose ids `kept` names; one that
+ * is not saved comes as `null`. With `meta`, the workspace without its conversations too.
+ */
+export async function readAdopted(whole: string[], light: string[], meta: boolean) {
+  const answer = adoptedAnswerSchema.parse(
+    JSON.parse(decoder.decode(answerBytes(await invoke('adopt_chats', { whole, light, meta })))),
+  );
+  return {
+    chats: answer.chats.map((item) => ({
+      id: item.id,
+      file: item.file,
+      chat: item.chat === null ? null : sharedChatSchema.parse(item.chat),
+      kept: item.kept ?? [],
+    })),
+    meta: answer.index ? sharedMetaSchema.parse(answer.index) : undefined,
+  };
+}
+/** Hears what the app's sync saved, for this window to take. */
+export function watchAppSync(
+  listener: (chats: string[], removed: string[], meta: boolean) => void,
+): () => void {
+  if (!desktop()) return () => {};
+  let stopped = false;
+  let stop: (() => void) | undefined;
+  const told = z.object({
+    chats: z.array(z.string()),
+    removed: z.array(z.string()),
+    meta: z.boolean(),
+  });
+  void listen<unknown>('studio-sync', ({ payload }) => {
+    const read = told.safeParse(payload);
+    if (read.success && !stopped) listener(read.data.chats, read.data.removed, read.data.meta);
+  }).then((unlisten) => {
+    if (stopped) unlisten();
+    else stop = unlisten;
+  });
+  return () => {
+    stopped = true;
+    stop?.();
+  };
+}
 let runtime: RuntimeContext | undefined;
 let relayUrl = '';
 let relayInstance = '';
@@ -896,7 +1044,7 @@ export const holdsLightPages = () => lightPages;
 /** Whether the relay holds this message, so this device may leave its recorded work out. */
 export const relayHolds = (messageId: string) => relayHeld.has(messageId);
 // Whether this window holds its conversations light, as the Viewer does, with this computer's app
-// keeping the work of every reply in the conversation's file (src-tauri/src/light.rs). Almost all
+// keeping the work of every reply in the conversation's file (src-tauri/core/src/light.rs). Almost all
 // of a workspace is that work, 851 of 878 MB on 2026-12-07, in chats nobody has open, and the
 // window held all of it several times over (docs/PERFORMANCE.md). Decided as the workspace is
 // read: an app that reads conversations light, and a workspace it can take apart. The window
@@ -1040,7 +1188,7 @@ const CHECKPOINT_INTERVAL = 60_000;
 const LIGHTEN_CHECKPOINT_AFTER = 15_000;
 // The conversations of the baseline that changed since the checkpoint was last written. A write
 // sends those, with the order of them all, and this computer's app keeps the others as they are
-// saved (src-tauri/src/sync_state.rs): the checkpoint holds every conversation, and sending all
+// saved (src-tauri/core/src/sync_state.rs): the checkpoint holds every conversation, and sending all
 // 86 MB of it blocked the page for half a second or more once a minute while a reply ran
 // (docs/PERFORMANCE.md). `undefined` when the others are not known to be saved, so the next write
 // sends everything.
@@ -1088,17 +1236,60 @@ const workerRuns = new Map<string, RelayJob>();
 // The runs this computer's CLIs are answering for this window, those of replies a queued message
 // took over included, until each ends.
 const ownRuns = new Set<string>();
+// The replies this window follows through the app's channels, each followed again from the newest
+// event it holds when the reply is ahead and nothing arrives (src/lib/reply-feed.ts).
+const replyFeeds = createReplyFeeds({
+  channel: (): FeedChannel => new Channel<Delivery>(),
+  release: (channel) =>
+    (
+      globalThis as { __TAURI_INTERNALS__?: { unregisterCallback?: (id: number) => void } }
+    ).__TAURI_INTERNALS__?.unregisterCallback?.(channel.id),
+  follow: (runId, after, channel) => invoke('follow_run', { runId, after, onEvent: channel }),
+  heads: async () => new Map((await liveRuns()).map((run) => [run.runId, run.seq ?? 0])),
+  report: (trouble) => void invoke('record_reply_feed', { trouble }).catch(() => {}),
+});
 // Replies another device asked for that ran on while this window reloaded, until the relay answers
 // and their requests go on publishing them (`resumeJob`).
 const jobsToResume = new Set<string>();
+// Whether this computer's app tells the other devices that it is online and does what they ask of
+// it itself, as it says by answering `app_answers_devices` (src-tauri/core/src/devices.rs,
+// docs/RUST-MIGRATION.md): the window then sends no heartbeat and takes no work, and hears from the
+// app how the relay knows the devices and what is under way here for them. It does so where it
+// syncs the chats too; an app that does not know the question, as the browser tests' mocks, and one
+// whose relay the window syncs with leave both to the window.
+let appAnswers = false;
+/** Whether this computer's app answers the other devices, rather than this window. */
+export const appAnswersDevices = () => appAnswers;
+/** Asks this computer's app whether it answers the other devices. */
+export async function askAnswersDevices(): Promise<boolean> {
+  appAnswers = false;
+  if (!desktop()) return false;
+  appAnswers = await invoke<unknown>('app_answers_devices').then(
+    (answer) => answer === true,
+    () => false,
+  );
+  return appAnswers;
+}
+const deviceWorkSchema = z.object({
+  id: z.string(),
+  method: z.string(),
+  // The chat whose reply it runs.
+  conversationId: z.string().optional(),
+  // Whether it keeps this computer from leaving the relay.
+  holds: z.boolean(),
+});
+// What the app had under way for other devices as it was last heard.
+let appWork: z.infer<typeof deviceWorkSchema>[] = [];
 /** Whether this computer is running work another device asked of it. */
-export const workingForOthers = () => workerRuns.size > 0;
+export const workingForOthers = () => workerRuns.size > 0 || appWork.length > 0;
 /** The chats whose replies this computer runs for other devices, until each is published. */
-export const chatsRunningForOthers = (): string[] =>
-  [...workerRuns.values()].flatMap((job) => {
+export const chatsRunningForOthers = (): string[] => [
+  ...[...workerRuns.values()].flatMap((job) => {
     const id = job.method === 'run' ? (job.args.request as RunRequest)?.conversationId : undefined;
     return typeof id === 'string' ? [id] : [];
-  });
+  }),
+  ...appWork.flatMap((work) => work.conversationId ?? []),
+];
 // Optional reads never keep this device from disconnecting; late results are discarded.
 function workspaceNoticeRead(method: RelayJob['method'], args: Record<string, unknown>) {
   return (
@@ -1118,11 +1309,15 @@ function workspaceNoticeRead(method: RelayJob['method'], args: Record<string, un
     (method === 'account' && (args.input as AccountAction)?.action === 'workspaceMessages')
   );
 }
-function hasBlockingRemoteWork() {
-  return (
+async function hasBlockingRemoteWork() {
+  if (
     [...remoteRuns.values()].some(Boolean) ||
     [...workerRuns.values()].some((job) => !workspaceNoticeRead(job.method, job.args))
-  );
+  )
+    return true;
+  if (!appAnswers) return false;
+  appWork = z.array(deviceWorkSchema).parse(await invoke<unknown>('work_for_devices'));
+  return appWork.some((work) => work.holds);
 }
 export function configureRuntime(context: RuntimeContext) {
   runtime = context;
@@ -1227,7 +1422,7 @@ export function watchBackgroundWork(listener: (event: BackgroundWorkEvent) => vo
   };
 }
 // Replies this computer's chat processes begin by themselves for messages other chats sent them
-// after their replies ended (src-tauri/src/peer_replies.rs), which the window adds to their chats
+// after their replies ended (src-tauri/core/src/peer_replies.rs), which the window adds to their chats
 // and follows. Viewers have no host process of their own and see them as the chats sync.
 export function watchPeerReplies(listener: (reply: PeerReply) => void) {
   if (!desktop()) return () => {};
@@ -1250,7 +1445,7 @@ export function watchPeerReplies(listener: (reply: PeerReply) => void) {
     unlisten();
   };
 }
-// Reservations of this computer for performance measurements (src-tauri/src/reservations.rs).
+// Reservations of this computer for performance measurements (src-tauri/core/src/reservations.rs).
 // Viewers have no host of their own.
 export function watchPcReservations(listener: (snapshot: PcSnapshot) => void) {
   if (!desktop()) return () => {};
@@ -1292,7 +1487,7 @@ export async function readPcHistory(): Promise<{
 
 /**
  * This computer's CPU, memory and GPU now and how much of each is Agent Studio's
- * (src-tauri/src/resources.rs), with the totals of the last minutes and who uses what when asked;
+ * (src-tauri/core/src/resources.rs), with the totals of the last minutes and who uses what when asked;
  * desktop only, and nothing where the app cannot read its computer.
  */
 export async function readResourceUsage(
@@ -1418,6 +1613,7 @@ export function watchRelayConnection(listener: (ready: boolean) => void): () => 
   };
 }
 function notifyRelayConnection(ready: boolean) {
+  if (!ready) appWork = [];
   if (!ready) accountUpdateGate.clear();
   if (!ready) noteWorkflows(undefined);
   // The revision answer named the workflow store before the connection counted as made, so the
@@ -1442,6 +1638,7 @@ async function endBrowserSession(reason: string) {
   browserWorkspaceId = '';
   const previousScope = browserScope;
   browserScope = undefined;
+  keptDraftImages.clear();
   notifyRelayConnection(false);
   lightSession = false;
   lightPages = false;
@@ -1530,7 +1727,7 @@ function remoteTarget(connectionId?: string, environmentId?: string) {
 // Only the execution host can declare a run dead. After it restarts, an unfinished reply it
 // owns can never finish; a viewer or another computer must keep following the live host.
 /** Whether the computer `host` runs this reply, through its account's environment or the chat's. */
-function runsOn(fleet: Fleet, conversation: Conversation, message: Message, host: string) {
+export function runsOn(fleet: Fleet, conversation: Conversation, message: Message, host: string) {
   const connection = fleet.connections.find((c) => c.id === message.settings?.connectionId);
   const environmentId =
     connection?.environmentId ??
@@ -1579,10 +1776,16 @@ export async function abandonedReplies(
       if (deadRunHere((fleet ??= runtime.fleet()), conversation, message))
         found.push({ conversation, message });
     }
+  // One this computer's app began by itself runs here before this window follows it.
+  const runs =
+    appSends && found.length
+      ? new Set((await liveRuns()).filter((run) => !run.ended).map((run) => run.runId))
+      : undefined;
   const checked = new Set<string>();
   const abandoned: { conversationId: string; messageId: string }[] = [];
   for (const { conversation, message } of found) {
     const runId = message.runId!;
+    if (runs?.has(runId)) continue;
     checked.add(runId);
     const job = await relayRaw('GET', `v1/jobs/${runId}`);
     if (generation !== relayGeneration) return [];
@@ -1822,7 +2025,7 @@ async function relayApi<T = any>(method: string, path: string, body?: unknown): 
 }
 export async function connectRelay(url: string, token: string) {
   if (!runtime) throw new Error('This device is still loading.');
-  if (hasBlockingRemoteWork())
+  if (await hasBlockingRemoteWork())
     throw new Error('Wait for remote requests to finish before changing relays.');
   let generation = ++relayGeneration;
   notifyRelayConnection(false);
@@ -1868,7 +2071,7 @@ const oldRelayImages = 'Update the relay to sync conversations with images.';
 function noteImageStore(probe: { status: number; body: any }) {
   if (probe.status !== 200) return;
   noteWorkflows(probe.body?.workflows);
-  noteDrafts(probe.body?.drafts);
+  noteDrafts(probe.body?.drafts, probe.body?.draftImages === 1);
   relayStoresImages = probe.body?.images === 1;
   relayLight = probe.body?.light === 1;
   relayPages = relayLight && probe.body?.pages === 1;
@@ -2017,15 +2220,37 @@ async function acceptRelay(url: string, generation: number, restoring = false) {
     return generation === relayGeneration;
   }
   const current = () => generation === relayGeneration;
+  // The app syncs the chats itself where it says so, and its first poll then says whether the relay
+  // has per-conversation revisions: the window then holds no baseline, and takes in what the sync
+  // saves. An app that does not know the question, as the browser tests' mocks, answers otherwise.
+  appSyncs = false;
+  const syncs = await invoke<unknown>('app_syncs_chats').then(
+    (answer) => answer === true,
+    () => false,
+  );
+  const outcome = syncs ? await appPoll(false) : undefined;
+  if (!current()) return false;
+  if (outcome) {
+    appSyncs = true;
+    relayInstance = instanceId;
+    relayUrl = url;
+    relayConnected = true;
+    notifyRelayConnection(true);
+    await runtime?.adoptSynced?.(outcome.changed, outcome.removed, outcome.meta);
+    return true;
+  }
   // The checkpoint holds every conversation, so the app hands it over opened: everything else
-  // first, then the conversations a few megabytes at a time (src/lib/saved-parts.ts). An app
-  // that only knows the whole file answers nothing, and a file it cannot take apart comes whole.
+  // first, then the conversations a few megabytes at a time (src/lib/saved-parts.ts). A file it
+  // cannot take apart, of an earlier version, comes whole; none at all is no checkpoint.
   const opened = await invoke<Opened | null>('open_sync_state');
   const parts = opened && 'parts' in opened ? opened.parts : undefined;
-  const whole = opened && 'whole' in opened ? opened.whole : undefined;
-  const checkpoint = (
-    parts ? parts.rest : opened ? whole : await invoke('load_sync_state')
-  ) as { url: string; instanceId: string; base: unknown; revisions?: unknown } | null;
+  const whole = opened && 'whole' in opened ? opened.whole : null;
+  const checkpoint = (parts ? parts.rest : whole) as {
+    url: string;
+    instanceId: string;
+    base: unknown;
+    revisions?: unknown;
+  } | null;
   let nextBaseline = emptyShared();
   let resumed = false;
   try {
@@ -2113,11 +2338,12 @@ export async function resumeBrowserRelay(): Promise<boolean> {
   return relayConnected || acceptRelay(window.location.origin, generation, true);
 }
 export async function disconnectRelay() {
-  if (hasBlockingRemoteWork())
+  if (await hasBlockingRemoteWork())
     throw new Error('Stop remote responses and wait for requests to finish before disconnecting.');
   ++relayGeneration;
   notifyRelayConnection(false);
   while (relayBusy) await new Promise((resolve) => setTimeout(resolve, 100));
+  appSyncs = false;
   if (desktop()) await invoke('relay_disconnect');
   else {
     await relayApi('DELETE', 'v1/browser-session');
@@ -2919,6 +3145,9 @@ async function sendCheckpoint(
 }
 // Settles when the poll under way ends, so a change that must go out at once can follow it.
 let pollDone: Promise<void> = Promise.resolve();
+// Whether the app answers the other devices through the relay this window is connected to: one
+// whose chats the app syncs.
+const answersHere = () => appAnswers && appSyncs;
 // The heartbeat sent beside the polls, one at a time, so a slow relay never piles them up: by a
 // poll while an earlier one still syncs, and when what it says of Monitors changed.
 let heartbeating: Promise<unknown> | undefined;
@@ -2941,9 +3170,10 @@ export async function pollRelay(urgent = false): Promise<Presence[] | null> {
   // A sync longer than a poll still tells the relay this computer is here: the relay counts a
   // computer whose heartbeat is 15 seconds old as offline and refuses work for it, which made
   // the VPS host read as offline while it saved a large workspace (requested 2026-10-11). A
-  // browser takes no work, so it waits for its sync as before.
+  // browser takes no work, so it waits for its sync as before. So does a window whose app answers
+  // the other devices, which tells the relay by itself.
   if (relayBusy) {
-    if (desktop()) beat();
+    if (desktop() && !answersHere()) beat();
     return null;
   }
   const generation = relayGeneration;
@@ -2960,6 +3190,20 @@ export async function pollRelay(urgent = false): Promise<Presence[] | null> {
     if (!desktop() && Date.now() - browserSessionCheckedAt >= 60_000) {
       if (!(await resumeBrowserRelay()))
         throw new Error('Pair this device again to restore its server connection.');
+    }
+    if (desktop() && appSyncs) {
+      // What changed here reaches the app's files first, for its sync to send it at once.
+      if (urgent) await runtime.flush?.();
+      const outcome = await appPoll(urgent);
+      if (generation !== relayGeneration) return null;
+      if (!outcome) {
+        // The relay no longer has per-conversation revisions: this window syncs from none.
+        appSyncs = false;
+        resetBaseline(emptyShared());
+      } else {
+        await runtime.adoptSynced?.(outcome.changed, outcome.removed, outcome.meta);
+        return await tail();
+      }
     }
     const options = desktop()
       ? { deadRun: (c: Conversation, m: Message) => deadRunHere(runtime!.fleet(), c, m) }
@@ -3182,7 +3426,7 @@ export async function pollRelay(urgent = false): Promise<Presence[] | null> {
     // paired with was replaced. A browser's failure can be its session ending, which a request
     // made now would only confuse.
     const replaced = error instanceof Error && error.message === relayReplaced;
-    if (desktop() && !tailed && !replaced && generation === relayGeneration)
+    if (desktop() && !tailed && !replaced && !answersHere() && generation === relayGeneration)
       await tail().catch(() => null);
     throw error;
   } finally {
@@ -3197,9 +3441,34 @@ const thisStart = () =>
     (session) => session?.id,
     () => undefined,
   ));
+const heardDevicesSchema = z.object({
+  peers: z.array(z.custom<Presence>((peer) => typeof peer === 'object' && !!peer)),
+  work: z.array(deviceWorkSchema),
+});
+/** The live account readings the other computers' heartbeats brought. */
+function hearPeers(presence: Presence[]) {
+  for (const peer of presence) {
+    if (!peer.online || peer.environmentId === runtime?.installation.id) continue;
+    for (const update of peer.accountUpdates ?? [])
+      receiveAccountUpdate(update, peer.environmentId);
+  }
+}
 /** Presence, live account readings from other computers, and any work this host must claim. */
 async function relayTail(generation: number): Promise<Presence[] | null> {
   if (!runtime) return null;
+  // This computer's app tells the relay that it is here and does what the other devices ask. It is
+  // asked after each sync, so that what another computer says of a chat comes after the chats.
+  if (answersHere()) {
+    const awaiting = monitoringHere();
+    monitoringTold = awaiting.join();
+    const { peers, work } = heardDevicesSchema.parse(
+      await invoke<unknown>('relay_devices', { awaiting }),
+    );
+    if (generation !== relayGeneration) return null;
+    appWork = work;
+    hearPeers(peers);
+    return peers;
+  }
   {
     const connections = Object.entries(runtime.statuses()).map(([connectionId, s]) => ({
       connectionId,
@@ -3229,11 +3498,7 @@ async function relayTail(generation: number): Promise<Presence[] | null> {
       accountUpdates: accountHeartbeat(),
     });
     if (generation !== relayGeneration) return null;
-    for (const peer of presence) {
-      if (!peer.online || peer.environmentId === runtime.installation.id) continue;
-      for (const update of peer.accountUpdates ?? [])
-        receiveAccountUpdate(update, peer.environmentId);
-    }
+    hearPeers(presence);
     const jobs = desktop() ? await relayApi<RelayJob[]>('GET', 'v1/jobs') : [];
     for (const job of jobs)
       if (!workerRuns.has(job.id)) {
@@ -3293,13 +3558,13 @@ async function localCall(
   if (!desktop())
     throw new Error('Choose a connected computer to run its agents from this device.');
   if (method === 'run') {
-    const channel = new Channel<RunEvent>();
-    channel.onmessage = onEvent ?? (() => {});
     const { runId } = args.request as RunRequest;
+    const channel = replyFeeds.open(runId, onEvent ?? (() => {}));
     ownRuns.add(runId);
     try {
       return await invoke('run_agent', { ...args, ...(job ? { job } : {}), onEvent: channel });
     } finally {
+      replyFeeds.close(runId, channel);
       ownRuns.delete(runId);
     }
   }
@@ -3402,7 +3667,7 @@ async function routed<T>(
       method === 'signIn'
     ) {
       while (relayBusy) await new Promise((resolve) => setTimeout(resolve, 100));
-      await pollRelay();
+      await pollRelay(appSyncs);
     }
     currentSession();
     await relayApi('POST', 'v1/jobs', {
@@ -3880,6 +4145,49 @@ function hostModelViews(request: { runId: string; toolId: string; index: number 
   }
   return views;
 }
+const drawingSchema = z.object({
+  id: z.string(),
+  runId: z.string(),
+  toolId: z.string(),
+  index: z.number().int().nonnegative(),
+});
+/**
+ * Does for this computer's app what only a window can for another device (`app_answers_devices`):
+ * draws the views of a model this computer keeps, and shows the plugins, skills and MCP servers
+ * that device changed as they are now.
+ */
+export function watchDeviceWork(): () => void {
+  if (!desktop()) return () => {};
+  let stopped = false;
+  const stops: (() => void)[] = [];
+  const hear = (event: string, receive: (payload: unknown) => void) =>
+    void listen<unknown>(event, ({ payload }) => {
+      if (!stopped) receive(payload);
+    })
+      .then((stop) => {
+        if (stopped) stop();
+        else stops.push(stop);
+      })
+      .catch(() => {});
+  hear('studio-draw-model', (payload) => {
+    const asked = drawingSchema.safeParse(payload);
+    if (!asked.success) return;
+    const { id, ...model } = asked.data;
+    const answer = (answered: { views?: ModelViews; error?: string }) =>
+      invoke('answer_drawing', { id, ...answered }).catch(() => {});
+    // Said at once, since drawing takes as long as the model is large.
+    void answer({});
+    hostModelViews(model).then(
+      (views) => answer({ views }),
+      (error) => answer({ error: String(error).replace(/^Error: /, '') }),
+    );
+  });
+  hear('studio-sources', () => invalidateSources());
+  return () => {
+    stopped = true;
+    for (const stop of stops) stop();
+  };
+}
 async function keptOrRenderedViews(request: {
   runId: string;
   toolId: string;
@@ -4008,6 +4316,7 @@ function knownOnRelay() {
  * the hashes the relay still lacks.
  */
 async function publishImages(hashes: string[]): Promise<Set<string>> {
+  await sharedAlready(hashes);
   const known = knownOnRelay();
   const wanted = [...new Set(hashes)].filter((hash) => !known.has(hash));
   if (!wanted.length) return new Set();
@@ -4069,37 +4378,155 @@ function heldNotice(held: Conversation[]) {
     ? `${chatNames(held)} ${held.length === 1 ? 'names images' : 'name images'} the relay does not have yet. ${held.length === 1 ? 'It syncs' : 'They sync'} once the computer that attached them is connected.`
     : `${chatNames(held)} ${held.length === 1 ? 'stays' : 'stay'} on this device. ${oldRelayImages}`;
 }
+/** Keeps an attached image's bytes in this computer's image store. */
+async function storeOnComputer(image: DraftImage) {
+  const bytes = new Uint8Array(await (await attachedImage(image)).arrayBuffer());
+  const kept = await invoke<{ hash: string }>('store_chat_image', bytes);
+  if (kept.hash !== image.hash) throw new Error(`${image.name} changed while it was kept.`);
+}
 /**
  * Keeps the images of a message in the image store before it names them: this computer's store
- * on the desktop, the relay's in a browser, which keeps none of its own. The message keeps
- * only the references returned.
+ * on the desktop, the relay's in a browser, which keeps those attached here to drafts alone. The
+ * message keeps only the references returned.
  */
 export async function storeChatImages(images: DraftImage[]): Promise<StoredImage[]> {
   if (desktop()) {
-    for (const image of images) {
-      const kept = await invoke<{ hash: string }>(
-        'store_chat_image',
-        new Uint8Array(await image.blob.arrayBuffer()),
-      );
-      if (kept.hash !== image.hash) throw new Error(`${image.name} changed while it was kept.`);
-    }
+    for (const image of images) await storeOnComputer(image);
     return images.map(storedImage);
   }
   if (!relayConnected) throw new Error('Connect to your workspace to send images.');
   const known = knownOnRelay();
   const lacking = await publishImages(images.map((image) => image.hash));
   for (const image of images) {
+    const blob = await attachedImage(image);
     if (lacking.has(image.hash)) {
-      const answer = await relayImage('PUT', image.hash, image.blob);
+      const answer = await relayImage('PUT', image.hash, blob);
       if (answer.status >= 300)
         throw new Error(answer.error ?? `The relay did not keep ${image.name} (${answer.status}).`);
       lacking.delete(image.hash);
       known.add(image.hash);
     }
     // This window shows the image it just sent without reading it back.
-    void chatImages.get(image.hash, async () => image.blob);
+    void chatImages.get(image.hash, async () => blob);
   }
   return images.map(storedImage);
+}
+/**
+ * The bytes of an image in the composer: in memory since it was attached here, or, in a draft a
+ * restart brought back, where this device keeps its drafts' images. One another device attached is
+ * on the relay.
+ */
+export async function attachedImage(image: DraftImage): Promise<Blob> {
+  if (image.blob) return image.blob;
+  // One still on its way there, as when the Viewer connects again right after it was attached.
+  await keptDraftImages.get(image.hash)?.catch(() => {});
+  const scope = workspaceStorageScope();
+  const kept =
+    !desktop() && scope
+      ? await readDraftImage(await workspaceStore(), scope, image.hash).catch(() => undefined)
+      : undefined;
+  const bytes = kept ?? (await readChatImage(image.hash).catch(() => undefined));
+  if (!bytes) throw new Error(`${image.name} is not available on this device.`);
+  return new Blob([bytes], { type: image.mediaType });
+}
+// The images this window kept for its drafts, or is keeping, by hash, while the saved drafts name
+// them: each is stored once, not with every save of its draft.
+const keptDraftImages = new Map<string, Promise<void>>();
+/**
+ * Keeps the images attached to drafts on this device, once the saved drafts name them
+ * (`saveDrafts`): the desktop in its image store, which lets go of none those drafts name
+ * (src-tauri/core/src/chat_images.rs), a browser beside its copy of the workspace. One a restart
+ * brought back is kept already. Each is tried, and the first that fails is reported.
+ */
+export async function keepDraftImages(
+  images: DraftImage[],
+  scope = workspaceStorageScope(),
+): Promise<void> {
+  if (!scope) return;
+  const current = () => scope === workspaceStorageScope();
+  const keep = async (image: DraftImage) => {
+    if (desktop()) return storeOnComputer(image);
+    const store = await workspaceStore();
+    const bytes = await (await attachedImage(image)).arrayBuffer();
+    // The storage of a session that ended takes nothing more.
+    if (!(await keepDraftImage(store, scope, image.hash, bytes, current)))
+      keptDraftImages.delete(image.hash);
+  };
+  let failure: Error | undefined;
+  for (const image of images) {
+    if (!image.blob) continue;
+    let keeping = keptDraftImages.get(image.hash);
+    if (!keeping) keptDraftImages.set(image.hash, (keeping = keep(image)));
+    try {
+      await keeping;
+    } catch (error) {
+      if (keptDraftImages.get(image.hash) === keeping) keptDraftImages.delete(image.hash);
+      failure ??= new Error(`${image.name}: ${String(error).replace(/^Error: /, '')}`);
+    }
+  }
+  if (failure) throw failure;
+}
+/**
+ * Which of these images, by hash, the relay lacks. It is asked each time: one it held may have gone
+ * since, once nothing named it any more.
+ */
+export async function imagesLacking(hashes: string[]): Promise<string[]> {
+  const { missing } = await relayApi<{ missing: string[] }>('POST', 'v1/images/missing', {
+    hashes,
+  });
+  const known = knownOnRelay();
+  for (const hash of hashes)
+    if (missing.includes(hash)) known.delete(hash);
+    else known.add(hash);
+  return missing;
+}
+// The images of drafts on their way to the relay, by hash.
+const sharing = new Map<string, Promise<void>>();
+/**
+ * Waits for those of these images that are on their way to the relay for their draft, so that each
+ * goes once. One that takes long may never arrive, its connection gone, and then goes again.
+ */
+async function sharedAlready(hashes: string[]) {
+  const going = hashes.flatMap((hash) => sharing.get(hash) ?? []);
+  if (!going.length) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const long = new Promise((done) => (timer = setTimeout(done, 20_000)));
+  await Promise.race([Promise.allSettled(going), long]);
+  clearTimeout(timer);
+}
+/**
+ * Puts an image of a draft on the relay, whose drafts then name it to the workspace's other devices
+ * (src/lib/draft-exchange.ts). Throws `RefusedImage` where trying again changes nothing: this device
+ * cannot read it, or the relay does not take it.
+ */
+export async function shareDraftImage(image: DraftImage): Promise<void> {
+  const generation = relayGeneration;
+  const share = async () => {
+    if (desktop()) {
+      // The app sends it from this computer's image store.
+      await keepDraftImages([image]);
+      const lacking = await invoke<string[]>('upload_chat_images', { hashes: [image.hash] });
+      if (lacking.length) throw new RefusedImage(`${image.name} is not available on this device.`);
+    } else {
+      const blob = await attachedImage(image).catch((error) => {
+        throw new RefusedImage((error as Error).message);
+      });
+      // Never to the workspace of another session.
+      if (generation !== relayGeneration) throw new Error('The relay connection changed.');
+      const { status, error } = await relayImage('PUT', image.hash, blob);
+      const reason = error ?? `The relay did not keep ${image.name} (${status}).`;
+      if (status >= 400 && status < 500) throw new RefusedImage(reason);
+      if (status >= 300) throw new Error(reason);
+    }
+    if (generation === relayGeneration) knownOnRelay().add(image.hash);
+  };
+  const going = share();
+  sharing.set(image.hash, going);
+  try {
+    await going;
+  } finally {
+    if (sharing.get(image.hash) === going) sharing.delete(image.hash);
+  }
 }
 /**
  * Puts the images of a message queued on this desktop on the relay, for the computer that runs
@@ -4387,6 +4814,10 @@ export async function loadWorkspace(
 ): Promise<Workspace> {
   const saved = desktop() ? await readSavedWorkspace() : undefined;
   if (!saved?.value) return initialWorkspace();
+  // A reply the app began by itself while the chats were read runs on as well.
+  if (appSends)
+    for (const run of await liveRuns().catch((): LiveRun[] => []))
+      if (!live.some((known) => known.runId === run.runId)) live.push(run);
   const following = new Set(live.map((run) => run.runId));
   const changed = new Set<string>();
   // A restarted server interrupts only the replies it ran; other computers' replies run on. A
@@ -4409,9 +4840,10 @@ export async function loadWorkspace(
 /**
  * The workspace file as this computer's app holds it. The app hands it over opened: everything
  * but its conversations, which are then read a few megabytes at a time
- * (src/lib/saved-parts.ts). An app that only knows the whole file answers nothing, and a file it
- * cannot take apart comes whole. `held` says the app has the conversations it handed over, each
- * by its id, for the saves that follow to complete from, and `lost` how many it could not read.
+ * (src/lib/saved-parts.ts), and never the whole workspace (src-tauri/core/src/api.rs), but for a
+ * file of an earlier version it cannot take apart, which comes whole, once. `held` says the app
+ * has the conversations it handed over, each by its id, for the saves that follow to complete
+ * from, and `lost` how many it could not read.
  */
 async function readSavedWorkspace(): Promise<{
   value: unknown;
@@ -4422,7 +4854,8 @@ async function readSavedWorkspace(): Promise<{
   storeLight = false;
   for (let attempt = 0; ; attempt++) {
     const opened = await invoke<Opened | null>('open_workspace');
-    if (!opened) return { value: await invoke<unknown>('load_workspace'), held: false };
+    // Taken for nothing saved, the order of the first change would remove every chat.
+    if (!opened) throw new Error('The app answered without the saved workspace.');
     if ('whole' in opened) return { value: opened.whole, held: false };
     // A computer that starts the app for the first time holds light what it then takes in.
     if ('fresh' in opened) {
@@ -4478,87 +4911,208 @@ export async function appSession(): Promise<
   const chat = reloaded && typeof value.chat === 'string' ? value.chat : undefined;
   return { id: value.id, startedAt: startedAt.toISOString(), reloaded, ...(chat && { chat }) };
 }
-/** The desktop host asks for the whole workspace when it cannot complete a patch. */
+/**
+ * This computer's app asks for every conversation when changes sent ahead were lost, or the order
+ * names one it neither got nor saved (src-tauri/core/src/workspace_file.rs).
+ */
 const needsWholeWorkspace = 'The whole workspace is needed to save this change.';
 /**
- * The desktop host's answer to a save that names work its files do not hold as the save expects
- * (src-tauri/src/light.rs), followed by the ids of those conversations.
+ * The app's answer to a change that names work its files do not hold as the change expects
+ * (src-tauri/core/src/light.rs), followed by the ids of those conversations.
  */
 const needsSavedWork = 'These chats must be saved whole:';
 /**
- * Sends a save to this computer's app: the workspace without its conversations, the order of
- * them all, and `chats`, detached copies of those to write anew. More than one call can carry
- * goes ahead a few megabytes at a time, under a name the save then gives
- * (src/lib/saved-parts.ts); one call carries a small save as it always did, a `whole` one as the
- * workspace itself. `keep` writes the conversations from the bytes their parts keep. `restore`
- * has, for each conversation sent, the messages it holds light whose work the app's files keep
- * (`storeKeepsWork`), which the app puts back as it saves. Returns how many bytes of
- * conversations the save wrote, as the app tells, or else how many went.
+ * The app's answer to a change that builds on what it does not hold of a conversation
+ * (src-tauri/core/src/chats.rs), followed by the ids of those conversations.
  */
-async function sendWorkspace(
+const mustSendWhole = 'These chats must be sent whole:';
+/** The ids an answer of the app names after `marker`. */
+const namedAfter = (answer: string, marker: string) =>
+  answer.split(marker)[1]?.trim().split(' ').filter(Boolean) ?? [];
+// The copy of each conversation this computer's app last took a change of from this window, which
+// the next change of it is told against (src/lib/chat-changes.ts). One goes once the window lets
+// go of its copies (`forgetChatCopies`), and that conversation's next change carries it whole.
+const sentChats = new Map<string, Conversation>();
+/** The window let go of its copies of these conversations, or of all of them. */
+export function forgetChatCopies(ids?: Iterable<string>) {
+  if (!ids) {
+    sentChats.clear();
+    recording.clear();
+  } else for (const id of ids) sentChats.delete(id);
+}
+// Whether this computer's app records the replies it runs in their chats itself, as it says by
+// answering `app_records_replies` (src-tauri/core/src/reply_record.rs, docs/RUST-MIGRATION.md): the
+// window then shows what each reports and saves none of it, and its changes leave each reply out
+// while it runs (`recordingReply`). An app that does not know the question, as the browser tests'
+// mocks, leaves recording to the window.
+let appRecords = false;
+/** Whether this computer's app records the replies it runs, rather than this window. */
+export const appRecordsReplies = () => appRecords;
+/** Asks this computer's app whether it records the replies it runs. */
+export async function askRecordsReplies(): Promise<boolean> {
+  appRecords = false;
+  if (!desktop()) return false;
+  appRecords = await invoke<unknown>('app_records_replies').then(
+    (answer) => answer === true,
+    () => false,
+  );
+  return appRecords;
+}
+// Whether this computer's app starts the replies of its chats itself, as it says by answering
+// `app_sends_messages` (src-tauri/core/src/sends.rs, docs/RUST-MIGRATION.md): the window then asks it
+// to send (`sendMessage`), and leaves it what its chats wait to send. An app that does not know the
+// question, as the browser tests' mocks, leaves sending to the window.
+let appSends = false;
+/** Whether this computer's app starts the replies of its chats, rather than this window. */
+export const appSendsMessages = () => appSends;
+/** Asks this computer's app whether it starts the replies of its chats. */
+export async function askSendsMessages(): Promise<boolean> {
+  appSends = false;
+  if (!desktop()) return false;
+  appSends = await invoke<unknown>('app_sends_messages').then(
+    (answer) => answer === true,
+    () => false,
+  );
+  return appSends;
+}
+const withheld = createWithheld();
+/**
+ * Leaves these messages of a chat, which the app is asked to add, out of this window's changes of
+ * it, or with none named no longer does (src/lib/app-sends.ts).
+ */
+export function withholdMessages(chatId: string, messageIds?: Iterable<string>) {
+  if (messageIds) withheld.hold(chatId, messageIds);
+  else withheld.release(chatId);
+}
+/**
+ * Asks this computer's app to add a message and the reply that answers it to a chat as it is saved,
+ * and to start the reply, which the window then follows by its run (`followRun`).
+ */
+export async function sendMessage(ask: SendAsk): Promise<SendAnswer> {
+  return sendAnswerSchema.parse(await invoke<unknown>('send_message', { ask }));
+}
+/**
+ * Holds queued messages for this window to take back, and returns those it held: one the app sent
+ * meanwhile is in its chat.
+ */
+export async function holdQueuedHere(ids: string[]): Promise<string[]> {
+  return z.array(z.string()).parse(await invoke<unknown>('hold_queued', { ids }));
+}
+/** Tells this computer's app which chats this window's workflows work in. */
+export async function tellWorkflowChats(chats: WorkflowChats): Promise<void> {
+  if (appSends) await invoke('workflow_chats', { chats });
+}
+/**
+ * Hears the replies this computer's app begins by itself, whose chats it saved already, and why a
+ * queued message waits for a reply that only waits for background work.
+ */
+export function watchBegunReplies(
+  began: (reply: BegunReply) => void,
+  waits: (conversationId: string, reason: string) => void,
+): () => void {
+  if (!desktop()) return () => {};
+  let stopped = false;
+  const stops: (() => void)[] = [];
+  const hear = (event: string, receive: (payload: unknown) => void) =>
+    void listen<unknown>(event, ({ payload }) => {
+      if (!stopped) receive(payload);
+    })
+      .then((stop) => {
+        if (stopped) stop();
+        else stops.push(stop);
+      })
+      .catch(() => {});
+  hear('studio-reply', (payload) => {
+    const read = begunReplySchema.safeParse(payload);
+    if (read.success) began(read.data);
+  });
+  hear('studio-queued-waits', (payload) => {
+    const read = queuedWaitsSchema.safeParse(payload);
+    if (read.success) waits(read.data.conversationId, read.data.reason);
+  });
+  return () => {
+    stopped = true;
+    for (const stop of stops) stop();
+  };
+}
+// The replies of each chat that the app records as they run: a change of the chat leaves each out
+// once the app holds it, since the app holds it as it records it.
+const recording = new Map<string, Set<string>>();
+/** The replies of a chat the app records as they run. */
+export const recordingIn = (chatId: string): ReadonlySet<string> | undefined =>
+  recording.get(chatId);
+/** The app records the reply `messageId` of a chat as it runs, or no longer does. */
+export function recordingReply(chatId: string, messageId: string, running: boolean) {
+  const replies = recording.get(chatId) ?? new Set<string>();
+  if (running) replies.add(messageId);
+  else replies.delete(messageId);
+  if (replies.size) recording.set(chatId, replies);
+  else recording.delete(chatId);
+}
+/** The window holds only these conversations now. */
+export function keepChatCopies(ids: Iterable<string>) {
+  if (!sentChats.size) return;
+  const held = new Set(ids);
+  for (const id of sentChats.keys()) if (!held.has(id)) sentChats.delete(id);
+}
+/**
+ * Asks this computer's app for changes of its chats: the workspace without its conversations, the
+ * order of them all, and `changes`. More than one call can carry goes ahead a few megabytes at a
+ * time, under a name the last call then gives (src/lib/chat-changes.ts). `keep` writes messages
+ * from the bytes their parts keep. Returns how many bytes of conversations the app wrote, as it
+ * tells, or else how many went.
+ */
+async function askChanges(
   index: Record<string, unknown>,
   order: string[],
-  chats: Iterable<Conversation>,
-  {
-    keep = false,
-    whole = false,
-    restore,
-  }: { keep?: boolean; whole?: boolean; restore?: Map<string, string[]> },
+  changes: Iterable<ChatChange>,
+  { keep = false }: { keep?: boolean },
 ): Promise<number> {
   const save = crypto.randomUUID();
   let bytes = 0;
   const chunks = (function* () {
-    for (const chunk of chatChunks(chats, { keep })) {
+    for (const chunk of changeChunks(changes, { keep })) {
       bytes += chunk.bytes;
       yield chunk;
     }
   })();
   const sent = await sendAhead(chunks, (chunk) =>
-    invoke('stage_workspace_chats', aheadArguments(save, chunk, callsUsePostMessage())),
+    invoke('stage_workspace_changes', aheadChanges(save, chunk, callsUsePostMessage())),
   );
-  // Read once every conversation went, so a save that makes its copies as it goes names them all.
-  const named = restore?.size ? { restore: Object.fromEntries(restore) } : {};
-  let wrote: unknown;
-  if (sent.ahead)
-    wrote = await invoke(
-      'save_workspace_patch',
-      callsUsePostMessage()
-        ? { index, upsert: [], order, staged: save, ...named }
-        : joinBytes(jsonWith({ index, order, staged: save, ...named }, [['upsert', ['[]']]])),
+  const plain = callsUsePostMessage();
+  // What this window took from the app's sync since its last change, which this one builds on.
+  const taken = takeAdopted();
+  try {
+    const wrote = await invoke(
+      'change_workspace',
+      sent.ahead
+        ? askArguments(index, order, undefined, { staged: save, plain, ...taken })
+        : askArguments(index, order, sent.only, { plain, ...taken }),
     );
-  // A workspace saved whole knows of no work to keep, so a save that names some is a patch.
-  else if (whole && !restore)
-    await invoke('save_workspace', {
-      workspace: { ...index, conversations: sent.only?.chats ?? [] },
-    });
-  else if (callsUsePostMessage())
-    wrote = await invoke('save_workspace_patch', {
-      index,
-      upsert: sent.only?.chats ?? [],
-      order,
-      ...named,
-    });
-  else
-    wrote = await invoke(
-      'save_workspace_patch',
-      joinBytes(jsonWith({ index, order, ...named }, [['upsert', sent.only?.list ?? ['[]']]])),
-    );
-  return typeof wrote === 'number' ? wrote : bytes;
+    return typeof wrote === 'number' ? wrote : bytes;
+  } catch (error) {
+    restoreAdopted(taken);
+    throw error;
+  }
 }
-/** Saves the workspace on this device, and returns how many bytes of conversations that wrote. */
+/**
+ * Saves the workspace on this device, and returns how many bytes of conversations that wrote. On
+ * the desktop the app keeps the chats and saves them (src-tauri/core/src/chats.rs): the window asks
+ * it for the changes, and never writes a chat itself.
+ */
 export async function saveWorkspace(
   workspace: Workspace,
   scope = workspaceStorageScope(),
-  // The conversations that changed. Given them, the desktop host keeps the rest as they are saved,
+  // The conversations that changed. Given them, the desktop app keeps the rest as they are saved,
   // so one streamed reply does not serialize every conversation. Omit them to send all.
   changed?: Conversation[],
   // Detached copies of `changed` that share what did not change with the copies before them
-  // (src/lib/chat-snapshots.ts). The desktop host then takes the save as bytes, in which only
-  // what changed is written anew: a streamed reply saves its conversation every few seconds, and
-  // writing a 9.8 MB one as text each time held the page for 70 ms or more.
+  // (src/lib/chat-snapshots.ts). The desktop app then takes the change as bytes, in which only
+  // what changed is written anew: a streamed reply changes its conversation every few seconds,
+  // and writing a 9.8 MB one as text each time held the page for 70 ms or more.
   copies?: Conversation[],
   // A detached copy of a live conversation, for the ones a save sends without `copies`: every
-  // conversation, when none is named or the host asks for them all. Writing live conversations
+  // conversation, when none is named or the app asks for them all. Writing live conversations
   // as text made each of them reactive (src/lib/detached.ts).
   copy: (conversation: Conversation) => Conversation = detached,
 ): Promise<number> {
@@ -4566,75 +5120,106 @@ export async function saveWorkspace(
   if (desktop()) {
     const { conversations, ...index } = workspace;
     const order = conversations.map((c) => c.id);
-    // Where this window holds its conversations light, each copy sent names the messages whose
-    // work the app's files keep, told as the copy is made: the window can read the conversation
-    // whole a moment later. `whole` has the copies the app asked to have whole instead.
-    const restore = storeLight ? new Map<string, string[]>() : undefined;
-    const wholes = new Map<string, Conversation>();
-    const sent = new Map<string, Conversation>();
-    // Told once for each copy, as it is made: a copy sent again names what it named.
+    // Where this window holds its conversations light, each copy names the messages whose work
+    // the app's files keep, told once, as the copy is made: the window can read the conversation
+    // whole a moment later, and a copy sent again names what it named.
     const keptOf = new Map<Conversation, string[]>();
     const keptBy = (made: Conversation) => {
       let kept = keptOf.get(made);
       if (!kept) keptOf.set(made, (kept = keptIn(made)));
       return kept;
     };
-    if (restore) for (const made of copies ?? []) keptBy(made);
+    if (storeLight) for (const made of copies ?? []) keptBy(made);
+    // Each conversation asked for: the copy the app then holds a change of, and the whole copy
+    // sent with the messages it names light, for a whole one the app refuses.
+    const asked = new Map<string, Conversation>();
+    const sentWhole = new Map<string, { copy: Conversation; kept: string[] }>();
     // The conversations sent with the work a sync brought, which the files then hold.
     const took = new Map<string, Conversation>();
-    const named = (made: Conversation) => {
-      const whole = wholes.get(made.id);
-      if (whole) return whole;
+    // Those the app asked for whole, and those it asked for with the work its files hold.
+    const resend = new Set<string>();
+    const merged = new Map<string, Conversation>();
+    // What changed in a conversation since the copy the app last took of it, or all of it.
+    const changeOf = (made: Conversation, whole: boolean): ChatChange | undefined => {
+      asked.set(made.id, made);
+      const withWork = merged.get(made.id);
+      if (withWork) return { id: made.id, whole: withWork };
       let kept = keptBy(made);
-      const came = restore && arrived.get(made.id);
+      const came = storeLight ? arrived.get(made.id) : undefined;
+      const base = whole || came || resend.has(made.id) ? undefined : sentChats.get(made.id);
+      if (base) return changeSince(made, base, kept, recording.get(made.id));
+      let sent = made;
       if (came) {
         took.set(made.id, came);
         // A message the sync's copy lacks keeps what its file has of it.
         const held = messagesById([came]);
-        made = withSavedWork(made, kept, came);
+        sent = withSavedWork(made, kept, came);
         kept = kept.filter((message) => !held.has(message));
       }
-      if (kept.length) restore?.set(made.id, kept);
-      sent.set(made.id, made);
-      return made;
+      sentWhole.set(made.id, { copy: sent, kept });
+      return { id: made.id, whole: sent, ...(kept.length ? { kept } : {}) };
     };
+    // Named conversations, every conversation against what the app took of it, or, once the app
+    // asked for everything, every conversation whole.
+    let reach: 'named' | 'all' | 'whole' = changed ? 'named' : 'all';
     const send = async () => {
-      restore?.clear();
-      sent.clear();
-      let whole = !changed;
-      if (changed)
-        try {
-          const made = (copies ?? changed.map(copy)).map(named);
-          bytes = await sendWorkspace(index, order, made, { keep: !!copies, restore });
-        } catch (e) {
-          if (!String(e).includes(needsWholeWorkspace)) throw e;
-          whole = true;
-          restore?.clear();
-          sent.clear();
+      asked.clear();
+      sentWhole.clear();
+      took.clear();
+      const made: Iterable<Conversation> =
+        reach === 'named'
+          ? (copies ?? changed!.map(copy))
+          : // Each copy is made as its turn to be sent comes.
+            (function* () {
+              for (const conversation of conversations) yield copy(conversation);
+            })();
+      const changes = (function* () {
+        for (const each of made) {
+          // Without the messages the app was asked to add, which its answer brings.
+          const change = changeOf(withheld.without(each), reach === 'whole');
+          if (change) yield change;
         }
-      if (whole) {
-        // Each copy is made as its turn to be sent comes.
-        const all = (function* () {
-          for (const conversation of conversations) yield named(copy(conversation));
-        })();
-        bytes = await sendWorkspace(index, order, all, { whole: true, restore });
-      }
+      })();
+      bytes = await askChanges(index, order, changes, { keep: reach === 'named' && !!copies });
     };
-    try {
-      await send();
-    } catch (e) {
-      // The files do not hold the work of some conversations as this save expects: their text
-      // moved on, or their work is gone. Those go whole, with what the files have of them.
-      const refused = String(e).split(needsSavedWork)[1]?.trim().split(' ').filter(Boolean);
-      if (!restore || !refused?.length) throw e;
-      const saved = new Map<string, Conversation>();
-      await readStored('read_saved_chats', refused, (c) => saved.set(c.id, c), false);
-      for (const id of refused) {
-        const made = sent.get(id);
-        if (made) wholes.set(id, withSavedWork(made, restore.get(id) ?? [], saved.get(id)));
+    for (let round = 0; ; round++) {
+      try {
+        await send();
+        break;
+      } catch (e) {
+        const answer = String(e);
+        // Whether the app took this change or not is unknown, so the next change of these
+        // conversations carries each whole, as the window holds it.
+        const giveUp = () => {
+          for (const id of asked.keys()) sentChats.delete(id);
+          return e;
+        };
+        if (round >= 4) throw giveUp();
+        if (answer.includes(needsWholeWorkspace) && reach !== 'whole') {
+          reach = 'whole';
+          continue;
+        }
+        const whole = namedAfter(answer, mustSendWhole);
+        if (whole.length) {
+          for (const id of whole) resend.add(id);
+          continue;
+        }
+        // The files do not hold the work of some conversations as this change expects: their
+        // text moved on, or their work is gone. Those go whole, with what the files have of them.
+        const refused = namedAfter(answer, needsSavedWork);
+        if (!storeLight || !refused.length) throw giveUp();
+        const saved = new Map<string, Conversation>();
+        await readStored('read_saved_chats', refused, (c) => saved.set(c.id, c), false);
+        for (const id of refused) {
+          const sent = sentWhole.get(id);
+          const made = asked.get(id);
+          if (sent) merged.set(id, withSavedWork(sent.copy, sent.kept, saved.get(id)));
+          else if (made) merged.set(id, withSavedWork(made, keptBy(made), saved.get(id)));
+        }
       }
-      await send();
     }
+    // The app holds each now as this window does, and the next change of it is told against it.
+    for (const [id, made] of asked) sentChats.set(id, made);
     for (const [id, came] of took) if (arrived.get(id) === came) arrived.delete(id);
     notifyDesktop(workspace);
   } else {
@@ -4667,7 +5252,8 @@ export async function saveWorkspace(
   return bytes;
 }
 // Unsent drafts are saved on this device, and go to the relay's drafts store (relay/drafts.ts)
-// rather than the workspace, its exports or its sync.
+// rather than the workspace, its exports or its sync. Their images are kept beside them
+// (`keepDraftImages`), and go to the relay's image store (`shareDraftImage`).
 export async function loadDrafts(scope = workspaceStorageScope()): Promise<unknown> {
   if (desktop()) return invoke('load_drafts');
   if (!scope) return null;
@@ -4678,14 +5264,20 @@ export async function saveDrafts(
   drafts: SavedDrafts,
   scope = workspaceStorageScope(),
 ): Promise<void> {
-  if (desktop()) {
-    await invoke('save_drafts', { drafts });
-    return;
-  }
   // A save queued by a former session must never reach another workspace's storage.
   if (!scope || scope !== workspaceStorageScope()) return;
-  if (drafts.drafts.length) localStorage.setItem(`${scope}:drafts`, JSON.stringify(drafts));
+  if (desktop()) await invoke('save_drafts', { drafts });
+  else if (drafts.drafts.length) localStorage.setItem(`${scope}:drafts`, JSON.stringify(drafts));
   else localStorage.removeItem(`${scope}:drafts`);
+  // An image no draft names any more goes, the desktop's with its image store's next sweep, and is
+  // kept again if it is attached again.
+  const named = draftImageHashes(drafts.drafts);
+  const left = [...keptDraftImages.keys()].filter((hash) => !named.has(hash));
+  for (const hash of left) keptDraftImages.delete(hash);
+  if (left.length && !desktop())
+    void workspaceStore()
+      .then((store) => pruneDraftImages(store, localStorage, scope))
+      .catch(() => {});
 }
 export async function detectProviders(): Promise<ProviderStatus[]> {
   if (desktop()) return invoke('detect_providers');
@@ -4725,7 +5317,7 @@ export async function runAgent(
   );
 }
 /**
- * A reply this computer runs that this window may follow (src-tauri/src/reply_feed.rs): a window
+ * A reply this computer runs that this window may follow (src-tauri/core/src/reply_feed.rs): a window
  * that reloads takes up again each reply its document saved as running.
  */
 export type LiveRun = {
@@ -4737,6 +5329,9 @@ export type LiveRun = {
   peer?: PeerTurn;
   // Or what reported of the chat's background work, which began such a turn.
   report?: ReportTurn;
+  // The number of its newest event, which a window holding less while nothing arrives follows it
+  // again from (src/lib/reply-feed.ts).
+  seq?: number;
 };
 const liveRunSchema = z.object({
   runId: z.string().min(1),
@@ -4745,6 +5340,7 @@ const liveRunSchema = z.object({
   ended: z.boolean(),
   peer: peerTurnSchema.optional().catch(undefined),
   report: reportTurnSchema.optional().catch(undefined),
+  seq: z.number().int().nonnegative().optional().catch(undefined),
 });
 /** The replies this computer runs, and those that ended while no window followed them. */
 export async function liveRuns(): Promise<LiveRun[]> {
@@ -4761,15 +5357,15 @@ export async function followRun(
   onEvent: (event: RunEvent) => void,
 ): Promise<'complete' | 'cancelled'> {
   if (!desktop()) throw new Error('Only the computer running a reply follows it this way.');
-  const channel = new Channel<RunEvent>();
-  channel.onmessage = (event) => {
+  const channel = replyFeeds.open(runId, (event) => {
     if (event.kind === 'skillschanged') invalidateSources();
     else onEvent(event);
-  };
+  });
   ownRuns.add(runId);
   try {
     return await invoke('follow_run', { runId, onEvent: channel });
   } finally {
+    replyFeeds.close(runId, channel);
     ownRuns.delete(runId);
   }
 }
@@ -4868,7 +5464,7 @@ export async function releaseConversation(
 /**
  * The user moved a chat to History, which closes it: the computer that runs it releases its
  * parked CLI process and lets go of what the chat's work held (its lease folder,
- * src-tauri/src/leases.rs), asked through a relay job from another device. History moves
+ * src-tauri/core/src/leases.rs), asked through a relay job from another device. History moves
  * arriving by sync close nothing, since another desktop's startup sends them too.
  */
 export async function closeConversation(conversationId: string, connectionId?: string) {
@@ -4886,7 +5482,7 @@ export async function releaseChatProcess(conversationId: string, connectionId?: 
   await routed('release', { conversationId, connectionId }, connectionId);
 }
 /**
- * Lets go of what chats no longer open held on this computer (src-tauri/src/leases.rs): every
+ * Lets go of what chats no longer open held on this computer (src-tauri/core/src/leases.rs): every
  * lease folder but those of `open`, the chats still open, as it starts.
  */
 export async function pruneLeases(open: string[]): Promise<number> {
@@ -5090,7 +5686,7 @@ export async function watchSignIns(update: (view: SignInView) => void): Promise<
 }
 /**
  * Opens a console window on this computer, in the chat's folder, and runs one code block of a
- * reply there (`src-tauri/src/console.rs`). A console opens only where it is seen, so a chat
+ * reply there (`src-tauri/core/src/console.rs`). A console opens only where it is seen, so a chat
  * another computer runs has no Run. Resolves with the name of the shell that opened.
  */
 export async function runInConsole(
@@ -5506,10 +6102,16 @@ const draftStoreSchema = z.object({
   id: z.string().min(1),
   revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
 });
-function noteDrafts(value: unknown) {
+/** `images`: whether the relay keeps the images drafts name, which one from before them would not. */
+function noteDrafts(value: unknown, images = false) {
   const read = draftStoreSchema.safeParse(value);
-  const next = read.success && !serverHost() ? read.data : undefined;
-  if (next?.id === relayDraftStore?.id && next?.revision === relayDraftStore?.revision) return;
+  const next = read.success && !serverHost() ? { ...read.data, images } : undefined;
+  if (
+    next?.id === relayDraftStore?.id &&
+    next?.revision === relayDraftStore?.revision &&
+    next?.images === relayDraftStore?.images
+  )
+    return;
   relayDraftStore = next;
   for (const listener of draftStoreListeners) listener(next);
 }
@@ -5525,7 +6127,7 @@ export function watchRelayDrafts(listener: (store: DraftStore | undefined) => vo
 async function draftsCall(path: string, body: unknown): Promise<DraftAnswer> {
   const answer = await relayApi<DraftAnswer>('POST', path, body);
   // Where the store now stands, which the next poll has nothing to tell of.
-  if (relayDraftStore) relayDraftStore = draftStoreSchema.parse(answer);
+  if (relayDraftStore) relayDraftStore = { ...relayDraftStore, ...draftStoreSchema.parse(answer) };
   return answer;
 }
 /** The drafts that changed after a revision of the store. */
@@ -5601,6 +6203,80 @@ export async function answerWorkflowCall(call: WorkflowCall, text: string, error
     text,
     error,
   });
+}
+
+let appWorkflows = false;
+/**
+ * Whether this computer's app runs the workflows itself: their store, runs, schedules, triggers
+ * and tool calls, and the chats agents start (src-tauri/core/src/workflows/supervisor.rs). The
+ * window then reads and writes the store through it and shows what it tells.
+ */
+export const appRunsWorkflows = () => appWorkflows;
+/** Asks this computer's app whether it runs the workflows itself. */
+export async function askRunsWorkflows(): Promise<boolean> {
+  appWorkflows = false;
+  if (!desktop()) return false;
+  appWorkflows = await invoke<unknown>('app_runs_workflows').then(
+    (answer) => answer === true,
+    () => false,
+  );
+  return appWorkflows;
+}
+/** What a window asks of the workflow store the app chose (`workflows/calls.rs`). */
+export type AppStoreRequest =
+  | { op: 'list'; since: number }
+  | { op: 'read'; ids: string[]; events: Record<string, number> }
+  | {
+      op: 'put';
+      id: string;
+      kind: 'definition' | 'run';
+      expected: number | null;
+      body: unknown;
+      events: unknown[];
+    }
+  | { op: 'remove'; id: string; expected: number };
+/** A request of the workflow store the app chose, answered with the store it came from. */
+export const appWorkflowStore = <T>(request: AppStoreRequest) =>
+  invoke<T & { store: 'local' | 'relay' }>('workflow_store', { request });
+const appWatchSchema = z.object({
+  looking: z.boolean(),
+  checkedAt: z.string().optional(),
+  items: z.number().optional(),
+  error: z.string().optional(),
+  waiting: z.string().optional(),
+});
+/** What the app shows of the workflows it runs (`state` in workflows/supervisor.rs). */
+export const appWorkflowsSchema = z.object({
+  mode: z.enum(['loading', 'local', 'relay']),
+  /** Whether its own store stands in for the relay's until the relay it pairs with names one. */
+  standIn: z.boolean().default(false),
+  revision: z.number(),
+  error: z.string(),
+  memoryError: z.string(),
+  watches: z.record(z.string(), appWatchSchema),
+  /** The runs it drives, how many of them go on by themselves, and each orchestrator's run. */
+  driving: z.array(z.string()),
+  running: z.number(),
+  missions: z.record(z.string(), z.string()),
+  /** Chats of runs it drives that the store does not list yet. */
+  own: z.array(z.string()),
+  looked: z.boolean(),
+  /** The chats agents started whose starters have yet to hear from them, with their reply's run. */
+  unheard: z.record(z.string(), z.string()),
+});
+export type AppWorkflows = z.infer<typeof appWorkflowsSchema>;
+/** What the app shows of the workflows it runs, now and whenever it changes. */
+export async function watchAppWorkflows(
+  listener: (state: AppWorkflows) => void,
+): Promise<() => void> {
+  if (!desktop()) return () => {};
+  const take = (payload: unknown) => {
+    const read = appWorkflowsSchema.safeParse(payload);
+    if (read.success) listener(read.data);
+  };
+  const stop = await listen<unknown>('studio-workflows', ({ payload }) => take(payload));
+  take(await invoke<unknown>('workflows_state').catch(() => undefined));
+  return stop;
 }
 
 // Chats whose end alerts stay quiet, every chat of a workflow, and those that raise no alert at

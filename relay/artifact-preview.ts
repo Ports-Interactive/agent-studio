@@ -6,7 +6,7 @@ export const artifactPreviewCsp =
 // The sandbox artifact pages render in (requested 2026-10-14): the same, except that scripts,
 // stylesheets and fonts also load from three CDNs, at the versions a page pins, and Google
 // Fonts, as Claude Code's artifact viewer allows. A page still makes no request of its own.
-// src-tauri/src/artifacts.rs keeps the same two policies for the desktop renderer.
+// src-tauri/core/src/artifacts.rs keeps the same two policies for the desktop renderer.
 export const artifactPageCsp =
   "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net/npm/ https://unpkg.com; style-src 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net/npm/ https://unpkg.com https://fonts.googleapis.com; img-src data: blob:; font-src data: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net/npm/ https://unpkg.com https://fonts.gstatic.com; media-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts";
 export const artifactPreviewHtml = readFileSync(

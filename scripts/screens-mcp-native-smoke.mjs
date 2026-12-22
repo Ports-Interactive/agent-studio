@@ -18,7 +18,7 @@ const identifier = 'com.vinicius.agentstudio.screens-mcp-qa';
 const output = 'artifacts/screens-mcp';
 await mkdir(output, { recursive: true });
 
-// The same probe as the opt-in Rust tests (src-tauri/src/screens/mcp.rs).
+// The same probe as the opt-in Rust tests (src-tauri/core/src/screens/mcp.rs).
 const probe = `import { createInterface } from 'node:readline';
 const send = (v) => process.stdout.write(JSON.stringify(v) + '\\n');
 const tools = ['echo', 'big', 'fail', 'structured'].map((name) => ({ name, inputSchema: { type: 'object' } }));

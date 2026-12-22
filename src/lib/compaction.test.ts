@@ -11,8 +11,10 @@ import {
 import { emptyShared, mergeShared, sharedWorkspace } from './sync';
 import {
   compactionLabel,
+  compactionRow,
   compactionTokens,
   compactionsSchema,
+  contextAfter,
   mergeCompactions,
 } from './compaction';
 import { contextFor } from './usage';
@@ -101,16 +103,151 @@ describe('compaction history', () => {
     expect(contextFor(c, settings, '', fallbackModels.codex[0]).reported).toBe(6000);
     expect(compactionLabel(event().compaction!, 'cancelled')).toContain('not confirmed');
   });
-  it('labels a marker by its state and trigger, with the sizes the provider reported', () => {
+  it('labels a marker by its state and trigger, with the context it compacted', () => {
     const done = event(2, 'complete').compaction!;
     expect(compactionLabel(done, 'complete')).toBe('Context compacted automatically');
     expect(compactionLabel({ ...done, trigger: 'manual' }, 'complete')).toBe('Context compacted');
     expect(compactionLabel(event().compaction!, 'running')).toBe('Compacting context…');
-    const before = (90000).toLocaleString(),
-      after = (4000).toLocaleString();
-    expect(compactionTokens(done)).toBe(`${before} tokens before → ${after} after`);
-    expect(compactionTokens({ ...done, postTokens: undefined })).toBe(`${before} tokens before`);
-    expect(compactionTokens({ ...done, preTokens: undefined })).toBe('');
+    // As the context meter counts tokens. Claude's postTokens counts its summary alone, a third
+    // of what the next request carries, so it never stands for the size after.
+    expect(compactionTokens(done)).toBe('90K tokens');
+    expect(compactionTokens({ ...done, preTokens: 967265 })).toBe('967.3K tokens');
+    expect(compactionTokens(done, 70412)).toBe('90K → 70.4K tokens');
+    expect(compactionTokens({ ...done, preTokens: undefined }, 70412)).toBe('');
+  });
+  it('shows a /compact reply as one row: how it went and what it left', () => {
+    const compacting = (status: Message['status'], extra: Partial<Message> = {}): Message => ({
+      ...reply(),
+      status,
+      compact: true,
+      usage: { revision: 1, contextInput: null },
+      ...extra,
+    });
+    const running = compacting('running');
+    expect(compactionRow(running)).toMatchObject({
+      label: 'Compacting context…',
+      done: false,
+      failed: false,
+      detail: '',
+    });
+    applyRunEvent(running, { ...event(), compaction: { ...event().compaction!, trigger: 'manual' } });
+    expect(compactionRow(running)).toMatchObject({ label: 'Compacting context…', detail: '90K tokens' });
+    // Confirmed: the context compacted, and once the reply measured it, what that left.
+    const done = {
+      ...event(2, 'complete').compaction!,
+      trigger: 'manual' as const,
+      usageRevision: 1,
+    };
+    applyRunEvent(running, { kind: 'compaction', compaction: done });
+    expect(compactionRow(running)).toMatchObject({ label: 'Context compacted', done: true });
+    expect(compactionRow(running).detail).toBe('90K tokens');
+    applyRunEvent(running, {
+      kind: 'usage',
+      revision: 2,
+      scope: 'reply',
+      contextInput: 21130,
+      compactWindow: 400000,
+      compactAt: 367000,
+    } as RunEvent);
+    expect(compactionRow(running)).toMatchObject({
+      label: 'Context compacted',
+      detail: '90K → 21.1K tokens',
+      before: 90000,
+      after: 21130,
+    });
+    // A reading from before the compaction measures nothing it left.
+    expect(contextAfter({ usage: { revision: 1, contextInput: 90000 } }, done)).toBeUndefined();
+    expect(contextAfter({ usage: { revision: 2, contextInput: 21130 } }, done)).toBe(21130);
+    expect(contextAfter({ usage: { revision: 2, contextInput: 21130 } }, event().compaction!)).toBe(
+      undefined,
+    );
+    // Agent Studio's own, while the chat was idle.
+    expect(
+      compactionRow({ ...running, status: 'complete', idleCompact: true }).label,
+    ).toBe('Compacted while idle');
+    // Stopped or failed before the compaction was confirmed.
+    expect(compactionRow(compacting('cancelled')).label).toBe('Compaction stopped');
+    expect(
+      compactionRow(
+        compacting('error', {
+          error: 'Claude ended without confirming compaction. The conversation was preserved.',
+        }),
+      ),
+    ).toMatchObject({
+      label: 'Compaction failed',
+      failed: true,
+      detail: 'Claude ended without confirming compaction. The conversation was preserved.',
+    });
+    expect(
+      compactionRow(compacting('error', { error: 'Failed' }), 'You’ve hit your session limit')
+        .detail,
+    ).toBe('You’ve hit your session limit');
+    expect(compactionRow(compacting('complete')).label).toBe('Compaction was not confirmed');
+  });
+  it('keeps the context meter through a /compact reply, then shows what it left', () => {
+    const w = initialWorkspace(),
+      settings = settingsFor(w.preferences);
+    const earlier: Message = {
+      ...reply(),
+      status: 'complete',
+      settings,
+      usage: { revision: 3, contextInput: 370480, compactWindow: 400000, compactAt: 367000 },
+    };
+    const compacting: Message = {
+      ...reply(),
+      settings,
+      compact: true,
+      idleCompact: true,
+      usage: undefined,
+    };
+    const chat = {
+      id: crypto.randomUUID(),
+      title: '',
+      createdAt: '',
+      updatedAt: '',
+      settings,
+      messages: [earlier, compacting],
+    };
+    const model = fallbackModels.claude[0];
+    // While it compacts, the context is still what the reply before it measured.
+    expect(contextFor(chat, settings, '', model)).toMatchObject({
+      reported: 370480,
+      capacity: 400000,
+    });
+    applyRunEvent(compacting, {
+      kind: 'compaction',
+      compaction: { ...event(2, 'complete').compaction!, trigger: 'manual', usageRevision: 0 },
+    });
+    // Compacted: none until the CLI says what the compacted context holds.
+    expect(contextFor(chat, settings, '', model).reported).toBeNull();
+    applyRunEvent(compacting, {
+      kind: 'usage',
+      revision: 1,
+      scope: 'reply',
+      input: 0,
+      output: 0,
+      contextInput: null,
+    } as RunEvent);
+    expect(contextFor(chat, settings, '', model).reported).toBeNull();
+    applyRunEvent(compacting, {
+      kind: 'usage',
+      revision: 2,
+      scope: 'reply',
+      input: 0,
+      output: 0,
+      contextInput: 70412,
+      compactWindow: 400000,
+      compactAt: 367000,
+    } as RunEvent);
+    compacting.status = 'complete';
+    expect(contextFor(chat, settings, '', model)).toMatchObject({
+      reported: 70412,
+      capacity: 400000,
+      compactAt: 367000,
+    });
+    // A /compact reply saved without that count, as before 2026-12-20, measures nothing.
+    compacting.usage = { revision: 1, input: 0, output: 0, contextInput: null };
+    expect(contextFor(chat, settings, '', model).reported).toBeNull();
   });
   it('records where a compaction began among the reply’s work and keeps that place', () => {
     const message = reply();

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { createChangeMarks, type ChangeSet } from './change-marks';
 import {
@@ -104,7 +105,7 @@ const later = () => vi.setSystemTime(Date.now() + 61_000);
 /**
  * The checkpoint the host holds after a save: the value it was sent whole, or that value with
  * the conversations `order` names, each as sent in `upsert` or else as the checkpoint before
- * held it (src-tauri/src/sync_state.rs).
+ * held it (src-tauri/core/src/sync_state.rs).
  */
 function writtenCheckpoint(
   before: unknown,
@@ -249,11 +250,13 @@ async function hostOf(
   let claimed = false;
   native.invoke.mockImplementation(async (command, args) => {
     if (command === 'relay_resume') return 'https://relay.example.com/';
-    if (command === 'load_sync_state')
+    if (command === 'open_sync_state')
       return {
-        url: 'https://relay.example.com',
-        instanceId: 'same-relay',
-        base: sharedWorkspace(workspace),
+        whole: {
+          url: 'https://relay.example.com',
+          instanceId: 'same-relay',
+          base: sharedWorkspace(workspace),
+        },
       };
     if (command !== 'relay_request') return null;
     if (args.path === 'v1/state')
@@ -446,27 +449,33 @@ it("sends a job's question at once and its other events shortly after they arriv
   await transport.pollRelay();
   for (let i = 0; i < 20 && !channel; i++) await vi.advanceTimersByTimeAsync(0);
   const sent = (kind: string) => updates.some((u) => u.events.some((e: any) => e.kind === kind));
-  channel!.onmessage({ kind: 'text', text: 'Checking the files' });
+  // The app sends events in numbered messages (src-tauri/src/reply_feed.rs).
+  channel!.onmessage({ events: [{ kind: 'text', text: 'Checking the files' }], seq: 1 });
   await vi.advanceTimersByTimeAsync(0);
   expect(sent('text')).toBe(false);
   await vi.advanceTimersByTimeAsync(700);
   expect(sent('text')).toBe(true);
   channel!.onmessage({
-    kind: 'question',
-    question: {
-      id: crypto.randomUUID(),
-      revision: 1,
-      status: 'pending',
-      questions: [
-        {
-          id: 'scope',
-          header: 'Scope',
-          question: 'Which folder?',
-          options: [{ label: 'src', description: '' }],
-          multiSelect: false,
+    events: [
+      {
+        kind: 'question',
+        question: {
+          id: crypto.randomUUID(),
+          revision: 1,
+          status: 'pending',
+          questions: [
+            {
+              id: 'scope',
+              header: 'Scope',
+              question: 'Which folder?',
+              options: [{ label: 'src', description: '' }],
+              multiSelect: false,
+            },
+          ],
         },
-      ],
-    },
+      },
+    ],
+    seq: 2,
   });
   // Sent without waiting for any timer, which a hidden window runs about once a minute.
   await vi.advanceTimersByTimeAsync(0);
@@ -478,7 +487,7 @@ it("sends a job's question at once and its other events shortly after they arriv
 });
 
 // A reply another device asked for runs on here while this window reloads
-// (src-tauri/src/reply_feed.rs). `held` is how the relay answers for its request now.
+// (src-tauri/core/src/reply_feed.rs). `held` is how the relay answers for its request now.
 async function reloadedHost(
   held: (job: Record<string, unknown>) => unknown,
   followReply?: (runId: string) => void,
@@ -494,6 +503,7 @@ async function reloadedHost(
   const followed: string[] = [];
   const heartbeats: string[][] = [];
   let channel: { onmessage: (event: unknown) => void } | undefined;
+  let emitted = 0;
   let finish = (_: unknown) => {};
   const original = native.invoke.getMockImplementation()!;
   native.invoke.mockImplementation(async (command, args) => {
@@ -523,7 +533,7 @@ async function reloadedHost(
     id,
     followed,
     heartbeats,
-    emit: (event: unknown) => channel?.onmessage(event),
+    emit: (event: unknown) => channel?.onmessage({ events: [event], seq: ++emitted }),
     finish: (end: unknown) => finish(end),
   };
 }
@@ -599,7 +609,7 @@ it('keeps running the replies a reloaded window follows again, and interrupts th
       messages: [reply(runId)],
     });
   native.invoke.mockImplementation(async (command) =>
-    command === 'load_workspace' ? structuredClone(workspace) : null,
+    command === 'open_workspace' ? { whole: structuredClone(workspace) } : null,
   );
   const live = [{ runId: stillRunning, job: false, ended: false }];
   const [following, gone] = (await transport.loadWorkspace(undefined, live)).conversations.map(
@@ -779,8 +789,8 @@ async function restartedDevice(ownsRun: boolean) {
   const puts: SharedWorkspace[] = [];
   native.invoke.mockImplementation(async (command, args) => {
     if (command === 'relay_resume') return 'https://relay.example.com/';
-    if (command === 'load_sync_state')
-      return { url: 'https://relay.example.com', instanceId: 'same-relay', base };
+    if (command === 'open_sync_state')
+      return { whole: { url: 'https://relay.example.com', instanceId: 'same-relay', base } };
     if (command !== 'relay_request') return null;
     if (args.path === 'v1/state' && args.method === 'GET')
       return { status: 200, body: { instanceId: 'same-relay', workspace: remote, revision: 1 } };
@@ -909,7 +919,7 @@ it('ends a reply this computer runs without its run once the relay holds no requ
   const asked: string[] = [];
   native.invoke.mockImplementation(async (command, args) => {
     if (command === 'relay_resume') return 'https://relay.example.com/';
-    if (command === 'load_sync_state') return null;
+    if (command === 'open_sync_state') return { whole: null };
     if (command !== 'relay_request') return null;
     if (args.path === 'v1/state/revision')
       return { status: 200, body: { instanceId: 'same-relay', revision: 1 } };
@@ -1032,7 +1042,7 @@ it('interrupts only the replies a restarted server ran, leaving other computersâ
   const transport = await import('./transport');
   const { workspace, installation } = serverAndDesktop();
   native.invoke.mockImplementation(async (command) =>
-    command === 'load_workspace' ? structuredClone(workspace) : null,
+    command === 'open_workspace' ? { whole: structuredClone(workspace) } : null,
   );
   const replies = (loaded: Workspace) => loaded.conversations.map((c) => c.messages[1]);
   const [own, other] = replies(await transport.loadWorkspace(installation(true)));
@@ -1066,8 +1076,10 @@ it('never reports a chat a server shows as read, so phone alerts keep coming', a
     const views: unknown[] = [];
     native.invoke.mockImplementation(async (command, args) => {
       if (command === 'relay_resume') return 'https://relay.example.com/';
-      if (command === 'load_sync_state')
-        return { url: 'https://relay.example.com', instanceId: 'same-relay', base: shared };
+      if (command === 'open_sync_state')
+        return {
+          whole: { url: 'https://relay.example.com', instanceId: 'same-relay', base: shared },
+        };
       if (command !== 'relay_request') return null;
       if (args.path === 'v1/notification-view') views.push(args.body.conversationId);
       return {
@@ -1196,8 +1208,10 @@ async function fixture(remoteConnection?: string) {
   });
   native.invoke.mockImplementation(async (command, args) => {
     if (command === 'relay_resume') return 'https://relay.example.com/';
-    if (command === 'load_sync_state')
-      return { url: 'https://relay.example.com', instanceId: 'same-relay', base: shared };
+    if (command === 'open_sync_state')
+      return {
+        whole: { url: 'https://relay.example.com', instanceId: 'same-relay', base: shared },
+      };
     if (command === 'relay_request')
       return {
         status: 200,
@@ -1533,8 +1547,14 @@ async function settledRelay(revisionEndpoint = true, lacking?: Set<string>) {
   const requests: string[] = [];
   native.invoke.mockImplementation(async (command, args) => {
     if (command === 'relay_resume') return 'https://relay.example.com/';
-    if (command === 'load_sync_state')
-      return { url: 'https://relay.example.com', instanceId: 'same-relay', base: relay.workspace };
+    if (command === 'open_sync_state')
+      return {
+        whole: {
+          url: 'https://relay.example.com',
+          instanceId: 'same-relay',
+          base: relay.workspace,
+        },
+      };
     if (command === 'save_sync_state') requests.push('save_sync_state');
     if (command === 'upload_chat_images') {
       requests.push('upload_chat_images');
@@ -2382,7 +2402,7 @@ async function incrementalRelay(
   });
   native.invoke.mockImplementation(async (command, args) => {
     if (command === 'relay_resume') return 'https://relay.example.com/';
-    if (command === 'load_sync_state') return saved;
+    if (command === 'open_sync_state') return { whole: saved };
     if (command === 'save_sync_state') {
       checkpointWrites.push(args);
       saved = writtenCheckpoint(saved, args);
@@ -2485,6 +2505,41 @@ async function incrementalRelay(
     checkpointWrites,
   };
 }
+
+it('sends an image of a draft from this computerâ€™s image store, once it is kept there', async () => {
+  const transport = await import('./transport');
+  const { RefusedImage } = await import('./draft-exchange');
+  const bytes = new TextEncoder().encode('photo');
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  const calls: string[] = [];
+  const lacking: string[] = [];
+  native.invoke.mockImplementation(async (command: string, args: any) => {
+    if (!command.includes('image')) return null;
+    calls.push(command === 'upload_chat_images' ? `${command} ${args.hashes}` : command);
+    if (command === 'store_chat_image')
+      return { hash: createHash('sha256').update(args).digest('hex') };
+    return command === 'upload_chat_images' ? [...lacking] : null;
+  });
+  const attached = {
+    id: crypto.randomUUID(),
+    name: 'photo.png',
+    mediaType: 'image/png' as const,
+    hash,
+    bytes: bytes.length,
+    blob: new Blob([bytes]),
+  };
+  await transport.shareDraftImage(attached);
+  expect(calls).toEqual(['store_chat_image', `upload_chat_images ${hash}`]);
+  // Kept already, or brought back by a restart, it goes from there.
+  calls.length = 0;
+  await transport.shareDraftImage(attached);
+  const { blob: _blob, ...restored } = attached;
+  await transport.shareDraftImage(restored);
+  expect(calls).toEqual([`upload_chat_images ${hash}`, `upload_chat_images ${hash}`]);
+  // One this computer does not hold either is not asked for again and again.
+  lacking.push(hash);
+  await expect(transport.shareDraftImage(restored)).rejects.toThrow(RefusedImage);
+});
 
 /** A message naming one image in the image store. */
 const imageMessage = (hash: string) => ({
@@ -3504,7 +3559,7 @@ it('compares all that it holds with a relay it has no checkpoint of', async () =
   relay.chats = {};
   const original = native.invoke.getMockImplementation()!;
   native.invoke.mockImplementation(async (command, args) =>
-    command === 'load_sync_state' ? null : original(command, args),
+    command === 'open_sync_state' ? { whole: null } : original(command, args),
   );
   expect(await transport.resumeRelay()).toBe(true);
   await polls(1);
@@ -3711,7 +3766,7 @@ it('uses typed private administration requests without persisting newly issued k
   });
   expect(
     native.invoke.mock.calls.some(([command]) =>
-      ['save_workspace', 'save_sync_state'].includes(command),
+      ['change_workspace', 'save_sync_state'].includes(command),
     ),
   ).toBe(false);
   native.invoke.mockResolvedValueOnce({

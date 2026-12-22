@@ -13,7 +13,6 @@
     AppWindow,
     Mail,
     ExternalLink,
-    FoldVertical,
     ShipWheel,
     TimerReset,
     Workflow,
@@ -54,7 +53,7 @@
   import ToolActivity from './ToolActivity.svelte';
   import { closingComment, replyParts } from '$lib/activity-groups';
   import { placedSteering } from '$lib/steering';
-  import { compactionLabel, compactionTokens } from '$lib/compaction';
+  import CompactionRow from './CompactionRow.svelte';
   import ReplyFooter from './ReplyFooter.svelte';
   import ImageAttachments from './ImageAttachments.svelte';
   import type { BackgroundRun } from '$lib/background-work';
@@ -70,6 +69,7 @@
   import ProposedPlan from './ProposedPlan.svelte';
   import ImplementPlan from './ImplementPlan.svelte';
   import ElicitationForm from './ElicitationForm.svelte';
+  import StartedChats, { type StartedCard } from './StartedChats.svelte';
   import { artifactKey, messageArtifacts, recordArtifact, type Artifact } from '$lib/artifacts';
   import type { ScreenCard } from '$lib/screens';
   import type { PublishedArtifact } from '$lib/published-artifacts';
@@ -109,8 +109,11 @@
     openScreen,
     openPage,
     implementPlan,
+    startedChats = [],
   }: {
     message: Message;
+    /** The chats this reply's agent started (src/lib/started-chats.ts). */
+    startedChats?: readonly StartedCard[];
     /** Questions Claude is still writing in this reply, which this window heard. */
     questionDrafts?: QuestionDraft[];
     agent: ChatSettings;
@@ -262,6 +265,8 @@
   });
   // A steer, or a message of the agent's, nothing has followed yet: the reply is about to go on.
   const steered = $derived(parts.length > 1 && !parts.at(-1)!.entries.length);
+  // A /compact reply is one row of its own (CompactionRow.svelte).
+  const compaction = $derived(message.role === 'assistant' && !!message.compact);
   // The first part that shows, which opens the reply.
   const opening = $derived(
     parts.findIndex(
@@ -284,13 +289,23 @@
   };
   // The chat that sent a message from another chat, when it is here to open, and its name: the
   // chat's title, else the name its session went by.
+  const from = $derived(message.fromChat ?? message.senders?.[0]);
   const senderChat = $derived.by(() => {
-    const id = message.fromChat?.chatId;
+    const id = from?.chatId;
     return id && holdChats?.opens(id) ? id : undefined;
   });
-  const sender = $derived(
-    senderChat ? holdChats!.title(senderChat) : message.fromChat?.name || 'Another chat',
+  const sender = $derived(senderChat ? holdChats!.title(senderChat) : from?.name || 'Another chat');
+  // Chats this chat's agent started that ended, whose replies it goes on with below: a quiet line
+  // for each, since the chat itself shows what it wrote.
+  const ended = $derived(
+    message.role === 'user' ? (message.senders?.filter((s) => s.result) ?? []) : [],
   );
+  const endings = {
+    complete: 'finished',
+    error: 'failed',
+    cancelled: 'stopped',
+    limited: 'stopped at a usage limit',
+  };
   // What was written a moment ago fades in: a message just sent, the reply it starts, a steer
   // the reply just took. What a chat already holds when it opens shows at once, and so does a
   // message from a computer whose clock is far from this one's.
@@ -382,10 +397,8 @@
   const waiting = $derived(heldForAnswer(message));
   // Its agent rests between two checks, until something is due or a message wakes it.
   const rest = $derived(restsNow(message));
-  // A /compact reply, or one whose latest compaction runs, compacts its context now.
-  const compacting = $derived(
-    !!message.compact || message.compactions?.at(-1)?.status === 'running',
-  );
+  // Its latest compaction runs: it compacts its context now, a reply at work.
+  const compacting = $derived(message.compactions?.at(-1)?.status === 'running');
   // It waits for nothing a card names and for no answer, so its heading says what it does.
   const free = $derived(!waiting && !hold && !arriving);
   function linkClick(event: MouseEvent) {
@@ -479,17 +492,6 @@
 
 <!-- What a reply shows after its work: its answer and everything that came with it. -->
 {#snippet outcome()}
-  <!-- A /compact reply is its compaction; any other reply's are entries of its work above. -->
-  {#if message.compact && message.compactions?.length}
-    <div class="compaction-history" aria-label="Context compaction">
-      {#each message.compactions as item (item.id)}
-        {@const sizes = compactionTokens(item)}
-        <p role="status">
-          {compactionLabel(item, message.status)}{#if sizes}<span>{` · ${sizes}`}</span>{/if}
-        </p>
-      {/each}
-    </div>
-  {/if}
   {#if structured && text}
     <div class="prose" aria-label="Structured output">
       <pre><code class="hljs language-json">{#if jsonHighlight}{@html jsonHighlight.html}{:else}{text}{/if}</code></pre>
@@ -575,9 +577,10 @@
   {#if message.status === 'cancelled' && !message.error}<p class="muted small">
       Response stopped.
     </p>{/if}
-  {#if artifacts.length || message.screens?.length || message.publishedArtifacts?.length}<div
+  {#if artifacts.length || message.screens?.length || message.publishedArtifacts?.length || startedChats.length}<div
       class="response-extras"
     >
+      {#if startedChats.length}<StartedChats chats={startedChats} />{/if}
       {#if message.publishedArtifacts?.length}<div
           class="response-screens"
           aria-label="Artifacts on claude.ai"
@@ -680,9 +683,12 @@
     message.sentBy !== 'limit' &&
     !message.idleCompact &&
     !message.fromChat &&
+    !message.senders &&
     !message.fromWork}
   class:continued={message.role === 'user' &&
-    (message.sentBy === 'limit' || !!message.idleCompact || !!message.fromWork)}
+    (message.sentBy === 'limit' || !!message.fromWork || ended.length > 0)}
+  class:compaction
+  class:absorbed={message.role === 'user' && !!message.idleCompact}
   class:entering={fresh(message.createdAt)}
   data-testid="message"
   data-message-id={message.id}
@@ -708,10 +714,8 @@
       <TimerReset size={13} aria-hidden="true" />Continued after the usage limit reset
     </p>
   {:else if message.role === 'user' && message.idleCompact}
-    <!-- The /compact Agent Studio sent while the chat was idle (src/lib/idle-compact.ts). -->
-    <p class="reply-switch">
-      <FoldVertical size={13} aria-hidden="true" />Compacted before the prompt cache expired
-    </p>
+    <!-- The /compact Agent Studio sent while the chat was idle (src/lib/idle-compact.ts), which
+         the row of its reply tells of (CompactionRow.svelte). -->
   {:else if message.role === 'user' && message.fromWork}
     <!-- What began a turn the chat's CLI took by itself for its background work, which its agent
          answers below (src/lib/peer-replies.ts). -->
@@ -724,9 +728,25 @@
     <p class="reply-switch work-report" data-testid="work-report">
       <Icon size={13} aria-hidden="true" /><span>{text}</span>
     </p>
-  {:else if message.role === 'user' && message.fromChat}
-    <!-- A message another chat's agent sent this chat, which its agent answers below
-         (src/lib/peer-replies.ts). -->
+  {:else if ended.length}
+    <!-- Chats its agent started brought their replies, which its agent goes on with below
+         (src/lib/started-chats.ts). -->
+    <div class="reply-switch work-report ended-chats" data-testid="ended-chats">
+      {#each ended as chat (chat.chatId)}<p>
+          <Mail size={13} aria-hidden="true" /><span
+            >{#if holdChats?.opens(chat.chatId)}<button
+                type="button"
+                class="text-button"
+                onclick={() => holdChats?.open(chat.chatId)}>{holdChats.title(chat.chatId)}</button
+              >{:else}{chat.name || 'A chat'}{/if}
+            {endings[chat.result ?? 'complete']}</span
+          >
+        </p>{/each}
+    </div>
+  {:else if message.role === 'user' && (message.fromChat || message.senders)}
+    <!-- A message another chat's agent sent this chat, which its agent answers below: one of its
+         own accord (src/lib/peer-replies.ts), or the agent that started this chat
+         (src/lib/started-chats.ts). -->
     <div class="message-avatar workflow-avatar"><Mail size={15} aria-hidden="true" /></div>
     <div class="message-content">
       <div class="message-heading">
@@ -746,8 +766,10 @@
       </div>
       <details
         class="workflow-update"
-        open={remembered.get<boolean>('update')}
-        ontoggle={(event) => remembered.set('update', event.currentTarget.open || undefined)}
+        bind:open={
+          () => remembered.get<boolean>('update') ?? false,
+          (open) => remembered.set('update', open || undefined)
+        }
       >
         <summary title={update}>{update || 'Update'}</summary>
         <div class="user-text">{text}</div>
@@ -767,6 +789,13 @@
           ><Rewind size={13} />Rewind here</button
         >
       </div>{/if}
+  {:else if compaction}
+    <CompactionRow
+      {message}
+      problem={limit?.text}
+      retry={canRetry && !message.workflowDefinition ? retry : undefined}
+      {retryDisabled}
+    />
   {:else}
     <!-- The reply's work divides where the user steered it: each steer stands between two parts
          as a message of the user's own, and the reply goes on below it under its own heading. It
@@ -861,23 +890,13 @@
       opacity: 1;
     }
   }
-  .compaction-history {
-    margin: 8px 0;
-    font-size: var(--text-sm);
-    color: var(--text-muted);
+  /* A /compact reply is one quiet row between the messages around it. */
+  .message.compaction {
+    padding: 8px 0 14px;
   }
-  .compaction-history p {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 4px 0;
-    color: inherit;
-  }
-  .compaction-history p::before {
-    content: '';
-    flex: 0 0 14px;
-    height: 1px;
-    background: var(--border-strong);
+  /* The idle chat's /compact is told by the row of its reply. */
+  .message.absorbed {
+    display: none;
   }
   /* A steer is a message of the user's own between two parts of the reply: their bubble at the
      right edge of the conversation, marked as a steer above it. */
@@ -1001,6 +1020,27 @@
   .work-report > :global(svg) {
     flex: none;
     margin-top: calc((1lh - 13px) / 2);
+  }
+  .ended-chats {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+  .ended-chats p {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin: 0;
+  }
+  .ended-chats p > :global(svg) {
+    flex-shrink: 0;
+    align-self: center;
+  }
+  .ended-chats .text-button {
+    padding: 0;
+    font-size: inherit;
+    white-space: normal;
+    text-align: left;
   }
   .work-report span {
     min-width: 0;

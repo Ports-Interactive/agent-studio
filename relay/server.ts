@@ -7,13 +7,20 @@ import { z } from 'zod';
 import { browserSessions, publicFiles, servePublic } from './web.ts';
 import { serveDownloads } from './downloads.ts';
 import { siteIcons, siteOrigin, type SiteIcons } from './icons.ts';
-import { sharedSchema, emptyShared, type Presence, type RelayJob } from '../src/lib/sync.ts';
+import {
+  sameOrigin,
+  sharedSchema,
+  emptyShared,
+  type Presence,
+  type RelayJob,
+} from '../src/lib/sync.ts';
 import { jsonEqual } from '../src/lib/json-equal.ts';
 import { savedState, type RelayState } from './saved-state.ts';
 import { stateParts, type State } from '../scripts/vps/state-file.ts';
 import { lightChat, messagesById, restoreChat } from '../src/lib/light-chats.ts';
 import { jobAwaitsAnswer, pushService, type PushSender } from './push.ts';
 import { listedPendingCount, quietRun } from '../src/lib/comparisons.ts';
+import { endsForStarter } from '../src/lib/started-chats.ts';
 import { MonitorReports } from '../src/lib/monitored-chats.ts';
 import { answerSchema } from '../src/lib/questions.ts';
 import { elicitationInputSchema } from '../src/lib/elicitations.ts';
@@ -370,8 +377,9 @@ export function createRelay({
     const sessions = sessionStore(directory, token, now);
     // Definitions and runs of workflows, beside the workspace (docs/WORKFLOWS.md).
     const workflows = relayWorkflows(directory, now);
+    const images = imageStore(directory, now);
     // What the devices' composers hold and have not sent, beside it too (relay/drafts.ts).
-    const drafts = relayDrafts(directory, now);
+    const drafts = relayDrafts(directory, now, images.renew);
     // The chats each computer's Monitors keep at work, which have not finished.
     const monitors = new MonitorReports(now());
     const push = pushService({
@@ -399,9 +407,14 @@ export function createRelay({
         ),
       conversationTitle: (id) => state.workspace.conversations.find((c) => c.id === id)?.title,
       conversationExists: (id) => state.workspace.conversations.some((c) => c.id === id),
-      // The runs of a comparison end quietly but the last, which announces them all.
+      // The runs of a comparison end quietly but the last, which announces them all, and so does
+      // a chat that did its work for the chat whose agent started it.
       quiet: (id) =>
         workflows.workflowChats().has(id) ||
+        endsForStarter(
+          state.workspace.conversations.find((c) => c.id === id),
+          (starter) => state.workspace.conversations.find((c) => c.id === starter),
+        ) ||
         quietRun(
           id,
           state.workspace.conversations,
@@ -421,7 +434,6 @@ export function createRelay({
         );
       },
     });
-    const images = imageStore(directory, now);
     const saved = savedState(directory, now);
     let found: ReturnType<typeof saved.read>;
     try {
@@ -446,8 +458,9 @@ export function createRelay({
      * (tool calls, reasoning and file diffs) put back from this relay's copy of that message, its
      * own conversation's first: the Viewer uploads light chats (src/lib/light-chats.ts), and no
      * app's upload ever erases the work a reply recorded. Nor does one that does not know of
-     * worktrees erase where a chat works, which never changes, or one that does not know of Codex's
-     * Persistent mode erase whether the chat, or a reply of it, is in it.
+     * worktrees or of chats agents start erase where a chat works or which chat started it, which
+     * never change, or one that does not know of Codex's Persistent mode erase whether the chat, or
+     * a reply of it, is in it.
      */
     const restored = (conversations: z.infer<typeof chatSchema>[]) => {
       const held = new Map(state.workspace.conversations.map((c) => [c.id, c]));
@@ -455,9 +468,9 @@ export function createRelay({
       return conversations.map((conversation) => {
         const own = held.get(conversation.id);
         const mine = own ? messagesById([own]) : undefined;
-        const [known] = samePersistence([conversation, own]);
+        const [known] = samePersistence(sameOrigin([conversation, own]));
         return restoreChat(
-          own?.worktree && !conversation.worktree ? { ...known!, worktree: own.worktree } : known!,
+          known!,
           (id) =>
             mine?.get(id) ?? (everywhere ??= messagesById(state.workspace.conversations)).get(id),
         );
@@ -558,11 +571,13 @@ export function createRelay({
       if (now() - imagesPrunedAt >= 60 * 60 * 1000) {
         imagesPrunedAt = now();
         const runs = [...jobs.values()].flatMap((job) => runMessages(job) ?? []);
-        // Messages queued behind a reply name images too, until the computer running it sends them.
+        // Messages queued behind a reply name images too, until the computer running it sends
+        // them, and so do drafts not sent yet.
         images.prune(
           referencedImages(state.workspace.conversations, [
             runs,
             state.workspace.queuedMessages ?? [],
+            drafts.entries(),
           ]),
         );
       }
@@ -792,6 +807,8 @@ export function createRelay({
             workflows: workflows.revision(),
             // The drafts store's id and revision, which moves with every change of a draft.
             drafts: drafts.state(),
+            // Drafts name their images there, which this relay keeps for them.
+            draftImages: 1,
           });
           return;
         }

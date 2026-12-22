@@ -13,7 +13,7 @@ import type { TimeSpent } from './time-spent.ts';
 /**
  * Where the time of a reply, or of a whole chat, went (requested 2026-11-24, to learn what to
  * change so that later chats take less of it): the shares its computer measured while it ran
- * (`timeSpent`, src-tauri/src/protocol/time_spent.rs), the same as a timeline, what each step of
+ * (`timeSpent`, src-tauri/core/src/protocol/time_spent.rs), the same as a timeline, what each step of
  * the reply's plan and each stretch between its notes took and was made of, its sub-agents, and
  * from the calls the reply recorded, those that ran longest, the kinds of command they were, and
  * those the model took longest to write. Derived in the window from saved data, never saved.
@@ -173,7 +173,7 @@ export type ReplyTime = { id: string; label: string; ms: number; makeup: Makeup 
 
 /**
  * A measurement a reply made with the computer reserved, from its release's record: whether it
- * ran beside other heavy work, and what that was (src-tauri/src/reservations.rs).
+ * ran beside other heavy work, and what that was (src-tauri/core/src/reservations.rs).
  */
 export type TimedMeasurement = { reply: number; clean: boolean; beside?: string };
 
@@ -224,6 +224,7 @@ const waitsOnOthers = new Set([
   'mcp__agent_studio__await_background_tasks',
   'Wait for the computer',
   'Wait for a workflow run',
+  'Wait for chats',
 ]);
 
 const commandNames: Record<CommandKind, string> = {
@@ -509,13 +510,16 @@ export function timeReport(messages: readonly Message[], options: { folder?: str
       if (elapsed == null || liveField(live, 'status') === 'running') return;
       const tool = detached(live) as ToolActivity;
       const wrote = Math.min(number(tool.writeMs) ?? 0, elapsed);
+      // What it waited for the calls before it in its message, which ran meanwhile.
+      const waited = Math.min(number(tool.waitMs) ?? 0, elapsed - wrote);
+      const own = elapsed - wrote - waited;
       const failed = tool.status === 'error' || tool.status === 'blocked';
       const waits = waitsOnOthers.has(tool.name);
       if (tool.parentId && !waits) {
         const start = number(tool.startMs);
         const calls = children.get(tool.parentId) ?? [];
         calls.push({
-          run: start == null ? elapsed - wrote : [start + wrote, start + elapsed],
+          run: start == null ? own : [start + wrote + waited, start + elapsed],
           failed,
         });
         children.set(tool.parentId, calls);
@@ -540,16 +544,15 @@ export function timeReport(messages: readonly Message[], options: { folder?: str
             failed: Number(failed),
           });
       };
-      if (!waits) group(ran, elapsed - wrote);
+      if (!waits) group(ran, own);
       if (wrote) group(written, wrote);
       if (tool.command && !waits) {
         const icon = commandKind(tool.command);
         const same = commands.get(icon);
         if (same) {
-          same.ms += elapsed - wrote;
+          same.ms += own;
           same.count++;
-        } else
-          commands.set(icon, { icon, name: commandNames[icon], ms: elapsed - wrote, count: 1 });
+        } else commands.set(icon, { icon, name: commandNames[icon], ms: own, count: 1 });
       }
     });
 

@@ -85,16 +85,17 @@ kept: Send the image bytes**. Restarting the app cleared both.
 - The page names every call with a fresh `studio-call` header (`invoke` in
   `src/lib/window-answers.ts`). Tauri sends a call's second copy with the same options, so the
   name survives the move to `postMessage`.
-- A command that acts takes a `calls::Call` and runs its work through `call.once`
-  (`src-tauri/src/calls.rs`). The first arrival runs the work, and a copy waits for its answer
+- The app's API runs each call that acts once per name (`src-tauri/core/src/api/once.rs`), and so
+  does a window command that acts, through `call.once` (`src-tauri/src/calls.rs`). The first
+  arrival runs the work, and a copy waits for its answer
   and returns the same one. Answers are kept ten minutes, and names a day: a copy after that is
   refused rather than run again. Replies, file Undo, question answers, MCP forms, steering,
   sign-ins and their codes, titles, folder icons, console runs, screen actions, CLI installs and
   update checks, plugin, MCP and account management, Claude file sharing, exports and artifact
   downloads run once. Reads, saves, imports and desktop alerts, which their tag deduplicates, end
   the same when repeated.
-- `run_agent` keeps the copy's handle on the window's channel until the reply answers, because
-  Tauri ends a channel in the page when a handle on it goes.
+- The window keeps a copy's handle on the page's channel until its call answers, because
+  Tauri ends a channel in the page when a handle on it goes (`src-tauri/src/forward.rs`).
 - `store_chat_image` takes the image bytes raw or as the array of numbers `postMessage` carries.
   The page reads `read_chat_image` and `read_tool_output_model_file` answers either way
   (`answerBytes`).
@@ -127,19 +128,19 @@ showed **This response was interrupted when the app closed.** once the app start
 What the app does now:
 
 - **A refused allocation waits for memory.** On Windows the app's allocator
-  (`src-tauri/src/memory.rs`, installed by `main.rs`) asks again after pauses growing from 5 ms
+  (`src-tauri/core/src/memory.rs`, installed by `main.rs`) asks again after pauses growing from 5 ms
   to a second, for up to a minute, while Windows grows its page file or another program lets
   memory go, and only then lets the refusal stand. A request larger than all the memory Windows
   can promise fails at once. Each wait is kept as a `memoryWait` report once it ends.
 - **Saves no longer take memory in proportion to the workspace.** The host keeps the
   conversations of its last write as their JSON text (`StorageState.saved` in `lib.rs`), moves
   them into the next file rather than copying them, and writes the file straight to disk, as it
-  does the sync checkpoint (`src-tauri/src/sync_state.rs`). A conversation the page sent is
+  does the sync checkpoint (`src-tauri/core/src/sync_state.rs`). A conversation the page sent is
   checked as a whole parse would check it (`readable`: read as raw JSON, text lets a lone
   surrogate escape through, which the next start of the app would refuse) and written as it
   came. The file is the same, byte for byte. Since 2026-12-07 the host keeps none of them in
   memory: each conversation has a file of its own, and a save writes those that changed
-  (`src-tauri/src/chat_files.rs`).
+  (`src-tauri/core/src/chat_files.rs`).
 
 ## What happened on 2026-10-23
 
@@ -225,7 +226,7 @@ What the app does now:
   so a page whose calls stopped while its window was minimized or in the tray is repaired once the
   window comes back.
 - A reply's events stay five minutes after its end, not one (`KEPT_AFTER_END` in
-  `src-tauri/src/reply_feed.rs`): a page that went silent as a reply ended could not save that
+  `src-tauri/core/src/reply_feed.rs`): a page that went silent as a reply ended could not save that
   end, and finding and repairing it takes longer than a minute.
 - A server's page is not repaired this way (its server restarts after five silent minutes), nor a
   page whose async runtime does not answer, which the report names as the error.
@@ -260,7 +261,7 @@ What the app does now:
 - **No saved file crosses between the page and the app as one text.** The app opens the
   workspace and the sync checkpoint for the page: everything but the conversations, which the
   page reads as lists of about 16 MB, and a save or checkpoint write of more than one list sends
-  them ahead in calls of that size (`src-tauri/src/parts.rs`, `src/lib/saved-parts.ts`).
+  them ahead in calls of that size (`src-tauri/core/src/parts.rs`, `src/lib/saved-parts.ts`).
 - **The first save of a start sends what the start changed.** The app has the other conversations
   as they are saved, so that save is a patch: the chats the start moved to History and the replies
   it found interrupted.
@@ -312,8 +313,10 @@ What the app does now:
   and a file of a few tens of KB.
 - **The record is written** as `diagnostics/<UTC time>-windowMinutes.json`, with its `reason`,
   when the app quits (`quit`), restarts to update (`update`), and whenever the window is built
-  again on purpose (`reload`, `shortcut`) or because it stopped drawing (`notDrawing`). The newest
-  10 are kept, apart from the 30 reports.
+  again on purpose (`reload`, `shortcut`), because it stopped drawing (`notDrawing`) or because
+  its page went silent (`silent`, since 2026-12-19: the two silences that left a Codex reply
+  looking stuck that night took their records with them). The newest 10 are kept, apart from the
+  30 reports.
 - **A window that stops drawing while in use is built again.** When the page keeps checking in
   but a window in front has drawn nothing for a minute while someone used the keyboard or pointer
   since, the watch writes `windowNotDrawing` (no dump: the app answers) and builds the window
@@ -374,24 +377,74 @@ panic's message and place. Its reservations end, and its time and file changes a
 any failed turn. A panic in a window's request answers its call with the same error, and blocking
 work a reply or request started answers its handle with the panic, which the caller already turns
 into its error. A panic in the work the app keeps running, such as the watchdog or the
-reservations gate, still ends the app (`src-tauri/src/panics.rs`). Each panic writes a `panic`
+reservations gate, still ends the app (`src-tauri/core/src/panics.rs`). Each panic writes a `panic`
 report (below).
+
+## What happened on 2026-12-18 and 2026-12-19
+
+The user reported on 2026-12-20 that "many times when opening a image while the chat is running and
+replying it eventually breaks the app and it freezes everything until I reload". Nothing in
+`diagnostics/` called it a freeze, since nothing had stopped. The records of the window's last
+minutes before such reloads show a page that drew at every check-in, did next to no long tasks and
+took hundreds of pointer moves. What happened came from three other files:
+
+- The journal of the claude.ai panes: an image covered the pane at 02:54:10.598 UTC on 2026-12-19,
+  and nothing gave it back until the window was built again 104 seconds later.
+- Windows' last-access time of the pictures in `tool-output/<run>/<call>/`: one the running reply
+  had looked at was read at 02:54:09.727, as the reader opened its call's row.
+- The reply's blocks in its chat's file: its next call was an edit, 2.4 seconds later. The day
+  before, a picture read at 19:22:33.7 was followed by an edit at 19:22:37.8, and the window was
+  built again at 19:23:06.
+
+Those blocks, replayed in a browser with the same picture open, froze the page at the same edit. A
+call's row took whether it was open from an attribute, which Svelte writes again with whatever else
+of the element changes, and a reply's recorded file changes are part of what each row is drawn
+from. So each edit closed the rows the reader had opened, and the picture's dialog was drawn inside
+one. An open modal dialog keeps the rest of the window inert whether it is drawn or not: every
+press landed on the page's root element, and there was nothing to see or close. Escape would have
+closed it. Calls that folded above an open row moved the row instead, which takes a dialog out of
+the browser's top layer: the picture then lay over the chat without its scrim, under the composer,
+and Escape did nothing.
+
+Driving the page with a mouse and a keyboard while replies streamed found one more: an artifact
+that opened by itself beside the chat took Escape from the picture over it. Browsers offer the key
+to the dialog opened last alone, and a docked panel is one that is not modal, which refuses it.
+
+What the app does now:
+
+- **The chat has one viewer, drawn beside it** (`src/lib/file-viewer.svelte.ts`), which shows the
+  images calls returned too. It keeps the picture until the reader closes it, whatever its reply
+  folds, closes or ends.
+- **A disclosure is the reader's once it is drawn** (`src/lib/disclosures.ts`): `bind:open` reads
+  once how its chat recalls it, and nothing writes it again. `src/lib/chat-recall.test.ts` fails on
+  a `<details open={…}>`.
+- **A docked panel leaves Escape to the dialog over it** (`leaveEscape` in
+  `src/lib/side-panels.ts`).
+- **A hidden dialog never costs a reload**: the first press in a window one still holds closes it
+  (`releaseHiddenDialogs` in `src/lib/dialog-backdrop.ts`).
+
+To tell this kind from the others: `painted` true, `busyMs` near 0 and many `inputs` up to a
+`reload` or `shortcut` record, with no report beside it, is a window that works and whose page
+answers nothing. Look for a dialog, not for a stopped process.
 
 ## Reports and dumps
 
 Each freeze writes `diagnostics/<UTC time>-<kind>.json`:
 
-| Kind               | Meaning                                                                           |
-| ------------------ | --------------------------------------------------------------------------------- |
-| `windowThread`     | A task posted to the window thread waited 10 seconds.                             |
-| `windowSilent`     | A shown page stopped calling for 60 seconds; on Windows its window is rebuilt.    |
-| `windowNotDrawing` | A window in front and in use drew nothing for 60 seconds; it is rebuilt.          |
-| `windowQueue`      | Tasks could not be posted to the window thread three times in a row.              |
-| `windowCalls`      | The page's list of calls it waited on, from its own check.                        |
-| `ipcFallback`      | Tauri moved the page's calls to `postMessage`: the failure, the calls sent again. |
-| `webviewProcess`   | A WebView2 process failed: its kind, reason, exit code, description and repair.   |
-| `memoryWait`       | Allocations waited for memory: how many, the longest wait, the largest request.   |
-| `panic`            | A panic: its message and place, its thread, and whether it ended the app.         |
+| Kind                 | Meaning                                                                           |
+| -------------------- | --------------------------------------------------------------------------------- |
+| `windowThread`       | A task posted to the window thread waited 10 seconds.                             |
+| `windowSilent`       | A shown page stopped calling for 60 seconds; on Windows its window is rebuilt.    |
+| `windowNotDrawing`   | A window in front and in use drew nothing for 60 seconds; it is rebuilt.          |
+| `windowQueue`        | Tasks could not be posted to the window thread three times in a row.              |
+| `windowCalls`        | The page's list of calls it waited on, from its own check.                        |
+| `ipcFallback`        | Tauri moved the page's calls to `postMessage`: the failure, the calls sent again. |
+| `webviewProcess`     | A WebView2 process failed: its kind, reason, exit code, description and repair.   |
+| `memoryWait`         | Allocations waited for memory: how many, the longest wait, the largest request.   |
+| `panic`              | A panic: its message and place, its thread, and whether it ended the app.         |
+| `replyFollowedAgain` | The page followed a reply again whose events stopped arriving: what it held.      |
+| `replyEventFailed`   | The page could not apply a reply's event: its kind and the error.                 |
+| `replyRecord`        | The app could not save a reply in its chat: the chat, the run and the error.      |
 
 Reports hold the time, how long the app had waited, the app version and process id, whether the
 page last said it was shown, the dump's file name or why none was saved, and
@@ -454,7 +507,8 @@ thread waits in.
 - `src/lib/window-answers.test.ts`: when a stall begins and ends, hidden checks, and the record
   of waiting calls; each call's name in a header that survives JSON, the fallback noticed once
   with the calls then waiting, and bytes answered raw or as numbers.
-- `src-tauri/src/calls.rs` tests: a copy that arrives while the work runs, or after it ended, gets
+- `src-tauri/core/src/api/once.rs` and `src-tauri/src/calls.rs` tests: a copy that arrives while
+  the work runs, or after it ended, gets
   its answer (errors too) without running it again, work dropped unanswered tells its copies,
   answers are kept ten minutes and names a day, and only plain short names count.
   `chat_images` tests take image bytes raw or as numbers and refuse anything else, and
@@ -470,7 +524,7 @@ thread waits in.
   through `postMessage`. On 2026-10-11 both ways passed with Codex. The same driver on the build
   before this change failed the reply with **This conversation is already responding**, and
   storing an image after the move failed with **Send the image bytes**.
-- `src-tauri/src/memory.rs` tests: a refused allocation is asked again until granted, the refusal
+- `src-tauri/core/src/memory.rs` tests: a refused allocation is asked again until granted, the refusal
   stands once its patience runs out, every wait since the last report is counted, a request past
   all the memory Windows can promise never waits, and blocks are the system allocator's. A
   scratch program compiled with `memory.rs` inside a job object limited to 512 MB recreated the
@@ -478,7 +532,7 @@ thread waits in.
   failed`; with the app's allocator the request waited 2.4 seconds, until a thread let the 400 MB
   go, and the program went on with one wait reported. `watchdog.rs` writes the `memoryWait`
   report.
-- `src-tauri/src/panics.rs` tests: a reply's work ends as it returns, its panic becomes its error,
+- `src-tauri/core/src/panics.rs` tests: a reply's work ends as it returns, its panic becomes its error,
   and a reply's work inside another's ends with its error while the outer goes on. In a process
   of its own with the app's hook, a panic in a reply's work ends that reply with its message and
   place and the process goes on, and so does a panic in blocking work the reply started, whose

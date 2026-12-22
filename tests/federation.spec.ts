@@ -252,50 +252,36 @@ async function host(
               localStorage.getItem('fixture-wsl') ?? '{"distributions":[],"warning":null}',
             );
           }
-          // This fixture's app hands its files over whole, as apps did before they opened them
-          // for the page to read in parts: it answers nothing when asked to open one.
-          if (command === 'open_workspace' || command === 'open_sync_state') return null;
-          if (command === 'load_workspace')
-            return JSON.parse(localStorage.getItem('fixture-workspace') ?? 'null');
-          if (command === 'save_workspace' || command === 'save_workspace_patch') {
+          // This fixture's app hands its files over whole, as the app does with a file of an
+          // earlier version, which it cannot take apart for the page to read in parts.
+          if (command === 'open_workspace')
+            return { whole: JSON.parse(localStorage.getItem('fixture-workspace') ?? 'null') };
+          if (command === 'stage_workspace_changes') return w.studioStage(args);
+          if (command === 'change_workspace') {
             if (w.holdAccountSave)
               await new Promise<void>((resolve) => (w.releaseAccountSave = resolve));
             if (w.failAccountSave) throw new Error('Synthetic account save failure');
-            if (command === 'save_workspace') {
-              localStorage.setItem('fixture-workspace', JSON.stringify(args.workspace));
-              return;
-            }
-            // The host completes a patch from its last write and asks for the whole workspace
-            // when it cannot, as src-tauri's save_workspace_patch does.
+            // The app applies the changes the window asks for to the chats it saved, and asks
+            // for chats whole when it cannot, as src-tauri/core/src/chats.rs does.
             const saved = JSON.parse(localStorage.getItem('fixture-workspace') ?? 'null');
-            const kept = new Map<string, unknown>(
-              (saved?.conversations ?? []).map((c: { id: string }) => [c.id, c]),
+            const { conversations } = w.studioChange(
+              new Map((saved?.conversations ?? []).map((c: { id: string }) => [c.id, c])),
+              args,
             );
-            const sent = new Map<string, unknown>(
-              args.upsert.map((c: { id: string }) => [c.id, c]),
-            );
-            const conversations = (args.order as string[]).map((id) => {
-              const conversation = sent.get(id) ?? kept.get(id);
-              if (!conversation)
-                throw new Error('The whole workspace is needed to save this change.');
-              sent.delete(id);
-              return conversation;
-            });
-            if (sent.size) throw new Error('The whole workspace is needed to save this change.');
             localStorage.setItem(
               'fixture-workspace',
               JSON.stringify({ ...args.index, conversations }),
             );
             return;
           }
-          if (command === 'load_sync_state')
-            return JSON.parse(localStorage.getItem('fixture-sync') ?? 'null');
+          if (command === 'open_sync_state')
+            return { whole: JSON.parse(localStorage.getItem('fixture-sync') ?? 'null') };
           if (command === 'save_sync_state') {
             const before = JSON.parse(localStorage.getItem('fixture-sync') ?? 'null');
             localStorage.setItem('fixture-sync', JSON.stringify(w.studioCheckpoint(before, args)));
             return;
           }
-          // This computer's own workflow store (src-tauri/src/workflow_files.rs).
+          // This computer's own workflow store (src-tauri/core/src/workflow_files.rs).
           if (command.startsWith('workflow_file_')) {
             const files: Record<string, string> = JSON.parse(
               localStorage.getItem('fixture-workflow-files') ?? '{}',
@@ -481,7 +467,10 @@ async function host(
             localStorage.setItem('fixture-run-connection', args.connectionId ?? '');
             let index = 0;
             const emit = (message: unknown) =>
-              callbacks.get(args.onEvent.id)?.({ message, index: index++ });
+              callbacks.get(args.onEvent.id)?.({
+                message: { events: [message], seq: index + 1 },
+                index: index++,
+              });
             emit({ kind: 'activity', text: `Running on ${identity.name}` });
             emit({
               kind: 'progress',

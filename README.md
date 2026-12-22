@@ -37,8 +37,9 @@ The built Windows executable is `src-tauri/target/release/agent-studio.exe`. The
 - Rich Markdown messages, tables, copy actions, and structured activity. Code blocks copy with one click, and shell blocks run in a console on the chat's computer, in its folder. See [copy and run in console](docs/CAPABILITIES.md#copy-and-run-in-console).
 - Agent/provider, model, and reasoning controls directly in every chat, plus optional chat instructions.
 - A new chat in a git repository starts on the branch you choose, or in a git worktree of its own, so several chats can work on one repository side by side. See [branches and worktrees](docs/WORKTREES.md).
+- Agents that start other chats themselves, such as a review by another model, an asset from another provider or work for an account with more room, shown under the chat that started them, which goes on with what they bring. See [chats agents start](docs/CAPABILITIES.md#chats-agents-start).
 - Reusable [input templates](docs/CAPABILITIES.md#input-templates) with custom fields, a message preview, and insertion into the composer for review before sending.
-- Last model remembered per provider; last reasoning level remembered independently per provider and model. New chats start with the agent and account you last chose, even after replying in older chats on another account.
+- New chats start with the agent, account, model and reasoning you last chose: the model per agent and the reasoning per model. Opening, replying in or changing other settings of an older chat never changes them.
 - A color for each account, on the Agent control, in its list and in Connections, so accounts with similar names differ at a glance; **Manage account** changes it. See [account colors](docs/CAPABILITIES.md#account-colors).
 - Optionally, new chats that start on the least used account of their agent, so several accounts are used evenly: **Settings → New chats**, off unless you turn it on, with a list of the accounts that take part. See [balancing new chats between accounts](docs/USAGE.md#balancing-new-chats-between-accounts).
 - Saved conversations with search, multi-turn context, retry, stop, and deletion.
@@ -99,14 +100,14 @@ message content blocks ← normalized events ← JSONL decoder
 
 - `src/lib/domain.ts`: versioned workspace schema, migration, per-chat settings, remembered choices, and content blocks.
 - `src/lib/components/ChoicePicker.svelte`: styled HTML selectors with keyboard navigation.
-- `src-tauri/src/models.rs`: CLI model discovery and supported reasoning levels.
+- `src-tauri/core/src/models.rs`: CLI model discovery and supported reasoning levels.
 - `src/lib/transport.ts`: desktop boundary; replace it with an authenticated backend transport to enable browser chat later.
 - `src/lib/components/MessageView.svelte`: HTML presentation; sanitized Markdown and structured status.
-- `src-tauri/src/providers.rs`: CLI detection, authentication launching, process arguments, input validation.
-- `src-tauri/src/protocol.rs`: provider JSONL to normalized text/activity/usage events.
-- `src-tauri/src/runner.rs`: streaming, deadlines, cancellation, and process cleanup.
-- `src-tauri/src/titles.rs`: bounded first-message title generation and the small-model policy.
-- `src-tauri/src/folder_icons.rs` and `src/lib/folder-icons.json`: folder icon choice from the shared icon catalog.
+- `src-tauri/core/src/providers.rs`: CLI detection, authentication launching, process arguments, input validation.
+- `src-tauri/core/src/protocol.rs`: provider JSONL to normalized text/activity/usage events.
+- `src-tauri/core/src/runner.rs`: streaming, deadlines, cancellation, and process cleanup.
+- `src-tauri/core/src/titles.rs`: bounded first-message title generation and the small-model policy.
+- `src-tauri/core/src/folder_icons.rs` and `src/lib/folder-icons.json`: folder icon choice from the shared icon catalog.
 - `src/lib/account-colors.ts` and `src/lib/components/AccountMark.svelte`: each account's color, how accounts take one, and how devices agree on it.
 - `src/lib/account-balance.ts`: which account a new chat starts on when new chats are balanced between accounts.
 
@@ -120,7 +121,7 @@ Prerequisites: Node.js, Rust, and the [Tauri platform prerequisites](https://v2.
 
 ```powershell
 npm run verify
-cargo fmt --manifest-path src-tauri/Cargo.toml --check
+cargo fmt --manifest-path src-tauri/Cargo.toml --all --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml
 npm run tauri build -- --bundles nsis --no-sign

@@ -43,7 +43,7 @@
     <ol id="changelog-releases" class="releases" aria-labelledby="changelog-heading">
       {#each shown as release (release.version)}
         <li>
-          <details open={release.version === expanded}>
+          <details bind:open={() => release.version === expanded, () => {}}>
             <summary>
               <ChevronRight size={13} class="disclosure" aria-hidden="true" />
               <span class="release-version">{release.version}</span>

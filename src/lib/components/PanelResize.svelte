@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { deviceStorage } from '$lib/device-storage';
 
   // The divider of a panel, which remembers its width on this device: the left edge of a panel on
   // the right, or the right edge of one on the left, such as a workflow's chat. As a gutter it is
@@ -76,7 +77,7 @@
 
   onMount(() => {
     try {
-      const saved = Number(localStorage.getItem(storageKey));
+      const saved = Number(deviceStorage()?.getItem(storageKey));
       if (proportional ? saved > 0 && saved < 1 : Number.isFinite(saved) && saved >= minWidth)
         preferred = saved;
     } catch {
@@ -85,8 +86,8 @@
   });
   function save() {
     try {
-      if (preferred === undefined) localStorage.removeItem(storageKey);
-      else localStorage.setItem(storageKey, String(preferred));
+      if (preferred === undefined) deviceStorage()?.removeItem(storageKey);
+      else deviceStorage()?.setItem(storageKey, String(preferred));
     } catch {
       // Resizing still works for this session.
     }

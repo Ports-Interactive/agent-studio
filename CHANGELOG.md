@@ -5,6 +5,42 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [automatic updates](docs/UPDATES.md#publishing-a-release).
 
+## 1.5.10 - 2026-12-21
+
+### Added
+
+- Agents start chats of their own, on any agent, account, model, computer or folder, shown as
+  sub-chats under the chat that started them, and hear everything those chats write for them.
+  Settings → Appearance chooses which sub-chats lie under sidebar rows, and they fold away with a
+  chevron
+- What works for a chat or a workflow lies under its row in the sidebar, and the Workflow tab counts
+  the runs chats start in the background
+- Agents pause, resume and stop workflows themselves, instead of asking you to press the buttons
+- A draft's images show on every device, and stay attached when the app closes and opens again
+
+### Changed
+
+- The app itself, rather than its window, now saves the chats, syncs them with the relay, records
+  each reply, sends your messages and the queued ones, goes on after usage limits, answers your
+  other devices and runs workflows, so all of it carries on while the window is hidden, reloads or
+  is rebuilt
+- This device's settings are kept in the app's data folder, so a fresh WebView2 profile loses none
+- A server runs without a window, a webview or a display
+- A /compact reply is one quiet row, and the context meter shows what a compaction left
+
+### Fixed
+
+- An image opened while a chat replies no longer freezes the window
+- A reply goes on showing its work after its window is built again, where a long Codex reply could
+  show the same two running rows for hours
+- A long line of code or a wide table in a reply being written scrolls in its own box instead of
+  widening the whole reply
+- New chats keep the model and reasoning you last chose, not those of chats you opened since
+- A workflow run's chats no longer show among yours after the window loads again
+- A native Claude workflow's agents at work read Running instead of Unknown
+- A call Claude Code holds back says it waits, and counts only its own time
+- A tap on an iPhone with iOS 27 chooses from a dropdown again
+
 ## 1.5.9 - 2026-12-17
 
 ### Added

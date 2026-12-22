@@ -4,7 +4,7 @@ import { mockDesktop } from './desktop-helper';
 // A message another chat's agent sent a chat whose reply had ended reached the chat's parked CLI,
 // which answered it in a turn nobody saw (2026-12-07: "neither saw on the receiving chat that
 // they received a message, only that they sent one back"). That turn is now a reply of the chat,
-// below the message (src-tauri/src/peer_replies.rs, src/lib/peer-replies.ts).
+// below the message (src-tauri/core/src/peer_replies.rs, src/lib/peer-replies.ts).
 
 const saved = (page: Page) =>
   page.evaluate(() => JSON.parse(localStorage.getItem('test-workspace') ?? 'null'));

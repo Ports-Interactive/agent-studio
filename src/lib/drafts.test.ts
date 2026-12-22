@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   clearedKept,
+  draftImageHashes,
   draftKey,
   hasDraft,
   knownAt,
+  mergeDraftImages,
   mergeDrafts,
   mergeSavedDrafts,
   nextStamp,
@@ -18,12 +20,13 @@ import {
   savedScratch,
   scratchIdOf,
   scratchTitle,
+  sentDraft,
   type Draft,
   type DraftChange,
   type SavedDraft,
   type SavedScratch,
 } from './drafts';
-import type { DraftImage } from './images';
+import { storedImage, type DraftImage, type StoredImage } from './images';
 import { locationKey } from './locations';
 import type { Mention } from './mentions';
 
@@ -92,9 +95,10 @@ describe('composer drafts', () => {
     expect(scratchTitle(draft(''))).toBe('');
   });
 
-  it('saves text and current mention identity without images', () => {
+  it('saves text, current mention identity and references to its images', () => {
+    const screen = image('screen.png');
     const value = draft(`Review ${file.token} with ${app.token}`, {
-      images: [image('screen.png')],
+      images: [screen],
       mentions: [file, app, { ...file, token: '@gone.ts', name: 'gone.ts' }],
       staleMentions: ['$old-app', '$old-app', '@removed.ts'],
       mentionScope: 'scope',
@@ -103,6 +107,8 @@ describe('composer drafts', () => {
     expect(savedDraft('chat:a', value)).toEqual({
       key: 'chat:a',
       text: value.text,
+      // Its bytes are kept apart.
+      images: [storedImage(screen)],
       mentions: [file, app],
       staleMentions: ['$old-app'],
       mentionScope: 'scope',
@@ -111,7 +117,15 @@ describe('composer drafts', () => {
     expect(savedDraft('chat:a', draft('Plain', { mentionScope: 'scope' }))).toEqual(
       saved('chat:a', 'Plain', 1000),
     );
-    expect(savedDraft('chat:a', draft('', { images: [image('only.png')] }))).toBeUndefined();
+    // A draft of images alone is one too.
+    const only = draft('', { images: [screen, image('only.png')] });
+    expect(savedDraft('chat:a', only)).toEqual({
+      key: 'chat:a',
+      text: '',
+      images: only.images.map(storedImage),
+      updatedAt: 1000,
+    });
+    expect(savedDraft('chat:a', { ...only, images: [] })).toBeUndefined();
     expect(savedDraft('chat:a', undefined)).toBeUndefined();
     expect(savedDraft('chat:a', draft('x'.repeat(500_000)))?.text).toHaveLength(500_000);
     expect(savedDraft('other:a', draft('Unknown key'))).toBeUndefined();
@@ -126,7 +140,38 @@ describe('composer drafts', () => {
     expect(savedDraft('chat:a', draft('Plain'), place)).toEqual(saved('chat:a', 'Plain', 1000));
   });
 
-  it('reads saved drafts leniently and restores them without images', () => {
+  it('restores drafts with the images this device keeps, by reference', () => {
+    const [one, two] = ['one.png', 'two.png'].map(image);
+    const chat = savedDraft('chat:a', draft('Look at these', { images: [one, two] }))!;
+    const alone = savedDraft('scratch:b', draft('', { images: [two], updatedAt: 900 }))!;
+    const copy = JSON.parse(JSON.stringify(savedDraftsFile([chat, alone])));
+    const read = readSavedDrafts(copy);
+    expect(restoredDraft(read.get('chat:a')!)).toEqual(
+      draft('Look at these', { images: [one, two].map(storedImage) }),
+    );
+    const back = restoredDraft(read.get('scratch:b')!);
+    expect(back).toEqual(draft('', { images: [storedImage(two)], updatedAt: 900 }));
+    expect(scratchTitle(back)).toBe('Image conversation');
+    // As it was saved, so nothing is written or sent again when its chat opens.
+    expect(sameDraft(draft('', { images: [two] }), back)).toBe(true);
+    expect(savedDraft('scratch:b', back)).toEqual(alone);
+    expect([...draftImageHashes(read.values())]).toEqual([one.hash]);
+    // One that cannot be read takes neither the text nor the others with it.
+    const damaged = { ...chat, images: [{ ...storedImage(one), hash: '../one' }, storedImage(two)] };
+    const lenient = readSavedDrafts({
+      version: 1,
+      drafts: [
+        damaged,
+        { ...chat, key: 'chat:c', images: 'none' },
+        { ...alone, key: 'chat:d', images: [{}] },
+      ],
+    });
+    expect(lenient.get('chat:a')).toEqual({ ...chat, images: [storedImage(two)] });
+    expect(lenient.get('chat:c')).toEqual({ ...chat, key: 'chat:c', images: undefined });
+    expect(lenient.has('chat:d')).toBe(false);
+  });
+
+  it('reads saved drafts leniently', () => {
     expect(readSavedDrafts(null).size).toBe(0);
     expect(readSavedDrafts({ version: 2, drafts: [saved('chat:a', 'Later format', 1)] }).size).toBe(
       0,
@@ -318,6 +363,56 @@ describe('composer drafts', () => {
     expect(nextStamp(-1, 100)).toBe(100);
     // A device whose clock is behind still writes after what it received.
     expect(nextStamp(500, 100)).toBe(501);
+  });
+
+  it('sends and reads the images of drafts, and tells none from no word of them', () => {
+    const chat = draftKey.chat(crypto.randomUUID());
+    const scratch = draftKey.scratch(crypto.randomUUID());
+    const images = ['a.png', 'b.png'].map((name) => storedImage(image(name)));
+    const through = (entry: Parameters<typeof sentDraft>[0]) =>
+      readDraftEntries([JSON.parse(JSON.stringify(sentDraft(entry)))])[0];
+    const told = [
+      { ...saved(chat, 'Look', 5), images },
+      { ...saved(chat, 'Look', 6), images: [] },
+      { key: chat, updatedAt: 7, cleared: true as const, images: [] },
+      { ...saved(scratch, '', 8), images, scratch: place },
+      // From an app that knows of none.
+      saved(chat, 'Look', 9),
+      { key: chat, updatedAt: 10, cleared: true as const },
+    ];
+    for (const entry of told) {
+      expect(through(entry)).toEqual(entry);
+      expect('images' in through(entry)).toBe('images' in entry);
+    }
+    // One of images alone is cleared to such an app, which then reads it as it always did.
+    expect(sentDraft(told[3])).toEqual({
+      key: scratch,
+      updatedAt: 8,
+      cleared: true,
+      images,
+      scratch: place,
+    });
+    // An image that cannot be read takes neither the text nor the others with it.
+    const odd = { ...told[0], images: [{ ...images[0], mediaType: 'image/later' }, images[1]] };
+    expect(readDraftEntries([odd])).toEqual([{ ...told[0], images: [images[1]] }]);
+  });
+
+  it('puts the images two devices attached together, without those either removed', () => {
+    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((name) => storedImage(image(name)));
+    const merge = (both: StoredImage[] | undefined, theirs: StoredImage[], mine: StoredImage[]) => {
+      const before = both?.map((image) => image.id);
+      return mergeDraftImages(before, theirs, mine).map((image) => image.name);
+    };
+    expect(merge([], [a], [b])).toEqual(['a', 'b']);
+    expect(merge([a], [a, c], [a, d])).toEqual(['a', 'c', 'd']);
+    // Removed on one side, or sent there.
+    expect(merge([a, b], [b], [a, b])).toEqual(['b']);
+    expect(merge([a, b], [a, b], [a])).toEqual(['a']);
+    expect(merge([a, b], [], [a, b, c])).toEqual(['c']);
+    expect(merge([a, b], [a, c], [b, d])).toEqual(['c', 'd']);
+    // Where this device no longer knows what both had, none is lost.
+    expect(merge(undefined, [a], [b])).toEqual(['a', 'b']);
+    expect(merge(undefined, [a, b], [b, c])).toEqual(['a', 'b', 'c']);
   });
 
   it('puts together what two devices made of a draft before either saw the other’s', () => {

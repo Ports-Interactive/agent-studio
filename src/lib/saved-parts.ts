@@ -9,7 +9,7 @@
  * workspace filled that memory during its first save, the window loaded again, and the next page did
  * the same, in a loop (docs/DIAGNOSTICS.md).
  *
- * So the app hands a file over opened (src-tauri/src/parts.rs): everything but its
+ * So the app hands a file over opened (src-tauri/core/src/parts.rs): everything but its
  * conversations, with the id and size of each, which the page then reads in lists of about
  * `partBudget` bytes. A save that carries more than one such list sends them ahead, each in a
  * call of its own, under a name its last call gives. Nothing here is a limit: a conversation
@@ -36,7 +36,7 @@ export type OpenedParts = {
   read: number;
   /** How many conversations were lost from the disk. */
   lost?: number;
-  /** Whether the app reads conversations light on request (src-tauri/src/light.rs). */
+  /** Whether the app reads conversations light on request (src-tauri/core/src/light.rs). */
   light?: boolean;
 };
 
@@ -92,7 +92,7 @@ export type ChatChunk = { chats: Conversation[]; list: JsonPart[]; bytes: number
 const encoder = new TextEncoder();
 
 /** A conversation's JSON as bytes written now and kept nowhere. */
-function writtenOnce(conversation: Conversation): Uint8Array[] {
+export function writtenOnce(conversation: Conversation): Uint8Array[] {
   const parts: Uint8Array[] = [];
   const text = (part: string) => parts.push(encoder.encode(part));
   // Its other fields, then its messages one at a time: a conversation runs to tens of megabytes.
@@ -142,15 +142,15 @@ export function* chatChunks(
 }
 
 /**
- * Sends lists of conversations ahead of the call that names them, when one call cannot carry
- * them all: `ahead` sends one list. With at most one list nothing goes ahead, and that list
- * comes back for the caller to send with its own call.
+ * Sends lists of conversations, or of their changes, ahead of the call that names them, when one
+ * call cannot carry them all: `ahead` sends one list. With at most one list nothing goes ahead,
+ * and that list comes back for the caller to send with its own call.
  */
-export async function sendAhead(
-  chunks: Iterable<ChatChunk>,
-  ahead: (chunk: ChatChunk) => Promise<unknown>,
-): Promise<{ ahead: true } | { ahead: false; only: ChatChunk | undefined }> {
-  let held: ChatChunk | undefined;
+export async function sendAhead<Chunk>(
+  chunks: Iterable<Chunk>,
+  ahead: (chunk: Chunk) => Promise<unknown>,
+): Promise<{ ahead: true } | { ahead: false; only: Chunk | undefined }> {
+  let held: Chunk | undefined;
   let sent = false;
   for (const chunk of chunks) {
     if (held) {

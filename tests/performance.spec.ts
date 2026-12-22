@@ -80,7 +80,7 @@ async function desktop(page: Page) {
           const bytes = args instanceof Uint8Array;
           args = w.studioCallArguments(command, args);
           if (
-            command === 'save_workspace_patch' ||
+            command === 'change_workspace' ||
             command === 'save_sync_state' ||
             (command === 'relay_request' && args.path === 'v1/state/patch')
           )
@@ -88,36 +88,27 @@ async function desktop(page: Page) {
           switch (command) {
             case 'get_installation':
               return installation;
-            case 'load_workspace':
-              return w.savedWorkspace();
-            case 'save_workspace':
-              // Native saves serialize the workspace through IPC.
-              JSON.stringify(args.workspace);
-              w.saved = args.workspace;
-              w.saves.workspace++;
-              return;
-            case 'save_workspace_patch': {
-              // A patch serializes only the conversations it carries, as the host's does.
+            case 'open_workspace':
+              return { whole: await w.savedWorkspace() };
+            case 'stage_workspace_changes':
+              return w.studioStage(args);
+            case 'change_workspace': {
+              // A change serializes only what it carries, as the app's does.
               JSON.stringify(args.index);
-              JSON.stringify(args.upsert);
+              JSON.stringify(args.changes);
               const kept = new Map((w.saved?.conversations ?? []).map((c: any) => [c.id, c]));
-              const sent = new Map(args.upsert.map((c: any) => [c.id, c]));
-              const conversations = args.order.map((id: string) => {
-                const conversation = sent.get(id) ?? kept.get(id);
-                if (!conversation)
-                  throw new Error('The whole workspace is needed to save this change.');
-                sent.delete(id);
-                return conversation;
-              });
-              if (sent.size) throw new Error('The whole workspace is needed to save this change.');
+              const { conversations } = w.studioChange(kept, args);
               w.saved = { ...args.index, conversations };
               w.saves.workspace++;
               w.saves.patched = (w.saves.patched ?? 0) + 1;
-              w.saves.sentChats = (w.saves.sentChats ?? 0) + args.upsert.length;
+              w.saves.sentChats = (w.saves.sentChats ?? 0) + args.changes.length;
+              // Whole conversations, which a change of one already sent carries no longer.
+              w.saves.wholeChats =
+                (w.saves.wholeChats ?? 0) + args.changes.filter((c: any) => c.whole).length;
               return;
             }
-            case 'load_sync_state':
-              return sync;
+            case 'open_sync_state':
+              return { whole: sync };
             case 'save_sync_state':
               w.checkpoints.push(args);
               sync = w.studioCheckpoint(sync, args);
@@ -175,7 +166,10 @@ async function desktop(page: Page) {
               const channel = args.onEvent.id;
               let index = 0;
               const emit = (message: unknown) =>
-                callbacks.get(channel)?.({ message, index: index++ });
+                callbacks.get(channel)?.({
+                  message: { events: [message], seq: index + 1 },
+                  index: index++,
+                });
               emit({ kind: 'activity', text: 'Working' });
               // `textOnly` streams answer text alone, as a reply's final answer does.
               w.streamReply = async (events: number, everyMs: number, textOnly = false) => {
@@ -684,6 +678,11 @@ test('sending a message saves and syncs only its conversation', async ({ page })
     expect(host.uploaded, 'Conversations per upload after sending').toEqual(
       host.uploaded.map(() => 1),
     );
+    // The app took what changed in it: only a first change, if any, carried it whole.
+    expect(
+      after.wholeChats - (before.wholeChats ?? 0),
+      'Whole conversations asked for after sending',
+    ).toBeLessThanOrEqual(1);
     // Each save and upload went to the app as bytes, without writing the conversation as text.
     const carried = await page.evaluate(() => (window as any).carried as { bytes: boolean }[]);
     expect(carried.length, 'Saves and uploads after sending').toBeGreaterThan(0);

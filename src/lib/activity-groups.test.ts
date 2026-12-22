@@ -12,6 +12,8 @@ import {
   liveGroupItems,
   liveMemory,
   replyParts,
+  runningForms,
+  waitingVerb,
   type LiveGroupItem,
 } from './activity-groups';
 import { applyRunEvent, type ToolActivity } from './activity';
@@ -566,7 +568,7 @@ describe('activity groups', () => {
   });
 
   it('names messages between chats on this computer by who sent them and who they went to', () => {
-    // src-tauri/src/reservations.rs: a reply that read another chat's message shows it.
+    // src-tauri/core/src/reservations.rs: a reply that read another chat's message shows it.
     const received = tool('studio-message:ui:1', {
       name: 'Message from another chat',
       operation: 'receivedMessage',
@@ -599,7 +601,7 @@ describe('activity groups', () => {
   });
 
   it('says a reply waits for a workflow run it started, and what its other workflow calls did', () => {
-    // src-tauri/src/protocol/activity.rs names Agent Studio's workflow calls.
+    // src-tauri/core/src/protocol/activity.rs names Agent Studio's workflow calls.
     const wait = tool('wait', { name: 'Wait for a workflow run', operation: 'workflowWait' });
     expect(liveAction(wait, 'running')).toEqual({
       icon: 'workflow',
@@ -979,6 +981,37 @@ describe('activity groups', () => {
       verb: 'Started in the background',
       target: 'npm run dev',
     });
+  });
+
+  it('says a call Claude Code holds back waits, in a form for every running one', () => {
+    const image = tool('shot', {
+      name: 'View image',
+      operation: 'viewImage',
+      path: '/repo/review/s2.jpg',
+      status: 'running',
+      waiting: true,
+    });
+    expect(liveAction(image, 'running', { folder: '/repo' })).toMatchObject({
+      verb: 'Waiting to view',
+      target: 'review/s2.jpg',
+    });
+    // Once it ended, or its reply did, it reads as any other call.
+    expect(liveAction({ ...image, status: 'complete' }, 'complete').verb).toBe('Viewed');
+    expect(liveAction(image, 'unknown').verb).toBe('Image');
+    const command = tool('build', {
+      name: 'Run command',
+      commandRun: true,
+      operation: 'command',
+      command: 'cargo build',
+      status: 'running',
+      waiting: true,
+    });
+    expect(liveAction(command, 'running').verb).toBe('Waiting to run');
+    for (const form of runningForms()) {
+      const waiting = waitingVerb(form);
+      expect(waiting, form).toMatch(/^Waiting /);
+      if (!form.startsWith('Waiting')) expect(waiting, form).toMatch(/^Waiting to [a-z]/);
+    }
   });
 
   it('keeps a sub-agent’s own outcome apart from the calls it made', () => {

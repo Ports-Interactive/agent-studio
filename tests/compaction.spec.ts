@@ -5,7 +5,7 @@ import { chooseTestFolder } from './folder-helper';
 async function finish(page: Page, compact = false) {
   await page.evaluate((compact) => {
     const w = window as any;
-    if (compact)
+    if (compact) {
       w.emitCapability({
         kind: 'compaction',
         compaction: {
@@ -17,6 +17,16 @@ async function finish(page: Page, compact = false) {
           postTokens: 6000,
         },
       });
+      // What the compacted context holds, as the CLI counts it once the reply asks.
+      w.emitCapability({
+        kind: 'usage',
+        revision: 1,
+        scope: 'reply',
+        contextInput: 21130,
+        compactWindow: 400000,
+        compactAt: 367000,
+      });
+    }
     w.emitCapability({ kind: 'text', text: compact ? 'Context compacted.' : 'Ready' });
     w.finishCapabilities('complete');
   }, compact);
@@ -45,9 +55,12 @@ test('manual compaction preserves the draft, shows progress, and survives reload
   await page.getByRole('button', { name: /Show context usage details/ }).click();
   await page.getByRole('button', { name: 'Compact context', exact: true }).click();
   await expect(input).toHaveValue('Keep my draft');
+  // A /compact reply is one row, with no heading, answer or footer of its own (requested
+  // 2026-12-20), and the user's reads in the accent of a reply at work while it runs.
+  const row = page.getByLabel('Context compaction');
   await expect(page.locator('.message').last()).toContainText('Compacting context');
-  const compacting = await tokenColor(page, '--text-muted');
-  await expect(page.locator('.live-label')).toHaveCSS('color', compacting);
+  await expect(row).toHaveCSS('color', await tokenColor(page, '--accent-text'));
+  await expect(page.locator('.message').last().locator('.message-heading')).toHaveCount(0);
   const request = await page.evaluate(() => JSON.parse(localStorage.getItem('test-last-request')!));
   expect(request.compact).toBe(true);
   expect(request.messages.at(-1).text).toBe('/compact');
@@ -60,8 +73,17 @@ test('manual compaction preserves the draft, shows progress, and survives reload
   await expect(page.getByLabel('Context compaction')).toContainText('Compacting context');
   await expect(page.getByRole('button', { name: 'Compact context', exact: true })).toBeDisabled();
   await finish(page, true);
-  await expect(page.getByLabel('Context compaction')).toContainText(
-    '90,000 tokens before → 6,000 after',
+  // The context it compacted and what that left, as the meter counts them: never the summary's
+  // size alone, which Claude reports as postTokens.
+  await expect(row).toHaveText('Context compacted · 90K → 21.1K tokens');
+  await expect(row).toHaveCSS('color', await tokenColor(page, '--text-muted'));
+  await expect(row).toHaveAttribute('title', /90,000 tokens before, 21,130 after/);
+  const reply = page.locator('.message').last();
+  for (const part of ['.message-heading', '.tool-activity', '.prose', '.message-actions'])
+    await expect(reply.locator(part)).toHaveCount(0);
+  // The meter shows the context after the compaction rather than nothing until the next message.
+  await expect(page.getByRole('button', { name: /Show context usage details/ })).toContainText(
+    '21.1K / 400K',
   );
   await page.screenshot({ path: 'artifacts/compaction/browser-desktop.png' });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -155,7 +177,7 @@ for (const mobile of [false, true])
       compaction: { id: 'compaction-1', revision, status, trigger: 'auto', ...sizes },
     });
     const marker = page.getByLabel('Context compaction');
-    const compacted = 'Context compacted automatically · 967,265 tokens before → 8,081 after';
+    const compacted = 'Context compacted automatically · 967.3K tokens';
     await emit({ kind: 'progress', id: 'plan', revision: 1, text: 'I will read the importer.' });
     await emit(tool('read1', 'read', 'Read', { path: '/fixture/importer.ts' }));
     await emit(tool('read2', 'read', 'Read', { path: '/fixture/rows.ts' }));
@@ -164,12 +186,10 @@ for (const mobile of [false, true])
     await expect(marker).toHaveText('Compacting context…');
     await expect(marker.locator('.spinning')).toHaveCount(1);
     await expect(page.locator('.live-label')).toHaveText('Compacting context');
-    // It reads in muted grey, apart from the accent of a reply that responds (requested
-    // 2026-12-16: "a different color for automatic compaction rather than green", then grey).
-    const compacting = await tokenColor(page, '--text-muted');
+    // A reply compacting its context is at work, in the accent (requested 2026-12-20: "make the
+    // "live" compact back to green, only the auto idle compaction should be gray").
     const accent = await tokenColor(page, '--accent-text');
-    expect(compacting).not.toBe(accent);
-    await expect(page.locator('.live-label')).toHaveCSS('color', compacting);
+    await expect(page.locator('.live-label')).toHaveCSS('color', accent);
     await expect(page.locator('.activity-group > summary')).toHaveText('Read 2 files');
     await expect(page.locator('.live-row')).toHaveCount(0);
     await emit(compaction(2, 'complete', { preTokens: 967265, postTokens: 8081 }));
@@ -204,7 +224,8 @@ for (const mobile of [false, true])
       'The importer is refactored.',
     );
     await expect(marker).toHaveCount(0);
-    await expect(reply.locator('.compaction-history')).toHaveCount(0);
+    // Only a /compact reply is a row of its own.
+    await expect(reply.locator('.compaction-row')).toHaveCount(0);
     const sequence = () =>
       reply
         .locator('.activity-timeline')
@@ -266,5 +287,5 @@ for (const mobile of [false, true])
       'Read 2 files, edited 1 file, and ran 1 command',
       compacted,
     ]);
-    await expect(reply.locator('.compaction-history')).toHaveCount(0);
+    await expect(reply.locator('.compaction-row')).toHaveCount(0);
   });

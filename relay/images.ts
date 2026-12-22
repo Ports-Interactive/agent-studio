@@ -19,6 +19,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
   writeSync,
 } from 'node:fs';
@@ -142,7 +143,20 @@ export function imageStore(directory: string, now = Date.now) {
       }
     }
   }
-  return { root, has, keep, read, receive, prune };
+  /**
+   * Counts images as uploaded now, once what named them no longer does: what names them next, such
+   * as the message a draft was sent as, may still be on its way.
+   */
+  function renew(hashes: Iterable<string>) {
+    const time = new Date(now());
+    for (const hash of hashes)
+      try {
+        utimesSync(path(hash), time, time);
+      } catch {
+        /* Not here any more. */
+      }
+  }
+  return { root, has, keep, read, receive, prune, renew };
 }
 export type ImageStore = ReturnType<typeof imageStore>;
 
@@ -234,13 +248,16 @@ function inlineList(images: ImageList, store: ImageStore) {
     } satisfies Inline;
   });
 }
-/** The hashes messages refer to, which the store keeps. */
-export function referencedImages(conversations: Conversations, runs: Messages[] = []): Set<string> {
+/** The hashes messages and drafts refer to, which the store keeps. */
+export function referencedImages(
+  conversations: Conversations,
+  others: Messages[] = [],
+): Set<string> {
   const hashes = new Set<string>();
   const add = (images: ImageList) => {
     for (const image of images) if (isStored(image)) hashes.add(image.hash);
   };
   for (const images of imageLists(conversations)) add(images);
-  for (const messages of runs) for (const message of messages) add(message.images ?? []);
+  for (const messages of others) for (const message of messages) add(message.images ?? []);
   return hashes;
 }

@@ -88,9 +88,9 @@ test('create, fill, preview and insert preserve the draft and attachments withou
     .poll(() => page.evaluate(() => localStorage.getItem('test-drafts')))
     .toContain('Review Login flow');
   await page.reload();
-  // The unsent text returns after a restart; attached images stay only while the app is open.
+  // The unsent message returns after a restart, with its image.
   await expect(input).toHaveValue(result);
-  await expect(page.getByRole('button', { name: /Remove pixel.png/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Remove pixel.png/ })).toBeVisible();
   await page.getByRole('button', { name: 'Templates', exact: true }).click();
   await page.getByRole('button', { name: 'Edit Review a change' }).click();
   await page.getByLabel('Template name').fill('Explain a topic');
@@ -168,10 +168,7 @@ test('validation, save failure recovery and inputs of any length keep user input
     const bridge = (window as any).__TAURI_INTERNALS__;
     const invoke = bridge.invoke;
     bridge.invoke = (command: string, args: unknown) => {
-      if (
-        (command === 'save_workspace' || command === 'save_workspace_patch') &&
-        (window as any).failTemplateSave
-      )
+      if (command === 'change_workspace' && (window as any).failTemplateSave)
         return Promise.reject('Synthetic disk failure');
       return invoke(command, args);
     };

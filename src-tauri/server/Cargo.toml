@@ -1,0 +1,20 @@
+[package]
+name = "agent-studio-server"
+version.workspace = true
+description = "Agent Studio as a server, with no window"
+authors = ["Vinicius Portela <vinicius.portela.stm@gmail.com>"]
+edition = "2021"
+
+# The app's core alone, built without Tauri (docs/RUST-MIGRATION.md, ticket 8): a server runs it
+# with neither a webview nor a display.
+
+[[bin]]
+name = "agent-studio-server"
+path = "src/main.rs"
+
+[dependencies]
+agent-studio-core = { path = "../core" }
+
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"

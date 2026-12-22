@@ -69,9 +69,9 @@ test('a downloaded update waits for local replies, then saves before restarting 
     .poll(() => page.evaluate(() => localStorage.getItem('test-app-update-installed')))
     .toBe('true');
   const order = (await commands()).filter((command) =>
-    ['save_workspace', 'install_app_update'].includes(command),
+    ['change_workspace', 'install_app_update'].includes(command),
   );
-  expect(order.slice(-2)).toEqual(['save_workspace', 'install_app_update']);
+  expect(order.slice(-2)).toEqual(['change_workspace', 'install_app_update']);
 });
 
 test('a refused restart keeps the app open and explains why', async ({ page }) => {

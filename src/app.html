@@ -15,16 +15,37 @@
     />
     <script>
       // This device's background until the app has loaded, so that no other theme's shows first.
-      // src/lib/appearance.svelte.ts keeps what this reads and takes over from it.
+      // src/lib/appearance.svelte.ts keeps what this reads and takes over from it, where
+      // src/lib/device-storage.ts keeps it: what the desktop app handed its page, which a reload
+      // of the window finds in the session's storage, or else the browser's own storage.
       (() => {
         let light = false;
         let look;
         try {
-          const mode = localStorage.getItem('agent-studio.theme');
+          const texts = (value) =>
+            !!value &&
+            typeof value === 'object' &&
+            !Array.isArray(value) &&
+            Object.values(value).every((each) => typeof each === 'string');
+          const handed = window.__AGENT_STUDIO_SETTINGS__;
+          let values = handed ? handed.values : null;
+          if (handed) {
+            let reloaded;
+            try {
+              const saved = sessionStorage.getItem('agent-studio.device-settings');
+              reloaded = JSON.parse(saved ?? 'null');
+            } catch {
+              // What the app handed over stands.
+            }
+            const valid = reloaded && texts(reloaded.values);
+            if (valid && (!('copy' in reloaded) || texts(reloaded.copy))) values = reloaded.values;
+          }
+          const read = (key) => (values ? (values[key] ?? null) : localStorage.getItem(key));
+          const mode = read('agent-studio.theme');
           light =
             mode === 'light' ||
             (mode === 'system' && matchMedia('(prefers-color-scheme: light)').matches);
-          const looks = JSON.parse(localStorage.getItem('agent-studio.opening-looks') ?? '{}');
+          const looks = JSON.parse(read('agent-studio.opening-looks') ?? '{}');
           look = looks[light ? 'light' : 'dark'];
         } catch {
           // Storage can be unavailable in private windows.

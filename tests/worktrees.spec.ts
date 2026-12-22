@@ -710,6 +710,58 @@ test('chats that share a worktree keep it until the last of them is deleted', as
   ]);
 });
 
+test('a chat its agent starts works in its worktree, which goes with the two', async ({ page }) => {
+  await open(page);
+  await startApart(page, 'Fix the parser');
+  await composer(page).fill('Have it reviewed.');
+  await send(page).click();
+  await expect.poll(async () => (await requests(page)).length).toBe(2);
+  const mine = (await requests(page))[1];
+  await page.evaluate((call) => (window as any).emitTauriEvent('studio-workflow-call', call), {
+    id: crypto.randomUUID(),
+    runId: mine.runId,
+    conversationId: mine.conversationId,
+    connectionId: null,
+    tool: 'chat_start',
+    input: { title: 'Review of the diff', message: 'Review the diff.' },
+    mission: null,
+  });
+  await expect.poll(async () => (await requests(page)).length).toBe(3);
+  const review = (await requests(page))[2];
+  expect(review.location?.path).toBe(mine.location?.path);
+  const chats = (await saved(page)).conversations as any[];
+  const of = (id: string) => chats.find((c) => c.id === id);
+  expect(of(review.conversationId).worktree).toEqual(of(mine.conversationId).worktree);
+  await page.evaluate((runId) => (window as any).capabilityRuns[runId].finish('cancelled'), review.runId);
+  await finish(page, mine.runId);
+  const sub = page.locator('#conversation-panel-active .subchat-item');
+  await expect(sub.locator('.conversation-running')).toHaveCount(0);
+  await expect(rows(page).first().locator('.conversation-running')).toHaveCount(0);
+  const dialog = page.getByRole('alertdialog');
+  const confirm = dialog.getByRole('button', { name: 'Delete conversation', exact: true });
+  const remove = async (row: ReturnType<typeof rows>) => {
+    await row.first().click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Delete conversation', exact: true }).click();
+  };
+  // By itself the started one leaves the worktree to the other.
+  await remove(sub);
+  await expect(dialog).not.toContainText('worktree');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  // The two take it along, with the work it holds named first.
+  await keep(page, 'test-held', { files: 3, commits: 0, kept: false });
+  await remove(rows(page));
+  await expect(dialog).toContainText('Its sub-chat goes with it.');
+  await expect(dialog).toContainText('Its worktree will be removed, with 3 uncommitted files.');
+  await confirm.click();
+  await expect(rows(page)).toHaveCount(0);
+  await expect.poll(async () => (await calls(page, 'remove')).length).toBe(1);
+  expect((await calls(page, 'remove'))[0]).toMatchObject({
+    id: mine.conversationId,
+    discard: true,
+    forget: true,
+  });
+});
+
 test('a worktree is removed while its chat stays', async ({ page }) => {
   await open(page);
   await startApart(page, 'Fix the parser');

@@ -1,0 +1,180 @@
+//! This computer: its background work and reservations, what its CPU, memory and GPU do, its desktop
+//! alerts, Shut down when chats finish, the workflows it runs and their files, and what this device
+//! keeps of its interface.
+use super::{arguments, entries, json, Answer, Call, Entry};
+use crate::{
+    background_work, device_settings, notifications, panics, reservations, resources, shutdown,
+    workflow_files, workflows, App,
+};
+use std::sync::Arc;
+
+pub(super) const CALLS: &[Entry] = entries![
+    Reads background_work,
+    Reads pc_state,
+    Reads pc_history,
+    Reads resource_usage,
+    Reads pc_settings,
+    Reads set_pc_settings,
+    Reads desktop_notification_settings,
+    Reads set_desktop_notifications,
+    Reads desktop_notification,
+    Reads shutdown_watch,
+    Acts set_shutdown_watch,
+    Acts shut_down_computer,
+    Reads workflow_store,
+    Reads workflows_state,
+    Reads workflow_file_read,
+    Acts workflow_file_write,
+    Acts workflow_file_remove,
+    Reads workflow_file_names,
+    Acts change_device_settings,
+];
+
+async fn background_work(app: App, _call: Call) -> Result<Answer, String> {
+    json(Ok(app.state::<background_work::Registry>().snapshots()))
+}
+
+fn broker(app: &App) -> Option<Arc<reservations::Broker>> {
+    app.try_state::<Arc<reservations::Broker>>()
+        .map(|broker| broker.inner().clone())
+}
+
+/// The reservations of this computer for performance measurements (reservations.rs).
+async fn pc_state(app: App, _call: Call) -> Result<Answer, String> {
+    json(Ok(broker(&app)
+        .map(|broker| broker.snapshot())
+        .unwrap_or_default()))
+}
+
+/// The reservations this computer kept, oldest first, as its history records them.
+async fn pc_history(app: App, _call: Call) -> Result<Answer, String> {
+    let Some(broker) = broker(&app) else {
+        return json(Ok(Vec::<serde_json::Value>::new()));
+    };
+    json(
+        panics::spawn_blocking(move || broker.history())
+            .await
+            .map_err(|error| error.to_string()),
+    )
+}
+
+/// What this computer's CPU, memory and GPU do now and how much of it is Agent Studio's, for the
+/// tracker in the sidebar (resources.rs), with the totals of the last minutes (`history`) and who
+/// uses what (`details`) when asked; none where the computer cannot be read.
+async fn resource_usage(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, history: bool, details: bool);
+    let tracker = app.state::<Arc<resources::Tracker>>().inner().clone();
+    let broker = broker(&app);
+    // A window hidden in the tray tells its page it shows: nothing is read for nobody.
+    let seen = app.interface().shown();
+    json(
+        panics::spawn_blocking(move || {
+            if let Some(broker) = broker.as_ref().filter(|_| seen) {
+                tracker.read_wsl(broker.jobs.wsl());
+            }
+            tracker.answer(
+                || {
+                    broker
+                        .as_ref()
+                        .map(|b| b.jobs.members())
+                        .unwrap_or_default()
+                },
+                seen,
+                history,
+                details,
+            )
+        })
+        .await
+        .map_err(|error| error.to_string()),
+    )
+}
+
+/// This computer's settings of reservations (Settings → Reservations).
+async fn pc_settings(app: App, _call: Call) -> Result<Answer, String> {
+    json(Ok(broker(&app)
+        .map(|broker| broker.settings())
+        .unwrap_or_default()))
+}
+
+async fn set_pc_settings(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, settings: reservations::Settings);
+    let broker = broker(&app).ok_or("Reservations are not available here")?;
+    json(
+        panics::spawn_blocking(move || broker.set_settings(settings))
+            .await
+            .map_err(|error| error.to_string())?,
+    )
+}
+
+async fn desktop_notification_settings(app: App, _call: Call) -> Result<Answer, String> {
+    json(notifications::settings(app).await)
+}
+
+async fn set_desktop_notifications(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, enabled: bool, sound: bool);
+    json(notifications::set(app, enabled, sound).await)
+}
+
+async fn desktop_notification(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, notice: notifications::Notice);
+    json(notifications::notify(app, notice).await)
+}
+
+async fn shutdown_watch(app: App, _call: Call) -> Result<Answer, String> {
+    json(shutdown::shutdown_watch(app).await)
+}
+
+async fn set_shutdown_watch(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, armed: bool);
+    json(shutdown::set_shutdown_watch(app, armed).await)
+}
+
+async fn shut_down_computer(app: App, _call: Call) -> Result<Answer, String> {
+    json(shutdown::shut_down_computer(app).await)
+}
+
+/// A request of the workflow store the app chose, which only the app writes to.
+async fn workflow_store(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, request: workflows::calls::Request);
+    json(
+        panics::spawn_blocking(move || workflows::calls::store_request(&app, request))
+            .await
+            .map_err(|_| "The workflow store could not be read.".to_owned())?,
+    )
+}
+
+/// What an interface shows of the app's workflows, which `studio-workflows` tells as it changes.
+async fn workflows_state(app: App, _call: Call) -> Result<Answer, String> {
+    json(Ok(workflows::state(&app)))
+}
+
+async fn workflow_file_read(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, name: String);
+    json(workflow_files::workflow_file_read(app, name).await)
+}
+
+async fn workflow_file_write(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, name: String, text: String);
+    json(workflow_files::workflow_file_write(app, name, text).await)
+}
+
+async fn workflow_file_remove(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, name: String);
+    json(workflow_files::workflow_file_remove(app, name).await)
+}
+
+async fn workflow_file_names(app: App, _call: Call) -> Result<Answer, String> {
+    json(workflow_files::workflow_file_names(app).await)
+}
+
+/// Keeps a change an interface made of what this device keeps of it: each name with its new text,
+/// or none to forget it. `copied` changes are what an earlier release kept in WebView2's storage,
+/// which the app takes only while it keeps nothing (device_settings.rs).
+async fn change_device_settings(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(
+        call,
+        changes: device_settings::Changes,
+        copied: Option<bool>,
+    );
+    json(device_settings::change(app, changes, copied.unwrap_or(false)).await)
+}

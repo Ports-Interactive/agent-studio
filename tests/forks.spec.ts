@@ -147,14 +147,13 @@ test('save failure keeps the original and draft and allows retry without a dupli
     const original = bridge.invoke.bind(bridge);
     bridge.invoke = (command: string, args: any) => {
       args = (window as any).studioCallArguments(command, args);
+      // The conversations a change carries whole or with their fields.
       const conversations =
-        command === 'save_workspace'
-          ? args.workspace.conversations
-          : command === 'save_workspace_patch'
-            ? args.upsert
-            : [];
+        command === 'change_workspace' || command === 'stage_workspace_changes'
+          ? args.changes.map((c: any) => c.whole ?? c.head ?? {})
+          : [];
       if (
-        conversations.some((c: any) => c.title.endsWith('(fork)')) &&
+        conversations.some((c: any) => c.title?.endsWith('(fork)')) &&
         !(window as any).allowForkSave
       )
         throw new Error('Synthetic disk full');

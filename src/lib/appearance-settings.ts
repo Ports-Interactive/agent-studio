@@ -39,7 +39,19 @@ export type AppearanceSettings = {
   sidebarMotion: boolean;
   /** How the desktop sidebar shows this computer's CPU, memory and GPU (ResourceTracker.svelte). */
   resourceMeters: ResourceMeters;
+  /** What the sidebar lists under a row (src/lib/subchats.ts). */
+  subchats: SubchatsShown;
 };
+
+/**
+ * What the sidebar lists under a row (requested 2026-12-20: "have a option to disable this (keep as
+ * is today) or to show only sub-workflows (so don't show for subagents)"): the sub-agents a chat
+ * runs, the chats its agent started and the chats of the workflows it started, as it does unless
+ * told otherwise, those chats alone (`workflows`, its name from before agents started chats), or
+ * nothing, each chat an agent started then having a row of its own.
+ */
+export const subchatsChoices = ['all', 'workflows', 'off'] as const;
+export type SubchatsShown = (typeof subchatsChoices)[number];
 
 /**
  * The sidebar's CPU, memory and GPU: a row of bars of their own above its buttons, three level
@@ -76,6 +88,7 @@ export const defaultAppearance: AppearanceSettings = {
   zoom: 1,
   sidebarMotion: true,
   resourceMeters: 'compact',
+  subchats: 'all',
 };
 
 const number = (least: number, most: number) =>
@@ -114,6 +127,7 @@ const savedSchema = z.object({
   zoom: usual(number(zoomSteps[0], zoomSteps.at(-1)!), defaultAppearance.zoom),
   sidebarMotion: usual(z.boolean(), defaultAppearance.sidebarMotion),
   resourceMeters: usual(z.enum(resourceMeterStyles), defaultAppearance.resourceMeters),
+  subchats: usual(z.enum(subchatsChoices), defaultAppearance.subchats),
 });
 
 /** The settings a device saved, with the app's own look for whatever it did not or cannot say. */

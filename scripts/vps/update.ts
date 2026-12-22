@@ -22,13 +22,15 @@
 // public Windows download, keeping the previous package.
 // A new server, prepared by setup.sh, starts its relay with the first release it activates.
 //
-// The server also runs the desktop app as a host for its workspace (requested 2026-10-10), so
-// the other devices can start chats on it: the release's Linux AppImage, authenticated like the
-// installer and extracted by the build user, runs as agent-studio-host.service in server mode
-// under a virtual display. The updater provisions what it needs once (Xvfb, its user, optional
-// passwordless sudo, Claude Code and Codex, the pairing key, the unit) and switches it to each
-// release the relay runs, after running replies end, going back to the previous one when it
-// does not stay up.
+// The server also runs Agent Studio as a host for its workspace (requested 2026-10-10), so the
+// other devices can start chats on it: the release's server built without a webview
+// (agent-studio-server, docs/RUST-MIGRATION.md ticket 9), authenticated like the installer and
+// asked by the build user whether it runs as a server, runs as agent-studio-host.service with
+// neither a display nor a session bus. The updater provisions what it needs once (its user,
+// optional passwordless sudo, Claude Code and Codex, the pairing key, the unit) and switches it
+// to each release the relay runs, after running replies end, going back to the previous one when
+// it does not stay up. The AppImage that earlier updaters ran under a virtual display is removed
+// once the server runs in its place.
 import { spawn, spawnSync, type SpawnSyncOptions } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import {
@@ -58,7 +60,7 @@ import {
   writeSync,
 } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { compareVersions, validVersion, verifySignature } from '../release.ts';
+import { compareVersions, serverAsset, validVersion, verifySignature } from '../release.ts';
 import { scanState } from './state-file.ts';
 
 export type Config = {
@@ -171,15 +173,16 @@ export type Release = {
   version: string;
   installer: Asset;
   signature: Asset;
-  /** The Linux AppImage and its signature, which a server runs as its host. */
-  appImage?: Asset;
-  appImageSignature?: Asset;
+  /** The server built without a webview and its signature, which a server runs as its host. */
+  server?: Asset;
+  serverSignature?: Asset;
 };
 
 const assetLimit = 256 * 1024 * 1024;
 const installerFile = 'agent-studio-windows-x64-setup.exe';
 export const installerName = (version: string) => `Agent-Studio_${version}_x64-setup.exe`;
-export const appImageName = (version: string) => `Agent-Studio_${version}_amd64.AppImage`;
+/** The host's program in each version's folder: the server, with no window and no webview. */
+export const serverProgram = 'agent-studio-server';
 
 /** Reads GitHub's latest-release response, requiring the signed Windows installer. */
 export function parseRelease(value: unknown): Release {
@@ -208,12 +211,12 @@ export function parseRelease(value: unknown): Release {
     return { name, url, size, ...(sha256 ? { sha256 } : {}) };
   };
   const name = installerName(version);
-  const linux = appImageName(version);
-  // A release without its AppImage still updates the relay; the host keeps the one it runs.
-  const appImage = assets.some((item) => item?.name === linux)
-    ? { appImage: find(linux), appImageSignature: find(`${linux}.sig`) }
+  const linux = serverAsset(version);
+  // A release without the server still updates the relay; the host keeps what it runs.
+  const server = assets.some((item) => item?.name === linux)
+    ? { server: find(linux), serverSignature: find(`${linux}.sig`) }
     : {};
-  return { tag, version, installer: find(name), signature: find(`${name}.sig`), ...appImage };
+  return { tag, version, installer: find(name), signature: find(`${name}.sig`), ...server };
 }
 
 /** A release that does not come from the signing pipeline; retrying cannot fix it. */
@@ -307,8 +310,8 @@ export type Tracked = {
   commit: string;
   installer: Asset;
   signature: Asset;
-  appImage?: Asset;
-  appImageSignature?: Asset;
+  server?: Asset;
+  serverSignature?: Asset;
   /** The updater key that authenticated the installer. */
   key?: string;
   phase: 'pending' | 'staged' | 'active' | 'failed';
@@ -392,6 +395,11 @@ export type HostRelease = {
   activation?: { step: 'switch' | 'back'; entered: string; resumed?: number };
   activated?: string;
   error?: string;
+  /**
+   * The host runs the server built without a webview. A record without it is an earlier
+   * updater's, whose host ran the release's AppImage under a virtual display: it is begun again.
+   */
+  windowless?: true;
 };
 
 export type State = {
@@ -510,18 +518,19 @@ export type System = {
   prune(commit: string, backup?: string): void;
   /** GitHub's response for the release of a tag. */
   releaseByTag(tag: string): Promise<unknown>;
-  /** Whether a host version is extracted and ready to run. */
+  /** Whether a host version is installed and ready to run. */
   hostStaged(version: string): boolean;
   /**
-   * Extracts an authenticated AppImage as the build user, and asks the app whether it runs as a
-   * server (`--server-check`). False keeps nothing.
+   * Installs an authenticated server as a host version, root's and read-only, once the build user
+   * asked it whether it runs as a server (`--server-check`). False keeps nothing.
    */
-  extractHost(version: string, appImage: Buffer): Promise<boolean>;
+  installHost(version: string, program: Buffer): Promise<boolean>;
   /** The host version the host's current link selects. */
   currentHost(): string | undefined;
-  /** Installs the packages the host needs when missing, the app's own libraries among them. */
-  hostPackages(): Promise<void>;
-  /** Installs what the host needs: packages, its user, sudo, Claude Code and Codex, its unit. */
+  /**
+   * Installs what the host needs: sudo and curl when missing, its user, sudo's rule, Claude Code
+   * and Codex, its unit.
+   */
   provisionHost(): Promise<void>;
   selectHost(version: string): void;
   hostActive(): boolean;
@@ -533,7 +542,10 @@ export type System = {
   hostRuns(version: string): boolean;
   restartHost(): void;
   stopHost(): void;
-  /** Removes host versions other than these. */
+  /**
+   * Removes host versions other than these, and the AppImages earlier updaters ran as the host
+   * with a webview, which nothing runs any more.
+   */
   pruneHost(keep: string[]): void;
   /** The relay's own pairing key, from its environment file. */
   relayKey(): string | undefined;
@@ -686,7 +698,7 @@ function tidy(system: System, state: State, save: () => void) {
 }
 
 /**
- * Keeps the server's host on the release the relay runs: it stages that release's AppImage,
+ * Keeps the server's host on the release the relay runs: it stages that release's server,
  * provisions what the host needs and switches to it once no reply runs, and keeps its pairing
  * key that of the relay.
  */
@@ -697,7 +709,9 @@ async function host(
   release: Tracked,
   save: () => void,
 ) {
-  if (!state.host || state.host.commit !== release.commit) {
+  // A host an earlier updater ran from the AppImage, under a virtual display, is begun again from
+  // the release's server; until one has it, that host runs on as it is.
+  if (!state.host || state.host.commit !== release.commit || !state.host.windowless) {
     state.host = {
       tag: release.tag,
       version: release.version,
@@ -705,6 +719,7 @@ async function host(
       phase: 'pending',
       attempts: 0,
       seen: system.now().toISOString(),
+      windowless: true,
     };
     save();
   }
@@ -755,19 +770,17 @@ async function stageHost(
   save();
   try {
     if (!system.hostStaged(release.version)) {
-      // Releases tracked before the updater knew the AppImage carry no record of it.
-      let { appImage, appImageSignature } = release;
-      if (!appImage || !appImageSignature)
-        ({ appImage, appImageSignature } = parseRelease(await system.releaseByTag(release.tag)));
-      if (!appImage || !appImageSignature)
-        return unsupported(`${release.tag} has no Linux AppImage.`);
-      const data = await system.download(appImage);
-      const signature = (await system.download(appImageSignature)).toString('utf8');
-      authenticateAsset(data, signature, appImage, release, key, 'AppImage');
-      // The check below starts the app, which a new server cannot load without its libraries.
-      await system.hostPackages();
-      system.log(`Extracting the ${release.tag} host.`);
-      if (!(await system.extractHost(release.version, data)))
+      // Releases tracked before the updater knew the server carry no record of it.
+      let { server, serverSignature } = release;
+      if (!server || !serverSignature)
+        ({ server, serverSignature } = parseRelease(await system.releaseByTag(release.tag)));
+      if (!server || !serverSignature)
+        return unsupported(`${release.tag} has no ${serverProgram} for Linux.`);
+      const data = await system.download(server);
+      const signature = (await system.download(serverSignature)).toString('utf8');
+      authenticateAsset(data, signature, server, release, key, 'server');
+      system.log(`Installing the ${release.tag} host.`);
+      if (!(await system.installHost(release.version, data)))
         return unsupported(`${release.tag} does not run as a server.`);
     }
   } catch (error) {
@@ -908,7 +921,15 @@ async function activateHost(
   throw new Error(tracked.error);
 }
 
-/** The service that runs the host: the app in server mode under a virtual display. */
+/** The host's versions, each the server in a folder of its version, and the link `current`. */
+export const hostPrograms = (config: Pick<Config, 'root'>) => `${config.root}/server`;
+/** Where earlier updaters unpacked the AppImage they ran as the host, with its webview. */
+export const appImageHosts = (config: Pick<Config, 'root'>) => `${config.root}/host`;
+
+/**
+ * The service that runs the host: the server built without a webview, which needs neither a
+ * display nor a session bus, as a server whatever its environment says.
+ */
 export function hostUnit(config: Config, home: string): string {
   const host = config.host;
   if (!host) throw new Error('No host is configured.');
@@ -922,13 +943,11 @@ Wants=network-online.target
 Type=simple
 User=${host.user}
 WorkingDirectory=~
-Environment=AGENT_STUDIO_SERVER=1
 Environment=AGENT_STUDIO_RELAY_URL=http://127.0.0.1:${config.port}
 Environment="AGENT_STUDIO_COMPUTER_NAME=${host.name}"
 Environment=PATH=${home}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-Environment=WEBKIT_DISABLE_COMPOSITING_MODE=1
 LoadCredential=relay-key:${host.key}
-ExecStart=/usr/bin/dbus-run-session -- /usr/bin/xvfb-run --auto-servernum "--server-args=-screen 0 1440x900x24 -nolisten tcp" ${config.root}/host/current/AppRun
+ExecStart=${hostPrograms(config)}/current/${serverProgram}
 Restart=always
 RestartSec=10
 TimeoutStopSec=30
@@ -980,8 +999,8 @@ async function track(system: System, state: State, save: () => void) {
     commit,
     installer: latest.installer,
     signature: latest.signature,
-    ...(latest.appImage && latest.appImageSignature
-      ? { appImage: latest.appImage, appImageSignature: latest.appImageSignature }
+    ...(latest.server && latest.serverSignature
+      ? { server: latest.server, serverSignature: latest.serverSignature }
       : {}),
     phase: 'pending',
     attempts: 0,
@@ -2576,7 +2595,7 @@ async function fetchBytes(url: string, limit: number, headers: Record<string, st
 
 export function createSystem(config: Config): System {
   const releases = join(config.root, 'releases');
-  const hosts = join(config.root, 'host');
+  const hosts = hostPrograms(config);
   const current = join(config.root, 'current');
   const stateFile = join(config.stateDirectory, 'state.json');
   const saved = (commit: string) => join(config.stateDirectory, `${commit}.installer`);
@@ -3234,45 +3253,36 @@ export function createSystem(config: Config): System {
       if (!response.ok) throw new Error(`GitHub answered HTTP ${response.status} for ${tag}.`);
       return response.json();
     },
-    hostStaged: (version) => exists(join(hosts, version, '.deployment-ready')),
-    async extractHost(version, appImage) {
+    hostStaged: (version) =>
+      exists(join(hosts, version, '.deployment-ready')) &&
+      exists(join(hosts, version, serverProgram)),
+    async installHost(version, program) {
       if (!validVersion(version)) throw new Error(`${version} is not a release version.`);
       mkdirSync(hosts, { recursive: true });
       chmodSync(hosts, 0o755);
-      const extracting = join(hosts, `.extracting-${version}`);
-      rmSync(extracting, { recursive: true, force: true });
-      mkdirSync(extracting);
-      chmodSync(extracting, 0o755);
-      run('chown', [`${config.buildUser}:${config.buildUser}`, extracting]);
-      const image = join(extracting, 'app.AppImage');
-      writeFileSync(image, appImage, { flag: 'wx' });
-      chmodSync(image, 0o755);
-      run('chown', [`${config.buildUser}:${config.buildUser}`, image]);
+      const installing = join(hosts, `.installing-${version}`);
+      rmSync(installing, { recursive: true, force: true });
+      mkdirSync(installing);
+      chmodSync(installing, 0o755);
       try {
-        // The AppImage's own runtime unpacks it, as the build user and without network.
-        await sandbox(
-          extracting,
-          ['/bin/sh', '-c', './app.AppImage --appimage-extract >/dev/null'],
-          false,
-        );
-        rmSync(image, { force: true });
-        const app = join(extracting, 'squashfs-root');
-        // The host runs these files, so only root may change them from now on, while every user
-        // reads them: the AppImage keeps some folders private to whoever unpacked it.
-        run('chown', ['-R', '-h', 'root:root', app]);
-        run('chmod', ['-R', 'u=rwX,go=rX', app]);
-        // An app from before server mode would try to open its window instead of answering.
-        const answer = sandboxOutput(app, [join(app, 'AppRun'), '--server-check'], 120);
+        // The host runs this file, so only root may change it, while every user may run it. It
+        // is one program, so nothing is unpacked.
+        const file = join(installing, serverProgram);
+        writeFileSync(file, program, { flag: 'wx' });
+        chmodSync(file, 0o755);
+        // Asked as the build user, without network, whether it runs as a server: an earlier
+        // build of it would do whatever else it does instead of answering.
+        const answer = sandboxOutput(installing, [file, '--server-check'], 120);
         if (!answer.split(/\r?\n/).includes('agent-studio-server 1')) return false;
-        create(join(app, '.built-by-updater'));
-        create(join(app, '.deployment-ready'));
+        create(join(installing, '.built-by-updater'));
+        create(join(installing, '.deployment-ready'));
         rmSync(join(hosts, version), { recursive: true, force: true });
-        run('sync', ['--file-system', app]);
-        renameSync(app, join(hosts, version));
+        run('sync', ['--file-system', installing]);
+        renameSync(installing, join(hosts, version));
         syncFolder(hosts);
         return true;
       } finally {
-        rmSync(extracting, { recursive: true, force: true });
+        rmSync(installing, { recursive: true, force: true });
       }
     },
     currentHost() {
@@ -3283,26 +3293,15 @@ export function createSystem(config: Config): System {
         return undefined;
       }
     },
-    async hostPackages() {
-      const lib = '/usr/lib/x86_64-linux-gnu';
-      // A virtual display, a session bus of its own, sudo, and curl for the CLIs' installers.
-      // The AppImage leaves some libraries to the system, as every desktop has them, and WebKit
-      // loads GLES as it starts; a new server has none of them (found on a fresh Debian 13).
+    async provisionHost() {
+      const host = config.host;
+      if (!host) return;
+      // sudo, and curl for the CLIs' installers. The server needs no other package: neither a
+      // display, nor a session bus, nor the libraries a webview loads. The packages earlier
+      // updaters installed for those stay, since other services of the server may use them.
       const needs = [
-        ['/usr/bin/Xvfb', 'xvfb'],
-        ['/usr/bin/xvfb-run', 'xvfb'],
-        ['/usr/bin/xauth', 'xauth'],
-        ['/usr/bin/dbus-run-session', 'dbus-daemon'],
         ['/usr/bin/sudo', 'sudo'],
         ['/usr/bin/curl', 'curl'],
-        [`${lib}/libasound.so.2`, 'libasound2'],
-        [`${lib}/libfontconfig.so.1`, 'libfontconfig1'],
-        [`${lib}/libharfbuzz.so.0`, 'libharfbuzz0b'],
-        [`${lib}/libfribidi.so.0`, 'libfribidi0'],
-        [`${lib}/libgpg-error.so.0`, 'libgpg-error0'],
-        [`${lib}/libwayland-client.so.0`, 'libwayland-client0'],
-        [`${lib}/libEGL.so.1`, 'libegl1'],
-        [`${lib}/libGLESv2.so.2`, 'libgles2'],
       ];
       const missing = [...new Set(needs.filter(([file]) => !exists(file)).map(([, p]) => p))];
       if (missing.length) {
@@ -3317,11 +3316,6 @@ export function createSystem(config: Config): System {
           ...missing,
         ]);
       }
-    },
-    async provisionHost() {
-      const host = config.host;
-      if (!host) return;
-      await system.hostPackages();
       if (spawnSync('id', ['-u', host.user], { stdio: 'ignore' }).status !== 0) {
         await transient([
           '/usr/sbin/useradd',
@@ -3443,6 +3437,21 @@ export function createSystem(config: Config): System {
           exists(join(hosts, entry, '.built-by-updater'))
         )
           rmSync(join(hosts, entry), { recursive: true, force: true });
+      // What only the webview needed: the AppImages earlier updaters unpacked and ran under a
+      // virtual display, with their link and what an extraction left. The host's unit runs the
+      // server alone now, so nothing runs them, nor can go back to them. What an updater did not
+      // unpack stays, and so does the folder that holds it.
+      const images = appImageHosts(config);
+      for (const entry of existsSync(images) ? readdirSync(images) : []) {
+        const path = join(images, entry);
+        if (
+          (validVersion(entry) && exists(join(path, '.built-by-updater'))) ||
+          /^\.(extracting|next)-/.test(entry) ||
+          (entry === 'current' && lstatSync(path).isSymbolicLink())
+        )
+          rmSync(path, { recursive: true, force: true });
+      }
+      if (existsSync(images) && !readdirSync(images).length) rmdirSync(images);
     },
     relayKey() {
       if (!config.host) return undefined;

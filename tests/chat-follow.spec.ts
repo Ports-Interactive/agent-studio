@@ -679,22 +679,18 @@ async function pairedDesktop(page: Page) {
           switch (command) {
             case 'get_installation':
               return here;
-            case 'load_workspace':
-              return w.saved ?? w.savedWorkspace();
-            case 'save_workspace':
-              w.saved = JSON.parse(JSON.stringify(args.workspace));
-              return;
-            case 'save_workspace_patch': {
+            case 'open_workspace':
+              return { whole: w.saved ?? (await w.savedWorkspace()) };
+            case 'stage_workspace_changes':
+              return w.studioStage(args);
+            case 'change_workspace': {
               const kept = new Map((w.saved?.conversations ?? []).map((c: any) => [c.id, c]));
-              const sent = new Map(args.upsert.map((c: any) => [c.id, c]));
-              const conversations = args.order.map((id: string) => sent.get(id) ?? kept.get(id));
-              if (conversations.some((c: unknown) => !c))
-                throw new Error('The whole workspace is needed to save this change.');
+              const { conversations } = w.studioChange(kept, args);
               w.saved = JSON.parse(JSON.stringify({ ...args.index, conversations }));
               return;
             }
-            case 'load_sync_state':
-              return sync;
+            case 'open_sync_state':
+              return { whole: sync };
             case 'save_sync_state':
               sync = w.studioCheckpoint(sync, args);
               w.synced = true;

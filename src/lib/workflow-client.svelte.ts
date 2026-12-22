@@ -9,13 +9,17 @@ import {
 } from './workflow-store';
 import {
   answerWorkflowCall,
+  appRunsWorkflows,
+  appWorkflowStore,
   desktop,
   pendingWorkflowCalls,
   relayWorkflowRevision,
+  watchAppWorkflows,
   watchRelayWorkflows,
   watchWorkflowCalls,
   workflowFiles,
   workflowRelay,
+  type AppWorkflows,
   type WorkflowCall,
 } from './transport';
 import {
@@ -39,15 +43,18 @@ import {
   runStatus,
   statusWait,
   type GeneralTool,
+  type RunControl,
   type StoreAccess,
 } from './workflow-tools';
 import {
   backgroundRun,
   mayContinue,
   nodeConfig,
+  ownedChats,
   readDefinition,
   readRun,
   runActive,
+  runCaller,
   runOwnsChat,
   startsByItself,
   triggerLabels,
@@ -79,18 +86,23 @@ import {
   watchSignature,
   type QueuedEvent,
 } from './workflow-watch';
+import { workflowRoles, type WorkflowChats } from './app-sends';
 import type { Schedule } from './workflow-model';
+import { isChatTool } from './chat-tools';
+import { deviceStorage } from './device-storage';
 import type { QuestionAnswer } from './questions';
 
 /**
  * The page's side of workflows (docs/WORKFLOWS.md): which store it uses (this computer's own,
  * or the relay's once it has one), the summaries lists show, the documents views open, and on a
- * desktop the supervisor that claims, drives and hands over runs and answers the workflow tools
- * of the replies this computer runs.
+ * desktop whose app does not run them itself the supervisor that claims, drives and hands over
+ * runs and answers the workflow tools of the replies this computer runs. Where the app runs them
+ * (src-tauri/core/src/workflows/supervisor.rs, ticket 7 of docs/RUST-MIGRATION.md), the page reads
+ * and writes the store the app chose through it and shows what it tells: change both together.
  */
 
 type Backend = {
-  kind: 'local' | 'relay';
+  kind: 'local' | 'relay' | 'app';
   list(since: number): Promise<ListResult>;
   read(ids: string[], events?: Record<string, number>): Promise<ReadResult>;
   put(input: {
@@ -112,6 +124,18 @@ function localBackend(store: WorkflowStore): Backend {
     put: (input) => store.put({ ...input, body: input.body as Record<string, unknown> }),
     remove: (id, expected) => store.remove(id, expected),
     lease: (id, holder, ttl, release) => store.lease(id, holder, ttl, release),
+  };
+}
+/** The store this computer's app chose, which only the app writes to. */
+function appBackend(): Backend {
+  return {
+    kind: 'app',
+    list: (since) => appWorkflowStore<ListResult>({ op: 'list', since }),
+    read: (ids, events = {}) => appWorkflowStore<ReadResult>({ op: 'read', ids, events }),
+    put: ({ id, kind, expected, body, events }) =>
+      appWorkflowStore<PutResult>({ op: 'put', id, kind, expected, body, events: events ?? [] }),
+    remove: (id, expected) => appWorkflowStore<PutResult>({ op: 'remove', id, expected }),
+    lease: () => Promise.reject(new Error('The app drives the runs.')),
   };
 }
 function relayBackend(): Backend {
@@ -146,15 +170,13 @@ type RunWait = {
 };
 /** How long a waited run may be missing before the wait says so. */
 const MISSING_MS = 60_000;
-
 /**
- * The chats a summary says belong to its workflow or run. A store older than 2026-12-01 lists
- * apart the chats an Agent step of a static run kept yours, which belong to their run now too.
+ * How long an agent's pause, resume or stop of a run waits for its driver to take it before the
+ * answer says it has not yet, and how often it looks: a driver here takes it at its next tick, one
+ * elsewhere once its next look at the store shows the change.
  */
-const ownedChats = (summary: WorkflowSummary) =>
-  summary.kind === 'run' && summary.mode !== 'dynamic' && summary.listed.length
-    ? [...summary.conversations, ...summary.listed]
-    : summary.conversations;
+const CONTROL_WAIT_MS = 20_000;
+const CONTROL_LOOK_MS = 1_000;
 
 /** How long a lease lasts, and how often its driver renews it. */
 const LEASE_MS = 60_000;
@@ -169,6 +191,28 @@ export type WorkflowOptions = {
   drives: boolean;
   /** Shows an alert a run raised, once per device. */
   alert?: (summary: WorkflowSummary, alert: RunAlert) => void;
+  /** Answers the calls by which chats' agents start other chats (src/lib/chat-calls.ts). */
+  chatCall?: (call: WorkflowCall) => Promise<void>;
+  /**
+   * The chats agents started whose starters have yet to hear from them, as the app that follows
+   * them tells, where it runs the workflows itself.
+   */
+  unheard?: (chats: Record<string, string>) => void;
+  /**
+   * The chats at work for the chat whose agent started them, whose replies no Chat trigger takes
+   * for ones of yours, as it leaves the chats of workflows out unless told otherwise.
+   */
+  startedChats?: () => Iterable<string>;
+  /**
+   * The chats a workflow started, known by their first message, which it sent: the workflows'
+   * until the store has listed its runs (`settled`).
+   */
+  workflowStarted?: () => ReadonlySet<string>;
+  /**
+   * Whether this computer's relay connection is still being made, while its own store stands in
+   * for the relay's, where the page runs the workflows itself.
+   */
+  relayPending?: () => boolean;
 };
 
 export type OpenDoc = {
@@ -223,19 +267,62 @@ export class WorkflowClient {
   memoryError = $state('');
   /** Each Watch trigger's last look on this computer, by `<workflow>:<trigger step>`. */
   watches = $state<Record<string, WatchStatus>>({});
+  /** Whether this computer's app runs the workflows, and what it drives then. */
+  private onApp = false;
+  /** The chats this page kept out of the lists itself, beside those the app names. */
+  private mine: string[] = [];
+  private appRuns = $state<Pick<AppWorkflows, 'driving' | 'running' | 'missions'>>({
+    driving: [],
+    running: 0,
+    missions: {},
+  });
+  /** Whether the store in use listed its documents since it was chosen. */
+  private listed = $state(false);
+  /** Whether the app reads this computer's store only while the relay it pairs with is silent. */
+  private standIn = $state(false);
+  /** What the stores used before named, kept until the one in use has listed (`settled`). */
+  private previous = $state.raw<ReadonlyMap<string, WorkflowSummary>>(new Map());
 
   constructor(private options: WorkflowOptions) {
     this.firstPass = new Promise((resolve) => (this.settleFirst = resolve));
   }
 
   /**
+   * Whether the store's runs name every chat of the workflows: it listed its documents since it
+   * was chosen, and it is the workspace's own, not this computer's standing in while the relay it
+   * is paired with has yet to answer. Until then a page that started or loaded again, or chose
+   * another store, keeps with the workflows what the stores before named and the chats a workflow
+   * started (requested 2026-12-21, after a window that loaded again listed a run's 17 chats as
+   * yours while it waited for the relay).
+   */
+  get settled(): boolean {
+    if (!this.listed) return false;
+    if (this.onApp) return !this.standIn;
+    return !(this.mode === 'local' && this.options.relayPending?.());
+  }
+  /**
+   * The summaries that name the workflows' chats: the store's, and the earlier stores' until it
+   * settled.
+   */
+  private named(): Iterable<WorkflowSummary> {
+    if (this.settled || !this.previous.size) return this.summaries.values();
+    return [
+      ...this.summaries.values(),
+      ...[...this.previous.values()].filter((summary) => !this.summaries.has(summary.id)),
+    ];
+  }
+  /** Whether a chat is one a workflow started while the store has yet to settle. */
+  private unsettledStart(conversationId: string) {
+    return !this.settled && !!this.options.workflowStarted?.().has(conversationId);
+  }
+  /**
    * Chats the chat lists and their counts leave out: workflows' assistants and every chat a run
    * started, so those lists hold only the chats you started (requested 2026-12-01).
    */
   get chats(): Set<string> {
     const chats = new Set(this.ownChats);
-    for (const summary of this.summaries.values())
-      for (const id of ownedChats(summary)) chats.add(id);
+    for (const summary of this.named()) for (const id of ownedChats(summary)) chats.add(id);
+    if (!this.settled) for (const id of this.options.workflowStarted?.() ?? []) chats.add(id);
     return chats;
   }
   /**
@@ -244,8 +331,9 @@ export class WorkflowClient {
    */
   get isolated(): Set<string> {
     const chats = new Set(this.ownChats);
-    for (const summary of this.summaries.values())
+    for (const summary of this.named())
       if (summary.kind === 'run') for (const id of ownedChats(summary)) chats.add(id);
+    if (!this.settled) for (const id of this.options.workflowStarted?.() ?? []) chats.add(id);
     return chats;
   }
   /**
@@ -259,8 +347,31 @@ export class WorkflowClient {
     const run = this.knownRun(summary.id);
     return run ? backgroundRun(run) : !!summary.parent;
   }
+  /**
+   * The chat whose agent started a run (`runCaller`). A store older than 2026-12-20 leaves that
+   * out of its summaries: a run this page drives or follows answers from its own copy.
+   */
+  caller(summary: WorkflowSummary): string | undefined {
+    if (summary.kind !== 'run') return undefined;
+    if (summary.caller) return summary.caller;
+    const run = this.knownRun(summary.id);
+    return run ? runCaller(run) : undefined;
+  }
+  /**
+   * The chats workflows work in, for this computer's app, which goes on with the others by itself
+   * (src-tauri/core/src/sends/watch.rs): those of `chats`, the dynamic workflow each orchestrator's
+   * chat drives here, and the static workflows' assistants.
+   */
+  roles(): WorkflowChats {
+    const driven = [...this.drivers].map(([id, { driver }]) => ({
+      id,
+      sessions: driver.run.sessions,
+    }));
+    return workflowRoles(this.chats, this.summaries.values(), driven);
+  }
   /** Keeps a chat a run is starting out of the chat lists before its run is written. */
   own(conversationId: string) {
+    if (!this.mine.includes(conversationId)) this.mine.push(conversationId);
     if (!this.ownChats.includes(conversationId)) this.ownChats = [...this.ownChats, conversationId];
   }
   /** The run a chat belongs to, or writes to, for the banner above it. */
@@ -280,11 +391,13 @@ export class WorkflowClient {
   readOnly(conversationId: string): boolean {
     const yours = (mode?: string, parent?: unknown, chat?: string) =>
       mode === 'dynamic' && !parent && chat === conversationId;
-    for (const summary of this.summaries.values())
+    for (const summary of this.named())
       if (summary.kind === 'run' && ownedChats(summary).includes(conversationId))
         return !yours(summary.mode, summary.parent, summary.chat);
-    if (!this.ownChats.includes(conversationId)) return false;
-    // A chat a run driven here started a moment ago, before the store lists it.
+    if (!this.ownChats.includes(conversationId)) return this.unsettledStart(conversationId);
+    // A chat a run driven here started a moment ago, before the store lists it: the app names
+    // only its agents' chats.
+    if (this.onApp) return true;
     for (const { driver } of this.drivers.values()) {
       const run = driver.run;
       if (!run.agents.some((a) => a.conversationId === conversationId && runOwnsChat(run, a)))
@@ -298,16 +411,18 @@ export class WorkflowClient {
     return Date.now() + this.offset;
   }
   driving(id: string) {
-    return this.drivers.has(id);
+    return this.onApp ? this.appRuns.driving.includes(id) : this.drivers.has(id);
   }
-  /** The runs this page drives that go on by themselves, paused ones aside. */
+  /** The runs this computer drives that go on by themselves, paused ones aside. */
   drivenRuns() {
+    if (this.onApp) return this.appRuns.running;
     let count = 0;
     for (const { driver } of this.drivers.values()) if (driver.run.status === 'running') count++;
     return count;
   }
 
   start() {
+    if (this.options.drives && appRunsWorkflows()) return this.startOnApp();
     void this.chooseMode();
     this.stops.push(
       watchRelayWorkflows(() => {
@@ -332,7 +447,41 @@ export class WorkflowClient {
       });
     } else this.settleFirst();
   }
+  /** Shows the workflows this computer's app runs, reading and writing their store through it. */
+  private startOnApp() {
+    this.onApp = true;
+    this.backend = appBackend();
+    this.timers.push(setInterval(() => void this.refresh(), 10_000));
+    void watchAppWorkflows((state) => this.heard(state)).then((stop) => {
+      if (this.onApp) this.stops.push(stop);
+      else stop();
+    });
+    this.settleFirst();
+  }
+  /** What the app tells of the workflows it runs. */
+  private heard(state: AppWorkflows) {
+    if (state.mode !== this.mode) {
+      // Its runs go on from the other store.
+      this.leaveStore();
+      this.summaries.clear();
+      this.docs.clear();
+      this.leases = {};
+      this.revision = 0;
+      this.mode = state.mode;
+    }
+    this.standIn = state.standIn;
+    this.error = state.error;
+    this.memoryError = state.memoryError;
+    if (JSON.stringify(state.watches) !== JSON.stringify(this.watches)) this.watches = state.watches;
+    this.appRuns = { driving: state.driving, running: state.running, missions: state.missions };
+    const own = [...new Set([...state.own, ...this.mine])];
+    if (own.join() !== this.ownChats.join()) this.ownChats = own;
+    this.options.unheard?.(state.unheard);
+    if (state.mode !== 'loading' && (state.revision !== this.revision || !this.listed))
+      void this.refresh();
+  }
   stop() {
+    this.onApp = false;
     for (const timer of this.timers.splice(0)) clearInterval(timer);
     for (const stop of this.stops.splice(0)) stop();
     for (const [id] of this.drivers)
@@ -355,6 +504,7 @@ export class WorkflowClient {
     } else this.backend = next === 'relay' ? relayBackend() : undefined;
     // Runs driven against the other store go on from this one.
     for (const [id] of this.drivers) this.drivers.delete(id);
+    this.leaveStore();
     this.summaries.clear();
     this.docs.clear();
     this.leases = {};
@@ -362,6 +512,16 @@ export class WorkflowClient {
     this.mode = next;
     if (next === 'relay' && previous?.kind !== 'relay' && desktop()) await this.moveUp();
     await this.refresh();
+  }
+  /**
+   * Keeps what the store left behind names, with what the stores before it named unless it had
+   * settled, until the next one has listed its documents.
+   */
+  private leaveStore() {
+    const kept = new Map(this.settled ? [] : this.previous);
+    for (const [id, summary] of this.summaries) kept.set(id, summary);
+    this.previous = kept;
+    this.listed = false;
   }
   /** Moves this computer's own workflows to the relay's store, once it has one. */
   private async moveUp() {
@@ -407,8 +567,9 @@ export class WorkflowClient {
   }
   private async refreshOnce() {
     const backend = this.backend;
-    if (!backend) return;
-    let list: ListResult;
+    // The app has yet to choose its store.
+    if (!backend || (this.onApp && this.mode === 'loading')) return;
+    let list: ListResult & { store?: string };
     try {
       list = await backend.list(this.revision);
     } catch (error) {
@@ -416,6 +577,8 @@ export class WorkflowClient {
       return;
     }
     if (backend !== this.backend) return;
+    // The app chose another store meanwhile, which it tells next.
+    if (this.onApp && list.store !== this.mode) return;
     this.error = '';
     this.offset = list.now - Date.now();
     const alerts: [WorkflowSummary, RunAlert][] = [];
@@ -429,6 +592,8 @@ export class WorkflowClient {
     }
     this.leases = list.leases;
     this.revision = list.revision;
+    this.listed = true;
+    if (this.settled && this.previous.size) this.previous = new Map();
     if (alerts.length) this.alertOnce(alerts);
     if (this.waits.size) void this.checkWaits();
     // Open documents and runs driven elsewhere that moved.
@@ -443,7 +608,7 @@ export class WorkflowClient {
     if (!this.options.alert) return;
     let seen: string[] = [];
     try {
-      seen = JSON.parse(localStorage.getItem(alertReceipts) ?? '[]');
+      seen = JSON.parse(deviceStorage()?.getItem(alertReceipts) ?? '[]');
     } catch {
       seen = [];
     }
@@ -456,7 +621,7 @@ export class WorkflowClient {
       const at = Date.parse(alert.at);
       if (Number.isFinite(at) && at > now - 600_000) this.options.alert(summary, alert);
     }
-    if (changed) localStorage.setItem(alertReceipts, JSON.stringify(seen.slice(-500)));
+    if (changed) deviceStorage()?.setItem(alertReceipts, JSON.stringify(seen.slice(-500)));
   }
 
   /** Follows a document while a view shows it. */
@@ -474,7 +639,7 @@ export class WorkflowClient {
   }
   private async load(ids: string[]) {
     const backend = this.backend;
-    if (!backend) return;
+    if (!backend || (this.onApp && this.mode === 'loading')) return;
     const after = Object.fromEntries(ids.map((id) => [id, this.docs.get(id)?.seq ?? 0]));
     let read: ReadResult;
     try {
@@ -531,6 +696,7 @@ export class WorkflowClient {
         : undefined;
     },
     put: (id, kind, expected, body) => this.put(id, kind, expected, body),
+    command: (id, kind) => this.control(id, kind),
   };
 
   async saveDefinition(
@@ -686,18 +852,47 @@ export class WorkflowClient {
     activationId?: string,
     driver?: RunDriverChoice,
   ) {
-    return this.changeRun(id, (run) => {
-      run.commands.push({
-        id: crypto.randomUUID(),
-        kind,
-        ...(activationId ? { activationId } : {}),
-        ...(driver ? { driver } : {}),
-        at: new Date(this.now).toISOString(),
-        by: this.self(),
-      });
-      // The driver takes the command; a pause shows at once.
-      if (kind === 'pause' && run.status === 'running') run.status = 'paused';
+    return this.changeRun(id, (run) =>
+      this.addCommand(run, crypto.randomUUID(), kind, activationId, driver),
+    );
+  }
+  private addCommand(
+    run: WorkflowRun,
+    commandId: string,
+    kind: RunCommand['kind'],
+    activationId?: string,
+    driver?: RunDriverChoice,
+  ) {
+    run.commands.push({
+      id: commandId,
+      kind,
+      ...(activationId ? { activationId } : {}),
+      ...(driver ? { driver } : {}),
+      at: new Date(this.now).toISOString(),
+      by: this.self(),
     });
+    // The driver takes the command; a pause shows at once.
+    if (kind === 'pause' && run.status === 'running') run.status = 'paused';
+  }
+  /**
+   * A pause, resume or stop an agent's workflow_control sends a run, as its buttons do, waiting a
+   * little for its driver to take it so that the answer says what came of it: the run as its
+   * driver left it, or nothing while it has not taken it, as when the computer driving it is away
+   * (it takes it once back, or the computer that takes the run over does).
+   */
+  private async control(id: string, kind: RunControl): Promise<WorkflowRun | undefined> {
+    const commandId = crypto.randomUUID();
+    await this.changeRun(id, (run) => this.addCommand(run, commandId, kind));
+    const until = Date.now() + CONTROL_WAIT_MS;
+    for (;;) {
+      const own = this.drivers.get(id)?.driver.run;
+      const read = own ? undefined : await this.access.read(id).catch(() => undefined);
+      const run = own ?? (read?.kind === 'run' ? readRun(read.body) : undefined);
+      if (run?.handled.includes(commandId)) return run;
+      if (Date.now() >= until) return undefined;
+      this.nudge();
+      await new Promise((resolve) => setTimeout(resolve, CONTROL_LOOK_MS));
+    }
   }
   answerQuestion(id: string, answer: QuestionAnswer) {
     return this.changeRun(id, (run) => {
@@ -780,7 +975,8 @@ export class WorkflowClient {
   }
   /** Runs a tick of every run this page drives soon, as after a reply ended. */
   nudge() {
-    if (this.nudging) return;
+    // The app looks as each reply ends.
+    if (this.nudging || this.onApp) return;
     this.nudging = setTimeout(() => {
       this.nudging = undefined;
       void this.supervise();
@@ -807,7 +1003,7 @@ export class WorkflowClient {
   async supervise() {
     const host = this.options.host();
     const backend = this.backend;
-    if (!host || !backend || this.supervising) return;
+    if (!host || !backend || this.supervising || this.onApp) return;
     this.supervising = true;
     try {
       const me = host.self().environmentId;
@@ -950,13 +1146,19 @@ export class WorkflowClient {
   }
   /** The dynamic workflow a chat orchestrates now, which its replies name for their tools. */
   missionOf(conversationId: string): { runId: string; role: 'orchestrator' } | undefined {
+    const driven = this.onApp ? this.appRuns.missions[conversationId] : undefined;
+    if (driven) return { runId: driven, role: 'orchestrator' };
     for (const [id, { driver }] of this.drivers)
       if (driver.run.sessions.some((s) => !s.endedAt && s.conversationId === conversationId))
         return { runId: id, role: 'orchestrator' };
     return undefined;
   }
   knownRun(id: string): WorkflowRun | undefined {
-    return this.drivers.get(id)?.driver.run ?? this.known.get(id)?.run;
+    const run = this.drivers.get(id)?.driver.run ?? this.known.get(id)?.run;
+    if (run || !this.onApp) return run;
+    // A run the app drives, as the page last read it.
+    const open = this.docs.get(id)?.doc;
+    return open?.kind === 'run' ? readRun(open.body) : undefined;
   }
   async definition(id: string) {
     const read = await this.access.read(id);
@@ -1159,7 +1361,9 @@ export class WorkflowClient {
         host,
         watched,
         summaries.filter((s) => s.kind === 'run'),
-        this.chats,
+        watched.some((s) => s.triggers.some((trigger) => trigger.kind === 'chat'))
+          ? new Set([...this.chats, ...(this.options.startedChats?.() ?? [])])
+          : this.chats,
       ),
     ];
     for (const fire of fires) {
@@ -1502,6 +1706,7 @@ export class WorkflowClient {
   /** Answers a workflow tool call of a reply this computer runs. */
   async answer(call: WorkflowCall) {
     await this.firstPass;
+    if (isChatTool(call.tool) && this.options.chatCall) return this.options.chatCall(call);
     const host = this.options.host();
     // A wait for a run's end is answered once it has ended, however long that takes.
     const waited = call.tool === 'workflow_status' ? statusWait(call.input) : undefined;

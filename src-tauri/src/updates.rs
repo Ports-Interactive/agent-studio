@@ -5,6 +5,7 @@
 //! close and never interrupts a reply running on this computer. Each device follows a
 //! channel of its own: Stable, GitHub's latest release, or Beta, the newest release with
 //! pre-releases included.
+use crate::interface::CoreExt;
 use serde::{Deserialize, Serialize};
 use std::{
     io::Write,
@@ -309,12 +310,14 @@ async fn save_settings(app: &AppHandle, settings: Settings) -> Result<(), String
 
 /// Whether replies, or jobs screens started, run on this computer: an update waits for both.
 fn replies_running(app: &AppHandle) -> bool {
-    app.state::<crate::runner::Runs>()
+    app.core()
+        .state::<crate::runner::Runs>()
         .0
         .lock()
         .map(|runs| !runs.is_empty())
         .unwrap_or(true)
         || app
+            .core()
             .state::<std::sync::Arc<crate::screens::Screens>>()
             .jobs
             .running()
@@ -491,7 +494,7 @@ async fn download(app: &AppHandle, update: Update, checked_at: Option<u64>, gene
 /// platforms replace the app in place, then relaunch or leave the caller to exit.
 fn apply(app: &AppHandle, package: Box<Package>, relaunch: bool) -> Result<(), Box<Package>> {
     // Let an in-flight atomic workspace save finish before the installer ends this process.
-    drop(app.state::<crate::Storage>().0.lock());
+    drop(app.core().state::<crate::Storage>().0.lock());
     let Package { update, bytes } = *package;
     let update = update.restart_after_install(relaunch);
     match update.install(&bytes) {
@@ -627,7 +630,9 @@ pub async fn install_app_update(app: AppHandle) -> Result<(), String> {
         let _ = app.emit(EVENT, snapshot(&app));
         // The window's last minutes, as for any quit (window_health.rs).
         crate::watchdog::keep_minutes(&app, crate::window_health::Reason::Update);
-        crate::release_owned_work(&app).await;
+        // Nothing the app sends by itself begins meanwhile, and what is due goes if it stays.
+        let _paused = crate::sends::pause(app.core());
+        crate::release_owned_work(app.core()).await;
         // A reply may have started while background work stopped; keep the update for later.
         if replies_running(&app) {
             set(&app, |inner| {

@@ -119,7 +119,10 @@
           </p>{/if}
         {#each visibleFiles as file (fileKey(file))}
           {@const key = fileKey(file)}
-          <details class="changed-file" open={diffs.open(key)} ontoggle={diffs.opened(key)}>
+          <details
+            class="changed-file"
+            bind:open={() => diffs.open(() => key), (open) => diffs.toggled(key, open)}
+          >
             <summary title={file.path} onclick={diffs.reveal(key)}>
               <ChevronRight size={13} class="disclosure" />
               <ToolIcon icon={fileTypeIcon(file.path)} size={14} />

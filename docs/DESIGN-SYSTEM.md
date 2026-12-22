@@ -120,8 +120,8 @@ finished out of sight ends the row.
 
 What the chat does or waits for is one icon at the row's end, before a running reply's plan count and
 time (`rowIcon` in `src/lib/row-icon.ts`, requested 2026-12-16): in `--accent-strong` what is under
-way, in `--warning` what holds the chat up, in `--text-muted` a compaction and a landing turn held,
-and in `--text-faint` a snooze. Two are solid and share a place, the green dot of a chat that finished
+way, a compaction included, in `--warning` what holds the chat up, in `--text-muted` Agent
+Studio's compaction of an idle chat and a landing turn held, and in `--text-faint` a snooze. Two are solid and share a place, the green dot of a chat that finished
 and the disc of one at its usage limit, whose slice is the share of its wait left
 (`LimitMark.svelte`); the others are drawn in outline. A new state takes its place in that order
 rather than a place beside the others, and reads in the row's hover as the rest do.
@@ -229,7 +229,8 @@ Zoom is the desktop window's own, in a browser's steps from 50% to 300%: Ctrl (C
 
 ### Where the look is kept
 
-Local storage holds it, never the workspace, exports or sync: `agent-studio.theme` is `dark`,
+This device's settings hold it, never the workspace, exports or sync (`src/lib/device-storage.ts`:
+app data on the desktop, local storage in a browser): `agent-studio.theme` is `dark`,
 `light` or `system`, and `agent-studio.appearance` holds only what differs from the app's own look,
 each value read by itself, so one this release cannot read is the app's own again. Nothing shows in
 another theme first: a script in `app.html` paints the background before the app has loaded, from
@@ -363,10 +364,19 @@ mark in the script and `BrandMark.svelte` together.
   `--text-xs` sits in the middle of a `--border` hairline that spans the conversation
   (`.message-day`), with more room above it than below, so it reads as the start of that day's
   messages.
+- **Compactions:** a `/compact` reply, the user's or Agent Studio's while the chat was idle, is one
+  row in the reply column in place of a reply of its own (`CompactionRow.svelte`, requested
+  2026-12-20: "too much information and a complete separated area"): a `FoldVertical` icon, how it
+  went and the context it compacted with what that left (Compacted while idle · 708K → 70K tokens)
+  in `--text-muted` at `--text-xs`, then a `--border` hairline on to the conversation's edge, since
+  what came before is a summary now. While the user's runs it reads in `--accent-text` beside the
+  spinner with its time; a failed one reads in `--danger` with Retry. Exact counts, the reason and
+  how long it took are its hover.
 - **Live state:** a running reply shows the accent spinner (`Spinner.svelte`), like running calls and
-  plan steps, beside Responding in its heading, or Compacting context in `--text-muted` while it
-  compacts its context, so a compaction stands apart from a reply at work (requested 2026-12-16:
-  "a different color for automatic compaction rather than green", then grey). Its sidebar
+  plan steps, beside Responding in its heading, or Compacting context while it compacts its context.
+  Agent Studio's compaction of an idle chat alone stays in `--text-muted`, its row's time included,
+  since no reply is at work then (requested 2026-12-20: "make the "live" compact back to green, only
+  the auto idle compaction should be gray"). Its sidebar
   row ends with its elapsed time instead, in `--accent-text` and the compact form running calls use (12s,
   1m 12s, 1h 7m), counted from the shared clock in `src/lib/clock.ts` that the reply footer's
   elapsed time also reads; a reply whose start cannot be read keeps the spinner there. A reply
@@ -383,7 +393,8 @@ mark in the script and `BrandMark.svelte` together.
   still run ends its row with the accent `Activity` trace that Work history gives Monitor calls,
   a pulse running along it (`MonitorMark`), until they report their outcome and its agent is done
   with it; the unread dot comes after that, at once only for a reply that failed. A reply compacting its context adds `CompactingMark` to its row while the compaction
-  runs: two chevrons pressing a line flat, in `--text-muted`. A message another chat sent that the
+  runs: two chevrons pressing a line flat, in `--accent-strong`, or `--text-muted` for an idle
+  chat's. A message another chat sent that the
   chat's agent has not read yet (`chat_message`) waits in an accent `Mail` envelope after the
   row's title: a hairline wire led by a glowing point, one stroke with rounded corners, is drawn
   from its sender's mark along a rail 6px left of the rows, clear of the open chat's bar, which an
@@ -404,11 +415,17 @@ mark in the script and `BrandMark.svelte` together.
   rest ([RESOURCES.md](RESOURCES.md)).
 - **Overlays:** `.modal` and `ConnectionDialog` for dialogs, `--surface-overlay` with
   `--shadow-lg`/`--shadow-xl` for popovers and menus.
+- **Modal dialogs** are drawn beside what opens them, at the page's level, never inside a row, a
+  disclosure or anything else the page can move or hide: a hidden one still holds the whole window
+  inert, with nothing to close (docs/DIAGNOSTICS.md, 2026-12-18). Open a panel docked beside the
+  chat through `showPanel`, which leaves Escape to the dialog over it.
 - **Disclosures:** quiet rows with a leading icon, a rotating chevron and a hover layer; expanded
   groups indent their children behind a hairline. Closed `<details>` content is `display: none`
   rather than Chromium's `content-visibility: hidden`, which a text selection across it restyles
   all at once. Chat disclosures render their contents on first expansion (`revealedDisclosures`
-  in `src/lib/disclosures.ts`) and keep them afterwards.
+  in `src/lib/disclosures.ts`) and keep them afterwards. A `<details>` takes its state through
+  `bind:open`, never an `open={…}` attribute, which Svelte writes again with whatever else of the
+  element changes, over what the reader did.
 - **Frame:** in a window wider than 760px, as in Linear, the sidebar lies on the window's own
   surface (`--bg-sidebar`, without an edge of its own), and so do the window's title and its
   buttons. Below them what is shown is a card: `--bg` inside a `--border` line with `--radius-xl`

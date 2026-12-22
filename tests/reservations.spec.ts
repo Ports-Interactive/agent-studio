@@ -3,7 +3,7 @@ import { mockDesktop } from './desktop-helper';
 import { initialWorkspace } from '../src/lib/domain';
 import { chooseTestFolder } from './folder-helper';
 
-// This computer's reservations for measurements (src-tauri/src/reservations.rs): the window
+// This computer's reservations for measurements (src-tauri/core/src/reservations.rs): the window
 // shows the one holding it now and every one its history kept.
 test('the reservations window shows the computer now and each past measurement with what it waited for @webkit', async ({
   page,
@@ -421,7 +421,7 @@ test('the reservations window shows the computer now and each past measurement w
 });
 
 // How long a measurement waits for a lull before it holds other chats' work is this
-// computer's own setting (src-tauri/src/reservations.rs, `Settings`).
+// computer's own setting (src-tauri/core/src/reservations.rs, `Settings`).
 test('Settings sets how long a measurement waits for a lull before it holds other chats', async ({
   page,
 }) => {

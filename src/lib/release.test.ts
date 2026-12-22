@@ -100,17 +100,31 @@ describe('release versions', () => {
     const next = nextVersion(before, 'minor');
     setVersion(root, next);
     expect(currentVersion(root)).toBe(next);
-    expect(Object.values(readVersions(root)).flat()).toHaveLength(6);
+    expect(Object.values(readVersions(root)).flat()).toHaveLength(8);
     for (const [index, path] of paths.entries()) {
       const text = readFileSync(join(root, path), 'utf8');
       const lines = text.split('\n');
       const previous = original[index].split('\n');
       expect(lines).toHaveLength(previous.length);
       const changed = lines.filter((line, number) => line !== previous[number]);
-      expect(changed.length).toBe(path === 'package-lock.json' ? 2 : 1);
+      expect(changed.length).toBe(
+        path === 'package-lock.json' ? 2 : path === 'src-tauri/Cargo.lock' ? 3 : 1,
+      );
       for (const line of changed) expect(line).toContain(next);
       expect(text.includes('\r\n')).toBe(index % 2 === 1);
     }
+    // Every package of the Rust workspace, whose versions a locked build checks against it.
+    const members = [
+      ...readFileSync(join(root, 'src-tauri/Cargo.lock'), 'utf8').matchAll(
+        /\[\[package\]\]\r?\nname = "(agent-studio[^"]*)"\r?\nversion = "([^"]+)"/g,
+      ),
+    ];
+    expect(members.map(([, name]) => name).sort()).toEqual([
+      'agent-studio',
+      'agent-studio-core',
+      'agent-studio-server',
+    ]);
+    for (const [, , version] of members) expect(version).toBe(next);
     // A partial bump is reported instead of guessed.
     writeFileSync(
       join(root, 'package.json'),
@@ -146,6 +160,8 @@ describe('updater signatures', () => {
       'linux/deb/Agent Studio_0.3.0_amd64.deb': false,
       'mac/dmg/Agent Studio_0.3.0_universal.dmg': false,
       'mac/macos/Agent Studio.app.tar.gz': true,
+      // The server the VPS runs, signed for its version though no app updates from it.
+      'linux/agent-studio-server': true,
     };
     for (const [path, signed] of Object.entries(packages)) {
       const data = Buffer.from(`package ${path}`);
@@ -191,6 +207,8 @@ describe('updater signatures', () => {
       expect(verifySignature(data, signature, key).version).toBe('0.3.0');
     }
     expect(readdirSync(output).sort()).toEqual([
+      'Agent-Studio-Server_0.3.0_amd64',
+      'Agent-Studio-Server_0.3.0_amd64.sig',
       'Agent-Studio_0.3.0_amd64.AppImage',
       'Agent-Studio_0.3.0_amd64.AppImage.sig',
       'Agent-Studio_0.3.0_amd64.deb',
@@ -204,6 +222,15 @@ describe('updater signatures', () => {
       'latest.json',
     ]);
     expect(JSON.parse(readFileSync(join(output, 'latest.json'), 'utf8'))).toEqual(manifest);
+    // The server is published with its signature, for the VPS alone: no app updates from it.
+    expect(
+      verifySignature(
+        readFileSync(join(output, 'Agent-Studio-Server_0.3.0_amd64')),
+        readFileSync(join(output, 'Agent-Studio-Server_0.3.0_amd64.sig'), 'utf8'),
+        key,
+      ).version,
+    ).toBe('0.3.0');
+    expect(JSON.stringify(manifest)).not.toContain('Server');
 
     // A package signed for another version would be rejected by every client.
     const stale = 'windows/msi/Agent Studio_0.3.0_x64_en-US.msi';
@@ -224,6 +251,24 @@ describe('updater signatures', () => {
       });
     expect(stage).toThrow(/msi package was signed for 0\.2\.0/);
     expect(existsSync(retry)).toBe(false);
+    writeFileSync(
+      join(input, `${stale}.sig`),
+      signData(readFileSync(join(input, stale)), 'timestamp:1\tfile:x\tversion:0.3.0'),
+    );
+    // So would a server the VPS cannot authenticate for this version.
+    const server = 'linux/agent-studio-server';
+    writeFileSync(
+      join(input, `${server}.sig`),
+      signData(readFileSync(join(input, server)), 'timestamp:1\tfile:x\tversion:0.2.0'),
+    );
+    expect(stage).toThrow(/server package was signed for 0\.2\.0/);
+    rmSync(join(input, `${server}.sig`));
+    expect(stage).toThrow(/agent-studio-server\.sig/);
+    expect(existsSync(retry)).toBe(false);
+    writeFileSync(
+      join(input, `${server}.sig`),
+      signData(readFileSync(join(input, server)), 'timestamp:1\tfile:x\tversion:0.3.0'),
+    );
     cpSync(join(input, 'windows'), join(input, 'windows-copy'), { recursive: true });
     expect(stage).toThrow(/Expected one nsis package, found 2/);
   });

@@ -14,7 +14,7 @@
   import { recall } from '$lib/chat-recall';
   import { highlightCode } from '$lib/markdown';
   import { formatBytes, imageLabel, outputLines, type ToolOutputImageInfo } from '$lib/tool-output';
-  import { FileViewer as Viewer, type ViewedImage } from '$lib/file-viewer.svelte';
+  import { FileViewer as Viewer, fileViewer, type ViewedImage } from '$lib/file-viewer.svelte';
   import { fileLanguage, primaryCommand } from '$lib/tool-presentation';
   import ToolResultImage from './ToolResultImage.svelte';
   import FileViewer from './FileViewer.svelte';
@@ -163,8 +163,10 @@
     copyTimer = setTimeout(() => (copied = ''), 1500);
   }
 
-  // A call's images open full size in a viewer of their own, which steps through them.
-  const images = new Viewer();
+  // A call's images open full size in the chat's viewer, which steps through them alone.
+  const shared = fileViewer();
+  const images = shared ?? new Viewer();
+  const own = () => `${runId}\n${tool.id}`;
   function viewed(info: ToolOutputImageInfo): ViewedImage {
     return {
       kind: 'image',
@@ -335,7 +337,7 @@
             {#if output.images.length}
               <div class="result-images">
                 {#each output.images as info (info.index)}
-                  <div class="result-image-place" {@attach images.attach(() => viewed(info))}>
+                  <div class="result-image-place" {@attach images.attach(() => viewed(info), own)}>
                     <ToolResultImage
                       runId={runId!}
                       toolId={tool.id}
@@ -369,7 +371,7 @@
     </div>{/if}
 </div>
 
-<FileViewer viewer={images} />
+{#if !shared}<FileViewer viewer={images} />{/if}
 
 <style>
   .tool-result {

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Sets up Agent Studio on a new Debian server the way the production VPS runs it: the relay and
-# web viewer behind HTTPS (Caddy), the automatic release updater, and the server host, the desktop
-# app running chats here for the workspace's devices. Copy the repository's scripts directory and
-# src-tauri/tauri.conf.json to the server, keeping their places, then run as root:
+# web viewer behind HTTPS (Caddy), the automatic release updater, and the server host, Agent
+# Studio running chats here for the workspace's devices with no window. Copy the repository's
+# scripts directory and src-tauri/tauri.conf.json to the server, keeping their places, then run as
+# root:
 #
 #   bash scripts/vps/setup.sh [--domain <name>] [--host-user <user>] [--no-sudo] [--name <name>]
 #                             [--no-host]

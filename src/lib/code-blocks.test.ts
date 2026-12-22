@@ -58,9 +58,9 @@ describe('console languages', () => {
     expect(consoleShell('toString')).toBeUndefined();
   });
 
-  // Chat agents are asked to name these on their fences (GUIDANCE in src-tauri/src/console.rs).
+  // Chat agents are asked to name these on their fences (GUIDANCE in src-tauri/core/src/console.rs).
   it('runs every shell agents name for commands and nothing they name for output', () => {
-    const rust = readFileSync('src-tauri/src/console.rs', 'utf8');
+    const rust = readFileSync('src-tauri/core/src/console.rs', 'utf8');
     const guidance = /pub const GUIDANCE: &str = "([^"]*)";/.exec(rust)?.[1] ?? '';
     const commands = /\(([^)]*)\)/.exec(guidance)?.[1].split(/, | or /) ?? [];
     const output = /transcript, (\w+) or (\w+),/.exec(guidance)?.slice(1) ?? [];

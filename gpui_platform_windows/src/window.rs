@@ -100,7 +100,7 @@ pub struct WindowsWindowState {
 
 pub(crate) struct WindowsWindowInner {
     pub(crate) hwnd: HWND,
-    platform: Weak<WindowsPlatformInner>,
+    pub(crate) platform: Weak<WindowsPlatformInner>,
     pub(crate) destroyed: Cell<bool>,
     pub(crate) dialog_owner: Rc<crate::dialog::DialogOwner>,
     drop_target_helper: IDropTargetHelper,
@@ -539,7 +539,10 @@ impl WindowsWindow {
         }
         .or_else(WindowsDisplay::primary_monitor)
         .context("failed to find any monitor")?;
-        let appearance = system_appearance().unwrap_or_default();
+        let appearance = match platform.upgrade() {
+            Some(platform) => platform.window_appearance(),
+            None => WindowAppearance::default(),
+        };
         let mut context = WindowCreateContext {
             inner: None,
             handle,

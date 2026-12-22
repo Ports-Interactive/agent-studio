@@ -100,6 +100,8 @@ pub(crate) struct WindowsPlatformState {
     pub(crate) draw_coordinator: Rc<DrawCoordinator>,
     graphics: RefCell<Option<GraphicsSession>>,
     low_power_mode_enabled: Cell<bool>,
+    /// The appearance the app asked for, which its windows have instead of the system's.
+    forced_appearance: Cell<Option<WindowAppearance>>,
 }
 
 #[derive(Default)]
@@ -131,6 +133,7 @@ impl WindowsPlatformState {
             draw_coordinator: Rc::new(DrawCoordinator::new()),
             graphics: RefCell::new(None),
             low_power_mode_enabled: Cell::new(false),
+            forced_appearance: Cell::new(None),
             menus: RefCell::new(Vec::new()),
         }
     }
@@ -789,7 +792,23 @@ impl Platform for WindowsPlatform {
     }
 
     fn window_appearance(&self) -> WindowAppearance {
-        system_appearance().log_err().unwrap_or_default()
+        self.inner.window_appearance()
+    }
+
+    fn set_window_appearance(&self, appearance: Option<WindowAppearance>) {
+        self.inner.state.forced_appearance.set(appearance);
+        // Posted, since a window that changes calls the app, which is calling this.
+        for window in self.raw_window_handles.read().iter() {
+            unsafe {
+                PostMessageW(
+                    Some(window.as_raw()),
+                    WM_GPUI_APPEARANCE_CHANGED,
+                    WPARAM(self.inner.validation_number),
+                    LPARAM(0),
+                )
+                .log_err();
+            }
+        }
     }
 
     fn open_url(&self, url: &str) {
@@ -1181,6 +1200,12 @@ impl Platform for WindowsPlatform {
 }
 
 impl WindowsPlatformInner {
+    /// The appearance of the app's windows: the one it asked for, or the system's.
+    pub(crate) fn window_appearance(&self) -> WindowAppearance {
+        let forced = self.state.forced_appearance.get();
+        forced.unwrap_or_else(|| system_appearance().log_err().unwrap_or_default())
+    }
+
     fn new(context: &mut PlatformWindowCreateContext) -> Result<Rc<Self>> {
         let state = WindowsPlatformState::new();
         Ok(Rc::new(Self {

@@ -1,6 +1,7 @@
 // todo("windows"): remove
 #![cfg_attr(windows, allow(dead_code))]
 
+use gpui_scheduler::Instant;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -143,8 +144,9 @@ impl Scene {
             let Some(sprite) = self.monochrome_sprites.get_mut(animation.sprite_index) else {
                 continue;
             };
-            let pose = animation.transformation.at(elapsed);
-            sprite.transformation = pose.into_matrix(animation.center, animation.scale_factor);
+            let (bounds, epoch) = (animation.bounds, animation.epoch);
+            let pose = animation.transformation.at(elapsed, epoch, bounds.size);
+            sprite.transformation = pose.into_matrix(bounds.center(), animation.scale_factor);
             sprite.color = animation.base_color.opacity(pose.alpha_factor());
         }
     }
@@ -1217,8 +1219,10 @@ impl Default for SpriteAnimationId {
 #[derive(Copy, Clone, Debug)]
 pub(crate) struct SpriteAnimation {
     transformation: TimedTransformation,
-    center: Point<Pixels>,
+    bounds: Bounds<Pixels>,
     scale_factor: f32,
+    /// When the clock it is moved by started.
+    epoch: Instant,
     base_color: Hsla,
     sprite_index: usize,
 }
@@ -1226,13 +1230,15 @@ pub(crate) struct SpriteAnimation {
 impl SpriteAnimation {
     pub(crate) fn new(
         transformation: TimedTransformation,
-        center: Point<Pixels>,
+        bounds: Bounds<Pixels>,
         scale_factor: f32,
+        epoch: Instant,
     ) -> Self {
         Self {
             transformation,
-            center,
+            bounds,
             scale_factor,
+            epoch,
             base_color: Hsla::default(),
             sprite_index: usize::MAX,
         }

@@ -138,7 +138,11 @@ mod apple_build {
     /// The shaders, which are compiled as one: the backdrop blurs' use functions of the others.
     fn read_shaders() -> std::io::Result<String> {
         let mut shaders = String::new();
-        for path in ["./src/shaders.metal", "./src/backdrop_blur.metal"] {
+        for path in [
+            "./src/shaders.metal",
+            "./src/frame_picture.metal",
+            "./src/backdrop_blur.metal",
+        ] {
             println!("cargo:rerun-if-changed={path}");
             shaders.push_str(&std::fs::read_to_string(path)?);
             shaders.push('\n');

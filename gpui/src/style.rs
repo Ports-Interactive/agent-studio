@@ -9,7 +9,7 @@ use crate::{
     CornersRefinement, CursorStyle, DefiniteLength, DevicePixels, Edges, EdgesRefinement, Font,
     FontFallbacks, FontFeatures, FontStyle, FontWeight, GridLocation, Hsla, Length, Pixels, Point,
     PointRefinement, Rgba, SharedString, Size, SizeRefinement, Styled, TextRun, Window, black, phi,
-    point, px, quad, rems, size,
+    point, px, quad, rems, size, util::uses_browser_layout,
 };
 use gpui_util::collections::FxHashSet;
 use refineable::Refineable;
@@ -552,7 +552,12 @@ impl TextStyle {
 
     /// Returns the rounded line height in pixels.
     pub fn line_height_in_pixels(&self, rem_size: Pixels) -> Pixels {
-        self.line_height.to_pixels(self.font_size, rem_size).round()
+        let line_height = self.line_height.to_pixels(self.font_size, rem_size);
+        if uses_browser_layout() {
+            line_height
+        } else {
+            line_height.round()
+        }
     }
 
     /// Convert this text style into a [`TextRun`], for the given length of the text.

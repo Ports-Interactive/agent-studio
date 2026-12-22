@@ -25,6 +25,7 @@ use crate::{
     MousePressureEvent, MouseUpEvent, OngoingScroll, Overflow, ParentElement, PinchEvent, Pixels,
     Point, Render, ScrollEvent, SharedString, Size, Style, StyleRefinement, Styled, Task,
     TooltipId, TouchPhase, Visibility, Window, WindowControlArea, point, px, size,
+    util::uses_browser_layout,
 };
 use gpui_util::{ResultExt, collections::FxHashMap};
 use refineable::Refineable;
@@ -2127,7 +2128,10 @@ impl Element for Div {
                 }
 
                 window.with_image_cache(image_cache, |window| {
-                    window.with_element_offset(scroll_offset, |window| {
+                    // By whole device pixels, so that nothing moves against its neighbours
+                    // as it scrolls.
+                    let scrolled = window.pixel_snap_point(scroll_offset);
+                    window.with_element_offset(scrolled, |window| {
                         if let Some(order_fn) = &self.prepaint_order_fn {
                             let order = order_fn(window, cx);
                             for idx in order {
@@ -2569,14 +2573,14 @@ impl Interactivity {
                 .map(|handle| handle.0.borrow_mut());
 
             let rem_size = window.rem_size();
-            // Taffy lays the box out with the padding snapped to the device pixel
-            // grid (`to_taffy`); recomputed unsnapped, e.g. py_1 at a fractional
+            // Taffy lays the box out with the padding snapped to the grid lengths
+            // are laid out on (`to_taffy`); recomputed unsnapped, e.g. py_1 at a fractional
             // rem size, it exceeds `bounds` and leaves the box scrollable by the
             // sub-pixel difference.
             let padding = style
                 .padding
                 .to_pixels(bounds.size.into(), rem_size)
-                .map(|edge| window.pixel_snap(*edge));
+                .map(|edge| window.layout_length(*edge));
             let padding_size = size(padding.left + padding.right, padding.top + padding.bottom);
             // The floating point values produced by Taffy and ours often vary
             // slightly after ~5 decimal places. This can lead to cases where after
@@ -2585,9 +2589,15 @@ impl Interactivity {
             // high for the maximum scroll, we round the scroll max to 2 decimal
             // places here.
             let padded_content_size = self.content_size + padding_size;
-            let scroll_max = Point::from(padded_content_size - bounds.size)
-                .map(round_to_two_decimals)
-                .max(&Default::default());
+            let scroll_max = if uses_browser_layout() {
+                // By whole device pixels, to which browsers take the content and its view each.
+                let snapped =
+                    |size: Size<Pixels>| Point::from(size.map(|side| window.pixel_snap(side)));
+                snapped(padded_content_size) - snapped(bounds.size)
+            } else {
+                Point::from(padded_content_size - bounds.size).map(round_to_two_decimals)
+            };
+            let scroll_max = scroll_max.max(&Default::default());
             // Clamp scroll offset in case scroll max is smaller now (e.g., if children
             // were removed or the bounds became larger).
             let mut scroll_offset = scroll_offset.borrow_mut();

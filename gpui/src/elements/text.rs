@@ -588,6 +588,10 @@ enum TextPaintPass {
     Foreground,
 }
 
+/// How much narrower than its text a line's room may be and still show it whole: layout keeps
+/// lengths in fractions of a pixel, so text can come back a hair short of the width it measured.
+const SHORT: Pixels = Pixels(1.0 / 1024.0);
+
 struct TextLayoutInner {
     len: usize,
     lines: SmallVec<[WrappedLine; 1]>,
@@ -722,13 +726,14 @@ impl TextMeasure {
                     &runs,
                     truncate_from,
                 )
-            } else if let Some(unclipped) = window
-                .text_system()
-                .shape_text(text.clone(), font_size, &runs, None, None)
-                .log_err()
+            } else if let fits = truncate_width + SHORT
+                && let Some(unclipped) = window
+                    .text_system()
+                    .shape_text(text.clone(), font_size, &runs, None, None)
+                    .log_err()
                 && unclipped
                     .iter()
-                    .all(|line| line.size(line_height).width <= truncate_width)
+                    .all(|line| line.size(line_height).width <= fits)
             {
                 // The truncation decision below sums per-character advances,
                 // which overestimates the shaped width (no kerning), truncating
@@ -832,7 +837,7 @@ impl TextLayout {
     ) -> TextMeasure {
         let text_style = window.text_style();
         let font_size = text_style.font_size.to_pixels(window.rem_size());
-        let line_height = window.pixel_snap(
+        let line_height = window.layout_length(
             text_style
                 .line_height
                 .to_pixels(font_size.into(), window.rem_size()),

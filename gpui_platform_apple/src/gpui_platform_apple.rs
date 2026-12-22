@@ -8,10 +8,14 @@
 mod backdrop_blur;
 mod dispatcher;
 pub mod display_link;
+mod frame_picture;
+mod group_opacity;
 pub mod keychain;
 mod metal_atlas;
 pub mod metal_renderer;
 pub mod process_info;
+#[cfg(test)]
+mod test_scene;
 
 #[cfg(feature = "font-kit")]
 mod open_type;

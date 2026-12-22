@@ -1,8 +1,10 @@
 // Backdrop blurs, in the passes gpui::BackdropBlurUniforms describes: the part
 // of the frame an element covers, reduced, blurred along x and then y, and
-// drawn back enlarged under the element's tint. Every pass covers its viewport.
+// drawn back enlarged under the element's tint. Every pass covers its viewport,
+// as frame_picture.metal does.
 //
-// The build script compiles this as one with shaders.metal, which comes first.
+// The build script compiles this as one with the other shaders, which come
+// first.
 
 struct BackdropBlurUniforms {
   float4 region;       // left, top, width, height read and drawn over in the frame
@@ -15,17 +17,6 @@ struct BackdropBlurUniforms {
   float4 samples[16];  // distance, weight
 };
 
-struct BackdropBlurFragmentInput {
-  float4 position [[position]];
-};
-
-vertex BackdropBlurFragmentInput backdrop_blur_vertex(
-    uint vertex_id [[vertex_id]]) {
-  float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
-  return BackdropBlurFragmentInput{
-      float4(unit_vertex * float2(2., -2.) + float2(-1., 1.), 0., 1.)};
-}
-
 float4 backdrop_sample(texture2d<float> picture, float2 position) {
   constexpr sampler picture_sampler(mag_filter::linear, min_filter::linear);
   float2 size = float2(float(picture.get_width()), float(picture.get_height()));
@@ -34,7 +25,7 @@ float4 backdrop_sample(texture2d<float> picture, float2 position) {
 
 // The average of the square of the frame a pixel stands for.
 fragment float4 backdrop_reduce_fragment(
-    BackdropBlurFragmentInput input [[stage_in]],
+    PictureFragmentInput input [[stage_in]],
     constant BackdropBlurUniforms *uniforms [[buffer(0)]],
     texture2d<float> frame [[texture(0)]]) {
   float4 region = uniforms->region;
@@ -66,7 +57,7 @@ float2 backdrop_mirror(float2 position, float4 reduced) {
 }
 
 fragment float4 backdrop_blur_fragment(
-    BackdropBlurFragmentInput input [[stage_in]],
+    PictureFragmentInput input [[stage_in]],
     constant BackdropBlurUniforms *uniforms [[buffer(0)]],
     texture2d<float> picture [[texture(0)]]) {
   float2 position = input.position.xy;
@@ -87,7 +78,7 @@ fragment float4 backdrop_blur_fragment(
 // faded by its opacity. The frame holds premultiplied colors, and so does the
 // result.
 fragment float4 backdrop_composite_fragment(
-    BackdropBlurFragmentInput input [[stage_in]],
+    PictureFragmentInput input [[stage_in]],
     constant BackdropBlurUniforms *uniforms [[buffer(0)]],
     texture2d<float> picture [[texture(0)]]) {
   float2 position =
@@ -111,11 +102,4 @@ fragment float4 backdrop_composite_fragment(
   corner_radii.bottom_left = radii.w;
   float distance = quad_sdf(input.position.xy, bounds, corner_radii);
   return color * (saturate(0.5 - distance) * uniforms->pass.w);
-}
-
-// The picture as it is, pixel for pixel.
-fragment float4 backdrop_copy_fragment(
-    BackdropBlurFragmentInput input [[stage_in]],
-    texture2d<float> picture [[texture(0)]]) {
-  return picture.read(uint2(input.position.xy));
 }

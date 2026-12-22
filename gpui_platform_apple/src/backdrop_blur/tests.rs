@@ -2,19 +2,11 @@
 
 use super::*;
 use crate::metal_renderer::MetalHeadlessRenderer;
-use anyhow::Result;
-use gpui::{
-    Bounds, ContentMask, Corners, DevicePixels, Hsla, PlatformHeadlessRenderer, Quad, Rgba,
-    ScaledPixels, Scene, black, hsla, point, red, size, white,
+use crate::test_scene::{
+    Paint, area, assert_drawn_as_painted, blur, distance, draw, many_quads, over, scene,
 };
-use image::RgbaImage;
-
-fn area(x: f32, y: f32, width: f32, height: f32) -> Bounds<ScaledPixels> {
-    Bounds {
-        origin: point(ScaledPixels::from(x), ScaledPixels::from(y)),
-        size: size(ScaledPixels::from(width), ScaledPixels::from(height)),
-    }
-}
+use anyhow::Result;
+use gpui::{Bounds, ContentMask, Corners, ScaledPixels, black, hsla, red, white};
 
 fn corners(
     top_left: f32,
@@ -28,179 +20,6 @@ fn corners(
         bottom_right: bottom_right.into(),
         bottom_left: bottom_left.into(),
     }
-}
-
-fn blur(bounds: Bounds<ScaledPixels>, sigma: f32) -> BackdropBlur {
-    BackdropBlur {
-        sigma,
-        bounds,
-        content_mask: ContentMask { bounds },
-        opacity: 1.0,
-        ..Default::default()
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Paint {
-    Quad(Bounds<ScaledPixels>, Hsla),
-    Blur(BackdropBlur),
-}
-
-/// A scene that paints these in order, all in one layer or without any.
-fn scene(paints: &[Paint], layered: bool) -> Scene {
-    let mut scene = Scene::default();
-    if layered {
-        scene.push_layer();
-    }
-    for paint in paints {
-        match *paint {
-            Paint::Quad(bounds, color) => scene.insert_primitive(Quad {
-                bounds,
-                content_mask: ContentMask { bounds },
-                background: color.into(),
-                ..Default::default()
-            }),
-            Paint::Blur(blur) => scene.insert_primitive(blur),
-        }
-    }
-    if layered {
-        scene.pop_layer();
-    }
-    scene.finish();
-    scene
-}
-
-fn draw(
-    renderer: &mut MetalHeadlessRenderer,
-    scene: &Scene,
-    [width, height]: [u32; 2],
-) -> Result<RgbaImage> {
-    renderer.render_scene_to_image(
-        scene,
-        size(DevicePixels(width as i32), DevicePixels(height as i32)),
-    )
-}
-
-/// The distance of a pixel's center from the edge of a rounded rectangle, negative inside.
-fn distance(bounds: Bounds<ScaledPixels>, radii: Corners<ScaledPixels>, x: u32, y: u32) -> f32 {
-    let half = [bounds.size.width.0 / 2.0, bounds.size.height.0 / 2.0];
-    let from_center = [
-        x as f32 + 0.5 - bounds.origin.x.0 - half[0],
-        y as f32 + 0.5 - bounds.origin.y.0 - half[1],
-    ];
-    let radius = match (from_center[0] < 0.0, from_center[1] < 0.0) {
-        (true, true) => radii.top_left.0,
-        (false, true) => radii.top_right.0,
-        (false, false) => radii.bottom_right.0,
-        (true, false) => radii.bottom_left.0,
-    };
-    let past = [0, 1].map(|axis| from_center[axis].abs() - half[axis] + radius);
-    past[0].max(0.0).hypot(past[1].max(0.0)) + past[0].max(past[1]).min(0.0) - radius
-}
-
-/// What a scene looks like, painted on the CPU: slowly, but as exactly as `f32` allows.
-struct Reference {
-    size: [u32; 2],
-    /// Premultiplied colors, from 0 to 1.
-    pixels: Vec<[f32; 4]>,
-}
-
-impl Reference {
-    /// Paints these over black.
-    fn paint(paints: &[Paint], size: [u32; 2]) -> Self {
-        let mut reference = Self {
-            size,
-            pixels: vec![[0.0, 0.0, 0.0, 1.0]; (size[0] * size[1]) as usize],
-        };
-        for paint in paints {
-            match *paint {
-                Paint::Quad(bounds, color) => reference.paint_quad(bounds, color.into()),
-                Paint::Blur(blur) => reference.paint_blur(&blur),
-            }
-        }
-        reference
-    }
-
-    fn paint_quad(&mut self, bounds: Bounds<ScaledPixels>, color: Rgba) {
-        for (x, y) in self.pixels_in(bounds) {
-            self.mix(x, y, 1.0, |below| over(color, below));
-        }
-    }
-
-    fn paint_blur(&mut self, blur: &BackdropBlur) {
-        let shown = blur.bounds.intersect(&blur.content_mask.bounds);
-        let places: Vec<_> = self.pixels_in(shown).collect();
-        let sharp: Vec<_> = places.iter().map(|&(x, y)| *self.pixel(x, y)).collect();
-        let (width, height) = (shown.size.width.0 as usize, shown.size.height.0 as usize);
-        let turned = blurred_and_turned(&sharp, width, blur.sigma);
-        let blurred = blurred_and_turned(&turned, height, blur.sigma);
-        for ((x, y), backdrop) in places.into_iter().zip(blurred) {
-            let extent = (0.5 - distance(blur.bounds, blur.corner_radii, x, y)).clamp(0.0, 1.0);
-            self.mix(x, y, extent * blur.opacity, |_| {
-                over(blur.tint.into(), backdrop)
-            });
-        }
-    }
-
-    /// The whole pixels in `bounds`, which must lie inside the picture, row by row.
-    fn pixels_in(&self, bounds: Bounds<ScaledPixels>) -> impl Iterator<Item = (u32, u32)> + use<> {
-        let columns = bounds.left().0 as u32..bounds.right().0 as u32;
-        let rows = bounds.top().0 as u32..bounds.bottom().0 as u32;
-        rows.flat_map(move |y| columns.clone().map(move |x| (x, y)))
-    }
-
-    fn pixel(&mut self, x: u32, y: u32) -> &mut [f32; 4] {
-        &mut self.pixels[(y * self.size[0] + x) as usize]
-    }
-
-    fn mix(&mut self, x: u32, y: u32, extent: f32, color: impl Fn([f32; 4]) -> [f32; 4]) {
-        let pixel = self.pixel(x, y);
-        let color = color(*pixel);
-        *pixel = std::array::from_fn(|at| pixel[at] + (color[at] - pixel[at]) * extent);
-    }
-
-    /// Fails where a pixel is further than `tolerance` of 255 from this picture.
-    fn assert_matches(&self, image: &RgbaImage, tolerance: f32, what: &str) {
-        for (expected, (x, y, actual)) in self.pixels.iter().zip(image.enumerate_pixels()) {
-            let expected = expected.map(|value| value * 255.0);
-            let is_close =
-                |(actual, expected): (u8, f32)| (actual as f32 - expected).abs() <= tolerance;
-            assert!(
-                actual.0.into_iter().zip(expected).all(is_close),
-                "{what}: pixel ({x}, {y}) is {:?} rather than {expected:?}",
-                actual.0
-            );
-        }
-    }
-}
-
-/// A straight color over a premultiplied one.
-fn over(Rgba { r, g, b, a }: Rgba, below: [f32; 4]) -> [f32; 4] {
-    let above = [r * a, g * a, b * a, a];
-    std::array::from_fn(|at| above[at] + below[at] * (1.0 - a))
-}
-
-/// Blurs a picture along its rows, mirrored at their ends, and turns it on its side: done twice,
-/// it is blurred along both axes and stands as it did.
-fn blurred_and_turned(pixels: &[[f32; 4]], width: usize, sigma: f32) -> Vec<[f32; 4]> {
-    let reach = (sigma * 5.0).ceil() as isize;
-    let weights: Vec<_> = (-reach..=reach)
-        .map(|offset| (-(offset * offset) as f32 / (2.0 * sigma * sigma)).exp())
-        .collect();
-    let total: f32 = weights.iter().sum();
-    let height = pixels.len() / width;
-    let mut turned = vec![[0.0; 4]; pixels.len()];
-    for (index, row) in pixels.chunks_exact(width).enumerate() {
-        for x in 0..width {
-            let sum = &mut turned[x * height + index];
-            for (offset, weight) in (-reach..=reach).zip(&weights) {
-                let along = (x as isize + offset).rem_euclid(2 * width as isize) as usize;
-                let pixel = row[along.min(2 * width - 1 - along)];
-                *sum = std::array::from_fn(|at| sum[at] + pixel[at] * weight / total);
-            }
-        }
-    }
-    turned
 }
 
 /// The share of a Gaussian around 0 that lies before `end`, by Abramowitz and Stegun's 7.1.26.
@@ -397,40 +216,7 @@ fn a_blur_reads_all_that_was_painted_before_it_and_nothing_painted_after() -> Re
         }),
         Paint::Quad(area(110., 60., 10., 10.), white()),
     ];
-    for count in 1..=paints.len() {
-        let paints = &paints[..count];
-        let expected = Reference::paint(paints, [160, 120]);
-        for layered in [false, true] {
-            let image = draw(&mut renderer, &scene(paints, layered), [160, 120])?;
-            expected.assert_matches(&image, 3.0, &format!("{count} paints, layered: {layered}"));
-        }
-    }
-    Ok(())
-}
-
-/// Quads of many sizes and colors, about half of them opaque.
-fn many_quads(count: usize) -> Vec<Paint> {
-    let mut state = 0x9E3779B97F4A7C15_u64;
-    let mut below = |end: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state % end) as f32
-    };
-    let mut quad = || {
-        let (x, y) = (below(180), below(100));
-        let bounds = area(x, y, 1. + below(200 - x as u64), 1. + below(120 - y as u64));
-        let alpha = if below(2) == 0. {
-            1.
-        } else {
-            below(100) / 100.
-        };
-        Paint::Quad(
-            bounds,
-            hsla(below(100) / 100., 0.8, below(100) / 100., alpha),
-        )
-    };
-    (0..count).map(|_| quad()).collect()
+    assert_drawn_as_painted(&mut renderer, &paints, [160, 120], 3.0)
 }
 
 #[test]

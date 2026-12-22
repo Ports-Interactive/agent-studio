@@ -1,4 +1,6 @@
-use crate::backdrop_blur::{BackdropBlurs, opaque_stretches};
+use crate::backdrop_blur::BackdropBlurs;
+use crate::frame_picture::FramePicture;
+use crate::group_opacity::GroupOpacities;
 use crate::metal_atlas::MetalAtlas;
 use anyhow::{Context as _, Result};
 use block2::RcBlock;
@@ -141,7 +143,9 @@ pub struct MetalRenderer {
     depth_write_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
     depth_test_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
     depth_texture: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
+    frame_picture: FramePicture,
     backdrop_blurs: BackdropBlurs,
+    group_opacities: GroupOpacities,
     instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
     sprite_atlas: Arc<MetalAtlas>,
     core_video_texture_cache: CFRetained<CVMetalTextureCache>,
@@ -367,7 +371,9 @@ impl MetalRenderer {
 
         let depth_write_state = build_depth_stencil_state(&device, true)?;
         let depth_test_state = build_depth_stencil_state(&device, false)?;
+        let frame_picture = FramePicture::new(&device, &library)?;
         let backdrop_blurs = BackdropBlurs::new(&device, &library)?;
+        let group_opacities = GroupOpacities::new(&device, &library)?;
 
         let command_queue = device.newCommandQueue().context("creating command queue")?;
         let supports_shared_storage = cfg!(target_os = "ios") || is_apple_gpu;
@@ -410,7 +416,9 @@ impl MetalRenderer {
             depth_write_state,
             depth_test_state,
             depth_texture: None,
+            frame_picture,
             backdrop_blurs,
+            group_opacities,
             instance_buffer_pool,
             sprite_atlas,
             core_video_texture_cache,
@@ -721,8 +729,7 @@ impl MetalRenderer {
             .context("creating command buffer")?;
         let alpha = if self.opaque { 1. } else { 0. };
         let depth_texture = self.depth_texture_matching(texture)?;
-        self.backdrop_blurs
-            .prepare(&self.device, &scene.backdrop_blurs, viewport_size)?;
+        let mut reads_left = self.prepare_frame_picture(scene, viewport_size)?;
 
         let depth_scale = quad_depth_scale(scene.quads.len());
         let begin_encoding = |texture: &ProtocolObject<dyn MTLTexture>, load_action| {
@@ -755,13 +762,24 @@ impl MetalRenderer {
             }
             anyhow::Ok(command_encoder)
         };
+        // Goes on with a frame that has been read: in its picture again while it is still to be
+        // read, and from the last time on in its target.
+        let resume_encoding = |frame_picture: &FramePicture, reads_left| {
+            if let Some(picture) = frame_picture.picture(reads_left) {
+                return begin_encoding(picture, MTLLoadAction::Load);
+            }
+            let command_encoder = begin_encoding(texture, MTLLoadAction::DontCare)?;
+            frame_picture.copy(&command_encoder);
+            anyhow::Ok(command_encoder)
+        };
         let mut command_encoder = begin_encoding(
-            self.backdrop_blurs.frame().unwrap_or(texture),
+            self.frame_picture.picture(reads_left).unwrap_or(texture),
             MTLLoadAction::Clear,
         )?;
 
         // Opaque quads are drawn ahead of everything else. A backdrop blur would find those
-        // painted over it in the frame it reads, so they wait until it has been drawn, and then
+        // painted over it in the frame it reads, and a group that fades would keep them where it
+        // begins and fade them where it ends. So they wait until that has been drawn, and then
         // come ahead of what follows it.
         let mut stretches = opaque_stretches(scene);
         self.draw_opaque_quads(
@@ -834,26 +852,52 @@ impl MetalRenderer {
                     }
                 }
                 PrimitiveBatch::BackdropBlurs(range) => {
+                    let blurs = &self.backdrop_blurs;
                     for index in range {
-                        if self.backdrop_blurs.shows(index) {
+                        if let Some(picture) = self.frame_picture.picture(reads_left)
+                            && blurs.shows(index)
+                        {
                             // The blur reads what has been encoded, so that pass ends first.
                             command_encoder.endEncoding();
-                            self.backdrop_blurs.blur(&command_buffer, index)?;
-                            let (target, load_action) =
-                                self.backdrop_blurs.frame_after(index, texture);
-                            command_encoder = begin_encoding(target, load_action)?;
-                            self.backdrop_blurs.composite(index, &command_encoder);
+                            blurs.blur(&command_buffer, picture, index)?;
+                            reads_left -= 1;
+                            command_encoder = resume_encoding(&self.frame_picture, reads_left)?;
+                            blurs.composite(index, &command_encoder);
                         }
-                        command_encoder.setViewport(whole_viewport(viewport_size, 0.0, 1.0));
-                        self.draw_opaque_quads(
+                        self.draw_stretch(
                             stretches.next().unwrap_or_default(),
                             instance_bindings,
+                            viewport_size,
                             &command_encoder,
                         );
-                        command_encoder.setDepthStencilState(Some(&self.depth_test_state));
                     }
                 }
-                PrimitiveBatch::GroupOpacities(_) => {}
+                PrimitiveBatch::GroupOpacities(range) => {
+                    let groups = &self.group_opacities;
+                    for index in range {
+                        if let Some(picture) = self.frame_picture.picture(reads_left)
+                            && groups.reads_at(index)
+                        {
+                            // What the group begins over is what has been encoded, too.
+                            command_encoder.endEncoding();
+                            groups.begin(
+                                &command_buffer,
+                                picture,
+                                &scene.group_opacities,
+                                index,
+                            )?;
+                            reads_left -= 1;
+                            command_encoder = resume_encoding(&self.frame_picture, reads_left)?;
+                        }
+                        groups.end(&scene.group_opacities[index], &command_encoder);
+                        self.draw_stretch(
+                            stretches.next().unwrap_or_default(),
+                            instance_bindings,
+                            viewport_size,
+                            &command_encoder,
+                        );
+                    }
+                }
                 PrimitiveBatch::NativeViews(range) => {
                     self.draw_native_views(range, instance_bindings, &command_encoder)
                 }
@@ -864,6 +908,18 @@ impl MetalRenderer {
         command_encoder.endEncoding();
 
         Ok(command_buffer)
+    }
+
+    /// Readies the blurs and groups that read the frame, and the picture they read it from.
+    /// Returns how often they do.
+    fn prepare_frame_picture(&mut self, scene: &Scene, size: Size<DevicePixels>) -> Result<usize> {
+        let size = [size.width.0 as u32, size.height.0 as u32];
+        let (blurs, groups) = (&mut self.backdrop_blurs, &mut self.group_opacities);
+        blurs.prepare(&self.device, &scene.backdrop_blurs, size)?;
+        groups.prepare(&self.device, &scene.group_opacities, size)?;
+        let reads = blurs.reads() + groups.reads();
+        self.frame_picture.prepare(&self.device, size, reads > 0)?;
+        Ok(reads)
     }
 
     fn depth_texture_matching(
@@ -934,6 +990,20 @@ impl MetalRenderer {
                 0,
             );
         }
+    }
+
+    /// Draws the opaque quads that come next after a blur or an edge of a group, which leave
+    /// their own viewport and depth stencil state behind.
+    fn draw_stretch(
+        &self,
+        quads: Range<usize>,
+        instance_bindings: &InstanceBindings,
+        viewport_size: Size<DevicePixels>,
+        command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+    ) {
+        command_encoder.setViewport(whole_viewport(viewport_size, 0.0, 1.0));
+        self.draw_opaque_quads(quads, instance_bindings, command_encoder);
+        command_encoder.setDepthStencilState(Some(&self.depth_test_state));
     }
 
     fn draw_native_views(
@@ -1364,6 +1434,22 @@ fn new_command_encoder_for_texture(
         .context("creating render command encoder")?;
     command_encoder.setViewport(whole_viewport(viewport_size, 0.0, 1.0));
     Ok(command_encoder)
+}
+
+/// The scene's quads in the stretches their opaque ones are drawn in: up to the first backdrop
+/// blur or edge of a group that fades, from there to the next, and so on. Within one draw order
+/// quads come first.
+fn opaque_stretches(scene: &Scene) -> impl Iterator<Item = Range<usize>> + '_ {
+    let blurs = scene.backdrop_blurs.iter().map(|blur| blur.order);
+    let edges = scene.group_opacities.iter().map(|edge| edge.order);
+    let mut orders: Vec<_> = blurs.chain(edges).collect();
+    orders.sort_unstable();
+    let ends = orders
+        .into_iter()
+        .map(|order| scene.quads.partition_point(|quad| quad.order <= order));
+    let mut start = 0;
+    ends.chain([scene.quads.len()])
+        .map(move |end| mem::replace(&mut start, end)..end)
 }
 
 fn whole_viewport(size: Size<DevicePixels>, znear: f64, zfar: f64) -> MTLViewport {
@@ -1830,6 +1916,7 @@ impl gpui::PlatformHeadlessRenderer for MetalHeadlessRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_scene::{Paint, Reference, area, blur, edge, group, scene};
     use gpui::Point;
     use objc2_core_foundation::{CFDictionary, CFType};
     use objc2_core_video::{
@@ -1877,33 +1964,9 @@ mod tests {
         Ok(())
     }
 
-    /// Draws a color on the left half of a 64 by 32 frame, and a blur over all of it, into a
-    /// texture that shaders can't read, as a layer's drawables are.
-    fn draw_blurred(renderer: &mut MetalRenderer, color: gpui::Hsla) -> Result<RgbaImage> {
-        let bounds = |width: f32| Bounds {
-            origin: Point::default(),
-            size: size(ScaledPixels(width), ScaledPixels(32.0)),
-        };
-        let mut scene = Scene::default();
-        scene.insert_primitive(gpui::Quad {
-            bounds: bounds(32.0),
-            content_mask: ContentMask {
-                bounds: bounds(32.0),
-            },
-            background: color.into(),
-            ..Default::default()
-        });
-        scene.insert_primitive(gpui::BackdropBlur {
-            sigma: 6.0,
-            bounds: bounds(64.0),
-            content_mask: ContentMask {
-                bounds: bounds(64.0),
-            },
-            opacity: 1.0,
-            ..Default::default()
-        });
-        scene.finish();
-
+    /// Draws a scene in a frame of 64 by 32 into a texture that shaders can't read, as a layer's
+    /// drawables are.
+    fn draw_unreadable(renderer: &mut MetalRenderer, scene: &Scene) -> Result<RgbaImage> {
         let descriptor = MTLTextureDescriptor::new();
         // SAFETY: The dimensions are positive and this descriptor creates a 2D texture.
         unsafe {
@@ -1923,7 +1986,7 @@ mod tests {
             .newTextureWithDescriptor(&descriptor)
             .context("allocating render target")?;
         let frame = size(DevicePixels(64), DevicePixels(32));
-        let command_buffer = renderer.render_frame(&scene, &target, frame)?;
+        let command_buffer = renderer.render_frame(scene, &target, frame)?;
         if !uses_shared_storage {
             let blit = command_buffer
                 .blitCommandEncoder()
@@ -1946,7 +2009,12 @@ mod tests {
         for (opaque, color) in [(true, gpui::red()), (false, gpui::red().opacity(0.5))] {
             let mut renderer = MetalRenderer::new_headless(Default::default())?;
             renderer.opaque = opaque;
-            let image = draw_blurred(&mut renderer, color)?;
+            // A color on the left half of the frame, and a blur over all of it.
+            let paints = [
+                Paint::Quad(area(0., 0., 32., 32.), color),
+                Paint::Blur(blur(area(0., 0., 64., 32.), 6.0)),
+            ];
+            let image = draw_unreadable(&mut renderer, &scene(&paints, false))?;
             for (x, _, pixel) in image.enumerate_pixels() {
                 let [red, green, blue, alpha] = pixel.0;
                 assert_eq!([green, blue], [0, 0], "{x} is {pixel:?}");
@@ -1979,17 +2047,86 @@ mod tests {
     }
 
     #[test]
-    fn a_native_view_shows_through_its_rounded_corners() -> Result<()> {
-        let area = |x: f32, y: f32, width: f32, height: f32| Bounds {
-            origin: gpui::point(ScaledPixels(x), ScaledPixels(y)),
-            size: size(ScaledPixels(width), ScaledPixels(height)),
-        };
-        let quad = |bounds: Bounds<ScaledPixels>, color: gpui::Hsla| gpui::Quad {
+    fn a_groups_opacity_fades_with_its_colors() -> Result<()> {
+        // A picture that is not all opaque, a group that fades over it, and what covers both.
+        let paints = [
+            Paint::Quad(area(0., 0., 40., 32.), gpui::red().opacity(0.5)),
+            Paint::Begin(group(area(8., 4., 48., 24.), 0.4)),
+            Paint::Quad(area(16., 8., 16., 16.), gpui::blue()),
+            Paint::Quad(area(24., 0., 24., 20.), gpui::green().opacity(0.5)),
+            Paint::End,
+            Paint::Quad(area(20., 12., 40., 4.), gpui::blue().opacity(0.5)),
+        ];
+        for opaque in [true, false] {
+            let mut renderer = MetalRenderer::new_headless(Default::default())?;
+            renderer.opaque = opaque;
+            let image = draw_unreadable(&mut renderer, &scene(&paints, false))?;
+            let nothing = [0.0, 0.0, 0.0, if opaque { 1.0 } else { 0.0 }];
+            let expected = Reference::paint_over(nothing, &paints, [64, 32]);
+            expected.assert_matches(&image, 2.0, &format!("opaque: {opaque}"));
+        }
+        Ok(())
+    }
+
+    fn white(bounds: Bounds<ScaledPixels>) -> gpui::Quad {
+        gpui::Quad {
             bounds,
             content_mask: ContentMask { bounds },
-            background: color.into(),
+            background: gpui::white().into(),
             ..Default::default()
-        };
+        }
+    }
+
+    fn native_view(
+        bounds: Bounds<ScaledPixels>,
+        clip: Bounds<ScaledPixels>,
+        corner_radii: Corners<ScaledPixels>,
+    ) -> gpui::PaintNativeView {
+        gpui::PaintNativeView {
+            order: 0,
+            id: gpui::NativeViewId::for_test(1),
+            hitbox_id: gpui::HitboxId::placeholder(),
+            bounds,
+            content_mask: ContentMask { bounds: clip },
+            background: gpui::Hsla::default(),
+            corner_radii,
+        }
+    }
+
+    #[test]
+    fn a_native_view_fades_with_its_group() -> Result<()> {
+        let faded = group(area(10., 10., 40., 30.), 0.25);
+        let bounds = area(20., 14., 50., 20.);
+        let mut scene = Scene::default();
+        scene.insert_primitive(white(area(0., 0., 80., 64.)));
+        scene.insert_primitive(edge(faded, None));
+        scene.insert_primitive(native_view(bounds, bounds, Corners::default()));
+        scene.insert_primitive(edge(faded, Some(faded.opacity)));
+        scene.finish();
+        let mut renderer = MetalRenderer::new_headless(Default::default())?;
+        let frame = size(DevicePixels(80), DevicePixels(64));
+        for (x, y, pixel) in renderer
+            .render_scene_to_image(&scene, frame)?
+            .enumerate_pixels()
+        {
+            let center = gpui::point(ScaledPixels(x as f32 + 0.5), ScaledPixels(y as f32 + 0.5));
+            // As much of the frame is clear as the group shows of the view, which reaches out of
+            // its bounds.
+            let left = match (bounds.contains(&center), faded.bounds.contains(&center)) {
+                (false, _) => 255.,
+                (true, true) => 255. * 0.75,
+                (true, false) => 0.,
+            };
+            assert!(
+                (pixel.0.iter()).all(|value| (*value as f32 - left).abs() <= 1.),
+                "({x}, {y}) is {pixel:?} rather than {left}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_native_view_shows_through_its_rounded_corners() -> Result<()> {
         let bounds = area(4., 6., 60., 50.);
         let corner_radii = Corners {
             top_left: ScaledPixels(8.),
@@ -2006,18 +2143,10 @@ mod tests {
             area(0., 0., 59., 50.),
         ] {
             let mut scene = Scene::default();
-            scene.insert_primitive(quad(area(0., 0., 80., 64.), gpui::white()));
-            scene.insert_primitive(gpui::PaintNativeView {
-                order: 0,
-                id: gpui::NativeViewId::for_test(1),
-                hitbox_id: gpui::HitboxId::placeholder(),
-                bounds,
-                content_mask: ContentMask { bounds: clip },
-                background: gpui::Hsla::default(),
-                corner_radii,
-            });
+            scene.insert_primitive(white(area(0., 0., 80., 64.)));
+            scene.insert_primitive(native_view(bounds, clip, corner_radii));
             // What is painted after the view covers it.
-            scene.insert_primitive(quad(covered, gpui::white()));
+            scene.insert_primitive(white(covered));
             scene.finish();
             let frame = size(DevicePixels(80), DevicePixels(64));
             let image = renderer.render_scene_to_image(&scene, frame)?;

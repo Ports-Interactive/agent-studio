@@ -87,7 +87,14 @@ describe('release versions', () => {
       'src-tauri/tauri.conf.json',
       'src-tauri/Cargo.toml',
       'src-tauri/Cargo.lock',
+      'native/Cargo.toml',
+      'native/Cargo.lock',
     ];
+    const places: Record<string, number> = {
+      'package-lock.json': 2,
+      'src-tauri/Cargo.lock': 3,
+      'native/Cargo.lock': 2,
+    };
     for (const [index, path] of paths.entries()) {
       mkdirSync(dirname(join(root, path)), { recursive: true });
       let text = readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
@@ -100,31 +107,30 @@ describe('release versions', () => {
     const next = nextVersion(before, 'minor');
     setVersion(root, next);
     expect(currentVersion(root)).toBe(next);
-    expect(Object.values(readVersions(root)).flat()).toHaveLength(8);
+    expect(Object.values(readVersions(root)).flat()).toHaveLength(11);
     for (const [index, path] of paths.entries()) {
       const text = readFileSync(join(root, path), 'utf8');
       const lines = text.split('\n');
       const previous = original[index].split('\n');
       expect(lines).toHaveLength(previous.length);
       const changed = lines.filter((line, number) => line !== previous[number]);
-      expect(changed.length).toBe(
-        path === 'package-lock.json' ? 2 : path === 'src-tauri/Cargo.lock' ? 3 : 1,
-      );
+      expect(changed.length).toBe(places[path] ?? 1);
       for (const line of changed) expect(line).toContain(next);
       expect(text.includes('\r\n')).toBe(index % 2 === 1);
     }
-    // Every package of the Rust workspace, whose versions a locked build checks against it.
-    const members = [
-      ...readFileSync(join(root, 'src-tauri/Cargo.lock'), 'utf8').matchAll(
-        /\[\[package\]\]\r?\nname = "(agent-studio[^"]*)"\r?\nversion = "([^"]+)"/g,
-      ),
-    ];
-    expect(members.map(([, name]) => name).sort()).toEqual([
-      'agent-studio',
-      'agent-studio-core',
-      'agent-studio-server',
-    ]);
-    for (const [, , version] of members) expect(version).toBe(next);
+    // Every package of the Rust workspaces, whose versions a locked build checks against them.
+    for (const [workspace, names] of [
+      ['src-tauri', ['agent-studio', 'agent-studio-core', 'agent-studio-server']],
+      ['native', ['agent-studio-core', 'agent-studio-native']],
+    ] as const) {
+      const members = [
+        ...readFileSync(join(root, workspace, 'Cargo.lock'), 'utf8').matchAll(
+          /\[\[package\]\]\r?\nname = "(agent-studio[^"]*)"\r?\nversion = "([^"]+)"/g,
+        ),
+      ];
+      expect(members.map(([, name]) => name).sort()).toEqual(names);
+      for (const [, , version] of members) expect(version).toBe(next);
+    }
     // A partial bump is reported instead of guessed.
     writeFileSync(
       join(root, 'package.json'),

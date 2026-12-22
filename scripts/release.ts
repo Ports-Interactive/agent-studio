@@ -63,6 +63,18 @@ const versionFiles: VersionFile[] = [
       /(\[\[package\]\]\r?\nname = "agent-studio-server"\r?\nversion = ")[^"]+(")/,
     ],
   },
+  // The native window (docs/MIGRATION-2.0.md) is a workspace of its own over the same core.
+  {
+    path: 'native/Cargo.toml',
+    patterns: [/^(\[package\]\r?\nname = "agent-studio-native"\r?\nversion = ")[^"]+(")/m],
+  },
+  {
+    path: 'native/Cargo.lock',
+    patterns: [
+      /(\[\[package\]\]\r?\nname = "agent-studio-core"\r?\nversion = ")[^"]+(")/,
+      /(\[\[package\]\]\r?\nname = "agent-studio-native"\r?\nversion = ")[^"]+(")/,
+    ],
+  },
 ];
 
 /** MSI packages accept only numeric versions within these bounds. */

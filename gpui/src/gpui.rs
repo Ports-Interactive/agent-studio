@@ -148,7 +148,7 @@ pub use subscription::*;
 pub use svg_renderer::*;
 pub use taffy::{AvailableSpace, LayoutId};
 pub use text_system::*;
-pub use util::{FutureExt, Timeout};
+pub use util::{FutureExt, Timeout, use_browser_layout};
 pub use view::*;
 pub use window::*;
 

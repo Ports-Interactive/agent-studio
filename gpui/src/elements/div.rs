@@ -2569,14 +2569,14 @@ impl Interactivity {
                 .map(|handle| handle.0.borrow_mut());
 
             let rem_size = window.rem_size();
-            // Taffy lays the box out with the padding snapped to the device pixel
-            // grid (`to_taffy`); recomputed unsnapped, e.g. py_1 at a fractional
+            // Taffy lays the box out with the padding snapped to the grid lengths
+            // are laid out on (`to_taffy`); recomputed unsnapped, e.g. py_1 at a fractional
             // rem size, it exceeds `bounds` and leaves the box scrollable by the
             // sub-pixel difference.
             let padding = style
                 .padding
                 .to_pixels(bounds.size.into(), rem_size)
-                .map(|edge| window.pixel_snap(*edge));
+                .map(|edge| window.layout_length(*edge));
             let padding_size = size(padding.left + padding.right, padding.top + padding.bottom);
             // The floating point values produced by Taffy and ours often vary
             // slightly after ~5 decimal places. This can lead to cases where after

@@ -1,7 +1,7 @@
 use crate::{
     App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams, Result,
     SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary,
-    WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
+    WrappedLineLayout, black, fill, point, px, size, underline_y_offset, util::uses_browser_layout,
 };
 use derive_more::{Deref, DerefMut};
 use smallvec::SmallVec;
@@ -519,6 +519,21 @@ impl WrappedLine {
     }
 }
 
+/// How far below the top of its line text stands.
+fn baseline_offset(line_height: Pixels, layout: &LineLayout, window: &Window) -> Pixels {
+    if uses_browser_layout() {
+        // Browsers take a font's ascent and descent in whole pixels, and half of what a line has
+        // besides, rounded down.
+        let ascent = window.pixel_snap(layout.ascent);
+        let descent = window.pixel_snap(layout.descent);
+        let padding_top = (line_height - ascent - descent) * window.scale_factor() / 2.;
+        // A line as high as its text has none, but for the least of a float.
+        ascent + (padding_top + px(1. / 128.)).floor() / window.scale_factor()
+    } else {
+        (line_height - layout.ascent - layout.descent) / 2. + layout.ascent
+    }
+}
+
 fn paint_line(
     origin: Point<Pixels>,
     layout: &LineLayout,
@@ -537,8 +552,7 @@ fn paint_line(
     ),
 ) -> Result<()> {
     window.paint_layer(|window| {
-        let padding_top = (line_height - layout.ascent - layout.descent) / 2.;
-        let baseline_offset = point(px(0.), padding_top + layout.ascent);
+        let baseline_offset = point(px(0.), baseline_offset(line_height, layout, window));
         let underline_y_offset = underline_y_offset(line_height, layout.ascent, layout.descent);
         let mut decoration_runs = decoration_runs.iter();
         let mut wraps = wrap_boundaries.iter().peekable();

@@ -1,7 +1,10 @@
 use crate::{
     AbsoluteLength, App, Bounds, DefiniteLength, Edges, GridTemplate, Length, PathHash, Pixels,
     Point, Size, Style, Window, size,
-    util::{round_half_toward_zero, round_stroke_to_device_pixel, round_to_device_pixel},
+    util::{
+        length_to_device_pixels, round_half_toward_zero, round_stroke_to_device_pixel,
+        uses_browser_layout,
+    },
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use slotmap::{DefaultKey, KeyData, SecondaryMap};
@@ -389,12 +392,16 @@ impl TaffyLayoutEngine {
         }
         let mut style = style.clone();
         if stretch_width {
-            style.size.width =
-                taffy::style::Dimension::length(round_to_device_pixel(size.width.0, scale_factor));
+            style.size.width = taffy::style::Dimension::length(length_to_device_pixels(
+                size.width.0,
+                scale_factor,
+            ));
         }
         if stretch_height {
-            style.size.height =
-                taffy::style::Dimension::length(round_to_device_pixel(size.height.0, scale_factor));
+            style.size.height = taffy::style::Dimension::length(length_to_device_pixels(
+                size.height.0,
+                scale_factor,
+            ));
         }
         self.taffy.set_style(id.0, style).expect(EXPECT_MESSAGE);
     }
@@ -633,6 +640,11 @@ impl TaffyLayoutEngine {
     // edges will still close globally, and painted border widths are still
     // snapped independently, but the raw content-box origin can carry a
     // 1dp residual into descendants.
+    //
+    // With `use_browser_layout` neither phase rounds: lengths keep their
+    // fractions, to a 64th so that sums and differences of them stay exact,
+    // and painting rounds each edge. That closes edges too, and gives up
+    // translation stability, as browsers do.
 
     pub fn layout_bounds(&mut self, id: LayoutId, scale_factor: f32) -> Bounds<Pixels> {
         if let Some(layout) = self.absolute_layout_bounds.get(&id).cloned() {
@@ -660,10 +672,14 @@ impl TaffyLayoutEngine {
             .insert(id, absolute_outer_origin);
 
         let absolute_far = absolute_outer_origin + Point::from(Size::from(layout_size));
-        let snapped_bounds = Bounds::from_corners(
-            absolute_outer_origin.map(round_half_toward_zero),
-            absolute_far.map(round_half_toward_zero),
-        );
+        let snapped_bounds = if uses_browser_layout() {
+            Bounds::from_corners(absolute_outer_origin, absolute_far)
+        } else {
+            Bounds::from_corners(
+                absolute_outer_origin.map(round_half_toward_zero),
+                absolute_far.map(round_half_toward_zero),
+            )
+        };
 
         let bounds = (snapped_bounds / scale_factor).map(Pixels);
         self.absolute_layout_bounds.insert(id, bounds);
@@ -751,6 +767,10 @@ fn snap_measured_size_to_device_pixels(size: Size<Pixels>, scale_factor: f32) ->
     size.map(|d| {
         let logical = d.0.max(0.);
         let device = logical * scale_factor;
+        if uses_browser_layout() {
+            // The least that holds what was measured, but for the least of a float.
+            return (device * 64.0 - 1.0 / 64.0).ceil() / 64.0;
+        }
         // Conversely, returning the given limit must not request another
         // pixel when multiplication rounds up (27 / 1.2 * 1.2 = 27.000002).
         let floor = device.floor();
@@ -933,7 +953,7 @@ impl LayoutStyle {
 
 impl ToTaffy<f32> for AbsoluteLength {
     fn to_taffy(&self, rem_size: Pixels, scale_factor: f32) -> f32 {
-        round_to_device_pixel(self.to_pixels(rem_size).0, scale_factor)
+        length_to_device_pixels(self.to_pixels(rem_size).0, scale_factor)
     }
 }
 
@@ -1582,6 +1602,45 @@ mod tests {
                 },
             );
         }
+    }
+
+    #[crate::test]
+    fn browser_layout_keeps_fractions_of_device_pixels(cx: &mut TestAppContext) {
+        // At 1.5x a padding of 13 is 19.5 device pixels, which rounded by itself would leave each
+        // box half a pixel further from where a browser has it.
+        crate::use_browser_layout();
+        let boxes = frame(|window| {
+            window.set_scale_factor(1.5);
+            let label = |name: &'static str| {
+                div()
+                    .debug_selector(move || name.into())
+                    .px(px(13.))
+                    .border_1()
+                    .text_size(px(10.))
+                    .child("15")
+            };
+            div()
+                .flex()
+                .child(label("one"))
+                .child(label("two"))
+                .child(label("three"))
+                .into_any_element()
+        });
+        assert_frames_match_uncached_with(
+            cx,
+            vec![boxes],
+            |_| {},
+            |window| {
+                let bounds = &window.rendered_frame.debug_bounds;
+                // Text of 12, paddings of 26 and borders of a device pixel each.
+                let width = 12. + 26. + 2. / 1.5;
+                for (at, name) in ["one", "two", "three"].into_iter().enumerate() {
+                    let left = bounds[name].left().0;
+                    assert!((left - width * at as f32).abs() < 0.02, "{name}: {left}");
+                    assert_eq!(bounds[name].size.width, bounds["one"].size.width);
+                }
+            },
+        );
     }
 
     #[test]

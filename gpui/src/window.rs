@@ -83,10 +83,29 @@ use self::a11y::A11y;
 #[cfg(not(target_family = "wasm"))]
 use self::a11y::ROOT_NODE_ID;
 use crate::util::{
-    atomic_incr_if_not_zero, ceil_to_device_pixel, floor_to_device_pixel, round_half_toward_zero,
-    round_half_toward_zero_f64, round_stroke_to_device_pixel, round_to_device_pixel,
+    atomic_incr_if_not_zero, ceil_to_device_pixel, floor_to_device_pixel, length_to_device_pixels,
+    round_half_toward_zero, round_half_toward_zero_f64, round_position,
+    round_stroke_to_device_pixel, round_to_device_pixel, uses_browser_layout,
 };
 pub use prompts::*;
+
+/// The corners of a shadow that spreads out of an element by `spread`.
+///
+/// GPUI keeps the element's. With browser layout they grow with the spread, so that a ring around
+/// the element is as wide at its corners as along its edges, as CSS has it: a square corner stays
+/// square, and one rounded by less than the spread grows by less, so that the two are not far apart.
+fn shadow_corner_radii(corner_radii: Corners<Pixels>, spread: Pixels) -> Corners<Pixels> {
+    if !uses_browser_layout() {
+        return corner_radii;
+    }
+    corner_radii.map(|&radius| {
+        if radius <= px(0.) || spread <= px(0.) {
+            return (radius + spread).max(px(0.)).min(radius);
+        }
+        let share = (radius / spread).min(1.) - 1.;
+        radius + spread * (1. + share * share * share)
+    })
+}
 
 /// Default window size used when no explicit size is provided.
 pub const DEFAULT_WINDOW_SIZE: Size<Pixels> = size(px(1536.), px(1095.));
@@ -3921,6 +3940,13 @@ impl Window {
         px(round_to_device_pixel(value.0, self.scale_factor()) / self.scale_factor())
     }
 
+    /// A length as layout takes it: rounded to the nearest device pixel, or to a 64th of one with
+    /// [`use_browser_layout`](crate::use_browser_layout).
+    #[inline]
+    pub(crate) fn layout_length(&self, value: Pixels) -> Pixels {
+        px(length_to_device_pixels(value.0, self.scale_factor()) / self.scale_factor())
+    }
+
     /// f64 variant of [`Self::pixel_snap`].
     #[inline]
     pub fn pixel_snap_f64(&self, value: f64) -> f64 {
@@ -5367,6 +5393,24 @@ impl Window {
         result
     }
 
+    /// The shape that casts a shadow, or the hole one leaves inside the element.
+    fn shadow_shape(
+        &self,
+        bounds: Bounds<Pixels>,
+        shadow: &BoxShadow,
+        spread: Pixels,
+    ) -> Bounds<ScaledPixels> {
+        if uses_browser_layout() {
+            // Browsers round the element's edges alone, and draw what a shadow's lengths cover of
+            // a device pixel as that much of it.
+            let scale_factor = self.scale_factor();
+            let element = self.snap_bounds(bounds);
+            (element + shadow.offset.scale(scale_factor)).dilate(spread.scale(scale_factor))
+        } else {
+            self.cover_bounds((bounds + shadow.offset).dilate(spread))
+        }
+    }
+
     /// Paint the drop (non-inset) shadows from `shadows` into the scene at the current
     /// z-index. Inset shadows are skipped; paint those with [`Self::paint_inset_shadows`]
     /// after the element's background so they layer on top of the fill.
@@ -5387,8 +5431,7 @@ impl Window {
             if shadow.inset {
                 continue;
             }
-            let shape_bounds =
-                self.cover_bounds((bounds + shadow.offset).dilate(shadow.spread_radius));
+            let shape_bounds = self.shadow_shape(bounds, shadow, shadow.spread_radius);
             if shape_bounds.is_empty() {
                 continue;
             }
@@ -5402,7 +5445,8 @@ impl Window {
                 corner_radii: Corners::default(),
                 color: shadow.color.opacity(opacity),
                 shape_bounds,
-                shape_corner_radii: corner_radii.scale(scale_factor),
+                shape_corner_radii: shadow_corner_radii(corner_radii, shadow.spread_radius)
+                    .scale(scale_factor),
                 inset: false.into(),
                 pad: 0,
             });
@@ -5423,13 +5467,16 @@ impl Window {
         let scale_factor = self.scale_factor();
         let content_mask = self.snapped_content_mask();
         let opacity = self.element_opacity();
-        let element_bounds = self.cover_bounds(bounds);
+        let element_bounds = if uses_browser_layout() {
+            self.snap_bounds(bounds)
+        } else {
+            self.cover_bounds(bounds)
+        };
         let element_corner_radii = corner_radii.scale(scale_factor);
         for shadow in shadows {
             if !shadow.inset {
                 continue;
             }
-            let hole = (bounds + shadow.offset).dilate(-shadow.spread_radius);
             // Clamp at zero so a large spread can't produce negative radii, which would
             // break the SDF in the shader.
             let zero = Pixels::ZERO;
@@ -5446,7 +5493,7 @@ impl Window {
                 content_mask,
                 corner_radii: element_corner_radii,
                 color: shadow.color.opacity(opacity),
-                shape_bounds: self.cover_bounds(hole),
+                shape_bounds: self.shadow_shape(bounds, shadow, -shadow.spread_radius),
                 shape_corner_radii: hole_corner_radii.scale(scale_factor),
                 inset: true.into(),
                 pad: 0,
@@ -5715,9 +5762,9 @@ impl Window {
         }
 
         let quantized_origin = Point::new(
-            round_half_toward_zero(glyph_origin.x.0 * SUBPIXEL_VARIANTS_X as f32)
+            round_position(glyph_origin.x.0 * SUBPIXEL_VARIANTS_X as f32)
                 / SUBPIXEL_VARIANTS_X as f32,
-            round_half_toward_zero(glyph_origin.y.0 * SUBPIXEL_VARIANTS_Y as f32)
+            round_position(glyph_origin.y.0 * SUBPIXEL_VARIANTS_Y as f32)
                 / SUBPIXEL_VARIANTS_Y as f32,
         );
         let subpixel_variant = Point::new(

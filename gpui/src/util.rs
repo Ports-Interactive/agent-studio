@@ -1,5 +1,6 @@
 use crate::{BackgroundExecutor, Task};
 use std::{
+    cell::Cell,
     future::Future,
     pin::Pin,
     sync::atomic::{AtomicUsize, Ordering::SeqCst},
@@ -125,6 +126,37 @@ pub(crate) fn atomic_incr_if_not_zero(counter: &AtomicUsize) -> usize {
     }
 }
 
+thread_local! {
+    static BROWSER_LAYOUT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Lays windows out as browsers lay out pages, for as long as the thread runs; call it before the
+/// first window opens.
+///
+/// Lengths keep their fractions of a device pixel, to a 64th, all through layout, and are rounded
+/// where something is painted: edges and baselines to the nearest device pixel, borders down.
+/// Without it every length is rounded by itself before layout, which keeps a component the same
+/// wherever it stands, but at fractional scales moves it from where a page of the same lengths has
+/// it, further with each length on the way.
+pub fn use_browser_layout() {
+    BROWSER_LAYOUT.set(true);
+}
+
+#[inline]
+pub(crate) fn uses_browser_layout() -> bool {
+    BROWSER_LAYOUT.get()
+}
+
+/// A length in device pixels, as layout takes it.
+#[inline]
+pub(crate) fn length_to_device_pixels(logical: f32, scale_factor: f32) -> f32 {
+    if uses_browser_layout() {
+        (logical * scale_factor * 64.0).round() / 64.0
+    } else {
+        round_to_device_pixel(logical, scale_factor)
+    }
+}
+
 /// Rounds to the nearest integer with 0.5 ties toward zero.
 #[inline]
 pub(crate) fn round_half_toward_zero(value: f32) -> f32 {
@@ -138,13 +170,25 @@ pub(crate) fn round_half_toward_zero_f64(value: f64) -> f64 {
 
 #[inline]
 pub(crate) fn round_to_device_pixel(logical: f32, scale_factor: f32) -> f32 {
-    round_half_toward_zero(logical * scale_factor)
+    round_position(logical * scale_factor)
+}
+
+/// Rounds a painted position to the nearest integer.
+#[inline]
+pub(crate) fn round_position(value: f32) -> f32 {
+    if uses_browser_layout() {
+        (value + 0.5).floor()
+    } else {
+        round_half_toward_zero(value)
+    }
 }
 
 #[inline]
 pub(crate) fn round_stroke_to_device_pixel(logical: f32, scale_factor: f32) -> f32 {
     if logical == 0.0 {
         0.0
+    } else if uses_browser_layout() {
+        floor_to_device_pixel(logical.max(0.0), scale_factor).max(1.0)
     } else {
         round_to_device_pixel(logical.max(0.0), scale_factor).max(1.0)
     }

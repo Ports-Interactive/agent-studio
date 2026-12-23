@@ -447,7 +447,6 @@ async fn a_queued_message_is_sent_once_its_reply_ends_with_no_window() {
         .unwrap()
         .of(theater.window())
         .opened();
-    watch::keep_sending(&theater.app);
     send(
         &theater.app,
         theater.window(),
@@ -455,6 +454,8 @@ async fn a_queued_message_is_sent_once_its_reply_ends_with_no_window() {
     )
     .await
     .unwrap();
+    // Only now: a queue behind no reply at all is held.
+    watch::keep_sending(&theater.app);
     let played = theater.next().await;
     played.says("Fixed.");
     played.completes();

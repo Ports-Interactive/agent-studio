@@ -19,6 +19,7 @@ use crate::{
     tray::Tray,
     updates::{Status, Updates},
     watchdog::Watchdog,
+    web,
 };
 use agent_studio_core::{App as Core, has_owned_work, owned_tokens, panics, release_owned_work};
 use agent_studio_core::{runtime, sends, thaw_held};
@@ -242,6 +243,7 @@ fn open_as(opening: Opening, cx: &mut App) -> Task<anyhow::Result<()>> {
             studio.frame = Frame::default();
             studio.desktop.attach(native);
             studio.badge.attach(native);
+            web::wait_in(opening.shown.then(|| window.into()), cx);
         });
         Ok(())
     })
@@ -258,6 +260,7 @@ pub fn show(cx: &mut App) {
     if let Some(native) = native {
         handle::reveal(native);
     }
+    web::wait_in(Some(window.into()), cx);
     if cfg!(target_os = "macos") {
         cx.activate(true);
     }
@@ -314,6 +317,7 @@ pub fn close(_: &mut Window, cx: &mut App) {
         if let Some(window) = studio.desktop.window() {
             handle::hide(window);
         }
+        web::wait_in(None, cx);
         if cfg!(target_os = "macos") {
             cx.hide();
         }

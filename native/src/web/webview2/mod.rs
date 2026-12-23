@@ -46,7 +46,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use windows::Win32::{
     Graphics::DirectComposition::IDCompositionVisual,
     UI::WindowsAndMessaging::{
-        HCURSOR, IDC_ARROW, LoadCursorW, WM_LBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEWHEEL,
+        HCURSOR, IDC_ARROW, LoadCursorW, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL,
+        WM_MOUSEMOVE, WM_MOUSEWHEEL,
     },
 };
 
@@ -62,6 +63,8 @@ const LINGERS: Duration = Duration::from_millis(1000);
 const TALL: f32 = 400.;
 /// `MK_CONTROL`, with which the wheel zooms.
 const CTRL: u32 = 8;
+/// `MK_LBUTTON`: the left button is down.
+const LEFT: u32 = 1;
 
 /// Opens pages in WebView2.
 pub struct WebViews {
@@ -207,6 +210,10 @@ impl Browser for WebViews {
         .detach();
         Ok(Rc::new(page))
     }
+
+    fn is_still(&self) -> bool {
+        self.stirred.get().elapsed() >= LINGERS
+    }
 }
 
 /// A live page, for as long as the window shows it.
@@ -238,8 +245,8 @@ impl Live for Page {
     }
 
     fn rest(&self) {
+        // Awake as it is: a page of nothing draws nothing, and one that sleeps wakes slowly.
         self.send(&json!({ "type": "rest" }));
-        self.show(false);
     }
 
     fn view(&self) -> NativeView {
@@ -256,6 +263,33 @@ impl Live for Page {
 
     fn show(&self, visible: bool) {
         self.front.show(visible);
+    }
+
+    fn room(&self, size: (i32, i32)) {
+        let front = &self.front;
+        if front.place.get().is_none() {
+            let origin = (0, 0);
+            front
+                .place
+                .set(Some(WindowsNativeViewPlace { origin, size }));
+        }
+        front.resize(size);
+    }
+
+    fn press(&self, at: Point<Pixels>) {
+        let scale = self.front.scale.get();
+        let position = (
+            (at.x.as_f32() * scale).round() as i32,
+            (at.y.as_f32() * scale).round() as i32,
+        );
+        for (message, keys) in [(WM_MOUSEMOVE, 0), (WM_LBUTTONDOWN, LEFT), (WM_LBUTTONUP, 0)] {
+            self.front.mouse(WindowsNativeViewMouse {
+                message,
+                keys,
+                data: 0,
+                position,
+            });
+        }
     }
 
     fn scale(&self, scale: f32) {

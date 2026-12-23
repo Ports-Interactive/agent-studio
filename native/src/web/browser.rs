@@ -2,7 +2,7 @@
 //! and their pool do not depend on it.
 use super::Source;
 use futures::channel::mpsc::UnboundedSender;
-use gpui_kit::{App, NativeView, Rgba, Window};
+use gpui_kit::{App, NativeView, Pixels, Point, Rgba, Window};
 use serde_json::Value;
 use std::rc::Rc;
 
@@ -54,6 +54,11 @@ pub trait Live {
     fn send(&self, message: &Value);
     /// Lets it draw and run, or rest while nobody sees it.
     fn show(&self, visible: bool);
+    /// Makes it as large as its place will be, in pixels of the display, before it is anywhere: one
+    /// that has to grow as it comes on screen draws anew there.
+    fn room(&self, _: (i32, i32)) {}
+    /// Presses it `at` from its corner, as the reader pressed what stood for it.
+    fn press(&self, at: Point<Pixels>);
     /// How many of the display's pixels show one of the page's.
     fn scale(&self, scale: f32);
     /// What shows where the page draws nothing.
@@ -80,6 +85,11 @@ pub trait Browser {
         window: &mut Window,
         cx: &mut App,
     ) -> anyhow::Result<Rc<dyn Live>>;
+
+    /// Whether no page has moved for a while: what a browser does beside one that scrolls shows there.
+    fn is_still(&self) -> bool {
+        true
+    }
 }
 
 /// A system whose web views the window cannot show yet.

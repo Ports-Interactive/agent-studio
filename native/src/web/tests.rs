@@ -1,6 +1,10 @@
 //! What the pages do as the reader scrolls, opens a dialog or works in them, over a browser that
 //! draws nothing.
-use super::{page::SETTLE, pool::KEPT, *};
+use super::{
+    page::SETTLE,
+    pool::{KEPT, SETTLED},
+    *,
+};
 use crate::{
     look,
     testing::{Stage, focused, keys, reads, settle, stage},
@@ -9,8 +13,8 @@ use crate::{
 use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::{
     Context, Entity, Focusable, InteractiveElement, IntoElement, Modifiers, NativeView,
-    ParentElement, Rgba, ScrollHandle, StatefulInteractiveElement, Styled, TestAppContext,
-    VisualTestContext, Window, div, point, prelude::*, px,
+    ParentElement, Pixels, Point, Rgba, ScrollHandle, StatefulInteractiveElement, Styled,
+    TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, size,
 };
 use serde_json::{Value, json};
 use std::{
@@ -33,6 +37,10 @@ pub(crate) struct Opened {
     rests: Cell<bool>,
     closed: Cell<bool>,
     entered: Cell<Option<bool>>,
+    /// How large it was made for a page nobody sees yet, and where it was pressed for one it had not
+    /// loaded.
+    room: Cell<Option<(i32, i32)>>,
+    pressed: Cell<Option<Point<Pixels>>>,
     /// Whether its pictures take their time, and who waits for one.
     slow: Cell<bool>,
     taking: Cell<Option<Taken>>,
@@ -105,6 +113,12 @@ impl Live for Handle {
     fn show(&self, visible: bool) {
         self.0.visible.set(visible);
     }
+    fn room(&self, size: (i32, i32)) {
+        self.0.room.set(Some(size));
+    }
+    fn press(&self, at: Point<Pixels>) {
+        self.0.pressed.set(Some(at));
+    }
     fn scale(&self, _: f32) {}
     fn surface(&self, _: Rgba) {}
     fn dark(&self, _: bool) {}
@@ -161,6 +175,8 @@ impl Browser for Browsing {
             rests: Cell::new(false),
             closed: Cell::new(false),
             entered: Cell::new(None),
+            room: Cell::new(None),
+            pressed: Cell::new(None),
             slow: Cell::new(false),
             taking: Cell::new(None),
         });
@@ -185,6 +201,12 @@ impl Browsing {
         found
             .unwrap_or_else(|| panic!("{source} did not open"))
             .clone()
+    }
+    /// What the views show that a page has.
+    pub(crate) fn shown(&self) -> Vec<String> {
+        let opened = self.0.borrow();
+        let serving = opened.iter().filter(|view| view.serves());
+        serving.map(|view| view.shows()).collect()
     }
     /// How many views opened.
     pub(crate) fn count(&self) -> usize {
@@ -325,6 +347,187 @@ fn a_page_opens_once_it_stays_on_screen(cx: &mut TestAppContext) {
     for at in 11..14 {
         browsing.of(&format!("visual {at}"));
     }
+}
+
+#[gpui_kit::test]
+fn a_page_that_lies_still_waits_for_nothing(cx: &mut TestAppContext) {
+    let (browsing, chat, view, cx) = chat(20, visual, cx);
+    let opened = browsing.count();
+    // It came with one movement, as a chat that opens there, and no scroll follows.
+    chat.borrow().scroll.set_offset(point(px(0.), px(-1200.)));
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+    let opens = |cx: &mut VisualTestContext| phase(&chat.borrow().pages[7], cx) != Phase::Closed;
+    assert!(!opens(cx) && browsing.count() == opened);
+    cx.executor().advance_clock(SETTLE / 3);
+    cx.run_until_parked();
+    assert!(opens(cx));
+}
+
+#[gpui_kit::test]
+fn a_view_waits_for_the_page_that_opens_next(cx: &mut TestAppContext) {
+    let (browsing, chat, view, cx) = chat(0, visual, cx);
+    cx.update(|window, cx| wait_in(Some(window.window_handle()), cx));
+    cx.executor().advance_clock(SETTLED / 2);
+    settle_briefly(cx);
+    assert_eq!(browsing.count(), 0, "the window has not settled");
+    cx.executor().advance_clock(SETTLED);
+    settle_briefly(cx);
+    let waits = |browsing: &Browsing| {
+        let views = browsing.0.borrow();
+        let waiting = views
+            .iter()
+            .filter(|view| view.rests.get() && !view.closed.get());
+        waiting.count()
+    };
+    assert_eq!((browsing.count(), waits(&browsing)), (1, 1));
+    // The first page has it at once, and another takes its place once that one stands.
+    let page = cx.update(|_, cx| WebPage::new(Source::App(visual(0)), cx));
+    change(&chat, &view, cx, |chat| chat.pages.push(page));
+    browsing.load(cx);
+    assert_eq!((browsing.count(), waits(&browsing)), (1, 0));
+    cx.executor().advance_clock(SETTLED);
+    settle_briefly(cx);
+    assert_eq!((browsing.count(), waits(&browsing)), (2, 1));
+    // One whose browser ends is no page's.
+    let gone = browsing.0.borrow()[1].clone();
+    gone.say(Told::Ended, cx);
+    assert!(gone.closed.get());
+    // However long nothing opens, one waits, until nobody sees the window.
+    let page = cx.update(|_, cx| WebPage::new(Source::App(visual(1)), cx));
+    change(&chat, &view, cx, |chat| chat.pages.push(page));
+    change(&chat, &view, cx, |chat| chat.pages.clear());
+    cx.executor().advance_clock(Duration::from_secs(200));
+    settle(cx);
+    assert_eq!(waits(&browsing), 1);
+    cx.update(|_, cx| wait_in(None, cx));
+    settle(cx);
+    assert_eq!(waits(&browsing), 0);
+}
+
+/// Lets what is due come, without the time `settle` takes.
+fn settle_briefly(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_page_gets_ready_beside_the_view(cx: &mut TestAppContext) {
+    let video = |at: usize| match at {
+        9 => Content::Video {
+            name: "A video".into(),
+            url: "http://studio-file.localhost/run/0/tool".into(),
+            time: 0.,
+        },
+        at => visual(at),
+    };
+    let (browsing, chat, view, cx) = chat(20, video, cx);
+    browsing.load(cx);
+    let page = chat.borrow().pages[9].clone();
+    let get_ready = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let room = size(px(640.), px(360.));
+            page.update(cx, |page, cx| {
+                page.get_ready(room, gpui_kit::black(), window, cx)
+            })
+        })
+    };
+    assert!(get_ready(cx));
+    let video = browsing.of("A video");
+    let scale = cx.update(|window, _| window.scale_factor());
+    let room = [640., 360.].map(|side| (side * scale) as i32);
+    assert_eq!(video.room.get(), Some((room[0], room[1])));
+    // Pictured once it has drawn, it rests, and is awake from the frame that brings it on screen.
+    video.load(cx);
+    assert!(!video.visible.get());
+    assert_eq!(phase(&page, cx), Phase::Shown);
+    let opened = browsing.count();
+    scroll_to(8, &chat, &view, cx);
+    assert!(video.visible.get() && video.shows() == "A video");
+    assert_eq!(video.heard("show").len(), 1);
+    assert!(browsing.count() <= opened + 1);
+    // On screen it is no longer one beside the view.
+    assert!(!get_ready(cx));
+}
+
+#[gpui_kit::test]
+fn what_the_reader_worked_in_leaves_less_room_beside_the_view(cx: &mut TestAppContext) {
+    let (browsing, chat, view, cx) = chat(20, visual, cx);
+    let room = |cx: &mut VisualTestContext| cx.update(|_, cx| has_room_for(cx));
+    browsing.load(cx);
+    assert_eq!(room(cx), KEPT);
+    for (at, left) in [(0, KEPT), (3, KEPT - 1), (6, KEPT - 2)] {
+        scroll_to(at, &chat, &view, cx);
+        browsing.load(cx);
+        browsing.of(&format!("visual {at}")).say(Told::Touched, cx);
+        assert_eq!(room(cx), left, "at {at}");
+    }
+    scroll_to(9, &chat, &view, cx);
+    assert_eq!(room(cx), KEPT - 3);
+}
+
+#[gpui_kit::test]
+fn a_press_on_what_stands_for_a_page_is_the_pages(cx: &mut TestAppContext) {
+    let video = |at: usize| match at {
+        0 => Content::Video {
+            name: "A video".into(),
+            url: "http://studio-file.localhost/run/0/tool".into(),
+            time: 0.,
+        },
+        at => visual(at),
+    };
+    let (browsing, chat, view, cx) = chat(20, video, cx);
+    let origin = chat.borrow().pages[0].read_with(cx, |page, _| page.lies.get().origin);
+    let press = |down: f32, cx: &mut VisualTestContext| {
+        cx.simulate_click(origin + point(px(30.), px(down)), Modifiers::default());
+        cx.run_until_parked();
+    };
+    // Whoever presses a video that still comes asks it to play.
+    press(150., cx);
+    let first = browsing.of("A video");
+    assert_eq!(first.pressed.get(), None, "it is not there yet");
+    // The visual below it showed nothing to press.
+    press(250., cx);
+    browsing.load(cx);
+    assert_eq!(first.pressed.take(), Some(point(px(30.), px(150.))));
+    let below = browsing.of("visual 1");
+    assert_eq!(below.pressed.get(), None);
+    // Once they show, what is pressed goes to them by itself.
+    press(150., cx);
+    assert_eq!(first.pressed.get(), None);
+    // Their pictures stand for both where they come back, and pass a press on.
+    for at in [3, 6, 9, 12] {
+        scroll_to(at, &chat, &view, cx);
+        browsing.load(cx);
+    }
+    chat.borrow().scroll.set_offset(point(px(0.), px(0.)));
+    view.update(cx, |_, cx| cx.notify());
+    settle_briefly(cx);
+    let page = chat.borrow().pages[1].clone();
+    assert_eq!(phase(&page, cx), Phase::Closed, "it has only its picture");
+    press(250., cx);
+    assert_eq!(
+        phase(&page, cx),
+        Phase::Opening,
+        "a press waits for nothing"
+    );
+    browsing.load(cx);
+    let again = browsing.of("visual 1");
+    assert_eq!(again.pressed.take(), Some(point(px(30.), px(50.))));
+    // One that comes long after the press leaves it.
+    for at in [3, 6, 9, 12, 0] {
+        scroll_to(at, &chat, &view, cx);
+        if at > 0 {
+            browsing.load(cx);
+        }
+    }
+    press(250., cx);
+    cx.executor().advance_clock(Duration::from_secs(6));
+    browsing.load(cx);
+    assert_eq!(browsing.of("visual 1").pressed.get(), None);
 }
 
 #[gpui_kit::test]

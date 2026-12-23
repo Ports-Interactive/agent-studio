@@ -31,7 +31,7 @@ use crate::client::Client;
 use agent_studio_core::diagnostics;
 pub use browser::{Browser, Live, Opening, Taken, Told};
 pub use files::{Lent, built, file_address, model_address};
-use gpui_kit::App;
+use gpui_kit::{AnyWindowHandle, App};
 pub use page::{Content, Left, Named, PageEvent, Phase, Site, Source, WebPage};
 use pool::Pool;
 pub use pool::look_behind;
@@ -55,6 +55,17 @@ pub fn init(client: Option<Client>, cx: &mut App) {
         let _ = client;
         Pool::init(Rc::new(browser::None), cx);
     }
+}
+
+/// A page that opens from now on finds a view of `window` waiting for it, and the browser with that:
+/// it takes a second to start. None does while the window is seen by nobody.
+pub fn wait_in(window: Option<AnyWindowHandle>, cx: &mut App) {
+    Pool::wait_in(window, cx);
+}
+
+/// How many pages can get ready beside what is on screen (`WebPage::get_ready`).
+pub fn has_room_for(cx: &App) -> usize {
+    Pool::has_room_for(cx)
 }
 
 /// Readies pages that never come, for pictures no browser is in.

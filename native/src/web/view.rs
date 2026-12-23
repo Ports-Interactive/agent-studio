@@ -7,8 +7,8 @@ use crate::{
     ui::{TextStyles, aloud, spinner},
 };
 use gpui_kit::{
-    App, Corners, Entity, Hsla, IntoElement, ParentElement, Pixels, RenderOnce, Role, SharedString,
-    Styled, Window, canvas, div, prelude::*, px,
+    App, Corners, Entity, Hsla, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels,
+    RenderOnce, Role, SharedString, Styled, Window, canvas, div, prelude::*, px,
 };
 
 #[derive(IntoElement)]
@@ -69,8 +69,9 @@ impl RenderOnce for WebView {
         }
         // Over a live view too, which may still hold what it showed another page.
         let waiting = still.is_none() && phase != Phase::Shown;
+        let takes_presses = page.takes_presses();
         let corners = self.corners;
-        let shown = self.page.clone();
+        let (shown, pressed) = (self.page.clone(), self.page.clone());
         div()
             .id(("web-page", self.page.entity_id()))
             .when_some(self.name, |this, name| {
@@ -88,6 +89,7 @@ impl RenderOnce for WebView {
                 canvas(
                     move |bounds, window, cx| {
                         let on_screen = bounds.intersects(&window.content_mask().bounds);
+                        shown.read(cx).lies.set(bounds);
                         if shown.read(cx).is_on_screen() != on_screen {
                             let shown = shown.clone();
                             window.defer(cx, move |window, cx| {
@@ -133,6 +135,17 @@ impl RenderOnce for WebView {
                             }
                         }),
                 )
+            })
+            // The page gets what was pressed before it was there.
+            .when(takes_presses, |this| {
+                let press = move |event: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                    pressed.update(cx, |page, cx| {
+                        let at = event.position - page.lies.get().origin;
+                        page.press(at, window, cx);
+                    });
+                };
+                let over = div().absolute().inset_0().block_mouse_except_scroll();
+                this.child(over.on_mouse_down(MouseButton::Left, press))
             })
     }
 }

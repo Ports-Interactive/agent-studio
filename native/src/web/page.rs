@@ -13,12 +13,14 @@ use crate::{
 };
 use futures::{StreamExt, channel::mpsc};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    Hsla, NativeView, Pixels, Rgba, SharedString, Subscription, Task, Window, px,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, Hsla, NativeView, Pixels, Point, Rgba, SharedString, Size, Subscription, Task,
+    Window, px,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
+    cell::Cell,
     ffi::OsStr,
     fmt::Display,
     path::PathBuf,
@@ -27,8 +29,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How long a page stays on screen before it opens: one scrolled past opens nothing.
+/// How long a page stays on screen before it opens: one scrolled past opens nothing. One that lies
+/// still for a third of that opens at once, as in a chat that was opened there.
 pub(super) const SETTLE: Duration = Duration::from_millis(120);
+const LOOKS: u32 = 3;
+/// How long a press on what stands for a page waits for it: later the reader has given up on it.
+const PRESSED: Duration = Duration::from_secs(5);
 /// How high a visual is until its page has told.
 const HEIGHT: f32 = 96.;
 /// A page whose browser ends opens again by itself, but not when it ends again this soon.
@@ -203,8 +209,13 @@ pub struct WebPage {
     /// The window those are in.
     laid_in: Option<AnyWindowHandle>,
     on_screen: bool,
-    /// When it last came on screen or left it.
+    /// Where an element last laid it out.
+    pub(super) lies: Cell<Bounds<Pixels>>,
+    /// When it last came on screen or left it, or its reader came near it.
     seen: Instant,
+    /// Where from its corner the reader pressed what stands for it, and when: the press goes on to the
+    /// page once that is there.
+    pressed: Option<(Point<Pixels>, Instant)>,
     /// The reader worked in it, so that it has a state to lose.
     touched: bool,
     /// It plays a video or a sound, which goes on out of sight.
@@ -245,7 +256,9 @@ impl WebPage {
                 places: 0,
                 laid_in: None,
                 on_screen: false,
+                lies: Cell::default(),
                 seen,
+                pressed: None,
                 touched: false,
                 playing: false,
                 ended: None,
@@ -447,8 +460,16 @@ impl WebPage {
             if let Some(live) = &self.live {
                 live.show(true);
             } else if !matches!(self.phase, Phase::Failed(_)) {
+                let mut lay = self.lies.get();
                 self.settling = Some(cx.spawn_in(window, async move |page, cx| {
-                    cx.background_executor().timer(SETTLE).await;
+                    for _ in 0..LOOKS {
+                        cx.background_executor().timer(SETTLE / LOOKS).await;
+                        let lies = page.read_with(cx, |page, _| page.lies.get());
+                        let Ok(lies) = lies else { return };
+                        if std::mem::replace(&mut lay, lies) == lies {
+                            break;
+                        }
+                    }
                     let _ = page.update_in(cx, |page, window, cx| {
                         if page.on_screen && page.live.is_none() {
                             page.open(window, cx);
@@ -458,10 +479,57 @@ impl WebPage {
             }
         } else {
             self.settling = None;
+            self.pressed = None;
             self.rest(window, cx);
         }
         Pool::balance(cx);
         cx.notify();
+    }
+
+    /// Opens it before its reader comes to it, `size` large on `surface`, so that it shows from the
+    /// frame that brings it on screen: one beside the view, which rests once it has drawn. Answers
+    /// whether it is there or comes, and no for one on screen by now.
+    pub fn get_ready(
+        &mut self,
+        size: Size<Pixels>,
+        surface: Hsla,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.on_screen || matches!(self.phase, Phase::Failed(_)) {
+            return false;
+        }
+        // Of those that rest it is the last another page takes the view of.
+        self.seen = cx.background_executor().now();
+        if self.live.is_none() {
+            self.surface = surface;
+            self.open(window, cx);
+            if let Some(live) = &self.live {
+                let whole = |side: Pixels| (side.as_f32() * self.scale).round() as i32;
+                live.room((whole(size.width), whole(size.height)));
+            }
+        }
+        self.is_live()
+    }
+
+    /// The reader pressed what stands for it, `at` from its corner. The press is the page's, once that
+    /// is there, which it hurries.
+    pub(super) fn press(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        self.pressed = Some((at, cx.background_executor().now()));
+        if self.live.is_none() && self.on_screen {
+            self.settling = None;
+            self.open(window, cx);
+        }
+    }
+
+    /// Whether what stands for it takes a press for it: its last picture, or for a video, which one
+    /// asks to play wherever one presses it, also the room it comes into.
+    pub(super) fn takes_presses(&self) -> bool {
+        let video = matches!(self.source, Source::App(Content::Video { .. }));
+        match self.phase {
+            Phase::Closed | Phase::Opening => video || self.still().is_some(),
+            Phase::Shown | Phase::Failed(_) => false,
+        }
     }
 
     /// Lets a live view nobody sees rest, once its picture was taken, which stands for it until it
@@ -496,10 +564,11 @@ impl WebPage {
         self.look = None;
         let opened = match Pool::take(&self.source, cx.entity_id(), window, cx) {
             Some(live) => {
+                // It shows once it has what to show (`show_content`): waking one that slept takes the
+                // browser a while, which all that is asked of it after that waits for.
                 live.hand_over(&self.source, opening.told);
                 live.scale(self.scale);
                 live.surface(opening.surface);
-                live.show(true);
                 Ok(live)
             }
             None => Pool::browser(cx).open(opening, window, cx),
@@ -553,6 +622,7 @@ impl WebPage {
         self.let_go(cx);
         self.covered = false;
         self.touched = false;
+        self.pressed = None;
         self.playing = false;
         if !matches!(self.phase, Phase::Failed(_)) {
             self.phase = Phase::Closed;
@@ -578,6 +648,18 @@ impl WebPage {
                     self.let_go_of_still(cx);
                 }
                 self.look_behind(window, cx);
+                if !self.on_screen {
+                    // It got ready beside the view, or left it as it opened.
+                    self.rest(window, cx);
+                }
+                let now = cx.background_executor().now();
+                if let Some((at, then)) = self.pressed.take()
+                    && now.saturating_duration_since(then) < PRESSED
+                    && let Some(live) = self.live.clone()
+                {
+                    self.focus(window, cx);
+                    live.press(at);
+                }
                 cx.notify();
             }
             Told::Failed(reason) => self.fail(reason, cx),
@@ -671,6 +753,10 @@ impl WebPage {
         }
         self.send(&json!({ "type": "show", "page": page, "look": look }));
         self.look = Some(look);
+        if let Some(live) = &self.live {
+            // A browser loads no video or sound for a page nobody could see.
+            live.show(true);
+        }
     }
 
     /// Follows another look, or another scale of the window, on what is `surface` around it.

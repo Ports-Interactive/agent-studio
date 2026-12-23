@@ -199,6 +199,13 @@ pub(crate) struct A11y {
     pub(crate) view_type_names: FxHashMap<EntityId, &'static str>,
 }
 
+/// What was told before a prepaint that may be discarded.
+pub(crate) struct ToldBefore {
+    start: ViewNodesStart,
+    focus: Option<NodeId>,
+    active_descendant: Option<NodeId>,
+}
+
 impl A11y {
     pub(crate) fn new(
         active_flag: Arc<AtomicBool>,
@@ -347,6 +354,34 @@ impl A11y {
             nodes: start.nodes..self.nodes.all_nodes.len(),
             children: children.iter().copied().collect(),
         })
+    }
+
+    /// Notes what was told so far, before a prepaint that may be discarded.
+    pub(crate) fn told_before(&self) -> Option<ToldBefore> {
+        self.begin_view().map(|start| ToldBefore {
+            start,
+            focus: self.nodes.focus,
+            active_descendant: self.nodes.active_descendant,
+        })
+    }
+
+    /// Takes back what was told since `before`, as the prepaint that told it is discarded: what is
+    /// laid out in its place tells it anew.
+    pub(crate) fn take_back(&mut self, before: Option<ToldBefore>) {
+        let Some(before) = before else { return };
+        for (id, _) in self.nodes.all_nodes.drain(before.start.nodes..) {
+            self.nodes.seen_ids.remove(&id);
+            self.focus_ids.remove(&id);
+            self.node_bounds.remove(&id);
+            #[cfg(debug_assertions)]
+            self.nodes.node_info.remove(&id);
+        }
+        if let Some(parent) = self.nodes.nodes_stack.last_mut() {
+            let children = parent.children()[..before.start.children].to_vec();
+            parent.set_children(children);
+        }
+        self.nodes.focus = before.focus;
+        self.nodes.active_descendant = before.active_descendant;
     }
 
     /// Whether a view that told `nodes` can be reused: they are still here to be told again, or
@@ -821,6 +856,40 @@ mod tests {
         a11y.begin_frame();
         assert!(!a11y.can_retell(view.as_ref()));
         assert!(!a11y.can_retell(None));
+    }
+
+    #[test]
+    fn test_what_a_discarded_prepaint_told_is_taken_back() {
+        let mut a11y = A11y::new(Arc::new(AtomicBool::new(true)), false, None);
+        a11y.sync_active_flag();
+        a11y.begin_frame();
+        let (parent, kept, tried, within) = (NodeId(1), NodeId(2), NodeId(3), NodeId(4));
+        a11y.nodes.push(parent, test_node());
+        a11y.nodes.push_leaf(kept, test_node());
+        // Laid out twice, the first time to see how large it is.
+        for discarded in [true, false] {
+            let before = a11y.told_before();
+            a11y.nodes.push(tried, test_node());
+            a11y.set_focusable(tried, FocusId::default());
+            a11y.set_focus(tried);
+            a11y.nodes.push_leaf(within, test_node());
+            a11y.nodes.pop();
+            if discarded {
+                a11y.take_back(before);
+                assert!(a11y.focus_ids.is_empty() && !a11y.nodes.has_node(within));
+            }
+        }
+        a11y.nodes.pop();
+        let update = a11y.end_frame(Default::default());
+        assert_eq!(update.focus, tried);
+        let expected = [
+            (0, vec![1]),
+            (1, vec![2, 3]),
+            (2, vec![]),
+            (3, vec![4]),
+            (4, vec![]),
+        ];
+        assert_eq!(shape(&update), expected);
     }
 
     fn new_builder() -> A11yNodeBuilder {

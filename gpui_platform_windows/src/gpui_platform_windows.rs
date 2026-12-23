@@ -12,6 +12,7 @@ mod events;
 mod graphics;
 mod keyboard;
 mod native_view;
+mod occlusion;
 mod platform;
 mod system_notifications;
 mod system_settings;

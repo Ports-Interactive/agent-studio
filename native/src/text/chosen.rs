@@ -234,7 +234,7 @@ pub fn tell(
     window: &mut Window,
     cx: &mut App,
 ) -> Rc<Told> {
-    let sight = window.content_mask().bounds;
+    let sight = window.sight();
     let around = of(window, cx).around.last().cloned().unwrap_or_default();
     let (piece, top) = match &around.piece {
         Some(piece) => (piece.number, piece.top),

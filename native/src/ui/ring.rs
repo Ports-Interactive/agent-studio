@@ -79,7 +79,7 @@ impl Ringed {
             return;
         }
         cx.set_global(Came(Some(self.focus.clone())));
-        let seen = window.content_mask().bounds;
+        let seen = window.sight();
         if seen.contains(&bounds.origin) && seen.contains(&bounds.bottom_right()) {
             return;
         }

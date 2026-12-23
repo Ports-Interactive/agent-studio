@@ -6,7 +6,11 @@
 //
 //   REAL_CHATS=<copy of the app's data> node scripts/native-speed.mjs [part …]
 //     [--profile [--seconds 6]] [--built] [--scale 1.5] [--as <name>] [--again] [--heap]
+//   node scripts/native-speed.mjs --pages <workspace> [part …]
 //
+// --pages goes through the pages and the windows over them instead, and from one place to the next. Its
+// workspace is a name in native/pictures/workspaces, as `full`, or the folder of an app's data, whose
+// fleet it takes with what its accounts last reported and without its chats. No account is asked.
 // --heap writes who holds the memory of the heap after each part to <part>.heap, in kilobytes, which
 // native-profile.mjs reads as it does the stacks of --profile. It slows what it watches.
 // --again starts over the folder the last run left, as a second start of the app does: `start kept`
@@ -31,11 +35,6 @@ import { join, resolve } from 'node:path';
 import { hiddenDesktop } from './hidden-desktop.mjs';
 
 if (process.platform !== 'win32') throw new Error('This check needs Windows.');
-const chats = process.env.REAL_CHATS;
-assert(
-  chats && existsSync(join(chats, 'workspace.json')),
-  "REAL_CHATS names a copy of an app's data",
-);
 const root = resolve(import.meta.dirname, '..');
 const target = process.env.CARGO_TARGET_DIR ?? join(root, 'native/target');
 const out = join(root, 'artifacts/native-speed');
@@ -53,6 +52,12 @@ const [scale, as] = [option('--scale') ?? '1.5', option('--as')];
 const sampled = option('--seconds') ?? '6';
 const [built, profile, again] = [flag('--built'), flag('--profile'), flag('--again')];
 const heap = flag('--heap');
+const pages = option('--pages');
+const chats = process.env.REAL_CHATS;
+assert(
+  pages || (chats && existsSync(join(chats, 'workspace.json'))),
+  "REAL_CHATS names a copy of an app's data",
+);
 /** How long one part may take, in milliseconds. */
 const LONGEST = 120_000;
 
@@ -82,14 +87,59 @@ function shared() {
   return data;
 }
 
-const data = shared();
+/** The workspace the pages stand over, which stays in the folder of what this check writes. */
+function fleet() {
+  const known = join(root, 'native/pictures/workspaces', `${pages}.json`);
+  if (existsSync(known)) return known;
+  const read = (name) => JSON.parse(readFileSync(join(pages, name), 'utf8'));
+  const [{ rest }, installation] = [read('workspace.json'), read('installation.json')];
+  const device = read('device-settings.json').values;
+  const { connections, accounts, environments } = rest.fleet;
+  const kept = JSON.parse(device['agent-studio.usage-readings']).readings;
+  const readings = Object.values(kept).filter((reading) => reading.connectionId);
+  const own = (id) => {
+    const place = environments.find((place) => place.id === id);
+    return place.id === installation.id || place.discoveredOn === installation.id;
+  };
+  const provider = (id) => accounts.find((account) => account.id === id).provider;
+  const ready = (id) => ({ id, installed: true, version: '2.1.400', auth: 'ready', detail: '' });
+  const inventory = ['claude', 'codex', 'gemini'].map((id) => ({ id, path: `C:\\CLIs\\${id}.exe` }));
+  const settings = JSON.parse(
+    readFileSync(join(root, 'native/pictures/workspaces/settings.json'), 'utf8'),
+  );
+  const workspace = {
+    ...rest,
+    installation,
+    device,
+    conversations: [],
+    answers: settings.answers,
+    accounts: {
+      clis: ['claude', 'codex', 'gemini'].map(ready),
+      statuses: Object.fromEntries(
+        connections
+          .filter((one) => own(one.environmentId))
+          .map((one) => [one.id, ready(provider(one.accountId))]),
+      ),
+      inventories: Object.fromEntries(
+        environments.filter((place) => own(place.id)).map((place) => [place.id, inventory]),
+      ),
+      usage: Object.fromEntries(readings.map((reading) => [reading.connectionId, reading])),
+    },
+  };
+  const file = join(out, 'fleet.json');
+  writeFileSync(file, JSON.stringify(workspace));
+  return file;
+}
+
+const data = pages ? undefined : shared();
 const log = join(out, 'window.log');
+mkdirSync(out, { recursive: true });
 rmSync(log, { force: true });
 writeFileSync(join(out, 'none.json'), '[]');
 for (const name of readdirSync(out)) if (name.endsWith('.heap')) rmSync(join(out, name));
 const desktop = hiddenDesktop({
   ...process.env,
-  REAL_CHATS: data,
+  ...(pages ? { PAGES: fleet() } : { REAL_CHATS: data }),
   ...(heap ? { NATIVE_HEAP: '1' } : {}),
 });
 const said = () => (existsSync(log) ? readFileSync(log, 'utf8').trimEnd().split('\n') : []);

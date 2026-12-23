@@ -2,16 +2,17 @@
 //! docs/PERFORMANCE.md). It counts the parts drawn rather than the time they take, so it tells the same
 //! on a busy computer. scripts/native-speed.mjs tells the time.
 use crate::{
-    format, look,
+    format,
+    look::{self, HasLook},
     model::{HasModel, Model, Place, Reading, staged::Staged},
     shell::Shell,
-    testing::{place, settle, stage},
-    ui::{self, Measures, drawn, kept, measured},
+    testing::{place, settle, shapes, stage},
+    ui::{self, Button, Measures, drawn, icon, kept, measured, scroll_box, sliding, spinner},
 };
 use gpui_kit::{
-    App, AppContext as _, IntoElement as _, Modifiers, ParentElement as _, ScrollDelta,
-    ScrollEvent, Styled as _, TestAppContext, VisualTestContext, Window, base::Root, div, point,
-    px, size,
+    App, AppContext as _, IntoElement as _, Modifiers, ParentElement as _, PathBuilder,
+    ScrollDelta, ScrollEvent, ScrollHandle, Styled as _, TestAppContext, VisualTestContext, Window,
+    base::Root, black, canvas, div, point, px, size,
 };
 use serde_json::{Value, json};
 use std::{
@@ -280,4 +281,130 @@ fn a_kept_part_lies_as_it_would_in_a_column(cx: &mut TestAppContext) {
         }
         top = within.top().into();
     }
+}
+
+/// The paths the last frame shows, each with where its curves and its clip are, to a hundredth of the
+/// display's pixels: they are laid out where they lie, and a hair differs with that.
+fn paths(window: &Window) -> Vec<String> {
+    let near = |at: f32| (at * 100.).round() as i64;
+    let paths = window.rendered_scene().paths.iter().map(|path| {
+        let (mut paints, mut curves, mut tiles) = Default::default();
+        path.append_to(&mut paints, &mut curves, &mut tiles);
+        let mask = paints[0].content_mask.bounds;
+        let clip = [mask.left(), mask.top(), mask.right(), mask.bottom()].map(|it| near(it.0));
+        let curves: Vec<_> = curves
+            .iter()
+            .map(|curve| [curve.p0.x, curve.p0.y, curve.p1.x, curve.p1.y].map(near))
+            .collect();
+        format!("{clip:?} {curves:?}")
+    });
+    paths.collect()
+}
+
+/// A page that scrolls moves its parts as they were drawn: none is drawn again, and what shows is what
+/// drawing them there would, whatever is in them.
+#[gpui_kit::test]
+fn a_part_that_slides_is_as_drawn_where_it_lies(cx: &mut TestAppContext) {
+    let (scroll, pressed) = (ScrollHandle::new(), Rc::new(Cell::new(0usize)));
+    let (handle, presses) = (scroll.clone(), pressed.clone());
+    let (view, cx) = stage(cx, move |window, cx| {
+        let parts = (0..12usize).map(|at| {
+            let presses = presses.clone();
+            let draw = move |_: &mut Window, cx: &mut App| {
+                let look = cx.look();
+                let presses = presses.clone();
+                let pen = canvas(
+                    |_, _, _| {},
+                    |bounds, _, window, _| {
+                        let mut path = PathBuilder::fill();
+                        path.move_to(bounds.origin);
+                        path.curve_to(bounds.bottom_right(), bounds.top_right());
+                        path.close();
+                        window.paint_path(path.build().unwrap(), black());
+                    },
+                );
+                // Longer than the box that cuts it.
+                let long = div()
+                    .w(px(500.))
+                    .child("It goes on beyond its box ".repeat(6));
+                let button = Button::new(("press", at), format!("Press {at}"))
+                    .on_click(move |_, _, _| presses.set(at + 1));
+                div()
+                    .my(px(6.))
+                    .p(px(10.))
+                    .border_1()
+                    .border_color(look.border)
+                    .rounded(look.radius_xl)
+                    .shadow(look.shadow_md.clone())
+                    .overflow_hidden()
+                    .child(div().w(px(180.)).overflow_hidden().child(long))
+                    .child(icon("refresh-cw", 15.))
+                    .child(spinner(12., look.text, cx))
+                    .child(div().size(px(40.)).child(pen.size_full()))
+                    .child(measured(format!("button {at}"), button))
+                    .into_any_element()
+            };
+            sliding("part", ("part", at), px(400.), (), draw, window, cx)
+        });
+        let parts: Vec<_> = parts.collect();
+        scroll_box("page")
+            .track(&handle)
+            .h(px(320.))
+            .child(div().flex().flex_col().children(parts))
+            .into_any_element()
+    });
+    settle(cx);
+    drawn();
+    let show = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| (shapes(window), paths(window), window.debug_bounds().clone()))
+    };
+    // The display's pixels: 41 is no whole number of those of a page at 150%.
+    let scale = cx.update(|window, _| window.scale_factor());
+    for past in [40., 41., 700., 1300., 333., 0.] {
+        scroll.set_offset(point(px(0.), px(-past / scale)));
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let slid = show(cx);
+        assert_eq!(drawn().get("part"), None, "{past} pixels down");
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let whole = show(cx);
+        assert!(drawn()["part"] >= 12);
+        let beyond = |these: &[String], others: &[String]| -> Vec<String> {
+            let these = these.iter().filter(|line| !others.contains(line));
+            these.cloned().collect()
+        };
+        for (slid, whole) in [(&slid.0, &whole.0), (&slid.1, &whole.1)] {
+            let (more, less) = (beyond(slid, whole), beyond(whole, slid));
+            let same = slid.len() == whole.len() && more.is_empty() && less.is_empty();
+            assert!(same, "{past} pixels down, {more:#?} for {less:#?}");
+        }
+        for (name, place) in &whole.2 {
+            let near = |a: gpui_kit::Pixels, b: gpui_kit::Pixels| (a - b).abs() < px(0.01);
+            let slid = slid.2[name];
+            let same = near(slid.left(), place.left()) && near(slid.top(), place.top());
+            assert!(same, "{name}: {slid:?} for {place:?}, {past} pixels down");
+        }
+    }
+    // A press finds a button where it came to, though nothing was drawn there yet.
+    scroll.set_offset(point(px(0.), px(-600. / scale)));
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let shown = scroll.bounds();
+    let at = (0..12usize).find_map(|at| {
+        let place = cx.update(|window, _| window.debug_bounds()[&format!("button {at}")]);
+        shown
+            .contains(&place.center())
+            .then_some((at, place.center()))
+    });
+    let (at, place) = at.expect("a button shows");
+    cx.simulate_click(place, Modifiers::default());
+    assert_eq!(pressed.get(), at + 1);
+    // Once it rests, what is in sight knows where it is.
+    drawn();
+    scroll.set_offset(point(px(0.), px(-900. / scale)));
+    view.update(cx, |_, cx| cx.notify());
+    frames(cx);
+    let again = drawn().get("part").copied().unwrap_or(0);
+    assert!((1..8).contains(&again), "{again} were drawn again at rest");
 }

@@ -450,7 +450,7 @@ impl Element for Region {
         let Some(id) = id else {
             return hitbox;
         };
-        let sight = bounds.intersect(&window.content_mask().bounds);
+        let sight = bounds.intersect(&window.sight());
         let shown = Shown {
             sight,
             scrolls: self.scrolls.clone(),

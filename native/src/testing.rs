@@ -57,8 +57,51 @@ pub fn stage_over(cx: &mut TestAppContext) -> &mut VisualTestContext {
     cx
 }
 
-/// What the window shows once nothing more comes of what was done but with time, a line for each
-/// thing drawn, whatever its number in the order they were drawn in.
+/// The numbers of `line` to a thousandth: what is moved as it was drawn is off by less than that.
+fn near(line: &str) -> String {
+    let mut told = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find(|letter: char| letter.is_ascii_digit()) {
+        let (before, number) = rest.split_at(at);
+        let is_part = |letter: char| letter.is_ascii_digit() || letter == '.';
+        let end = number.find(|letter| !is_part(letter));
+        let (number, after) = number.split_at(end.unwrap_or(number.len()));
+        told.push_str(before);
+        match number.parse::<f64>() {
+            Ok(value) => told.push_str(&((value * 1000.).round() / 1000.).to_string()),
+            _ => told.push_str(number),
+        }
+        rest = after;
+    }
+    told + rest
+}
+
+/// What the last frame shows, a line for each thing drawn, whatever its number in the order they were
+/// drawn in.
+pub fn shapes(window: &Window) -> Vec<String> {
+    let scene = window.rendered_scene();
+    let mut lines = Vec::new();
+    lines.extend(scene.shadows.iter().map(|it| format!("{it:?}")));
+    lines.extend(scene.quads.iter().map(|it| format!("{it:?}")));
+    lines.extend(scene.underlines.iter().map(|it| format!("{it:?}")));
+    let sprites = scene.monochrome_sprites.iter();
+    lines.extend(sprites.map(|it| format!("{it:?}")));
+    let sprites = scene.subpixel_sprites.iter();
+    lines.extend(sprites.map(|it| format!("{it:?}")));
+    let sprites = scene.polychrome_sprites.iter();
+    lines.extend(sprites.map(|it| format!("{it:?}")));
+    let mut lines: Vec<String> = lines
+        .iter()
+        .map(|line| match line.split_once(", ") {
+            Some((_, rest)) => near(rest),
+            None => near(line),
+        })
+        .collect();
+    lines.sort_unstable();
+    lines
+}
+
+/// What the window shows once nothing more comes of what was done but with time.
 fn drawn(cx: &mut VisualTestContext) -> Vec<String> {
     // Some things are known only once a frame laid them out, and come with the one after it.
     const FRAMES: usize = 6;
@@ -67,28 +110,7 @@ fn drawn(cx: &mut VisualTestContext) -> Vec<String> {
         cx.update(|window, cx| window.simulate_next_frame(cx));
         cx.run_until_parked();
     }
-    cx.update(|window, _| {
-        let scene = window.rendered_scene();
-        let mut lines = Vec::new();
-        lines.extend(scene.shadows.iter().map(|it| format!("{it:?}")));
-        lines.extend(scene.quads.iter().map(|it| format!("{it:?}")));
-        lines.extend(scene.underlines.iter().map(|it| format!("{it:?}")));
-        let sprites = scene.monochrome_sprites.iter();
-        lines.extend(sprites.map(|it| format!("{it:?}")));
-        let sprites = scene.subpixel_sprites.iter();
-        lines.extend(sprites.map(|it| format!("{it:?}")));
-        let sprites = scene.polychrome_sprites.iter();
-        lines.extend(sprites.map(|it| format!("{it:?}")));
-        let mut lines: Vec<String> = lines
-            .iter()
-            .map(|line| match line.split_once(", ") {
-                Some((_, rest)) => rest.to_owned(),
-                None => line.clone(),
-            })
-            .collect();
-        lines.sort_unstable();
-        lines
-    })
+    cx.update(|window, _| shapes(window))
 }
 
 /// Whether the frame that follows what a test just did, in which each part that seems not to have

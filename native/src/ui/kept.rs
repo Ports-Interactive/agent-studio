@@ -88,6 +88,51 @@ pub fn kept_but_for(
     cx: &mut App,
 ) -> AnyElement {
     let (id, draw): (ElementId, Draw) = (id.into(), Rc::new(draw));
+    let part = part(name, &id, draw, window, cx);
+    let part = part.kept(width, of).named(id).but_for(but_for);
+    part.into_any_element()
+}
+
+/// As `kept`, for a part of a page that scrolls: it is moved as it was drawn, at no more than the
+/// cost of its boxes and letters. All of it is drawn, out of sight too, so it holds no column of its
+/// own that makes only what is in sight (`long_column`), whose rows may each slide by themselves.
+pub fn sliding(
+    name: &'static str,
+    id: impl Into<ElementId>,
+    width: Pixels,
+    of: impl Hash,
+    draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    sliding_but_for(name, id, width, (made_of(of), &[]), draw, window, cx)
+}
+
+/// As `sliding`, though not drawn again as the entities of `of` change, whose number tells as much of
+/// them as the part shows.
+pub fn sliding_but_for(
+    name: &'static str,
+    id: impl Into<ElementId>,
+    width: Pixels,
+    (of, but_for): (u64, &[EntityId]),
+    draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let (id, draw): (ElementId, Draw) = (id.into(), Rc::new(draw));
+    let part = part(name, &id, draw, window, cx);
+    let part = part.kept(width, of).named(id).slides();
+    part.but_for(but_for.iter().copied()).into_any_element()
+}
+
+/// The view of the part `id`, which draws `draw` from now on.
+fn part(
+    name: &'static str,
+    id: &ElementId,
+    draw: Draw,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<Part> {
     // Not `use_keyed_state`, which has the view around it drawn as the part is, and with that every
     // other part that reads that view.
     let part = window.with_global_id((id.clone(), "part").into(), |id, window| {
@@ -100,6 +145,5 @@ pub fn kept_but_for(
         })
     });
     part.update(cx, |part, _| part.draw = draw);
-    let part = part.kept(width, of).named(id).but_for(but_for);
-    part.into_any_element()
+    part
 }

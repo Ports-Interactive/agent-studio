@@ -4,7 +4,7 @@ use super::{
     add::AddAccount,
     computer::of,
     marks::{actions, agent_icon, hint, in_line, read, titled, warning},
-    page::{ConnectionsPage, Frame},
+    page::{ConnectionsPage, Frame, Listed, OnComputer},
     standing::own_sign_in_blocked,
 };
 use crate::{
@@ -16,12 +16,12 @@ use crate::{
         next::Start,
         settings::{ComputerView, Environment},
     },
-    ui::{Button, Hinted, Kind, TextStyles, icon, measured},
+    ui::{Button, Hinted, Kind, TextStyles, hairline, icon, measured},
     usage,
 };
 use gpui_kit::{
-    AnyElement, Context, Div, ElementId, IntoElement, ParentElement, Role, SharedString, Styled,
-    div, prelude::*, px,
+    AnyElement, Context, Div, ElementId, IntoElement, ParentElement, Pixels, Role, SharedString,
+    Styled, Window, div, prelude::*, px,
 };
 
 /// How a CLI is kept up to date, in the few words its card has room for.
@@ -40,44 +40,84 @@ fn update_label(update: &CliUpdate) -> String {
 }
 
 impl ConnectionsPage {
+    /// The card of an agent on the computer `computer`, `width` wide: what heads it and each of its
+    /// accounts are parts of their own.
     pub(super) fn agent(
         &self,
-        frame: &Frame,
-        computer: &ComputerView,
-        provider: Provider,
+        computer: &Listed,
+        agent: &OnComputer,
         at: usize,
-        cx: &Context<Self>,
+        width: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let look = cx.look();
-        let standing = &frame.standing;
-        let accounts = standing.accounts_on(&computer.id, provider);
-        let mut places = computer.environments.iter();
-        let here = places.find(|place| standing.is_here(&place.id));
-        let environments = computer.environments.iter();
-        let environments = environments.map(|place| place.id.clone()).collect();
-        let together = usage::overall(environments, provider);
-        let last = accounts.len().saturating_sub(1);
-        let cards = accounts.iter().enumerate().map(|(place, account)| {
-            self.account(frame, account, Some(&computer.id), place == last, cx)
+        let (provider, view) = (agent.provider, &computer.view);
+        let inner = width - hairline(&look) * 2.;
+        let last = agent.accounts.len().saturating_sub(1);
+        let known: Vec<_> = agent.accounts.iter().map(|(_, known)| *known).collect();
+        let head = {
+            let view = view.clone();
+            let place = (
+                "connections/agent",
+                (of(&view.id, provider.id()), "head").into(),
+            );
+            let draw = move |page: &Self, frame: &Frame, cx: &Context<Self>| {
+                page.agent_head(frame, &view, provider, cx)
+            };
+            self.part(place, inner, known, draw, window, cx)
+        };
+        let cards = agent.accounts.iter().enumerate();
+        let cards = cards.map(|(place, (account, known))| {
+            let on = view.id.clone();
+            let named = (of(&on, "account"), account.clone()).into();
+            let account = account.clone();
+            let draw = move |page: &Self, frame: &Frame, cx: &Context<Self>| {
+                let known = frame.standing.fleet.account(&account);
+                known.map_or_else(
+                    || div().into_any_element(),
+                    |known| page.account(frame, known, Some(&on), place == last, cx),
+                )
+            };
+            let place = ("connections/account", named);
+            self.part(place, inner, known, draw, window, cx)
         });
         let cards: Vec<_> = cards.collect();
-        let none = cards
-            .is_empty()
-            .then(|| self.no_account(frame, computer, provider, here, cx));
         let card = div()
             .min_w(px(0.))
             .border_1()
             .border_color(look.border)
             .rounded(look.radius_xl)
             .bg(look.surface_1)
-            .child(self.overview(frame, computer, provider, here, accounts.len(), cx))
-            .child(together)
+            .child(head)
             .children(cards)
-            .children(none)
-            .id((of(&computer.id, provider.id()), "agent"))
+            .id((of(&view.id, provider.id()), "agent"))
             .role(Role::Article)
             .aria_label(format!("{} connections", provider.name()));
         measured(format!("computer {at} {}", provider.id()), card).into_any_element()
+    }
+
+    /// What an agent's card begins with: its CLI there, what its accounts used together, and what
+    /// stands in their place where there is none.
+    fn agent_head(
+        &self,
+        frame: &Frame,
+        computer: &ComputerView,
+        provider: Provider,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let standing = &frame.standing;
+        let accounts = standing.accounts_on(&computer.id, provider).len();
+        let mut places = computer.environments.iter();
+        let here = places.find(|place| standing.is_here(&place.id));
+        let environments = computer.environments.iter();
+        let environments = environments.map(|place| place.id.clone()).collect();
+        let none = (accounts == 0).then(|| self.no_account(frame, computer, provider, here, cx));
+        div()
+            .child(self.overview(frame, computer, provider, here, accounts, cx))
+            .child(usage::overall(environments, provider))
+            .children(none)
+            .into_any_element()
     }
 
     fn overview(

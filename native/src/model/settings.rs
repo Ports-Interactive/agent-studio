@@ -8,13 +8,18 @@ use super::{
 use gpui_kit::SharedString;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 /// The workspace without its chats.
 #[derive(Clone, Debug, Default)]
 pub struct Index {
     raw: Map<String, Value>,
     read: Settings,
+    /// Another one each time any of it changes.
+    number: u64,
 }
 
 /// What a screen reads of it.
@@ -65,12 +70,21 @@ impl Index {
         let mut index = Self {
             raw,
             read: Settings::default(),
+            number: 0,
         };
         index.reread();
         index
     }
 
+    /// A number that stands for all of it as it is, for what is kept as it was drawn from it while
+    /// the chats beside it change (`ui::sliding_but_for`).
+    pub fn number(&self) -> u64 {
+        self.number
+    }
+
     fn reread(&mut self) {
+        static NUMBERS: AtomicU64 = AtomicU64::new(1);
+        self.number = NUMBERS.fetch_add(1, Ordering::Relaxed);
         // Each setting alone, so one this version cannot read leaves the others.
         fn field<T: DeserializeOwned + Default>(raw: &Map<String, Value>, name: &str) -> T {
             let value = raw.get(name).cloned();

@@ -1,8 +1,9 @@
 //! A grid with as many columns as there is room for, all as wide: CSS's
 //! `repeat(auto-fit, minmax(min(…, 100%), 1fr))`, which GPUI's grids have no word for.
+use super::container_width;
 use gpui_kit::{
     AnyElement, App, ElementId, IntoElement, ParentElement, Pixels, RenderOnce, Styled, Window,
-    canvas, div, px,
+    div, px,
 };
 
 #[derive(IntoElement)]
@@ -56,33 +57,19 @@ fn columns(width: Pixels, least: Pixels, gap: Pixels, count: usize, has_wide: bo
 
 impl RenderOnce for FitGrid {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let kept = window.use_keyed_state((self.id, "width"), cx, |_, _| self.guess);
-        let width = *kept.read(cx);
+        let (width, measures) = container_width(&self.id, window, cx);
+        let width = width.unwrap_or(self.guess);
         let [row, column] = self.gaps;
         let has_wide = self.children.iter().any(|(_, wide)| *wide);
         let count = self.children.len();
         let columns = columns(width, self.least.min(width), column, count, has_wide);
-        let notes = canvas(
-            move |bounds, window, cx| {
-                let now = bounds.size.width;
-                if (now - *kept.read(cx)).abs() > px(0.5) {
-                    window.defer(cx, move |_, cx| {
-                        kept.update(cx, |width, cx| {
-                            *width = now;
-                            cx.notify();
-                        })
-                    });
-                }
-            },
-            |_, _, _, _| {},
-        );
         div()
             .relative()
             .grid()
             .grid_cols(columns as u16)
             .gap_x(column)
             .gap_y(row)
-            .child(notes.absolute().inset_0())
+            .child(measures)
             .children(self.children.into_iter().map(|(child, wide)| {
                 let cell = div().min_w(px(0.)).flex().flex_col().child(child);
                 if wide { cell.col_span_full() } else { cell }

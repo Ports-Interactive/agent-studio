@@ -1,10 +1,18 @@
 //! What depends on how large it is laid out: `grid-template-columns: repeat(auto-fill, …)`, and what a
-//! page binds to its `clientWidth` or `clientHeight`. All go by the size of the frame before, and are
-//! drawn again once it is another.
+//! page binds to its `clientWidth` or `clientHeight`. All go by the size they were laid out at last, and
+//! are drawn again, before the frame shows, once that is another.
 use gpui_kit::{
-    AnyElement, App, ElementId, IntoElement, ParentElement, Pixels, RenderOnce, Size, Styled,
-    Window, canvas, div, prelude::*, px,
+    AnyElement, App, ElementId, Global, IntoElement, ParentElement, Pixels, RenderOnce, Size,
+    Styled, Window, canvas, div, prelude::*, px,
 };
+use std::collections::HashMap;
+
+/// How large each was as it was laid out last, for the next time it is drawn after it was gone: a page
+/// mostly comes back as large as it was left.
+#[derive(Default)]
+struct Last(HashMap<(ElementId, &'static str), Pixels>);
+
+impl Global for Last {}
 
 /// How wide what holds the answered element is, none until it was laid out once. It must be placed
 /// relatively. The element draws nothing.
@@ -32,12 +40,15 @@ fn container_length(
     window: &mut Window,
     cx: &mut App,
 ) -> (Option<Pixels>, impl IntoElement + use<>) {
-    let kept = window.use_keyed_state((id.clone(), name), cx, |_, _| None);
+    let key = (id.clone(), name);
+    let last = cx.default_global::<Last>().0.get(&key).copied();
+    let kept = window.use_keyed_state(key.clone(), cx, move |_, _| last);
     let known: Option<Pixels> = *kept.read(cx);
     let measures = canvas(
         move |bounds, window, cx| {
             let long = of(bounds.size);
             if known.is_none_or(|known| (known - long).abs() > px(0.01)) {
+                cx.default_global::<Last>().0.insert(key, long);
                 window.defer(cx, move |_, cx| {
                     kept.update(cx, |kept, cx| {
                         *kept = Some(long);

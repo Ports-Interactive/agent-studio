@@ -2,14 +2,14 @@
 //! wherever that is known by then (docs/PERFORMANCE.md, The native window). Each frame drawn is noted,
 //! and nothing that has a name, nor any letter or mark, may lie elsewhere, come or go in those after the
 //! first.
-use super::{chat, go, open, workspace};
+use super::{go, open, workspace};
 use crate::{
     model::{HasModel, Place},
     panels::{self, Beside},
     testing::{click, settle},
 };
 use gpui_kit::{Bounds, Pixels, TestAppContext, VisualTestContext, Window};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -198,74 +198,9 @@ impl<'a> Tour<'a> {
     }
 }
 
-/// An answer with something of all that text is made of.
-const ANSWER: &str = "## What changed\n\nThe window draws a place **whole** from its first frame on, \
-    as `Shown::follow` has it, and what was there before stands until then:\n\n- a chat that is \
-    still read\n- a page whose first answers are on their way\n\n| Place | Before | Now |\n\
-    |---|---:|---:|\n| Settings | 7 | 1 |\n| Cost report | 6 | 1 |\n\n```rust\nfn follow(&mut self, \
-    place: &Place) -> bool {\n    self.place.as_ref() != Some(place) // it stands\n}\n```\n\nIt is \
-    read [off the window's thread](https://example.com/thread), a few milliseconds long.";
-
-/// A fleet as large as some have it: thirty connections on three computers, and a long chat.
-fn full() -> Value {
-    let mut full = workspace("whole");
-    let answers = workspace("settings")["answers"].take();
-    for (name, answer) in answers.as_object().cloned().unwrap_or_default() {
-        full["answers"][name] = answer;
-    }
-    let known = full["fleet"]["connections"][0].clone();
-    let id = known["id"].as_str().unwrap().to_owned();
-    let of = |part: &str| full["accounts"][part][&id].clone();
-    let (status, usage) = (of("statuses"), of("usage"));
-    let mut add = |part: &str, added: Value| {
-        full["fleet"][part].as_array_mut().unwrap().push(added);
-    };
-    let ids = (0..24).map(|at| (at, format!("connection-{at}")));
-    let ids: Vec<_> = ids
-        .map(|(at, id)| (["claude", "codex"][at % 2], at, id))
-        .collect();
-    for (provider, at, id) in &ids {
-        let account = format!("account-{at}");
-        add(
-            "accounts",
-            json!({ "id": account, "name": format!("Account {at}"),
-            "provider": provider, "purpose": "work" }),
-        );
-        add(
-            "connections",
-            json!({ "id": id, "environmentId": known["environmentId"],
-            "accountId": account, "profile": "isolated" }),
-        );
-    }
-    for (provider, _, id) in ids {
-        let (mut status, mut usage) = (status.clone(), usage.clone());
-        (status["id"], usage["provider"]) = (provider.into(), provider.into());
-        full["accounts"]["statuses"][&id] = status;
-        full["accounts"]["usage"][&id] = usage;
-    }
-    let mut long = chat("long", "12:00", json!({}));
-    let turns = (0..20).flat_map(|turn| {
-        let said = |id: &str, role: &str, text: &str| {
-            json!({ "id": format!("long-{id}-{turn}"), "role": role, "status": "complete",
-                "createdAt": "2026-12-22T12:00:00.000Z", "runId": format!("run-{turn}"),
-                "modelName": "Opus 5.6", "settings": { "provider": "claude", "model": "opus" },
-                "blocks": [{ "type": "markdown", "text": text }] })
-        };
-        [
-            said("asked", "user", "And then?"),
-            said("said", "assistant", ANSWER),
-        ]
-    });
-    long["messages"] = turns.collect::<Vec<_>>().into();
-    long["location"] = full["conversations"][0]["location"].clone();
-    long["settings"]["connectionId"] = id.into();
-    full["conversations"].as_array_mut().unwrap().push(long);
-    full
-}
-
 #[gpui_kit::test]
 fn a_place_shows_as_it_stays_from_its_first_frame(cx: &mut TestAppContext) {
-    let full = full();
+    let full = workspace("full");
     let chats = full["conversations"].as_array().unwrap().iter();
     let chats = chats
         .take(6)

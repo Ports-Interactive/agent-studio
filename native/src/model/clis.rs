@@ -215,7 +215,7 @@ impl Clis {
             let found = asked.await;
             let saved = clis.update(cx, |clis, cx| {
                 clis.finding = None;
-                cx.notify();
+                let before = (clis.trouble.clone(), clis.found.clone());
                 match found {
                     Ok(found) => {
                         clis.trouble = found.warning.clone();
@@ -228,6 +228,10 @@ impl Clis {
                         clis.found = Some(found);
                     }
                     Err(error) => clis.trouble = Some(error.into()),
+                }
+                // It is asked again and again, mostly for the same.
+                if before != (clis.trouble.clone(), clis.found.clone()) {
+                    cx.notify();
                 }
                 // A new one is looked into only once the app has it.
                 clis.workspace.read(cx).saved()

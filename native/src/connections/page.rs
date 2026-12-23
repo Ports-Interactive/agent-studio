@@ -11,16 +11,25 @@ use super::{
 };
 use crate::{
     look::HasLook,
-    model::{HasModel, Place, Provider, accounts::UsageKey, clis::Looked, settings::Connection},
-    ui::{Button, TextStyles, disclosure, error_banner, icon, measured, scroll_box},
+    model::{
+        HasModel, Place, Provider,
+        accounts::UsageKey,
+        clis::Looked,
+        settings::{Account, ComputerView, Connection},
+    },
+    shell::page_width,
+    ui::{
+        Button, TextStyles, container_width, disclosure, draws, error_banner, icon, made_of,
+        measured, scroll_box, sliding_but_for,
+    },
 };
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, IntoElement,
+    AnyElement, App, AppContext as _, Bounds, Context, ElementId, Entity, FocusHandle, IntoElement,
     ParentElement, Pixels, Render, Role, ScrollHandle, SharedString, Styled, Task, Window,
     base::input::{InputEvent, InputState},
     canvas, div, point, px,
 };
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, hash::Hash, time::Duration};
 
 /// How often WSL is asked what runs, and the accounts' usage is read, while the page shows.
 const WSL: Duration = Duration::from_secs(15);
@@ -35,6 +44,19 @@ pub struct Frame<'a> {
     pub narrow: bool,
     /// The card of that connection's account shows that it has the keyboard.
     pub rings: bool,
+}
+
+/// A computer as the page lists it, with its agents.
+pub struct Listed {
+    pub view: ComputerView,
+    pub agents: Vec<OnComputer>,
+}
+
+/// An agent on a computer, with each of its accounts there, by its id, and the number of what is known
+/// of it (`Accounts::number_of`).
+pub struct OnComputer {
+    pub provider: Provider,
+    pub accounts: Vec<(SharedString, u64)>,
 }
 
 /// A code from a sign-in page, while it is typed and sent.
@@ -415,6 +437,100 @@ impl ConnectionsPage {
         cx.notify();
     }
 
+    fn frame<'a>(&self, window: &Window, cx: &'a Context<Self>) -> Frame<'a> {
+        Frame {
+            standing: Standing::of(cx),
+            highlighted: cx.model().nav.read(cx).highlighted.clone(),
+            narrow: window.viewport_size().width <= px(1000.),
+            rings: rings(self, window),
+        }
+    }
+
+    /// The computers with their agents and accounts, as the page has them one under another.
+    fn listed(&self, cx: &Context<Self>) -> Vec<Listed> {
+        let (standing, accounts) = (Standing::of(cx), cx.model().accounts.read(cx));
+        let known = |account: &Account, view: Option<&str>| {
+            let own = standing.connections_on(&account.id, view);
+            made_of(
+                own.iter()
+                    .map(|own| accounts.number_of(&own.id))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let computers = standing.computers().into_iter().map(|view| {
+            let agents = Provider::ALL.map(|provider| {
+                let there = standing.accounts_on(&view.id, provider).into_iter();
+                let there = there.map(|own| (own.id.clone(), known(own, Some(&view.id))));
+                OnComputer {
+                    provider,
+                    accounts: there.collect(),
+                }
+            });
+            Listed {
+                view,
+                agents: agents.into(),
+            }
+        });
+        computers.collect()
+    }
+
+    /// A number that stands for what the page itself keeps, and for as much as its parts show of what
+    /// changes all the time: the chats beside the settings, the accounts, of which each part says its
+    /// own, the replies and the relay.
+    fn number(&self, cx: &App) -> u64 {
+        let model = cx.model();
+        let mut codes: Vec<_> = self
+            .codes
+            .iter()
+            .map(|(id, code)| (id, code.sending, &code.error))
+            .collect();
+        codes.sort_unstable();
+        made_of((
+            model.workspace.read(cx).settings().number(),
+            model.accounts.read(cx).number_of(""),
+            model.link.read(cx).is_paired(),
+            model.replies.read(cx).count() > 0,
+            (self.busy, self.refreshing, self.bring),
+            (self.unassigned_open, self.sync_open),
+            codes,
+        ))
+    }
+
+    /// The part `name` of the page by its `id`, `width` wide, which is moved as it was drawn while the
+    /// page scrolls. `of` says what of the accounts it shows.
+    pub(super) fn part(
+        &self,
+        (name, id): (&'static str, ElementId),
+        width: Pixels,
+        of: impl Hash,
+        draw: impl Fn(&Self, &Frame, &Context<Self>) -> AnyElement + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (page, model) = (cx.entity(), cx.model().clone());
+        let frame = self.frame(window, cx);
+        let shown = (frame.highlighted, frame.narrow, frame.rings);
+        let of = made_of((self.number(cx), shown, made_of(of)));
+        let but_for = [
+            page.entity_id(),
+            model.workspace.entity_id(),
+            model.accounts.entity_id(),
+            model.link.entity_id(),
+            model.replies.entity_id(),
+            model.nav.entity_id(),
+            // Nothing here shows the next message, nor what this device keeps by itself.
+            model.next.entity_id(),
+            model.device.entity_id(),
+        ];
+        let draw = move |window: &mut Window, cx: &mut App| {
+            page.update(cx, |page, cx| {
+                let frame = page.frame(window, cx);
+                draw(page, &frame, cx)
+            })
+        };
+        sliding_but_for(name, id, width, (of, &but_for), draw, window, cx)
+    }
+
     fn heading(&self, computers: usize, cx: &Context<Self>) -> impl IntoElement + use<> {
         let look = cx.look();
         let count = match computers {
@@ -464,11 +580,8 @@ impl ConnectionsPage {
     }
 
     /// The accounts on none of the user's computers (`.unassigned-accounts`).
-    fn unassigned(&self, frame: &Frame, cx: &Context<Self>) -> Option<AnyElement> {
+    fn unassigned(&self, frame: &Frame, cx: &Context<Self>) -> AnyElement {
         let accounts = frame.standing.unassigned();
-        if accounts.is_empty() {
-            return None;
-        }
         let look = cx.look();
         let count = accounts.len();
         let open = self.unassigned_open;
@@ -511,7 +624,7 @@ impl ConnectionsPage {
             .rounded(look.radius_xl)
             .bg(look.surface_1)
             .child(list);
-        Some(measured("unassigned", card).into_any_element())
+        measured("unassigned", card).into_any_element()
     }
 
     pub(super) fn open_computer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -526,41 +639,58 @@ impl ConnectionsPage {
 
 impl Render for ConnectionsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        draws("connections");
         self.follow_codes(window, cx);
         let look = cx.look();
-        let wide = window.viewport_size().width;
-        let sides = if wide <= px(1190.) { 28. } else { 40. };
-        let frame = Frame {
-            standing: Standing::of(cx),
-            highlighted: cx.model().nav.read(cx).highlighted.clone(),
-            narrow: wide <= px(1000.),
-            rings: rings(self, window),
+        let sides = match window.viewport_size().width {
+            narrow if narrow <= px(1190.) => px(28.),
+            _ => px(40.),
         };
-        let computers = frame.standing.computers();
-        let list: Vec<_> = computers
-            .iter()
-            .enumerate()
-            .map(|(at, computer)| self.computer(&frame, computer, at, cx))
-            .collect();
+        let (wide, measures) = container_width(&"connections".into(), window, cx);
+        let wide = wide.unwrap_or_else(|| page_width(window, cx));
+        let width = wide.min(look.page_width) - sides * 2.;
+        let computers = self.listed(cx);
+        let list = computers.iter().enumerate();
+        let list = list.map(|(at, computer)| self.computer(computer, at, width, window, cx));
+        let list: Vec<_> = list.collect();
         let none = computers
             .is_empty()
             .then(|| hint("Loading this computer’s connections…", cx));
-        let heading = self.heading(computers.len(), cx);
-        let unassigned = self.unassigned(&frame, cx);
-        let relay = self.relay(&frame, cx);
+        let count = computers.len();
+        let heading = move |page: &Self, _: &Frame, cx: &Context<Self>| {
+            measured("heading", page.heading(count, cx)).into_any_element()
+        };
+        let place = ("connections/heading", "heading".into());
+        let heading = self.part(place, width, count, heading, window, cx);
+        let without = Standing::of(cx).unassigned();
+        let without: Vec<_> = without.iter().map(|own| own.id.clone()).collect();
+        let unassigned = (!without.is_empty()).then(|| {
+            let place = ("connections/unassigned", "unassigned".into());
+            self.part(place, width, without, Self::unassigned, window, cx)
+        });
+        let link = cx.model().link.read(cx);
+        let synced = made_of((
+            (link.synced_at, link.left, link.is_paired()),
+            (&link.error, &link.notice),
+        ));
+        let relay = |page: &Self, frame: &Frame, cx: &Context<Self>| {
+            measured("relay", page.relay(frame, cx)).into_any_element()
+        };
+        let place = ("connections/relay", "relay".into());
+        let relay = self.part(place, width, synced, relay, window, cx);
         let error = self.error.clone();
         let content = div()
             .w_full()
             .max_w(look.page_width)
             .mx_auto()
-            .px(px(sides))
+            .px(sides)
             .pt(px(36.))
             .pb(px(32.))
             .children(error.map(|error| {
                 let banner = error_banner(error.clone(), None, cx);
                 told(banner, "page-error", Role::Alert, &error)
             }))
-            .child(measured("heading", heading))
+            .child(heading)
             .child(
                 div()
                     .flex()
@@ -570,7 +700,8 @@ impl Render for ConnectionsPage {
                     .children(none),
             )
             .children(unassigned)
-            .child(measured("relay", relay));
+            .child(relay);
+        let content = div().relative().w_full().child(measures).child(content);
         scroll_box("connections")
             .shows_through()
             .track(&self.scroll)

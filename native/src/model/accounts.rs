@@ -314,6 +314,9 @@ pub struct Accounts {
     told: Gate,
     /// This computer's connections whose login changed, read again once they are checked.
     moved: HashSet<SharedString>,
+    /// How often what is known of each connection changed, and of all else.
+    changes: HashMap<SharedString, u64>,
+    others: u64,
     _looks: Task<()>,
 }
 
@@ -356,8 +359,8 @@ impl Accounts {
                     };
                     let told = accounts.update(cx, |accounts, cx| {
                         let mut peers = heard.map(|heard| heard.peers).unwrap_or_default();
-                        if !peers.is_empty() {
-                            accounts.heard = true;
+                        if !peers.is_empty() && !std::mem::replace(&mut accounts.heard, true) {
+                            accounts.changed(None, cx);
                         }
                         for peer in &mut peers {
                             let host = Host::Other(peer.environment_id.clone());
@@ -365,10 +368,7 @@ impl Accounts {
                                 accounts.hear(update, &host, cx);
                             }
                         }
-                        if accounts.presence != peers {
-                            accounts.presence = peers;
-                            cx.notify();
-                        }
+                        accounts.take_presence(peers, cx);
                     });
                     if told.is_err() {
                         break;
@@ -390,9 +390,50 @@ impl Accounts {
                 usage: HashMap::new(),
                 told: Gate::default(),
                 moved: HashSet::new(),
+                changes: HashMap::new(),
+                others: 0,
                 _looks: looks,
             }
         })
+    }
+
+    /// A number that is another once anything known of the connection `id` is, or of what no
+    /// connection is named for, such as the other computers: for what shows one of many and is kept
+    /// as it was drawn (`ui::sliding_but_for`).
+    pub fn number_of(&self, id: &str) -> u64 {
+        // Both only ever count up.
+        self.changes.get(id).copied().unwrap_or(0) + self.others
+    }
+
+    /// What is known of `connection` changed, or of what is none's.
+    pub(super) fn changed(&mut self, connection: Option<&SharedString>, cx: &mut Context<Self>) {
+        match connection {
+            Some(id) => *self.changes.entry(id.clone()).or_default() += 1,
+            None => self.others += 1,
+        }
+        cx.notify();
+    }
+
+    /// Takes what the other computers say of themselves.
+    fn take_presence(&mut self, peers: Vec<Presence>, cx: &mut Context<Self>) {
+        if self.presence == peers {
+            return;
+        }
+        // What runs there comes and goes all the time, and nothing of an account with it.
+        let accounts = |peers: &[Presence]| -> Vec<Presence> {
+            let peers = peers.iter().map(|peer| Presence {
+                running: Vec::new(),
+                monitoring: Vec::new(),
+                ..peer.clone()
+            });
+            peers.collect()
+        };
+        let same = accounts(&self.presence) == accounts(&peers);
+        self.presence = peers;
+        match same {
+            true => cx.notify(),
+            false => self.changed(None, cx),
+        }
     }
 
     /// Gives every account that has no color one that sets it apart (account_colors.rs), which it
@@ -470,7 +511,7 @@ impl Accounts {
                 accounts.cli_check = None;
                 if let Ok(found) = found {
                     accounts.clis = found;
-                    cx.notify();
+                    accounts.changed(None, cx);
                 }
             });
         });
@@ -507,11 +548,11 @@ impl Accounts {
                 if accounts.moved.remove(&of) {
                     accounts.read_moved(&of, cx);
                 }
-                cx.notify();
+                accounts.changed(Some(&of), cx);
             });
         });
         self.checks.insert(id.clone(), check.shared());
-        cx.notify();
+        self.changed(Some(id), cx);
     }
 
     /// Checks the connection `id` once more, after any check of it under way, which may have
@@ -602,7 +643,7 @@ impl Accounts {
             self.checks.remove(&id);
             self.check(&id, cx);
         }
-        cx.notify();
+        self.changed(None, cx);
     }
 
     /// What the end of a reply says of the account it ran on, one of this computer's: one that
@@ -634,19 +675,19 @@ impl Accounts {
         } else {
             return;
         }
-        cx.notify();
+        self.changed(settings.connection_id.as_ref(), cx);
     }
 
     /// What is known of this computer's connection `id`, for whoever learnt it otherwise.
     pub fn learn(&mut self, id: &SharedString, status: ProviderStatus, cx: &mut Context<Self>) {
         self.statuses.insert(id.clone(), status);
-        cx.notify();
+        self.changed(Some(id), cx);
     }
 
     /// Forgets how the connection `id` stood, which is gone.
     pub fn forget(&mut self, id: &str, cx: &mut Context<Self>) {
         self.statuses.remove(id);
-        cx.notify();
+        self.changed(None, cx);
     }
 
     fn peer(&self, installation: &str) -> Option<&Presence> {
@@ -669,9 +710,8 @@ impl Accounts {
             let Ok(heard) = heard.await else { return false };
             let taken = accounts.update(cx, |accounts, cx| {
                 if !heard.peers.is_empty() && accounts.presence != heard.peers {
-                    accounts.presence = heard.peers;
                     accounts.heard = true;
-                    cx.notify();
+                    accounts.take_presence(heard.peers, cx);
                 }
             });
             taken.is_ok()
@@ -768,6 +808,7 @@ impl Accounts {
             saved.await;
             let listed = client.at::<Value>(&host, "list_models", arguments).await;
             let _ = accounts.update(cx, |accounts, cx| {
+                let of = scope.1.clone();
                 let held = accounts.models.entry(scope).or_default();
                 held.loading = false;
                 held.at = format::now();
@@ -780,7 +821,7 @@ impl Accounts {
                     }
                     Err(error) => held.error = Some(error.into()),
                 }
-                cx.notify();
+                accounts.changed(of.as_ref(), cx);
             });
         })
         .detach();
@@ -832,7 +873,7 @@ impl Accounts {
         // An account just connected must reach the app before it is asked.
         let saved = self.workspace.read(cx).saved();
         let told = self.told(key).cloned();
-        let key = key.clone();
+        let (key, of) = (key.clone(), key.connection.clone());
         cx.spawn(async move |accounts, cx| {
             saved.await;
             let read = client.at::<Option<UsageSnapshot>>(&host, "read_usage", arguments);
@@ -842,7 +883,7 @@ impl Accounts {
             });
         })
         .detach();
-        cx.notify();
+        self.changed(of.as_ref(), cx);
     }
 
     /// Takes what reading an account answered, where its CLIs last `told` that when it was asked.
@@ -890,11 +931,12 @@ impl Accounts {
         if now.is_some_and(|now| now.moved_since(told)) {
             self.read_usage(&key, true, cx);
         }
-        cx.notify();
+        self.changed(key.connection.as_ref(), cx);
     }
 
     /// Takes a reading this device kept from an earlier start, unless a newer one came since.
     pub fn take_kept(&mut self, key: UsageKey, snapshot: UsageSnapshot, cx: &mut Context<Self>) {
+        let of = key.connection.clone();
         let held = self.usage.entry(key).or_default();
         let newer = |held: &UsageSnapshot| held.checked_at >= snapshot.checked_at;
         if !held.value.as_ref().is_some_and(newer) {
@@ -902,7 +944,7 @@ impl Accounts {
                 kept: true,
                 ..snapshot
             });
-            cx.notify();
+            self.changed(of.as_ref(), cx);
         }
     }
 
@@ -960,6 +1002,6 @@ impl Accounts {
             });
             cx.emit(Reading { key, whole: true });
         }
-        cx.notify();
+        self.changed(None, cx);
     }
 }

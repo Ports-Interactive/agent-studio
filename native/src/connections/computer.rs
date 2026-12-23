@@ -3,7 +3,7 @@
 use super::{
     add::AddAccount,
     marks::{actions, dot_in_line, hint, state, titled, warning},
-    page::{ConnectionsPage, Frame},
+    page::{ConnectionsPage, Frame, Listed},
     standing::Standing,
 };
 use crate::{
@@ -12,8 +12,8 @@ use crate::{
     ui::{Button, Kind, TextStyles, icon, measured},
 };
 use gpui_kit::{
-    AnyElement, Context, ElementId, IntoElement, ParentElement, Role, SharedString, Styled, div,
-    prelude::*, px,
+    AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Role, SharedString, Styled,
+    Window, div, prelude::*, px,
 };
 
 /// The id of `name` on the computer `view`.
@@ -22,14 +22,57 @@ pub fn of(view: &SharedString, name: &'static str) -> ElementId {
 }
 
 impl ConnectionsPage {
+    /// The computer `computer`, `width` wide.
     pub(super) fn computer(
+        &self,
+        computer: &Listed,
+        at: usize,
+        width: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = cx.look();
+        let view = &computer.view;
+        let head = {
+            let view = view.clone();
+            let place = ("connections/computer", of(&view.id, "head"));
+            let draw = move |page: &Self, frame: &Frame, cx: &Context<Self>| {
+                page.computer_head(frame, &view, at, cx)
+            };
+            self.part(place, width, (), draw, window, cx)
+        };
+        let agents = (!view.environments.is_empty()).then(|| {
+            let agents = computer.agents.iter();
+            let agents = agents.map(|agent| self.agent(computer, agent, at, width, window, cx));
+            let agents: Vec<_> = agents.collect();
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .mt(px(16.))
+                .children(agents)
+        });
+        let whole = div()
+            .min_w(px(0.))
+            .when(at > 0, |this| {
+                this.pt(px(28.)).border_t_1().border_color(look.border)
+            })
+            .child(head)
+            .children(agents)
+            .id(of(&view.id, "computer"))
+            .role(Role::Article)
+            .aria_label(format!("{} computer", view.name));
+        measured(format!("computer {at}"), whole).into_any_element()
+    }
+
+    /// How a computer stands and what can be done with it, up to its agents.
+    fn computer_head(
         &self,
         frame: &Frame,
         computer: &ComputerView,
         at: usize,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let look = cx.look();
         let standing = &frame.standing;
         let own = standing.own_computer() == Some(&computer.id);
         let mut troubles: Vec<String> = Vec::new();
@@ -43,30 +86,12 @@ impl ConnectionsPage {
                 troubles.push(format!("{}: {error}", place.name));
             }
         }
-        let content = if computer.environments.is_empty() {
-            self.nothing_there(computer, cx).into_any_element()
-        } else {
-            let agents = Provider::ALL.into_iter();
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .mt(px(16.))
-                .children(agents.map(|provider| self.agent(frame, computer, provider, at, cx)))
-                .into_any_element()
-        };
-        let whole = div()
-            .min_w(px(0.))
-            .when(at > 0, |this| {
-                this.pt(px(28.)).border_t_1().border_color(look.border)
-            })
+        let empty = computer.environments.is_empty();
+        div()
             .child(self.computer_heading(standing, computer, own, at, cx))
             .children(troubles.into_iter().map(|trouble| warning(trouble, cx)))
-            .child(content)
-            .id(of(&computer.id, "computer"))
-            .role(Role::Article)
-            .aria_label(format!("{} computer", computer.name));
-        measured(format!("computer {at}"), whole).into_any_element()
+            .children(empty.then(|| self.nothing_there(computer, cx)))
+            .into_any_element()
     }
 
     fn computer_heading(

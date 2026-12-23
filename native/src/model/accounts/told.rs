@@ -99,7 +99,7 @@ impl Accounts {
         } else if moved {
             self.read_moved(&id, cx);
         }
-        cx.notify();
+        self.changed(Some(&id), cx);
     }
 
     /// Reads the connection `id` anew, whose login is another account's now.

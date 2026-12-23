@@ -21,6 +21,7 @@ use gpui_kit::{
     px,
 };
 use std::{
+    collections::HashMap,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -140,6 +141,13 @@ struct Scroller {
     /// What it moves, and along which axes, as last drawn.
     moves: Option<(Handle, [bool; 2])>,
 }
+
+/// Which pages had more than fits as they were drawn last, along each axis: one that is drawn after it
+/// was gone has its scrollbar, and with it the width of what it holds, from the first.
+#[derive(Default)]
+struct Overflowed(HashMap<ElementId, [bool; 2]>);
+
+impl Global for Overflowed {}
 
 /// Every box that scrolls something, for what brings itself into view.
 #[derive(Default)]
@@ -921,8 +929,19 @@ impl RenderOnce for ScrollBox {
         let handle: Handle = Rc::new(tracked.clone());
         let axes = self.axes;
         let known = self.overflows;
-        let shown = [Axis::Horizontal, Axis::Vertical]
-            .map(|axis| axes[at(axis)] && known.unwrap_or_else(|| overflows(&handle, axis)));
+        let last = &mut cx.default_global::<Overflowed>().0;
+        let is_new = handle.viewport_bounds().size == gpui_kit::Size::default();
+        let shown = [Axis::Horizontal, Axis::Vertical].map(|axis| {
+            let before = || last.get(&self.id).is_some_and(|before| before[at(axis)]);
+            let measured = || match is_new {
+                true => before(),
+                false => overflows(&handle, axis),
+            };
+            axes[at(axis)] && known.unwrap_or_else(measured)
+        });
+        if self.shows_through && !is_new && last.get(&self.id) != Some(&shown) {
+            last.insert(self.id.clone(), shown);
+        }
         let renews = known.is_none().then_some(shown);
         let room = bar_room(window);
         let bars = [Axis::Horizontal, Axis::Vertical]

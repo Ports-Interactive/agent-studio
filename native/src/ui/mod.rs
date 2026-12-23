@@ -103,7 +103,7 @@ pub use inline::{icon_baseline, in_line};
 pub use isolated::isolated;
 #[cfg(any(test, feature = "checks"))]
 pub use kept::drawn;
-pub use kept::{counts_on_the_model, draws, kept, kept_but_for, made_of};
+pub use kept::{counts_on_the_model, draws, kept, kept_but_for, made_of, sliding, sliding_but_for};
 pub use layer::{Layered, layered, opaque};
 pub use limit_mark::limit_mark;
 pub use live_mark::{

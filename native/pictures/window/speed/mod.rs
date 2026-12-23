@@ -6,6 +6,7 @@
 //! The app behind it reads and saves the copy and does nothing else: a stand-in answers every other
 //! call, and plays the replies.
 pub mod heap;
+mod pages;
 mod says;
 mod watching;
 
@@ -93,12 +94,15 @@ impl Browser for NoPages {
 }
 
 pub fn run(does: &[String], folder: PathBuf, scale: f32) -> Result<()> {
-    let chats = std::env::var("REAL_CHATS").context("REAL_CHATS names a copy of the app's data")?;
     let log = folder.join("window.log");
     let say = move |line: &str| {
         let file = OpenOptions::new().create(true).append(true).open(&log);
         let _ = file.and_then(|mut file| writeln!(file, "{line}"));
     };
+    if let Some(workspace) = std::env::var_os("PAGES") {
+        return pages::run(does, scale, workspace.into(), say);
+    }
+    let chats = std::env::var("REAL_CHATS").context("REAL_CHATS names a copy of the app's data")?;
     let does: Vec<String> = match does {
         [] => PARTS.iter().map(ToString::to_string).collect(),
         some => some.to_vec(),

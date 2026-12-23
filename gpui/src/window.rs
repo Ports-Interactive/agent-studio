@@ -370,6 +370,10 @@ thread_local! {
     static CURRENT_ELEMENT_ARENA: Cell<Option<*const RefCell<Arena>>> = const { Cell::new(None) };
 }
 
+/// How often a frame is drawn at most before it shows: once more for what its layout tells, once for
+/// what depends on that, and once to spare, so that what changes with every drawing still shows.
+const PASSES: usize = 4;
+
 /// Whether a window draw is currently in progress on this thread.
 ///
 /// This holds exactly while an `ElementArenaScope` is active: nested scopes
@@ -1693,6 +1697,11 @@ pub struct Window {
         SingleSubscriberSet<Box<dyn FnMut(WindowVisibility, &mut Window, &mut App) -> bool>>,
     hovered: Rc<Cell<bool>>,
     pub(crate) needs_present: Rc<Cell<bool>>,
+    /// How often the frame that is drawn now was drawn so far, and who is told of each time.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) passes: usize,
+    #[cfg(any(test, feature = "test-support"))]
+    pass_observer: Option<Box<dyn FnMut(&Window, usize)>>,
     /// The rendered scene's [`Scene::animation_frame_interval`]. While it is
     /// `Some`, the scene must keep being presented even when nothing is redrawn.
     scene_animation_interval: Rc<Cell<Option<Duration>>>,
@@ -2480,27 +2489,43 @@ impl Window {
                     || high_rate_input;
                 if should_draw {
                     measure("frame duration", || {
+                        // What is found out only as a frame is laid out, such as how wide a column
+                        // came to be or that a scrollbar is needed, has part of it drawn again. A
+                        // browser lays all of that out before it paints: so is it drawn again here
+                        // before it shows, and nobody sees it move into place.
+                        for pass in 1..=PASSES {
+                            handle
+                                .update(&mut cx, |_, window, cx| {
+                                    if pass == 1 {
+                                        #[cfg(feature = "profiler")]
+                                        window
+                                            .window_profiler
+                                            .record_frame_signal(request_frame_options.signal_at);
+                                        if force_render {
+                                            // Bypass cached view reuse so we don't replay stale
+                                            // atlas tile references after a GPU device recovery.
+                                            window.refresh();
+                                        }
+                                    }
+                                    window.draw(cx).clear(cx);
+                                })
+                                .with_context(|| {
+                                    format!("drawing frame for window {:?}", handle.window_id())
+                                })
+                                .log_err();
+                            // What the drawing put off, such as telling a view of its width, was
+                            // done as that update ended.
+                            if !invalidator.is_dirty() {
+                                break;
+                            }
+                        }
                         handle
                             .update(&mut cx, |_, window, cx| {
-                                #[cfg(feature = "profiler")]
-                                window
-                                    .window_profiler
-                                    .record_frame_signal(request_frame_options.signal_at);
-                                if force_render {
-                                    // Bypass cached view reuse so we don't replay stale
-                                    // atlas tile references after a GPU device recovery.
-                                    window.refresh();
-                                }
-                                let arena_clear_needed = window.draw(cx);
                                 window.advance_scene_animations(cx);
                                 window.present();
-                                arena_clear_needed.clear(cx);
                             })
                             .with_context(|| {
-                                format!(
-                                    "drawing and presenting frame for window {:?}",
-                                    handle.window_id()
-                                )
+                                format!("presenting frame for window {:?}", handle.window_id())
                             })
                             .log_err();
                     })
@@ -2918,6 +2943,10 @@ impl Window {
             visibility_observers: SingleSubscriberSet::new(),
             hovered,
             needs_present,
+            #[cfg(any(test, feature = "test-support"))]
+            passes: 0,
+            #[cfg(any(test, feature = "test-support"))]
+            pass_observer: None,
             scene_animation_interval,
             moving_part: None,
             input_rate_tracker,
@@ -3776,6 +3805,27 @@ impl Window {
         &self.rendered_frame.scene
     }
 
+    /// Hears of each time the window is drawn, with how often it was for the same frame by then: a
+    /// test sees what of a frame would have shown before it stood.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn observe_passes(&mut self, observer: impl FnMut(&Window, usize) + 'static) {
+        self.pass_observer = Some(Box::new(observer));
+    }
+
+    /// Notes where what `name` names is painted in this frame, as a debug selector does.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn record_debug_bounds(&mut self, name: String, bounds: Bounds<Pixels>) {
+        self.invalidator.debug_assert_paint();
+        self.next_frame.record_debug_bounds(name, bounds);
+    }
+
+    /// Where everything named so lies in the most recently rendered frame, in what of it was kept as
+    /// it was drawn before too.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn debug_bounds(&self) -> &FxHashMap<String, Bounds<Pixels>> {
+        &self.rendered_frame.debug_bounds
+    }
+
     /// Every text the most recently rendered frame drew in sight, in their order, so tests can compare
     /// what is seen with what assistive technology is told. A view that was kept as it was drawn
     /// before is not among them: refresh the window first.
@@ -4619,6 +4669,15 @@ impl Window {
                 .window_profiler
                 .end_draw(frame_dirty.dirty_at, frame_dirty.invalidations);
             self.debug_frame_overlay.record_frame(draw_duration);
+        }
+
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.passes += 1;
+            if let Some(mut observer) = self.pass_observer.take() {
+                observer(self, self.passes);
+                self.pass_observer = Some(observer);
+            }
         }
 
         // Exit the scope to obtain the arena-clear token this draw owes; the

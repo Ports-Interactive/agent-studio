@@ -65,6 +65,9 @@ new GPUI stays a rebase.
 | What cannot be used says so | `aria_disabled` on an element, and `Window::with_a11y_disabled` around those that have no such state of their own, as Kit's text fields: assistive technology took them for usable | All |
 | Text and a page's pictures are dropped | `ExternalText` and `ExternalImages` beside the files another program drags, the pictures read as they are dropped, and a pointer that shows whether what lies under it takes what is dragged: a drop target answers a move as a page's does, by `prevent_default`. What is dragged is taken after a key as well, which kept every target from it | All; Windows tells of them |
 | Marks that move are drawn alone | What the scene's animations move in is drawn and presented alone while nothing else changes; `Window::moving_part_differs` compares it with all of it drawn | Windows |
+| A frame is drawn until it stands | What a drawing tells of itself (its width, that it overflows) has the frame drawn again, at most four times, before it shows: it took a frame each until then, as a flash. `observe_passes` and `record_debug_bounds` have tests see each | All |
+| `ViewElement::stands` | A view of `cached_while` stays as it was drawn last, whatever changed, as what was there before stands until what follows can be seen | All |
+| `ViewElement::slides` | A kept view whose place alone changed, by whole device pixels, is moved as it was drawn: it is painted beyond what clips it, and what shows of it is told apart. `Window::sight` says what shows. It is drawn anew where it came to rest, before a press or a key, and always while assistive technology listens | All |
 
 The two changes "from GPUI after 0.3.0" are GPUI's own, taken ahead of its next release: they fall
 away in a rebase onto it.
@@ -88,7 +91,8 @@ cargo +1.100.1 test -p gpui_renderer_wgpu --lib --features test-support
 `test_clipboard` writes to the clipboard of whoever runs it. What the changes look like is checked
 by `native/pictures`, and what web pages do by `scripts/native-web-smoke.mjs`.
 
-Last run on 2026-12-23, on Windows: 605 tests of the first line and 69 of the second pass. The
+Last run on 2026-12-23, on Windows, over all of the changes: 608 tests of the first line and 69 of the
+second pass. The features the checkout lacks are `Win32_Devices_Display` and `Win32_UI_ColorSystem`. The
 Apple crates were checked and linted for macOS, and their shaders run as C++ beside the other
 renderers' pictures, all but the last change to them (a sprite's own pixels), but no Mac has built or
 run them, and iOS was not compiled.

@@ -98,6 +98,8 @@ Rules:
 
 - **A frame draws what changed.** The large parts of the window are views that stay as they were drawn (`ui::kept`, over `Entity::kept` of the GPUI fork): the chat's toolbar, its messages and each of their rows, the composer, its usage, and the sidebar's top, list, lines and foot. One is drawn again as an entity it read is notified, or as the number it is given changes, which stands for whatever else it is drawn from. A value in a `Cell` or a `RefCell` tells nobody that it changed: put it in the number, or notify.
 - **Notify what changed, and that alone.** Hints, presses, a selection and the words of a running reply have entities or numbers of their own. `window.refresh()` draws everything again (3 ms), and so does a notified shell.
+- **What scrolls is moved as it was drawn.** A page is made of parts that slide (`ui::sliding`, over `ViewElement::slides`): one whose place alone changed, by whole pixels of the display, has its boxes and letters drawn again elsewhere, and nothing of it is rendered or laid out. It is drawn whole for that, out of sight too, so it must hold no column that makes only the rows in sight (`long_column`): what is that long gives each of its rows a view instead, as the chat does. Whatever in it noted its place (what answers a press, a hint) hears of the new one once the page rests, or before a press or a key comes. `window.sight()` says what shows of it. A state the page holds by itself notifies the page with every notch of the wheel: leave the page out of what the part reads (`sliding_but_for`) and put that state in its number. A margin that collapses with a neighbour's across the edge of a part adds up instead, so give it to the page.
+- **The first frame that shows a place is what it comes to.** A frame is drawn again until nothing changes any more, at most four times, before it shows, so what measures itself settles unseen. Each pass costs a drawing: what goes by a width says which it expects (`shell::page_width`, `ui::container_width_of`), and widths and scrollbars are remembered from one visit to the next. What is still read (`Nav::awaits_first`, a chat's messages) has the place before stand as it was drawn, for a quarter of a second at most (`shell/shown.rs`). What was read once shows at once, and stays while it is read again.
 - **What moves for good is moved by the scene.** Spinners, wires, dots and bars are animations of the fork (`ui::live_mark`): the window draws nothing for them, and only the pixels they move in are drawn and presented.
 - **A window nobody sees draws nothing**: hidden, minimized, or covered by others, which Windows tells nobody and the fork looks for.
 - **What a chat needed goes as it is left.** Its text's layouts, its rows and what its work kept go with it (`let_go`), four chats are held whole, and a picture nothing shows goes after a minute.
@@ -119,6 +121,24 @@ Measured on 2026-12-23 on the reserved computer over a copy of the owner's 2,188
 | A dialog with its blur |  | 1 to 1.3% | 1.2 to 1.8% |  | 13 ms | 11 ms | 24% | 15% |
 | The window is resized |  | 1.5% | 2 to 3.2% |  | 10 ms | 10 ms | 41% | 42% |
 
+The pages, measured the same way on 2026-12-23, twice each: Connections and Settings over the owner's fleet, the rest over `full` of `native/pictures/workspaces`. Before is 2.0 whose pages were drawn whole for each frame.
+
+| Action | Late: 1.x | before | now | Longest gap: 1.x | before | now | Thread: 1.x | before | now |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| The wheel scrolls Connections | 0.2% | 0.5 to 0.9% | 0% | 9 ms | 8 ms | 5 ms | 3% | 93% | 26% |
+| Settings | 0.4%* | 2.7 to 3.5% | 0% | 8 ms* | 11 ms | 6 ms | 11%* | 78% | 23 to 30% |
+| The time report |  | 0% | 0.1% |  | 6 ms | 8 ms |  | 40% | 23% |
+| Reservations |  | 0% | 0% |  | 6 ms | 6 ms |  | 55% | 24% |
+| From one page to the next | 2%* | 16%* | 1.5 to 1.7% | 128 ms* | 43 ms* | 34 ms | 22%* |  | 28% |
+| From one chat to the next |  | 5%* | 1.2% |  | 54 ms* | 17 ms |  |  | 18% |
+| A window over a chat is resized |  | 2.6 to 3.7% | 1.8% |  | 15 ms | 10 ms |  | 41% | 40% |
+| Over Connections |  | 33 to 41% | 33 to 35% |  | 19 ms | 25 ms |  | 66% | 65% |
+
+\* beside other chats' work. That is how the owner's computer mostly is, and where the pages were felt: a frame of Connections took 3.6 ms in the middle of a quiet computer, and 6.3 ms of a busy one, where 58% came late. It takes 0.9 and 1.2 ms now, and 0.3% came late there.
+
+- The longest gap between pages is the first time Settings opens, all of which is drawn at once; later it takes 15 to 18 ms, for one frame.
+- A page of parts that slide is laid out and drawn whole for each size of the window, about 0.4 ms more than before for each.
+
 - Every chat that opens still has one frame of 7 to 10 ms, in which all that depends on the chat shown is drawn anew, and one of a chat never seen has its text laid out. A window that is resized is laid out whole for each frame.
 - With only marks moving, the graphics card is at 1.8%, where drawing the whole window took it to 9.6%, and the window's thread at 4%. Covered, minimized or hidden: no frame, and nothing of either.
 - The first frame comes 0.16 to 0.3 s after the process begins, and the chats 0.24 to 0.28 s after it (6.7 s before, and 19 s with the files read from the disk). A first start of all, which makes every chat light, takes 2 s.
@@ -126,6 +146,7 @@ Measured on 2026-12-23 on the reserved computer over a copy of the owner's 2,188
 
 Measuring:
 
+- `node scripts/native-speed.mjs --pages <workspace> [part …]` does the pages and the ways between places, over a workspace of `native/pictures/workspaces` or the fleet of an app's data. No account is asked.
 - `node scripts/native-speed.mjs [part …]` does each action in the real window, with `--profile` and `scripts/native-profile.mjs` for where the thread was, and `--heap` for who holds the memory; `node scripts/native-start.mjs` times the app's start ([native/README.md](../native/README.md), Speed). Build first (`--built` after that), reserve the computer, and compare two builds in turns: beside other chats' builds and games the same build reads 0.6% late once and 4.6% the next time.
 - On a hidden desktop Windows tells the window that the pointer left after each move it is sent, which drew all of it: the harness swallows that. Take shares of a core from the processor's cycles, as it does, never from `GetThreadTimes`, which counts by ticks of 15.6 ms.
-- What needs no quiet computer is checked by counting: `native/src/drawn_tests.rs` names the parts each action draws, every native test compares what is kept with the same window drawn whole, the picture check does so for marks, and `every_chat_opens` holds all chats of a copy to a budget of five times what they take.
+- What needs no quiet computer is checked by counting: `native/src/drawn_tests.rs` names the parts each action draws, those of a page that scrolls too (none), `native/src/shell_tests/swaps.rs` goes to every place and back over a full fleet and fails on a named part, a letter or a mark that lies elsewhere after the first frame that shows, every native test compares what is kept with the same window drawn whole, the picture check does so for marks, and `every_chat_opens` holds all chats of a copy to a budget of five times what they take.

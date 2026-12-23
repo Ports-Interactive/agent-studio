@@ -113,6 +113,7 @@ node pictures/compare.mjs [scene …] [--all]       # every control beside 1.x's
 REAL_CHATS=<copy of the app's data> cargo test --lib every_chat_opens -- --ignored --nocapture
 cd ..
 REAL_CHATS=<copy of the app's data> node scripts/native-speed.mjs [part …]   # frames, thread, memory
+node scripts/native-speed.mjs --pages <workspace, or an app's data> [part …] # the pages, and swaps
 REAL_CHATS=<copy of the app's data> node scripts/native-start.mjs            # the app's start
 node scripts/native-web-smoke.mjs [check …]       # frame colors pages chat files photo pace
 node scripts/native-window-smoke.mjs              # the app: chats, tray, second launch, Ctrl+R
@@ -165,10 +166,15 @@ the texts a window draws that are told nowhere: hold an area to having none in e
 `src/drawn_tests.rs` names the parts of the window each action draws anew: one more fails it. In every
 test, each `settle` compares the window as it stands, kept parts and all, with the same window drawn
 whole, so a part that missed what it shows fails where it is used. `compare.mjs` fails a shot whose
-marks, drawn alone, leave other pixels than the whole window drawn again. `every_chat_opens` opens
+marks, drawn alone, leave other pixels than the whole window drawn again. `src/shell_tests/swaps.rs`
+notes every frame from one place to the next: the first that shows a place is what it comes to, and is
+drawn at most twice. A page that scrolls is made of parts that slide (`ui::sliding`), moved as they
+were drawn; picture all scenes of a page after dividing it, since margins no longer collapse across
+the edges of a part. `every_chat_opens` opens
 every chat of a copy of an app's data and holds the slowest to a budget.
 Milliseconds come from `scripts/native-speed.mjs` (the shell in a real window over real chats, a
-part for each action, `--profile` for where the thread was, `--heap` for who holds the memory) and
+part for each action, `--pages` for the pages over a fleet, `--profile` for where the thread was,
+`--heap` for who holds the memory) and
 `scripts/native-start.mjs` (the app from its process to its chats), and
 `scripts/native-profile.mjs` reads their stacks. What they told and the rules drawn from it are in
 [PERFORMANCE.md](../docs/PERFORMANCE.md), The native window. Reserve the computer for them.

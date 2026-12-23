@@ -376,6 +376,21 @@ async fn a_message_is_added_to_its_chat_and_answered_with_no_window() {
 }
 
 #[tokio::test]
+async fn a_retry_over_a_chat_that_lacks_its_message_sends_nothing() {
+    let mut theater = Theater::open();
+    theater.save(&[chat(CHAT, &[said("Fix it"), answered("Fixed.")])], |_| {});
+    let before = theater.chat(CHAT);
+    let sent = send(&theater.app, theater.window(), ask(CHAT, None)).await;
+    assert!(sent.is_err());
+    assert_eq!(theater.chat(CHAT), before);
+    theater.nothing().await;
+    // Its place among the running replies is free again.
+    let again = ask(CHAT, Some(said("And test it")));
+    send(&theater.app, theater.window(), again).await.unwrap();
+    assert_eq!(theater.next().await.texts().last(), Some(&"And test it"));
+}
+
+#[tokio::test]
 async fn one_reply_of_a_chat_runs_at_a_time() {
     let mut theater = Theater::open();
     theater.save(&[chat(CHAT, &[]), chat(OTHER, &[])], |_| {});

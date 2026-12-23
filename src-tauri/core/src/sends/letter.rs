@@ -49,6 +49,9 @@ pub struct Letter {
     pub settings: Option<Value>,
 }
 
+/// Why a letter with no message goes nowhere: its chat does not end in one it could answer.
+pub const NO_MESSAGE: &str = "This chat has no message to answer.";
+
 /// A model's name as the CLI of an account (its provider and connection) listed it.
 pub type Names<'a> = &'a dyn Fn(&str, Option<&str>, &str) -> Option<String>;
 
@@ -103,6 +106,13 @@ fn id_of(message: &RawValue) -> Option<String> {
     light::fields(message.get()).and_then(|fields| light::id(&fields))
 }
 
+/// Whether a message is its user's, which a reply answers.
+fn is_asked(message: &RawValue) -> bool {
+    let fields = light::fields(message.get());
+    let role = fields.and_then(|fields| parsed(light::field(&fields, "role")));
+    role.is_some_and(|role| role == "user")
+}
+
 /// How many messages at a chat's end a send looks at for its own two, which a window that sent them
 /// with a change of its own put there.
 const END: usize = 4;
@@ -146,6 +156,11 @@ pub fn compose(
         .transpose()
         .map_err(|_| UNREADABLE)?;
     messages.extend(added.as_deref());
+    // A chat that lacks the message, as where it could not be saved, ends in the reply before it,
+    // which its agent would be given to answer.
+    if letter.message.is_none() && !messages.last().is_some_and(|last| is_asked(last)) {
+        return Err(NO_MESSAGE.into());
+    }
 
     let mut settings = letter
         .settings
@@ -688,6 +703,24 @@ mod tests {
         let waiting = super::tests::chat(&[said(1, "Fix it")]);
         let made = composed(&waiting, &letter(None));
         assert_eq!(texts(&made.request.messages), ["Fix it"]);
+    }
+
+    #[test]
+    fn a_letter_with_no_message_answers_a_message_and_nothing_else() {
+        let refused = |chat: Value| {
+            let made = compose(&chat.to_string(), &index(), &letter(None), &unnamed);
+            made.err()
+        };
+        // Its agent would otherwise be given its own answer, or nothing, to answer.
+        let answers = [chat(&[said(1, "Fix it"), answered(2, "Fixed.")]), chat(&[])];
+        for chat in answers {
+            assert_eq!(refused(chat).as_deref(), Some(NO_MESSAGE));
+        }
+        assert_eq!(refused(chat(&[said(1, "Fix it")])), None);
+        // The reply that is to answer it is there already, as a window that sent both left them.
+        let mut reply = answered(90, "");
+        reply["status"] = "running".into();
+        assert_eq!(refused(chat(&[said(1, "Fix it"), reply])), None);
     }
 
     #[test]

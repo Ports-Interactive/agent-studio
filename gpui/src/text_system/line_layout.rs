@@ -929,15 +929,18 @@ impl LineLayoutCache {
             layout
         } else {
             let text = SharedString::from(text);
+            // An empty run names the font of a line whose first letter comes from another.
+            let (own, shaped) = match runs {
+                [own, runs @ ..] if own.len == 0 => (Some(own), runs),
+                runs => (runs.first().filter(|_| uses_browser_layout()), runs),
+            };
             let mut layout = self
                 .platform_text_system
-                .layout_line(&text, font_size, runs);
-            if let Some(run) = runs.first()
-                && uses_browser_layout()
-            {
+                .layout_line(&text, font_size, shaped);
+            if let Some(own) = own {
                 // In a browser a line stands on its own font: one that lends it a sign it lacks
                 // changes neither its height nor where its letters stand.
-                let metrics = self.platform_text_system.font_metrics(run.font_id);
+                let metrics = self.platform_text_system.font_metrics(own.font_id);
                 layout.ascent = metrics.ascent(font_size);
                 layout.descent = metrics.descent(font_size).abs();
             }
@@ -1301,6 +1304,63 @@ mod tests {
         assert_ne!(own, given);
         assert_eq!(own.0, metrics.ascent(px(15.)));
         assert_eq!(own.1, metrics.descent(px(15.)).abs());
+    }
+
+    #[test]
+    fn test_letters_come_from_the_fonts_an_app_names() {
+        let platform = Arc::new(CountingTextSystem::new(0));
+        let system = Arc::new(TextSystem::new(platform.clone()));
+        // Every font it is asked for is another one.
+        let fonts = ["Own", "Signs"].map(|family| {
+            let id = system.resolve_font(&font(family));
+            platform.add_fonts(Vec::new()).unwrap();
+            id
+        });
+        assert_ne!(fonts[0], fonts[1]);
+        system.set_letter_fonts(|text, own, system, run| {
+            // What it shapes to find out is not asked of it again.
+            system.layout_line(
+                "→",
+                px(10.),
+                &[TextRun {
+                    len: 3,
+                    font: own.clone(),
+                    ..Default::default()
+                }],
+                None,
+            );
+            for (at, letter) in text.char_indices() {
+                let len = letter.len_utf8();
+                debug_assert!(text.is_char_boundary(at + len));
+                run(
+                    len,
+                    if letter.is_ascii() {
+                        own.clone()
+                    } else {
+                        font("Signs")
+                    },
+                );
+            }
+        });
+        let text_system = WindowTextSystem::new(system);
+        let runs = |text: &'static str, lens: &[usize]| {
+            let runs: Vec<_> = lens
+                .iter()
+                .map(|len| TextRun {
+                    len: *len,
+                    font: font("Own"),
+                    ..Default::default()
+                })
+                .collect();
+            let runs = text_system.font_runs(text, &runs);
+            runs.iter()
+                .map(|run| (run.len, run.font_id))
+                .collect::<Vec<_>>()
+        };
+        let [own, signs] = fonts;
+        assert_eq!(runs("plain", &[5]), [(5, own)]);
+        assert_eq!(runs("a → b", &[2, 5]), [(2, own), (3, signs), (2, own)]);
+        assert_eq!(runs("→ b", &[5]), [(0, own), (3, signs), (2, own)]);
     }
 
     #[test]

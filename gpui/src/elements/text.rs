@@ -3,8 +3,8 @@ use crate::{
     HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, LineWrapper,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, TextOverflow,
     TextRun, TextStyle, TooltipId, TruncateFrom, WhiteSpace, Window, WrappedLine,
-    WrappedLineLayout, line_slack, px, register_tooltip_mouse_handlers, set_tooltip_on_window,
-    size, util::uses_browser_layout,
+    WrappedLineLayout, grown_line_height, line_slack, px, register_tooltip_mouse_handlers,
+    set_tooltip_on_window, size, util::uses_browser_layout,
 };
 use anyhow::Context as _;
 use gpui_util::ResultExt;
@@ -805,6 +805,12 @@ impl TextMeasure {
             .map(|lines| (lines, len))
             .unwrap_or_default();
 
+        let line_height = match lines.as_slice() {
+            [line] if line.wrap_boundaries().is_empty() => {
+                grown_line_height(line_height, &line.unwrapped_layout, window)
+            }
+            _ => line_height,
+        };
         let mut size: Size<Pixels> = Size::default();
         for line in &lines {
             let line_size = line.size(line_height);

@@ -542,13 +542,50 @@ impl WrappedLine {
     }
 }
 
+/// How far a line's own font reaches above and below where its letters stand, and how far all
+/// the fonts they come from do, in whole device pixels as browsers take them.
+fn reach(layout: &LineLayout, window: &Window) -> [(Pixels, Pixels); 2] {
+    let system = window.text_system();
+    let own = (layout.ascent, layout.descent);
+    let all = layout.runs.iter().fold(own, |(above, below), run| {
+        let ascent = system.ascent(run.font_id, layout.font_size);
+        let descent = system.descent(run.font_id, layout.font_size).abs();
+        (above.max(ascent), below.max(descent))
+    });
+    [own, all].map(|(above, below)| (window.pixel_snap(above), window.pixel_snap(below)))
+}
+
+/// Whether a line is as high as fonts that reach so far need it, but for the least of a float.
+fn fits(line_height: Pixels, (above, below): (Pixels, Pixels)) -> bool {
+    (line_height - above - below).abs() < px(1. / 64.)
+}
+
+/// How high a line comes out that was given `line_height`. In a browser one whose height nothing
+/// sets is as high as its font, and higher where another font lends it a letter that needs more.
+pub(crate) fn grown_line_height(
+    line_height: Pixels,
+    layout: &LineLayout,
+    window: &Window,
+) -> Pixels {
+    if !uses_browser_layout() {
+        return line_height;
+    }
+    let [own, all] = reach(layout, window);
+    match fits(line_height, own) {
+        true => all.0 + all.1,
+        false => line_height,
+    }
+}
+
 /// How far below the top of its line text stands.
 fn baseline_offset(line_height: Pixels, layout: &LineLayout, window: &Window) -> Pixels {
     if uses_browser_layout() {
+        let [(ascent, descent), all] = reach(layout, window);
+        if all != (ascent, descent) && fits(line_height, all) {
+            return all.0;
+        }
         // Browsers take a font's ascent and descent in whole pixels, and half of what a line has
         // besides, rounded down.
-        let ascent = window.pixel_snap(layout.ascent);
-        let descent = window.pixel_snap(layout.descent);
         let padding_top = (line_height - ascent - descent) * window.scale_factor() / 2.;
         // A line as high as its text has none, but for the least of a float.
         ascent + (padding_top + px(1. / 128.)).floor() / window.scale_factor()

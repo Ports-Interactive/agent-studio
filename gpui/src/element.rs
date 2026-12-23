@@ -445,6 +445,11 @@ impl<E: Element> Drawable<E> {
                         if let Some(role) = self.element.a11y_role() {
                             let node_id = global_id.accesskit_node_id();
                             let mut node = accesskit::Node::new(role);
+                            // As ARIA has it, an alert is read out by itself. A status is only where
+                            // its element asks for it: one that scrolls into view says nothing new.
+                            if role == accesskit::Role::Alert {
+                                node.set_live(accesskit::Live::Assertive);
+                            }
                             let scale = window.scale_factor();
                             node.set_bounds(accesskit::Rect {
                                 x0: (bounds.origin.x.0 * scale) as f64,

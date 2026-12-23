@@ -1443,6 +1443,13 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Tell assistive technology that this element cannot be used now, as `aria-disabled` does.
+    /// Nothing else of it changes.
+    fn aria_disabled(mut self, disabled: bool) -> Self {
+        self.interactivity().aria.disabled = disabled;
+        self
+    }
+
     /// Set the expanded state for this element.
     fn aria_expanded(mut self, expanded: bool) -> Self {
         self.interactivity().aria.expanded = Some(expanded);
@@ -2208,6 +2215,7 @@ pub(crate) struct AriaProperties {
     pub(crate) label: Option<SharedString>,
     pub(crate) description: Option<SharedString>,
     pub(crate) keyshortcuts: Option<SharedString>,
+    pub(crate) disabled: bool,
     pub(crate) selected: Option<bool>,
     pub(crate) expanded: Option<bool>,
     pub(crate) live: Option<accesskit::Live>,
@@ -3717,6 +3725,9 @@ impl Interactivity {
         }
         if let Some(keyshortcuts) = &self.aria.keyshortcuts {
             node.set_keyboard_shortcut(keyshortcuts.to_string());
+        }
+        if self.aria.disabled {
+            node.set_disabled();
         }
         if let Some(selected) = self.aria.selected {
             node.set_selected(selected);
@@ -5685,6 +5696,7 @@ mod tests {
         interactivity.aria.min_numeric_value = Some(6.0);
         interactivity.aria.max_numeric_value = Some(72.0);
         interactivity.aria.numeric_value_step = Some(1.0);
+        interactivity.aria.disabled = true;
 
         let mut node = accesskit::Node::new(accesskit::Role::SpinButton);
         interactivity.write_a11y_info(&mut node);
@@ -5697,6 +5709,7 @@ mod tests {
         assert_eq!(node.min_numeric_value(), Some(6.0));
         assert_eq!(node.max_numeric_value(), Some(72.0));
         assert_eq!(node.numeric_value_step(), Some(1.0));
+        assert!(node.is_disabled());
     }
 
     /// Two focusable, clickable elements ("a" and "b") used to exercise the

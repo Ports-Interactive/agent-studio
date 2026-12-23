@@ -2,7 +2,7 @@
 //! next: over the workspace `PAGES` names, whose app is played, since what they show comes from the
 //! accounts of a computer more than from its chats.
 use super::{
-    NoPages, stays,
+    NoPages, resizes, stays,
     watching::{Watching, told},
 };
 use crate::window::Stage;
@@ -36,6 +36,8 @@ const PARTS: &[&str] = &[
     "folders",
     "swaps",
     "swap-chats",
+    "resize-chat",
+    "resize-page",
 ];
 
 pub fn run(
@@ -188,6 +190,15 @@ impl Pages {
             "swap-chats" => {
                 let chats = self.chats.iter().take(12).cloned().map(Place::Chat);
                 self.swaps(part, chats.collect(), cx).await
+            }
+            "resize-chat" | "resize-page" => {
+                let place = match part {
+                    "resize-chat" => Place::Chat(self.long()?),
+                    _ => Place::Connections,
+                };
+                self.goes(place, cx);
+                self.stage.rest(900, cx).await;
+                resizes(&self.stage, part, cx).await
             }
             _ => Err(anyhow!("it cannot do {part}")),
         }

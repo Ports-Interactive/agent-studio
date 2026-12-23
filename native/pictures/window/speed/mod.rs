@@ -636,22 +636,7 @@ impl Real {
     async fn drags_window(&self, part: &str, cx: &mut AsyncApp) -> Result<Value> {
         self.shows(&self.long, cx).await?;
         self.settles(cx).await;
-        let sized = |width: i32| {
-            let flags = SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER;
-            let none = std::ptr::null_mut();
-            // SAFETY: asks the window, which is this thread's own, to size itself later.
-            unsafe { SetWindowPos(self.stage.native() as _, none, 0, 0, width, 1900, flags) };
-        };
-        let watching = Watching::begin(&self.stage, true, cx)?;
-        for step in 0..300 {
-            let share = if step < 150 { step } else { 300 - step };
-            sized(3600 - share * 6);
-            self.stage.rest(8, cx).await;
-        }
-        let told = watching.end(part);
-        sized(3840);
-        self.settles(cx).await;
-        Ok(told)
+        resizes(&self.stage, part, cx).await
     }
 
     /// The window as nobody touches it, with the replies of five chats running where `runs`.
@@ -740,6 +725,26 @@ impl Real {
         on.set(false);
         Ok(watching.end(part))
     }
+}
+
+/// Makes the window narrower and wider again, a little at a time.
+async fn resizes(stage: &Stage, part: &str, cx: &mut AsyncApp) -> Result<Value> {
+    let sized = |width: i32| {
+        let flags = SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER;
+        let none = std::ptr::null_mut();
+        // SAFETY: asks the window, which is this thread's own, to size itself later.
+        unsafe { SetWindowPos(stage.native() as _, none, 0, 0, width, 1900, flags) };
+    };
+    let watching = Watching::begin(stage, true, cx)?;
+    for step in 0..300 {
+        let share = if step < 150 { step } else { 300 - step };
+        sized(3600 - share * 6);
+        stage.rest(8, cx).await;
+    }
+    let told = watching.end(part);
+    sized(3840);
+    stage.rest(700, cx).await;
+    Ok(told)
 }
 
 /// The chats and how many bytes each is, the largest first.

@@ -1607,6 +1607,7 @@ pub struct Window {
     #[cfg(feature = "profiler")]
     pub(crate) window_profiler: profiler::WindowProfiler,
     last_input_modality: InputModality,
+    last_press_was_keyboard: bool,
     touch_gestures: TouchGestureRecognizer,
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
@@ -2813,6 +2814,7 @@ impl Window {
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
             last_input_modality: InputModality::Mouse,
+            last_press_was_keyboard: false,
             touch_gestures: TouchGestureRecognizer::new(
                 cx.platform
                     .gestures()
@@ -4228,6 +4230,13 @@ impl Window {
     /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
     pub fn last_input_was_keyboard(&self) -> bool {
         self.last_input_modality == InputModality::Keyboard
+    }
+
+    /// Returns whether a key was pressed last, rather than a button of the mouse or a touch
+    /// screen, however the pointer moved since. Browsers show focus by it (`:focus-visible`): a
+    /// control the keyboard is on goes on saying so while the mouse is nudged.
+    pub fn last_press_was_keyboard(&self) -> bool {
+        self.last_press_was_keyboard
     }
 
     /// Returns whether the last input event came from a touch screen.
@@ -6757,7 +6766,14 @@ impl Window {
             PlatformInput::Touch(_) => InputModality::Touch,
             _ => self.last_input_modality,
         };
-        if self.last_input_modality != old_modality {
+        let showed_focus = self.last_press_was_keyboard;
+        self.last_press_was_keyboard = match &event {
+            PlatformInput::KeyDown(_) => true,
+            PlatformInput::MouseDown(_) | PlatformInput::Touch(_) => false,
+            _ => showed_focus,
+        };
+        if self.last_input_modality != old_modality || self.last_press_was_keyboard != showed_focus
+        {
             self.refresh();
         }
 

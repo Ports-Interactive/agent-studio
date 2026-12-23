@@ -101,6 +101,11 @@ impl gpui::PlatformHeadlessRenderer for D3D11HeadlessRenderer {
         self.renderer.read_render_target()
     }
 
+    fn render_part_to_image(&mut self, part: &gpui::MovingPart) -> Result<image::RgbaImage> {
+        self.renderer.render_part(part, CLEAR_COLOR)?;
+        self.renderer.read_render_target()
+    }
+
     fn render_scene(&mut self, scene: &Scene, size: Size<DevicePixels>) -> Result<()> {
         #[cfg(feature = "bench-support")]
         let frame = self.gpu_frame_profiler.begin_frame()?;

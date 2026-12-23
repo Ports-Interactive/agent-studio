@@ -70,6 +70,28 @@ mod unavailable {
             match *self {}
         }
 
+        pub(crate) fn takes_part(&self) -> bool {
+            match *self {}
+        }
+
+        pub(crate) fn draw_again(
+            &mut self,
+            _scene: &Scene,
+            _part: Option<&MovingPart>,
+            _background_appearance: WindowBackgroundAppearance,
+        ) -> Result<()> {
+            match *self {}
+        }
+
+        #[cfg(feature = "test-support")]
+        pub(crate) fn render_part_to_image(
+            &mut self,
+            _part: &MovingPart,
+            _background_appearance: WindowBackgroundAppearance,
+        ) -> Result<image::RgbaImage> {
+            match *self {}
+        }
+
         #[cfg(feature = "test-support")]
         pub(crate) fn render_to_image(
             &mut self,

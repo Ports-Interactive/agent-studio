@@ -517,6 +517,16 @@ impl TimedTransformation {
         self.min_frame_interval
     }
 
+    /// How long to look at it to have seen about every pose it takes.
+    pub(crate) fn span(&self) -> Duration {
+        /// Longer than what follows poses of its own takes for a pass.
+        const OF_POSES: Duration = Duration::from_secs(3);
+        match self.poses {
+            Some(_) => OF_POSES,
+            None => self.period,
+        }
+    }
+
     /// The transformation `elapsed` time after the animation clock started at
     /// `epoch`, of an SVG as large as `svg_size`.
     pub(crate) fn at(

@@ -122,6 +122,11 @@ impl Scene {
         }
     }
 
+    #[cfg(feature = "profiler")]
+    pub(crate) fn animation_count(&self) -> usize {
+        self.animations.len()
+    }
+
     /// How long the window may wait between presents of this scene while only
     /// its animations need a frame: `None` when nothing in it animates, and
     /// zero when an animation wants every frame.
@@ -135,6 +140,114 @@ impl Scene {
                     .unwrap_or_default()
             })
             .min()
+    }
+
+    /// What of the scene its animations move in, which can then be presented again and again
+    /// without drawing the rest. `reached` holds where some of them were found beyond what was
+    /// expected of them. None where that would be much of the window, or lies among what is drawn from
+    /// the frame as it stands, such as beneath a blur.
+    pub(crate) fn moving_part(
+        &self,
+        elapsed: Duration,
+        reached: &[Bounds<ScaledPixels>],
+        viewport: Size<ScaledPixels>,
+    ) -> Option<MovingPart> {
+        /// Poses to look at. One between them reaches little further, which the room around takes.
+        const POSES: u32 = 12;
+        let window = Bounds::new(Point::default(), viewport);
+        // Where each of them moves, as far as that shows.
+        let reach = |animation: &SpriteAnimation, sprite: &MonochromeSprite| {
+            let poses = (0..POSES).map(|at| {
+                let passed = animation.transformation.span() * at / POSES;
+                animation.reaches(sprite, elapsed + passed)
+            });
+            let all = poses.reduce(|all, pose| all.union(&pose)).unwrap_or_default();
+            let within = window.intersect(&sprite.content_mask.bounds);
+            whole_pixels(all).intersect(&whole_pixels(within))
+        };
+        let reaches: Vec<_> = self
+            .animations
+            .iter()
+            .map(|animation| {
+                let sprite = self.monochrome_sprites.get(animation.sprite_index);
+                sprite.map_or_else(Bounds::default, |sprite| reach(animation, sprite))
+            })
+            .collect();
+        let further = reached
+            .iter()
+            .map(|bounds| whole_pixels(*bounds).intersect(&window));
+        let all = reaches.iter().copied().chain(further);
+        let bounds = apart(all.filter(|bounds| !bounds.is_empty()).collect());
+        let area = |bounds: &Bounds<ScaledPixels>| bounds.size.width.0 * bounds.size.height.0;
+        if bounds.iter().map(area).sum::<f32>() > area(&window) / 4. {
+            return None;
+        }
+        let touches = |clipped: Bounds<ScaledPixels>| {
+            let mut all = bounds.iter();
+            all.any(|bounds| bounds.intersects(&clipped))
+        };
+        let blurs = self.backdrop_blurs.iter().map(|it| (it.bounds, it.content_mask.bounds));
+        let groups = self.group_opacities.iter().map(|it| (it.bounds, it.content_mask.bounds));
+        let views = self.native_views.iter().map(|it| (it.bounds, it.content_mask.bounds));
+        let surfaces = self.surfaces.iter().map(|it| (it.bounds, it.content_mask.bounds));
+        let mut alone = blurs.chain(groups).chain(views).chain(surfaces);
+        if alone.any(|(bounds, mask)| touches(bounds.intersect(&mask))) {
+            return None;
+        }
+        let mut scene = Scene::default();
+        /// Each of these within each of the bounds it touches, which clip it there.
+        macro_rules! within {
+            ($kind:ident, $mask:ident $(. $rest:ident)*) => {
+                for of in &self.$kind {
+                    let clipped = of.bounds.intersect(&of.$mask$(.$rest)*.bounds);
+                    for bounds in bounds.iter().filter(|bounds| bounds.intersects(&clipped)) {
+                        let mut of = of.clone();
+                        of.$mask$(.$rest)*.bounds = of.$mask$(.$rest)*.bounds.intersect(bounds);
+                        scene.$kind.push(of);
+                    }
+                }
+            };
+        }
+        within!(shadows, content_mask);
+        within!(quads, content_mask);
+        within!(paths, paint.content_mask);
+        within!(underlines, content_mask);
+        within!(subpixel_sprites, content_mask);
+        within!(polychrome_sprites, content_mask);
+        let mut masks = Vec::new();
+        for sprite in &self.monochrome_sprites {
+            let number = sprite.animation.0 as usize;
+            let animation = self.animations.get(number);
+            // One that turns or moves is wherever its poses are, not where it was laid out.
+            let clipped = match animation {
+                Some(_) => reaches[number],
+                None => transformed(sprite.bounds, &sprite.transformation)
+                    .intersect(&sprite.content_mask.bounds),
+            };
+            // One that was found beyond that may be anywhere.
+            let anywhere = animation.is_some() && !reached.is_empty();
+            for bounds in bounds
+                .iter()
+                .filter(|bounds| anywhere || bounds.intersects(&clipped))
+            {
+                let mut part = *sprite;
+                part.content_mask.bounds = sprite.content_mask.bounds.intersect(bounds);
+                if let Some(animation) = animation {
+                    part.animation = SpriteAnimationId(scene.animations.len() as u32);
+                    scene.animations.push(SpriteAnimation {
+                        sprite_index: scene.monochrome_sprites.len(),
+                        ..*animation
+                    });
+                    masks.push(window.intersect(&sprite.content_mask.bounds));
+                }
+                scene.monochrome_sprites.push(part);
+            }
+        }
+        Some(MovingPart {
+            scene,
+            bounds,
+            masks,
+        })
     }
 
     /// Moves every animated sprite to its pose at `elapsed` time on the app's
@@ -1227,7 +1340,102 @@ pub(crate) struct SpriteAnimation {
     sprite_index: usize,
 }
 
+/// What of a scene its animations move in (`Scene::moving_part`).
+pub struct MovingPart {
+    /// Everything drawn there, cut to `bounds`.
+    pub scene: Scene,
+    /// Where that is, in whole pixels of the display and apart from each other.
+    pub bounds: Vec<Bounds<ScaledPixels>>,
+    /// What each animated sprite shows within, by its animation.
+    masks: Vec<Bounds<ScaledPixels>>,
+}
+
+impl MovingPart {
+    /// Moves what is animated to its pose at `elapsed`. Answers where some of it is beyond the part's
+    /// bounds then, which has to be made again around that.
+    pub(crate) fn advance(&mut self, elapsed: Duration) -> Vec<Bounds<ScaledPixels>> {
+        self.scene.advance_animations(elapsed);
+        let animations = self.scene.animations.iter().zip(&self.masks);
+        let shown = animations.map(|(animation, mask)| {
+            let sprite = &self.scene.monochrome_sprites[animation.sprite_index];
+            transformed(sprite.bounds, &sprite.transformation).intersect(mask)
+        });
+        let is_within = |shown: &Bounds<ScaledPixels>| {
+            let mut all = self.bounds.iter();
+            shown.is_empty() || all.any(|bounds| bounds.intersect(shown) == *shown)
+        };
+        shown.filter(|shown| !is_within(shown)).collect()
+    }
+}
+
+/// Where a sprite is drawn, turned and moved.
+fn transformed(
+    bounds: Bounds<ScaledPixels>,
+    transformation: &TransformationMatrix,
+) -> Bounds<ScaledPixels> {
+    let corners = [
+        bounds.origin,
+        bounds.top_right(),
+        bounds.bottom_left(),
+        bounds.bottom_right(),
+    ]
+    .map(|corner| {
+        let [x, y] = [corner.x.0, corner.y.0];
+        let [across, down] = transformation.rotation_scale;
+        let [left, top] = transformation.translation;
+        Point::new(
+            ScaledPixels(across[0] * x + across[1] * y + left),
+            ScaledPixels(down[0] * x + down[1] * y + top),
+        )
+    });
+    let across = corners.map(|corner| corner.x.0);
+    let down = corners.map(|corner| corner.y.0);
+    let least = |all: [f32; 4]| ScaledPixels(all.into_iter().fold(f32::INFINITY, f32::min));
+    let most = |all: [f32; 4]| ScaledPixels(all.into_iter().fold(f32::NEG_INFINITY, f32::max));
+    Bounds::from_corners(
+        Point::new(least(across), least(down)),
+        Point::new(most(across), most(down)),
+    )
+}
+
+/// The whole pixels of the display that hold these, with some room around them.
+fn whole_pixels(bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+    const ROOM: f32 = 2.;
+    let least = bounds.origin.map(|at| ScaledPixels((at.0 - ROOM).floor()));
+    let most = bounds
+        .bottom_right()
+        .map(|at| ScaledPixels((at.0 + ROOM).ceil()));
+    Bounds::from_corners(least, most)
+}
+
+/// The same places with those that touch made one, so that nothing is drawn twice in any.
+fn apart(mut all: Vec<Bounds<ScaledPixels>>) -> Vec<Bounds<ScaledPixels>> {
+    let mut at = 0;
+    while at < all.len() {
+        let own = all[at];
+        let other = (at + 1..all.len()).find(|other| all[*other].intersects(&own));
+        match other {
+            // What it is now may touch one that it did not before.
+            Some(other) => {
+                all[at] = own.union(&all.swap_remove(other));
+                at = 0;
+            }
+            None => at += 1,
+        }
+    }
+    all
+}
+
 impl SpriteAnimation {
+    /// Where `sprite` is drawn at `elapsed`.
+    fn reaches(&self, sprite: &MonochromeSprite, elapsed: Duration) -> Bounds<ScaledPixels> {
+        let pose = self
+            .transformation
+            .at(elapsed, self.epoch, self.bounds.size);
+        let matrix = pose.into_matrix(self.bounds.center(), self.scale_factor);
+        transformed(sprite.bounds, &matrix)
+    }
+
     pub(crate) fn new(
         transformation: TimedTransformation,
         bounds: Bounds<Pixels>,

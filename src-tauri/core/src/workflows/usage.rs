@@ -223,6 +223,18 @@ pub fn least_used<'a>(
     model: &str,
     now: i64,
 ) -> Option<&'a str> {
+    balanced(candidates, provider, model, now, None)
+}
+
+/// As `least_used`, for a chat that has the account `current` already: it keeps that one while no
+/// other is better by more than the tolerance, so that it does not move with every reading.
+pub fn balanced<'a>(
+    candidates: &'a [Candidate],
+    provider: &str,
+    model: &str,
+    now: i64,
+    current: Option<&str>,
+) -> Option<&'a str> {
     let standings: Vec<Standing> = candidates
         .iter()
         .map(|candidate| standing(candidate, provider, model, now as f64))
@@ -235,6 +247,10 @@ pub fn least_used<'a>(
             .map(|s| s.room)
             .fold(f64::NEG_INFINITY, f64::max);
         level.retain(|s| s.room >= most - s.tolerance);
+    }
+    let own = |s: &&&Standing| current == Some(s.candidate.connection.as_str());
+    if let Some(kept) = level.iter().find(own) {
+        return Some(&kept.candidate.connection);
     }
     let keys = |s: &Standing| {
         if group == 3 {

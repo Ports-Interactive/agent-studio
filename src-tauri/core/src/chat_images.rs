@@ -189,6 +189,22 @@ pub fn holds_inline(conversation: &str) -> bool {
     });
     found
 }
+/// A conversation's text, with the images it holds inline moved into the image store: an earlier
+/// release on another device can have sent it so.
+pub fn stored(root: &Path, text: String) -> String {
+    if !holds_inline(&text) {
+        return text;
+    }
+    let Ok(chat) = serde_json::from_str::<Value>(&text) else {
+        return text;
+    };
+    let mut chats = Value::Array(vec![chat]);
+    if store_inline(&root.join("images"), &mut chats) {
+        chats[0].to_string()
+    } else {
+        text
+    }
+}
 /// The reference a message keeps for an image of these bytes.
 fn reference(image: &Value, stored: &Stored) -> Value {
     serde_json::json!({

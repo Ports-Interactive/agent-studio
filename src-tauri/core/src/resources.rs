@@ -14,7 +14,7 @@
 //! system, WSL and sessions of Claude Code or Codex outside Agent Studio. Nothing reads the
 //! computer while no window asks, and what is read stays in memory: the last ten minutes' totals,
 //! for the details' charts.
-mod gpu;
+pub mod gpu;
 
 use crate::reservations::jobs::{Members, WslJob};
 use crate::reservations::machine::{self, Owner, Owners, Process, Reading};

@@ -23,7 +23,8 @@ mod serve;
 #[cfg(test)]
 mod tests;
 
-pub use serve::serve;
+pub use fleet::{ensure_environment_connections, reconcile_discovered_wsl, Identities};
+pub use serve::{go_on_for_window, serve, settle_for_window};
 
 /// Kept by an app that runs with no window and never will: nothing waits for one to start, take
 /// a connection or draw.

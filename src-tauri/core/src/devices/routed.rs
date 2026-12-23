@@ -19,6 +19,47 @@ pub async fn routed(
     args: Value,
     id: &str,
 ) -> Result<Value, String> {
+    followed(app, target, method, args, id, |_| {}).await
+}
+
+/// What another computer reads of the workspace to do what it is asked: the chat, the account or the
+/// folder a request names goes to the relay before it.
+const PUBLISHED_FIRST: &[&str] = &[
+    "folders",
+    "context",
+    "mentions",
+    "mcp",
+    "plugins",
+    "undoFiles",
+    "nativeInstructions",
+    "signIn",
+];
+
+/// Asks the computer `target` as an interface does, whatever it needs published first.
+pub async fn asked(
+    app: &App,
+    target: &str,
+    method: &str,
+    args: Value,
+    id: &str,
+    hear: impl Fn(&Value) + Send,
+) -> Result<Value, String> {
+    if PUBLISHED_FIRST.contains(&method) {
+        let _ = crate::relay_sync::poll(app, true).await;
+    }
+    followed(app, target, method, args, id, hear).await
+}
+
+/// As `routed`, with each thing the request reports as it goes told to `hear`, once and again as it
+/// changes.
+async fn followed(
+    app: &App,
+    target: &str,
+    method: &str,
+    args: Value,
+    id: &str,
+    hear: impl Fn(&Value) + Send,
+) -> Result<Value, String> {
     let link =
         super::verified(app).ok_or("Connect this computer to the relay to reach another.")?;
     let source = crate::profiles::installation(app)?.id;
@@ -29,10 +70,21 @@ pub async fn routed(
         return Err(reason(status, &body));
     }
     let path = format!("v1/jobs/{id}");
+    let mut heard: Vec<Value> = Vec::new();
     loop {
         let (status, job) = ask(app, link, "GET", &path, None).await?;
         if status != 200 {
             return Err(reason(status, &job));
+        }
+        for (at, event) in job["events"].as_array().into_iter().flatten().enumerate() {
+            if heard.get(at) == Some(event) {
+                continue;
+            }
+            hear(event);
+            match heard.get_mut(at) {
+                Some(held) => *held = event.clone(),
+                None => heard.push(event.clone()),
+            }
         }
         match job["status"].as_str() {
             Some("error") => {

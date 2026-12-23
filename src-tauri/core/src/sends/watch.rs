@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
     chat_files::{Found, WORKSPACE},
-    chats,
+    chats, light_chats,
     providers::{take_over::Target, RunRequest},
     relay_sync::json::{get, list, number, text},
     runner::Runs,
@@ -456,12 +456,12 @@ fn read_ends(app: &App, root: PathBuf) {
             return;
         };
         for entry in &listed.chats {
-            let Ok(text) = WORKSPACE.text(&root, entry) else {
+            let Ok(light) = light_chats::read(&root, entry) else {
                 continue;
             };
             // Most chats wait for nothing, which their text says without being taken apart.
-            if text.contains("\"autoContinue\"") || text.contains("\"cache\"") {
-                keep(&entry.id, Some(&text));
+            if light.text.contains("\"autoContinue\"") || light.text.contains("\"cache\"") {
+                keep(&entry.id, Some(&light.text));
             }
         }
     });

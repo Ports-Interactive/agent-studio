@@ -4,7 +4,14 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { inputs as chatInputs } from './chat-tools';
 import { inputs as dynamicInputs } from './workflow-mission';
 import { configSchemas, definitionSchema, eventSchema, runSchema } from './workflow-model';
-import { ORCHESTRATOR_INSTRUCTIONS, missionResume } from './workflow-prompts';
+import { POST_PROMPT, REVIEWS_SCRIPT, REVIEW_PROMPT } from './workflow-presets';
+import {
+  DYNAMIC_FROM_CHAT,
+  ORCHESTRATOR_INSTRUCTIONS,
+  STATIC_FROM_CHAT,
+  assistantInstructions,
+  missionResume,
+} from './workflow-prompts';
 import { indexSchema, storedSchema } from './workflow-store';
 import { inputs as generalInputs } from './workflow-tools';
 import { memorySchema } from './workflow-watch';
@@ -58,8 +65,15 @@ test('the app reads workflows by the schemas the window reads them with', () => 
   same(file, generated);
 });
 
-test('the app tells an orchestrator what the window tells it', () => {
-  const told = { orchestrator: ORCHESTRATOR_INSTRUCTIONS, resume: missionResume };
+test("the app tells a workflow's chats what the window tells them", () => {
+  const told = {
+    orchestrator: ORCHESTRATOR_INSTRUCTIONS,
+    resume: missionResume,
+    assistant: assistantInstructions('{id}'),
+    staticFromChat: STATIC_FROM_CHAT,
+    dynamicFromChat: DYNAMIC_FROM_CHAT,
+    reviews: { script: REVIEWS_SCRIPT, review: REVIEW_PROMPT, post: POST_PROMPT },
+  };
   same(texts, `${JSON.stringify(told, null, 1)}\n`);
 });
 

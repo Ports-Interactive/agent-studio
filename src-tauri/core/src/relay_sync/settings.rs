@@ -488,7 +488,7 @@ fn colors_sorted(mut colors: Vec<Value>) -> Vec<Value> {
 }
 
 /// `assignAccountColors`: a color for every account and none for accounts that are gone.
-fn assign_colors(colors: Vec<Value>, accounts: &[Value], connections: &[Value]) -> Vec<Value> {
+pub fn assign_colors(colors: Vec<Value>, accounts: &[Value], connections: &[Value]) -> Vec<Value> {
     let known: HashSet<&str> = accounts.iter().filter_map(id).collect();
     let kept: Vec<Value> = colors
         .into_iter()

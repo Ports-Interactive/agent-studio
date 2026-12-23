@@ -10,9 +10,22 @@ use serde::Deserialize;
 use std::sync::OnceLock;
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Texts {
     orchestrator: String,
     resume: String,
+    assistant: String,
+    static_from_chat: String,
+    dynamic_from_chat: String,
+    reviews: Reviews,
+}
+/// What the steps of the ready-made Review requests workflow run and ask
+/// (src/lib/workflow-presets.ts).
+#[derive(Deserialize)]
+pub struct Reviews {
+    pub script: String,
+    pub review: String,
+    pub post: String,
 }
 fn texts() -> &'static Texts {
     static TEXTS: OnceLock<Texts> = OnceLock::new();
@@ -29,6 +42,23 @@ pub fn orchestrator_instructions() -> &'static str {
 /// What an orchestrator whose turn was cut off is told.
 pub fn mission_resume() -> &'static str {
     &texts().resume
+}
+
+/// What the assistant chat of the workflow `id` knows: which one it changes, and how
+/// (`assistantInstructions`).
+pub fn assistant_instructions(id: &str) -> String {
+    texts().assistant.replace("{id}", id)
+}
+/// What a chat of yours that becomes a static workflow's assistant is asked first.
+pub fn static_from_chat() -> &'static str {
+    &texts().static_from_chat
+}
+/// What a chat of yours that becomes a dynamic workflow's orchestrator is asked first.
+pub fn dynamic_from_chat() -> &'static str {
+    &texts().dynamic_from_chat
+}
+pub fn reviews() -> &'static Reviews {
+    &texts().reviews
 }
 
 /// The first message of an orchestrator session (`missionBrief`).

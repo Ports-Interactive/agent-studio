@@ -4,7 +4,7 @@
 //! of the chats, the drafts, and an export.
 use super::{arguments, bytes, entries, json, Answer, Call, Entry};
 use crate::{
-    chat_images, chats, panics, parts, relay_sync, reply_record, sends, sync_state,
+    chat_images, chats, light_chats, panics, parts, relay_sync, reply_record, sends, sync_state,
     with_sync_state, with_workspace, workspace_file, App,
 };
 
@@ -64,19 +64,41 @@ async fn open_workspace(app: App, call: Call) -> Result<Answer, String> {
 /// list. Fails with `parts::MOVED` once the workspace was saved since, so the interface opens it
 /// again.
 async fn read_workspace_chats(app: App, call: Call) -> Result<Answer, String> {
-    arguments!(call, read: u64, ids: Vec<String>, light: Option<bool>);
-    // Each without the work of its replies, with the ids of the messages that held some
-    // (light.rs).
+    arguments!(call, read: u64, ids: Vec<String>, light: Option<bool>, listed: Option<bool>);
     bytes(
-        panics::spawn_blocking(move || {
-            with_workspace(&app, |root, held| match light {
-                Some(true) => workspace_file::read_light(root, held, read, &ids),
-                _ => workspace_file::read_chats(root, held, read, &ids),
-            })
+        panics::spawn_blocking(move || match (light, listed) {
+            // Each without the work of its replies, with the ids of the messages that held some
+            // (light.rs).
+            (Some(true), _) => read_light(&app, read, &ids, true),
+            // And without the pages these showed, for lists alone: whoever saves what it holds
+            // would save them without.
+            (_, Some(true)) => read_light(&app, read, &ids, false),
+            _ => with_workspace(&app, |root, held| {
+                workspace_file::read_chats(root, held, read, &ids)
+            }),
         })
         .await
         .map_err(|_| CANNOT_READ_WORKSPACE)?,
     )
+}
+
+/// How often a save may take a file away between finding it and reading it.
+const ATTEMPTS: usize = 5;
+
+/// Reads them outside the storage lock, so that no save waits, nor any other read, of the many an
+/// interface makes at once.
+fn read_light(app: &App, read: u64, ids: &[String], with_pages: bool) -> Result<Vec<u8>, String> {
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let (root, chats) = with_workspace(app, |root, held| {
+            Ok((root.to_owned(), workspace_file::to_read(held, read, ids)?))
+        })?;
+        match light_chats::list(&root, &chats, ids, with_pages) {
+            Err(error) if error == parts::MOVED && attempt < ATTEMPTS => {}
+            read => return read,
+        }
+    }
 }
 
 /// These conversations whole, as they are saved now, as the bytes of a JSON list holding each or

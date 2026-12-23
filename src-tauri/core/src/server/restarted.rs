@@ -7,6 +7,7 @@
 use crate::{
     chats,
     folders::ChatLocation,
+    light_chats,
     relay_sync::{
         chats::{followed_past, INTERRUPTED},
         json::{list, text},
@@ -78,28 +79,24 @@ pub(super) async fn settle(
         .app_local_data_dir()
         .map_err(|_| "Cannot locate app data")?;
     let read = crate::panics::spawn_blocking(move || {
-        let mut saved = Saved::default();
+        let heads = light_chats::each(&root, |chat| serde_json::from_str::<Head>(chat).ok());
+        let mut saved = Saved {
+            complete: heads.is_some(),
+            ids: crate::saved::ids(&root),
+            ..Saved::default()
+        };
         let mut changing = Vec::new();
-        let rest = crate::saved::each(&root, |chat| {
-            let Ok(head) = serde_json::from_str::<Head>(chat) else {
-                return;
-            };
+        for head in heads.into_iter().flat_map(|(heads, _)| heads).flatten() {
             let Some(id) = head.id.as_str() else {
-                return;
+                continue;
             };
             if head.may_change() {
                 changing.push(id.to_owned());
             }
-            let has_path = text(&head.location, "path").is_some_and(|path| !path.is_empty());
-            if let Some(folder) = has_path
-                .then(|| serde_json::from_value::<ChatLocation>(head.location).ok())
-                .flatten()
-            {
-                saved.folders.push(folder);
+            if text(&head.location, "path").is_some_and(|path| !path.is_empty()) {
+                saved.folders.extend(serde_json::from_value(head.location));
             }
-        });
-        saved.complete = rest.is_some();
-        saved.ids = crate::saved::ids(&root);
+        }
         (saved, changing)
     })
     .await

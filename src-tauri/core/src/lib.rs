@@ -23,6 +23,7 @@ pub mod imports;
 pub mod leases;
 pub mod lending;
 pub mod light;
+pub mod light_chats;
 pub mod linking;
 pub mod live_usage;
 pub mod mcp;

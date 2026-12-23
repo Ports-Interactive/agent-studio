@@ -12,14 +12,17 @@
 //! A file from before this holds its conversations itself (`Found::Whole`), and becomes a list
 //! with the next save. Releases up to 1.5.0 refuse to open a list, whose version they do not know,
 //! and write nothing over it.
-use crate::parts::{self, Chats};
+use crate::{
+    light_chats,
+    parts::{self, Chats},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{value::RawValue, Map, Value};
 use std::{
     collections::{HashMap, HashSet},
     fs::File,
     io::{self, ErrorKind, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -33,12 +36,15 @@ pub struct Store {
     /// Whether a conversation that was left out because its file was gone is there again once the
     /// file is, as when a virus scanner gives back what it took.
     remembers: bool,
+    /// Whether what is made of its conversations is kept beside them (light_chats.rs).
+    light: bool,
 }
 /// The workspace of this computer.
 pub const WORKSPACE: Store = Store {
     list: "workspace.json",
     folder: "chats",
     remembers: true,
+    light: true,
 };
 /// The sync checkpoint, with each conversation as the relay last had it.
 pub const CHECKPOINT: Store = Store {
@@ -46,6 +52,7 @@ pub const CHECKPOINT: Store = Store {
     folder: "sync-chats",
     // What came back would be older than the rest, and pass for what both sides last agreed on.
     remembers: false,
+    light: false,
 };
 
 /// A conversation as a list names it: its file, and how many bytes that holds.
@@ -206,6 +213,9 @@ impl Store {
                 let _ = std::fs::remove_file(folder.join(file));
             }
         }
+        if self.light {
+            light_chats::clear(root, &named);
+        }
         Ok((Found::Listed(listed), lost))
     }
 
@@ -233,9 +243,14 @@ impl Store {
         files(&root.join(self.folder)).is_ok_and(|held| !held.is_empty())
     }
 
+    /// The file of a conversation.
+    pub fn path(&self, root: &Path, chat: &Entry) -> PathBuf {
+        root.join(self.folder).join(&chat.file)
+    }
+
     /// A conversation's text.
     pub fn text(&self, root: &Path, chat: &Entry) -> io::Result<String> {
-        let path = root.join(self.folder).join(&chat.file);
+        let path = self.path(root, chat);
         let mut text = String::new();
         patiently(|| File::open(&path))?.read_to_string(&mut text)?;
         if text.len() as u64 == chat.bytes {
@@ -391,8 +406,12 @@ impl Store {
         step()?;
         replace(list, &root.join(self.list))?;
         // Saved. What follows tidies up.
-        made.files.clear();
+        let made: HashSet<String> = made.files.drain(..).map(|(file, _)| file).collect();
         settle(root);
+        if self.light {
+            let made = entries.iter().filter(|chat| made.contains(&chat.file));
+            light_chats::saved(root, made.cloned());
+        }
         let named: HashSet<&str> = entries.iter().map(|chat| chat.file.as_str()).collect();
         for chat in &before.chats {
             if !named.contains(chat.file.as_str())
@@ -400,6 +419,9 @@ impl Store {
                 && step().is_ok()
             {
                 let _ = std::fs::remove_file(folder.join(&chat.file));
+                if self.light {
+                    light_chats::gone(root, &chat.file);
+                }
             }
         }
         Ok(())
@@ -581,6 +603,28 @@ pub enum Reading {
 impl Reading {
     pub fn files(chats: Vec<Entry>) -> Self {
         Self::Files(chats.into_iter().map(|c| (c.id.clone(), c)).collect())
+    }
+
+    /// These conversations alone, for whoever reads them on once saves go on.
+    pub fn of(&self, ids: &[String]) -> Self {
+        match self {
+            Self::Files(files) => {
+                let chats = ids.iter().filter_map(|id| files.get(id));
+                Self::files(chats.cloned().collect())
+            }
+            Self::Texts(texts) => {
+                let texts = ids.iter().filter_map(|id| texts.get_key_value(id));
+                Self::Texts(texts.map(|(id, text)| (id.clone(), text.clone())).collect())
+            }
+        }
+    }
+
+    /// The file that holds a conversation, where one does.
+    pub fn entry(&self, id: &str) -> Option<&Entry> {
+        match self {
+            Self::Files(files) => files.get(id),
+            Self::Texts(_) => None,
+        }
     }
 
     /// The JSON list of the conversations named, each as `with` makes it of its text.

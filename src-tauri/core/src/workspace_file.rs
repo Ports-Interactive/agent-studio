@@ -183,23 +183,18 @@ fn tidy(root: &Path) {
 /// Fails with `parts::MOVED` once the workspace was saved since, so the window opens it again.
 pub fn read_chats(root: &Path, held: &Held, read: u64, ids: &[String]) -> Result<Vec<u8>, String> {
     match &held.opened {
-        Some(opened) if held.saves == read => {
-            opened.list(&WORKSPACE, root, ids, |text| with_stored_images(root, text))
-        }
+        Some(opened) if held.saves == read => opened.list(&WORKSPACE, root, ids, |text| {
+            chat_images::stored(root, text)
+        }),
         _ => Err(parts::MOVED.into()),
     }
 }
 
-/// Some of the conversations of the workspace a window opened, light (light.rs): the bytes of a
-/// JSON list that holds, for each, `{"chat": …, "kept": […]}`, the conversation without the work of
-/// its replies and the ids of the messages whose work was left out.
-pub fn read_light(root: &Path, held: &Held, read: u64, ids: &[String]) -> Result<Vec<u8>, String> {
+/// These conversations of the workspace a window opened, to read light (light_chats.rs) while saves
+/// go on.
+pub fn to_read(held: &Held, read: u64, ids: &[String]) -> Result<Reading, String> {
     match &held.opened {
-        Some(opened) if held.saves == read => opened.list(&WORKSPACE, root, ids, |text| {
-            let light = light::light(with_stored_images(root, text));
-            let kept = serde_json::to_string(&light.kept).unwrap_or_else(|_| "[]".into());
-            format!(r#"{{"chat":{},"kept":{kept}}}"#, light.text)
-        }),
+        Some(opened) if held.saves == read => Ok(opened.of(ids)),
         _ => Err(parts::MOVED.into()),
     }
 }
@@ -218,7 +213,7 @@ fn saved_text(root: &Path, held: &Held, id: &str) -> Result<Option<String>, Stri
 pub fn read_saved(root: &Path, held: &Held, ids: &[String]) -> Result<Vec<u8>, String> {
     let texts = light::each(ids, |id| {
         saved_text(root, held, id)
-            .map(|text| text.map_or_else(|| "null".into(), |text| with_stored_images(root, text)))
+            .map(|text| text.map_or_else(|| "null".into(), |text| chat_images::stored(root, text)))
     });
     let texts = texts.into_iter().collect::<Result<Vec<_>, _>>()?;
     Ok(parts::joined(texts.iter().map(String::as_str)))
@@ -330,23 +325,6 @@ fn settle(root: &Path, held: &mut Held) -> Result<(), String> {
     held.opened = Some(Reading::Texts(texts));
     let chats: Vec<_> = chats.iter().map(|(id, _)| (id.as_str(), None)).collect();
     save(root, held, &index, &chats)
-}
-
-/// A conversation's text, with the images it holds inline moved into the image store: an earlier
-/// release on another device can have sent it so.
-fn with_stored_images(root: &Path, text: String) -> String {
-    if !chat_images::holds_inline(&text) {
-        return text;
-    }
-    let Ok(chat) = serde_json::from_str::<Value>(&text) else {
-        return text;
-    };
-    let mut chats = Value::Array(vec![chat]);
-    if chat_images::store_inline(&root.join("images"), &mut chats) {
-        chats[0].to_string()
-    } else {
-        text
-    }
 }
 
 /// The whole workspace as one value.
@@ -1070,6 +1048,9 @@ mod tests {
                 }
             ]
         })
+    }
+    fn read_light(root: &Path, held: &Held, read: u64, ids: &[String]) -> Result<Vec<u8>, String> {
+        crate::light_chats::list(root, &to_read(held, read, ids)?, ids, true)
     }
     fn ids(ids: &[&str]) -> Vec<String> {
         ids.iter().map(|id| id.to_string()).collect()

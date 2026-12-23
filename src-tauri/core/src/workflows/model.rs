@@ -1550,6 +1550,21 @@ pub fn key_from(text: &str, used: &HashSet<String>) -> String {
         .unwrap_or(stem)
 }
 
+/// A key for a new step of type `kind` that no other step has (`freshKey`).
+pub fn fresh_key(kind: &str, used: &HashSet<String>) -> String {
+    let mut stem = String::new();
+    for c in ports(kind).map_or("step", |_| kind).chars() {
+        if c.is_ascii_uppercase() {
+            stem.push('_');
+        }
+        stem.push(c.to_ascii_lowercase());
+    }
+    (1..)
+        .map(|n| format!("{stem}_{n}"))
+        .find(|key| !used.contains(key))
+        .unwrap_or(stem)
+}
+
 pub fn fresh_node_id(id: &str) -> String {
     format!("n{}", &id.replace('-', "")[..10])
 }

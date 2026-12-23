@@ -101,8 +101,36 @@ pub(crate) fn field<'a>(fields: &Fields<'a>, name: &str) -> Option<&'a RawValue>
     fields.iter().find(|(field, _)| field == name).map(|f| f.1)
 }
 
-/// A message without its recorded work, or `None` when it holds none or cannot be read.
-fn light_message(text: &str) -> Option<String> {
+/// Artifacts without their pages, or `None` when they hold none or cannot be read.
+fn without_pages(artifacts: &str) -> Option<String> {
+    const NONE: &str = r#""""#;
+    let mut changed = false;
+    let artifacts: Vec<String> = list(artifacts)?
+        .iter()
+        .map(|artifact| {
+            let artifact = fields(artifact.get())?;
+            let mut out = String::new();
+            let own = artifact.iter().map(|(name, value)| match name.as_str() {
+                "source" => {
+                    changed |= value.get() != NONE;
+                    (name.as_str(), NONE)
+                }
+                _ => (name.as_str(), value.get()),
+            });
+            object(&mut out, own);
+            Some(out)
+        })
+        .collect::<Option<_>>()?;
+    changed.then(|| {
+        let mut out = String::new();
+        array(&mut out, artifacts.iter().map(String::as_str));
+        out
+    })
+}
+
+/// A message without its recorded work, nor the pages of its artifacts where it is `listed`, and
+/// whether it held any work. `None` when there is nothing to leave out or it cannot be read.
+fn light_message(text: &str, listed: bool) -> Option<(String, bool)> {
     let message = fields(text)?;
     let blocks = list(field(&message, "blocks")?.get())?;
     let kept: Vec<&RawValue> = blocks
@@ -110,7 +138,10 @@ fn light_message(text: &str) -> Option<String> {
         .copied()
         .filter(|text| block(text.get()).is_some_and(|block| markdown(&block)))
         .collect();
-    if kept.len() == blocks.len() && field(&message, "fileChanges").is_none() {
+    let works = kept.len() < blocks.len() || field(&message, "fileChanges").is_some();
+    let artifacts = field(&message, "artifacts").filter(|_| listed);
+    let artifacts = artifacts.and_then(|artifacts| without_pages(artifacts.get()));
+    if !works && artifacts.is_none() {
         return None;
     }
     let mut written = String::new();
@@ -123,23 +154,26 @@ fn light_message(text: &str) -> Option<String> {
             .filter(|(name, _)| name != "fileChanges")
             .map(|(name, value)| match name.as_str() {
                 "blocks" => (name.as_str(), written.as_str()),
+                "artifacts" => (name.as_str(), artifacts.as_deref().unwrap_or(value.get())),
                 _ => (name.as_str(), value.get()),
             }),
     );
-    Some(out)
+    Some((out, works))
 }
 
 /// The messages of a list without their work, and the ids of those that held some. `None` when
 /// none did or the list cannot be read.
-fn light_messages(text: &str, kept: &mut Vec<String>) -> Option<String> {
+fn light_messages(text: &str, listed: bool, kept: &mut Vec<String>) -> Option<String> {
     let messages = list(text)?;
     let mut changed = false;
     let light: Vec<Cow<str>> = messages
         .iter()
-        .map(|message| match light_message(message.get()) {
-            Some(light) => {
+        .map(|message| match light_message(message.get(), listed) {
+            Some((light, works)) => {
                 changed = true;
-                kept.extend(fields(message.get()).and_then(|fields| id(&fields)));
+                if works {
+                    kept.extend(fields(message.get()).and_then(|fields| id(&fields)));
+                }
                 Cow::Owned(light)
             }
             None => Cow::Borrowed(message.get()),
@@ -163,15 +197,26 @@ pub struct Light {
 /// The conversation light. One that cannot be taken apart comes as it is, as does one that holds
 /// no work.
 pub fn light(text: String) -> Light {
+    without_work(text, false)
+}
+
+/// The conversation as a list shows it: light, and without the pages of its artifacts, which were
+/// 554 of the 600 MB that 2,188 light conversations came to on 2026-12-23. Never for whoever saves
+/// what they read.
+pub fn listed(text: String) -> Light {
+    without_work(text, true)
+}
+
+fn without_work(text: String, listed: bool) -> Light {
     let mut kept = Vec::new();
     let Some(conversation) = fields(&text) else {
         return Light { text, kept };
     };
     let messages = field(&conversation, "messages")
-        .and_then(|messages| light_messages(messages.get(), &mut kept));
+        .and_then(|messages| light_messages(messages.get(), listed, &mut kept));
     let rewind = field(&conversation, "rewind").and_then(|rewind| {
         let rewind = fields(rewind.get())?;
-        let removed = light_messages(field(&rewind, "removed")?.get(), &mut kept)?;
+        let removed = light_messages(field(&rewind, "removed")?.get(), listed, &mut kept)?;
         let mut out = String::new();
         object(
             &mut out,
@@ -438,6 +483,32 @@ mod tests {
         assert!(light.kept.is_empty());
         // So does text that is no conversation.
         assert_eq!(super::light("[1,2]".into()).text, "[1,2]");
+    }
+
+    #[test]
+    fn a_listed_conversation_leaves_out_the_pages_too() {
+        let page = "<p>As long as pages are</p>";
+        let text = json!({ "id": "a", "messages": [
+            { "id": "m1", "blocks": [], "artifacts": [
+                { "id": "x", "revision": 2, "title": "Report", "source": page },
+            ] },
+            { "id": "m2", "blocks": [{ "type": "activity", "tool": { "id": "t" } }],
+                "artifacts": [{ "id": "y", "title": "Plan", "source": page }] },
+        ] })
+        .to_string();
+        assert_eq!(super::light(text.clone()).text.matches(page).count(), 2);
+        let listed = super::listed(text);
+        // Only the second held work, which a save would have to name.
+        assert_eq!(listed.kept, ["m2"]);
+        let chat = parsed(&listed.text);
+        assert_eq!(
+            chat["messages"][0]["artifacts"][0],
+            json!({ "id": "x", "revision": 2, "title": "Report", "source": "" })
+        );
+        assert_eq!(chat["messages"][1]["artifacts"][0]["source"], "");
+        // One without any stays the text it was.
+        let plain = r#"{"id":"b","messages":[{"id":"m","blocks":[],"artifacts":[]}]}"#;
+        assert_eq!(super::listed(plain.into()).text, plain);
     }
 
     #[test]

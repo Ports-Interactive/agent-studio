@@ -4,7 +4,7 @@
 use super::js;
 use regex::Regex;
 use serde_json::Value;
-use std::sync::OnceLock;
+use std::{ops::Range, sync::OnceLock};
 
 /// What JavaScript's `\s` matches, for patterns of the `regex` crate.
 const SPACE: &str = r"[\s\x{feff}&&[^\x{85}]]";
@@ -20,12 +20,22 @@ pub fn value_text(value: Option<&Value>) -> String {
     }
 }
 
+fn placeholder() -> &'static Regex {
+    static PLACEHOLDER: OnceLock<Regex> = OnceLock::new();
+    PLACEHOLDER.get_or_init(|| Regex::new(r"\{\{([^{}]*)\}\}").expect("the pattern is valid"))
+}
+
+/// Where each `{{…}}` of a text stands, and the path in it.
+pub fn placeholders(text: &str) -> impl Iterator<Item = (Range<usize>, &str)> {
+    placeholder().captures_iter(text).map(|found| {
+        let path = found.get(1).map_or("", |path| path.as_str());
+        (found.get_match().range(), js::trim(path))
+    })
+}
+
 /// The text with each `{{…}}` replaced by what `resolve` gives for it (`renderTemplate`).
 pub fn render(text: &str, mut resolve: impl FnMut(&str) -> Option<Value>) -> String {
-    static PLACEHOLDER: OnceLock<Regex> = OnceLock::new();
-    let placeholder =
-        PLACEHOLDER.get_or_init(|| Regex::new(r"\{\{([^{}]*)\}\}").expect("the pattern is valid"));
-    placeholder
+    placeholder()
         .replace_all(text, |found: &regex::Captures| {
             value_text(resolve(js::trim(&found[1])).as_ref())
         })

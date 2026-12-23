@@ -2,9 +2,12 @@
 //! note, compare-and-set the same document. When one write loses, its changes are merged over the
 //! newer copy: lists by id, each item by its own revision, so progress, answers, commands and notes
 //! never overwrite each other (`mergeRun` in src/lib/workflow-merge.ts; change both together).
-use super::{js, model::KEPT_ALERTS};
+use super::{
+    js,
+    model::{fresh_key, KEPT_ALERTS},
+};
 use crate::relay_sync::json::{list, number_or, put, same_opt, text, truthy};
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// What tells an item of a run's list, and which of two copies of it is the later one.
@@ -140,10 +143,168 @@ fn later_status<'a>(mine: &'a Value, theirs: &'a Value) -> &'a str {
     }
 }
 
+/// You and an agent edit one workflow at the same time: a save that lost to a newer revision goes
+/// again over it (`mergeDefinition`). Each field, step and connection takes the side that changed it
+/// since `base`, the copy `mine` started from; a step both changed takes each of its fields and
+/// settings the same way, and yours win where both changed the same one. A step either side deleted
+/// stays deleted, and one you added under a key the other side took meanwhile gets a key of its own.
+pub fn merge_definition(base: &Value, mine: &Value, theirs: &Value) -> Value {
+    let graph = |of: &Value, items: &str| list(&of["graph"], items).to_vec();
+    let mut merged = picked(base, mine, theirs);
+    let mut nodes = items(
+        &graph(base, "nodes"),
+        &graph(mine, "nodes"),
+        &graph(theirs, "nodes"),
+        step,
+    );
+    let kept: HashSet<String> = graph(theirs, "nodes").iter().map(name_of("id")).collect();
+    let mut used = HashSet::new();
+    for node in &nodes {
+        if kept.contains(&name_of("id")(node)) {
+            used.insert(name_of("key")(node));
+        }
+    }
+    for node in &mut nodes {
+        if kept.contains(&name_of("id")(node)) {
+            continue;
+        }
+        if used.contains(&name_of("key")(node)) {
+            let key = fresh_key(text(node, "type").unwrap_or_default(), &used);
+            node["key"] = key.into();
+        }
+        used.insert(name_of("key")(node));
+    }
+    let ids: HashSet<String> = nodes.iter().map(name_of("id")).collect();
+    let mut edges = items(
+        &graph(base, "edges"),
+        &graph(mine, "edges"),
+        &graph(theirs, "edges"),
+        either,
+    );
+    edges.retain(|edge| {
+        ids.contains(&name_of("source")(edge)) && ids.contains(&name_of("target")(edge))
+    });
+    merged.insert("graph".into(), json!({ "nodes": nodes, "edges": edges }));
+    merged.into()
+}
+
+fn name_of(key: &'static str) -> impl Fn(&Value) -> String {
+    move |item| text(item, key).unwrap_or_default().to_owned()
+}
+
+/// Each field of two copies of an object from the side that changed it since `base`: `mine` when
+/// both did.
+fn picked(base: &Value, mine: &Value, theirs: &Value) -> Map<String, Value> {
+    let mut merged = Map::new();
+    let keys = [mine, theirs].into_iter().filter_map(Value::as_object);
+    for key in keys.flat_map(Map::keys) {
+        let own = mine.get(key);
+        let changed = !same_opt(own, base.get(key));
+        put(
+            &mut merged,
+            key,
+            if changed { own } else { theirs.get(key) }.cloned(),
+        );
+    }
+    merged
+}
+fn either(base: Option<&Value>, mine: &Value, theirs: &Value) -> Value {
+    base.map_or_else(|| mine.clone(), |base| picked(base, mine, theirs).into())
+}
+fn step(base: Option<&Value>, mine: &Value, theirs: &Value) -> Value {
+    let mut step = either(base, mine, theirs);
+    if let Some(base) = base {
+        // Its settings merge one by one too, so an agent's prompt and your retries both stay.
+        step["config"] = picked(&base["config"], &mine["config"], &theirs["config"]).into();
+    }
+    step
+}
+
+fn items(
+    base: &[Value],
+    mine: &[Value],
+    theirs: &[Value],
+    merge: impl Fn(Option<&Value>, &Value, &Value) -> Value,
+) -> Vec<Value> {
+    let find =
+        |items: &'_ [Value], item: &Value| items.iter().position(|other| other["id"] == item["id"]);
+    let mut result: Vec<Value> = theirs
+        .iter()
+        .filter_map(|item| {
+            let old = find(base, item).map(|at| &base[at]);
+            match find(mine, item).map(|at| &mine[at]) {
+                Some(own) => Some(merge(old, own, item)),
+                // Deleted on your side: gone, whatever the other side did.
+                None => old.is_none().then(|| item.clone()),
+            }
+        })
+        .collect();
+    // Those only you hold are new, or were deleted on their side.
+    let added = |item: &&Value| find(theirs, item).is_none() && find(base, item).is_none();
+    result.extend(mine.iter().filter(added).cloned());
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn definition(nodes: Value, edges: Value) -> Value {
+        json!({ "name": "Flow", "description": "", "graph": { "nodes": nodes, "edges": edges } })
+    }
+
+    #[test]
+    fn your_edits_and_an_agents_go_into_one_workflow() {
+        let step = |id: &str, key: &str, config: Value| json!({ "id": id, "key": key, "type": "agent", "title": key, "config": config });
+        let link = |id: &str, from: &str, to: &str| json!({ "id": id, "source": from, "sourcePort": "out", "target": to });
+        let base = definition(
+            json!([
+                step("a", "one", json!({ "prompt": "x", "json": false })),
+                step("b", "two", json!({})),
+                step("c", "three", json!({}))
+            ]),
+            json!([link("ab", "a", "b"), link("bc", "b", "c")]),
+        );
+        let mut mine = base.clone();
+        mine["name"] = json!("Mine");
+        mine["graph"]["nodes"] = json!([
+            step("a", "one", json!({ "prompt": "x", "json": true })),
+            step("b", "renamed", json!({})),
+            step("mine", "agent_1", json!({})),
+        ]);
+        mine["graph"]["edges"] = json!([link("ab", "a", "b"), link("bm", "b", "mine")]);
+        let mut theirs = base.clone();
+        theirs["name"] = json!("Theirs");
+        theirs["description"] = json!("What it does");
+        theirs["graph"]["nodes"] = json!([
+            step("a", "one", json!({ "prompt": "y", "json": false })),
+            step("b", "two", json!({ "prompt": "z" })),
+            step("c", "three", json!({ "prompt": "changed" })),
+            step("theirs", "agent_1", json!({})),
+        ]);
+        let merged = merge_definition(&base, &mine, &theirs);
+        assert_eq!(merged["name"], "Mine", "both changed it");
+        assert_eq!(merged["description"], "What it does");
+        let nodes = &merged["graph"]["nodes"];
+        let ids: Vec<&str> = list(&merged["graph"], "nodes")
+            .iter()
+            .filter_map(|node| node["id"].as_str())
+            .collect();
+        assert_eq!(ids, ["a", "b", "theirs", "mine"], "c was deleted");
+        assert_eq!(nodes[0]["config"], json!({ "prompt": "y", "json": true }));
+        assert_eq!(nodes[1]["key"], "renamed");
+        assert_eq!(nodes[1]["config"], json!({ "prompt": "z" }));
+        assert_eq!(
+            (&nodes[2]["key"], &nodes[3]["key"]),
+            (&json!("agent_1"), &json!("agent_2"))
+        );
+        let edges: Vec<&str> = list(&merged["graph"], "edges")
+            .iter()
+            .filter_map(|edge| edge["id"].as_str())
+            .collect();
+        assert_eq!(edges, ["ab", "bm"], "none leads to a step that is gone");
+    }
 
     #[test]
     fn each_item_of_a_run_takes_its_later_copy() {

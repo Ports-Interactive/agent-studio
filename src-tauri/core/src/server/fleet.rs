@@ -34,7 +34,7 @@ fn identity(status: &crate::providers::ProviderStatus) -> Option<String> {
 
 /// The logins this computer's CLIs and accounts report (`LoginIdentities`).
 #[derive(Default)]
-pub(super) struct Identities {
+pub struct Identities {
     /// By environment and agent, its CLI's own login.
     pub logins: HashMap<(String, String), String>,
     /// By account connection.
@@ -117,7 +117,7 @@ fn push(fleet: &mut Value, kind: &str, item: Value) {
 
 /// Leaves out a WSL distribution Windows found where the distribution registered itself since, and
 /// no account connects to the one found (`reconcileDiscoveredWsl`).
-fn reconcile_discovered_wsl(fleet: &mut Value) {
+pub fn reconcile_discovered_wsl(fleet: &mut Value) {
     let environments = list(fleet, "environments").to_vec();
     let connections = list(fleet, "connections");
     let lower = |value: &Value| text(value, "distribution").map(str::to_lowercase);
@@ -162,7 +162,7 @@ fn offers(fleet: &Value, environment: &str, provider: &str) -> bool {
 /// login out for good, however the terminal signs in later. A login another environment connects
 /// joins that account's name, and a default name left by a removed login is taken again. Answers
 /// how many it added. `new_id` makes each id.
-pub(super) fn ensure_environment_connections(
+pub fn ensure_environment_connections(
     fleet: &mut Value,
     environment_id: &str,
     detected: &[String],

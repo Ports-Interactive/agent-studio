@@ -578,6 +578,50 @@ impl NewMission {
     }
 }
 
+/// A chat whose agent is a new dynamic workflow's orchestrator from the start: the one it was
+/// started in.
+pub struct OrchestratorChat {
+    pub conversation: String,
+    /// Where its replies run.
+    pub environment: String,
+    pub connection: Option<String>,
+}
+
+impl NewMission {
+    /// As `run`, with its orchestrator in `chat`, which has its first message already.
+    pub fn run_in(self, chat: OrchestratorChat, now: i64) -> Run {
+        let mut run = self.run(now);
+        let at = run.started_at.clone();
+        run.sessions.push(model::Session {
+            conversation_id: chat.conversation.clone(),
+            environment_id: chat.environment.clone(),
+            connection_id: chat.connection.clone(),
+            started_at: at.clone(),
+            ended_at: None,
+            reason: model::SessionReason::Start,
+            turns: 1,
+            failures: 0,
+            retry_at: None,
+            reply_id: None,
+        });
+        let mission = run.mission.as_ref();
+        let choice = mission.map(|mission| mission.orchestrator.clone());
+        let choice = choice.unwrap_or_default();
+        run.agents.push(Agent {
+            role: Role::Orchestrator,
+            title: "Orchestrator 1".into(),
+            environment_id: chat.environment,
+            connection_id: chat.connection,
+            provider: choice.provider,
+            model: choice.model,
+            reasoning: choice.reasoning,
+            location: mission.and_then(|mission| mission.location.clone()),
+            ..agent(&chat.conversation, at)
+        });
+        run
+    }
+}
+
 fn first_words(text: &str) -> String {
     let line = js::lines(js::trim(text)).next().unwrap_or_default();
     if line.is_empty() {

@@ -11,7 +11,7 @@
 //! file, since a save never writes over one (chat_files.rs).
 use crate::{
     chat_files::{Entry, Found, WORKSPACE},
-    chats,
+    chats, light_chats,
     relay::Relay,
     relay_sync::json::text,
     sends::places,
@@ -144,11 +144,11 @@ impl Read {
         for chat in &self.chats {
             if !self.files.contains_key(&chat.file) {
                 // A chat whose file went meanwhile is read with the list that names its next one.
-                let Ok(text) = WORKSPACE.text(root, chat) else {
+                let Ok(light) = light_chats::read(root, chat) else {
                     continue;
                 };
                 self.files
-                    .insert(chat.file.clone(), ending(&text).map(Arc::new));
+                    .insert(chat.file.clone(), ending(&light.text).map(Arc::new));
             }
             if let Some(Some(ending)) = self.files.get(&chat.file) {
                 found.push(ending.clone());

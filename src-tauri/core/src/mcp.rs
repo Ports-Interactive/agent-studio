@@ -134,7 +134,8 @@ impl Server {
     }
 }
 impl Action {
-    fn validate(&self, provider: &str) -> Result<(), String> {
+    /// Whether the agent takes it, as an interface asks before it sends one.
+    pub fn validate(&self, provider: &str) -> Result<(), String> {
         if !matches!(provider, "claude" | "codex") {
             return Err("MCP management is unavailable for this agent".into());
         }

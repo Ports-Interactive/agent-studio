@@ -18,6 +18,8 @@ pub(super) const CALLS: &[Entry] = entries![
     Reads relay_devices,
     Reads work_for_devices,
     Reads answer_drawing,
+    Acts ask_computer,
+    Acts cancel_asked,
 ];
 
 fn data(app: &App) -> Result<std::path::PathBuf, String> {
@@ -128,6 +130,34 @@ async fn relay_devices(app: App, call: Call) -> Result<Answer, String> {
 /// The requests of other devices under way here, for a window that is about to leave the relay.
 async fn work_for_devices(app: App, _call: Call) -> Result<Answer, String> {
     json(Ok(app.state::<devices::Devices>().work()))
+}
+
+/// Asks another computer of the workspace, by the installation that runs there, for what it does for
+/// its own interface, through the relay: `method` as the relay names it, with that call's arguments.
+/// What the request reports as it goes, such as a sign-in's page, comes to the call's sink where it
+/// has one, and the answer is its result.
+async fn ask_computer(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(
+        call,
+        computer: String,
+        method: String,
+        args: serde_json::Value,
+        id: Option<String>,
+    );
+    let id = id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let sink = call.sink().ok();
+    let hear = move |event: &serde_json::Value| {
+        if let (Some(sink), Ok(event)) = (&sink, serde_json::value::to_raw_value(event)) {
+            let _ = sink(event);
+        }
+    };
+    json(devices::routed::asked(&app, &computer, &method, args, &id, hear).await)
+}
+
+/// Stops what another computer was asked for under `id`, a reply it runs among them.
+async fn cancel_asked(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, id: String);
+    json(devices::routed::cancel(&app, &id).await)
 }
 
 /// An interface's answer to a model it was asked to draw for another device (`drawings::EVENT`):

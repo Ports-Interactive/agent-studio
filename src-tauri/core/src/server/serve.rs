@@ -121,6 +121,22 @@ pub(super) fn go_on(app: &App) {
     crate::workflows::window_started(app);
 }
 
+/// What a window that draws the chats and changes none of them as it starts leaves to the app
+/// (docs/MIGRATION-2.0.md): done before the app starts and any window reads them, the replies its last
+/// stop interrupted end, and this computer is in the registry, as for a server.
+pub async fn settle_for_window(app: &App) -> Result<(), String> {
+    settle(app, &crate::profiles::installation(app)?).await;
+    Ok(())
+}
+
+/// That window's chats are saved as it left them: what waited for a window to start goes on, and
+/// replies nothing runs any more end as they are found.
+pub fn go_on_for_window(app: &App) -> Result<(), String> {
+    go_on(app);
+    abandoned::keep_ending(app, crate::profiles::installation(app)?.id);
+    Ok(())
+}
+
 /// Lets go of what the chats deleted while this computer was away held here (leases.rs), and of
 /// the worktrees no chat works in any more (worktrees/chats.rs), as a window did once it read them.
 fn let_go(app: &App, saved: restarted::Saved) {

@@ -44,7 +44,8 @@ pub fn line(text: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-fn claude_line(text: &str) -> bool {
+/// Whether a line of text is one of them.
+pub fn claude_line(text: &str) -> bool {
     let text = text.replace('\u{2019}', "'");
     CLAUDE_LINES.iter().any(|start| text.starts_with(start))
         || (text.starts_with("Fable ")

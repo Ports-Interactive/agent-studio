@@ -167,7 +167,13 @@ pub async fn send(app: &App, interface: u64, ask: Ask) -> Result<Answer, String>
         ..Letter::default()
     };
     let by = chats::By::Interface(interface);
-    match deliver(app, &ask.conversation_id, letter, Err(by)).await {
+    // An account another computer runs answers there, which the sync brings here (remote.rs).
+    let host = remote_host(app, &ask.conversation_id).await?;
+    let delivered = match host {
+        Some(host) => remote::deliver(app, &ask.conversation_id, letter, host).await,
+        None => deliver(app, &ask.conversation_id, letter, Err(by)).await,
+    };
+    match delivered {
         Ok(made) => Ok(Answer::Sent {
             message: made.message,
             reply: made.reply,

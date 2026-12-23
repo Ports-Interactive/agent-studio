@@ -1,7 +1,6 @@
-//! Places a workflow's steps in rows from top to bottom, each below the steps it follows, for the
-//! steps an agent adds without a place: `arrangeSteps` of src/lib/workflow-layout.ts, whose editor
-//! measures the cards. Connections back to an earlier step, such as a review loop, leave the rows
-//! as they are, and the branches of a step keep its ports' order.
+//! Places a workflow's steps, or the tasks of a dynamic one, in rows from top to bottom, each below
+//! what it follows (src/lib/workflow-layout.ts). Connections back to an earlier step, such as a
+//! review loop, leave the rows as they are, and the branches of a step keep its ports' order.
 use super::model::{ports, Graph, Position};
 use std::collections::{HashMap, HashSet};
 
@@ -12,7 +11,7 @@ const GAP_X: f64 = 40.0;
 const GAP_Y: f64 = 64.0;
 
 /// Where a step's port sits along the bottom of its card, from 0 at the left to 1 (`portSlot`).
-fn port_slot(kind: &str, port: &str) -> f64 {
+pub fn port_slot(kind: &str, port: &str) -> f64 {
     if port == "error" {
         return 1.0;
     }
@@ -32,24 +31,71 @@ struct Link {
     slot: f64,
 }
 
-/// The place of each of a graph's steps, by id (`layeredLayout` over the steps' own cards).
+/// A card to place, by its size.
+pub struct Card<'a> {
+    pub id: &'a str,
+    pub width: f64,
+    pub height: f64,
+}
+/// A connection between two cards.
+pub struct Connection<'a> {
+    pub source: &'a str,
+    pub target: &'a str,
+    /// Where its port sits along the bottom of its card, from 0 at the left to 1.
+    pub slot: f64,
+}
+
+/// The place of each of a graph's steps, by id (`arrangeSteps`).
 pub fn arrange(graph: &Graph) -> HashMap<String, Position> {
-    // A step listed twice is placed as the last of them.
-    let index: HashMap<&str, usize> = graph
+    let kinds: HashMap<&str, &str> = graph
         .nodes
         .iter()
-        .enumerate()
-        .map(|(at, node)| (node.id.as_str(), at))
+        .map(|node| (node.id.as_str(), node.kind.as_str()))
         .collect();
-    let count = graph.nodes.len();
+    let cards: Vec<Card> = graph
+        .nodes
+        .iter()
+        .map(|node| Card {
+            id: &node.id,
+            width: WIDTH,
+            height: HEIGHT,
+        })
+        .collect();
+    let links: Vec<Connection> = graph
+        .edges
+        .iter()
+        .map(|edge| Connection {
+            source: &edge.source,
+            target: &edge.target,
+            slot: kinds
+                .get(edge.source.as_str())
+                .map_or(0.5, |kind| port_slot(kind, &edge.source_port)),
+        })
+        .collect();
+    layered(&cards, &links, (GAP_X, GAP_Y))
+}
+
+/// The place of each card, by id, with `gap` between the cards of a row and between the rows
+/// (`layeredLayout`).
+pub fn layered(
+    cards: &[Card],
+    connections: &[Connection],
+    (gap_x, gap_y): (f64, f64),
+) -> HashMap<String, Position> {
+    // A card listed twice is placed as the last of them.
+    let index: HashMap<&str, usize> = cards
+        .iter()
+        .enumerate()
+        .map(|(at, card)| (card.id, at))
+        .collect();
+    let count = cards.len();
     let mut outgoing: Vec<Vec<usize>> = vec![Vec::new(); count];
     let mut links: Vec<Link> = Vec::new();
     let mut entered: HashSet<usize> = HashSet::new();
-    for edge in &graph.edges {
-        let target = index.get(edge.target.as_str()).copied();
+    for connection in connections {
+        let target = index.get(connection.target).copied();
         entered.extend(target);
-        let (Some(source), Some(target)) = (index.get(edge.source.as_str()).copied(), target)
-        else {
+        let (Some(source), Some(target)) = (index.get(connection.source).copied(), target) else {
             continue;
         };
         if source != target {
@@ -57,7 +103,7 @@ pub fn arrange(graph: &Graph) -> HashMap<String, Position> {
             links.push(Link {
                 source,
                 target,
-                slot: port_slot(&graph.nodes[source].kind, &edge.source_port),
+                slot: connection.slot,
             });
         }
     }
@@ -120,24 +166,22 @@ pub fn arrange(graph: &Graph) -> HashMap<String, Position> {
         }
         rank.extend(list.iter().enumerate().map(|(at, node)| (*node, at)));
     }
-    let width = |count: usize| count as f64 * WIDTH + count.saturating_sub(1) as f64 * GAP_X;
-    let widest = rows
-        .iter()
-        .map(|list| width(list.len()))
-        .fold(0.0, f64::max);
+    let width = |list: &[usize]| {
+        let cards = list.iter().map(|card| cards[*card].width).sum::<f64>();
+        cards + list.len().saturating_sub(1) as f64 * gap_x
+    };
+    let widest = rows.iter().map(|list| width(list)).fold(0.0, f64::max);
     let mut positions = HashMap::new();
     let mut y = 0.0;
     for list in &rows {
-        let mut x = (widest - width(list.len())) / 2.0;
-        for node in list {
-            positions.insert(graph.nodes[*node].id.clone(), Position { x, y });
-            x += WIDTH + GAP_X;
+        let mut x = (widest - width(list)) / 2.0;
+        let mut height = 0.0_f64;
+        for card in list.iter().map(|card| &cards[*card]) {
+            positions.insert(card.id.to_owned(), Position { x, y });
+            x += card.width + gap_x;
+            height = height.max(card.height);
         }
-        y += if list.is_empty() {
-            GAP_Y
-        } else {
-            HEIGHT + GAP_Y
-        };
+        y += height + gap_y;
     }
     positions
 }
@@ -251,5 +295,35 @@ mod tests {
         assert_eq!((at["yes"], at["no"]), ((0.0, 320.0), (288.0, 320.0)));
         assert_eq!(at["back"].1, 480.0);
         assert!(placed(&[], &[]).is_empty());
+    }
+
+    #[test]
+    fn a_row_is_as_tall_as_its_tallest_card() {
+        let card = |id, height| Card {
+            id,
+            width: 248.0,
+            height,
+        };
+        let below = |target| Connection {
+            source: "o",
+            target,
+            slot: 0.5,
+        };
+        let cards = [
+            card("o", 92.0),
+            card("a", 122.0),
+            card("b", 74.0),
+            card("c", 74.0),
+        ];
+        let after = Connection {
+            source: "a",
+            target: "c",
+            slot: 0.5,
+        };
+        let at = layered(&cards, &[below("a"), below("b"), after], (32.0, 56.0));
+        let place = |id: &str| (at[id].x, at[id].y);
+        assert_eq!(place("o"), (140.0, 0.0));
+        assert_eq!((place("a"), place("b")), ((0.0, 148.0), (280.0, 148.0)));
+        assert_eq!(place("c"), (140.0, 326.0));
     }
 }

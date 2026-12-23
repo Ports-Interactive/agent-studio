@@ -13,6 +13,8 @@ mod pace;
 #[cfg(windows)]
 mod photo;
 #[cfg(windows)]
+mod plays;
+#[cfg(windows)]
 #[path = "../native/scenes/mod.rs"]
 mod scenes;
 #[cfg(windows)]

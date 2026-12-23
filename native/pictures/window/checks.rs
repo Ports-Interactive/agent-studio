@@ -44,6 +44,7 @@ pub async fn run(
     }
     if is_asked("files") {
         crate::files::files_work(say, scale, cx).await?;
+        crate::plays::videos_play_at_once(say, scale, cx).await?;
     }
     if is_asked("photo") {
         crate::photo::a_photo_shows(say, scale, cx).await?;

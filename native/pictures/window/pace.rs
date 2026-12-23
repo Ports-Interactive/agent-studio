@@ -2,6 +2,7 @@
 //! what it holds moves. A frame is late when the display showed the one before it twice. Run it with
 //! nothing else at work on the computer, which would make frames late as well.
 use crate::{
+    plays,
     scenes::web::{Chat, VISUAL, VISUALS, shown},
     window::Stage,
 };
@@ -50,6 +51,22 @@ pub async fn frames_keep_pace(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp
         }
         stage.close(cx).await;
     }
+    // The app's own chat, whose videos get ready beside the view and come past it.
+    let stage = plays::open(scale, cx).await?;
+    stage.rest(4000, cx).await;
+    for (way, notches) in [("up", -1), ("down", 1)] {
+        let turn = stage.turns([900., 300.], notches);
+        let took = frames(&stage, cx, move |at, _, _| {
+            // As a hand turns the wheel, a few notches at a time with a look at what came.
+            if at.is_multiple_of(12) && at % 300 < 150 {
+                turn();
+            }
+        });
+        let what = format!("a chat scrolls {way} past its videos");
+        judge(&what, LATE_WITH_PAGES, took.await?);
+        stage.rest(1000, cx).await;
+    }
+    stage.close(cx).await;
     // A dialog blurs all that lies beneath it, anew with each frame.
     let stage = Stage::open("overlays", WINDOW, scale, cx).await?;
     let took = frames(&stage, cx, |_, window, _| window.refresh()).await?;

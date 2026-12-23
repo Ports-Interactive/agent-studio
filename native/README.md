@@ -95,6 +95,14 @@ clips a page and menus lie over it; under a dialog and out of sight its last pic
 
 - WebView2's calls wait for the browser, a page's creation for 100 ms and more, so the views have a
   thread of their own (`webview2/thread.rs`). The window's thread only asks.
+- No reader waits for a browser that starts. Once the window has settled a view waits in it for the
+  page that opens next (`wait_in`), awake, since waking takes time as well, and gone while the window
+  is hidden in the tray. A page opens as soon as it lies still on screen, and after 120 ms on the move.
+- A video or a sound gets ready beside the view (`WebPage::get_ready`): the two nearest, once the chat
+  has lain still for a moment (`src/chat/ahead.rs`), as long as what the reader worked in leaves them
+  room. They stand paused at their first picture, and rest until they come on screen.
+- What the reader presses before a page is there goes on to it, where they pressed it (`press`): on the
+  still that stands for it, and for a video on the empty room too.
 - The browser takes and gives back graphics memory as views are made, sized, hidden and shown, and
   every window's frames are late for it. So a page that opens takes the view of one out of sight, a
   view for visuals never gets smaller, and none is hidden while anything scrolls.
@@ -180,10 +188,13 @@ part for each action, `--pages` for the pages over a fleet, `--profile` for wher
 [PERFORMANCE.md](../docs/PERFORMANCE.md), The native window. Reserve the computer for them.
 
 **Real windows.** `scripts/native-web-smoke.mjs` runs `pictures/window` with what a user does sent
-as the system sends it. `photo` tells how long a photo of 24 megapixels takes to show, and holds the
+as the system sends it. `files` ends with a chat of videos (`plays.rs`): from the press to the first
+new picture the window shows it allows 250 ms, on the play button, on the picture and on one just
+scrolled back to, it wants a press to count that came before the video did, and nothing turning over
+one that is there. `photo` tells how long a photo of 24 megapixels takes to show, and holds the
 window's thread to leaving nothing waiting meanwhile. `pace` holds the window to the display: at 240 Hz
 at most 1 frame of 100 late while text scrolls, a dialog blurs a 4K window or a theme changes, and 2
-while visuals come and go. Reserve the computer for it.
+while visuals or videos come and go. Reserve the computer for it.
 
 **macOS.** Nothing here has run on a Mac yet. The crate and the fork type-check for one from Windows,
 with a clang and stand-in headers (`scripts/native-macos-check.mjs`), the menu bar, the Dock badge

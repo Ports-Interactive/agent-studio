@@ -16,37 +16,56 @@ export async function makeSamples() {
   for (const page of await readdir(pages)) await copyFile(join(pages, page), join(samples, page));
   await writeFile(join(samples, 'figure.glb'), triangleGlb({ animated: false }));
   await makeShown(samples);
-  const video = join(samples, 'clip.webm');
-  if (
-    !(await access(video).then(
+  for (const [name, lasts, sounds] of [
+    ['clip.webm', 1500, false],
+    // One to press again and again, with a sound nobody hears.
+    ['film.webm', 9000, true],
+  ]) {
+    const video = join(samples, name);
+    const is = await access(video).then(
       () => true,
       () => false,
-    ))
-  )
-    await writeFile(video, Buffer.from(await recorded(), 'base64'));
+    );
+    if (!is) await writeFile(video, Buffer.from(await recorded(lasts, sounds), 'base64'));
+  }
   return samples;
 }
 
-/** A second and a half of a disc that crosses the picture, as WebM. */
-async function recorded() {
-  const browser = await chromium.launch({ channel: 'msedge' });
+/** `lasts` milliseconds of a disc that crosses the picture, there and back, as WebM. */
+async function recorded(lasts, sounds) {
+  const browser = await chromium.launch({
+    channel: 'msedge',
+    args: ['--autoplay-policy=no-user-gesture-required'],
+  });
   try {
     const page = await browser.newPage();
-    return await page.evaluate(async () => {
+    const told = { lasts, sounds };
+    return await page.evaluate(async ({ lasts, sounds }) => {
       const canvas = document.createElement('canvas');
       [canvas.width, canvas.height] = [744, 420];
       const context = canvas.getContext('2d');
-      const recorder = new MediaRecorder(canvas.captureStream(30), { mimeType: 'video/webm' });
+      const stream = canvas.captureStream(30);
+      if (sounds) {
+        const audio = new AudioContext();
+        const [tone, quiet] = [audio.createOscillator(), audio.createGain()];
+        const heard = audio.createMediaStreamDestination();
+        quiet.gain.value = 0.0002;
+        tone.connect(quiet).connect(heard);
+        tone.start();
+        stream.addTrack(heard.stream.getAudioTracks()[0]);
+      }
+      const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
       const parts = [];
       recorder.ondataavailable = ({ data }) => parts.push(data);
       recorder.start();
       const began = performance.now();
-      for (let at = 0; at < 1500; at = performance.now() - began) {
+      for (let at = 0; at < lasts; at = performance.now() - began) {
+        const across = (at / 1500) % 2;
         context.fillStyle = '#23456b';
         context.fillRect(0, 0, canvas.width, canvas.height);
         context.fillStyle = '#f2b84b';
         context.beginPath();
-        context.arc(120 + (at / 1500) * 500, 210, 70, 0, Math.PI * 2);
+        context.arc(120 + (across < 1 ? across : 2 - across) * 500, 210, 70, 0, Math.PI * 2);
         context.fill();
         await new Promise((next) => requestAnimationFrame(next));
       }
@@ -56,7 +75,7 @@ async function recorded() {
       reader.readAsDataURL(new Blob(parts));
       await new Promise((read) => (reader.onload = read));
       return reader.result.split(',')[1];
-    });
+    }, told);
   } finally {
     await browser.close();
   }

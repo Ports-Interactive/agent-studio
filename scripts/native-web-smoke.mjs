@@ -2,8 +2,8 @@
 // a Windows desktop of their own (hidden-desktop.mjs), with artifacts, visuals, screens, a model and
 // a video in web views beneath them, and what a user does sent as the system sends it. Colors, the
 // pointer, the keyboard, the wheel, stills under dialogs and out of sight, how a long chat of visuals
-// scrolls, what the files of a reply do, and how long a photo of 24 megapixels takes to show
-// (native/pictures/window/checks.rs).
+// scrolls, what the files of a reply do, how soon a video plays once it is pressed, and how long a
+// photo of 24 megapixels takes to show (native/pictures/window/checks.rs).
 //
 //   node scripts/native-web-smoke.mjs [frame] [colors] [pages] [chat] [files] [photo] [pace]
 //     [--scale 1.5] [--built]

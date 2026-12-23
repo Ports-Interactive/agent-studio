@@ -16,13 +16,13 @@ use image::RgbaImage;
 use serde_json::json;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 
-const WINDOW: [f32; 2] = [1200., 860.];
+pub const WINDOW: [f32; 2] = [1200., 860.];
 /// The middle of the model in its card, and a place where nothing answers.
 const MODEL: [f32; 2] = [264., 170.];
 const NOWHERE: [f32; 2] = [1000., 500.];
 
 /// A part of what the window shows, in its own pixels.
-async fn part(stage: &Stage, scale: f32, place: [f32; 4], cx: &AsyncApp) -> Result<RgbaImage> {
+pub async fn part(stage: &Stage, scale: f32, place: [f32; 4], cx: &AsyncApp) -> Result<RgbaImage> {
     let size = WINDOW.map(|length| (length * scale).round() as u32);
     let whole = stage.picture(size, cx).await?;
     let [x, y, width, height] = place.map(|length| (length * scale).round() as u32);
@@ -30,7 +30,7 @@ async fn part(stage: &Stage, scale: f32, place: [f32; 4], cx: &AsyncApp) -> Resu
 }
 
 /// How many pixels of two pictures differ by more than `shades` of 256.
-fn differ(one: &RgbaImage, other: &RgbaImage, shades: u8) -> usize {
+pub fn differ(one: &RgbaImage, other: &RgbaImage, shades: u8) -> usize {
     let pairs = one.pixels().zip(other.pixels());
     let far = |(one, other): &(&image::Rgba<u8>, &image::Rgba<u8>)| {
         (0..3).any(|channel| one.0[channel].abs_diff(other.0[channel]) > shades)

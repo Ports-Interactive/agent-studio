@@ -1,6 +1,6 @@
 //! A window that shows a scene, and what a user does in it: every step reaches it as the system's
 //! own messages would.
-use crate::{checks, photo, scenes, shot::Shot};
+use crate::{checks, photo, plays, scenes, shot::Shot};
 use agent_studio_core::{App as Core, manage_states, tool_output};
 use agent_studio_native::{
     assets::Assets,
@@ -45,6 +45,8 @@ use windows_sys::Win32::{
 
 /// How long what a scene loads may take to show.
 const LOADS: Duration = Duration::from_secs(30);
+/// How long a hand holds a button down.
+pub const HOLDS: Duration = Duration::from_millis(60);
 /// Where what it has to say goes, since a program on a desktop of its own has no output.
 const LOG: &str = "window.log";
 /// The log's last line when it all went well.
@@ -61,6 +63,13 @@ pub fn run(shots: Vec<Shot>, checks: Vec<String>, folder: PathBuf, scale: f32) -
     };
     let data = folder.join("data");
     keep_samples(&data)?;
+    if shots.is_empty()
+        && ["files", "pace"]
+            .iter()
+            .any(|name| checks::is_asked(name, &checks))
+    {
+        plays::keep(&data)?;
+    }
     if shots.is_empty() && checks::is_asked("photo", &checks) {
         photo::keep(&data)?;
     }
@@ -386,6 +395,18 @@ impl Stage {
         }
     }
 
+    /// Presses there with the pointer's left button and lets go as a hand does, without waiting for it.
+    pub fn press(&self, at: [f32; 2], cx: &AsyncApp) {
+        let (window, place) = (self.native, self.packed(at));
+        self.post(window, WM_LBUTTONDOWN, 1, place);
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(HOLDS).await;
+            // SAFETY: as in `post`.
+            unsafe { PostMessageW(window as _, WM_LBUTTONUP, 0, place) };
+        })
+        .detach();
+    }
+
     pub async fn click_at(&self, at: [f32; 2], cx: &AsyncApp) {
         self.point_at(at, cx).await;
         self.post(self.native, WM_LBUTTONDOWN, 1, self.packed(at));
@@ -412,13 +433,22 @@ impl Stage {
 
     /// Turns the wheel by `notches`, down for more than none.
     pub fn wheel(&self, at: [f32; 2], notches: i32) {
+        self.turns(at, notches)();
+    }
+
+    /// Turns it so each time it is called.
+    pub fn turns(&self, at: [f32; 2], notches: i32) -> impl Fn() + 'static {
         let mut corner = POINT { x: 0, y: 0 };
         // SAFETY: reads where the window is.
         unsafe { ClientToScreen(self.native as _, &mut corner) };
         let [x, y] = at.map(|at| (at * self.scale).round() as i32);
         let place = ((y + corner.y) as u32 & 0xffff) << 16 | (x + corner.x) as u32 & 0xffff;
         let turned = ((-120 * notches) as i16 as u16 as usize) << 16;
-        self.post(self.native, WM_MOUSEWHEEL, turned, place as i32 as isize);
+        let window = self.native;
+        // SAFETY: a message of plain numbers, to a window that may have closed.
+        move || unsafe {
+            PostMessageW(window as _, WM_MOUSEWHEEL, turned, place as i32 as isize);
+        }
     }
 
     /// What has the keyboard. The system gives it to a window that opens only where the user is, which

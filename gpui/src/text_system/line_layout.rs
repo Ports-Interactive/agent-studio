@@ -1,4 +1,7 @@
-use crate::{FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, point, px};
+use crate::{
+    FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, point, px,
+    util::uses_browser_layout,
+};
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use itertools::Itertools;
 use smallvec::SmallVec;
@@ -17,8 +20,15 @@ use std::{
 use super::LineWrapper;
 
 /// How much narrower than its text a line's room may be and still show it whole: layout keeps
-/// lengths in fractions of a pixel, so text can come back a hair short of the width it measured.
-pub(crate) const SHORT: Pixels = Pixels(1.0 / 1024.0);
+/// lengths in fractions of a pixel, so text can come back a hair short of the width it measured, and
+/// up to a 64th of a device pixel with browser layout, which cuts them.
+pub(crate) fn line_slack() -> Pixels {
+    px(if uses_browser_layout() {
+        1.0 / 64.0
+    } else {
+        1.0 / 1024.0
+    })
+}
 
 /// A laid out and styled line of text
 #[derive(Default, Debug)]
@@ -390,6 +400,7 @@ impl LineLayout {
             glyph_ix: 0,
         };
         let mut last_boundary_x = px(0.);
+        let slack = line_slack();
         // Shaping can combine characters across a line break opportunity, so we ignore those
         // break opportunities that would separate them.
         let WrapScratch {
@@ -449,10 +460,15 @@ impl LineLayout {
                 current_segment = Some(start..end);
             }
 
+            // In a browser the spaces that end a line hang over it, and break none.
+            if byte == b' ' && uses_browser_layout() {
+                continue;
+            }
+
             let next_x = glyphs.peek().map_or(self.width, |(_, _, x)| *x);
             let width = next_x - last_boundary_x;
 
-            if width > wrap_width + SHORT && boundary > last_boundary {
+            if width > wrap_width + slack && boundary > last_boundary {
                 // When used line_clamp, we should limit the number of lines.
                 if let Some(max_lines) = max_lines
                     && boundaries.len() >= max_lines.saturating_sub(1)
@@ -916,6 +932,15 @@ impl LineLayoutCache {
             let mut layout = self
                 .platform_text_system
                 .layout_line(&text, font_size, runs);
+            if let Some(run) = runs.first()
+                && uses_browser_layout()
+            {
+                // In a browser a line stands on its own font: one that lends it a sign it lacks
+                // changes neither its height nor where its letters stand.
+                let metrics = self.platform_text_system.font_metrics(run.font_id);
+                layout.ascent = metrics.ascent(font_size);
+                layout.descent = metrics.descent(font_size).abs();
+            }
 
             if let Some(force_width) = force_width {
                 apply_force_width_to_layout(&mut layout, force_width);
@@ -1070,7 +1095,10 @@ impl AsCacheKeyRef for CacheKeyRef<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{GlyphId, NoopTextSystem, TextRun, TextSystem, WindowTextSystem, font};
+    use crate::{
+        GlyphId, NoopTextSystem, TextRun, TextSystem, WindowTextSystem, font,
+        text_system::font_resolution_tests::CountingTextSystem,
+    };
 
     #[test]
     fn shape_line_shares_its_text_with_the_layout_cache() {
@@ -1250,6 +1278,51 @@ mod tests {
                 "{text:?}",
             );
         }
+    }
+
+    #[test]
+    fn test_a_line_stands_on_its_own_font_in_browser_layout() {
+        let platform = Arc::new(CountingTextSystem::new(500));
+        let text_system = WindowTextSystem::new(Arc::new(TextSystem::new(platform)));
+        let stands = |text: &'static str| {
+            let run = TextRun {
+                len: text.len(),
+                font: font("Arial"),
+                ..Default::default()
+            };
+            let line = text_system.shape_line(text.into(), px(15.), &[run], None);
+            (line.ascent, line.descent)
+        };
+        // What the platform says of the line, whose letters another font may have lent.
+        let given = stands("lent");
+        crate::use_browser_layout();
+        let own = stands("own");
+        let metrics = text_system.font_metrics(text_system.resolve_font(&font("Arial")));
+        assert_ne!(own, given);
+        assert_eq!(own.0, metrics.ascent(px(15.)));
+        assert_eq!(own.1, metrics.descent(px(15.)).abs());
+    }
+
+    #[test]
+    fn test_spaces_hang_over_the_end_of_a_line_in_browser_layout() {
+        let text = "ab  cd ef";
+        let mut layout = make_layout(
+            (0..text.len())
+                .map(|index| glyph_at(index as f32 * 10., index))
+                .collect(),
+        );
+        layout.width = px(90.);
+        layout.len = text.len();
+        let breaks = |width: f32| {
+            let mut scratch = WrapScratch::default();
+            let breaks = layout.compute_wrap_boundaries(text, px(width), None, &mut scratch);
+            breaks.iter().map(|at| at.glyph_ix).collect::<Vec<_>>()
+        };
+        assert_eq!(breaks(20.), [2, 4, 6, 7]);
+        crate::use_browser_layout();
+        // Two letters fill a line of twenty, whatever follows them.
+        assert_eq!(breaks(20.), [4, 7]);
+        assert_eq!(breaks(60.), [7]);
     }
 
     #[test]

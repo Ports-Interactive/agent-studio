@@ -149,6 +149,7 @@ impl ShapedLine {
             align_width,
             &self.decoration_runs,
             &[],
+            &[],
             window,
             &mut paint_underline,
         )
@@ -174,6 +175,7 @@ impl ShapedLine {
             align,
             align_width,
             &self.decoration_runs,
+            &[],
             &[],
             window,
         )?;
@@ -403,6 +405,7 @@ impl LineLayout {
             align_width,
             decoration_runs,
             &[],
+            &[],
             window,
             &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
         )
@@ -434,6 +437,7 @@ impl LineLayout {
             align_width,
             decoration_runs,
             &[],
+            &[],
             window,
         )
     }
@@ -454,6 +458,23 @@ impl WrappedLine {
     /// The length of the underlying, unwrapped layout, in utf-8 bytes.
     pub fn len(&self) -> usize {
         self.layout.len()
+    }
+
+    /// Where each line ends that another one follows. In a browser that is where its
+    /// words do: the spaces after them, which hang over it, would push centered words aside.
+    fn line_ends(&self) -> SmallVec<[Pixels; 1]> {
+        let layout = &self.layout.unwrapped_layout;
+        let ends = self.layout.wrap_boundaries.iter().map(|boundary| {
+            let next = &layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix];
+            let line = self.text.get(..next.index).unwrap_or_default();
+            let words = line.trim_end_matches(' ').len();
+            if uses_browser_layout() && words < line.len() {
+                layout.x_for_index(words)
+            } else {
+                next.position.x
+            }
+        });
+        ends.collect()
     }
 
     /// Paint this line of text to the window.
@@ -479,6 +500,7 @@ impl WrappedLine {
             align_width,
             &self.decoration_runs,
             &self.wrap_boundaries,
+            &self.line_ends(),
             window,
             &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
         )?;
@@ -512,6 +534,7 @@ impl WrappedLine {
             align_width,
             &self.decoration_runs,
             &self.wrap_boundaries,
+            &self.line_ends(),
             window,
         )?;
 
@@ -542,6 +565,7 @@ fn paint_line(
     align_width: Option<Pixels>,
     decoration_runs: &[DecorationRun],
     wrap_boundaries: &[WrapBoundary],
+    line_ends: &[Pixels],
     window: &mut Window,
     paint_underline: &mut dyn FnMut(
         Range<usize>,
@@ -556,6 +580,7 @@ fn paint_line(
         let underline_y_offset = underline_y_offset(line_height, layout.ascent, layout.descent);
         let mut decoration_runs = decoration_runs.iter();
         let mut wraps = wrap_boundaries.iter().peekable();
+        let mut line_ends = line_ends.iter().copied();
         let mut run_end = 0;
         let mut color = black();
         let mut current_underline: Option<(Point<Pixels>, UnderlineStyle, Range<usize>)> = None;
@@ -567,8 +592,7 @@ fn paint_line(
                 align_width.unwrap_or(layout.width),
                 px(0.0),
                 &align,
-                layout,
-                wraps.peek(),
+                line_ends.next().unwrap_or(layout.width),
             ),
             origin.y,
         );
@@ -633,8 +657,7 @@ fn paint_line(
                         align_width.unwrap_or(layout.width),
                         glyph.position.x,
                         &align,
-                        layout,
-                        wraps.peek(),
+                        line_ends.next().unwrap_or(layout.width),
                     );
                     glyph_origin.y += line_height;
                     anchor_x = glyph_origin.x;
@@ -814,11 +837,13 @@ fn paint_line_background(
     align_width: Option<Pixels>,
     decoration_runs: &[DecorationRun],
     wrap_boundaries: &[WrapBoundary],
+    line_ends: &[Pixels],
     window: &mut Window,
 ) -> Result<()> {
     window.paint_layer(|window| {
         let mut decoration_runs = decoration_runs.iter();
         let mut wraps = wrap_boundaries.iter().peekable();
+        let mut line_ends = line_ends.iter().copied();
         let mut run_end = 0;
         let mut current_background: Option<(Point<Pixels>, Hsla)> = None;
         let text_system = window.text_system().clone();
@@ -828,8 +853,7 @@ fn paint_line_background(
                 align_width.unwrap_or(layout.width),
                 px(0.0),
                 &align,
-                layout,
-                wraps.peek(),
+                line_ends.next().unwrap_or(layout.width),
             ),
             origin.y,
         );
@@ -871,8 +895,7 @@ fn paint_line_background(
                         align_width.unwrap_or(layout.width),
                         glyph.position.x,
                         &align,
-                        layout,
-                        wraps.peek(),
+                        line_ends.next().unwrap_or(layout.width),
                     );
                     glyph_origin.y += line_height;
                     anchor_x = glyph_origin.x;
@@ -956,15 +979,8 @@ fn aligned_origin_x(
     align_width: Pixels,
     last_glyph_x: Pixels,
     align: &TextAlign,
-    layout: &LineLayout,
-    wrap_boundary: Option<&&WrapBoundary>,
+    end_of_line: Pixels,
 ) -> Pixels {
-    let end_of_line = if let Some(WrapBoundary { run_ix, glyph_ix }) = wrap_boundary {
-        layout.runs[*run_ix].glyphs[*glyph_ix].position.x
-    } else {
-        layout.width
-    };
-
     let line_width = end_of_line - last_glyph_x;
 
     match align {
@@ -1302,6 +1318,7 @@ mod tests {
                     Some(px(16.)),
                     &wrapped.decoration_runs,
                     &wrapped.wrap_boundaries,
+                    &wrapped.line_ends(),
                     window,
                     &mut |range, origin, width, style, window| {
                         strokes.push((range, origin, width, *style));

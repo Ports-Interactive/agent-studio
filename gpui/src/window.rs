@@ -1720,6 +1720,8 @@ pub struct Window {
     long_press_timer: Option<Task<()>>,
     long_press_capture: Option<EntityId>,
     pub(crate) refreshing: bool,
+    /// What the frame before drew from the atlas is there no more.
+    pub(crate) is_tiles_stale: bool,
     pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
     pub(crate) focus: Option<FocusId>,
     focus_enabled: bool,
@@ -2504,6 +2506,7 @@ impl Window {
                                         if force_render {
                                             // Bypass cached view reuse so we don't replay stale
                                             // atlas tile references after a GPU device recovery.
+                                            window.is_tiles_stale = true;
                                             window.refresh();
                                         }
                                     }
@@ -2963,6 +2966,7 @@ impl Window {
             long_press_timer: None,
             long_press_capture: None,
             refreshing: false,
+            is_tiles_stale: false,
             activation_observers: SingleSubscriberSet::new(),
             focus: None,
             focus_enabled: true,
@@ -4505,6 +4509,7 @@ impl Window {
         let arena_scope = ElementArenaScope::enter(&cx.element_arena);
 
         if self.platform_window.prepare_frame() {
+            self.is_tiles_stale = true;
             self.refresh();
         }
         self.invalidate_entities();
@@ -4537,6 +4542,7 @@ impl Window {
                 .unwrap()
                 .clear_if_scale_factor_changed(self.scale_factor);
             if self.scale_factor != self.last_atlas_scale_factor && self.refreshing {
+                self.is_tiles_stale = true;
                 let scale_factor = self.scale_factor;
                 self.sprite_atlas.remove_where(&mut |key| match key {
                     AtlasKey::Glyph(params) => params.scale_factor != scale_factor,
@@ -4651,6 +4657,7 @@ impl Window {
         self.record_entities_accessed(cx);
         self.reset_cursor_style(cx);
         self.refreshing = false;
+        self.is_tiles_stale = false;
         self.invalidator.set_phase(DrawPhase::None);
         // Focus listeners may move focus (e.g. a dock forwarding focus to its active
         // panel). `Window::focus` suppresses `refresh` while a draw is in progress, so

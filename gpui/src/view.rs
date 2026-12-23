@@ -306,6 +306,8 @@ pub struct ViewElement<V: View> {
     keeps: Option<Keeps>,
     /// The entity whose changes alone do not have it rendered again.
     but_for: Option<EntityId>,
+    /// It stays as it was drawn, whatever it is rendered from.
+    stands: bool,
     #[cfg(feature = "profiler")]
     view_type_name: &'static str,
     #[cfg(debug_assertions)]
@@ -339,6 +341,7 @@ impl<V: View> ViewElement<V> {
             name: None,
             keeps: None,
             but_for: None,
+            stands: false,
             #[cfg(feature = "profiler")]
             view_type_name,
             view: Some(view),
@@ -376,6 +379,16 @@ impl<V: View> ViewElement<V> {
         self
     }
 
+    /// Where `stands`, leaves a view of [`Entity::cached_while`] as it was drawn last, whatever
+    /// changed since and even as [`Window::refresh`] has the rest drawn anew: what is to take its
+    /// place is not ready to be seen. Give it another number once it does not stand any more, which
+    /// has it rendered. It is before that too where it was not drawn in the frame before, or has
+    /// another size by now.
+    pub fn stands(mut self, stands: bool) -> Self {
+        self.stands = stands;
+        self
+    }
+
     /// As [`Self::cached`], `width` wide and as high as its contents ask for.
     pub(crate) fn kept(mut self, width: Pixels, of: u64) -> Self {
         self.keeps = Some(Keeps::Measured(width, of));
@@ -404,6 +417,9 @@ struct ViewElementState {
     accessed_entities: FxHashSet<EntityId>,
     /// What it told assistive technology, told again when its prepaint is reused.
     a11y_nodes: Option<ViewNodes>,
+    /// It stood while something it was rendered from changed: the views within it, which were not
+    /// asked meanwhile, are out of date too.
+    missed: bool,
 }
 
 impl ViewElementState {
@@ -435,6 +451,14 @@ impl ViewElementState {
         }
     }
 
+
+    /// Whether what it drew is of the frame before this one, and still can be drawn from.
+    fn can_stand(&self, window: &Window) -> bool {
+        !window.is_tiles_stale
+            && self.frame + 1 == window.frame_number
+            && self.painted == self.frame
+            && window.a11y.can_retell(self.a11y_nodes.as_ref())
+    }
 
     /// Whether nothing the view was rendered from has changed since, but for the entity it is told
     /// of otherwise.
@@ -556,7 +580,7 @@ impl<V: View> Element for ViewElement<V> {
             let prepainted = prepaint_view(
                 entity_id,
                 global_id,
-                (self.keeps.as_ref(), self.but_for),
+                (self.keeps.as_ref(), self.but_for, self.stands),
                 bounds,
                 element,
                 window,
@@ -729,7 +753,7 @@ fn request_layout_component(
 fn prepaint_view(
     entity_id: EntityId,
     global_id: Option<&GlobalElementId>,
-    (keeps, but_for): (Option<&Keeps>, Option<EntityId>),
+    (keeps, but_for, stands): (Option<&Keeps>, Option<EntityId>, bool),
     bounds: Bounds<Pixels>,
     layout: &mut ViewLayout,
     window: &mut Window,
@@ -759,6 +783,7 @@ fn prepaint_view(
         window.with_element_state::<ViewElementState, _>(
             global_id.unwrap(),
             |element_state, window| {
+                let missed = element_state.as_ref().is_some_and(|state| state.missed);
                 let content_mask = window.content_mask();
                 let text_style = window.text_style();
                 let opacity = window.element_opacity();
@@ -770,10 +795,13 @@ fn prepaint_view(
                     && element_state.cache_key.bounds == bounds
                     && element_state.cache_key.content_mask == content_mask
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
-                    && element_state.of == of
                     && element_state.width == width
-                    && element_state.is_current(entity_id, but_for, window)
+                    && (stands && element_state.can_stand(window)
+                        || element_state.of == of
+                            && !element_state.missed
+                            && element_state.is_current(entity_id, but_for, window))
                 {
+                    element_state.missed |= !element_state.is_current(entity_id, but_for, window);
                     element_state.frame = window.frame_number;
                     let measured = window.reuse_measured(element_state.measured.clone());
                     let laid_out = TakenOver {
@@ -804,6 +832,8 @@ fn prepaint_view(
                 }
 
                 let within = mem::replace(&mut window.in_cached_view, true);
+                let refreshing = window.refreshing;
+                window.refreshing |= missed;
                 let prepaint_start = window.prepaint_index();
                 let a11y_start = window.a11y.begin_view();
                 let (element, mut accessed_entities) =
@@ -831,6 +861,7 @@ fn prepaint_view(
 
                 let prepaint_end = window.prepaint_index();
                 window.in_cached_view = within;
+                window.refreshing = refreshing;
                 let a11y_nodes = window.a11y.end_view(a11y_start);
 
                 (
@@ -844,6 +875,7 @@ fn prepaint_view(
                         measured,
                         accessed_entities,
                         a11y_nodes,
+                        missed: false,
                         prepaint_range: prepaint_start..prepaint_end,
                         paint_range: PaintIndex::default()..PaintIndex::default(),
                         cache_key: ViewElementCacheKey {

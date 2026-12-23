@@ -227,13 +227,16 @@ impl Outputs {
                 Ok::<_, String>((output, stdout, stderr))
             });
             let made = made.await;
-            let _ = outputs.update(cx, |outputs, cx| {
-                if away {
-                    outputs.turn_over();
-                }
-                outputs.arrived(&key, made, cx);
+            // At once: whoever shows it has to know, as it grows, that its reader waited for it.
+            cx.update(|cx| {
+                let _ = outputs.update(cx, |outputs, cx| {
+                    if away {
+                        outputs.turn_over();
+                    }
+                    outputs.arrived(&key, made, cx);
+                });
+                opened::moved(&of, cx);
             });
-            cx.update(|cx| opened::moved(&of, cx));
         });
         let entry = Entry {
             read: Read::Reading,

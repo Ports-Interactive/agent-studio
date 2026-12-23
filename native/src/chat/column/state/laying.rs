@@ -32,7 +32,7 @@ impl Column {
     pub fn forget_heights(&mut self) {
         for group in &mut self.groups {
             for row in &mut group.rows {
-                row.known = false;
+                (row.known, row.asked) = (false, false);
             }
         }
     }
@@ -370,7 +370,8 @@ impl Column {
             return self.at_its_end();
         }
         let now = self.now.expect("a frame began");
-        if self.seen.reached(self.past + by, now) {
+        let opened = self.touch.as_ref().is_some_and(|touch| touch.seen);
+        if !opened && self.seen.reached(self.past + by, now) {
             // The end they were going to, which has moved on meanwhile.
             return self.at_its_end();
         }
@@ -453,6 +454,7 @@ impl Column {
     fn settle(&mut self, laid: Laid) {
         let now = self.now.expect("a frame began");
         let goes = self.goes.take();
+        let scrolls = goes.is_some();
         let moved = match goes {
             Some(Goes::By(by)) => Some(by),
             Some(_) => None,
@@ -487,9 +489,13 @@ impl Column {
             if touch.seen {
                 self.seen.toggled(now);
             }
-            if touch.seen || touch.left == 0 {
+            if touch.seen || touch.left == 0 || scrolls {
                 self.touch = None;
             }
+        }
+        // A reader who goes elsewhere has left where they pressed.
+        if scrolls {
+            self.pressed.clear();
         }
         match &mut self.glide {
             Some(glide) if !laid.at_end => glide.took(now),

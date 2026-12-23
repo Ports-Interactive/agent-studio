@@ -43,6 +43,11 @@ pub trait Messages {
     fn opened(&self, _at: usize, _id: &SharedString, _: &mut App) -> u64 {
         0
     }
+    /// How often something its reader opened of the message brought what had to be read first, such as
+    /// what a call returned: it is theirs too, however long it took.
+    fn arrived(&self, _at: usize, _id: &SharedString, _: &mut App) -> u64 {
+        0
+    }
     /// What is marked in the text of the piece `key` of a message.
     fn found(&self, _message: &SharedString, _key: &SharedString, _: &App) -> Option<Found> {
         None
@@ -136,6 +141,7 @@ impl Handle {
             generation,
             changes: messages.changes(at, &id, cx),
             opened: messages.opened(at, &id, cx),
+            arrived: messages.arrived(at, &id, cx),
         };
         let pieces = messages.pieces(at, &id, window, cx);
         self.with(|column| column.made(at, pieces, made));

@@ -44,11 +44,13 @@ struct Said {
 #[derive(Default)]
 pub struct Texts {
     known: HashMap<Named, Said>,
-    /// What is read next, each with whether an opened entry shows it.
-    waiting: Vec<(Named, bool)>,
+    /// What is read next, each with the opened entry that shows it, if one does.
+    waiting: Vec<(Named, Option<SharedString>)>,
     reading: Option<(Entity<Chat>, Subscription)>,
     /// Counts what came for entries that are closed, whose rows it changes by itself.
     pub came: u64,
+    /// Counts what came for each entry that was open.
+    pub arrived: HashMap<SharedString, u64>,
 }
 
 /// What is known of a part of a chat now.
@@ -139,14 +141,19 @@ impl<'a> Reader<'a> {
 }
 
 impl History {
-    /// Reads what an entry needs and nothing knows yet, after what waits already. One that is
+    /// Reads what an entry needs and nothing knows yet, after what waits already. The one that is
     /// `opened` shows it where its reader is.
-    pub(super) fn look_up(&mut self, wants: Vec<Named>, opened: bool, cx: &mut Context<Self>) {
+    pub(super) fn look_up(
+        &mut self,
+        wants: Vec<Named>,
+        opened: Option<&SharedString>,
+        cx: &mut Context<Self>,
+    ) {
         for named in wants {
             let waiting = &mut self.texts.waiting;
             match waiting.iter_mut().find(|(known, _)| *known == named) {
-                Some((_, known)) => *known |= opened,
-                None => waiting.push((named, opened)),
+                Some((_, known)) => *known = opened.cloned().or(known.take()),
+                None => waiting.push((named, opened.cloned())),
             }
         }
         if self.texts.reading.is_none() {
@@ -185,7 +192,10 @@ impl History {
                 updated: chat.updated_at.clone(),
             };
             texts.known.insert((id, part), said);
-            texts.came += u64::from(!opened);
+            match opened {
+                Some(entry) => *texts.arrived.entry(entry).or_default() += 1,
+                None => texts.came += 1,
+            }
         }
         texts.reading = None;
         self.read_next(cx);

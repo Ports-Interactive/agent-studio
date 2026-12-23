@@ -317,6 +317,13 @@ impl Messages for Shown {
         made.finish()
     }
 
+    fn arrived(&self, at: usize, _: &SharedString, cx: &mut App) -> u64 {
+        let arrived = &self.history.read(cx).texts.arrived;
+        let entry = self.entry(at);
+        let count = entry.and_then(|(_, entry)| arrived.get(&entry.id));
+        count.copied().unwrap_or_default()
+    }
+
     fn pieces(&self, at: usize, id: &SharedString, _: &mut Window, cx: &mut App) -> Vec<Piece> {
         let version = self.version();
         let (history, run) = (self.history.clone(), self.run.clone());
@@ -337,7 +344,9 @@ impl Messages for Shown {
                 let reader = Reader::new(&own.texts, cx);
                 let reads = Reads::new(&run, entry, opened, &reader);
                 let wants = reader.wants();
-                history.update(cx, |history, cx| history.look_up(wants, opened, cx));
+                history.update(cx, |history, cx| {
+                    history.look_up(wants, opened.then_some(&entry.id), cx);
+                });
                 let entry = entry.clone();
                 Piece::new(id.clone(), version, move |window, cx| {
                     let row = Row {

@@ -43,7 +43,7 @@ pub use kept::{gone_through, let_go};
 pub use marks::drawing;
 #[cfg(test)]
 pub use opened::open_everything;
-pub use opened::{generation, opened};
+pub use opened::{arrived, generation, opened};
 pub use pieces::{conversation, pieces, pieces_of, version};
 
 use crate::{

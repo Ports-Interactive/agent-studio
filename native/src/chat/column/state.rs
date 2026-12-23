@@ -18,7 +18,7 @@ use super::{
     glide::Glide,
 };
 use gpui_kit::SharedString;
-use std::time::Instant;
+use std::{collections::HashSet, time::Instant};
 
 /// Less than this is a rounding of the layout.
 const HAIR: f64 = 1e-6;
@@ -61,6 +61,9 @@ struct Row {
     /// As it was last laid out, or a guess until it is.
     height: f64,
     known: bool,
+    /// Its reader made it another version of what was laid out: once it turns out higher or lower,
+    /// they opened or closed something in it.
+    asked: bool,
     /// The frame it was last laid out for.
     frame: u64,
 }
@@ -74,6 +77,8 @@ pub struct Made {
     pub changes: u64,
     /// What of it its reader opened.
     pub opened: u64,
+    /// How often something they opened brought what it had to read first.
+    pub arrived: u64,
 }
 
 impl Made {
@@ -141,8 +146,8 @@ enum Goes {
     Back(Place),
 }
 
-/// A press or a key in the column, which may open or close something: what was at the top of the
-/// view, and what was pressed.
+/// A press or a key in the column, which may open or close something, or what something opened waited
+/// for: what was at the top of the view, and what was pressed.
 struct Touch {
     anchors: [Option<Spot>; 2],
     /// Where what was pressed closed over itself, the row before it takes its place.
@@ -206,6 +211,9 @@ pub struct Column {
     /// A place whose rows are not all there yet.
     waits: Option<Place>,
     touch: Option<Touch>,
+    /// The messages its reader pressed something in since they last went anywhere: what that waits for
+    /// is theirs as well, once it comes.
+    pressed: HashSet<SharedString>,
     pub(super) glide: Option<Glide>,
     drag: Option<Drag>,
     shown: Vec<Spot>,
@@ -238,6 +246,7 @@ impl Default for Column {
             goes: Some(Goes::End),
             waits: None,
             touch: None,
+            pressed: HashSet::new(),
             glide: None,
             drag: None,
             shown: Vec::new(),
@@ -304,6 +313,9 @@ impl Column {
             let mut rows = self.shown.iter().rev();
             rows.find(|(_, top)| *top <= y).copied()
         });
+        if let Some((at, _)) = pressed {
+            self.pressed.insert(self.groups[at.message].id.clone());
+        }
         self.touch = Some(Touch {
             anchors: [self.shown.first().copied(), pressed],
             instead: None,
@@ -338,6 +350,7 @@ impl Column {
             self.glide = Some(Glide::default());
             self.following = true;
             self.space = 0.;
+            self.pressed.clear();
         }
     }
 

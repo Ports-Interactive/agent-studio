@@ -247,6 +247,54 @@ fn a_long_result_unrolls_and_a_shortened_one_is_read_whole(cx: &mut TestAppConte
     assert_ne!(asked[0]["full"], true);
 }
 
+/// What a reader opens or closes stays under their pointer while the reply runs: what the call returned
+/// is read first, and comes after the press; and what closes near the end leaves blank space below it.
+#[gpui_kit::test]
+fn a_call_opens_and_closes_where_it_is(cx: &mut TestAppContext) {
+    let mut shown = open(vec![asked("ask"), reply("running", vec![], json!({}))], cx);
+    let tall = |high: Pixels, shown: &mut Shown<'_>| {
+        shown.cx.simulate_resize(size(px(900.), high));
+        settle(shown.cx);
+    };
+    // All of the chat fits its view.
+    tall(px(900.), &mut shown);
+    shown.app.holds("read_tool_output");
+    let ended = || json!({ "status": "complete", "output": { "lines": 60, "bytes": 420 } });
+    shown.says(vec![
+        tool(read("app", "C:\\studio\\app.ts", ended())),
+        tool(read("menu", "C:\\studio\\menu.ts", ended())),
+        comment("found", "The menu closes too early."),
+        tool(command("git", "git status --short", json!({}))),
+    ]);
+    shown.click(&row("tools:app"));
+    let at = |shown: &mut Shown<'_>| place(&row("tool:menu"), shown.cx).map(|row| row.top());
+    let before = at(&mut shown);
+    assert!(before.is_some(), "it is in sight");
+    shown.click(&row("tool:menu"));
+    assert!(shown.reads("Loading output…"));
+    assert_eq!(at(&mut shown), before, "while it is read");
+    let lines = "a line\n".repeat(60);
+    shown.app.release("read_tool_output", Ok(output(&lines)));
+    settle(shown.cx);
+    assert!(!shown.reads("Loading output…"));
+    assert_eq!(at(&mut shown), before, "once it is there");
+    shown.says(vec![comment("on", "It goes on below, line after line.")]);
+    assert_eq!(at(&mut shown), before, "as the reply goes on");
+    shown.click(&row("tool:menu"));
+    assert_eq!(at(&mut shown), before, "closed");
+    // A chat 40 pixels longer than its view, which shows its end.
+    let view = place("messages", shown.cx).unwrap().bottom();
+    let parts = testing::places(&format!("{REPLY}/"), shown.cx);
+    let last = parts.iter().map(|(_, place)| place.bottom()).max();
+    tall(px(900.) - (view - last.unwrap()) - px(40.), &mut shown);
+    let higher = at(&mut shown);
+    assert!(higher < before, "{higher:?} above {before:?}");
+    for step in ["opened", "closed", "opened again", "and closed"] {
+        shown.click(&row("tool:menu"));
+        assert_eq!(at(&mut shown), higher, "{step}");
+    }
+}
+
 /// Each edit changes what the rows of calls are drawn from; only their reader opens and closes them.
 #[gpui_kit::test]
 fn what_a_reader_opened_stays_as_the_reply_goes_on(cx: &mut TestAppContext) {

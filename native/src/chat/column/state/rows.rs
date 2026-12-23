@@ -1,5 +1,5 @@
 //! The rows of the column: what they are, how high each is as far as that is known, and where it lies.
-use super::{super::super::Piece, At, Column, Group, HAIR, Made, Row, Spot};
+use super::{super::super::Piece, At, Column, Group, HAIR, Made, Row, Spot, Touch};
 use gpui_kit::SharedString;
 use std::{collections::HashMap, ops::Range};
 
@@ -144,8 +144,16 @@ impl Column {
     /// before keep their heights, and the view its place among them.
     pub fn made(&mut self, message: usize, pieces: Vec<Piece>, made: Made) {
         let mean = self.mean.0;
-        let group = &mut self.groups[message];
+        let group = &self.groups[message];
         let was_made = !group.rows.is_empty();
+        let by_itself = made.is_by_itself(&group.made);
+        // What comes into something that was open as the chat was shown is followed, as a picture is
+        // that gets its size.
+        let waited = was_made && made.arrived != group.made.arrived;
+        if waited && self.pressed.contains(&group.id) {
+            self.arrives();
+        }
+        let group = &mut self.groups[message];
         // A row never measured is about as high as others are, and the first ones of a message
         // together as high as it was taken to be, so that the column stays as long as it was.
         let share = group.height / pieces.len().max(1) as f64;
@@ -165,17 +173,19 @@ impl Column {
                 now.insert(before, at);
             }
             let before = before.map(|before| &old[before]);
+            let known =
+                before.is_some_and(|before| before.known && before.piece.version == piece.version);
+            let asked = before.is_some_and(|before| before.asked || before.known && !by_itself);
             rows.push(Row {
                 height: before.map_or(guess, |before| before.height),
-                known: before
-                    .is_some_and(|before| before.known && before.piece.version == piece.version),
+                known,
+                asked: asked && !known,
                 frame: 0,
                 piece,
             });
         }
         group.height = rows.iter().map(|row| row.height).sum();
         group.rows = rows;
-        let by_itself = made.is_by_itself(&group.made);
         (group.made, group.stale) = (made, false);
         self.brings |= was_made && (by_itself || !same);
         if same || !was_made {
@@ -225,13 +235,26 @@ impl Column {
         }
     }
 
+    /// What something opened waited for is there: it changes heights as the press that opened it did,
+    /// and what is read keeps its place.
+    fn arrives(&mut self) {
+        if self.touch.is_none() && self.goes.is_none() && self.glide.is_none() {
+            self.touch = Some(Touch {
+                anchors: [self.shown.first().copied(), None],
+                instead: None,
+                seen: false,
+                left: 1,
+            });
+        }
+    }
+
     /// Takes how high a row is.
     pub fn measured(&mut self, at: At, height: f32) {
         let height = f64::from(height);
         let group = &mut self.groups[at.message];
         let row = &mut group.rows[at.row];
         let grew = height - row.height;
-        if row.known
+        if (row.known || row.asked)
             && grew.abs() > HAIR
             && let Some(touch) = &mut self.touch
         {
@@ -243,7 +266,7 @@ impl Column {
             *mean += (height - *mean) / f64::from(*count);
         }
         row.height = height;
-        row.known = true;
+        (row.known, row.asked) = (true, false);
         row.frame = self.frame;
         group.height += grew;
     }

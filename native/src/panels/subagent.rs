@@ -234,6 +234,10 @@ impl Messages for Says {
         work::generation(&self.of.message, cx)
     }
 
+    fn arrived(&self, _: usize, _: &SharedString, cx: &mut App) -> u64 {
+        work::arrived(&self.of.message, cx)
+    }
+
     fn pieces(&self, _: usize, _: &SharedString, _: &mut Window, cx: &mut App) -> Vec<Piece> {
         let carried = work::is_carried(&self.of, cx);
         let about = self.of.read(cx);

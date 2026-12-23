@@ -11,8 +11,8 @@ use crate::{
     testing::{self, click, place, settle, stage},
 };
 use gpui_kit::{
-    AppContext as _, Entity, IntoElement, ParentElement, Styled, TestAppContext, VisualTestContext,
-    div, px, size,
+    AppContext as _, Entity, IntoElement, ParentElement, Pixels, Styled, TestAppContext,
+    VisualTestContext, div, px, size,
 };
 use serde_json::{Value, json};
 use std::{cell::RefCell, rc::Rc};

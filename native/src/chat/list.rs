@@ -547,6 +547,10 @@ impl Messages for Shown {
         work::generation(id, cx).wrapping_add(self.recalled)
     }
 
+    fn arrived(&self, _: usize, id: &SharedString, cx: &mut App) -> u64 {
+        work::arrived(id, cx)
+    }
+
     fn found(&self, message: &SharedString, key: &SharedString, cx: &App) -> Option<Found> {
         self.finder.as_ref()?.read(cx).found(message, key)
     }

@@ -22,6 +22,10 @@ struct Chat {
     ms: u64,
     /// How often its messages changed by themselves.
     changes: u64,
+    /// How often something its reader opened of them brought what it had to read first.
+    arrived: u64,
+    /// How often each row became another version of itself.
+    versions: BTreeMap<String, u64>,
     /// The rows that were measured by the last frame.
     measured: HashSet<String>,
     made: Vec<String>,
@@ -40,6 +44,8 @@ impl Chat {
             start: Instant::now(),
             ms: 0,
             changes: 0,
+            arrived: 0,
+            versions: BTreeMap::new(),
             measured: HashSet::new(),
             made: Vec::new(),
         };
@@ -77,6 +83,15 @@ impl Chat {
         self.heights.insert(row.into(), height);
     }
 
+    /// The row becomes another version of itself, so high: what a call opens is in its own row.
+    fn becomes(&mut self, row: &str, height: f64) {
+        self.high(row, height);
+        *self.versions.entry(row.into()).or_default() += 1;
+        let holds = |(_, rows): &(String, Vec<String>)| rows.iter().any(|own| own == row);
+        let message = self.messages.iter().position(holds).unwrap();
+        self.column.stale(message);
+    }
+
     fn now(&self) -> Instant {
         self.start + Duration::from_millis(self.ms)
     }
@@ -86,7 +101,8 @@ impl Chat {
         let (id, rows) = &self.messages[message];
         self.made.push(id.clone());
         let piece = |row: &String| {
-            let piece = Piece::new(row.clone(), 0, |_, _| div().into_any_element());
+            let version = self.versions.get(row).copied().unwrap_or_default();
+            let piece = Piece::new(row.clone(), version, |_, _| div().into_any_element());
             // One so named draws below itself.
             let below = if row == "mark" { 30. } else { 0. };
             piece.reaches(below)
@@ -94,6 +110,7 @@ impl Chat {
         let pieces = rows.iter().map(piece);
         let made = Made {
             changes: self.changes,
+            arrived: self.arrived,
             ..Made::default()
         };
         self.column.made(message, pieces.collect(), made);
@@ -457,6 +474,135 @@ fn what_is_opened_stays_under_the_pointer_and_ends_following() {
     chat.frame();
     assert_eq!((chat.at("r19"), chat.at("more")), (400., 460.));
     assert!(chat.follows());
+}
+
+/// A call's row holds what it opens itself: it is another version of the same row then.
+#[test]
+fn a_row_that_opens_within_itself_keeps_its_place_as_well() {
+    for live in [false, true] {
+        let mut chat = Chat::new(20);
+        chat.live = live;
+        chat.frame();
+        assert_eq!(chat.at("r17"), 200.);
+        chat.column.touched(Some(250.));
+        chat.becomes("r17", 800.);
+        chat.frame();
+        assert_eq!(chat.at("r17"), 200., "opened, live {live}");
+        assert!(!chat.follows(), "what it opened lies below");
+        chat.column.touched(Some(250.));
+        chat.becomes("r17", 100.);
+        chat.frame();
+        assert_eq!(chat.at("r17"), 200., "closed, live {live}");
+        assert!(chat.follows(), "all of it shows again");
+        // Closed near the end, blank space holds its place.
+        chat.becomes("r17", 300.);
+        chat.column.follow_end();
+        chat.frame();
+        assert_eq!((chat.at("r17"), chat.at("r18")), (0., 300.));
+        chat.column.touched(Some(20.));
+        chat.becomes("r17", 100.);
+        chat.frame();
+        assert_eq!((chat.at("r17"), chat.at("r18")), (0., 100.));
+        assert_eq!(chat.column.length() - chat.column.past(), VIEW);
+        assert!(chat.follows());
+        for _ in 0..20 {
+            chat.frame();
+        }
+        assert_eq!(chat.at("r17"), 0., "for as long as nothing fills it");
+    }
+}
+
+/// What a press opens may have to be read first, and stands there as a line until then.
+#[test]
+fn what_arrives_in_what_was_opened_leaves_it_in_place() {
+    for live in [false, true] {
+        // All of the chat fits its view.
+        let mut chat = Chat::new(3);
+        chat.live = live;
+        chat.frame();
+        assert_eq!(chat.at("r1"), 100.);
+        chat.column.touched(Some(120.));
+        chat.becomes("r1", 130.);
+        chat.frame();
+        assert!(chat.follows(), "all of it shows still");
+        for _ in 0..30 {
+            chat.frame();
+        }
+        chat.arrived += 1;
+        chat.becomes("r1", 700.);
+        chat.frame();
+        assert_eq!((chat.at("r0"), chat.at("r1")), (0., 100.), "live {live}");
+        assert!(!chat.follows(), "the end lies below now");
+        // What the reply writes meanwhile moves nothing.
+        chat.changes += 1;
+        chat.says("m2", &["r2", "more"]);
+        chat.frame();
+        assert_eq!((chat.at("r0"), chat.at("r1")), (0., 100.));
+    }
+}
+
+/// Where all of it still shows, the chat goes on following what its reply brings.
+#[test]
+fn what_arrives_in_a_view_that_has_room_leaves_the_chat_following() {
+    let mut chat = Chat::new(3);
+    chat.live = true;
+    chat.frame();
+    chat.column.touched(Some(120.));
+    for height in [130., 200.] {
+        chat.arrived += 1;
+        chat.becomes("r1", height);
+        chat.frame();
+        assert_eq!(chat.at("r1"), 100.);
+        assert!(chat.follows());
+    }
+    chat.changes += 1;
+    chat.says("m2", &["r2", "a", "b", "c"]);
+    chat.frame();
+    assert_eq!(chat.at("c"), 400.);
+    assert!(chat.follows());
+}
+
+/// A chat shown again at its end reads again what its reader left open there, and stays at its end; so
+/// does one whose reader went there after they pressed.
+#[test]
+fn what_arrives_unasked_is_followed() {
+    let mut chat = Chat::new(20);
+    chat.arrived += 1;
+    chat.becomes("r18", 300.);
+    chat.frame();
+    assert_eq!(chat.at("r19"), 400.);
+    assert!(chat.follows());
+    chat.column.touched(Some(350.));
+    chat.becomes("r18", 340.);
+    chat.frame();
+    assert!(!chat.follows(), "it opened further");
+    chat.scroll(500.);
+    assert!(chat.follows());
+    chat.arrived += 1;
+    chat.becomes("r18", 390.);
+    chat.frame();
+    assert_eq!(chat.at("r19"), 400.);
+    assert!(chat.follows());
+}
+
+/// A press on its way to the end opens something: the end that moved for that is none they were going to.
+#[test]
+fn what_opens_as_the_reader_scrolls_down_is_no_end_they_saw() {
+    let mut chat = Chat::new(20);
+    chat.scroll(-60.);
+    for _ in 0..40 {
+        chat.frame();
+    }
+    chat.column.asks_down(chat.now());
+    chat.column.scroll_to(chat.column.past() + 30.);
+    chat.frame();
+    let before = chat.at("r17");
+    chat.column.touched(Some(before + 10.));
+    chat.becomes("r17", 600.);
+    chat.column.scroll_to(chat.column.past() + 30.);
+    chat.frame();
+    assert_eq!(chat.at("r17"), before - 30.);
+    assert!(!chat.follows());
 }
 
 #[test]

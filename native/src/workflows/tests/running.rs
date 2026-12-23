@@ -199,6 +199,52 @@ fn an_entry_tells_the_task_of_a_chat_nothing_holds(cx: &mut TestAppContext) {
     assert!(shown.reads("Task") && shown.reads("Make the footsteps."));
 }
 
+/// What an opened entry shows of a chat is read first, and comes after the press: a history that shows its
+/// end leaves the entry where it was.
+#[gpui_kit::test]
+fn what_an_entry_waited_for_leaves_it_in_place(cx: &mut TestAppContext) {
+    let (mut footsteps, says) = (Value::Null, "Make the footsteps.");
+    let asked = workspace(|workspace| {
+        for chat in workspace["conversations"].as_array_mut().unwrap() {
+            if chat["title"] == "Footsteps" {
+                chat["messages"][0]["sentBy"] = "workflow".into();
+                let task = format!("{says}\n\n").repeat(40);
+                chat["messages"][0]["blocks"][0]["text"] = task.into();
+                // The window holds a chat whose reply runs, and reads it for no entry.
+                chat["messages"][1]["status"] = "complete".into();
+                footsteps = chat.clone();
+            }
+        }
+        workspace["answers"]["live_runs"] = json!([]);
+    });
+    let mut shown = open(asked, cx);
+    shown.go("Make the sound effects, running");
+    if !shown.has("history") {
+        shown.click("history-tool");
+    }
+    // All of it shows, with room below for what an entry opens at first, and not for what comes.
+    shown.stretch();
+    let entry = "entry/event:6";
+    let named = crate::testing::places("entry/", shown.cx);
+    let last = named.iter().map(|(_, place)| place.bottom()).max();
+    let (last, end) = (last.unwrap(), shown.place("history").unwrap().bottom());
+    let high = px(1800.) - (end - last) + px(150.);
+    shown.cx.simulate_resize(size(px(1440.), high));
+    settle(shown.cx);
+    let before = shown.place(entry).expect("it is listed");
+    shown.app.holds("adopt_chats");
+    shown.click(entry);
+    assert!(!shown.reads(says));
+    assert_eq!(shown.place(entry).unwrap().top(), before.top());
+    let read = json!({ "id": footsteps["id"], "file": "staged", "chat": footsteps, "kept": [] });
+    let read = Ok(json!({ "chats": [read] }));
+    shown.app.release("adopt_chats", read);
+    settle(shown.cx);
+    assert!(shown.reads(says));
+    let after = shown.place(entry).expect("it stays in sight");
+    assert_eq!(after.top(), before.top());
+}
+
 #[gpui_kit::test]
 fn an_agents_chat_opens_beside_its_run(cx: &mut TestAppContext) {
     let mut shown = show("Check a change, running", cx);

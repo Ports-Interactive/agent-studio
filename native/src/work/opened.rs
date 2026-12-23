@@ -28,6 +28,8 @@ struct Stands {
 struct Left {
     chat: SharedString,
     generation: u64,
+    /// How often what is open in it brought something that had to be read or worked out first.
+    arrived: u64,
     /// Whether each thing is open, by the part of the message it is in and its name there. What
     /// was closed stays known: a Work history can begin open.
     open: HashMap<SharedString, HashMap<SharedString, Stands>>,
@@ -95,6 +97,11 @@ fn known<'a>(message: &str, cx: &'a App) -> Option<&'a Left> {
 /// the message itself holds.
 pub fn generation(id: &str, cx: &App) -> u64 {
     known(id, cx).map_or(0, |left| left.generation)
+}
+
+/// How often what is open in the message `id` brought something that had to be read or worked out first.
+pub fn arrived(id: &str, cx: &App) -> u64 {
+    known(id, cx).map_or(0, |left| left.arrived)
 }
 
 fn stands(message: &str, part: &str, name: &str, cx: &App) -> Option<Stands> {
@@ -190,7 +197,7 @@ pub fn show(of: &Of, part: &SharedString, what: Option<SharedString>, cx: &mut A
 
 /// Something that is open in the message changed by itself, such as a result that arrived.
 pub fn moved(of: &Of, cx: &mut App) {
-    change(of, cx, |_| {});
+    change(of, cx, |left| left.arrived += 1);
 }
 
 /// Opens all there is in the work of a message, and its files under it.

@@ -156,6 +156,16 @@ pub fn place(name: &str, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
     cx.update(|_, cx| cx.global::<Measures>().0.get(name).copied())
 }
 
+/// Where everything is whose name begins with `names`.
+pub fn places(names: &str, cx: &mut VisualTestContext) -> Vec<(String, Bounds<Pixels>)> {
+    place(names, cx);
+    cx.update(|_, cx| {
+        let measured = cx.global::<Measures>().0.iter();
+        let named = measured.filter(|(name, _)| name.starts_with(names));
+        named.map(|(name, at)| (name.to_string(), *at)).collect()
+    })
+}
+
 pub fn click(name: &str, cx: &mut VisualTestContext) {
     let place = place(name, cx).unwrap_or_else(|| panic!("there is no {name}"));
     let window = cx.update(|window, _| Bounds::new(point(px(0.), px(0.)), window.viewport_size()));

@@ -76,6 +76,8 @@ export type ToPage =
   | { type: 'retry' }
   | { type: 'clip'; clip: number }
   | { type: 'playing'; playing: boolean }
+  /** The pointer came near the controls of a sound, which may play in a moment. */
+  | { type: 'near' }
   | { type: 'lighting'; lighting: Lighting }
   /** Takes the view of a model beside it, without telling of it. */
   | { type: 'camera'; camera: CameraView }

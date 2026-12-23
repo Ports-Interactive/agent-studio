@@ -10,13 +10,81 @@ function failure(error: MediaError | null): string | undefined {
     : 'This file cannot be played here.';
 }
 
+/** How long the browser keeps its way to the speakers open with nothing on it, in milliseconds. */
+const SLEEPS = 10_000;
+
+/** A sound of a few samples of silence. */
+function silence(): Blob {
+  const rate = 8000;
+  const samples = 800;
+  const head = new DataView(new ArrayBuffer(44));
+  const text = (at: number, said: string) =>
+    [...said].forEach((letter, next) => head.setUint8(at + next, letter.charCodeAt(0)));
+  text(0, 'RIFF');
+  head.setUint32(4, 36 + samples, true);
+  text(8, 'WAVEfmt ');
+  head.setUint32(16, 16, true);
+  head.setUint16(20, 1, true);
+  head.setUint16(22, 1, true);
+  head.setUint32(24, rate, true);
+  head.setUint32(28, rate, true);
+  head.setUint16(32, 1, true);
+  head.setUint16(34, 8, true);
+  text(36, 'data');
+  head.setUint32(40, samples, true);
+  return new Blob([head, new Uint8Array(samples).fill(128)], { type: 'audio/wav' });
+}
+
+/**
+ * Wakes the browser's way to the speakers, which takes half a second and which it lets go of when
+ * nothing played for a while: it opens for a sound that is loaded, before any plays.
+ */
+function waker(): () => void {
+  let woke = -Infinity;
+  return () => {
+    const now = performance.now();
+    if (now - woke < SLEEPS) return;
+    woke = now;
+    const url = URL.createObjectURL(silence());
+    const quiet = new Audio();
+    quiet.preload = 'auto';
+    const done = () => {
+      quiet.removeAttribute('src');
+      quiet.load();
+      URL.revokeObjectURL(url);
+    };
+    quiet.addEventListener('canplaythrough', done, { once: true });
+    quiet.src = url;
+  };
+}
+
 export function mediaPage({ kind, name, url, time }: Media, tell: Tell): Page {
   const media = document.createElement(kind);
-  media.preload = 'metadata';
+  const wake = waker();
+  // A sound that knows only its length has all of its player to make at the press.
+  media.preload = kind === 'audio' ? 'auto' : 'metadata';
   media.setAttribute('aria-label', name);
   if (media instanceof HTMLVideoElement) {
-    media.controls = true;
     media.playsInline = true;
+    // With controls from the start the browser turns a ring over the picture for a whole second,
+    // however soon that is there. The window says that it loads, and shows nothing of this until then.
+    for (const event of ['loadeddata', 'error'])
+      media.addEventListener(event, () => (media.controls = true), { once: true });
+    // A press on the picture plays or pauses at once. The browser's own waits 300 ms for a second
+    // one, which goes to the full screen as ever. What its controls take never comes here, and a
+    // finger brings those up first.
+    media.addEventListener('click', (event) => {
+      if (event instanceof PointerEvent && event.pointerType === 'touch') return;
+      event.preventDefault();
+      if (media.paused) void media.play().catch(() => say());
+      else media.pause();
+    });
+    media.addEventListener('dblclick', (event) => {
+      event.preventDefault();
+      if (document.fullscreenElement) void document.exitFullscreen();
+      else void media.requestFullscreen().catch(() => {});
+    });
+    media.addEventListener('pointerenter', wake);
   }
   let error: string | undefined;
   const say = () => {
@@ -58,7 +126,8 @@ export function mediaPage({ kind, name, url, time }: Media, tell: Tell): Page {
       if (message.type === 'playing') {
         if (message.playing) void media.play().catch(() => say());
         else media.pause();
-      } else if (message.type === 'seek') media.currentTime = message.time;
+      } else if (message.type === 'near') wake();
+      else if (message.type === 'seek') media.currentTime = message.time;
       else if (message.type === 'muted') media.muted = message.muted;
       else if (message.type === 'retry') media.load();
     },

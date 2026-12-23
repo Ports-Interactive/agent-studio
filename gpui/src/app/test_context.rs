@@ -1071,6 +1071,22 @@ impl VisualTestContext {
         self.background_executor.run_until_parked();
     }
 
+    /// Simulates a screen reader doing `action` on the node `node` of the tree it was told last.
+    pub fn simulate_accessibility_action(
+        &mut self,
+        node: accesskit::NodeId,
+        action: accesskit::Action,
+    ) {
+        self.test_window(self.window)
+            .simulate_accessibility_action(accesskit::ActionRequest {
+                action,
+                target_tree: accesskit::TreeId::ROOT,
+                target_node: node,
+                data: None,
+            });
+        self.background_executor.run_until_parked();
+    }
+
     /// Draw an element to the window. Useful for simulating events or actions
     pub fn draw<E>(
         &mut self,

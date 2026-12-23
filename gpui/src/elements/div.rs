@@ -2710,6 +2710,7 @@ impl Interactivity {
                                                 );
                                             }
 
+                                            self.paint_a11y_press(global_id, hitbox, window);
                                             self.paint_mouse_listeners(
                                                 hitbox,
                                                 element_state.as_mut(),
@@ -2758,6 +2759,37 @@ impl Interactivity {
                 });
 
                 ((), element_state)
+            },
+        );
+    }
+
+    /// Lets assistive technology press an element that is out of sight. One in sight is pressed where it
+    /// is, as by a pointer, which reaches nothing there.
+    fn paint_a11y_press(
+        &self,
+        global_id: Option<&GlobalElementId>,
+        hitbox: &Hitbox,
+        window: &mut Window,
+    ) {
+        let Some(global_id) = global_id.filter(|_| window.a11y.is_active()) else {
+            return;
+        };
+        let in_sight = hitbox.content_mask.bounds.contains(&hitbox.bounds.center());
+        if self.click_listeners.is_empty() || in_sight {
+            return;
+        }
+        let (listeners, bounds) = (self.click_listeners.clone(), hitbox.bounds);
+        window.on_a11y_action(
+            global_id.accesskit_node_id(),
+            accesskit::Action::Click,
+            move |_, window, cx| {
+                let event = ClickEvent::Keyboard(KeyboardClickEvent {
+                    button: KeyboardButton::Enter,
+                    bounds,
+                });
+                for listener in &listeners {
+                    listener(&event, window, cx);
+                }
             },
         );
     }

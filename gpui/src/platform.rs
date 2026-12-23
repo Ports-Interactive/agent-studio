@@ -1416,6 +1416,16 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>);
     fn on_button_layout_changed(&self, _callback: Box<dyn FnMut()>) {}
     fn draw(&self, scene: &Scene);
+    /// Whether what is on screen can be presented again with only a part of it drawn: every buffer
+    /// the window is presented from holds the last scene.
+    fn takes_part(&self) -> bool {
+        false
+    }
+    /// Presents the last scene again, in which only sprites moved since: those of `part`, where the
+    /// window takes that, which is then all that is drawn.
+    fn draw_again(&self, scene: &Scene, _part: Option<&crate::MovingPart>) {
+        self.draw(scene);
+    }
     fn schedule_frame(&self) {}
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas>;
     fn is_subpixel_rendering_supported(&self) -> bool;
@@ -1553,6 +1563,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn render_to_image(&self, _scene: &Scene) -> Result<RgbaImage> {
         anyhow::bail!("render_to_image not implemented for this platform")
     }
+
+    /// Draws a part over what `render_to_image` drew last, and answers all of that picture.
+    #[cfg(any(test, feature = "test-support"))]
+    fn render_part_to_image(&self, _part: &crate::MovingPart) -> Result<RgbaImage> {
+        anyhow::bail!("render_part_to_image not implemented for this platform")
+    }
 }
 
 /// A renderer for headless windows that can produce real rendered output.
@@ -1564,6 +1580,11 @@ pub trait PlatformHeadlessRenderer {
         scene: &Scene,
         size: Size<DevicePixels>,
     ) -> Result<RgbaImage>;
+
+    /// Draws a part over what `render_scene_to_image` drew last, and answers all of that picture.
+    fn render_part_to_image(&mut self, _part: &crate::MovingPart) -> Result<RgbaImage> {
+        anyhow::bail!("render_part_to_image not implemented for this renderer")
+    }
 
     /// Render a scene to an offscreen target without reading the result back.
     ///

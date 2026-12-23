@@ -15,7 +15,7 @@ use crate::{
     GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
     KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex,
     Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent,
-    MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
+    MouseUpEvent, MovingPart, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
     PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Priority,
     PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage, RenderImageParams,
     RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X,
@@ -1690,6 +1690,9 @@ pub struct Window {
     /// The rendered scene's [`Scene::animation_frame_interval`]. While it is
     /// `Some`, the scene must keep being presented even when nothing is redrawn.
     scene_animation_interval: Rc<Cell<Option<Duration>>>,
+    /// What of the rendered scene its animations move in, once that was looked for, if that can be
+    /// drawn alone.
+    moving_part: Option<Option<MovingPart>>,
     /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
     /// Used to selectively enable VRR optimization only when input rate exceeds 60fps.
     pub(crate) input_rate_tracker: Rc<RefCell<InputRateTracker>>,
@@ -2498,8 +2501,15 @@ impl Window {
                 } else if needs_present {
                     handle
                         .update(&mut cx, |_, window, cx| {
-                            window.advance_scene_animations(cx);
-                            window.present();
+                            // One drawn and not presented yet is, before any part of it.
+                            if request_frame_options.require_presentation
+                                || window.needs_present.get()
+                            {
+                                window.advance_scene_animations(cx);
+                                window.present();
+                            } else {
+                                window.present_animations(cx);
+                            }
                         })
                         .with_context(|| {
                             format!("presenting frame for window {:?}", handle.window_id())
@@ -2903,6 +2913,7 @@ impl Window {
             hovered,
             needs_present,
             scene_animation_interval,
+            moving_part: None,
             input_rate_tracker,
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
@@ -3518,6 +3529,76 @@ impl Window {
     pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
         let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
         self.rendered_frame.scene.advance_animations(elapsed);
+    }
+
+    /// Presents the frame on screen again with its animations where they are now. Only what they
+    /// move in is drawn, wherever that is possible: a mark that turns costs its own few pixels,
+    /// however large the window is.
+    fn present_animations(&mut self, cx: &App) {
+        let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
+        let part = match self.platform_window.takes_part() {
+            true => self.moving_part_at(elapsed),
+            false => None,
+        };
+        match part {
+            Some(part) => {
+                self.present_with(|platform_window, scene| {
+                    platform_window.draw_again(scene, Some(&part));
+                });
+                self.moving_part = Some(Some(part));
+            }
+            None => {
+                self.rendered_frame.scene.advance_animations(elapsed);
+                self.present_with(|platform_window, scene| platform_window.draw_again(scene, None));
+            }
+        }
+    }
+
+    /// What of the frame its animations move in, at their poses at `elapsed`, if that can be drawn
+    /// alone. It is worked out once for each frame drawn.
+    fn moving_part_at(&mut self, elapsed: Duration) -> Option<MovingPart> {
+        let scale = self.scale_factor;
+        let viewport = self.viewport_size.map(|side| side.scale(scale));
+        let scene = &self.rendered_frame.scene;
+        let mut part = match self.moving_part.take() {
+            Some(known) => known,
+            None => scene.moving_part(elapsed, &[], viewport),
+        };
+        let beyond = part.as_mut().map(|part| part.advance(elapsed));
+        if let Some(mut beyond) = beyond.filter(|beyond| !beyond.is_empty()) {
+            beyond.extend(part.take().into_iter().flat_map(|part| part.bounds));
+            part = scene.moving_part(elapsed, &beyond, viewport);
+            if let Some(part) = &mut part {
+                part.scene.advance_animations(elapsed);
+            }
+        }
+        if part.is_none() {
+            // Not to be looked for again in this frame.
+            self.moving_part = Some(None);
+        }
+        part
+    }
+
+    /// How many pixels differ between the frame whose animations alone were drawn again, half a
+    /// second on, and the whole of it drawn then. None where they cannot be drawn alone.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn moving_part_differs(&mut self, cx: &App) -> anyhow::Result<Option<usize>> {
+        let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
+        self.rendered_frame.scene.advance_animations(elapsed);
+        self.platform_window
+            .render_to_image(&self.rendered_frame.scene)?;
+        let elapsed = elapsed + Duration::from_millis(500);
+        self.moving_part = None;
+        let Some(part) = self.moving_part_at(elapsed) else {
+            return Ok(None);
+        };
+        let alone = self.platform_window.render_part_to_image(&part)?;
+        self.rendered_frame.scene.advance_animations(elapsed);
+        let whole = self
+            .platform_window
+            .render_to_image(&self.rendered_frame.scene)?;
+        let differ = alone.pixels().zip(whole.pixels()).filter(|(a, b)| a != b);
+        Ok(Some(differ.count()))
     }
 
     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
@@ -4459,6 +4540,7 @@ impl Window {
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
         self.scene_animation_interval
             .set(self.rendered_frame.scene.animation_frame_interval());
+        self.moving_part = None;
         self.next_frame.clear();
         self.image_atlas_cache.finish_frame(
             self.sprite_atlas.as_ref(),
@@ -4553,11 +4635,15 @@ impl Window {
 
     #[profiling::function]
     fn present(&mut self) {
+        self.present_with(|platform_window, scene| platform_window.draw(scene));
+    }
+
+    fn present_with(&mut self, draw: impl FnOnce(&dyn PlatformWindow, &Scene)) {
         #[cfg(feature = "profiler")]
         let _foreground_turn = profiler::journal::foreground_turn();
         #[cfg(feature = "profiler")]
         let present_start = Instant::now();
-        self.platform_window.draw(&self.rendered_frame.scene);
+        draw(&*self.platform_window, &self.rendered_frame.scene);
         #[cfg(feature = "profiler")]
         self.window_profiler.record_present(
             present_start,
@@ -4595,6 +4681,19 @@ impl Window {
     #[cfg(feature = "profiler")]
     pub fn debug_frame_overlay_mode(&self) -> DebugFrameOverlayMode {
         self.debug_frame_overlay.mode()
+    }
+
+    /// How many animations move in the frame on screen, which the window presents again for them
+    /// without drawing anything.
+    #[cfg(feature = "profiler")]
+    pub fn scene_animation_count(&self) -> usize {
+        self.rendered_frame.scene.animation_count()
+    }
+
+    /// How often the window was presented, whether anything of it was drawn for that or not.
+    #[cfg(feature = "profiler")]
+    pub fn present_count(&self) -> u64 {
+        self.window_profiler.presents
     }
 
     /// Sets the mode of the debug frame overlay and schedules a redraw.

@@ -1110,6 +1110,26 @@ impl PlatformWindow for WindowsWindow {
         self.inner.tell_native_views_placed();
     }
 
+    fn takes_part(&self) -> bool {
+        self.state.renderer.borrow().takes_part()
+    }
+
+    fn draw_again(&self, scene: &Scene, part: Option<&MovingPart>) {
+        self.state
+            .renderer
+            .borrow_mut()
+            .draw_again(scene, part, self.state.background_appearance.get())
+            .log_err();
+    }
+
+    #[cfg(feature = "test-support")]
+    fn render_part_to_image(&self, part: &MovingPart) -> anyhow::Result<image::RgbaImage> {
+        self.state
+            .renderer
+            .borrow_mut()
+            .render_part_to_image(part, self.state.background_appearance.get())
+    }
+
     #[cfg(feature = "test-support")]
     fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
         self.state

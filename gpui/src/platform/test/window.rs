@@ -747,6 +747,15 @@ impl PlatformWindow for TestWindow {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    fn render_part_to_image(&self, part: &crate::MovingPart) -> anyhow::Result<RgbaImage> {
+        let mut state = self.0.lock();
+        let renderer = state.renderer.as_mut();
+        renderer
+            .ok_or_else(|| anyhow::anyhow!("no HeadlessRenderer configured"))?
+            .render_part_to_image(part)
+    }
+
     fn as_test(&mut self) -> Option<&mut TestWindow> {
         Some(self)
     }

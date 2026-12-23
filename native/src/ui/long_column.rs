@@ -145,7 +145,8 @@ impl Element for LongColumn {
             false => px(f32::MAX),
         };
         let scale = window.scale_factor();
-        let (mut drawn, mut news, mut left) = (Vec::new(), false, AT_ONCE);
+        // What is news of those in view, and of the others.
+        let (mut drawn, mut news, mut left) = (Vec::new(), [false; 2], AT_ONCE);
         let mut top = bounds.top();
         for at in 0..count {
             let height = heights.read(cx).of(at);
@@ -165,7 +166,8 @@ impl Element for LongColumn {
                     AvailableSpace::MinContent,
                 );
                 let height = one.layout_as_root(space, window, cx).height - room.y;
-                news |= heights.update(cx, |heights, _| heights.note(at, height));
+                news[usize::from(!made)] |=
+                    heights.update(cx, |heights, _| heights.note(at, height));
                 if made {
                     one.prepaint_at(whole, window, cx);
                     drawn.push(one);
@@ -175,10 +177,14 @@ impl Element for LongColumn {
             }
             top += heights.read(cx).of(at) + self.gap;
         }
-        // The next frame has the room they take, and measures more of them.
-        if news {
-            let heights = heights.clone();
-            window.defer(cx, move |_, cx| heights.update(cx, |_, cx| cx.notify()));
+        // Those in view have the room they take before this frame shows. The next one has that of the
+        // others, and measures more of them.
+        let heights = heights.clone();
+        let tells = move |_: &mut Window, cx: &mut App| heights.update(cx, |_, cx| cx.notify());
+        match news {
+            [true, _] => window.defer(cx, tells),
+            [false, true] => window.on_next_frame(tells),
+            _ => {}
         }
         drawn
     }

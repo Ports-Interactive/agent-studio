@@ -37,7 +37,13 @@ pub struct Nav {
     notice: Option<SharedString>,
     /// The connection Connections brings into view.
     pub highlighted: Option<SharedString>,
+    /// How often it went somewhere, and what the place it went to last still waits for.
+    went: u64,
+    awaited: usize,
 }
+
+/// Something the place that is gone to asked for and shows from the first (`Nav::awaits_first`).
+pub struct Awaited(u64);
 
 impl Nav {
     pub fn new(place: Place, cx: &mut App) -> Entity<Self> {
@@ -82,7 +88,28 @@ impl Nav {
             self.back = self.place.clone();
         }
         self.place = place;
+        self.went += 1;
+        self.awaited = 0;
         cx.notify();
+    }
+
+    /// The place that is made to be shown waits for something before it does, for a moment at most:
+    /// what was there stands until all of these `arrived`.
+    pub fn awaits_first(&mut self) -> Awaited {
+        self.awaited += 1;
+        Awaited(self.went)
+    }
+
+    pub fn arrived(&mut self, Awaited(went): Awaited, cx: &mut Context<Self>) {
+        if went == self.went {
+            self.awaited = self.awaited.saturating_sub(1);
+            cx.notify();
+        }
+    }
+
+    /// Whether the place it went to waits for something it shows from the first.
+    pub fn awaits(&self) -> bool {
+        self.awaited > 0
     }
 
     /// Goes to a page, or back to the chat from it: what its button in the sidebar does.

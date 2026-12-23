@@ -230,9 +230,8 @@ impl RenderOnce for AccountUsage {
             in_panel: false,
         };
         let more = controls(&id, whose, snapshot, window, cx);
-        let none = !held.loading
-            && limits.is_empty()
-            && snapshot.is_some_and(|snapshot| !snapshot.partial);
+        // It stays while the account is read again, so that nothing below it moves for that.
+        let none = limits.is_empty() && snapshot.is_some_and(|snapshot| !snapshot.partial);
         let note = unavailable
             .or(held.error.clone())
             .or_else(|| none.then(|| "No limits reported.".into()));

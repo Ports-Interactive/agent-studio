@@ -1,6 +1,6 @@
 //! WorktreeSettings.svelte: where this computer keeps new worktrees of comparisons and chats, on a disk
 //! with room for them, since each is a whole checkout (the core's worktrees.rs).
-use super::parts::{alert, then};
+use super::parts::{alert, first, then};
 use crate::{
     chat::{FolderAsk, ask_for_folder},
     look::HasLook,
@@ -43,7 +43,7 @@ impl Worktrees {
         cx.new(|cx| {
             let client = &cx.model().client;
             let read = client.call::<Folder>("worktree_folder", json!({}));
-            then(cx, read, Self::take);
+            first(cx, read, Self::take);
             Self {
                 folder: None,
                 busy: false,

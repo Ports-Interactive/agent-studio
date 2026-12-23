@@ -13,8 +13,9 @@ use super::{
 use crate::{
     format::{self, Look},
     look::{HasLook, Tokens},
-    model::HasModel,
+    model::{HasModel, nav::Awaited},
     motion::{EASE, fading, moving},
+    shell::page_width,
     ui::{
         Held, Hinted, TextStyles, container_height, container_width, icon, measured, opaque, part,
         ringed, scroll_box, spoken, spoken_heading,
@@ -47,6 +48,10 @@ pub struct CostPage {
     /// The lists that show all they have, the accounts' and the models'.
     whole: [bool; 2],
     scroll: ScrollHandle,
+    /// How many columns over time had room last.
+    room: i64,
+    /// The window waits for the first one, with what it shows until then.
+    awaited: Option<Awaited>,
 }
 
 /// A card of the report.
@@ -100,22 +105,52 @@ fn toggle(
     }
 }
 
+/// The room beside what the page shows.
+fn beside(window: &Window) -> Pixels {
+    match window.viewport_size().width {
+        narrow if narrow <= px(1190.) => px(28.),
+        _ => px(40.),
+    }
+}
+
+/// How wide the cards of a page `wide` are.
+fn cards_in(wide: Pixels, window: &Window, look: &Tokens) -> Pixels {
+    wide.min(look.page_px(1120.)) - beside(window) * 2.
+}
+
+/// How many columns over time have room in cards `width` wide.
+fn room_in(width: Pixels, look: &Tokens) -> i64 {
+    let hair = px(look.scale.floor().max(1.) / look.scale);
+    let plot = width - (px(16.) + hair) * 2. - look.text_px(GUTTER);
+    (plot.as_f32().round() / 10.).floor() as i64
+}
+
 impl CostPage {
-    pub fn new(cx: &mut App) -> Entity<Self> {
+    pub fn new(window: &Window, cx: &mut App) -> Entity<Self> {
         let usage = state::state(cx);
         usage.update(cx, |usage, cx| usage.reports(cx));
+        let look = cx.look();
+        // As good as the room it is about to have, for what it shows first.
+        let room = room_in(cards_in(page_width(window, cx), window, &look), &look);
         cx.new(|cx: &mut Context<Self>| {
-            cx.observe(&usage, |_, _, cx| cx.notify()).detach();
+            cx.observe(&usage, |page, _, cx| {
+                page.view(page.room, cx);
+                cx.notify();
+            })
+            .detach();
             cx.on_release(|page: &mut Self, cx| {
                 page.usage.update(cx, |usage, _| usage.closed());
             })
             .detach();
+            let nav = cx.model().nav.clone();
             Self {
                 usage,
                 view: None,
                 making: None,
                 whole: [false; 2],
                 scroll: ScrollHandle::new(),
+                room,
+                awaited: Some(nav.update(cx, |nav, _| nav.awaits_first())),
             }
         })
     }
@@ -143,6 +178,7 @@ impl CostPage {
     /// The report for the choices made, with room for `room` columns over time. Once something of it
     /// is another it is worked out again off the window's thread, and shows as it was until then.
     fn view(&mut self, room: i64, cx: &mut Context<Self>) -> Option<Rc<View>> {
+        self.room = room;
         let usage = self.usage.read(cx);
         let costs = usage.costs()?;
         let workspace = cx.model().workspace.read(cx);
@@ -159,6 +195,10 @@ impl CostPage {
                 let _ = page.update(cx, |page: &mut Self, cx| {
                     let given = page.making.take().map(|(given, _)| given);
                     page.view = given.map(|given| (given, Rc::new(view)));
+                    if let Some(awaited) = page.awaited.take() {
+                        let nav = cx.model().nav.clone();
+                        nav.update(cx, |nav, cx| nav.arrived(awaited, cx));
+                    }
                     cx.notify();
                 });
             });
@@ -564,21 +604,15 @@ impl Render for CostPage {
         let look = cx.look();
         let id = ElementId::from("costs");
         let (wide, watch) = container_width(&id, window, cx);
-        let beside = match window.viewport_size().width {
-            narrow if narrow <= px(1190.) => px(28.),
-            _ => px(40.),
-        };
+        let beside = beside(window);
         let below = match window.viewport_size().width {
             narrow if narrow <= px(900.) => px(20.),
             narrow if narrow <= px(1150.) => px(24.),
             _ => px(32.),
         };
-        let wide = wide.unwrap_or(window.viewport_size().width - px(300.));
-        let width = wide.min(look.page_px(1120.)) - beside * 2.;
-        let hair = px(look.scale.floor().max(1.) / look.scale);
-        let plot = width - (px(16.) + hair) * 2. - look.text_px(GUTTER);
-        let room = (plot.as_f32().round() / 10.).floor() as i64;
-        let Some(view) = self.view(room, cx) else {
+        let wide = wide.unwrap_or_else(|| page_width(window, cx));
+        let width = cards_in(wide, window, &look);
+        let Some(view) = self.view(room_in(width, &look), cx) else {
             return div().relative().size_full().child(watch);
         };
         let column = || {

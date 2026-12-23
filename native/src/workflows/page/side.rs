@@ -48,7 +48,7 @@ pub fn stays<V: Side>(
         let side = AnyView::from(side);
         match moves {
             true => side
-                .cached(StyleRefinement::default().size_full())
+                .cached_while(StyleRefinement::default().size_full(), 0)
                 .into_any_element(),
             false => side.into_any_element(),
         }

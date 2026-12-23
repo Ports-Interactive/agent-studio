@@ -185,7 +185,7 @@ fn the_longest_chats_are_searched(cx: &mut TestAppContext) {
         search_held();
         cx.simulate_keystrokes("ctrl-a t h e");
         let searched = |cx: &mut VisualTestContext| {
-            let page = shell.read_with(cx, |shell, _| shell.chat().clone());
+            let page = shell.read_with(cx, |shell, cx| shell.chat(cx).clone());
             page.read_with(cx, |page, cx| page.searched(cx))
         };
         let took = until(cx, |cx| {

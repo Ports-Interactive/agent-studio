@@ -1,6 +1,6 @@
 //! ReservationSettings.svelte: how long a measurement waits for a moment when no other chat runs heavy
 //! work before it holds their new work (the core's reservations.rs, `Settings`).
-use super::parts::{alert, field, then};
+use super::parts::{alert, field, first, then};
 use crate::{
     look::HasLook,
     model::HasModel,
@@ -54,7 +54,7 @@ impl Reservations {
         cx.new(|cx| {
             let client = &cx.model().client;
             let read = client.call::<Settings>("pc_settings", json!({}));
-            then(cx, read, Self::take);
+            first(cx, read, Self::take);
             Self {
                 settings: None,
                 busy: false,

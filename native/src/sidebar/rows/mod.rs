@@ -398,7 +398,7 @@ fn presses(face: Stateful<Div>, focus: &FocusHandle, what: Of, of: &Drawing) -> 
         cx.stop_propagation();
     };
     let moved = match &what {
-        Of::Chat(id) => Some(super::lines::chat_key(id)),
+        Of::Chat(id) => Some((super::lines::chat_key(id), id.clone())),
         _ => None,
     };
     let face = face.on_mouse_down(MouseButton::Right, right);
@@ -415,15 +415,17 @@ fn presses(face: Stateful<Div>, focus: &FocusHandle, what: Of, of: &Drawing) -> 
                 }
             });
             cx.stop_propagation();
-        } else if let Some(key) = &key_of {
+        } else if let Some((key, _)) = &key_of {
             let moved = key_list.update(cx, |list, cx| list.key_moves(key, event, cx));
             if moved {
                 cx.stop_propagation();
             }
         }
     })
-    .when_some(moved, |face, key| {
+    .when_some(moved, |face, (key, id)| {
         face.on_mouse_down(MouseButton::Left, move |event, _, cx| {
+            let workspace = cx.model().workspace.clone();
+            workspace.update(cx, |workspace, cx| workspace.expects(&id, cx));
             list.update(cx, |list, _| list.press(&key, event));
         })
     })

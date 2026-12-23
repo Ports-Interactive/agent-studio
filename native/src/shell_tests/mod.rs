@@ -3,6 +3,7 @@ mod focus;
 mod keyboard;
 mod real_chats;
 mod seams;
+mod swaps;
 
 use crate::{
     format,

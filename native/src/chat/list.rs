@@ -34,8 +34,9 @@ use std::{
     time::Duration,
 };
 
-/// How long a chat may take to be read before the window says that it is.
-const PATIENCE: Duration = Duration::from_millis(400);
+/// How long a chat may take to be read before the window says that it is, once what was there before
+/// stood for it (shell/shown.rs).
+const PATIENCE: Duration = Duration::from_millis(150);
 /// How long after a chat is left its text gives back the room it was laid out in.
 const LEFT: Duration = Duration::from_secs(2);
 /// How often the day is looked at.

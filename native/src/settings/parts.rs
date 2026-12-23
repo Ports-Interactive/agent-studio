@@ -122,6 +122,25 @@ pub(super) fn then<T: 'static, R: 'static>(
     .detach();
 }
 
+/// As `then`, for what a card is made with: the page shows once it came.
+pub(super) fn first<T: 'static, R: 'static>(
+    cx: &mut Context<T>,
+    work: impl Future<Output = R> + 'static,
+    take: impl FnOnce(&mut T, R, &mut Context<T>) + 'static,
+) {
+    let nav = cx.model().nav.clone();
+    let awaited = nav.update(cx, |nav, _| nav.awaits_first());
+    cx.spawn(async move |card, cx| {
+        let came = work.await;
+        let _ = card.update(cx, |card, cx| {
+            take(card, came, cx);
+            cx.notify();
+        });
+        nav.update(cx, |nav, cx| nav.arrived(awaited, cx));
+    })
+    .detach();
+}
+
 /// As `then`, for what a card does in its window.
 pub(super) fn then_in<T: 'static, R: 'static>(
     window: &Window,

@@ -2,7 +2,7 @@
 //! keyboard, and kept by this device. Without a choice it follows the window's width.
 use crate::{
     look::{HasLook, Tokens},
-    model::{HasModel, Model},
+    model::HasModel,
     motion::fading_over,
     ui::{Held, Hinted, Touchable, measured, shows_focus},
 };
@@ -62,6 +62,18 @@ impl Widths {
     }
 }
 
+/// The width this device keeps, where one was chosen.
+fn kept(cx: &App) -> Option<f32> {
+    let kept: f32 = cx.model().device.read(cx).get(KEPT)?.parse().ok()?;
+    (kept.is_finite() && kept >= LEAST).then_some(kept)
+}
+
+/// How wide the sidebar of `window` is, for what is laid out beside it before that is measured.
+pub fn width(window: &Window, cx: &App) -> Pixels {
+    let widths = Widths::of(&cx.look(), window.viewport_size().width.as_f32());
+    px(widths.width(kept(cx)))
+}
+
 /// A drag of its edge.
 struct Drag {
     x: Pixels,
@@ -79,8 +91,6 @@ pub struct Resizer {
 
 impl Resizer {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let Model { device, .. } = cx.model().clone();
-        let kept = device.read(cx).get(KEPT).and_then(|kept| kept.parse().ok());
         cx.observe_window_activation(window, |resizer, window, cx| {
             if !window.is_window_active() {
                 resizer.finish(false, cx);
@@ -89,7 +99,7 @@ impl Resizer {
         .detach();
         let viewport = window.viewport_size().width.as_f32();
         Self {
-            chosen: kept.filter(|kept: &f32| kept.is_finite() && *kept >= LEAST),
+            chosen: kept(cx),
             drag: None,
             focus: cx.focus_handle(),
             widths: Widths::of(&cx.look(), viewport),

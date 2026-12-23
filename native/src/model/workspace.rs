@@ -162,6 +162,8 @@ pub struct Workspace {
     whole: HashMap<SharedString, WeakEntity<Chat>>,
     /// The last few that were shown.
     recent: VecDeque<(SharedString, Entity<Chat>)>,
+    /// The one that is about to be, read before it is asked for.
+    expected: Option<Entity<Chat>>,
     /// The replies this window follows, by their run: it keeps its own copy of each.
     followed: HashSet<SharedString>,
     changes: Changes,
@@ -396,6 +398,7 @@ impl Workspace {
                 installation: None,
                 whole: HashMap::new(),
                 recent: VecDeque::new(),
+                expected: None,
                 followed: HashSet::new(),
                 changes: Changes::default(),
                 waiting: Waiting::default(),
@@ -596,8 +599,14 @@ impl Workspace {
         held.filter(|chat| chat.is_upgradable()).count()
     }
 
+    /// Reads the chat `id`, which a press just began to open: by the time that ends, most are there.
+    pub fn expects(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.expected = self.hold(id, cx);
+    }
+
     /// Keeps `chat` whole for a while after it was shown.
     pub fn shown(&mut self, chat: &Entity<Chat>, cx: &App) {
+        self.expected = None;
         let id = chat.read(cx).id.clone();
         self.recent.retain(|(known, _)| *known != id);
         self.recent.push_front((id, chat.clone()));

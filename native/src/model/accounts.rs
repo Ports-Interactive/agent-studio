@@ -712,7 +712,13 @@ impl Accounts {
             self.ask_models(provider, connection.cloned(), cx);
         }
         let held = self.models.get(&scope).and_then(|held| held.value.clone());
-        held.unwrap_or_else(|| fallback_models(provider))
+        // Until an account said its own, the names are those of another of its agent.
+        let beside = || {
+            let mut others = self.models.iter().filter(|((of, _), _)| *of == provider);
+            others.find_map(|(_, held)| held.value.clone())
+        };
+        held.or_else(beside)
+            .unwrap_or_else(|| fallback_models(provider))
     }
 
     /// The models of an account as they are held, asking nothing.

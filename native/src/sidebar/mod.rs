@@ -58,6 +58,7 @@ use gpui_kit::{
 };
 use list::List;
 use resizer::Resizer;
+pub use resizer::width;
 use state::{ModeChanged, Scope, lists};
 use std::{cell::RefCell, rc::Rc};
 use top::Top;

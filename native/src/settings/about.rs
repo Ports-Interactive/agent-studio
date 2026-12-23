@@ -1,7 +1,7 @@
 //! AboutSettings.svelte: which version runs, and what each release changed (changelog.rs).
 use super::{
     changelog::{self, Release, code_spans},
-    parts::{alert, heading, paragraph, state, then},
+    parts::{alert, first, heading, paragraph, state},
 };
 use crate::{
     format::{self, Look},
@@ -32,7 +32,7 @@ impl About {
     pub(super) fn new(cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             let read = cx.background_spawn(async { changelog::read() });
-            then(cx, read, |card: &mut Self, releases, _| {
+            first(cx, read, |card: &mut Self, releases, _| {
                 card.releases = Some(Rc::new(releases));
             });
             Self {

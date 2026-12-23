@@ -138,6 +138,6 @@ pub fn time_report(chat: &SharedString, message: Option<&SharedString>, cx: &mut
 }
 
 /// The cost report, as the window goes to it.
-pub fn cost_report(_: &mut Window, cx: &mut App) -> AnyView {
-    cost::page::CostPage::new(cx).into()
+pub fn cost_report(window: &mut Window, cx: &mut App) -> AnyView {
+    cost::page::CostPage::new(window, cx).into()
 }

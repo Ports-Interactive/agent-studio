@@ -1,6 +1,6 @@
 //! DesktopNotifications.svelte: whether this computer shows alerts for chats, and with the chime. The
 //! app keeps both and shows a test as it shows any alert (the core's notifications.rs).
-use super::parts::{actions, alert, checkbox_line, state, status, then};
+use super::parts::{actions, alert, checkbox_line, first, state, status, then};
 use crate::{
     model::{HasModel, new_id},
     ui::{Button, Kind, card, checkbox},
@@ -45,13 +45,16 @@ impl Notifications {
             })
             .detach();
             let rounds = cx.spawn(async move |card, cx| {
-                while card
-                    .update(cx, |card: &mut Self, cx| card.refresh(cx))
-                    .is_ok()
-                {
+                loop {
                     cx.background_executor().timer(AGAIN).await;
+                    let again = card.update(cx, |card: &mut Self, cx| card.refresh(cx));
+                    if again.is_err() {
+                        break;
+                    }
                 }
             });
+            let read = Self::read(cx);
+            first(cx, read, |card, read, _| card.take(0, read));
             Self {
                 settings: None,
                 busy: false,
@@ -63,25 +66,31 @@ impl Notifications {
         })
     }
 
+    fn read(cx: &App) -> impl Future<Output = Result<Settings, String>> + use<> {
+        let client = &cx.model().client;
+        client.call("desktop_notification_settings", json!({}))
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
-        let revision = self.revision;
-        let client = &cx.model().client;
-        let read = client.call::<Settings>("desktop_notification_settings", json!({}));
-        then(cx, read, move |card, read, _| {
-            if card.busy || card.revision != revision {
-                return;
+        let (read, revision) = (Self::read(cx), self.revision);
+        then(cx, read, move |card, read, _| card.take(revision, read));
+    }
+
+    /// Takes a reading begun at `revision`.
+    fn take(&mut self, revision: u64, read: Result<Settings, String>) {
+        if self.busy || self.revision != revision {
+            return;
+        }
+        match read {
+            Ok(settings) => {
+                self.settings = Some(settings);
+                self.error = None;
             }
-            match read {
-                Ok(settings) => {
-                    card.settings = Some(settings);
-                    card.error = None;
-                }
-                Err(error) => card.error = Some(error.into()),
-            }
-        });
+            Err(error) => self.error = Some(error.into()),
+        }
     }
 
     fn begin(&mut self, cx: &mut Context<Self>) {

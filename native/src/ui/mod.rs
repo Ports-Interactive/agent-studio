@@ -309,12 +309,17 @@ impl Element for Measured {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         _: &mut (),
         _: &mut (),
         window: &mut Window,
         cx: &mut App,
     ) {
+        // Of a frame that kept it as it was drawn before too (testing.rs).
+        #[cfg(any(test, feature = "pictures"))]
+        window.record_debug_bounds(self.name.to_string(), bounds);
+        #[cfg(not(any(test, feature = "pictures")))]
+        let _ = bounds;
         self.child.paint(window, cx);
     }
 }

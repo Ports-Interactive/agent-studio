@@ -20,6 +20,7 @@ float4 to_device_position_transformed(float2 unit_vertex, Bounds_ScaledPixels bo
 
 float2 to_tile_position(float2 unit_vertex, AtlasTile tile,
                         constant Size_DevicePixels *atlas_size);
+float4 to_tile_middles(AtlasTile tile, constant Size_DevicePixels *atlas_size);
 float4 distance_from_clip_rect_transformed(float2 unit_vertex, Bounds_ScaledPixels bounds,
                                Bounds_ScaledPixels clip_bounds, TransformationMatrix transformation);
 
@@ -667,6 +668,7 @@ fragment float4 underline_fragment(UnderlineFragmentInput input [[stage_in]],
 struct MonochromeSpriteFragmentInput {
   float4 position [[position]];
   float2 tile_position;
+  float4 tile_middles [[flat]];
   float4 color [[flat]];
   float4 clip_distance;
 };
@@ -689,6 +691,7 @@ vertex MonochromeSpriteFragmentInput monochrome_sprite_vertex(
   return MonochromeSpriteFragmentInput{
       device_position,
       tile_position,
+      to_tile_middles(sprite.tile, atlas_size),
       color,
       {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
 }
@@ -703,8 +706,9 @@ fragment float4 monochrome_sprite_fragment(
 
   constexpr sampler atlas_texture_sampler(mag_filter::linear,
                                           min_filter::linear);
-  float4 sample =
-      atlas_texture.sample(atlas_texture_sampler, input.tile_position);
+  float2 texel =
+      clamp(input.tile_position, input.tile_middles.xy, input.tile_middles.zw);
+  float4 sample = atlas_texture.sample(atlas_texture_sampler, texel);
   float4 color = input.color;
   color.a *= sample.a;
   return color;
@@ -1143,6 +1147,15 @@ float2 to_tile_position(float2 unit_vertex, AtlasTile tile,
   float2 tile_size = float2(tile.bounds.size.width, tile.bounds.size.height);
   return (tile_origin + unit_vertex * tile_size) /
          float2((float)atlas_size->width, (float)atlas_size->height);
+}
+
+// The middles of a tile's first and last texels. Past them a sample is mixed with the tile beside it,
+// which the edge of a sprite that is turned or scaled would show.
+float4 to_tile_middles(AtlasTile tile, constant Size_DevicePixels *atlas_size) {
+  float2 tile_origin = float2(tile.bounds.origin.x, tile.bounds.origin.y);
+  float2 tile_size = float2(tile.bounds.size.width, tile.bounds.size.height);
+  float2 size = float2((float)atlas_size->width, (float)atlas_size->height);
+  return float4((tile_origin + 0.5) / size, (tile_origin + tile_size - 0.5) / size);
 }
 
 // Selects corner radius based on quadrant.

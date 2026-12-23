@@ -8,6 +8,7 @@ mod direct_manipulation;
 mod direct_write;
 mod dispatcher;
 mod display;
+mod dropped;
 mod events;
 mod graphics;
 mod keyboard;

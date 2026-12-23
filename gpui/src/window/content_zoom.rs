@@ -105,6 +105,13 @@ pub(crate) fn input(event: PlatformInput, zoom: f32) -> PlatformInput {
                 position: at(place),
                 paths,
             },
+            FileDropEvent::Offered {
+                position: place,
+                offer,
+            } => FileDropEvent::Offered {
+                position: at(place),
+                offer,
+            },
             FileDropEvent::Pending { position: place } => FileDropEvent::Pending {
                 position: at(place),
             },

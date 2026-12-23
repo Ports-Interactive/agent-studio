@@ -27,6 +27,7 @@ use crate::{
     TooltipId, TouchPhase, Visibility, Window, WindowControlArea, point, px, size,
     util::uses_browser_layout,
 };
+use crate::{ExternalImages, ExternalPaths, ExternalText};
 use gpui_util::{ResultExt, collections::FxHashMap};
 use refineable::Refineable;
 use smallvec::SmallVec;
@@ -3080,6 +3081,34 @@ impl Interactivity {
         let can_drop_predicate = mem::take(&mut self.can_drop_predicate);
 
         if !drop_listeners.is_empty() {
+            let drop_types: SmallVec<[TypeId; 2]> =
+                drop_listeners.iter().map(|(of, _)| *of).collect();
+            let can_drop_predicate: Option<Rc<CanDropPredicate>> = can_drop_predicate.map(Rc::new);
+            // What another program drags is told whether it can be dropped here as a page tells it:
+            // by preventing what else a move does.
+            window.on_mouse_event({
+                let (hitbox, can_drop_predicate) = (hitbox.clone(), can_drop_predicate.clone());
+                move |_: &MouseMoveEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) {
+                        return;
+                    }
+                    let Some(drag) = cx.active_drag.as_ref() else {
+                        return;
+                    };
+                    let value = drag.value.clone();
+                    let external = value.is::<ExternalPaths>()
+                        || value.is::<ExternalText>()
+                        || value.is::<ExternalImages>();
+                    if external
+                        && drop_types.contains(&value.as_ref().type_id())
+                        && can_drop_predicate
+                            .as_ref()
+                            .is_none_or(|can| can(value.as_ref(), window, cx))
+                    {
+                        window.prevent_default();
+                    }
+                }
+            });
             let hitbox = hitbox.clone();
             window.on_mouse_event({
                 move |_: &MouseUpEvent, phase, window, cx| {
@@ -3104,6 +3133,10 @@ impl Interactivity {
                                     listener(drag.value.as_ref(), window, cx);
                                     window.refresh();
                                     cx.stop_propagation();
+                                } else {
+                                    // What lies around it may take it.
+                                    cx.active_drag = Some(drag);
+                                    break;
                                 }
                             }
                         }

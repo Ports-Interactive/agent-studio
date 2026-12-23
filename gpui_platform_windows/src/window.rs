@@ -1232,14 +1232,68 @@ impl accesskit::ActionHandler for A11yActionHandler {
 }
 
 #[implement(IDropTarget)]
-struct WindowsDragDropHandler(pub Rc<WindowsWindowInner>);
+struct WindowsDragDropHandler {
+    window: Rc<WindowsWindowInner>,
+    /// What is dragged over the window now is something it was told of.
+    carries: Cell<bool>,
+}
 
 impl WindowsDragDropHandler {
-    fn handle_drag_drop(&self, input: PlatformInput) {
-        if let Some(mut func) = self.0.state.callbacks.input.take() {
-            func(input);
-            self.0.state.callbacks.input.set(Some(func));
+    /// Tells the window, and answers whether something under the pointer would take what is dragged.
+    fn handle_drag_drop(&self, event: FileDropEvent) -> bool {
+        let Some(mut func) = self.window.state.callbacks.input.take() else {
+            return false;
+        };
+        let taken = func(PlatformInput::FileDrop(event)).default_prevented;
+        self.window.state.callbacks.input.set(Some(func));
+        taken
+    }
+
+    /// Where `point` of the screen lies in the window.
+    fn position(&self, mut point: POINT) -> Point<Pixels> {
+        unsafe { ScreenToClient(self.window.hwnd, &mut point) }
+            .ok()
+            .log_err();
+        let scale_factor = self.window.state.scale_factor.get();
+        logical_point(point.x as f32, point.y as f32, scale_factor)
+    }
+
+    /// The files that are dragged, if they are.
+    fn files(data: &IDataObject) -> Option<ExternalPaths> {
+        let config = FORMATETC {
+            cfFormat: CF_HDROP.0,
+            ptd: std::ptr::null_mut() as _,
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as _,
+        };
+        unsafe {
+            if data.QueryGetData(&config as _) != S_OK {
+                return None;
+            }
+            let mut idata = data.GetData(&config as _).log_err()?;
+            if idata.u.hGlobal.is_invalid() {
+                return None;
+            }
+            let hdrop = HDROP(idata.u.hGlobal.0);
+            let mut paths = SmallVec::<[PathBuf; 2]>::new();
+            with_file_names(hdrop, |file_name| {
+                if let Some(path) = PathBuf::from_str(&file_name).log_err() {
+                    paths.push(path);
+                }
+            });
+            ReleaseStgMedium(&mut idata);
+            Some(ExternalPaths(paths))
         }
+    }
+}
+
+/// What the pointer shows of a drag: whether what is under it takes what is dragged.
+fn drop_effect(taken: bool) -> DROPEFFECT {
+    if taken {
+        DROPEFFECT_COPY
+    } else {
+        DROPEFFECT_NONE
     }
 }
 
@@ -1252,52 +1306,21 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
         pt: &POINTL,
         pdweffect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
+        let idata_obj = pdataobj.ok()?;
+        let cursor_position = POINT { x: pt.x, y: pt.y };
+        let position = self.position(cursor_position);
+        let event = match WindowsDragDropHandler::files(idata_obj) {
+            Some(paths) => Some(FileDropEvent::Entered { position, paths }),
+            None => crate::dropped::offered(idata_obj)
+                .map(|offer| FileDropEvent::Offered { position, offer }),
+        };
+        self.carries.set(event.is_some());
+        let taken = event.is_some_and(|event| self.handle_drag_drop(event));
         unsafe {
-            let idata_obj = pdataobj.ok()?;
-            let config = FORMATETC {
-                cfFormat: CF_HDROP.0,
-                ptd: std::ptr::null_mut() as _,
-                dwAspect: DVASPECT_CONTENT.0,
-                lindex: -1,
-                tymed: TYMED_HGLOBAL.0 as _,
-            };
-            let cursor_position = POINT { x: pt.x, y: pt.y };
-            if idata_obj.QueryGetData(&config as _) == S_OK {
-                *pdweffect = DROPEFFECT_COPY;
-                let Some(mut idata) = idata_obj.GetData(&config as _).log_err() else {
-                    return Ok(());
-                };
-                if idata.u.hGlobal.is_invalid() {
-                    return Ok(());
-                }
-                let hdrop = HDROP(idata.u.hGlobal.0);
-                let mut paths = SmallVec::<[PathBuf; 2]>::new();
-                with_file_names(hdrop, |file_name| {
-                    if let Some(path) = PathBuf::from_str(&file_name).log_err() {
-                        paths.push(path);
-                    }
-                });
-                ReleaseStgMedium(&mut idata);
-                let mut cursor_position = cursor_position;
-                ScreenToClient(self.0.hwnd, &mut cursor_position)
-                    .ok()
-                    .log_err();
-                let scale_factor = self.0.state.scale_factor.get();
-                let input = PlatformInput::FileDrop(FileDropEvent::Entered {
-                    position: logical_point(
-                        cursor_position.x as f32,
-                        cursor_position.y as f32,
-                        scale_factor,
-                    ),
-                    paths: ExternalPaths(paths),
-                });
-                self.handle_drag_drop(input);
-            } else {
-                *pdweffect = DROPEFFECT_NONE;
-            }
-            self.0
+            *pdweffect = drop_effect(taken);
+            self.window
                 .drop_target_helper
-                .DragEnter(self.0.hwnd, idata_obj, &cursor_position, *pdweffect)
+                .DragEnter(self.window.hwnd, idata_obj, &cursor_position, *pdweffect)
                 .log_err();
         }
         Ok(())
@@ -1309,36 +1332,27 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
         pt: &POINTL,
         pdweffect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
-        let mut cursor_position = POINT { x: pt.x, y: pt.y };
+        let cursor_position = POINT { x: pt.x, y: pt.y };
+        let position = self.position(cursor_position);
+        let taken =
+            self.carries.get() && self.handle_drag_drop(FileDropEvent::Pending { position });
         unsafe {
-            *pdweffect = DROPEFFECT_COPY;
-            self.0
+            *pdweffect = drop_effect(taken);
+            self.window
                 .drop_target_helper
                 .DragOver(&cursor_position, *pdweffect)
                 .log_err();
-            ScreenToClient(self.0.hwnd, &mut cursor_position)
-                .ok()
-                .log_err();
         }
-        let scale_factor = self.0.state.scale_factor.get();
-        let input = PlatformInput::FileDrop(FileDropEvent::Pending {
-            position: logical_point(
-                cursor_position.x as f32,
-                cursor_position.y as f32,
-                scale_factor,
-            ),
-        });
-        self.handle_drag_drop(input);
-
         Ok(())
     }
 
     fn DragLeave(&self) -> windows::core::Result<()> {
         unsafe {
-            self.0.drop_target_helper.DragLeave().log_err();
+            self.window.drop_target_helper.DragLeave().log_err();
         }
-        let input = PlatformInput::FileDrop(FileDropEvent::Exited);
-        self.handle_drag_drop(input);
+        if self.carries.replace(false) {
+            self.handle_drag_drop(FileDropEvent::Exited);
+        }
 
         Ok(())
     }
@@ -1351,26 +1365,26 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
         pdweffect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
         let idata_obj = pdataobj.ok()?;
-        let mut cursor_position = POINT { x: pt.x, y: pt.y };
+        let cursor_position = POINT { x: pt.x, y: pt.y };
+        // Nothing is dropped where the last move showed that nothing takes it.
+        let carries = self.carries.replace(false);
         unsafe {
-            *pdweffect = DROPEFFECT_COPY;
-            self.0
+            *pdweffect = drop_effect(carries);
+            self.window
                 .drop_target_helper
                 .Drop(idata_obj, &cursor_position, *pdweffect)
                 .log_err();
-            ScreenToClient(self.0.hwnd, &mut cursor_position)
-                .ok()
-                .log_err();
         }
-        let scale_factor = self.0.state.scale_factor.get();
-        let input = PlatformInput::FileDrop(FileDropEvent::Submit {
-            position: logical_point(
-                cursor_position.x as f32,
-                cursor_position.y as f32,
-                scale_factor,
-            ),
-        });
-        self.handle_drag_drop(input);
+        if !carries {
+            return Ok(());
+        }
+        let position = self.position(cursor_position);
+        if WindowsDragDropHandler::files(idata_obj).is_none()
+            && let Some(offer) = crate::dropped::dropped_images(idata_obj)
+        {
+            self.handle_drag_drop(FileDropEvent::Offered { position, offer });
+        }
+        self.handle_drag_drop(FileDropEvent::Submit { position });
 
         Ok(())
     }
@@ -1605,7 +1619,10 @@ fn get_module_handle() -> HMODULE {
 
 fn register_drag_drop(window: &Rc<WindowsWindowInner>) -> Result<()> {
     let window_handle = window.hwnd;
-    let handler = WindowsDragDropHandler(window.clone());
+    let handler = WindowsDragDropHandler {
+        window: window.clone(),
+        carries: Cell::new(false),
+    };
     // The lifetime of `IDropTarget` is handled by Windows, it won't release until
     // we call `RevokeDragDrop`.
     // So, it's safe to drop it here.

@@ -109,6 +109,7 @@ use accesskit::{Action, NodeId, TreeUpdate};
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -120,6 +121,36 @@ pub(crate) const ROOT_NODE_ID: NodeId = NodeId(0);
 /// A listener for an accessibility action on a specific node.
 pub(crate) type A11yActionListener =
     Box<dyn FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static>;
+
+/// What a view told in the frame it was drawn in, by which a later frame that reuses what it drew
+/// tells it again: a tree holds every node of the window, so one left out would be gone.
+pub(crate) struct ViewNodes {
+    /// The frame it was told in, counting those with accessibility active.
+    frame: u64,
+    /// Its nodes among that frame's.
+    nodes: Range<usize>,
+    /// Those of them that are children of the node the view lies in.
+    children: SmallVec<[NodeId; 4]>,
+}
+
+/// Where the nodes of a view begin, while it is drawn.
+pub(crate) struct ViewNodesStart {
+    nodes: usize,
+    children: usize,
+}
+
+/// What the last frame told, kept for the views the next one reuses.
+#[derive(Default)]
+struct LastFrame {
+    nodes: Vec<(NodeId, accesskit::Node)>,
+    focus: Option<NodeId>,
+    active_descendant: Option<NodeId>,
+    focus_ids: FxHashMap<NodeId, FocusId>,
+    node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
+    action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
+    #[cfg(debug_assertions)]
+    node_info: FxHashMap<NodeId, debug::NodeDebugInfo>,
+}
 
 /// Per-window accessibility state.
 ///
@@ -147,10 +178,15 @@ pub(crate) struct A11y {
     /// At the end of the frame, we re-call [`Self::sync_active_flag`] to
     /// determine whether we should actually send the finished [`TreeUpdate`].
     active_this_frame: bool,
+    /// What is told now lies within something disabled (`Window::with_a11y_disabled`).
+    pub(crate) within_disabled: bool,
     pub(crate) nodes: A11yNodeBuilder,
     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
     pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
+    /// How many frames began with accessibility active.
+    frame: u64,
+    last: LastFrame,
     /// The window's title, used to label the root node so assistive
     /// technology can tell windows apart.
     window_title: Option<SharedString>,
@@ -165,6 +201,32 @@ pub(crate) struct A11y {
     pub(crate) view_type_names: FxHashMap<EntityId, &'static str>,
 }
 
+/// What was told before a prepaint that may be discarded.
+pub(crate) struct ToldBefore {
+    start: ViewNodesStart,
+    focus: Option<NodeId>,
+    active_descendant: Option<NodeId>,
+}
+
+impl ViewNodes {
+    /// These, which were told again with those of the view around them: `from`, which are `to` now.
+    /// None where not all of those were.
+    pub(crate) fn told_with(&self, from: &Range<usize>, to: &Self) -> Option<Self> {
+        let is_whole = from.len() == to.nodes.len();
+        let is_within = from.start <= self.nodes.start && self.nodes.end <= from.end;
+        let moved = |at: usize| at - from.start + to.nodes.start;
+        (is_whole && is_within).then(|| Self {
+            frame: to.frame,
+            nodes: moved(self.nodes.start)..moved(self.nodes.end),
+            children: self.children.clone(),
+        })
+    }
+
+    pub(crate) fn nodes(&self) -> Range<usize> {
+        self.nodes.clone()
+    }
+}
+
 impl A11y {
     pub(crate) fn new(
         active_flag: Arc<AtomicBool>,
@@ -175,10 +237,13 @@ impl A11y {
             force_disabled,
             active_flag,
             active_this_frame: false,
+            within_disabled: false,
             nodes: A11yNodeBuilder::new(),
             focus_ids: FxHashMap::default(),
             node_bounds: FxHashMap::default(),
             action_listeners: FxHashMap::default(),
+            frame: 0,
+            last: LastFrame::default(),
             window_title,
             last_focus_without_node: None,
             debug: debug::A11yDebug::default(),
@@ -275,10 +340,118 @@ impl A11y {
 
     /// Clear per-frame state and push the root node to start a new frame.
     pub(crate) fn begin_frame(&mut self) {
-        self.focus_ids.clear();
-        self.node_bounds.clear();
-        self.action_listeners.clear();
+        self.frame += 1;
+        self.last = LastFrame {
+            nodes: std::mem::take(&mut self.nodes.told),
+            focus: self.nodes.focus,
+            active_descendant: self.nodes.active_descendant,
+            focus_ids: std::mem::take(&mut self.focus_ids),
+            node_bounds: std::mem::take(&mut self.node_bounds),
+            action_listeners: std::mem::take(&mut self.action_listeners),
+            #[cfg(debug_assertions)]
+            node_info: std::mem::take(&mut self.nodes.node_info),
+        };
         self.nodes.begin_frame(self.window_title.as_ref());
+    }
+
+    /// Notes where the nodes of a view about to be drawn begin.
+    pub(crate) fn begin_view(&self) -> Option<ViewNodesStart> {
+        self.is_active().then(|| ViewNodesStart {
+            nodes: self.nodes.all_nodes.len(),
+            children: self
+                .nodes
+                .nodes_stack
+                .last()
+                .map_or(0, |node| node.children().len()),
+        })
+    }
+
+    /// The nodes of the view that was drawn since `start`.
+    pub(crate) fn end_view(&self, start: Option<ViewNodesStart>) -> Option<ViewNodes> {
+        let start = start?;
+        let parent = self.nodes.nodes_stack.last();
+        let children = parent.map_or(&[][..], |node| &node.children()[start.children..]);
+        Some(ViewNodes {
+            frame: self.frame,
+            nodes: start.nodes..self.nodes.all_nodes.len(),
+            children: children.iter().copied().collect(),
+        })
+    }
+
+    /// Notes what was told so far, before a prepaint that may be discarded.
+    pub(crate) fn told_before(&self) -> Option<ToldBefore> {
+        self.begin_view().map(|start| ToldBefore {
+            start,
+            focus: self.nodes.focus,
+            active_descendant: self.nodes.active_descendant,
+        })
+    }
+
+    /// Takes back what was told since `before`, as the prepaint that told it is discarded: what is
+    /// laid out in its place tells it anew.
+    pub(crate) fn take_back(&mut self, before: Option<ToldBefore>) {
+        let Some(before) = before else { return };
+        for (id, _) in self.nodes.all_nodes.drain(before.start.nodes..) {
+            self.nodes.seen_ids.remove(&id);
+            self.focus_ids.remove(&id);
+            self.node_bounds.remove(&id);
+            #[cfg(debug_assertions)]
+            self.nodes.node_info.remove(&id);
+        }
+        if let Some(parent) = self.nodes.nodes_stack.last_mut() {
+            let children = parent.children()[..before.start.children].to_vec();
+            parent.set_children(children);
+        }
+        self.nodes.focus = before.focus;
+        self.nodes.active_descendant = before.active_descendant;
+    }
+
+    /// Whether a view that told `nodes` can be reused: they are still here to be told again, or
+    /// nobody listens.
+    pub(crate) fn can_retell(&self, nodes: Option<&ViewNodes>) -> bool {
+        !self.is_active() || nodes.is_some_and(|nodes| nodes.frame + 1 == self.frame)
+    }
+
+    /// Tells again what a view that is reused told in the last frame. Focus moving draws every view
+    /// anew, so what of it had the focus still has it.
+    pub(crate) fn retell(&mut self, view: Option<ViewNodes>) -> Option<ViewNodes> {
+        if !self.is_active() {
+            return view;
+        }
+        let view = view?;
+        let start = self.begin_view();
+        for at in view.nodes {
+            let (id, node) = self.last.nodes[at].clone();
+            if !self.nodes.can_push(id) {
+                continue;
+            }
+            self.nodes.all_nodes.push((id, node));
+            if let Some(focus_id) = self.last.focus_ids.remove(&id) {
+                self.focus_ids.insert(id, focus_id);
+            }
+            if let Some(bounds) = self.last.node_bounds.remove(&id) {
+                self.node_bounds.insert(id, bounds);
+            }
+            if let Some(listeners) = self.last.action_listeners.remove(&id) {
+                self.action_listeners.insert(id, listeners);
+            }
+            #[cfg(debug_assertions)]
+            if let Some(info) = self.last.node_info.remove(&id) {
+                self.nodes.node_info.insert(id, info);
+            }
+            if self.last.focus == Some(id) {
+                self.nodes.focus = Some(id);
+            }
+            if self.last.active_descendant == Some(id) {
+                self.nodes.active_descendant = Some(id);
+            }
+        }
+        if let Some(parent) = self.nodes.nodes_stack.last_mut() {
+            for child in view.children {
+                parent.push_child(child);
+            }
+        }
+        self.end_view(start)
     }
 
     /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter.
@@ -376,6 +549,8 @@ pub(crate) struct A11yNodeBuilder {
     /// This is the exact type required by accesskit, so we can't just make it a
     /// `FxHashMap<NodeId, Node>` to remove the need for `seen_ids`
     all_nodes: Vec<(NodeId, accesskit::Node)>,
+    /// The nodes of the frame that ended last, but the root's.
+    told: Vec<(NodeId, accesskit::Node)>,
     seen_ids: FxHashSet<NodeId>,
     /// The node that GPUI considers focused. Note that this may be different to
     /// what is reported to accesskit - see [`Self::active_descendant`]
@@ -395,6 +570,7 @@ impl A11yNodeBuilder {
             ids_stack: SmallVec::new(),
             nodes_stack: SmallVec::new(),
             all_nodes: Vec::new(),
+            told: Vec::new(),
             seen_ids: FxHashSet::default(),
             focus: None,
             active_descendant: None,
@@ -556,6 +732,8 @@ impl A11yNodeBuilder {
             );
         }
 
+        self.told.clone_from(&self.all_nodes);
+
         // Pop remaining nodes (should just be the root).
         while !self.ids_stack.is_empty() {
             if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
@@ -646,6 +824,94 @@ mod tests {
 
     fn test_node() -> accesskit::Node {
         accesskit::Node::new(Role::GenericContainer)
+    }
+
+    /// The ids of a tree's nodes, each with its children's.
+    fn shape(update: &accesskit::TreeUpdate) -> Vec<(u64, Vec<u64>)> {
+        let mut shape: Vec<_> = update
+            .nodes
+            .iter()
+            .map(|(id, node)| (id.0, node.children().iter().map(|id| id.0).collect()))
+            .collect();
+        shape.sort();
+        shape
+    }
+
+    #[test]
+    fn test_a_reused_view_tells_again_what_it_told() {
+        let mut a11y = A11y::new(Arc::new(AtomicBool::new(true)), false, None);
+        a11y.sync_active_flag();
+        let (before, own, inner, after) = (NodeId(1), NodeId(2), NodeId(3), NodeId(4));
+        a11y.begin_frame();
+        a11y.nodes.push_leaf(before, test_node());
+        let start = a11y.begin_view();
+        a11y.nodes.push(own, test_node());
+        a11y.set_focusable(own, FocusId::default());
+        a11y.set_focus(own);
+        a11y.nodes.push_leaf(inner, test_node());
+        a11y.nodes.pop();
+        let mut view = a11y.end_view(start);
+        a11y.nodes.push_leaf(after, test_node());
+        let drawn = a11y.end_frame(Default::default());
+        assert_eq!(drawn.focus, own);
+
+        // However often it is reused, whatever is drawn before it.
+        for extra in 5..8 {
+            a11y.begin_frame();
+            assert!(a11y.can_retell(view.as_ref()));
+            a11y.nodes.push_leaf(NodeId(extra), test_node());
+            a11y.nodes.push_leaf(before, test_node());
+            view = a11y.retell(view);
+            a11y.nodes.push_leaf(after, test_node());
+            assert!(a11y.focus_ids.contains_key(&own));
+            let reused = a11y.end_frame(Default::default());
+            assert_eq!(reused.focus, own);
+            let mut expected = shape(&drawn);
+            expected.push((extra, vec![]));
+            expected[0].1 = vec![extra, 1, 2, 4];
+            assert_eq!(shape(&reused), expected);
+        }
+
+        // One that missed a frame is drawn again.
+        a11y.begin_frame();
+        a11y.end_frame(Default::default());
+        a11y.begin_frame();
+        assert!(!a11y.can_retell(view.as_ref()));
+        assert!(!a11y.can_retell(None));
+    }
+
+    #[test]
+    fn test_what_a_discarded_prepaint_told_is_taken_back() {
+        let mut a11y = A11y::new(Arc::new(AtomicBool::new(true)), false, None);
+        a11y.sync_active_flag();
+        a11y.begin_frame();
+        let (parent, kept, tried, within) = (NodeId(1), NodeId(2), NodeId(3), NodeId(4));
+        a11y.nodes.push(parent, test_node());
+        a11y.nodes.push_leaf(kept, test_node());
+        // Laid out twice, the first time to see how large it is.
+        for discarded in [true, false] {
+            let before = a11y.told_before();
+            a11y.nodes.push(tried, test_node());
+            a11y.set_focusable(tried, FocusId::default());
+            a11y.set_focus(tried);
+            a11y.nodes.push_leaf(within, test_node());
+            a11y.nodes.pop();
+            if discarded {
+                a11y.take_back(before);
+                assert!(a11y.focus_ids.is_empty() && !a11y.nodes.has_node(within));
+            }
+        }
+        a11y.nodes.pop();
+        let update = a11y.end_frame(Default::default());
+        assert_eq!(update.focus, tried);
+        let expected = [
+            (0, vec![1]),
+            (1, vec![2, 3]),
+            (2, vec![]),
+            (3, vec![4]),
+            (4, vec![]),
+        ];
+        assert_eq!(shape(&update), expected);
     }
 
     fn new_builder() -> A11yNodeBuilder {

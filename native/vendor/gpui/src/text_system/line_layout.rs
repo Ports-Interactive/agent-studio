@@ -1,4 +1,7 @@
-use crate::{FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, point, px};
+use crate::{
+    FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, point, px,
+    util::uses_browser_layout,
+};
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use itertools::Itertools;
 use smallvec::SmallVec;
@@ -9,12 +12,23 @@ use std::{
     hash::{Hash, Hasher},
     ops::Range,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
 };
 
 use super::LineWrapper;
+
+/// How much narrower than its text a line's room may be and still show it whole: layout keeps
+/// lengths in fractions of a pixel, so text can come back a hair short of the width it measured, and
+/// up to a 64th of a device pixel with browser layout, which cuts them.
+pub(crate) fn line_slack() -> Pixels {
+    px(if uses_browser_layout() {
+        1.0 / 64.0
+    } else {
+        1.0 / 1024.0
+    })
+}
 
 /// A laid out and styled line of text
 #[derive(Default, Debug)]
@@ -386,6 +400,7 @@ impl LineLayout {
             glyph_ix: 0,
         };
         let mut last_boundary_x = px(0.);
+        let slack = line_slack();
         // Shaping can combine characters across a line break opportunity, so we ignore those
         // break opportunities that would separate them.
         let WrapScratch {
@@ -445,10 +460,15 @@ impl LineLayout {
                 current_segment = Some(start..end);
             }
 
+            // In a browser the spaces that end a line hang over it, and break none.
+            if byte == b' ' && uses_browser_layout() {
+                continue;
+            }
+
             let next_x = glyphs.peek().map_or(self.width, |(_, _, x)| *x);
             let width = next_x - last_boundary_x;
 
-            if width > wrap_width && boundary > last_boundary {
+            if width > wrap_width + slack && boundary > last_boundary {
                 // When used line_clamp, we should limit the number of lines.
                 if let Some(max_lines) = max_lines
                     && boundaries.len() >= max_lines.saturating_sub(1)
@@ -482,6 +502,9 @@ pub struct WrappedLineLayout {
 
     /// The width of the line, if it was wrapped
     pub wrap_width: Option<Pixels>,
+
+    /// How wide its widest piece is that no line break can part, once something asks.
+    pub(crate) least_width: OnceLock<Pixels>,
 }
 
 /// A boundary at which a line was wrapped
@@ -494,6 +517,35 @@ pub struct WrapBoundary {
 }
 
 impl WrappedLineLayout {
+    /// The least width that shows its `text` without parting a word: that of the widest piece
+    /// between two places where it may break. The spaces that end one hang over it.
+    pub(crate) fn least_width(&self, text: &str) -> Pixels {
+        *self.least_width.get_or_init(|| {
+            let layout = &self.unwrapped_layout;
+            let mut breaks = LineWrapper::break_indices(text).peekable();
+            let mut glyphs = layout
+                .runs
+                .iter()
+                .flat_map(|run| run.glyphs.iter())
+                .peekable();
+            let (mut widest, mut start, mut end) = (px(0.), px(0.), px(0.));
+            while let Some(glyph) = glyphs.next() {
+                let mut begins = false;
+                while breaks.next_if(|at| *at <= glyph.index).is_some() {
+                    begins = true;
+                }
+                if begins {
+                    widest = widest.max(end - start);
+                    (start, end) = (glyph.position.x, glyph.position.x);
+                }
+                if text.as_bytes().get(glyph.index) != Some(&b' ') {
+                    end = glyphs.peek().map_or(layout.width, |next| next.position.x);
+                }
+            }
+            widest.max(end - start)
+        })
+    }
+
     /// The length of the underlying text, in utf8 bytes.
     pub fn len(&self) -> usize {
         self.unwrapped_layout.len
@@ -703,6 +755,27 @@ pub(crate) struct LineLayoutIndex {
     wrapped_lines_index: usize,
 }
 
+impl LineLayoutIndex {
+    /// Where this is among the lines of another frame, in which what was at `from` is at `to`. Lines
+    /// shaped before a font was added were not taken over.
+    pub(crate) fn moved(&self, from: &Self, to: &Self) -> Self {
+        if from.font_generation != to.font_generation {
+            return to.clone();
+        }
+        Self {
+            font_generation: to.font_generation,
+            lines_index: self.lines_index - from.lines_index + to.lines_index,
+            wrapped_lines_index: self.wrapped_lines_index - from.wrapped_lines_index
+                + to.wrapped_lines_index,
+        }
+    }
+
+    pub(crate) fn is_before(&self, other: &Self) -> bool {
+        self.lines_index <= other.lines_index
+            && self.wrapped_lines_index <= other.wrapped_lines_index
+    }
+}
+
 impl LineLayoutCache {
     pub fn new(
         platform_text_system: Arc<dyn PlatformTextSystem>,
@@ -850,6 +923,7 @@ impl LineLayoutCache {
                 unwrapped_layout,
                 wrap_boundaries,
                 wrap_width,
+                least_width: OnceLock::new(),
             });
             let key = Arc::new(CacheKey {
                 text,
@@ -909,9 +983,21 @@ impl LineLayoutCache {
             layout
         } else {
             let text = SharedString::from(text);
+            // An empty run names the font of a line whose first letter comes from another.
+            let (own, shaped) = match runs {
+                [own, runs @ ..] if own.len == 0 => (Some(own), runs),
+                runs => (runs.first().filter(|_| uses_browser_layout()), runs),
+            };
             let mut layout = self
                 .platform_text_system
-                .layout_line(&text, font_size, runs);
+                .layout_line(&text, font_size, shaped);
+            if let Some(own) = own {
+                // In a browser a line stands on its own font: one that lends it a sign it lacks
+                // changes neither its height nor where its letters stand.
+                let metrics = self.platform_text_system.font_metrics(own.font_id);
+                layout.ascent = metrics.ascent(font_size);
+                layout.descent = metrics.descent(font_size).abs();
+            }
 
             if let Some(force_width) = force_width {
                 apply_force_width_to_layout(&mut layout, force_width);
@@ -1066,7 +1152,10 @@ impl AsCacheKeyRef for CacheKeyRef<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{GlyphId, NoopTextSystem, TextRun, TextSystem, WindowTextSystem, font};
+    use crate::{
+        GlyphId, NoopTextSystem, TextRun, TextSystem, WindowTextSystem, font,
+        text_system::font_resolution_tests::CountingTextSystem,
+    };
 
     #[test]
     fn shape_line_shares_its_text_with_the_layout_cache() {
@@ -1246,6 +1335,130 @@ mod tests {
                 "{text:?}",
             );
         }
+    }
+
+    #[test]
+    fn test_a_line_stands_on_its_own_font_in_browser_layout() {
+        let platform = Arc::new(CountingTextSystem::new(500));
+        let text_system = WindowTextSystem::new(Arc::new(TextSystem::new(platform)));
+        let stands = |text: &'static str| {
+            let run = TextRun {
+                len: text.len(),
+                font: font("Arial"),
+                ..Default::default()
+            };
+            let line = text_system.shape_line(text.into(), px(15.), &[run], None);
+            (line.ascent, line.descent)
+        };
+        // What the platform says of the line, whose letters another font may have lent.
+        let given = stands("lent");
+        crate::use_browser_layout();
+        let own = stands("own");
+        let metrics = text_system.font_metrics(text_system.resolve_font(&font("Arial")));
+        assert_ne!(own, given);
+        assert_eq!(own.0, metrics.ascent(px(15.)));
+        assert_eq!(own.1, metrics.descent(px(15.)).abs());
+    }
+
+    #[test]
+    fn test_letters_come_from_the_fonts_an_app_names() {
+        let platform = Arc::new(CountingTextSystem::new(0));
+        let system = Arc::new(TextSystem::new(platform.clone()));
+        // Every font it is asked for is another one.
+        let fonts = ["Own", "Signs"].map(|family| {
+            let id = system.resolve_font(&font(family));
+            platform.add_fonts(Vec::new()).unwrap();
+            id
+        });
+        assert_ne!(fonts[0], fonts[1]);
+        system.set_letter_fonts(|text, own, system, run| {
+            // What it shapes to find out is not asked of it again.
+            system.layout_line(
+                "→",
+                px(10.),
+                &[TextRun {
+                    len: 3,
+                    font: own.clone(),
+                    ..Default::default()
+                }],
+                None,
+            );
+            for (at, letter) in text.char_indices() {
+                let len = letter.len_utf8();
+                debug_assert!(text.is_char_boundary(at + len));
+                run(
+                    len,
+                    if letter.is_ascii() {
+                        own.clone()
+                    } else {
+                        font("Signs")
+                    },
+                );
+            }
+        });
+        let text_system = WindowTextSystem::new(system);
+        let runs = |text: &'static str, lens: &[usize]| {
+            let runs: Vec<_> = lens
+                .iter()
+                .map(|len| TextRun {
+                    len: *len,
+                    font: font("Own"),
+                    ..Default::default()
+                })
+                .collect();
+            let runs = text_system.font_runs(text, &runs);
+            runs.iter()
+                .map(|run| (run.len, run.font_id))
+                .collect::<Vec<_>>()
+        };
+        let [own, signs] = fonts;
+        assert_eq!(runs("plain", &[5]), [(5, own)]);
+        assert_eq!(runs("a → b", &[2, 5]), [(2, own), (3, signs), (2, own)]);
+        assert_eq!(runs("→ b", &[5]), [(0, own), (3, signs), (2, own)]);
+    }
+
+    #[test]
+    fn test_spaces_hang_over_the_end_of_a_line_in_browser_layout() {
+        let text = "ab  cd ef";
+        let mut layout = make_layout(
+            (0..text.len())
+                .map(|index| glyph_at(index as f32 * 10., index))
+                .collect(),
+        );
+        layout.width = px(90.);
+        layout.len = text.len();
+        let breaks = |width: f32| {
+            let mut scratch = WrapScratch::default();
+            let breaks = layout.compute_wrap_boundaries(text, px(width), None, &mut scratch);
+            breaks.iter().map(|at| at.glyph_ix).collect::<Vec<_>>()
+        };
+        assert_eq!(breaks(20.), [2, 4, 6, 7]);
+        crate::use_browser_layout();
+        // Two letters fill a line of twenty, whatever follows them.
+        assert_eq!(breaks(20.), [4, 7]);
+        assert_eq!(breaks(60.), [7]);
+    }
+
+    #[test]
+    fn test_the_least_width_is_that_of_the_longest_word() {
+        let least = |text: &str| {
+            let mut layout = make_layout(
+                (0..text.len())
+                    .map(|index| glyph_at(index as f32 * 10., index))
+                    .collect(),
+            );
+            layout.width = px(text.len() as f32 * 10.);
+            layout.len = text.len();
+            let line = WrappedLineLayout {
+                unwrapped_layout: Arc::new(layout),
+                ..Default::default()
+            };
+            line.least_width(text)
+        };
+        assert_eq!(least(""), px(0.));
+        assert_eq!(least("word"), px(40.));
+        assert_eq!(least("a longer word  "), px(60.));
+        assert_eq!(least("half-way there"), px(50.));
     }
 
     #[test]

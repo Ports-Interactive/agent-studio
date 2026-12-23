@@ -77,6 +77,9 @@ struct FontInfo {
     letter_spacing: f32,
     fallbacks: Option<IDWriteFontFallback>,
     font_collection: IDWriteFontCollection1,
+    /// Where a variable font stands on its axes for a weight between its named ones, or for an
+    /// optical size.
+    axes: Vec<DWRITE_FONT_AXIS_VALUE>,
 }
 
 pub(crate) struct DirectWriteTextSystem {
@@ -440,6 +443,10 @@ impl DirectWriteState {
             let res = maybe!({
                 let font_face_ref = unsafe { font.GetFontFaceReference(index).log_err()? };
                 let font_face = unsafe { font_face_ref.CreateFontFace().log_err()? };
+                let (font_face, axes) = unsafe { on_axes(&font_face, weight, features) }
+                    .log_err()
+                    .flatten()
+                    .unwrap_or((font_face, Vec::new()));
                 let direct_write_features =
                     unsafe { Self::generate_font_features(factory, features).log_err()? };
                 let fallbacks = fallbacks.as_ref().and_then(|fallbacks| {
@@ -454,6 +461,7 @@ impl DirectWriteState {
                     letter_spacing: features.letter_spacing(),
                     fallbacks,
                     font_collection: collection.clone(),
+                    axes,
                 };
                 Some(font_info)
             });
@@ -617,6 +625,7 @@ impl DirectWriteState {
                 };
                 layout.SetTypography(&font_info.features, text_range)?;
                 set_letter_spacing(&layout, font_info, font_size, text_range)?;
+                set_axes(&layout, font_info, text_range)?;
                 utf16_offset += current_text_utf16_length;
 
                 layout
@@ -656,6 +665,7 @@ impl DirectWriteState {
                 text_layout.SetFontStyle(font_info.font_face.GetStyle(), text_range)?;
                 text_layout.SetFontWeight(font_info.font_face.GetWeight(), text_range)?;
                 text_layout.SetTypography(&font_info.features, text_range)?;
+                set_axes(&text_layout, font_info, text_range)?;
 
                 break_ligatures = !break_ligatures;
             }
@@ -1708,6 +1718,50 @@ fn glyph_utf16_start_indices<'a>(
     glyph_utf16_starts
 }
 
+/// The face of a variable font at exactly `weight` and at the optical size `features` name, with
+/// where it stands on the font's axes, or nothing where `face`, the named one nearest to it, stands
+/// there already. DirectWrite lists the named weights of a variable font alone, where a browser
+/// draws every one between them.
+unsafe fn on_axes(
+    face: &IDWriteFontFace3,
+    weight: FontWeight,
+    features: &FontFeatures,
+) -> Result<Option<(IDWriteFontFace3, Vec<DWRITE_FONT_AXIS_VALUE>)>> {
+    // Windows had no variable fonts before its version 1809.
+    let Ok(face) = face.cast::<IDWriteFontFace5>() else {
+        return Ok(None);
+    };
+    unsafe {
+        if !face.HasVariations().as_bool() {
+            return Ok(None);
+        }
+        let mut axes =
+            vec![DWRITE_FONT_AXIS_VALUE::default(); face.GetFontAxisValueCount() as usize];
+        face.GetFontAxisValues(&mut axes)?;
+        let mut moves = false;
+        for axis in &mut axes {
+            let value = match axis.axisTag {
+                DWRITE_FONT_AXIS_TAG_WEIGHT => Some(weight.0),
+                DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE => features.optical_size(),
+                _ => None,
+            };
+            if let Some(value) = value.filter(|value| *value != axis.value) {
+                axis.value = value;
+                moves = true;
+            }
+        }
+        if !moves {
+            return Ok(None);
+        }
+        let exact = face
+            .GetFontResource()?
+            .CreateFontFace(DWRITE_FONT_SIMULATIONS_NONE, &axes)?;
+        // The axis ends somewhere: beyond that the named face is as good.
+        exact.GetFontAxisValues(&mut axes)?;
+        Ok(Some((exact.cast()?, axes)))
+    }
+}
+
 fn font_style_to_dwrite(style: FontStyle) -> DWRITE_FONT_STYLE {
     match style {
         FontStyle::Normal => DWRITE_FONT_STYLE_NORMAL,
@@ -1784,6 +1838,18 @@ fn set_letter_spacing(
             layout
                 .cast::<IDWriteTextLayout1>()?
                 .SetCharacterSpacing(0.0, after, 0.0, range)?
+        };
+    }
+    Ok(())
+}
+
+/// Sets a range at a weight between its font's named ones, or at an optical size.
+fn set_axes(layout: &IDWriteTextLayout, font: &FontInfo, range: DWRITE_TEXT_RANGE) -> Result<()> {
+    if !font.axes.is_empty() {
+        unsafe {
+            layout
+                .cast::<IDWriteTextLayout4>()?
+                .SetFontAxisValues(&font.axes, range)?
         };
     }
     Ok(())

@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Bounds, DevicePixels, Hsla, Pixels, PlatformTextSystem, Point, Result, SharedString, Size,
     StrikethroughStyle, TextRenderingMode, UnderlineStyle, px,
+    util::{cut_to_64th, uses_browser_layout},
 };
 use anyhow::Context as _;
 use core::fmt;
@@ -35,7 +36,7 @@ use std::{
     hash::{Hash, Hasher},
     ops::{Deref, DerefMut, Range},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -239,9 +240,14 @@ pub struct TextSystem {
     wrapper_pool: Mutex<FxHashMap<FontIdWithSize, Vec<CharWidthCache>>>,
     fallback_font_stack: SmallVec<[Font; 2]>,
     font_generation: Arc<AtomicUsize>,
+    letter_fonts: OnceLock<LetterFonts>,
     missing_glyph_reporter: Arc<MissingGlyphReporter>,
     missing_glyph_receiver: Mutex<Option<MissingGlyphReceiver>>,
 }
+
+/// Tells the fonts the letters of a text come from, which is set in the font given: each run of it
+/// by how long it is, and the font it comes from. The runs cover the text in its order.
+pub type LetterFonts = fn(&str, &Font, &WindowTextSystem, &mut dyn FnMut(usize, Font));
 
 #[derive(Clone)]
 enum CachedFont {
@@ -275,6 +281,7 @@ impl TextSystem {
                 font("Arial"), // macOS, Windows
             ],
             font_generation: Arc::default(),
+            letter_fonts: OnceLock::new(),
             missing_glyph_reporter: Arc::new(MissingGlyphReporter {
                 generation: missing_glyph_generation.clone(),
                 sender,
@@ -487,6 +494,16 @@ impl TextSystem {
         self.read_metrics(font_id, |metrics| metrics.descent(font_size))
     }
 
+    /// Has windows draw each letter with the font `fonts` tells, where the platform would choose
+    /// one for those a text's own font lacks, as an app that must look like a page needs it. It
+    /// is set once, before any text is drawn, and hears of texts that are more than ASCII alone.
+    /// A line stands on the font it was set in, whatever its letters come from.
+    pub fn set_letter_fonts(&self, fonts: LetterFonts) {
+        if self.letter_fonts.set(fonts).is_err() {
+            log::warn!("the fonts of letters were set twice");
+        }
+    }
+
     /// Get the recommended baseline offset for the given font and line height.
     pub fn baseline_offset(
         &self,
@@ -652,6 +669,9 @@ pub struct WindowTextSystem {
     line_layout_cache: LineLayoutCache,
     font_runs_buffer: Cell<Vec<FontRun>>,
     font_cache: RefCell<WindowFontCache>,
+    /// Set while the app tells the fonts of letters, which may shape some to find out.
+    asks_letter_fonts: Cell<bool>,
+    scale_factor: Cell<f32>,
     #[deref]
     text_system: Arc<TextSystem>,
 }
@@ -671,7 +691,60 @@ impl WindowTextSystem {
                 font_ids_by_font: FxHashMap::default(),
                 font_metrics: Vec::new(),
             }),
+            asks_letter_fonts: Cell::new(false),
+            scale_factor: Cell::new(1.0),
             text_system,
+        }
+    }
+
+    /// Tells how many device pixels one of the window's takes.
+    pub(crate) fn set_scale_factor(&self, scale_factor: f32) {
+        self.scale_factor.set(scale_factor);
+    }
+
+    /// How large letters of `font_size` are shaped: with [`use_browser_layout`](crate::use_browser_layout)
+    /// down to a 64th of a device pixel, the finest size of which browsers take a letter's width.
+    fn letter_size(&self, font_size: Pixels) -> Pixels {
+        if !uses_browser_layout() {
+            return font_size;
+        }
+        let scale_factor = self.scale_factor.get();
+        px(cut_to_64th(font_size.0 * scale_factor) / scale_factor)
+    }
+
+    /// Adds `text`, set in `font`, to the runs of a line, joined to the last of them if it may be
+    /// and has its font. An empty run stands in front of a line whose first letter comes from
+    /// another font than the one it was set in, which the line stands on.
+    fn push_font_runs(&self, font_runs: &mut Vec<FontRun>, text: &str, font: &Font, joins: bool) {
+        let own = self.resolve_font(font);
+        let mut joins = joins;
+        let mut push = |len: usize, font_id: FontId| {
+            if joins
+                && let Some(last) = font_runs.last_mut()
+                && last.font_id == font_id
+            {
+                last.len += len;
+            } else {
+                if font_runs.is_empty() && font_id != own {
+                    font_runs.push(FontRun {
+                        len: 0,
+                        font_id: own,
+                    });
+                }
+                font_runs.push(FontRun { len, font_id });
+            }
+            joins = true;
+        };
+        let letter_fonts = self.text_system.letter_fonts.get();
+        match letter_fonts.filter(|_| !text.is_ascii() && !self.asks_letter_fonts.get()) {
+            Some(letter_fonts) => {
+                self.asks_letter_fonts.set(true);
+                letter_fonts(text, font, self, &mut |len, font| {
+                    push(len, self.resolve_font(&font));
+                });
+                self.asks_letter_fonts.set(false);
+            }
+            None => push(text.len(), own),
         }
     }
 
@@ -833,6 +906,7 @@ impl WindowTextSystem {
         wrap_width: Option<Pixels>,
         line_clamp: Option<usize>,
     ) -> Result<SmallVec<[WrappedLine; 1]>> {
+        let font_size = self.letter_size(font_size);
         let mut runs = runs.iter().filter(|run| run.len > 0).cloned().peekable();
         let mut font_runs = self.font_runs_buffer.take();
 
@@ -872,18 +946,9 @@ impl WindowTextSystem {
                     true
                 };
 
-                let font_id = self.resolve_font(&run.font);
-                if let Some(font_run) = font_runs.last_mut()
-                    && font_id == font_run.font_id
-                    && !decoration_changed
-                {
-                    font_run.len += run_len_within_line;
-                } else {
-                    font_runs.push(FontRun {
-                        len: run_len_within_line,
-                        font_id,
-                    });
-                }
+                let from = run_start - line_start;
+                let run_text = &line_text[from..from + run_len_within_line];
+                self.push_font_runs(&mut font_runs, run_text, &run.font, !decoration_changed);
 
                 // Preserve the remainder of the run for the next line
                 run.len -= run_len_within_line;
@@ -972,7 +1037,8 @@ impl WindowTextSystem {
         Text: AsRef<str>,
         SharedString: From<Text>,
     {
-        let font_runs = self.font_runs(runs);
+        let font_size = self.letter_size(font_size);
+        let font_runs = self.font_runs(text.as_ref(), runs);
         let layout = self
             .line_layout_cache
             .layout_line(text, font_size, &font_runs, force_width);
@@ -980,7 +1046,8 @@ impl WindowTextSystem {
         layout
     }
 
-    fn font_runs(&self, runs: &[TextRun]) -> Vec<FontRun> {
+    fn font_runs(&self, text: &str, runs: &[TextRun]) -> Vec<FontRun> {
+        let mut run_start = 0;
         let mut last_run = None::<&TextRun>;
         let mut font_runs = self.font_runs_buffer.take();
         font_runs.clear();
@@ -999,13 +1066,14 @@ impl WindowTextSystem {
                 true
             };
 
-            let font_id = self.resolve_font(&run.font);
-            if let Some(font_run) = font_runs.last_mut()
-                && font_id == font_run.font_id
-                && !decoration_changed
-            {
-                font_run.len += run.len;
+            // Runs may reach past the text, which nothing is drawn of.
+            let end = (run_start + run.len).min(text.len());
+            let run_text = text.get(run_start.min(end)..end).unwrap_or_default();
+            run_start += run.len;
+            if run_text.len() == run.len {
+                self.push_font_runs(&mut font_runs, run_text, &run.font, !decoration_changed);
             } else {
+                let font_id = self.resolve_font(&run.font);
                 font_runs.push(FontRun {
                     len: run.len,
                     font_id,

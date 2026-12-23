@@ -40,6 +40,31 @@ new GPUI stays a rebase.
 | `NativeView::is_behind_blur` | Which pages a dialog covers | All |
 | Display colors | Colors as browsers show them on a display with an ICC profile | Windows |
 | `App::set_window_appearance` | The window's frame dark or light as the app is | Windows |
+| `TimedTransformation::following` | Marks that move through the poses of a CSS animation's keyframes without being drawn again | All |
+| Lines a hair short | Words whose box layout gave a hair less than they measured, as at some text sizes and zooms, keep to one line | All |
+| Kept views stay told | A cached view that is drawn from what it was goes on telling assistive technology its part: before, everything in it was gone to a screen reader | All |
+| Lengths down to a 64th | With `use_browser_layout`, a length, and where a box lies, is cut to a 64th of a device pixel as browsers cut it, and what lies just between two pixels goes to the further one: rounded to the nearest, lines and blocks drifted from 1.x's by a pixel further down a page | All |
+| Fractions of what is laid out by itself | Dialogs, popovers, cached views and what a container query makes begin where 1.x has them, rather than on a whole device pixel. What scrolls still goes by whole ones, as far as a browser scrolls it | All |
+| Lines end where a browser's do | One-line text ends after the last letter that leaves room for the ellipsis, and not up to 13 pixels before. A text cut after some lines is broken into them first, and the spaces that end a line hang over it | All |
+| Icons as large as they are laid out | From the device pixel nearest to their corner: one of 11 pixels takes 16 and a half at 150%, where it was a pixel smaller one way once its box was rounded | All |
+| Sprites keep to their own pixels | An icon of odd size showed a row of what lies beside it in the atlas once it was turned, as dashes over a picker's arrow. The edge of what is turned or scaled is drawn from its own | All |
+| Weights between the named ones | The wordmark's 650, for one: DirectWrite lists only the named weights of a variable font. The size letters are drawn for is set as well, of which 1.x's files of Source Serif have one | Windows |
+| Headless animations | The picture checks hold moments of the marks that the window moves by itself | All |
+| `Window::last_press_was_keyboard` | What has the keyboard shows it after a key alone, as `:focus-visible` does | All |
+| `TextSystem::set_letter_fonts` | The app says which font draws a letter its text's own lacks, as a page's order of fonts does. A line stands on its own font, and is higher only where another that lends it a letter needs it | All |
+| The least a text needs | With `use_browser_layout`, text that may break needs the width of its longest word, and not of its whole line | All |
+| Letters down to a 64th | With `use_browser_layout`, letters are shaped at their size cut to a 64th of a device pixel, of which browsers take their widths: at a larger size a long line ended up to a pixel further | All |
+| Discarded layouts untold | What is laid out only to see how it comes out (`Window::transact`) is not told to assistive technology twice | All |
+| Presses out of sight | Assistive technology presses a control that is scrolled out of sight, which a click at its place does not reach | All |
+| Hints and presses draw their own view | A tooltip or a press that comes or goes notifies the view it is in, where it refreshed the whole window | All |
+| Views are kept for what they read | `Entity::kept`, `cached_while`, `but_for`, `named`: a cached view is drawn again as an entity it read changes, can be as high as its contents, and is kept inside another that is drawn again | All |
+| A covered window draws nothing | The vsync thread looks whether other windows cover it, which Windows tells nobody, and asks it for no frame until it is uncovered | Windows |
+| `aria_live` | Assistive technology tells what changed in an element wherever the user is, as the count of chats that wait | All |
+| Alerts are live | What comes in a `Role::Alert` is read out by itself, as ARIA has it: to AccessKit a role alone says nothing of that. A status is only where it asks for it (`aria_live`), since one that scrolls into view again is no news | All |
+| `Window::drawn_texts` | Tests hold what a frame drew beside what it told assistive technology | All |
+| What cannot be used says so | `aria_disabled` on an element, and `Window::with_a11y_disabled` around those that have no such state of their own, as Kit's text fields: assistive technology took them for usable | All |
+| Text and a page's pictures are dropped | `ExternalText` and `ExternalImages` beside the files another program drags, the pictures read as they are dropped, and a pointer that shows whether what lies under it takes what is dragged: a drop target answers a move as a page's does, by `prevent_default`. What is dragged is taken after a key as well, which kept every target from it | All; Windows tells of them |
+| Marks that move are drawn alone | What the scene's animations move in is drawn and presented alone while nothing else changes; `Window::moving_part_differs` compares it with all of it drawn | Windows |
 
 The two changes "from GPUI after 0.3.0" are GPUI's own, taken ahead of its next release: they fall
 away in a rebase onto it.
@@ -63,9 +88,10 @@ cargo +1.100.1 test -p gpui_renderer_wgpu --lib --features test-support
 `test_clipboard` writes to the clipboard of whoever runs it. What the changes look like is checked
 by `native/pictures`, and what web pages do by `scripts/native-web-smoke.mjs`.
 
-Last run on 2026-12-22, on Windows: 593 tests of the first line and 69 of the second pass. The
+Last run on 2026-12-23, on Windows: 605 tests of the first line and 69 of the second pass. The
 Apple crates were checked and linted for macOS, and their shaders run as C++ beside the other
-renderers' pictures, but no Mac has built or run them, and iOS was not compiled.
+renderers' pictures, all but the last change to them (a sprite's own pixels), but no Mac has built or
+run them, and iOS was not compiled.
 
 ## Moving to a new GPUI
 

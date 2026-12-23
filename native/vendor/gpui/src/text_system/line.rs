@@ -149,6 +149,7 @@ impl ShapedLine {
             align_width,
             &self.decoration_runs,
             &[],
+            &[],
             window,
             &mut paint_underline,
         )
@@ -174,6 +175,7 @@ impl ShapedLine {
             align,
             align_width,
             &self.decoration_runs,
+            &[],
             &[],
             window,
         )?;
@@ -403,6 +405,7 @@ impl LineLayout {
             align_width,
             decoration_runs,
             &[],
+            &[],
             window,
             &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
         )
@@ -434,6 +437,7 @@ impl LineLayout {
             align_width,
             decoration_runs,
             &[],
+            &[],
             window,
         )
     }
@@ -454,6 +458,23 @@ impl WrappedLine {
     /// The length of the underlying, unwrapped layout, in utf-8 bytes.
     pub fn len(&self) -> usize {
         self.layout.len()
+    }
+
+    /// Where each line ends that another one follows. In a browser that is where its
+    /// words do: the spaces after them, which hang over it, would push centered words aside.
+    fn line_ends(&self) -> SmallVec<[Pixels; 1]> {
+        let layout = &self.layout.unwrapped_layout;
+        let ends = self.layout.wrap_boundaries.iter().map(|boundary| {
+            let next = &layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix];
+            let line = self.text.get(..next.index).unwrap_or_default();
+            let words = line.trim_end_matches(' ').len();
+            if uses_browser_layout() && words < line.len() {
+                layout.x_for_index(words)
+            } else {
+                next.position.x
+            }
+        });
+        ends.collect()
     }
 
     /// Paint this line of text to the window.
@@ -479,6 +500,7 @@ impl WrappedLine {
             align_width,
             &self.decoration_runs,
             &self.wrap_boundaries,
+            &self.line_ends(),
             window,
             &mut |_, origin, width, style, window| window.paint_underline(origin, width, style),
         )?;
@@ -512,6 +534,7 @@ impl WrappedLine {
             align_width,
             &self.decoration_runs,
             &self.wrap_boundaries,
+            &self.line_ends(),
             window,
         )?;
 
@@ -519,13 +542,50 @@ impl WrappedLine {
     }
 }
 
+/// How far a line's own font reaches above and below where its letters stand, and how far all
+/// the fonts they come from do, in whole device pixels as browsers take them.
+fn reach(layout: &LineLayout, window: &Window) -> [(Pixels, Pixels); 2] {
+    let system = window.text_system();
+    let own = (layout.ascent, layout.descent);
+    let all = layout.runs.iter().fold(own, |(above, below), run| {
+        let ascent = system.ascent(run.font_id, layout.font_size);
+        let descent = system.descent(run.font_id, layout.font_size).abs();
+        (above.max(ascent), below.max(descent))
+    });
+    [own, all].map(|(above, below)| (window.pixel_snap(above), window.pixel_snap(below)))
+}
+
+/// Whether a line is as high as fonts that reach so far need it, but for the least of a float.
+fn fits(line_height: Pixels, (above, below): (Pixels, Pixels)) -> bool {
+    (line_height - above - below).abs() < px(1. / 64.)
+}
+
+/// How high a line comes out that was given `line_height`. In a browser one whose height nothing
+/// sets is as high as its font, and higher where another font lends it a letter that needs more.
+pub(crate) fn grown_line_height(
+    line_height: Pixels,
+    layout: &LineLayout,
+    window: &Window,
+) -> Pixels {
+    if !uses_browser_layout() {
+        return line_height;
+    }
+    let [own, all] = reach(layout, window);
+    match fits(line_height, own) {
+        true => all.0 + all.1,
+        false => line_height,
+    }
+}
+
 /// How far below the top of its line text stands.
 fn baseline_offset(line_height: Pixels, layout: &LineLayout, window: &Window) -> Pixels {
     if uses_browser_layout() {
+        let [(ascent, descent), all] = reach(layout, window);
+        if all != (ascent, descent) && fits(line_height, all) {
+            return all.0;
+        }
         // Browsers take a font's ascent and descent in whole pixels, and half of what a line has
         // besides, rounded down.
-        let ascent = window.pixel_snap(layout.ascent);
-        let descent = window.pixel_snap(layout.descent);
         let padding_top = (line_height - ascent - descent) * window.scale_factor() / 2.;
         // A line as high as its text has none, but for the least of a float.
         ascent + (padding_top + px(1. / 128.)).floor() / window.scale_factor()
@@ -542,6 +602,7 @@ fn paint_line(
     align_width: Option<Pixels>,
     decoration_runs: &[DecorationRun],
     wrap_boundaries: &[WrapBoundary],
+    line_ends: &[Pixels],
     window: &mut Window,
     paint_underline: &mut dyn FnMut(
         Range<usize>,
@@ -556,6 +617,7 @@ fn paint_line(
         let underline_y_offset = underline_y_offset(line_height, layout.ascent, layout.descent);
         let mut decoration_runs = decoration_runs.iter();
         let mut wraps = wrap_boundaries.iter().peekable();
+        let mut line_ends = line_ends.iter().copied();
         let mut run_end = 0;
         let mut color = black();
         let mut current_underline: Option<(Point<Pixels>, UnderlineStyle, Range<usize>)> = None;
@@ -567,8 +629,7 @@ fn paint_line(
                 align_width.unwrap_or(layout.width),
                 px(0.0),
                 &align,
-                layout,
-                wraps.peek(),
+                line_ends.next().unwrap_or(layout.width),
             ),
             origin.y,
         );
@@ -633,8 +694,7 @@ fn paint_line(
                         align_width.unwrap_or(layout.width),
                         glyph.position.x,
                         &align,
-                        layout,
-                        wraps.peek(),
+                        line_ends.next().unwrap_or(layout.width),
                     );
                     glyph_origin.y += line_height;
                     anchor_x = glyph_origin.x;
@@ -814,11 +874,13 @@ fn paint_line_background(
     align_width: Option<Pixels>,
     decoration_runs: &[DecorationRun],
     wrap_boundaries: &[WrapBoundary],
+    line_ends: &[Pixels],
     window: &mut Window,
 ) -> Result<()> {
     window.paint_layer(|window| {
         let mut decoration_runs = decoration_runs.iter();
         let mut wraps = wrap_boundaries.iter().peekable();
+        let mut line_ends = line_ends.iter().copied();
         let mut run_end = 0;
         let mut current_background: Option<(Point<Pixels>, Hsla)> = None;
         let text_system = window.text_system().clone();
@@ -828,8 +890,7 @@ fn paint_line_background(
                 align_width.unwrap_or(layout.width),
                 px(0.0),
                 &align,
-                layout,
-                wraps.peek(),
+                line_ends.next().unwrap_or(layout.width),
             ),
             origin.y,
         );
@@ -871,8 +932,7 @@ fn paint_line_background(
                         align_width.unwrap_or(layout.width),
                         glyph.position.x,
                         &align,
-                        layout,
-                        wraps.peek(),
+                        line_ends.next().unwrap_or(layout.width),
                     );
                     glyph_origin.y += line_height;
                     anchor_x = glyph_origin.x;
@@ -956,15 +1016,8 @@ fn aligned_origin_x(
     align_width: Pixels,
     last_glyph_x: Pixels,
     align: &TextAlign,
-    layout: &LineLayout,
-    wrap_boundary: Option<&&WrapBoundary>,
+    end_of_line: Pixels,
 ) -> Pixels {
-    let end_of_line = if let Some(WrapBoundary { run_ix, glyph_ix }) = wrap_boundary {
-        layout.runs[*run_ix].glyphs[*glyph_ix].position.x
-    } else {
-        layout.width
-    };
-
     let line_width = end_of_line - last_glyph_x;
 
     match align {
@@ -1277,6 +1330,7 @@ mod tests {
                 let y = origin.y + underline_y_offset(line_height, line.ascent, line.descent);
                 let wrapped = WrappedLine {
                     layout: Arc::new(WrappedLineLayout {
+                        least_width: Default::default(),
                         unwrapped_layout: line.layout,
                         wrap_boundaries: SmallVec::from_buf([WrapBoundary {
                             run_ix: 0,
@@ -1302,6 +1356,7 @@ mod tests {
                     Some(px(16.)),
                     &wrapped.decoration_runs,
                     &wrapped.wrap_boundaries,
+                    &wrapped.line_ends(),
                     window,
                     &mut |range, origin, width, style, window| {
                         strokes.push((range, origin, width, *style));

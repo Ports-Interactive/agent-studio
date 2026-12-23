@@ -162,15 +162,7 @@ fn set_clipboard_bytes<T>(data: &[T], format: u32) -> Result<()> {
 }
 
 fn get_clipboard_string(format: u32) -> Option<String> {
-    let locked = get_clipboard_data(format)?;
-    let bytes = locked.as_bytes();
-    let words_len = bytes.len() / std::mem::size_of::<u16>();
-    if words_len == 0 {
-        return Some(String::new());
-    }
-    let slice = unsafe { std::slice::from_raw_parts(bytes.as_ptr() as *const u16, words_len) };
-    let actual_len = slice.iter().position(|&c| c == 0).unwrap_or(words_len);
-    Some(String::from_utf16_lossy(&slice[..actual_len]))
+    Some(get_clipboard_data(format)?.as_text())
 }
 
 fn is_image_format(format: u32) -> bool {
@@ -364,14 +356,14 @@ impl Drop for ClipboardGuard {
     }
 }
 
-struct LockedGlobal {
+pub(crate) struct LockedGlobal {
     global: HGLOBAL,
     ptr: *const u8,
     size: usize,
 }
 
 impl LockedGlobal {
-    fn lock(global: HGLOBAL) -> Option<Self> {
+    pub(crate) fn lock(global: HGLOBAL) -> Option<Self> {
         let size = unsafe { GlobalSize(global) };
         let ptr = unsafe { GlobalLock(global) };
         if ptr.is_null() {
@@ -384,8 +376,16 @@ impl LockedGlobal {
         })
     }
 
-    fn as_bytes(&self) -> &[u8] {
+    pub(crate) fn as_bytes(&self) -> &[u8] {
         unsafe { std::slice::from_raw_parts(self.ptr, self.size) }
+    }
+
+    /// The UTF-16 text it holds, up to the NUL that ends it.
+    pub(crate) fn as_text(&self) -> String {
+        let words = self.as_bytes().as_chunks::<2>().0.iter();
+        let words = words.map(|word| u16::from_ne_bytes(*word));
+        let words: Vec<u16> = words.take_while(|word| *word != 0).collect();
+        String::from_utf16_lossy(&words)
     }
 }
 

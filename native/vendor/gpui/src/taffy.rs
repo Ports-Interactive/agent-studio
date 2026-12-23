@@ -2,8 +2,8 @@ use crate::{
     AbsoluteLength, App, Bounds, DefiniteLength, Edges, GridTemplate, Length, PathHash, Pixels,
     Point, Size, Style, Window, size,
     util::{
-        length_to_device_pixels, round_half_toward_zero, round_stroke_to_device_pixel,
-        uses_browser_layout,
+        cut_to_64th, length_to_device_pixels, round_half_toward_zero,
+        round_stroke_to_device_pixel, uses_browser_layout,
     },
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
@@ -652,9 +652,24 @@ impl TaffyLayoutEngine {
         }
 
         let layout = self.taffy.layout(id.into()).expect(EXPECT_MESSAGE);
-        let layout_location = layout.location;
-        let layout_size = layout.size;
+        let (mut layout_location, mut layout_size) = (layout.location, layout.size);
         let parent = self.taffy.parent(id.0);
+        if uses_browser_layout() {
+            // What layout shares out, as the halves around what is centered, is cut as lengths are.
+            layout_location = layout_location.map(cut_to_64th);
+            let in_grid = parent.and_then(|parent| self.taffy.style(parent).ok());
+            if in_grid.is_some_and(|style| style.display == taffy::style::Display::Grid) {
+                // A track ends where the next begins: what one is cut by, a later one has more.
+                let (right, bottom) = (
+                    layout.location.x + layout_size.width,
+                    layout.location.y + layout_size.height,
+                );
+                layout_size.width = cut_to_64th(right) - layout_location.x;
+                layout_size.height = cut_to_64th(bottom) - layout_location.y;
+            } else {
+                layout_size = layout_size.map(cut_to_64th);
+            }
+        }
 
         let absolute_outer_origin = match parent {
             Some(parent_id) => {
@@ -1639,6 +1654,34 @@ mod tests {
                     assert!((left - width * at as f32).abs() < 0.02, "{name}: {left}");
                     assert_eq!(bounds[name].size.width, bounds["one"].size.width);
                 }
+            },
+        );
+    }
+
+    #[crate::test]
+    fn browser_layout_shares_out_the_whole_width_of_a_grid(cx: &mut TestAppContext) {
+        // A third of 1000 device pixels ends between two 64ths: the columns are not all as wide.
+        crate::use_browser_layout();
+        let grid = frame(|_| {
+            let cell = |name: &'static str| div().debug_selector(move || name.into()).h(px(10.));
+            div()
+                .grid()
+                .grid_cols(3)
+                .w(px(1000.))
+                .child(cell("one"))
+                .child(cell("two"))
+                .child(cell("three"))
+                .into_any_element()
+        });
+        assert_frames_match_uncached_with(
+            cx,
+            vec![grid],
+            |_| {},
+            |window| {
+                let bounds = &window.rendered_frame.debug_bounds;
+                assert_eq!(bounds["one"].right(), bounds["two"].left());
+                assert_eq!(bounds["two"].right(), bounds["three"].left());
+                assert_eq!(bounds["three"].right(), px(1000.));
             },
         );
     }

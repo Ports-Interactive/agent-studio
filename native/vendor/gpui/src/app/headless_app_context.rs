@@ -179,6 +179,13 @@ impl HeadlessAppContext {
         app.update_window(window, |_, window, _| window.render_to_image())?
     }
 
+    /// Moves the window's animations to where they are now, as presenting a frame
+    /// does, for the next screenshot to capture.
+    pub fn advance_animations(&mut self, window: AnyWindowHandle) -> Result<()> {
+        let mut app = self.app.borrow_mut();
+        app.update_window(window, |_, window, cx| window.advance_scene_animations(cx))
+    }
+
     /// Returns the text system.
     pub fn text_system(&self) -> &Arc<TextSystem> {
         &self.text_system

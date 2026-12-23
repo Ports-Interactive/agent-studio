@@ -18,20 +18,40 @@ impl Default for FontFeatures {
 
 /// Names letter spacing among a font's features: no OpenType feature, whose names have four letters.
 const LETTER_SPACING: &str = "letter-spacing";
-/// What one em of letter spacing is kept as.
+/// Names an optical size among them, first, as the spacing is last.
+const OPTICAL_SIZE: &str = "optical-size";
+/// What one em of letter spacing, or a thousandth of an optical size, is kept as.
 const EM: f32 = 100_000.0;
 
 impl FontFeatures {
     /// These features with every letter `em` further apart, or closer together below zero, as CSS
     /// `letter-spacing` sets them. Text is shaped and measured with it, like any other feature.
     pub fn with_letter_spacing(&self, em: f32) -> Self {
-        let mut features = self.tag_value_list().to_vec();
         let value = (em * EM).round() as i32;
-        if value != 0 {
-            // Last, where `tag_value_list` leaves it out.
-            features.push((LETTER_SPACING.into(), value as u32));
+        let spacing = (value != 0).then(|| (LETTER_SPACING.into(), value as u32));
+        // Last, where `tag_value_list` leaves it out.
+        let kept = match self.0.as_slice() {
+            [kept @ .., (name, _)] if name == LETTER_SPACING => kept,
+            kept => kept,
+        };
+        Self(Arc::new(kept.iter().cloned().chain(spacing).collect()))
+    }
+
+    /// These features with a variable font drawn for text of `size` pixels, whatever size it has, as
+    /// CSS `font-variation-settings` sets `opsz`: such a font may otherwise be drawn for another.
+    pub fn with_optical_size(&self, size: f32) -> Self {
+        let own = (OPTICAL_SIZE.into(), (size * EM / 1000.0).round() as u32);
+        let others = self.0.iter().filter(|(name, _)| name != OPTICAL_SIZE);
+        // First, where `tag_value_list` leaves it out.
+        Self(Arc::new([own].into_iter().chain(others.cloned()).collect()))
+    }
+
+    /// The size a variable font is drawn for, if `with_optical_size` said one.
+    pub fn optical_size(&self) -> Option<f32> {
+        match self.0.first() {
+            Some((name, value)) if name == OPTICAL_SIZE => Some(*value as f32 * 1000.0 / EM),
+            _ => None,
         }
-        Self(Arc::new(features))
     }
 
     /// How much further apart letters are set, in em: 0 unless `with_letter_spacing` said so.
@@ -50,8 +70,12 @@ impl FontFeatures {
     /// Get the tag name list of the font OpenType features
     /// only enabled or disabled features are returned
     pub fn tag_value_list(&self) -> &[(String, u32)] {
-        match self.0.as_slice() {
+        let features = match self.0.as_slice() {
             [features @ .., (name, _)] if name == LETTER_SPACING => features,
+            features => features,
+        };
+        match features {
+            [(name, _), features @ ..] if name == OPTICAL_SIZE => features,
             features => features,
         }
     }
@@ -75,6 +99,9 @@ impl std::fmt::Debug for FontFeatures {
         }
         if self.letter_spacing() != 0.0 {
             debug.field(LETTER_SPACING, &self.letter_spacing());
+        }
+        if let Some(size) = self.optical_size() {
+            debug.field(OPTICAL_SIZE, &size);
         }
 
         debug.finish()
@@ -209,5 +236,15 @@ mod letter_spacing_tests {
         // Another takes its place, and none leaves the features as they were.
         assert_eq!(tighter.with_letter_spacing(0.06).letter_spacing(), 0.06);
         assert_eq!(tighter.with_letter_spacing(0.0), kerned);
+        // So is an optical size, whichever is set first.
+        let sized = tighter.with_optical_size(14.0);
+        assert_eq!(sized.optical_size(), Some(14.0));
+        assert_eq!(sized.letter_spacing(), -0.022);
+        assert_eq!(sized.tag_value_list(), kerned.tag_value_list());
+        assert_eq!(
+            kerned.with_optical_size(14.0).with_letter_spacing(-0.022),
+            sized
+        );
+        assert_eq!(kerned.optical_size(), None);
     }
 }

@@ -133,8 +133,8 @@ thread_local! {
 /// Lays windows out as browsers lay out pages, for as long as the thread runs; call it before the
 /// first window opens.
 ///
-/// Lengths keep their fractions of a device pixel, to a 64th, all through layout, and are rounded
-/// where something is painted: edges and baselines to the nearest device pixel, borders down.
+/// Lengths keep their fractions of a device pixel, down to a 64th, all through layout, and are
+/// rounded where something is painted: edges and baselines to the nearest device pixel, borders down.
 /// Without it every length is rounded by itself before layout, which keeps a component the same
 /// wherever it stands, but at fractional scales moves it from where a page of the same lengths has
 /// it, further with each length on the way.
@@ -147,11 +147,20 @@ pub(crate) fn uses_browser_layout() -> bool {
     BROWSER_LAYOUT.get()
 }
 
+/// Device pixels down to a 64th, as browsers cut a length: rounding would add up, line after line.
+/// One that was whole keeps to it, though a float may have it a hair less.
+#[inline]
+pub(crate) fn cut_to_64th(device: f32) -> f32 {
+    let sixty_fourths = device * 64.0;
+    let whole = (sixty_fourths.abs() + 1.0 / 64.0).floor();
+    whole.copysign(sixty_fourths) / 64.0
+}
+
 /// A length in device pixels, as layout takes it.
 #[inline]
 pub(crate) fn length_to_device_pixels(logical: f32, scale_factor: f32) -> f32 {
     if uses_browser_layout() {
-        (logical * scale_factor * 64.0).round() / 64.0
+        cut_to_64th(logical * scale_factor)
     } else {
         round_to_device_pixel(logical, scale_factor)
     }
@@ -177,7 +186,9 @@ pub(crate) fn round_to_device_pixel(logical: f32, scale_factor: f32) -> f32 {
 #[inline]
 pub(crate) fn round_position(value: f32) -> f32 {
     if uses_browser_layout() {
-        (value + 0.5).floor()
+        // What stands just between two goes to the further one, though a float may have it a hair
+        // before the middle: less than the 64th that lies before it.
+        (value + 0.5 + 1.0 / 256.0).floor()
     } else {
         round_half_toward_zero(value)
     }
@@ -188,7 +199,7 @@ pub(crate) fn round_stroke_to_device_pixel(logical: f32, scale_factor: f32) -> f
     if logical == 0.0 {
         0.0
     } else if uses_browser_layout() {
-        floor_to_device_pixel(logical.max(0.0), scale_factor).max(1.0)
+        cut_to_64th(logical.max(0.0) * scale_factor).floor().max(1.0)
     } else {
         round_to_device_pixel(logical.max(0.0), scale_factor).max(1.0)
     }
@@ -209,6 +220,39 @@ mod tests {
     use crate::TestAppContext;
 
     use super::*;
+
+    #[test]
+    fn browser_layout_cuts_lengths_to_a_64th() {
+        assert_eq!(length_to_device_pixels(23.8, 1.5), 36.0);
+        use_browser_layout();
+        // 2284.8 of them.
+        assert_eq!(length_to_device_pixels(23.8, 1.5), 2284.0 / 64.0);
+        assert_eq!(length_to_device_pixels(-23.8, 1.5), -2284.0 / 64.0);
+        // What was cut once stays as it is, at any scale.
+        for scale in [1.0, 1.1, 1.25, 1.5, 1.75, 2.0] {
+            for sixty_fourths in [1.0, 7.0, 95.0, 1449.0, 65537.0] {
+                let device = sixty_fourths / 64.0;
+                assert_eq!(length_to_device_pixels(device / scale, scale), device);
+            }
+        }
+    }
+
+    #[test]
+    fn browser_layout_rounds_halves_to_the_further_pixel() {
+        use_browser_layout();
+        for scale in [1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.25] {
+            for whole in [0.0, 1.0, 143.0, 796.0, 1194.0, 16385.0] {
+                // As a position is kept, in logical pixels.
+                let round = |device: f32| round_to_device_pixel(device / scale, scale);
+                assert_eq!(round(whole + 0.5), whole + 1.0, "{whole} at {scale}");
+                assert_eq!(round(whole + 31.0 / 64.0), whole, "{whole} at {scale}");
+                assert_eq!(round(whole), whole, "{whole} at {scale}");
+            }
+            for lines in [1.0, 2.0, 3.0, 7.0] {
+                assert_eq!(round_stroke_to_device_pixel(lines / scale, scale), lines);
+            }
+        }
+    }
 
     #[test]
     fn test_round_half_toward_zero() {

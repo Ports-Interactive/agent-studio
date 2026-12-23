@@ -15,7 +15,7 @@ use crate::{
     GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
     KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex,
     Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent,
-    MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
+    MouseUpEvent, MovingPart, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
     PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Priority,
     PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage, RenderImageParams,
     RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X,
@@ -27,6 +27,7 @@ use crate::{
     WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
     WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
 };
+use crate::{ExternalImages, ExternalOffer, ExternalText};
 
 use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
 use crate::interactive::TouchEvent;
@@ -1089,6 +1090,8 @@ pub(crate) struct Frame {
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
     #[cfg(any(test, feature = "test-support"))]
     debug_bounds_records: Vec<(String, Bounds<Pixels>)>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) drawn_texts: Vec<String>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -1106,6 +1109,61 @@ pub(crate) struct PrepaintStateIndex {
     line_layout_index: LineLayoutIndex,
 }
 
+impl PrepaintStateIndex {
+    /// Where this is in another frame, in which what was at `from` is at `to`.
+    fn moved(&self, from: &Self, to: &Self) -> Self {
+        Self {
+            hitboxes_index: self.hitboxes_index - from.hitboxes_index + to.hitboxes_index,
+            tooltips_index: self.tooltips_index - from.tooltips_index + to.tooltips_index,
+            deferred_draws_index: self.deferred_draws_index - from.deferred_draws_index
+                + to.deferred_draws_index,
+            dispatch_tree_index: self.dispatch_tree_index - from.dispatch_tree_index
+                + to.dispatch_tree_index,
+            accessed_element_states_index: self.accessed_element_states_index
+                - from.accessed_element_states_index
+                + to.accessed_element_states_index,
+            line_layout_index: self
+                .line_layout_index
+                .moved(&from.line_layout_index, &to.line_layout_index),
+        }
+    }
+
+    fn is_before(&self, other: &Self) -> bool {
+        self.hitboxes_index <= other.hitboxes_index
+            && self.tooltips_index <= other.tooltips_index
+            && self.deferred_draws_index <= other.deferred_draws_index
+            && self.dispatch_tree_index <= other.dispatch_tree_index
+            && self.accessed_element_states_index <= other.accessed_element_states_index
+            && self.line_layout_index.is_before(&other.line_layout_index)
+    }
+}
+
+/// What a frame took over of the one before: the range it was there, and where it begins now.
+pub(crate) struct TakenOver<T> {
+    pub(crate) from: Range<T>,
+    pub(crate) to: T,
+}
+
+impl TakenOver<PrepaintStateIndex> {
+    /// Where `range` of the frame before is now, if it was taken over with this.
+    pub(crate) fn moves(
+        &self,
+        range: &Range<PrepaintStateIndex>,
+    ) -> Option<Range<PrepaintStateIndex>> {
+        let Range { start, end } = &self.from;
+        (start.is_before(&range.start) && range.end.is_before(end)).then(|| {
+            range.start.moved(start, &self.to)..range.end.moved(start, &self.to)
+        })
+    }
+}
+
+impl TakenOver<PaintIndex> {
+    /// Where `range` of the frame before is now, which was taken over with this.
+    pub(crate) fn moves(&self, range: &Range<PaintIndex>) -> Range<PaintIndex> {
+        range.start.moved(&self.from.start, &self.to)..range.end.moved(&self.from.start, &self.to)
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct PaintIndex {
     scene_index: usize,
@@ -1118,6 +1176,33 @@ pub(crate) struct PaintIndex {
     tab_handle_index: usize,
     line_layout_index: LineLayoutIndex,
     painted_images_index: usize,
+}
+
+impl PaintIndex {
+    /// Where this is in another frame, in which what was at `from` is at `to`.
+    fn moved(&self, from: &Self, to: &Self) -> Self {
+        Self {
+            scene_index: self.scene_index - from.scene_index + to.scene_index,
+            #[cfg(any(test, feature = "test-support"))]
+            debug_bounds_index: self.debug_bounds_index - from.debug_bounds_index
+                + to.debug_bounds_index,
+            mouse_listeners_index: self.mouse_listeners_index - from.mouse_listeners_index
+                + to.mouse_listeners_index,
+            input_handlers_index: self.input_handlers_index - from.input_handlers_index
+                + to.input_handlers_index,
+            cursor_styles_index: self.cursor_styles_index - from.cursor_styles_index
+                + to.cursor_styles_index,
+            accessed_element_states_index: self.accessed_element_states_index
+                - from.accessed_element_states_index
+                + to.accessed_element_states_index,
+            tab_handle_index: self.tab_handle_index - from.tab_handle_index + to.tab_handle_index,
+            line_layout_index: self
+                .line_layout_index
+                .moved(&from.line_layout_index, &to.line_layout_index),
+            painted_images_index: self.painted_images_index - from.painted_images_index
+                + to.painted_images_index,
+        }
+    }
 }
 
 impl Frame {
@@ -1148,6 +1233,8 @@ impl Frame {
             debug_bounds: FxHashMap::default(),
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds_records: Vec::new(),
+            #[cfg(any(test, feature = "test-support"))]
+            drawn_texts: Vec::new(),
 
             #[cfg(any(feature = "inspector", debug_assertions))]
             next_inspector_instance_ids: FxHashMap::default(),
@@ -1178,6 +1265,7 @@ impl Frame {
         {
             self.debug_bounds.clear();
             self.debug_bounds_records.clear();
+            self.drawn_texts.clear();
         }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -1577,6 +1665,13 @@ pub struct Window {
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
     pub(crate) next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
     pub(crate) dirty_views: FxHashSet<EntityId>,
+    /// The entities notified since the last frame, for the cached views that read them.
+    pub(crate) changed_entities: FxHashSet<EntityId>,
+    /// Counts the frames drawn, for a cached view to tell whether the last one drew it.
+    pub(crate) frame_number: u64,
+    /// A cached view is being rendered, which those within it that say nothing of what they are
+    /// rendered from are rendered with.
+    pub(crate) in_cached_view: bool,
     focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
     pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
     focus_lost_path: SmallVec<[FocusId; 8]>,
@@ -1601,12 +1696,16 @@ pub struct Window {
     /// The rendered scene's [`Scene::animation_frame_interval`]. While it is
     /// `Some`, the scene must keep being presented even when nothing is redrawn.
     scene_animation_interval: Rc<Cell<Option<Duration>>>,
+    /// What of the rendered scene its animations move in, once that was looked for, if that can be
+    /// drawn alone.
+    moving_part: Option<Option<MovingPart>>,
     /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
     /// Used to selectively enable VRR optimization only when input rate exceeds 60fps.
     pub(crate) input_rate_tracker: Rc<RefCell<InputRateTracker>>,
     #[cfg(feature = "profiler")]
     pub(crate) window_profiler: profiler::WindowProfiler,
     last_input_modality: InputModality,
+    last_press_was_keyboard: bool,
     touch_gestures: TouchGestureRecognizer,
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
@@ -2043,6 +2142,7 @@ impl Window {
         let scale_factor = platform_window.scale_factor();
         let appearance = platform_window.appearance();
         let text_system = Rc::new(WindowTextSystem::new(cx.text_system().clone()));
+        text_system.set_scale_factor(scale_factor);
         let invalidator = WindowInvalidator::new(handle.window_id());
         let active = Rc::new(Cell::new(platform_window.is_active()));
         let visibility = platform_window.visibility();
@@ -2407,8 +2507,15 @@ impl Window {
                 } else if needs_present {
                     handle
                         .update(&mut cx, |_, window, cx| {
-                            window.advance_scene_animations(cx);
-                            window.present();
+                            // One drawn and not presented yet is, before any part of it.
+                            if request_frame_options.require_presentation
+                                || window.needs_present.get()
+                            {
+                                window.advance_scene_animations(cx);
+                                window.present();
+                            } else {
+                                window.present_animations(cx);
+                            }
                         })
                         .with_context(|| {
                             format!("presenting frame for window {:?}", handle.window_id())
@@ -2789,6 +2896,9 @@ impl Window {
             next_tooltip_id: TooltipId::default(),
             tooltip_bounds: None,
             dirty_views: FxHashSet::default(),
+            changed_entities: FxHashSet::default(),
+            frame_number: 0,
+            in_cached_view: false,
             focus_listeners: SingleSubscriberSet::new(),
             focus_lost_listeners: SingleSubscriberSet::new(),
             focus_lost_path: SmallVec::new(),
@@ -2809,10 +2919,12 @@ impl Window {
             hovered,
             needs_present,
             scene_animation_interval,
+            moving_part: None,
             input_rate_tracker,
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
             last_input_modality: InputModality::Mouse,
+            last_press_was_keyboard: false,
             touch_gestures: TouchGestureRecognizer::new(
                 cx.platform
                     .gestures()
@@ -3425,6 +3537,76 @@ impl Window {
         self.rendered_frame.scene.advance_animations(elapsed);
     }
 
+    /// Presents the frame on screen again with its animations where they are now. Only what they
+    /// move in is drawn, wherever that is possible: a mark that turns costs its own few pixels,
+    /// however large the window is.
+    fn present_animations(&mut self, cx: &App) {
+        let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
+        let part = match self.platform_window.takes_part() {
+            true => self.moving_part_at(elapsed),
+            false => None,
+        };
+        match part {
+            Some(part) => {
+                self.present_with(|platform_window, scene| {
+                    platform_window.draw_again(scene, Some(&part));
+                });
+                self.moving_part = Some(Some(part));
+            }
+            None => {
+                self.rendered_frame.scene.advance_animations(elapsed);
+                self.present_with(|platform_window, scene| platform_window.draw_again(scene, None));
+            }
+        }
+    }
+
+    /// What of the frame its animations move in, at their poses at `elapsed`, if that can be drawn
+    /// alone. It is worked out once for each frame drawn.
+    fn moving_part_at(&mut self, elapsed: Duration) -> Option<MovingPart> {
+        let scale = self.scale_factor;
+        let viewport = self.viewport_size.map(|side| side.scale(scale));
+        let scene = &self.rendered_frame.scene;
+        let mut part = match self.moving_part.take() {
+            Some(known) => known,
+            None => scene.moving_part(elapsed, &[], viewport),
+        };
+        let beyond = part.as_mut().map(|part| part.advance(elapsed));
+        if let Some(mut beyond) = beyond.filter(|beyond| !beyond.is_empty()) {
+            beyond.extend(part.take().into_iter().flat_map(|part| part.bounds));
+            part = scene.moving_part(elapsed, &beyond, viewport);
+            if let Some(part) = &mut part {
+                part.scene.advance_animations(elapsed);
+            }
+        }
+        if part.is_none() {
+            // Not to be looked for again in this frame.
+            self.moving_part = Some(None);
+        }
+        part
+    }
+
+    /// How many pixels differ between the frame whose animations alone were drawn again, half a
+    /// second on, and the whole of it drawn then. None where they cannot be drawn alone.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn moving_part_differs(&mut self, cx: &App) -> anyhow::Result<Option<usize>> {
+        let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
+        self.rendered_frame.scene.advance_animations(elapsed);
+        self.platform_window
+            .render_to_image(&self.rendered_frame.scene)?;
+        let elapsed = elapsed + Duration::from_millis(500);
+        self.moving_part = None;
+        let Some(part) = self.moving_part_at(elapsed) else {
+            return Ok(None);
+        };
+        let alone = self.platform_window.render_part_to_image(&part)?;
+        self.rendered_frame.scene.advance_animations(elapsed);
+        let whole = self
+            .platform_window
+            .render_to_image(&self.rendered_frame.scene)?;
+        let differ = alone.pixels().zip(whole.pixels()).filter(|(a, b)| a != b);
+        Ok(Some(differ.count()))
+    }
+
     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
     ///
     /// Tests have no platform frame loop, so this simulates the delivery of the
@@ -3486,6 +3668,7 @@ impl Window {
         let scale_factor = self.platform_window.scale_factor() * zoom;
         if self.scale_factor != scale_factor {
             self.scale_factor = scale_factor;
+            self.text_system.set_scale_factor(scale_factor);
             if let Some(layout_engine) = self.layout_engine.as_mut() {
                 layout_engine.clear_layout_cache();
             }
@@ -3587,10 +3770,18 @@ impl Window {
     }
 
     /// Borrows the most recently rendered frame's scene, so benchmarks can validate their
-    /// output and report batch counts without cloning it.
-    #[cfg(feature = "bench-support")]
+    /// output and report batch counts without cloning it, and tests what a frame drew.
+    #[cfg(any(feature = "bench-support", feature = "test-support"))]
     pub fn rendered_scene(&self) -> &Scene {
         &self.rendered_frame.scene
+    }
+
+    /// Every text the most recently rendered frame drew in sight, in their order, so tests can compare
+    /// what is seen with what assistive technology is told. A view that was kept as it was drawn
+    /// before is not among them: refresh the window first.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn drawn_texts(&self) -> &[String] {
+        &self.rendered_frame.drawn_texts
     }
 
     /// Returns the quads in the most recently rendered frame's scene, so tests can assert on
@@ -3858,6 +4049,7 @@ impl Window {
     pub fn set_scale_factor(&mut self, scale_factor: f32) {
         if self.scale_factor != scale_factor {
             self.scale_factor = scale_factor;
+            self.text_system.set_scale_factor(scale_factor);
             if let Some(layout_engine) = self.layout_engine.as_mut() {
                 layout_engine.clear_layout_cache();
             }
@@ -3931,7 +4123,26 @@ impl Window {
 
     /// The line height associated with the current text style.
     pub fn line_height(&self) -> Pixels {
-        self.text_style().line_height_in_pixels(self.rem_size())
+        let style = self.text_style();
+        if uses_browser_layout() {
+            self.layout_line_height(&style)
+        } else {
+            style.line_height_in_pixels(self.rem_size())
+        }
+    }
+
+    /// How high a line of text in `style` is, as layout takes it.
+    pub(crate) fn layout_line_height(&self, style: &TextStyle) -> Pixels {
+        let rem_size = self.rem_size();
+        let mut font_size = style.font_size.to_pixels(rem_size);
+        if uses_browser_layout() {
+            // Browsers take the size of the letters to the nearest 64th of a device pixel before
+            // they multiply it, and cut the product.
+            let scale = self.scale_factor() * 64.;
+            font_size = px((font_size.0 * scale).round() / scale);
+        }
+        let line_height = style.line_height.to_pixels(font_size.into(), rem_size);
+        self.layout_length(line_height)
     }
 
     /// Rounds a logical value to the nearest device pixel.
@@ -4211,6 +4422,13 @@ impl Window {
         self.last_input_modality == InputModality::Keyboard
     }
 
+    /// Returns whether a key was pressed last, rather than a button of the mouse or a touch
+    /// screen, however the pointer moved since. Browsers show focus by it (`:focus-visible`): a
+    /// control the keyboard is on goes on saying so while the mouse is nudged.
+    pub fn last_press_was_keyboard(&self) -> bool {
+        self.last_press_was_keyboard
+    }
+
     /// Returns whether the last input event came from a touch screen.
     pub fn last_input_was_touch(&self) -> bool {
         self.last_input_modality == InputModality::Touch
@@ -4240,6 +4458,7 @@ impl Window {
             self.refresh();
         }
         self.invalidate_entities();
+        self.frame_number += 1;
         cx.entities.clear_accessed();
         debug_assert!(self.rendered_entity_stack.is_empty());
         self.invalidator.set_dirty(false);
@@ -4293,6 +4512,7 @@ impl Window {
             }
         }
         self.dirty_views.clear();
+        self.changed_entities.clear();
         self.next_frame.window_active = self.active.get();
 
         // Register requested input handler with the platform window.
@@ -4334,6 +4554,7 @@ impl Window {
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
         self.scene_animation_interval
             .set(self.rendered_frame.scene.animation_frame_interval());
+        self.moving_part = None;
         self.next_frame.clear();
         self.image_atlas_cache.finish_frame(
             self.sprite_atlas.as_ref(),
@@ -4421,17 +4642,22 @@ impl Window {
         let mut views = self.invalidator.take_views();
         for entity in views.drain() {
             self.mark_view_dirty(entity);
+            self.changed_entities.insert(entity);
         }
         self.invalidator.replace_views(views);
     }
 
     #[profiling::function]
     fn present(&mut self) {
+        self.present_with(|platform_window, scene| platform_window.draw(scene));
+    }
+
+    fn present_with(&mut self, draw: impl FnOnce(&dyn PlatformWindow, &Scene)) {
         #[cfg(feature = "profiler")]
         let _foreground_turn = profiler::journal::foreground_turn();
         #[cfg(feature = "profiler")]
         let present_start = Instant::now();
-        self.platform_window.draw(&self.rendered_frame.scene);
+        draw(&*self.platform_window, &self.rendered_frame.scene);
         #[cfg(feature = "profiler")]
         self.window_profiler.record_present(
             present_start,
@@ -4469,6 +4695,19 @@ impl Window {
     #[cfg(feature = "profiler")]
     pub fn debug_frame_overlay_mode(&self) -> DebugFrameOverlayMode {
         self.debug_frame_overlay.mode()
+    }
+
+    /// How many animations move in the frame on screen, which the window presents again for them
+    /// without drawing anything.
+    #[cfg(feature = "profiler")]
+    pub fn scene_animation_count(&self) -> usize {
+        self.rendered_frame.scene.animation_count()
+    }
+
+    /// How often the window was presented, whether anything of it was drawn for that or not.
+    #[cfg(feature = "profiler")]
+    pub fn present_count(&self) -> u64 {
+        self.window_profiler.presents
     }
 
     /// Sets the mode of the debug frame overlay and schedules a redraw.
@@ -4889,6 +5128,61 @@ impl Window {
         );
     }
 
+    /// Has `change` change the state of type `S` of each element whose prepaint was within `range` of
+    /// the frame before, which this one took over.
+    pub(crate) fn change_taken_over<S: 'static>(
+        &mut self,
+        range: &Range<PrepaintStateIndex>,
+        change: impl FnMut(&mut S),
+    ) {
+        let start = range.start.accessed_element_states_index;
+        self.change_states(start..range.end.accessed_element_states_index, change);
+    }
+
+    /// As `change_taken_over`, of each element whose paint was within `range`.
+    pub(crate) fn change_repainted<S: 'static>(
+        &mut self,
+        range: &Range<PaintIndex>,
+        change: impl FnMut(&mut S),
+    ) {
+        let start = range.start.accessed_element_states_index;
+        self.change_states(start..range.end.accessed_element_states_index, change);
+    }
+
+    fn change_states<S: 'static>(&mut self, range: Range<usize>, mut change: impl FnMut(&mut S)) {
+        let Frame {
+            accessed_element_states,
+            element_states,
+            ..
+        } = &mut self.rendered_frame;
+        let accessed = accessed_element_states[range].iter();
+        for key in accessed.filter(|(_, state_type)| *state_type == TypeId::of::<S>()) {
+            let state = element_states.get_mut(key);
+            let state = state.and_then(|state| state.inner.downcast_mut::<Option<S>>());
+            if let Some(state) = state.and_then(Option::as_mut) {
+                change(state);
+            }
+        }
+    }
+
+    /// Goes on using what a view used before its prepaint, as its contents were laid out: the state
+    /// of its elements and the lines of its text. Answers where that is among this frame's.
+    pub(crate) fn reuse_measured(
+        &mut self,
+        range: Range<PrepaintStateIndex>,
+    ) -> Range<PrepaintStateIndex> {
+        let start = self.prepaint_index();
+        self.next_frame.accessed_element_states.extend(
+            self.rendered_frame.accessed_element_states[range.start.accessed_element_states_index
+                ..range.end.accessed_element_states_index]
+                .iter()
+                .map(|(id, type_id)| (id.clone(), *type_id)),
+        );
+        self.text_system
+            .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
+        start..self.prepaint_index()
+    }
+
     pub(crate) fn paint_index(&self) -> PaintIndex {
         PaintIndex {
             scene_index: self.next_frame.scene.len(),
@@ -5085,8 +5379,10 @@ impl Window {
     pub fn transact<T, U>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, U>) -> Result<T, U> {
         self.invalidator.debug_assert_prepaint();
         let index = self.prepaint_index();
+        let told = self.a11y.told_before();
         let result = f(self);
         if result.is_err() {
+            self.a11y.take_back(told);
             self.next_frame.hitboxes.truncate(index.hitboxes_index);
             self.next_frame
                 .tooltip_requests
@@ -5436,11 +5732,17 @@ impl Window {
                 continue;
             }
             let blur_radius = shadow.blur_radius.scale(scale_factor);
+            // Leave room for the tail of the blur, and for every device pixel an edge
+            // covers a part of: half of one at the right or bottom would not be drawn.
+            let reach = shape_bounds.dilate(blur_radius * 3.);
+            let bounds = Bounds::from_corners(
+                reach.origin.map(|at| ScaledPixels(at.0.floor())),
+                reach.bottom_right().map(|at| ScaledPixels(at.0.ceil())),
+            );
             self.next_frame.scene.insert_primitive(Shadow {
                 order: 0,
                 blur_radius,
-                // Leave room for the tail of the blur.
-                bounds: shape_bounds.dilate(blur_radius * 3.),
+                bounds,
                 content_mask,
                 corner_radii: Corners::default(),
                 color: shadow.color.opacity(opacity),
@@ -5948,13 +6250,23 @@ impl Window {
         self.invalidator.debug_assert_paint();
 
         let element_opacity = self.element_opacity();
-        let bounds = self.snap_bounds(bounds);
+        // A browser draws an icon as large as it is laid out, from the device pixel
+        // nearest to its corner, and never as large as the pixels it is rounded to.
+        let room = uses_browser_layout().then(|| {
+            let laid_out = bounds.size.scale(self.scale_factor());
+            laid_out.map(|side| (side.0 * 64.).round() as u32)
+        });
+        let mut bounds = self.snap_bounds(bounds);
+        if let Some(room) = room {
+            bounds.size = room.map(|side| ScaledPixels(side.div_ceil(64) as f32));
+        }
 
         let params = RenderSvgParams {
             path,
             size: bounds.size.map(|pixels| {
                 DevicePixels::from((pixels.0 * SMOOTH_SVG_SCALE_FACTOR).ceil() as i32)
             }),
+            room,
         };
 
         let Some(tile) =
@@ -6370,8 +6682,15 @@ impl Window {
             .unwrap()
             .layout_bounds(layout_id, scale_factor)
             .map(Into::into);
-        let snapped_offset = self.pixel_snap_point(self.element_offset());
-        bounds.origin += snapped_offset;
+        let offset = self.element_offset();
+        bounds.origin += if uses_browser_layout() {
+            // What is laid out by itself keeps the fraction of a device pixel it
+            // is placed at, as the rest of a page does. What scrolls is offset
+            // by whole ones where it is scrolled.
+            offset
+        } else {
+            self.pixel_snap_point(offset)
+        };
         bounds
     }
 
@@ -6712,10 +7031,19 @@ impl Window {
         self.last_input_modality = match &event {
             PlatformInput::KeyDown(_) => InputModality::Keyboard,
             PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
+            // The pointer drags it, whatever key was pressed last.
+            PlatformInput::FileDrop(_) => InputModality::Mouse,
             PlatformInput::Touch(_) => InputModality::Touch,
             _ => self.last_input_modality,
         };
-        if self.last_input_modality != old_modality {
+        let showed_focus = self.last_press_was_keyboard;
+        self.last_press_was_keyboard = match &event {
+            PlatformInput::KeyDown(_) => true,
+            PlatformInput::MouseDown(_) | PlatformInput::Touch(_) => false,
+            _ => showed_focus,
+        };
+        if self.last_input_modality != old_modality || self.last_press_was_keyboard != showed_focus
+        {
             self.refresh();
         }
 
@@ -6774,6 +7102,35 @@ impl Window {
                         cx.active_drag = Some(AnyDrag {
                             value: Arc::new(paths.clone()),
                             view: cx.new(|_| paths).into(),
+                            cursor_offset: position,
+                            cursor_style: None,
+                            external_payload_source: None,
+                        });
+                    }
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position,
+                        pressed_button: Some(MouseButton::Left),
+                        modifiers: Modifiers::default(),
+                    })
+                }
+                FileDropEvent::Offered { position, offer } => {
+                    self.mouse_position = position;
+                    // One of the app's own that comes back stays what it is.
+                    let own = cx.active_drag.as_ref().is_some_and(|drag| {
+                        !drag.value.is::<ExternalText>() && !drag.value.is::<ExternalImages>()
+                    });
+                    if !cx.restore_platform_drag(self.handle.window_id()) && !own {
+                        let (value, view): (Arc<dyn Any>, AnyView) = match offer {
+                            ExternalOffer::Text(text) => {
+                                (Arc::new(text.clone()), cx.new(|_| text).into())
+                            }
+                            ExternalOffer::Images(images) => {
+                                (Arc::new(images.clone()), cx.new(|_| images).into())
+                            }
+                        };
+                        cx.active_drag = Some(AnyDrag {
+                            value,
+                            view,
                             cursor_offset: position,
                             cursor_style: None,
                             external_payload_source: None,
@@ -8146,6 +8503,17 @@ impl Window {
         self.a11y.is_active()
     }
 
+    /// Tells assistive technology that every element `f` prepaints cannot be used now, where
+    /// `disabled`, as a disabled `fieldset` does of its fields: for elements that have no such state
+    /// of their own.
+    pub fn with_a11y_disabled<R>(&mut self, disabled: bool, f: impl FnOnce(&mut Self) -> R) -> R {
+        let around = self.a11y.within_disabled;
+        self.a11y.within_disabled = around || disabled;
+        let result = f(self);
+        self.a11y.within_disabled = around;
+        result
+    }
+
     /// Debug representation of the last frame's accessibility information.
     pub fn debug_a11y_tree_json(&self) -> Option<String> {
         self.a11y.debug_tree_json()
@@ -8461,6 +8829,13 @@ impl Window {
             .remove(&key)
             .or_else(|| self.rendered_frame.element_states.remove(&key));
         (key, state)
+    }
+
+    /// What an element of the frame before kept, for whoever only looks at it.
+    pub(crate) fn kept_element_state<S: 'static>(&self, global_id: &GlobalElementId) -> Option<&S> {
+        let key = (global_id.clone(), TypeId::of::<S>());
+        let state = self.rendered_frame.element_states.get(&key)?;
+        state.inner.downcast_ref::<Option<S>>()?.as_ref()
     }
 
     #[inline(never)]
@@ -12155,6 +12530,7 @@ mod tests {
         let stale_svg = AtlasKey::Svg(RenderSvgParams {
             path: SharedString::from("icons/test.svg"),
             size: size(DevicePixels(32), DevicePixels(32)),
+            room: None,
         });
 
         cx.update(|window, cx| {

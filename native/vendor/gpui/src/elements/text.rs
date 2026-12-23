@@ -1,9 +1,10 @@
 use crate::{
     ActiveTooltip, AnyView, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId,
-    HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
+    HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, LineWrapper,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, TextOverflow,
     TextRun, TextStyle, TooltipId, TruncateFrom, WhiteSpace, Window, WrappedLine,
-    WrappedLineLayout, register_tooltip_mouse_handlers, set_tooltip_on_window,
+    WrappedLineLayout, grown_line_height, line_slack, px, register_tooltip_mouse_handlers,
+    set_tooltip_on_window, size, util::uses_browser_layout,
 };
 use anyhow::Context as _;
 use gpui_util::ResultExt;
@@ -588,10 +589,6 @@ enum TextPaintPass {
     Foreground,
 }
 
-/// How much narrower than its text a line's room may be and still show it whole: layout keeps
-/// lengths in fractions of a pixel, so text can come back a hair short of the width it measured.
-const SHORT: Pixels = Pixels(1.0 / 1024.0);
-
 struct TextLayoutInner {
     len: usize,
     lines: SmallVec<[WrappedLine; 1]>,
@@ -675,10 +672,30 @@ impl TextMeasure {
         } = self;
         let font_size = *font_size;
         let line_height = *line_height;
+        // The least a browser gives a text that may break is its longest word.
+        let least_width = (uses_browser_layout()
+            && known_dimensions.width.is_none()
+            && matches!(available_space.width, crate::AvailableSpace::MinContent)
+            && text_style.white_space == WhiteSpace::Normal
+            && text_style.text_overflow.is_none())
+        .then(|| {
+            let lines = window
+                .text_system()
+                .shape_text(text.clone(), font_size, runs, None, None)
+                .log_err()
+                .unwrap_or_default();
+            let widths = lines.iter().map(|line| line.layout.least_width(&line.text));
+            size(widths.fold(px(0.), Pixels::max), line_height * lines.len())
+        });
+        if let Some(least) = least_width
+            && !final_layout
+        {
+            return least;
+        }
         let wrap_width = if text_style.white_space == WhiteSpace::Normal {
             known_dimensions.width.or(match available_space.width {
                 crate::AvailableSpace::Definite(x) => Some(x),
-                _ => None,
+                _ => least_width.map(|least| least.width),
             })
         } else {
             None
@@ -715,41 +732,79 @@ impl TextMeasure {
             // Taking a wrapper from the pool locks it twice and moves its
             // character width cache around, so only do it when truncating.
             let mut line_wrapper = cx.text_system().line_wrapper(text_style.font(), font_size);
+            let shape = |text: SharedString, runs: &[TextRun], wrap_width| {
+                let shaped = window
+                    .text_system()
+                    .shape_text(text, font_size, runs, wrap_width, None);
+                shaped.log_err().unwrap_or_default()
+            };
+            let affix_width = |run: &TextRun| {
+                let run = TextRun {
+                    len: truncation_affix.len(),
+                    ..run.clone()
+                };
+                let affix = shape(truncation_affix.clone(), &[run], None);
+                affix.first().map_or(px(0.), |line| line.width())
+            };
             if let Some(max_lines) = text_style.line_clamp
                 && let Some(wrap_width) = wrap_width
             {
-                line_wrapper.truncate_wrapped_line(
-                    text.clone(),
-                    wrap_width,
-                    max_lines,
-                    &truncation_affix,
-                    &runs,
-                    truncate_from,
-                )
-            } else if let fits = truncate_width + SHORT
-                && let Some(unclipped) = window
-                    .text_system()
-                    .shape_text(text.clone(), font_size, &runs, None, None)
-                    .log_err()
-                && unclipped
-                    .iter()
-                    .all(|line| line.size(line_height).width <= fits)
-            {
-                // The truncation decision below sums per-character advances,
-                // which overestimates the shaped width (no kerning), truncating
-                // text that fits exactly in its measured width. Skip truncation
-                // whenever the honestly-shaped text fits; the shaping result
-                // comes from the line layout cache when the same text was
-                // already measured untruncated this frame.
-                (text.clone(), Cow::Borrowed(runs.as_slice()))
+                if uses_browser_layout()
+                    && truncate_from == TruncateFrom::End
+                    && let Some(run) = runs.first()
+                {
+                    let lines = shape(text.clone(), &runs, Some(wrap_width));
+                    match end_of_last_line(&lines, max_lines, wrap_width - affix_width(run)) {
+                        Some(end) => LineWrapper::cut_line(text, end, &truncation_affix, &runs),
+                        None => (text.clone(), Cow::Borrowed(runs.as_slice())),
+                    }
+                } else {
+                    line_wrapper.truncate_wrapped_line(
+                        text.clone(),
+                        wrap_width,
+                        max_lines,
+                        &truncation_affix,
+                        &runs,
+                        truncate_from,
+                    )
+                }
             } else {
-                line_wrapper.truncate_line(
-                    text.clone(),
-                    truncate_width,
-                    &truncation_affix,
-                    &runs,
-                    truncate_from,
-                )
+                let unclipped = shape(text.clone(), &runs, None);
+                let fits = truncate_width + line_slack();
+                match unclipped.as_slice() {
+                    // The truncation decision below sums per-character advances,
+                    // which overestimates the shaped width (no kerning), truncating
+                    // text that fits exactly in its measured width. Skip truncation
+                    // whenever the honestly-shaped text fits; the shaping result
+                    // comes from the line layout cache when the same text was
+                    // already measured untruncated this frame.
+                    [_, ..] if unclipped.iter().all(|line| line.width() <= fits) => {
+                        (text.clone(), Cow::Borrowed(runs.as_slice()))
+                    }
+                    // Browsers cut after the last letter that leaves room for the
+                    // affix, by the letters as they are shaped, wherever in a word
+                    // that is and whatever stands before it.
+                    [line]
+                        if uses_browser_layout()
+                            && truncate_from == TruncateFrom::End
+                            && !runs.is_empty() =>
+                    {
+                        let room = truncate_width - affix_width(&runs[0]);
+                        let end = match room > px(0.) {
+                            true => line.unwrapped_layout.index_for_x(room),
+                            false => Some(0),
+                        };
+                        let end = end.unwrap_or(text.len());
+                        LineWrapper::cut_line(text, end, &truncation_affix, &runs)
+                    }
+                    _ => line_wrapper.truncate_line(
+                        text.clone(),
+                        truncate_width,
+                        &truncation_affix,
+                        &runs,
+                        truncate_from,
+                    ),
+                }
             }
         } else {
             (text.clone(), Cow::Borrowed(runs.as_slice()))
@@ -770,6 +825,12 @@ impl TextMeasure {
             .map(|lines| (lines, len))
             .unwrap_or_default();
 
+        let line_height = match lines.as_slice() {
+            [line] if line.wrap_boundaries().is_empty() => {
+                grown_line_height(line_height, &line.unwrapped_layout, window)
+            }
+            _ => line_height,
+        };
         let mut size: Size<Pixels> = Size::default();
         for line in &lines {
             let line_size = line.size(line_height);
@@ -789,6 +850,41 @@ impl TextMeasure {
         }
         size
     }
+}
+
+/// Where a paragraph broken into `lines` is cut to show `max_lines` of them, as browsers clamp one:
+/// after the last letter of the last line shown that lies within `room`, which leaves the affix its
+/// own. None when it has no more lines than that.
+fn end_of_last_line(lines: &[WrappedLine], max_lines: usize, room: Pixels) -> Option<usize> {
+    let mut before = max_lines.saturating_sub(1);
+    let mut start = 0;
+    for (at, line) in lines.iter().enumerate() {
+        let breaks = line.wrap_boundaries();
+        if before > breaks.len() {
+            before -= breaks.len() + 1;
+            start += line.text.len() + 1;
+            continue;
+        }
+        if before == breaks.len() && at + 1 == lines.len() {
+            return None;
+        }
+        let layout = &line.layout.unwrapped_layout;
+        let index_of = |at: usize| {
+            let at = breaks.get(at)?;
+            Some(layout.runs[at.run_ix].glyphs[at.glyph_ix].index)
+        };
+        let from = before.checked_sub(1).and_then(index_of).unwrap_or(0);
+        let to = index_of(before).unwrap_or(line.text.len());
+        let words = from + line.text[from..to].trim_end_matches(' ').len();
+        let room = layout.x_for_index(from) + room.max(px(0.));
+        let end = if layout.x_for_index(words) <= room + line_slack() {
+            words
+        } else {
+            layout.index_for_x(room).unwrap_or(words).clamp(from, words)
+        };
+        return Some(start + end);
+    }
+    None
 }
 
 impl TextLayoutInner {
@@ -837,11 +933,7 @@ impl TextLayout {
     ) -> TextMeasure {
         let text_style = window.text_style();
         let font_size = text_style.font_size.to_pixels(window.rem_size());
-        let line_height = window.layout_length(
-            text_style
-                .line_height
-                .to_pixels(font_size.into(), window.rem_size()),
-        );
+        let line_height = window.layout_line_height(&text_style);
 
         let runs = if let Some(runs) = runs {
             runs
@@ -901,6 +993,13 @@ impl TextLayout {
             .bounds
             .context("prepaint has not been performed")?;
 
+        #[cfg(any(test, feature = "test-support"))]
+        if !matches!(pass, TextPaintPass::Background)
+            && bounds.intersects(&window.content_mask().bounds)
+        {
+            let text = element_state.lines.iter().map(|line| &line.text).join("\n");
+            window.next_frame.drawn_texts.push(text);
+        }
         let line_height = element_state.line_height;
         let mut line_origin = bounds.origin;
         let text_style = window.text_style();
@@ -1277,20 +1376,20 @@ impl Element for InteractiveText {
                                     }
 
                                     mouse_down.take();
-                                    window.refresh();
+                                    cx.notify(current_view);
                                 }
                             },
                         );
                     } else {
                         let hitbox = hitbox.clone();
-                        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
+                        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                             if phase == DispatchPhase::Bubble
                                 && hitbox.is_hovered(window)
                                 && let Ok(mouse_down_index) =
                                     text_layout.index_for_position(event.position)
                             {
                                 mouse_down.set(Some(mouse_down_index));
-                                window.refresh();
+                                cx.notify(current_view);
                             }
                         });
                     }
@@ -1450,6 +1549,33 @@ mod tests {
 
             let mut changed = TextLayout::default().measurement("Other text".into(), None, window);
             assert!(!changed.reuse_measurement(&mut next));
+        });
+    }
+
+    #[crate::test]
+    fn a_clamped_paragraph_is_cut_in_the_last_line_it_shows(cx: &mut crate::TestAppContext) {
+        crate::use_browser_layout();
+        let cx = cx.add_empty_window();
+        cx.update(|window, _| {
+            let shape = |text: &str, wrap_width| {
+                let run = window.text_style().to_run(text.len());
+                let text = SharedString::from(text.to_owned());
+                window
+                    .text_system()
+                    .shape_text(text, px(16.), &[run], wrap_width, None)
+                    .unwrap()
+            };
+            let letter = shape("m", None)[0].width();
+            let cut = |letters: f32, max_lines| {
+                let lines = shape("one two three\nfour", Some(letter * letters));
+                end_of_last_line(&lines, max_lines, letter * (letters - 1.))
+            };
+            // Its words leave room for the affix, or lose the letters that do not.
+            assert_eq!(cut(8., 1), Some("one two".len()));
+            assert_eq!(cut(7., 1), Some("one tw".len()));
+            // Another paragraph follows, which is cut all the same.
+            assert_eq!(cut(8., 2), Some("one two three".len()));
+            assert_eq!(cut(8., 3), None);
         });
     }
 

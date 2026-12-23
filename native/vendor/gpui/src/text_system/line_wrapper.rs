@@ -1,4 +1,4 @@
-use crate::{FontId, Pixels, SharedString, TextRun, TextSystem, px};
+use crate::{FontId, Pixels, SharedString, TextRun, TextSystem, px, util::uses_browser_layout};
 use gpui_util::collections::FxHashMap;
 use std::{borrow::Cow, iter, ops::Range, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
@@ -164,7 +164,10 @@ impl LineWrapper {
                 };
 
                 width += item_width;
-                if width > wrap_width && grapheme_index > last_wrap_ix {
+                // In a browser the spaces that end a line hang over it, and break none.
+                let hangs = matches!(candidate, WrapBoundaryCandidate::Char { character: ' ' })
+                    && uses_browser_layout();
+                if width > wrap_width && grapheme_index > last_wrap_ix && !hangs {
                     let wrap_at_candidate = last_candidate_ix > last_wrap_ix
                         && width - last_candidate_width <= wrap_width;
 
@@ -350,6 +353,19 @@ impl LineWrapper {
         } else {
             (line, Cow::Borrowed(runs))
         }
+    }
+
+    /// Cuts `line` at `end`, wherever in a word that is and whatever stands before it, and puts
+    /// `affix` there.
+    pub(crate) fn cut_line<'a>(
+        line: &str,
+        end: usize,
+        affix: &str,
+        runs: &'a [TextRun],
+    ) -> (SharedString, Cow<'a, [TextRun]>) {
+        let cut = SharedString::from(format!("{}{affix}", &line[..end]));
+        let runs = truncate_runs(runs, end..line.len(), affix, TruncateFrom::End);
+        (cut, Cow::Owned(runs))
     }
 
     /// Truncate text to fit within a given number of wrapped lines.

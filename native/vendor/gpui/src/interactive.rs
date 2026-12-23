@@ -2,6 +2,7 @@ use crate::{
     BackGestureEvent, Bounds, Capslock, Context, Empty, IntoElement, Keystroke, LongPressEvent,
     Modifiers, Pixels, Point, Render, TouchDragEvent, Window, point, seal::Sealed,
 };
+use crate::{Image, SharedString};
 use smallvec::SmallVec;
 use std::{any::Any, fmt::Debug, ops::Deref, path::PathBuf};
 
@@ -721,6 +722,25 @@ impl ExternalPaths {
     }
 }
 
+/// Text another program drags over the window, or drops there.
+#[derive(Debug, Clone, Default, Eq, PartialEq)]
+pub struct ExternalText(pub SharedString);
+
+/// Pictures another program drags over the window though they are no files of this computer, as a
+/// browser does one of its page. There are none until they are dropped: that program may only then
+/// come up with them.
+#[derive(Debug, Clone, Default, Eq, PartialEq)]
+pub struct ExternalImages(pub Vec<Image>);
+
+/// What another program drags over the window that is no file.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub enum ExternalOffer {
+    /// Text.
+    Text(ExternalText),
+    /// Pictures.
+    Images(ExternalImages),
+}
+
 /// Data offered to the platform when an internal drag leaves the window and is
 /// promoted to a native drag session.
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -753,6 +773,18 @@ impl Render for ExternalPaths {
     }
 }
 
+impl Render for ExternalText {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
+impl Render for ExternalImages {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
 /// A file drop event from the platform, generated when files are dragged and dropped onto the window.
 #[derive(Debug, Clone)]
 pub enum FileDropEvent {
@@ -762,6 +794,13 @@ pub enum FileDropEvent {
         position: Point<Pixels>,
         /// The paths of the files that are being dragged.
         paths: ExternalPaths,
+    },
+    /// Something that is no file has entered the window, or is known in full now that it was dropped.
+    Offered {
+        /// The position of the mouse relative to the window.
+        position: Point<Pixels>,
+        /// What is being dragged.
+        offer: ExternalOffer,
     },
     /// The files are being dragged over the window
     Pending {

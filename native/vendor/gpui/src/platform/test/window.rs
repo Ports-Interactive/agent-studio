@@ -108,6 +108,15 @@ impl TestWindow {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn simulate_accessibility_action(&self, request: accesskit::ActionRequest) {
+        let callbacks = self.0.lock().a11y_callbacks.take();
+        if let Some(callbacks) = callbacks {
+            (callbacks.action)(request);
+            self.0.lock().a11y_callbacks = Some(callbacks);
+        }
+    }
+
     pub(crate) fn new(
         handle: AnyWindowHandle,
         params: WindowParams,
@@ -736,6 +745,15 @@ impl PlatformWindow for TestWindow {
         } else {
             anyhow::bail!("render_to_image not available: no HeadlessRenderer configured")
         }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn render_part_to_image(&self, part: &crate::MovingPart) -> anyhow::Result<RgbaImage> {
+        let mut state = self.0.lock();
+        let renderer = state.renderer.as_mut();
+        renderer
+            .ok_or_else(|| anyhow::anyhow!("no HeadlessRenderer configured"))?
+            .render_part_to_image(part)
     }
 
     fn as_test(&mut self) -> Option<&mut TestWindow> {

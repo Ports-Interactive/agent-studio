@@ -11,8 +11,9 @@ use crate::{
     App, Asset, Bounds, Element, GlobalElementId, Hitbox, InspectorElementId, InteractiveElement,
     Interactivity, LayoutId, Pixels, Point, Radians, SharedString, Size, SpriteAnimation,
     StyleRefinement, Styled, TransformationMatrix, Window, ease_in_out, ease_out_quint, heartbeat,
-    linear, point, px, quadratic, radians, size,
+    linear, point, px, quadratic, radians, size, util::uses_browser_layout,
 };
+use gpui_scheduler::Instant;
 use gpui_util::ResultExt;
 
 /// An SVG element.
@@ -155,12 +156,20 @@ impl Element for Svg {
             window,
             cx,
             |style, window, cx| {
+                let mut bounds = bounds;
+                if uses_browser_layout() {
+                    // It is drawn from a device pixel on, and turns around its middle there.
+                    bounds.origin = window.pixel_snap_point(bounds.origin);
+                }
                 let center = bounds.center();
                 let scale_factor = window.scale_factor();
                 let animation = self
                     .transformation
                     .filter(|timed| timed.is_animated() && !cx.reduce_motion())
-                    .map(|timed| SpriteAnimation::new(timed, center, scale_factor));
+                    .map(|timed| {
+                        let epoch = cx.synced_animation_epoch;
+                        SpriteAnimation::new(timed, bounds, scale_factor, epoch)
+                    });
                 // Without an animation, such as with reduced motion, the SVG is
                 // drawn at its starting transformation.
                 let pose = self.transformation.map(|timed| timed.from);
@@ -382,6 +391,20 @@ pub struct TimedTransformation {
     alpha_easing: Easing,
     alternate: bool,
     min_frame_interval: Option<Duration>,
+    poses: Option<Poses>,
+}
+
+/// The poses a [`TimedTransformation::following`] goes through.
+#[derive(Clone, Copy, Debug)]
+struct Poses {
+    began: Instant,
+    at: fn(Duration, Size<Pixels>) -> Transformation,
+}
+
+impl PartialEq for Poses {
+    fn eq(&self, other: &Self) -> bool {
+        self.began == other.began && std::ptr::fn_addr_eq(self.at, other.at)
+    }
 }
 
 impl TimedTransformation {
@@ -398,6 +421,21 @@ impl TimedTransformation {
             alpha_easing: Easing::Linear,
             alternate: false,
             min_frame_interval: None,
+            poses: None,
+        }
+    }
+
+    /// Create a timed transformation that goes through the poses `at` answers
+    /// for the time since `began` and the size of the SVG, such as those of a
+    /// CSS animation's keyframes. It repeats only if they do. With reduced
+    /// motion the SVG stays as [`Self::from`] has it.
+    pub fn following(
+        began: Instant,
+        at: fn(Duration, Size<Pixels>) -> Transformation,
+    ) -> Self {
+        Self {
+            poses: Some(Poses { began, at }),
+            ..Self::new(Duration::ZERO)
         }
     }
 
@@ -410,7 +448,7 @@ impl TimedTransformation {
     }
 
     fn is_animated(&self) -> bool {
-        !self.period.is_zero() && self.from != self.to
+        self.poses.is_some() || (!self.period.is_zero() && self.from != self.to)
     }
 
     /// Set the transformation at the start of each period.
@@ -479,8 +517,28 @@ impl TimedTransformation {
         self.min_frame_interval
     }
 
-    /// The transformation `elapsed` time after the animation clock started.
-    pub(crate) fn at(&self, elapsed: Duration) -> Transformation {
+    /// How long to look at it to have seen about every pose it takes.
+    pub(crate) fn span(&self) -> Duration {
+        /// Longer than what follows poses of its own takes for a pass.
+        const OF_POSES: Duration = Duration::from_secs(3);
+        match self.poses {
+            Some(_) => OF_POSES,
+            None => self.period,
+        }
+    }
+
+    /// The transformation `elapsed` time after the animation clock started at
+    /// `epoch`, of an SVG as large as `svg_size`.
+    pub(crate) fn at(
+        &self,
+        elapsed: Duration,
+        epoch: Instant,
+        svg_size: Size<Pixels>,
+    ) -> Transformation {
+        if let Some(poses) = self.poses {
+            let passed = (epoch + elapsed).saturating_duration_since(poses.began);
+            return (poses.at)(passed, svg_size);
+        }
         let period_nanos = self.period.as_nanos();
         if period_nanos == 0 {
             return self.from;
@@ -698,6 +756,28 @@ mod tests {
         let second_beat = pose_after(Duration::from_millis(200)).rotation_scale[0][0];
         assert!(second_beat > 1.05 && second_beat < 1.09);
         assert!((pose_after(Duration::from_millis(599)).rotation_scale[0][0] - 1.).abs() < 1e-3);
+    }
+
+    #[crate::test]
+    fn test_poses_are_followed_from_when_they_began(cx: &mut TestAppContext) {
+        let began = cx.executor().now() + Duration::from_millis(100);
+        let (mut pose_after, renders) = animate(
+            TimedTransformation::following(began, |passed, size| {
+                let down = size.height * passed.as_secs_f32();
+                Transformation::translate(crate::point(px(0.), down)).with_alpha(0.5)
+            }),
+            cx,
+        );
+        let renders_before_frames = renders.get();
+
+        let pose = pose_after(Duration::from_millis(50));
+        assert!((pose.center_offset[1]).abs() < 1e-3);
+        assert!((pose.alpha - 0.5).abs() < 1e-5);
+        // Half a second after it began: half of its 16 pixels down, at the
+        // display's scale of 2.
+        let pose = pose_after(Duration::from_millis(550));
+        assert!((pose.center_offset[1] - 16.).abs() < 1e-3);
+        assert_eq!(renders.get(), renders_before_frames);
     }
 
     #[crate::test]

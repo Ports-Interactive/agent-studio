@@ -1203,6 +1203,8 @@ pub struct WindowProfiler {
     input_latency_histogram: Histogram<u64>,
     events_per_frame_histogram: Histogram<u64>,
     mid_draw_events_dropped: u64,
+    /// How often the window was presented, drawn anew for that or not.
+    pub(crate) presents: u64,
     last_present_at: Option<Instant>,
     animating_at_last_present: bool,
     throttled_since_present: bool,
@@ -1245,6 +1247,7 @@ impl WindowProfiler {
                 anyhow::anyhow!("Failed to create events per frame histogram: {error}")
             })?,
             mid_draw_events_dropped: 0,
+            presents: 0,
             last_present_at: None,
             animating_at_last_present: false,
             throttled_since_present: false,
@@ -1501,6 +1504,7 @@ impl WindowProfiler {
         next_frame_scheduled: bool,
         scene_animating: bool,
     ) {
+        self.presents += 1;
         let throttled = std::mem::take(&mut self.throttled_since_present);
         let mut responded_to_input = false;
         if let Some(first_input_at) = self.first_input_at.take()

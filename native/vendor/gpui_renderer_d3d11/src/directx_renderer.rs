@@ -9,10 +9,10 @@ use std::{
 
 use anyhow::{Context, Result};
 use gpui::{
-    AtlasTextureId, BackdropBlur, DevicePixels, GpuSpecs, GroupOpacity, MonochromeSprite,
-    NativeViewId, PaintNativeView, PaintSurface, PaintedPath, PathCurve, PathPaint, PathTile,
-    PlatformAtlas, PolychromeSprite, PrimitiveBatch, Quad, Scene, Shadow, Size, SubpixelSprite,
-    Underline, WindowBackgroundAppearance, quad_depth, quad_depth_scale,
+    AtlasTextureId, BackdropBlur, Bounds, DevicePixels, GpuSpecs, GroupOpacity, MonochromeSprite,
+    MovingPart, NativeViewId, PaintNativeView, PaintSurface, PaintedPath, PathCurve, PathPaint,
+    PathTile, PlatformAtlas, PolychromeSprite, PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow,
+    Size, SubpixelSprite, Underline, WindowBackgroundAppearance, quad_depth, quad_depth_scale,
 };
 use gpui_util::ResultExt;
 #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
@@ -23,7 +23,7 @@ use windows::Win32::Graphics::Direct3D11::{
 use windows::Win32::Graphics::Direct3D11::{D3D11_RLDO_DETAIL, ID3D11Debug};
 use windows::{
     Win32::{
-        Foundation::HWND,
+        Foundation::{HWND, RECT},
         Graphics::{
             Direct3D::{D3D_PRIMITIVE_TOPOLOGY, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP},
             Direct3D11::{
@@ -54,7 +54,8 @@ use windows::{
                     DXGI_ALPHA_MODE_IGNORE, DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT,
                     DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_D32_FLOAT, DXGI_SAMPLE_DESC,
                 },
-                DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_PRESENT, DXGI_SCALING_NONE, DXGI_SCALING_STRETCH,
+                DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_PRESENT, DXGI_PRESENT_PARAMETERS,
+                DXGI_SCALING_NONE, DXGI_SCALING_STRETCH,
                 DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
                 DXGI_USAGE_RENDER_TARGET_OUTPUT, DXGI_USAGE_SHADER_INPUT, IDXGIAdapter1,
                 IDXGIDevice, IDXGIFactory6, IDXGISwapChain1,
@@ -123,6 +124,10 @@ pub struct D3D11Renderer {
     /// In that case we want to discard the first frame that we draw as we got reset in the middle of a frame
     /// meaning we lost all the allocated gpu textures and scene resources.
     skip_draws: bool,
+
+    /// How many frames in a row showed the last scene: from as many as there are buffers on, each of
+    /// them holds it.
+    frames_of_scene: usize,
 }
 
 /// Direct3D objects
@@ -298,6 +303,7 @@ impl D3D11Renderer {
             width: 1,
             height: 1,
             skip_draws: false,
+            frames_of_scene: 0,
         })
     }
 
@@ -344,7 +350,12 @@ impl D3D11Renderer {
         self.resources.as_ref()?.render_target.clone()
     }
 
-    fn pre_draw(&self, clear_color: &[f32; 4], depth_scale: f32) -> Result<()> {
+    fn pre_draw(
+        &self,
+        clear_color: &[f32; 4],
+        depth_scale: f32,
+        bounds: Option<&[RECT]>,
+    ) -> Result<()> {
         let resources = self.resources.as_ref().expect("resources missing");
         let device_context = &self
             .devices
@@ -372,13 +383,16 @@ impl D3D11Renderer {
             }],
         )?;
         unsafe {
-            device_context.ClearRenderTargetView(
-                resources
-                    .render_target_view
-                    .as_ref()
-                    .context("missing render target view")?,
-                clear_color,
-            );
+            let target = resources.render_target_view.as_ref();
+            let target = target.context("missing render target view")?;
+            match bounds {
+                Some(bounds) => {
+                    let context = self.devices.as_ref().and_then(|it| it.device_context1.as_ref());
+                    let context = context.context("a part of a frame needs Direct3D 11.1")?;
+                    context.ClearView(target, clear_color, Some(bounds));
+                }
+                None => device_context.ClearRenderTargetView(target, clear_color),
+            }
             device_context.ClearDepthStencilView(
                 resources
                     .depth_stencil_view
@@ -411,7 +425,9 @@ impl D3D11Renderer {
     }
 
     #[inline]
-    fn present(&mut self) -> Result<()> {
+    /// Presents what was drawn, of which only `changed` is told to differ from the last frame, or all
+    /// of it where that is empty.
+    fn present(&mut self, changed: &[RECT]) -> Result<()> {
         let swap_chain = self
             .resources
             .as_ref()
@@ -419,7 +435,16 @@ impl D3D11Renderer {
             .swap_chain
             .as_ref()
             .context("offscreen renderers have no swap chain to present")?;
-        let result = unsafe { swap_chain.Present(0, DXGI_PRESENT(0)) };
+        let result = if changed.is_empty() {
+            unsafe { swap_chain.Present(0, DXGI_PRESENT(0)) }
+        } else {
+            let parameters = DXGI_PRESENT_PARAMETERS {
+                DirtyRectsCount: changed.len() as u32,
+                pDirtyRects: changed.as_ptr().cast_mut(),
+                ..Default::default()
+            };
+            unsafe { swap_chain.Present1(0, DXGI_PRESENT(0), &parameters) }
+        };
         result.ok().context("Presenting swap chain failed")
     }
 
@@ -483,6 +508,7 @@ impl D3D11Renderer {
         self.pipelines = pipelines;
         self.direct_composition = direct_composition;
         self.skip_draws = true;
+        self.frames_of_scene = 0;
         Ok(())
     }
 
@@ -497,9 +523,58 @@ impl D3D11Renderer {
             // and so likely do not have the textures anymore that are required for drawing
             return Ok(());
         }
+        self.frames_of_scene = 0;
         self.render(scene, clear_color(background_appearance))?;
-        self.present()?;
+        self.present(&[])?;
+        self.frames_of_scene = 1;
         self.follow_native_views(scene)
+    }
+
+    /// Whether every buffer holds the last scene, so that a part of it can be drawn alone.
+    pub fn takes_part(&self) -> bool {
+        let devices = self.devices.as_ref();
+        let clears_parts = devices.is_some_and(|devices| devices.device_context1.is_some());
+        self.frames_of_scene >= BUFFER_COUNT && clears_parts && !self.skip_draws
+    }
+
+    /// Draws a part over the scene it is of. Answers where that is.
+    pub(crate) fn render_part(
+        &mut self,
+        part: &MovingPart,
+        clear_color: [f32; 4],
+    ) -> Result<Vec<RECT>> {
+        let bounds: Vec<RECT> = part.bounds.iter().map(rect_of).collect();
+        if !bounds.is_empty() {
+            self.render_within(&part.scene, clear_color, Some(&bounds))?;
+        }
+        Ok(bounds)
+    }
+
+    /// Presents the last scene again, in which only sprites moved since: where `part` is given, for
+    /// which `takes_part` has to hold, nothing else is drawn.
+    pub fn draw_again(
+        &mut self,
+        scene: &Scene,
+        part: Option<&MovingPart>,
+        background_appearance: WindowBackgroundAppearance,
+    ) -> Result<()> {
+        if self.skip_draws {
+            return Ok(());
+        }
+        let clear_color = clear_color(background_appearance);
+        let frames = std::mem::take(&mut self.frames_of_scene);
+        match part {
+            Some(part) => {
+                let bounds = self.render_part(part, clear_color)?;
+                self.present(&bounds)?;
+            }
+            None => {
+                self.render(scene, clear_color)?;
+                self.present(&[])?;
+            }
+        }
+        self.frames_of_scene = frames + 1;
+        Ok(())
     }
 
     /// Shows the native views where the frame just presented has them.
@@ -556,8 +631,18 @@ impl D3D11Renderer {
     /// [`render_to_image`](Self::render_to_image) (which reads the target back
     /// instead), so the two cannot drift.
     pub(crate) fn render(&mut self, scene: &Scene, clear_color: [f32; 4]) -> Result<()> {
+        self.render_within(scene, clear_color, None)
+    }
+
+    /// Clears only `bounds`, where they are given, which is all that `scene` draws in then.
+    fn render_within(
+        &mut self,
+        scene: &Scene,
+        clear_color: [f32; 4],
+        bounds: Option<&[RECT]>,
+    ) -> Result<()> {
         let depth_scale = quad_depth_scale(scene.quads.len());
-        self.pre_draw(&clear_color, depth_scale)?;
+        self.pre_draw(&clear_color, depth_scale, bounds)?;
         self.upload_scene_buffers(scene)?;
 
         let annotation = self
@@ -683,7 +768,19 @@ impl D3D11Renderer {
             !self.skip_draws,
             "render_to_image unavailable while recovering from a lost device"
         );
+        self.frames_of_scene = 0;
         self.render(scene, clear_color(background_appearance))?;
+        self.read_render_target()
+    }
+
+    /// Draws a part over what `render_to_image` drew last, and answers all of that picture.
+    #[cfg(feature = "test-support")]
+    pub fn render_part_to_image(
+        &mut self,
+        part: &MovingPart,
+        background_appearance: WindowBackgroundAppearance,
+    ) -> Result<image::RgbaImage> {
+        self.render_part(part, clear_color(background_appearance))?;
         self.read_render_target()
     }
 
@@ -850,6 +947,7 @@ impl D3D11Renderer {
         }
         self.width = width;
         self.height = height;
+        self.frames_of_scene = 0;
 
         // Clear the render target before resizing
         let devices = self.devices.as_ref().context("devices missing")?;
@@ -2112,6 +2210,17 @@ fn report_live_objects(device: &ID3D11Device) -> Result<()> {
 }
 
 const BUFFER_COUNT: usize = 3;
+
+/// Whole pixels of the display, as Direct3D has them.
+fn rect_of(bounds: &Bounds<ScaledPixels>) -> RECT {
+    let end = bounds.bottom_right();
+    RECT {
+        left: bounds.origin.x.as_f32() as i32,
+        top: bounds.origin.y.as_f32() as i32,
+        right: end.x.as_f32() as i32,
+        bottom: end.y.as_f32() as i32,
+    }
+}
 
 pub(crate) mod shader_resources {
     use anyhow::Result;

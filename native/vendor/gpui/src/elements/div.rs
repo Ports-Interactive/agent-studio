@@ -25,7 +25,9 @@ use crate::{
     MousePressureEvent, MouseUpEvent, OngoingScroll, Overflow, ParentElement, PinchEvent, Pixels,
     Point, Render, ScrollEvent, SharedString, Size, Style, StyleRefinement, Styled, Task,
     TooltipId, TouchPhase, Visibility, Window, WindowControlArea, point, px, size,
+    util::uses_browser_layout,
 };
+use crate::{ExternalImages, ExternalPaths, ExternalText};
 use gpui_util::{ResultExt, collections::FxHashMap};
 use refineable::Refineable;
 use smallvec::SmallVec;
@@ -1442,9 +1444,23 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Tell assistive technology that this element cannot be used now, as `aria-disabled` does.
+    /// Nothing else of it changes.
+    fn aria_disabled(mut self, disabled: bool) -> Self {
+        self.interactivity().aria.disabled = disabled;
+        self
+    }
+
     /// Set the expanded state for this element.
     fn aria_expanded(mut self, expanded: bool) -> Self {
         self.interactivity().aria.expanded = Some(expanded);
+        self
+    }
+
+    /// Have assistive technology announce this element as its label or value
+    /// changes, wherever the user is.
+    fn aria_live(mut self, live: accesskit::Live) -> Self {
+        self.interactivity().aria.live = Some(live);
         self
     }
 
@@ -2127,7 +2143,10 @@ impl Element for Div {
                 }
 
                 window.with_image_cache(image_cache, |window| {
-                    window.with_element_offset(scroll_offset, |window| {
+                    // By whole device pixels, so that nothing moves against its neighbours
+                    // as it scrolls.
+                    let scrolled = window.pixel_snap_point(scroll_offset);
+                    window.with_element_offset(scrolled, |window| {
                         if let Some(order_fn) = &self.prepaint_order_fn {
                             let order = order_fn(window, cx);
                             for idx in order {
@@ -2197,8 +2216,10 @@ pub(crate) struct AriaProperties {
     pub(crate) label: Option<SharedString>,
     pub(crate) description: Option<SharedString>,
     pub(crate) keyshortcuts: Option<SharedString>,
+    pub(crate) disabled: bool,
     pub(crate) selected: Option<bool>,
     pub(crate) expanded: Option<bool>,
+    pub(crate) live: Option<accesskit::Live>,
     pub(crate) toggled: Option<accesskit::Toggled>,
     pub(crate) numeric_value: Option<f64>,
     pub(crate) min_numeric_value: Option<f64>,
@@ -2585,9 +2606,15 @@ impl Interactivity {
             // high for the maximum scroll, we round the scroll max to 2 decimal
             // places here.
             let padded_content_size = self.content_size + padding_size;
-            let scroll_max = Point::from(padded_content_size - bounds.size)
-                .map(round_to_two_decimals)
-                .max(&Default::default());
+            let scroll_max = if uses_browser_layout() {
+                // By whole device pixels, to which browsers take the content and its view each.
+                let snapped =
+                    |size: Size<Pixels>| Point::from(size.map(|side| window.pixel_snap(side)));
+                snapped(padded_content_size) - snapped(bounds.size)
+            } else {
+                Point::from(padded_content_size - bounds.size).map(round_to_two_decimals)
+            };
+            let scroll_max = scroll_max.max(&Default::default());
             // Clamp scroll offset in case scroll max is smaller now (e.g., if children
             // were removed or the bounds became larger).
             let mut scroll_offset = scroll_offset.borrow_mut();
@@ -2700,6 +2727,7 @@ impl Interactivity {
                                                 );
                                             }
 
+                                            self.paint_a11y_press(global_id, hitbox, window);
                                             self.paint_mouse_listeners(
                                                 hitbox,
                                                 element_state.as_mut(),
@@ -2748,6 +2776,37 @@ impl Interactivity {
                 });
 
                 ((), element_state)
+            },
+        );
+    }
+
+    /// Lets assistive technology press an element that is out of sight. One in sight is pressed where it
+    /// is, as by a pointer, which reaches nothing there.
+    fn paint_a11y_press(
+        &self,
+        global_id: Option<&GlobalElementId>,
+        hitbox: &Hitbox,
+        window: &mut Window,
+    ) {
+        let Some(global_id) = global_id.filter(|_| window.a11y.is_active()) else {
+            return;
+        };
+        let in_sight = hitbox.content_mask.bounds.contains(&hitbox.bounds.center());
+        if self.click_listeners.is_empty() || in_sight {
+            return;
+        }
+        let (listeners, bounds) = (self.click_listeners.clone(), hitbox.bounds);
+        window.on_a11y_action(
+            global_id.accesskit_node_id(),
+            accesskit::Action::Click,
+            move |_, window, cx| {
+                let event = ClickEvent::Keyboard(KeyboardClickEvent {
+                    button: KeyboardButton::Enter,
+                    bounds,
+                });
+                for listener in &listeners {
+                    listener(&event, window, cx);
+                }
             },
         );
     }
@@ -3022,6 +3081,34 @@ impl Interactivity {
         let can_drop_predicate = mem::take(&mut self.can_drop_predicate);
 
         if !drop_listeners.is_empty() {
+            let drop_types: SmallVec<[TypeId; 2]> =
+                drop_listeners.iter().map(|(of, _)| *of).collect();
+            let can_drop_predicate: Option<Rc<CanDropPredicate>> = can_drop_predicate.map(Rc::new);
+            // What another program drags is told whether it can be dropped here as a page tells it:
+            // by preventing what else a move does.
+            window.on_mouse_event({
+                let (hitbox, can_drop_predicate) = (hitbox.clone(), can_drop_predicate.clone());
+                move |_: &MouseMoveEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) {
+                        return;
+                    }
+                    let Some(drag) = cx.active_drag.as_ref() else {
+                        return;
+                    };
+                    let value = drag.value.clone();
+                    let external = value.is::<ExternalPaths>()
+                        || value.is::<ExternalText>()
+                        || value.is::<ExternalImages>();
+                    if external
+                        && drop_types.contains(&value.as_ref().type_id())
+                        && can_drop_predicate
+                            .as_ref()
+                            .is_none_or(|can| can(value.as_ref(), window, cx))
+                    {
+                        window.prevent_default();
+                    }
+                }
+            });
             let hitbox = hitbox.clone();
             window.on_mouse_event({
                 move |_: &MouseUpEvent, phase, window, cx| {
@@ -3046,6 +3133,10 @@ impl Interactivity {
                                     listener(drag.value.as_ref(), window, cx);
                                     window.refresh();
                                     cx.stop_propagation();
+                                } else {
+                                    // What lies around it may take it.
+                                    cx.active_drag = Some(drag);
+                                    break;
                                 }
                             }
                         }
@@ -3074,17 +3165,20 @@ impl Interactivity {
                     .get_or_insert_with(Default::default)
                     .clone();
 
+                // A press changes how this element looks, so its own view is drawn again and not the
+                // whole window.
+                let current_view = window.current_view();
                 window.on_mouse_event({
                     let pending_mouse_down = pending_mouse_down.clone();
                     let hitbox = hitbox.clone();
                     let has_aux_click_listeners = !aux_click_listeners.is_empty();
-                    move |event: &MouseDownEvent, phase, window, _cx| {
+                    move |event: &MouseDownEvent, phase, window, cx| {
                         if phase == DispatchPhase::Bubble
                             && (event.button == MouseButton::Left || has_aux_click_listeners)
                             && hitbox.is_hovered(window)
                         {
                             *pending_mouse_down.borrow_mut() = Some(event.clone());
-                            window.refresh();
+                            cx.notify(current_view);
                         }
                     }
                 });
@@ -3212,7 +3306,7 @@ impl Interactivity {
                             let mut pending_mouse_down = pending_mouse_down.borrow_mut();
                             if pending_mouse_down.is_some() && hitbox.is_hovered(window) {
                                 captured_mouse_down = pending_mouse_down.take();
-                                window.refresh();
+                                cx.notify(current_view);
                             } else if pending_mouse_down.is_some() {
                                 // Clear the pending mouse down event (without firing click handlers)
                                 // if the hitbox is not being hovered.
@@ -3220,7 +3314,7 @@ impl Interactivity {
                                 // immediately after being clicked.
                                 // See https://github.com/zed-industries/zed/issues/24600 for more details
                                 pending_mouse_down.take();
-                                window.refresh();
+                                cx.notify(current_view);
                             }
                         }
                         // Fire click handlers during the bubble phase.
@@ -3361,12 +3455,13 @@ impl Interactivity {
                 .get_or_insert_with(Default::default)
                 .clone();
 
+            let current_view = window.current_view();
             {
                 let active_state = active_state.clone();
-                window.on_mouse_event(move |_: &MouseUpEvent, phase, window, _cx| {
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, _window, cx| {
                     if phase == DispatchPhase::Capture && active_state.borrow().is_clicked() {
                         *active_state.borrow_mut() = ElementClickedState::default();
-                        window.refresh();
+                        cx.notify(current_view);
                     }
                 });
             }
@@ -3377,7 +3472,7 @@ impl Interactivity {
                     .as_ref()
                     .and_then(|group_active| GroupHitboxes::get(&group_active.group, cx));
                 let hitbox = hitbox.clone();
-                window.on_mouse_event(move |_: &MouseDownEvent, phase, window, _cx| {
+                window.on_mouse_event(move |_: &MouseDownEvent, phase, window, cx| {
                     if phase == DispatchPhase::Bubble && !window.default_prevented() {
                         let group_hovered = active_group_hitbox
                             .is_some_and(|group_hitbox_id| group_hitbox_id.is_hovered(window));
@@ -3387,7 +3482,7 @@ impl Interactivity {
                                 group: group_hovered,
                                 element: element_hovered,
                             };
-                            window.refresh();
+                            cx.notify(current_view);
                         }
                     }
                 });
@@ -3664,11 +3759,17 @@ impl Interactivity {
         if let Some(keyshortcuts) = &self.aria.keyshortcuts {
             node.set_keyboard_shortcut(keyshortcuts.to_string());
         }
+        if self.aria.disabled {
+            node.set_disabled();
+        }
         if let Some(selected) = self.aria.selected {
             node.set_selected(selected);
         }
         if let Some(expanded) = self.aria.expanded {
             node.set_expanded(expanded);
+        }
+        if let Some(live) = self.aria.live {
+            node.set_live(live);
         }
         if let Some(toggled) = self.aria.toggled {
             node.set_toggled(toggled);
@@ -3795,21 +3896,35 @@ pub(crate) enum ActiveTooltip {
     },
 }
 
+/// Has a tooltip that came or went drawn: the view of its element is drawn again, and with it the
+/// tooltip, which is laid out over the window in each frame. Drawing the rest of the window again would
+/// cost a whole frame for each hint the pointer passes over. While the window is drawn nothing is asked
+/// for, as with `Window::refresh`: the frame being drawn already tells it.
+fn tooltip_changed(view: EntityId, window: &Window, cx: &mut App) {
+    if window.invalidator.not_drawing() {
+        cx.notify(view);
+    }
+}
+
 pub(crate) fn clear_active_tooltip(
     active_tooltip: &Rc<RefCell<Option<ActiveTooltip>>>,
+    view: EntityId,
     window: &mut Window,
+    cx: &mut App,
 ) {
     match active_tooltip.borrow_mut().take() {
         None => {}
         Some(ActiveTooltip::WaitingForShow { .. }) => {}
-        Some(ActiveTooltip::Visible { .. }) => window.refresh(),
-        Some(ActiveTooltip::WaitingForHide { .. }) => window.refresh(),
+        Some(ActiveTooltip::Visible { .. }) => tooltip_changed(view, window, cx),
+        Some(ActiveTooltip::WaitingForHide { .. }) => tooltip_changed(view, window, cx),
     }
 }
 
 pub(crate) fn clear_active_tooltip_if_not_hoverable(
     active_tooltip: &Rc<RefCell<Option<ActiveTooltip>>>,
+    view: EntityId,
     window: &mut Window,
+    cx: &mut App,
 ) {
     let should_clear = match active_tooltip.borrow().as_ref() {
         None => false,
@@ -3819,7 +3934,7 @@ pub(crate) fn clear_active_tooltip_if_not_hoverable(
     };
     if should_clear {
         active_tooltip.borrow_mut().take();
-        window.refresh();
+        tooltip_changed(view, window, cx);
     }
 }
 
@@ -3872,9 +3987,9 @@ pub(crate) fn register_tooltip_mouse_handlers(
 
     window.on_mouse_event({
         let active_tooltip = active_tooltip.clone();
-        move |_: &MouseDownEvent, _phase, window: &mut Window, _cx| {
+        move |_: &MouseDownEvent, _phase, window: &mut Window, cx| {
             if !tooltip_id.is_some_and(|tooltip_id| tooltip_id.is_hovered(window)) {
-                clear_active_tooltip_if_not_hoverable(&active_tooltip, window);
+                clear_active_tooltip_if_not_hoverable(&active_tooltip, current_view, window, cx);
             }
         }
     });
@@ -3895,6 +4010,7 @@ pub(crate) fn register_tooltip_mouse_handlers(
                         &build_tooltip,
                         &check_is_hovered_during_prepaint,
                         Some(long_press_tooltip_active.clone()),
+                        current_view,
                         window,
                         cx,
                     ) {
@@ -3906,7 +4022,7 @@ pub(crate) fn register_tooltip_mouse_handlers(
                 TouchPhase::Ended | TouchPhase::Cancelled
                     if long_press_tooltip_active.replace(false) =>
                 {
-                    clear_active_tooltip(&active_tooltip, window);
+                    clear_active_tooltip(&active_tooltip, current_view, window, cx);
                     cx.stop_propagation();
                 }
                 TouchPhase::Started
@@ -3919,7 +4035,7 @@ pub(crate) fn register_tooltip_mouse_handlers(
 
     window.on_mouse_event({
         let active_tooltip = active_tooltip.clone();
-        move |_: &ScrollEvent, _phase, window: &mut Window, _cx| {
+        move |_: &ScrollEvent, _phase, window: &mut Window, cx| {
             // Scrolling moves content under a still pointer, so a pending tooltip would otherwise
             // be shown over whatever element ends up beneath it.
             let is_waiting_for_show = matches!(
@@ -3929,7 +4045,7 @@ pub(crate) fn register_tooltip_mouse_handlers(
             if is_waiting_for_show {
                 active_tooltip.borrow_mut().take();
             } else if !tooltip_id.is_some_and(|tooltip_id| tooltip_id.is_hovered(window)) {
-                clear_active_tooltip_if_not_hoverable(&active_tooltip, window);
+                clear_active_tooltip_if_not_hoverable(&active_tooltip, current_view, window, cx);
             }
         }
     });
@@ -4033,6 +4149,7 @@ fn handle_tooltip_mouse_move(
                             &build_tooltip,
                             &check_is_hovered_during_prepaint,
                             None,
+                            current_view,
                             window,
                             cx,
                         );
@@ -4055,15 +4172,16 @@ fn show_tooltip(
     build_tooltip: &Rc<dyn Fn(&mut Window, &mut App) -> Option<(AnyView, bool)>>,
     check_is_hovered_during_prepaint: &Rc<dyn Fn(&Window) -> bool>,
     long_press_tooltip_active: Option<Rc<Cell<bool>>>,
+    view: EntityId,
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let new_tooltip = build_tooltip(window, cx).map(|(view, tooltip_is_hoverable)| {
+    let new_tooltip = build_tooltip(window, cx).map(|(shown, tooltip_is_hoverable)| {
         let weak_active_tooltip = Rc::downgrade(active_tooltip);
         let check_is_hovered_during_prepaint = check_is_hovered_during_prepaint.clone();
         ActiveTooltip::Visible {
             tooltip: AnyTooltip {
-                view,
+                view: shown,
                 mouse_position: window.mouse_position(),
                 check_visible_and_update: Rc::new(move |tooltip_bounds, window, cx| {
                     if long_press_tooltip_active
@@ -4080,6 +4198,7 @@ fn show_tooltip(
                         tooltip_is_hoverable,
                         &check_is_hovered_during_prepaint,
                         tooltip_bounds,
+                        view,
                         window,
                         cx,
                     )
@@ -4090,7 +4209,7 @@ fn show_tooltip(
     });
     let did_show = new_tooltip.is_some();
     *active_tooltip.borrow_mut() = new_tooltip;
-    window.refresh();
+    tooltip_changed(view, window, cx);
     did_show
 }
 
@@ -4102,6 +4221,7 @@ fn handle_tooltip_check_visible_and_update(
     tooltip_is_hoverable: bool,
     check_is_hovered: &Rc<dyn Fn(&Window) -> bool>,
     tooltip_bounds: Bounds<Pixels>,
+    view: EntityId,
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
@@ -4140,7 +4260,7 @@ fn handle_tooltip_check_visible_and_update(
 
     match action {
         Action::None => {}
-        Action::Hide => clear_active_tooltip(active_tooltip, window),
+        Action::Hide => clear_active_tooltip(active_tooltip, view, window, cx),
         Action::ScheduleHide(tooltip) => {
             let delayed_hide_task = window.spawn(cx, {
                 let weak_active_tooltip = Rc::downgrade(active_tooltip);
@@ -4152,7 +4272,8 @@ fn handle_tooltip_check_visible_and_update(
                         return;
                     };
                     if active_tooltip.borrow_mut().take().is_some() {
-                        cx.update(|window, _cx| window.refresh()).ok();
+                        cx.update(|window, cx| tooltip_changed(view, window, cx))
+                            .ok();
                     }
                 }
             });
@@ -5608,6 +5729,7 @@ mod tests {
         interactivity.aria.min_numeric_value = Some(6.0);
         interactivity.aria.max_numeric_value = Some(72.0);
         interactivity.aria.numeric_value_step = Some(1.0);
+        interactivity.aria.disabled = true;
 
         let mut node = accesskit::Node::new(accesskit::Role::SpinButton);
         interactivity.write_a11y_info(&mut node);
@@ -5620,6 +5742,7 @@ mod tests {
         assert_eq!(node.min_numeric_value(), Some(6.0));
         assert_eq!(node.max_numeric_value(), Some(72.0));
         assert_eq!(node.numeric_value_step(), Some(1.0));
+        assert!(node.is_disabled());
     }
 
     /// Two focusable, clickable elements ("a" and "b") used to exercise the

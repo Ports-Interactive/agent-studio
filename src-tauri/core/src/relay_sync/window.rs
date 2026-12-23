@@ -22,6 +22,18 @@ use std::collections::{HashMap, HashSet};
 /// for a chat that was not saved.
 type Read = (Option<String>, Option<String>);
 
+/// What an interface holds of the chats once a change it asks for is saved, beside what the change
+/// saved.
+#[derive(Default)]
+pub struct Sent {
+    /// Its copies of the chats that were merged with others, which its next changes build on.
+    pub chats: Vec<(String, String)>,
+    /// The conflict copies that made, which it has yet to take.
+    pub added: Vec<String>,
+    /// The settings it sent.
+    pub meta: Option<Value>,
+}
+
 /// The view of each interface that holds the chats, by the id it listens to the app under.
 #[derive(Default)]
 pub struct Views(HashMap<u64, View>);
@@ -186,9 +198,22 @@ impl View {
         self.removed.get(id).map(String::as_str)
     }
 
-    /// The window sent `text` as its copy of `id`, which its next change builds on.
-    pub fn sent(&mut self, id: &str, text: String) {
-        self.chats.insert(id.to_owned(), Some(text));
+    /// The change that `sent` was worked out for is saved.
+    pub fn took(&mut self, sent: Sent) {
+        for (id, text) in sent.chats {
+            self.chats.insert(id, Some(text));
+        }
+        // A conflict copy is one the window does not hold yet: its next change, whose order cannot name
+        // it, keeps it until the window took it (`acknowledge`), as one the sync added.
+        for id in &sent.added {
+            self.synced(id, None);
+        }
+        // What it did not change since the sync did it still has to take.
+        if let (Some(base), Some(sent)) = (&mut self.meta, sent.meta) {
+            if !settings::same_meta(base, &sent) {
+                *base = sent;
+            }
+        }
     }
 
     /// The window's order of its chats, with those the sync added that it does not know of, and
@@ -210,20 +235,18 @@ impl View {
 
     /// The replicated settings a change of the window's leaves saved: the saved ones where the
     /// window did not change its copy since the sync changed them, else the two merged.
-    pub fn settings(&mut self, sent: &Value, saved: &Value) -> Value {
-        let Some(base) = self.meta.clone() else {
+    pub fn settings(&self, sent: &Value, saved: &Value) -> Value {
+        let Some(base) = &self.meta else {
             return sent.clone();
         };
-        if settings::same_meta(&base, sent) {
+        if settings::same_meta(base, sent) {
             return saved.clone();
         }
-        let merged = match settings::merge(&base, sent, saved) {
+        match settings::merge(base, sent, saved) {
             Ok(merged) => Value::Object(merged),
             // Both changed a computer or an account: this window's change is the one made here.
             Err(_) => sent.clone(),
-        };
-        self.meta = Some(sent.clone());
-        merged
+        }
     }
 }
 

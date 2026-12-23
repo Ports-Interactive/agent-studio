@@ -457,37 +457,53 @@ impl Computer {
     }
     /// Saves these conversations, as a window asks for changes: what changed whole.
     fn change(&self, chats: &[Value]) {
-        let root = self.app.path().app_local_data_dir().unwrap();
-        let index = crate::with_workspace(&self.app, |root, held| {
-            workspace_file::read_whole(root, held)
-        })
-        .unwrap()
-        .unwrap();
-        let mut index = index.as_object().unwrap().clone();
-        index.remove("conversations");
+        let changes: Vec<Value> = chats
+            .iter()
+            .map(|chat| json!({"id": chat["id"], "whole": chat}))
+            .collect();
+        self.ask(self.index(), &changes).unwrap();
+    }
+    /// The workspace beside its conversations.
+    fn index(&self) -> Value {
+        let mut index = crate::with_workspace(&self.app, workspace_file::read_whole)
+            .unwrap()
+            .unwrap();
+        index.as_object_mut().unwrap().remove("conversations");
+        index
+    }
+    /// Asks for these changes of conversations as its window does, which names no others.
+    fn ask(&self, index: Value, asked: &[Value]) -> Result<changes::Changed, String> {
         let asked = changes::Asked {
-            index: Value::Object(index),
-            order: chats
+            index,
+            order: asked
                 .iter()
-                .map(|chat| chat["id"].as_str().unwrap().to_owned())
+                .map(|change| change["id"].as_str().unwrap().to_owned())
                 .collect(),
-            changes: chats
+            changes: asked
                 .iter()
-                .map(|chat| {
-                    serde_json::value::to_raw_value(&json!({"id": chat["id"], "whole": chat}))
-                        .unwrap()
-                })
+                .map(|change| serde_json::value::to_raw_value(change).unwrap())
                 .collect(),
             staged: None,
             adopted: Vec::new(),
             adopted_meta: false,
         };
         let sync = self.app.state::<Sync>();
-        crate::with_workspace(&self.app, |root_held, held| {
-            let _ = &root;
-            changes::change(root_held, held, asked, Some((&sync, WINDOW)), None)
+        crate::with_workspace(&self.app, |root, held| {
+            changes::change(root, held, asked, Some((&sync, WINDOW)), None)
         })
-        .unwrap();
+    }
+    /// As `ask`, while the disk takes nothing.
+    fn ask_in_vain(&self, index: Value, asked: &[Value]) {
+        use crate::chat_files::tests::STEPS;
+        STEPS.set(0);
+        let failed = self.ask(index, asked);
+        STEPS.set(usize::MAX);
+        assert!(failed.is_err());
+    }
+    /// Its window opens the chats, each as it is saved now.
+    fn opens(&self) {
+        let sync = self.app.state::<Sync>();
+        sync.views.lock().unwrap().of(WINDOW).opened();
     }
 }
 
@@ -849,6 +865,77 @@ async fn a_conflict_copy_of_a_window_s_change_stays_through_its_next_one() {
     desktop.change(&[here, renamed]);
     assert_eq!(desktop.saved().len(), 3, "the conflict copy stays");
     assert_eq!(desktop.chat(other_id).unwrap()["title"], "Renamed");
+}
+
+fn head_of(chat: &Value) -> Value {
+    let mut head = chat.clone();
+    head["messages"] = json!([]);
+    json!({"id": chat["id"], "head": head})
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_merged_with_the_sync_s_is_not_lost_with_a_save_that_fails() {
+    let relay = Relay::start().await;
+    let first = chat(
+        CHAT,
+        "Plan",
+        vec![message(ASK, "user", "Do it", "complete")],
+    );
+    let desktop = Computer::new(&relay, std::slice::from_ref(&first)).await;
+    let phone = Computer::new(&relay, &[]).await;
+    desktop.sync_all().await;
+    phone.sync_all().await;
+    desktop.opens();
+    let before = desktop.index();
+    // The phone answers in the chat and pins it, and the desktop's sync saves both.
+    let mut there = first.clone();
+    let more = "b0000000-0000-4000-8000-000000000009";
+    there["messages"]
+        .as_array_mut()
+        .unwrap()
+        .push(message(more, "user", "And this", "complete"));
+    let pin = json!({"conversationId": CHAT, "at": "2026-12-20T00:00:00.000Z"});
+    let mut pinned = phone.index();
+    pinned["pins"] = json!([pin]);
+    phone
+        .ask(pinned, &[json!({"id": CHAT, "whole": there})])
+        .unwrap();
+    phone.sync().await;
+    desktop.sync().await;
+    // Its window, which holds neither yet, changes the chat and queues a message, while the disk is
+    // full.
+    let mut mine = first.clone();
+    mine["titleStatus"] = "generated".into();
+    mine["title"] = "Mine".into();
+    let mut asked = before.clone();
+    asked["queuedMessages"] = json!([{"id": "d0000000-0000-4000-8000-000000000001",
+        "conversationId": CHAT, "text": "Next", "from": "e0000000-0000-4000-8000-000000000001",
+        "at": "2026-12-20T00:00:00.000Z"}]);
+    for _ in 0..2 {
+        desktop.ask_in_vain(asked.clone(), &[head_of(&mine)]);
+    }
+    assert_eq!(desktop.chat(CHAT).unwrap()["title"], "Plan");
+    // It asks again once there is room.
+    let changed = desktop.ask(asked.clone(), &[head_of(&mine)]).unwrap();
+    assert!(changed.told.meta, "the window is to take the phone's pin");
+    let index = desktop.index();
+    assert_eq!(index["queuedMessages"], asked["queuedMessages"]);
+    assert_eq!(index["pins"], json!([pin]));
+    let chats = desktop.saved();
+    let titles: Vec<&str> = chats
+        .iter()
+        .filter_map(|chat| chat["title"].as_str())
+        .collect();
+    assert!(
+        titles.iter().any(|title| title.starts_with("Mine")),
+        "{titles:?}"
+    );
+    let said = chats
+        .iter()
+        .any(|chat| chat["messages"].as_array().unwrap().len() == 2);
+    assert!(said, "what the phone said stays");
+    // Both are merged once.
+    assert_eq!(desktop.ask(index, &[head_of(&mine)]).unwrap().bytes, 0);
 }
 
 /// The relay itself (relay/server.ts), started with node from the repository's root for a test.

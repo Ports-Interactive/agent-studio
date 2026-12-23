@@ -1330,6 +1330,7 @@ mod tests {
                 let y = origin.y + underline_y_offset(line_height, line.ascent, line.descent);
                 let wrapped = WrappedLine {
                     layout: Arc::new(WrappedLineLayout {
+                        least_width: Default::default(),
                         unwrapped_layout: line.layout,
                         wrap_boundaries: SmallVec::from_buf([WrapBoundary {
                             run_ix: 0,

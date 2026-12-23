@@ -1151,6 +1151,15 @@ impl AvailableSpace {
             height: Self::MinContent,
         }
     }
+
+    /// Returns a `Size` with both width and height set to `AvailableSpace::MaxContent`: as large as
+    /// what is laid out comes by itself, whose texts break only where it says how wide it is at most.
+    pub const fn max_size() -> Size<Self> {
+        Size {
+            width: Self::MaxContent,
+            height: Self::MaxContent,
+        }
+    }
 }
 
 impl From<AvailableSpace> for TaffyAvailableSpace {

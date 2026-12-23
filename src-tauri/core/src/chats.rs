@@ -217,8 +217,10 @@ pub fn change(
     let mut told = Told::default();
     let mut meta_changed = false;
     // The views of the interfaces that hold the chats, while this change is worked out and saved,
-    // and what the others held of what it changes, for each to merge its next change with this one.
+    // what the one that asks holds once it is, and what the others held of what it changes, for each
+    // to merge its next change with this one.
     let mut views = None;
+    let mut sent = window::Sent::default();
     let mut before = Before::default();
     if let Some((sync, interface)) = sync {
         let mut held_views = sync.views.lock().map_err(|_| "Sync state failed")?;
@@ -236,13 +238,15 @@ pub fn change(
             }
         }
         if !view.current() {
-            merge_with_sync(view, &saved, &asked, &mut texts, &mut order, &mut told)?;
+            sent = merge_with_sync(view, &saved, &asked, &mut texts, &mut order, &mut told)?;
             if let Some(saved_meta) = &saved_meta {
-                let merged = view.settings(&window::shared(&index), saved_meta);
-                if !settings::same_meta(&merged, &window::shared(&index)) {
+                let own = window::shared(&index);
+                let merged = view.settings(&own, saved_meta);
+                if !settings::same_meta(&merged, &own) {
                     told.meta = true;
                 }
                 index = window::with_shared(&index, &merged);
+                sent.meta = Some(own);
             }
             listed = saved.lists(&index, &order);
         }
@@ -257,6 +261,9 @@ pub fn change(
     }
     // A change that changes nothing writes nothing.
     if texts.is_empty() && listed {
+        if let Some((views, interface)) = &mut views {
+            views.of(*interface).took(sent);
+        }
         return Ok(Changed {
             told,
             ..Changed::default()
@@ -272,7 +279,10 @@ pub fn change(
         sync.mark_chats(texts.keys().map(String::as_str), meta_changed);
     }
     let others = match views {
-        Some((mut views, interface)) => before.tell(views.others(Some(interface))),
+        Some((mut views, interface)) => {
+            views.of(interface).took(sent);
+            before.tell(views.others(Some(interface)))
+        }
         None => Told::default(),
     };
     Ok(Changed {
@@ -491,17 +501,19 @@ pub async fn change_own<T: Send + 'static>(
 /// The window's changes of chats the sync saved over the copies they build on, or removed, each
 /// applied to the copy the window holds and merged with what the sync saved, by the sync's rules;
 /// and the window's order of its chats with what the sync added and removed. A result other than
-/// the window's copy is told, for the window to take it.
+/// the window's copy is told, for the window to take it. Answers what the window holds once all of it
+/// is saved: a save that fails leaves it building on the copies it did, for the change it asks for
+/// again.
 fn merge_with_sync(
-    view: &mut window::View,
+    view: &window::View,
     saved: &workspace_file::Saved,
     asked: &[(&str, &RawValue)],
     texts: &mut HashMap<String, Box<RawValue>>,
     order: &mut Vec<String>,
     told: &mut Told,
-) -> Result<(), String> {
+) -> Result<window::Sent, String> {
     let saved_ids = saved.ids();
-    let mut added: Vec<String> = Vec::new();
+    let mut holds = window::Sent::default();
     for (id, change) in asked {
         let (base, gone) = match (view.base(id), view.gone(id)) {
             (Some(base), _) => (base.to_owned(), false),
@@ -532,7 +544,7 @@ fn merge_with_sync(
                 texts.insert(result.to_owned(), text);
             }
             if result != *id && !order.iter().any(|known| known == result) {
-                added.push(result.to_owned());
+                holds.added.push(result.to_owned());
             }
             if !relay_sync::json_same(chat, &sent_value) {
                 told.chats.push(result.to_owned());
@@ -541,17 +553,12 @@ fn merge_with_sync(
         if gone {
             told.removed.push((*id).to_owned());
         } else {
-            view.sent(id, sent);
+            holds.chats.push(((*id).to_owned(), sent));
         }
     }
     *order = view.order(order, &saved_ids);
-    // A conflict copy made here is one the window does not hold yet: its next change, whose order
-    // cannot name it, keeps it until the window took it (`acknowledge`), as one the sync added.
-    for id in &added {
-        view.synced(id, None);
-    }
-    order.extend(added);
-    Ok(())
+    order.extend(holds.added.iter().cloned());
+    Ok(holds)
 }
 
 /// The conversation `saved` with `change` applied: its text, or `None` when that is what is saved.

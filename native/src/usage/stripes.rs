@@ -1,7 +1,8 @@
 //! CSS's `repeating-linear-gradient` of one color and nothing, as a browser draws it: its edges are
 //! hard, so each of the display's pixels is of a stripe or not, by where its middle lies. It fills a
 //! bar's limit while that is not measured, and the open chat's part of one.
-use gpui_kit::{Bounds, Hsla, Pixels, Window, fill, point, px, size};
+use crate::ui::{Round, fill_pixels};
+use gpui_kit::{Hsla, Window};
 use std::ops::Range;
 
 /// A pattern of lines, in lengths of the page.
@@ -12,13 +13,6 @@ pub struct Stripes {
     /// How much of each `period` the color takes, from its start.
     pub on: f64,
     pub period: f64,
-}
-
-/// How round the ends of what the pattern fills are, in the display's pixels.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Ends {
-    pub start: f64,
-    pub end: f64,
 }
 
 impl Stripes {
@@ -46,65 +40,24 @@ impl Stripes {
         runs
     }
 
-    /// Fills `bounds` with it in `color`, within `ends`.
-    pub fn paint(&self, bounds: Bounds<Pixels>, ends: Ends, color: Hsla, window: &mut Window) {
-        let scale = window.scale_factor();
-        let bounds = snapped(bounds, window);
-        let pixels = |length: Pixels| (f32::from(length) * scale).round().max(0.) as usize;
-        let (wide, high) = (pixels(bounds.size.width), pixels(bounds.size.height));
-        let mut paint = |run: Range<usize>, row: usize, share: f64| {
-            let from = point(px(run.start as f32 / scale), px(row as f32 / scale));
-            let area = size(px(run.len() as f32 / scale), px(1. / scale));
-            let part = Bounds::new(bounds.origin + from, area);
-            window.paint_quad(fill(part, color.opacity(share as f32)));
+    /// Fills the first of `shapes` with it in `color`, as far as the others cover it too.
+    pub fn paint(&self, shapes: &[Round], color: Hsla, window: &mut Window) {
+        let Some(shape) = shapes.first() else {
+            return;
         };
-        for row in 0..high {
-            for run in self.runs(row, wide, high, f64::from(scale)) {
-                let whole = |x: usize| covered(x, row, wide, high, ends) >= 1.;
-                let mut from = run.start;
-                // What the round ends cut is painted pixel by pixel, the rest at once.
-                for x in run.clone() {
-                    if whole(x) {
-                        continue;
-                    }
-                    if from < x {
-                        paint(from..x, row, 1.);
-                    }
-                    from = x + 1;
-                    let share = covered(x, row, wide, high, ends);
-                    if share > 0. {
-                        paint(x..x + 1, row, share);
-                    }
-                }
-                if from < run.end {
-                    paint(from..run.end, row, 1.);
-                }
-            }
-        }
+        let [columns, rows] = shape.pixels();
+        let (left, top) = (columns.start, rows.start);
+        let (wide, high) = (columns.len(), rows.len());
+        let scale = f64::from(window.scale_factor());
+        let runs = |row: i32| {
+            let runs = self
+                .runs((row - top) as usize, wide, high, scale)
+                .into_iter();
+            runs.map(|run| left + run.start as i32..left + run.end as i32)
+                .collect()
+        };
+        fill_pixels(shapes, runs, rows, color, window);
     }
-}
-
-/// `bounds` with its edges on the display's pixels, each by itself, as a browser paints a box.
-pub fn snapped(bounds: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
-    let [from, to] = [bounds.origin, bounds.bottom_right()]
-        .map(|corner| corner.map(|edge| window.pixel_snap(edge)));
-    Bounds::from_corners(from, to)
-}
-
-/// How much of a pixel lies within a box of round `ends`.
-fn covered(x: usize, row: usize, wide: usize, high: usize, ends: Ends) -> f64 {
-    let (x, y) = (x as f64 + 0.5, row as f64 + 0.5);
-    let (width, height) = (wide as f64, high as f64);
-    let corner = |radius: f64, from_edge: f64| {
-        let radius = radius.min(height / 2.).min(width / 2.);
-        let aside = radius - from_edge;
-        let beyond = radius - y.min(height - y);
-        if aside <= 0. || beyond <= 0. {
-            return 1.;
-        }
-        (radius - aside.hypot(beyond) + 0.5).clamp(0., 1.)
-    };
-    corner(ends.start, x).min(corner(ends.end, width - x))
 }
 
 #[cfg(test)]
@@ -141,15 +94,5 @@ mod tests {
         let lit: usize = (0..6).flat_map(row).map(|run| run.len()).sum();
         let share = lit as f64 / (30. * 6.);
         assert!((share - 1.5 / 3.5).abs() < 0.05, "{share}");
-    }
-
-    #[test]
-    fn round_ends_cut_their_corners_alone() {
-        let ends = Ends { start: 3., end: 0. };
-        assert!(covered(0, 0, 20, 6, ends) < 0.3);
-        assert_eq!(covered(0, 3, 20, 6, Ends { start: 0., end: 3. }), 1.);
-        assert_eq!(covered(5, 0, 20, 6, ends), 1.);
-        assert_eq!(covered(19, 0, 20, 6, ends), 1.);
-        assert!(covered(19, 5, 20, 6, Ends { start: 0., end: 3. }) < 0.3);
     }
 }

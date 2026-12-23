@@ -3,7 +3,7 @@
 use super::{kinds::Makeup, words};
 use crate::{
     look::HasLook,
-    ui::{Hinted, part},
+    ui::{Hinted, Parted, part},
     usage::{
         growing::{first_shown, grown_since},
         words::reply_time,
@@ -66,9 +66,9 @@ impl RenderOnce for MakeupBar {
             said if said.is_empty() => "Not recorded".into(),
             said => said,
         };
+        let bar = Parted::default();
         let parts = makeup.iter().enumerate().map(|(at, made)| {
             let (first, last) = (at == 0, at + 1 == count);
-            let round = |end: bool| if end { high / 2. } else { px(2.) };
             let title = format!(
                 "{} · {} · {}",
                 made.family.name(),
@@ -80,9 +80,7 @@ impl RenderOnce for MakeupBar {
                 .hint(title)
                 .h_full()
                 .min_w(px(2.))
-                .rounded_l(round(first))
-                .rounded_r(round(last))
-                .bg(made.family.color(&look));
+                .child(bar.part(first, last, made.family.color(&look)));
             let style = part.style();
             style.flex_grow = Some(made.ms as f32);
             style.flex_shrink = Some(1.);
@@ -94,12 +92,13 @@ impl RenderOnce for MakeupBar {
             .id(id.clone())
             .role(Role::Image)
             .aria_label(said)
+            .relative()
             .w_full()
             .h(high)
-            .rounded(high / 2.)
-            .bg(look.meter_track)
+            .child(bar.bar(look.meter_track))
             .child(
                 div()
+                    .relative()
                     .flex()
                     .gap(px(2.))
                     .h_full()

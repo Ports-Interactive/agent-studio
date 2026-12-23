@@ -29,6 +29,15 @@ pub enum Meters {
     Button(AnyElement),
 }
 
+/// The meters over `usage` as bars and as slim ones, for pictures of any reading.
+#[cfg(feature = "pictures")]
+pub fn pictured(usage: std::rc::Rc<crate::model::resources::Usage>) -> [AnyElement; 2] {
+    [Style::Bars, Style::Compact].map(|style| {
+        let usage = usage.clone();
+        Tracker { usage, style }.into_any_element()
+    })
+}
+
 /// The meters, unless Settings turned them off, which reads nothing either, or the computer cannot
 /// be read. An app that hosts for others has a window nobody sees, and shows none.
 pub fn meters(cx: &mut App) -> Option<Meters> {

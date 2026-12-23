@@ -12,18 +12,17 @@ use crate::{
     model::Provider,
     motion::{EASE, fading, moving},
     ui::{
-        Held, Hinted, MarkShape, MarkSize, ModelMark, TextStyles, account_mark_of, faded, icon,
-        measured, model_mark, part, provider_glyph, ringed, spoken,
+        Bar, Held, Hinted, MarkShape, MarkSize, ModelMark, TextStyles, account_mark_of, faded,
+        icon, measured, model_mark, part, provider_glyph, ringed, spoken,
     },
     usage::{
         figures::{Figures, line, widest},
         pressed::pressed,
-        stripes::snapped,
     },
 };
 use gpui_kit::{
     AnyElement, App, Context, Corners, Div, ElementId, Hsla, IntoElement, ParentElement, Pixels,
-    SharedString, Styled, Window, canvas, div, fill, prelude::*, px,
+    SharedString, Styled, Window, canvas, div, prelude::*, px,
 };
 use std::rc::Rc;
 
@@ -59,18 +58,16 @@ fn track(share: f32, color: Hsla, cx: &App) -> impl IntoElement + use<> {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
-            let ended = |radius: Pixels| Corners {
-                top_right: radius,
-                bottom_right: radius,
+            let ended = Corners {
+                top_right: px(4.),
+                bottom_right: px(4.),
                 ..Corners::default()
             };
-            window.paint_quad(fill(bounds, ground).corner_radii(ended(px(4.))));
+            let bar = Bar::draw(bounds, ended, ground, window);
             if share > 0. {
-                let mut bar = bounds;
-                bar.size.width = (bounds.size.width * share).max(px(2.));
-                let bar = snapped(bar, window);
-                let radius = px(4.).min(bar.size.width);
-                window.paint_quad(fill(bar, color).corner_radii(ended(radius)));
+                let mut part = bounds;
+                part.size.width = (bounds.size.width * share).max(px(2.));
+                bar.fill_round(part, ended, color, window);
             }
         },
     )

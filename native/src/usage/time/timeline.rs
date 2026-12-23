@@ -7,16 +7,15 @@ use super::{
 };
 use crate::{
     look::{HasLook, Tokens},
-    ui::{Hinted, TextStyles, icon, measured},
+    ui::{Bar, Hinted, TextStyles, icon, measured, snapped},
     usage::{
         cost::picked::{Picked, leaves, pick},
         figures::Figures,
-        stripes::snapped,
         words::reply_time,
     },
 };
 use gpui_kit::{
-    AnyElement, App, Bounds, ContentMask, Corners, ElementId, Entity, IntoElement, MouseButton,
+    AnyElement, App, Bounds, ContentMask, ElementId, Entity, IntoElement, MouseButton,
     ParentElement, Pixels, Point, RenderOnce, Role, Styled, Window, canvas, div, fill, point,
     prelude::*, px, relative, size,
 };
@@ -46,8 +45,7 @@ fn moment_at(x: Pixels, ribbon: Bounds<Pixels>, slices: &[Slice], ms: f64) -> Op
 /// Paints each slice as long as it took. Those that share one of the display's pixels show as the
 /// last of them that has it.
 fn paint(slices: &[Slice], ribbon: Bounds<Pixels>, look: &Tokens, window: &mut Window) {
-    let radius = look.radius_sm;
-    window.paint_quad(fill(ribbon, look.meter_track).corner_radii(radius));
+    let bar = Bar::draw(ribbon, look.radius_sm, look.meter_track, window);
     let whole: f64 = slices.iter().map(|slice| slice.ms).sum();
     let wide = f64::from(ribbon.size.width.as_f32());
     let mut from = 0.;
@@ -61,17 +59,7 @@ fn paint(slices: &[Slice], ribbon: Bounds<Pixels>, look: &Tokens, window: &mut W
         if part.size.width <= px(0.) {
             continue;
         }
-        // The ribbon's round ends cut what lies there.
-        let ends = [part.left() - ribbon.left(), ribbon.right() - part.right()];
-        let [start, end] = ends.map(|beyond| (radius - beyond).max(px(0.)));
-        let color = slice.kind.family().color(look);
-        let round = Corners {
-            top_left: start,
-            bottom_left: start,
-            top_right: end,
-            bottom_right: end,
-        };
-        window.paint_quad(fill(part, color).corner_radii(round));
+        bar.fill(part, slice.kind.family().color(look), window);
     }
 }
 

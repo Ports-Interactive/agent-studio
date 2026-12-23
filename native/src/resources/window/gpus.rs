@@ -8,11 +8,11 @@ use crate::{
     look::HasLook,
     model::resources::Adapter,
     motion::moving,
-    ui::{TextStyles, fit_grid, measured, spoken_heading},
+    ui::{Bar, FULL, TextStyles, fit_grid, measured, spoken_heading},
 };
 use gpui_kit::{
-    App, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div,
-    prelude::*, px, relative,
+    App, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, canvas, div,
+    prelude::*, px,
 };
 
 fn facts(adapter: &Adapter) -> Vec<(SharedString, String)> {
@@ -65,23 +65,19 @@ pub fn gpus(
             let filled = shares.map(|(name, share, color)| {
                 let share = (share / 100.).clamp(0., 1.) as f32;
                 let share = moving(&id, name, share, slow, look.ease_out, window, cx);
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left_0()
-                    .rounded_l(px(3.))
-                    .when(share > 0.995, |filled| filled.rounded_r(px(3.)))
-                    .w(relative(share))
-                    .bg(color)
+                (share, color)
             });
-            let bar = div()
-                .relative()
-                .h(px(6.))
-                .rounded_full()
-                .bg(look.meter_track)
-                .overflow_hidden()
-                .children(filled);
+            let track = look.meter_track;
+            let bar = canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let bar = Bar::draw(bounds, FULL, track, window);
+                    for (share, color) in filled {
+                        bar.fill(bar.from_start(share), color, window);
+                    }
+                },
+            );
+            let bar = bar.w_full().h(px(6.));
             let facts = facts(adapter).into_iter();
             let facts = facts.map(|(name, value)| said(name, None, value, &look));
             let card = card(&look)

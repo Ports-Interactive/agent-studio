@@ -2,7 +2,7 @@
 mod calls;
 pub mod kinds;
 mod lists;
-mod makeup;
+pub mod makeup;
 mod parts;
 pub mod reading;
 #[cfg(test)]

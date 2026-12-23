@@ -1,5 +1,6 @@
 //! The scenes, each laid out as the page of its name in ../page/scenes.
 mod administration;
+mod bars;
 mod buttons;
 mod cards;
 mod choices;
@@ -264,6 +265,7 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
         "reservations-now" | "reservations-end" => reservations::window("now", cx),
         "reservations-past" => reservations::window("past", cx),
         "reservations-empty" => reservations::window("empty", cx),
+        "bars" => bars::draw(cx),
         "resource-meters" => resources::meters(cx),
         "resources" => resources::window(cx),
         name if name.starts_with("context") => {

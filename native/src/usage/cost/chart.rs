@@ -10,11 +10,10 @@ use super::{
 };
 use crate::{
     look::{HasLook, Tokens},
-    ui::{Held, Touchable, measured, ringed},
+    ui::{Held, Touchable, measured, ringed, snapped},
     usage::{
         figures::{Figures, line},
         growing::grown,
-        stripes::snapped,
     },
 };
 use gpui_kit::{

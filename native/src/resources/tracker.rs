@@ -6,11 +6,11 @@ use crate::{
     look::{HasLook, Tokens},
     model::resources::Usage,
     motion::{fading, moving},
-    ui::{Held, Hinted, TextStyles, Touchable, foot_button, icon, part, ringed, scaled},
+    ui::{Bar, FULL, Held, Hinted, TextStyles, Touchable, foot_button, icon, part, ringed, scaled},
 };
 use gpui_kit::{
-    AnyElement, App, Div, ElementId, IntoElement, ParentElement, RenderOnce, Styled, Window, base,
-    div, prelude::*, px, relative,
+    AnyElement, App, Canvas, ElementId, IntoElement, ParentElement, RenderOnce, Styled, Window,
+    base, canvas, div, px,
 };
 use std::rc::Rc;
 
@@ -31,7 +31,7 @@ pub struct Tracker {
     pub style: Style,
 }
 
-/// What a meter is filled with: all that is used, and Agent Studio's part over it. Each glides to
+/// A meter's bar and what fills it: all that is used, and Agent Studio's part over it. Each glides to
 /// where it is now.
 fn filled(
     id: &ElementId,
@@ -40,30 +40,30 @@ fn filled(
     look: &Tokens,
     window: &mut Window,
     cx: &mut App,
-) -> [Div; 2] {
+) -> Canvas<()> {
     let parts = [
         ("total", meter.total, look.chart_rest),
         ("studio", meter.studio, look.accent_strong),
     ];
-    parts.map(|(name, share, color)| {
+    let parts = parts.map(|(name, share, color)| {
         let slow = look.duration_slow;
         let share = moving(id, name, share, slow, look.ease_out, window, cx);
-        let filled = div().absolute().bottom_0().left_0().bg(color);
-        // It ends as its track does where it reaches the end.
-        let (round, full) = (px(2.), share > 0.97);
-        match upwards {
-            true => filled
-                .w_full()
-                .h(relative(share))
-                .rounded_b(round)
-                .when(full, |filled| filled.rounded_t(round)),
-            false => filled
-                .h_full()
-                .w(relative(share))
-                .rounded_l(round)
-                .when(full, |filled| filled.rounded_r(round)),
-        }
-    })
+        (share, color)
+    });
+    let (track, round) = (look.meter_track, if upwards { px(2.) } else { FULL });
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let bar = Bar::draw(bounds, round, track, window);
+            for (share, color) in parts {
+                let part = match upwards {
+                    true => bar.from_foot(share),
+                    false => bar.from_start(share),
+                };
+                bar.fill(part, color, window);
+            }
+        },
+    )
 }
 
 impl Tracker {
@@ -78,7 +78,7 @@ impl Tracker {
         meters
             .map(|meter| {
                 let id = part(&held.id, meter.id);
-                let filled = filled(&id, &meter, false, &look, window, cx);
+                let bar = filled(&id, &meter, false, &look, window, cx);
                 let head = div()
                     .flex()
                     .items_baseline()
@@ -93,13 +93,6 @@ impl Tracker {
                             .font_features(look.interface.with(&[("tnum", 1)]))
                             .child(meter.value),
                     );
-                let track = div()
-                    .relative()
-                    .h(px(4.))
-                    .rounded_full()
-                    .bg(look.meter_track)
-                    .overflow_hidden()
-                    .children(filled);
                 div()
                     .flex_1()
                     .min_w(px(0.))
@@ -107,7 +100,7 @@ impl Tracker {
                     .flex_col()
                     .gap(px(5.))
                     .child(head)
-                    .child(track)
+                    .child(bar.w_full().h(px(4.)))
                     .into_any_element()
             })
             .collect()
@@ -119,16 +112,10 @@ impl Tracker {
         meters
             .map(|meter| {
                 let id = part(&held.id, meter.id);
-                let filled = filled(&id, &meter, true, &look, window, cx);
-                div()
-                    .relative()
+                filled(&id, &meter, true, &look, window, cx)
                     .flex_none()
                     .w(look.control_px(4.))
                     .h(look.control_px(16.))
-                    .rounded(px(2.))
-                    .bg(look.meter_track)
-                    .overflow_hidden()
-                    .children(filled)
                     .into_any_element()
             })
             .collect()

@@ -2,6 +2,7 @@
 //! unstyled ones, which bring the keyboard, focus and what assistive technology reads. Each looks
 //! and moves as the 1.x component or class it names does; native/pictures sets the two side by
 //! side.
+mod bar;
 mod brand;
 mod browser_box;
 mod button;
@@ -64,6 +65,7 @@ mod within;
 mod words;
 
 pub use crate::text::{Selectable, selectable};
+pub use bar::{Bar, FULL, Parted, Round, fill_pixels, snapped};
 pub use brand::{BrandMark, Wordmark, brand_mark};
 pub use browser_box::{BrowserBox, browser_gray};
 pub use button::{Button, DISABLED, Kind};

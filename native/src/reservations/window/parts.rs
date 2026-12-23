@@ -4,11 +4,11 @@ use super::super::drawn::edge;
 use crate::{
     look::{HasLook, Tokens},
     motion::entering_by,
-    ui::{Flow, Hinted, TextStyles, icon, on_line, spoken_heading, spoken_item},
+    ui::{Bar, FULL, Flow, Hinted, Parted, TextStyles, icon, on_line, spoken_heading, spoken_item},
 };
 use gpui_kit::{
     AnyElement, App, Div, ElementId, Hsla, IntoElement, ParentElement, Pixels, Role, SharedString,
-    Stateful, Styled, Window, div, prelude::*, px, relative,
+    Stateful, Styled, Window, canvas, div, prelude::*, px, relative,
 };
 use std::rc::Rc;
 
@@ -245,30 +245,27 @@ pub fn bar(
     let name = stretches.iter().map(|stretch| stretch.says.as_str());
     let name = name.collect::<Vec<_>>().join(", ");
     let last = stretches.len().saturating_sub(1);
+    let bar = Parted::default();
     let parts = stretches.into_iter().enumerate().map(|(at, stretch)| {
-        let small = px(2.);
         div()
             .id(("stretch", at))
             .h_full()
             .flex_grow(stretch.ms)
             .flex_basis(px(0.))
             .min_w(px(2.))
-            .rounded(small)
-            .when(at == 0, |part| part.rounded_l(look.radius_full))
-            .when(at == last, |part| part.rounded_r(look.radius_full))
-            .bg(stretch.color)
+            .child(bar.part(at == 0, at == last, stretch.color))
             .hint(stretch.says)
     });
     div()
         .id(id)
         .role(Role::Image)
         .aria_label(name)
+        .relative()
         .h(px(6.))
-        .rounded(look.radius_full)
-        .bg(look.meter_track)
-        .overflow_hidden()
+        .child(bar.bar(look.meter_track))
         .child(
             div()
+                .relative()
                 .flex()
                 .gap(px(2.))
                 .h_full()
@@ -280,20 +277,19 @@ pub fn bar(
 }
 
 /// The busiest of what is measured, a bar without parts.
-pub fn meter(share: f32, look: &Tokens) -> Div {
-    div()
-        .h(px(6.))
-        .rounded(look.radius_full)
-        .bg(look.meter_track)
-        .overflow_hidden()
-        .child(
-            div()
-                .h_full()
-                .w(relative(share))
-                .min_w(px(2.))
-                .rounded(look.radius_full)
-                .bg(look.time_overhead),
-        )
+pub fn meter(share: f32, look: &Tokens) -> impl IntoElement + use<> {
+    let (track, color) = (look.meter_track, look.time_overhead);
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let mut part = bounds;
+            part.size.width = (bounds.size.width * share).max(px(2.));
+            let bar = Bar::draw(bounds, FULL, track, window);
+            bar.fill_round(part, FULL, color, window);
+        },
+    )
+    .w_full()
+    .h(px(6.))
 }
 
 /// A fact: what it is about, then what it says, on the next line where the first has no room.

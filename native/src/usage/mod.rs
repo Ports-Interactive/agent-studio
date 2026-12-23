@@ -60,6 +60,34 @@ pub fn start(cx: &mut App) {
     state::state(cx);
 }
 
+/// A bar of a limit so far used, for pictures of any reading.
+#[cfg(feature = "pictures")]
+pub fn pictured_bar(used: f64, guide: Option<f64>, chat: f64, cx: &App) -> AnyElement {
+    use crate::look::HasLook as _;
+    let shares = meter_bar::Shares {
+        used: Some(used),
+        guide,
+        chat,
+    };
+    let bar = meter_bar::meter_bar(shares, cx.look().pace_good);
+    bar.compact().into_any_element()
+}
+
+/// A bar of a time of which so much of a hundred went to the model, for pictures of any time.
+#[cfg(feature = "pictures")]
+pub fn pictured_makeup(model: f64, scale: f64, tall: bool) -> AnyElement {
+    use time::{kinds::Family, makeup::makeup_bar};
+    let parts = [(Family::Model, model), (Family::Work, 100. - model)];
+    let parts = parts.map(|(family, ms)| time::kinds::Share {
+        family,
+        ms,
+        share: ms / 100.,
+    });
+    let bar = makeup_bar("made", parts.to_vec(), scale);
+    let bar = if tall { bar.tall() } else { bar };
+    bar.into_any_element()
+}
+
 /// Opens the details of the panel under the composer, as `/usage` does.
 pub fn expand(cx: &mut App) {
     state::state(cx).update(cx, |usage, cx| usage.show(true, cx));

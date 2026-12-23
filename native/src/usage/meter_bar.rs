@@ -1,10 +1,14 @@
 //! `.usage-meter`: a thin bar of how much of a limit, or of a context, was used. The share even use
 //! recommends lies under the fill, or over it once more than that was used, and the open chat's part
 //! of what was used is striped over the fill's end.
-use super::stripes::{Ends, Stripes, snapped};
-use crate::look::{HasLook, Tokens};
+use super::stripes::Stripes;
+use crate::{
+    look::{HasLook, Tokens},
+    ui::{Bar, FULL, Round},
+};
 use gpui_kit::{
-    App, Bounds, Hsla, IntoElement, Pixels, RenderOnce, Styled, Window, canvas, fill, px, relative,
+    App, Bounds, Corners, Hsla, IntoElement, Pixels, RenderOnce, Styled, Window, canvas, px,
+    relative,
 };
 
 /// The lines of a bar whose share is not known.
@@ -70,34 +74,13 @@ pub fn chat_key(cx: &App) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
-            round(bounds, look.pace_muted, window);
-            stripes(&CHAT, bounds, true, look.quota_share_stripe, window);
+            let shape = Bar::draw(bounds, FULL, look.pace_muted, window).shape(window);
+            CHAT.paint(&[shape], look.quota_share_stripe, window);
         },
     )
     .flex_none()
     .w(px(14.))
     .h(px(7.))
-}
-
-fn round(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
-    let bounds = snapped(bounds, window);
-    window.paint_quad(fill(bounds, color).corner_radii(bounds.size.height / 2.));
-}
-
-fn stripes(
-    stripes: &Stripes,
-    bounds: Bounds<Pixels>,
-    from_start: bool,
-    color: Hsla,
-    window: &mut Window,
-) {
-    let high = f64::from(f32::from(snapped(bounds, window).size.height));
-    let round = high * f64::from(window.scale_factor()) / 2.;
-    let ends = Ends {
-        start: if from_start { round } else { 0. },
-        end: round,
-    };
-    stripes.paint(bounds, ends, color, window);
 }
 
 /// The part of a bar from `from` percent on, `wide` percent of it.
@@ -118,28 +101,34 @@ fn paint(
     window: &mut Window,
 ) {
     if shares.used.is_none() && compact {
-        stripes(&UNMEASURED, bar, true, look.meter_unmeasured, window);
+        let shape = Bar::over(bar, FULL, window).shape(window);
+        UNMEASURED.paint(&[shape], look.meter_unmeasured, window);
         return;
     }
-    round(bar, look.meter_track, window);
+    let track = Bar::draw(bar, FULL, look.meter_track, window);
     let over = shares.is_over();
     let guide = shares.guide.map(|guide| part(bar, 0., guide));
     if let Some(guide) = guide.filter(|_| !over) {
-        round(guide, look.quota_guide, window);
+        track.fill_round(guide, FULL, look.quota_guide, window);
     }
     let Some(used) = shares.used else {
         return;
     };
     let fill = if over { look.quota_excess } else { color };
-    round(part(bar, 0., used), fill, window);
+    track.fill_round(part(bar, 0., used), FULL, fill, window);
     if let Some(guide) = guide.filter(|_| over) {
-        round(guide, look.quota_guide_over, window);
+        track.fill_round(guide, FULL, look.quota_guide_over, window);
     }
     if shares.chat > 0. {
         let mut chat = part(bar, used - shares.chat, shares.chat);
         chat.size.width = chat.size.width.max(LEAST_PART);
-        let from_start = chat.left() - bar.left() < bar.size.height / 2.;
-        stripes(&CHAT, chat, from_start, look.quota_share_stripe, window);
+        let ends = Corners {
+            top_right: FULL,
+            bottom_right: FULL,
+            ..Corners::default()
+        };
+        let shapes = [Round::new(chat, ends, window), track.shape(window)];
+        CHAT.paint(&shapes, look.quota_share_stripe, window);
     }
 }
 

@@ -1106,6 +1106,61 @@ pub(crate) struct PrepaintStateIndex {
     line_layout_index: LineLayoutIndex,
 }
 
+impl PrepaintStateIndex {
+    /// Where this is in another frame, in which what was at `from` is at `to`.
+    fn moved(&self, from: &Self, to: &Self) -> Self {
+        Self {
+            hitboxes_index: self.hitboxes_index - from.hitboxes_index + to.hitboxes_index,
+            tooltips_index: self.tooltips_index - from.tooltips_index + to.tooltips_index,
+            deferred_draws_index: self.deferred_draws_index - from.deferred_draws_index
+                + to.deferred_draws_index,
+            dispatch_tree_index: self.dispatch_tree_index - from.dispatch_tree_index
+                + to.dispatch_tree_index,
+            accessed_element_states_index: self.accessed_element_states_index
+                - from.accessed_element_states_index
+                + to.accessed_element_states_index,
+            line_layout_index: self
+                .line_layout_index
+                .moved(&from.line_layout_index, &to.line_layout_index),
+        }
+    }
+
+    fn is_before(&self, other: &Self) -> bool {
+        self.hitboxes_index <= other.hitboxes_index
+            && self.tooltips_index <= other.tooltips_index
+            && self.deferred_draws_index <= other.deferred_draws_index
+            && self.dispatch_tree_index <= other.dispatch_tree_index
+            && self.accessed_element_states_index <= other.accessed_element_states_index
+            && self.line_layout_index.is_before(&other.line_layout_index)
+    }
+}
+
+/// What a frame took over of the one before: the range it was there, and where it begins now.
+pub(crate) struct TakenOver<T> {
+    pub(crate) from: Range<T>,
+    pub(crate) to: T,
+}
+
+impl TakenOver<PrepaintStateIndex> {
+    /// Where `range` of the frame before is now, if it was taken over with this.
+    pub(crate) fn moves(
+        &self,
+        range: &Range<PrepaintStateIndex>,
+    ) -> Option<Range<PrepaintStateIndex>> {
+        let Range { start, end } = &self.from;
+        (start.is_before(&range.start) && range.end.is_before(end)).then(|| {
+            range.start.moved(start, &self.to)..range.end.moved(start, &self.to)
+        })
+    }
+}
+
+impl TakenOver<PaintIndex> {
+    /// Where `range` of the frame before is now, which was taken over with this.
+    pub(crate) fn moves(&self, range: &Range<PaintIndex>) -> Range<PaintIndex> {
+        range.start.moved(&self.from.start, &self.to)..range.end.moved(&self.from.start, &self.to)
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct PaintIndex {
     scene_index: usize,
@@ -1118,6 +1173,33 @@ pub(crate) struct PaintIndex {
     tab_handle_index: usize,
     line_layout_index: LineLayoutIndex,
     painted_images_index: usize,
+}
+
+impl PaintIndex {
+    /// Where this is in another frame, in which what was at `from` is at `to`.
+    fn moved(&self, from: &Self, to: &Self) -> Self {
+        Self {
+            scene_index: self.scene_index - from.scene_index + to.scene_index,
+            #[cfg(any(test, feature = "test-support"))]
+            debug_bounds_index: self.debug_bounds_index - from.debug_bounds_index
+                + to.debug_bounds_index,
+            mouse_listeners_index: self.mouse_listeners_index - from.mouse_listeners_index
+                + to.mouse_listeners_index,
+            input_handlers_index: self.input_handlers_index - from.input_handlers_index
+                + to.input_handlers_index,
+            cursor_styles_index: self.cursor_styles_index - from.cursor_styles_index
+                + to.cursor_styles_index,
+            accessed_element_states_index: self.accessed_element_states_index
+                - from.accessed_element_states_index
+                + to.accessed_element_states_index,
+            tab_handle_index: self.tab_handle_index - from.tab_handle_index + to.tab_handle_index,
+            line_layout_index: self
+                .line_layout_index
+                .moved(&from.line_layout_index, &to.line_layout_index),
+            painted_images_index: self.painted_images_index - from.painted_images_index
+                + to.painted_images_index,
+        }
+    }
 }
 
 impl Frame {
@@ -1577,6 +1659,13 @@ pub struct Window {
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
     pub(crate) next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
     pub(crate) dirty_views: FxHashSet<EntityId>,
+    /// The entities notified since the last frame, for the cached views that read them.
+    pub(crate) changed_entities: FxHashSet<EntityId>,
+    /// Counts the frames drawn, for a cached view to tell whether the last one drew it.
+    pub(crate) frame_number: u64,
+    /// A cached view is being rendered, which those within it that say nothing of what they are
+    /// rendered from are rendered with.
+    pub(crate) in_cached_view: bool,
     focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
     pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
     focus_lost_path: SmallVec<[FocusId; 8]>,
@@ -2791,6 +2880,9 @@ impl Window {
             next_tooltip_id: TooltipId::default(),
             tooltip_bounds: None,
             dirty_views: FxHashSet::default(),
+            changed_entities: FxHashSet::default(),
+            frame_number: 0,
+            in_cached_view: false,
             focus_listeners: SingleSubscriberSet::new(),
             focus_lost_listeners: SingleSubscriberSet::new(),
             focus_lost_path: SmallVec::new(),
@@ -3591,8 +3683,8 @@ impl Window {
     }
 
     /// Borrows the most recently rendered frame's scene, so benchmarks can validate their
-    /// output and report batch counts without cloning it.
-    #[cfg(feature = "bench-support")]
+    /// output and report batch counts without cloning it, and tests what a frame drew.
+    #[cfg(any(feature = "bench-support", feature = "test-support"))]
     pub fn rendered_scene(&self) -> &Scene {
         &self.rendered_frame.scene
     }
@@ -4271,6 +4363,7 @@ impl Window {
             self.refresh();
         }
         self.invalidate_entities();
+        self.frame_number += 1;
         cx.entities.clear_accessed();
         debug_assert!(self.rendered_entity_stack.is_empty());
         self.invalidator.set_dirty(false);
@@ -4324,6 +4417,7 @@ impl Window {
             }
         }
         self.dirty_views.clear();
+        self.changed_entities.clear();
         self.next_frame.window_active = self.active.get();
 
         // Register requested input handler with the platform window.
@@ -4452,6 +4546,7 @@ impl Window {
         let mut views = self.invalidator.take_views();
         for entity in views.drain() {
             self.mark_view_dirty(entity);
+            self.changed_entities.insert(entity);
         }
         self.invalidator.replace_views(views);
     }
@@ -4918,6 +5013,61 @@ impl Window {
                     accessed_entities: deferred_draw.accessed_entities.clone(),
                 }),
         );
+    }
+
+    /// Has `change` change the state of type `S` of each element whose prepaint was within `range` of
+    /// the frame before, which this one took over.
+    pub(crate) fn change_taken_over<S: 'static>(
+        &mut self,
+        range: &Range<PrepaintStateIndex>,
+        change: impl FnMut(&mut S),
+    ) {
+        let start = range.start.accessed_element_states_index;
+        self.change_states(start..range.end.accessed_element_states_index, change);
+    }
+
+    /// As `change_taken_over`, of each element whose paint was within `range`.
+    pub(crate) fn change_repainted<S: 'static>(
+        &mut self,
+        range: &Range<PaintIndex>,
+        change: impl FnMut(&mut S),
+    ) {
+        let start = range.start.accessed_element_states_index;
+        self.change_states(start..range.end.accessed_element_states_index, change);
+    }
+
+    fn change_states<S: 'static>(&mut self, range: Range<usize>, mut change: impl FnMut(&mut S)) {
+        let Frame {
+            accessed_element_states,
+            element_states,
+            ..
+        } = &mut self.rendered_frame;
+        let accessed = accessed_element_states[range].iter();
+        for key in accessed.filter(|(_, state_type)| *state_type == TypeId::of::<S>()) {
+            let state = element_states.get_mut(key);
+            let state = state.and_then(|state| state.inner.downcast_mut::<Option<S>>());
+            if let Some(state) = state.and_then(Option::as_mut) {
+                change(state);
+            }
+        }
+    }
+
+    /// Goes on using what a view used before its prepaint, as its contents were laid out: the state
+    /// of its elements and the lines of its text. Answers where that is among this frame's.
+    pub(crate) fn reuse_measured(
+        &mut self,
+        range: Range<PrepaintStateIndex>,
+    ) -> Range<PrepaintStateIndex> {
+        let start = self.prepaint_index();
+        self.next_frame.accessed_element_states.extend(
+            self.rendered_frame.accessed_element_states[range.start.accessed_element_states_index
+                ..range.end.accessed_element_states_index]
+                .iter()
+                .map(|(id, type_id)| (id.clone(), *type_id)),
+        );
+        self.text_system
+            .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
+        start..self.prepaint_index()
     }
 
     pub(crate) fn paint_index(&self) -> PaintIndex {
@@ -8524,6 +8674,13 @@ impl Window {
             .remove(&key)
             .or_else(|| self.rendered_frame.element_states.remove(&key));
         (key, state)
+    }
+
+    /// What an element of the frame before kept, for whoever only looks at it.
+    pub(crate) fn kept_element_state<S: 'static>(&self, global_id: &GlobalElementId) -> Option<&S> {
+        let key = (global_id.clone(), TypeId::of::<S>());
+        let state = self.rendered_frame.element_states.get(&key)?;
+        state.inner.downcast_ref::<Option<S>>()?.as_ref()
     }
 
     #[inline(never)]

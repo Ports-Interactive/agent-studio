@@ -206,6 +206,25 @@ pub(crate) struct ToldBefore {
     active_descendant: Option<NodeId>,
 }
 
+impl ViewNodes {
+    /// These, which were told again with those of the view around them: `from`, which are `to` now.
+    /// None where not all of those were.
+    pub(crate) fn told_with(&self, from: &Range<usize>, to: &Self) -> Option<Self> {
+        let is_whole = from.len() == to.nodes.len();
+        let is_within = from.start <= self.nodes.start && self.nodes.end <= from.end;
+        let moved = |at: usize| at - from.start + to.nodes.start;
+        (is_whole && is_within).then(|| Self {
+            frame: to.frame,
+            nodes: moved(self.nodes.start)..moved(self.nodes.end),
+            children: self.children.clone(),
+        })
+    }
+
+    pub(crate) fn nodes(&self) -> Range<usize> {
+        self.nodes.clone()
+    }
+}
+
 impl A11y {
     pub(crate) fn new(
         active_flag: Arc<AtomicBool>,

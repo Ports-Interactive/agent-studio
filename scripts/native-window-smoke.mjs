@@ -1,7 +1,8 @@
 // Native check of the 2.0 window (docs/MIGRATION-2.0.md, ticket 2): a build of native/ with a QA
 // identity runs on a Windows desktop of its own and in a home of its own (native-app.mjs). It opens
-// on seeded chats, shows one, hides in the tray as its window closes, comes back for a second
-// launch, builds its window again, and ends once told not to stay in the tray.
+// on seeded chats, shows one, opens and closes a call near the end of another, hides in the tray as
+// its window closes, comes back for a second launch, builds its window again, and ends once told not
+// to stay in the tray.
 //
 //   node scripts/native-window-smoke.mjs [--keep]   Builds first; --keep leaves the home and pictures.
 import assert from 'node:assert/strict';
@@ -10,6 +11,7 @@ import { join, resolve } from 'node:path';
 import {
   build,
   freshHome,
+  keepResult,
   pass,
   running,
   seedChats,
@@ -24,7 +26,47 @@ const qa = resolve(import.meta.dirname, '../artifacts/native-window-qa');
 
 if (!process.argv.includes('--built')) build();
 const { home, data } = freshHome(qa);
-const [first] = seedChats(data, 60);
+
+/** A chat longer than the window, whose last reply read two files. */
+function worked() {
+  const id = '00000000-0000-4000-8000-00000000abcd';
+  const settings = { provider: 'claude', model: 'opus', reasoning: '', instructions: '' };
+  const createdAt = '2026-12-20T13:00:00.000Z';
+  const said = (text) => ({ type: 'markdown', text });
+  const read = (tool, path) => ({
+    type: 'activity',
+    text: 'Read',
+    tool: {
+      ...{ id: tool, revision: 1, category: 'tool', name: 'Read', operation: 'read', path },
+      ...{ status: 'complete', facts: [], sources: [], agents: [] },
+      output: { lines: 60, bytes: 900 },
+    },
+  });
+  const message = (at, role, blocks) => ({
+    id: `00000000-0000-4000-8000-00000000${at + 10}00`,
+    ...{ role, status: 'complete', createdAt, blocks },
+    ...(role === 'assistant' && {
+      runId: `00000000-0000-4000-8000-00000000${at + 10}01`,
+      settings,
+      modelName: 'Opus 5.6',
+    }),
+  });
+  const turn = (at, blocks) => [
+    message(at, 'user', [said('And then?')]),
+    message(at + 1, 'assistant', blocks),
+  ];
+  const long = [said('It goes on for some lines. '.repeat(40))];
+  const files = [read('app', 'C:\\studio\\app.ts'), read('menu', 'C:\\studio\\menu.ts')];
+  const messages = [0, 2, 4, 6].flatMap((at) => turn(at, long));
+  messages.push(...turn(8, [...files, said('The menu closes too early.')]));
+  const lines = Array.from({ length: 60 }, (_, line) => `line ${line} of the menu`);
+  keepResult(data, {
+    ...{ run: messages.at(-1).runId, tool: 'menu', conversation: id },
+    stdout: lines.join('\n'),
+  });
+  return { id, title: 'Read the menu', settings, createdAt, updatedAt: createdAt, messages };
+}
+const [first] = seedChats(data, 60, [worked()]);
 const { desktop, start, close } = stage(home);
 try {
   const app = await start();
@@ -41,6 +83,29 @@ try {
 
   await window.press(row);
   await picture('chat');
+
+  // What a call opens and closes near the chat's end leaves its row where it is, also once what it
+  // returned was read.
+  await window.click('Button', /^Read the menu/);
+  await window.click('Button', /^Work history/);
+  await window.click('Button', /^Read 2 files/);
+  // At its end, where what closes leaves blank space.
+  await window.click('Button', 'Jump to latest');
+  const call = async () => (await window.find('Button', /^Read, .*menu\.ts/)).y;
+  const place = await call();
+  for (const opens of [true, false, true, false]) {
+    await window.click('Button', /^Read, .*menu\.ts/);
+    const reads = async () => (await window.parts(/./, 'File content text')).length > 0;
+    await until(
+      `What it returned ${opens ? 'shows' : 'is gone'}`,
+      async () => (await reads()) === opens,
+    );
+    if (opens) await picture('call-open');
+    const now = await call();
+    assert(Math.abs(now - place) <= 1, `the call moved from ${place} to ${now}`);
+  }
+  pass('a call near the end of a chat opens and closes where it is');
+
   await window.click('Button', 'Settings');
   const keeps = /^Keep running in the system tray/;
   assert.equal((await window.find('CheckBox', keeps)).toggled, 'On');

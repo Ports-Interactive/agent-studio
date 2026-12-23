@@ -4,6 +4,7 @@
 // technology. It neither shows on the user's screen nor touches their app, chats or logins.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { hiddenDesktop } from './hidden-desktop.mjs';
@@ -56,8 +57,27 @@ export function writeWorkspace(data, conversations, rest = emptyWorkspace) {
   off('desktop-notifications.json', { enabled: false, sound: false });
 }
 
-/** Seeds `count` chats that hold no message. */
-export function seedChats(data, count) {
+/** Keeps what the call `tool` of the reply `run` returned, as the app has it (tool_output.rs). */
+export function keepResult(data, { run, tool, conversation, stdout }) {
+  const folder = join(data, 'tool-output', run);
+  // Its folder is named by a name-based UUID of the call's id.
+  const named = createHash('sha1')
+    .update(Buffer.from('6d1f1c8e52a44f0e9a4b7c1e2d3f4a5b', 'hex'))
+    .update(tool)
+    .digest()
+    .subarray(0, 16);
+  named[6] = (named[6] & 0x0f) | 0x50;
+  named[8] = (named[8] & 0x3f) | 0x80;
+  const key = named.toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+  mkdirSync(join(folder, key), { recursive: true });
+  writeFileSync(join(folder, key, 'stdout.txt'), stdout);
+  writeFileSync(join(folder, key, 'meta.json'), JSON.stringify({ version: 2, toolId: tool }));
+  const manifest = { conversationId: conversation, createdAt: Date.now(), bytes: stdout.length };
+  writeFileSync(join(folder, 'run.json'), JSON.stringify(manifest));
+}
+
+/** Seeds `count` chats that hold no message, after `others`. */
+export function seedChats(data, count, others = []) {
   const titles = ['Fix the flaky relay test', 'Plan the release', 'Why the badge counts twice'];
   const at = (minutes) => new Date(Date.UTC(2026, 11, 20, 12) - minutes * 60_000).toISOString();
   const settings = { provider: 'codex', model: '', reasoning: '', instructions: '' };
@@ -70,7 +90,7 @@ export function seedChats(data, count) {
     updatedAt: at(index * 60),
     messages: [],
   }));
-  writeWorkspace(data, seeded);
+  writeWorkspace(data, [...others, ...seeded]);
   return seeded;
 }
 

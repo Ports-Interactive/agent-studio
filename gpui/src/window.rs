@@ -8471,6 +8471,17 @@ impl Window {
         self.a11y.is_active()
     }
 
+    /// Tells assistive technology that every element `f` prepaints cannot be used now, where
+    /// `disabled`, as a disabled `fieldset` does of its fields: for elements that have no such state
+    /// of their own.
+    pub fn with_a11y_disabled<R>(&mut self, disabled: bool, f: impl FnOnce(&mut Self) -> R) -> R {
+        let around = self.a11y.within_disabled;
+        self.a11y.within_disabled = around || disabled;
+        let result = f(self);
+        self.a11y.within_disabled = around;
+        result
+    }
+
     /// Debug representation of the last frame's accessibility information.
     pub fn debug_a11y_tree_json(&self) -> Option<String> {
         self.a11y.debug_tree_json()

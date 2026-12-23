@@ -27,6 +27,7 @@ use crate::{
     WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
     WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
 };
+use crate::{ExternalImages, ExternalOffer, ExternalText};
 
 use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
 use crate::interactive::TouchEvent;
@@ -7030,6 +7031,8 @@ impl Window {
         self.last_input_modality = match &event {
             PlatformInput::KeyDown(_) => InputModality::Keyboard,
             PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
+            // The pointer drags it, whatever key was pressed last.
+            PlatformInput::FileDrop(_) => InputModality::Mouse,
             PlatformInput::Touch(_) => InputModality::Touch,
             _ => self.last_input_modality,
         };
@@ -7099,6 +7102,35 @@ impl Window {
                         cx.active_drag = Some(AnyDrag {
                             value: Arc::new(paths.clone()),
                             view: cx.new(|_| paths).into(),
+                            cursor_offset: position,
+                            cursor_style: None,
+                            external_payload_source: None,
+                        });
+                    }
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position,
+                        pressed_button: Some(MouseButton::Left),
+                        modifiers: Modifiers::default(),
+                    })
+                }
+                FileDropEvent::Offered { position, offer } => {
+                    self.mouse_position = position;
+                    // One of the app's own that comes back stays what it is.
+                    let own = cx.active_drag.as_ref().is_some_and(|drag| {
+                        !drag.value.is::<ExternalText>() && !drag.value.is::<ExternalImages>()
+                    });
+                    if !cx.restore_platform_drag(self.handle.window_id()) && !own {
+                        let (value, view): (Arc<dyn Any>, AnyView) = match offer {
+                            ExternalOffer::Text(text) => {
+                                (Arc::new(text.clone()), cx.new(|_| text).into())
+                            }
+                            ExternalOffer::Images(images) => {
+                                (Arc::new(images.clone()), cx.new(|_| images).into())
+                            }
+                        };
+                        cx.active_drag = Some(AnyDrag {
+                            value,
+                            view,
                             cursor_offset: position,
                             cursor_style: None,
                             external_payload_source: None,

@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Bounds, DevicePixels, Hsla, Pixels, PlatformTextSystem, Point, Result, SharedString, Size,
     StrikethroughStyle, TextRenderingMode, UnderlineStyle, px,
+    util::{cut_to_64th, uses_browser_layout},
 };
 use anyhow::Context as _;
 use core::fmt;
@@ -670,6 +671,7 @@ pub struct WindowTextSystem {
     font_cache: RefCell<WindowFontCache>,
     /// Set while the app tells the fonts of letters, which may shape some to find out.
     asks_letter_fonts: Cell<bool>,
+    scale_factor: Cell<f32>,
     #[deref]
     text_system: Arc<TextSystem>,
 }
@@ -690,8 +692,24 @@ impl WindowTextSystem {
                 font_metrics: Vec::new(),
             }),
             asks_letter_fonts: Cell::new(false),
+            scale_factor: Cell::new(1.0),
             text_system,
         }
+    }
+
+    /// Tells how many device pixels one of the window's takes.
+    pub(crate) fn set_scale_factor(&self, scale_factor: f32) {
+        self.scale_factor.set(scale_factor);
+    }
+
+    /// How large letters of `font_size` are shaped: with [`use_browser_layout`](crate::use_browser_layout)
+    /// down to a 64th of a device pixel, the finest size of which browsers take a letter's width.
+    fn letter_size(&self, font_size: Pixels) -> Pixels {
+        if !uses_browser_layout() {
+            return font_size;
+        }
+        let scale_factor = self.scale_factor.get();
+        px(cut_to_64th(font_size.0 * scale_factor) / scale_factor)
     }
 
     /// Adds `text`, set in `font`, to the runs of a line, joined to the last of them if it may be
@@ -888,6 +906,7 @@ impl WindowTextSystem {
         wrap_width: Option<Pixels>,
         line_clamp: Option<usize>,
     ) -> Result<SmallVec<[WrappedLine; 1]>> {
+        let font_size = self.letter_size(font_size);
         let mut runs = runs.iter().filter(|run| run.len > 0).cloned().peekable();
         let mut font_runs = self.font_runs_buffer.take();
 
@@ -1018,6 +1037,7 @@ impl WindowTextSystem {
         Text: AsRef<str>,
         SharedString: From<Text>,
     {
+        let font_size = self.letter_size(font_size);
         let font_runs = self.font_runs(text.as_ref(), runs);
         let layout = self
             .line_layout_cache

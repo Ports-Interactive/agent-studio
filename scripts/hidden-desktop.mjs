@@ -56,6 +56,14 @@ export function hiddenDesktop(env) {
     hit: (x, y) => ask('hit', { x, y }),
     /** Clicks at a point of the screen: whatever window lies over it takes the click. */
     click: (x, y) => ask('click', { x, y }),
+    /**
+     * What a window tells assistive technology, in the order it reads it: each part's `role`,
+     * `name`, place on the screen (`x`, `y`, `width`, `height`), state and `depth`. The first
+     * time wakes it in the app, which then tells it with its next frame.
+     */
+    parts: (window) => ask('parts', { window }),
+    /** Turns the wheel over a point of the screen, down where `notches` is negative. */
+    wheel: (x, y, notches) => ask('wheel', { x, y, notches }),
     /** Moves and sizes a window without activating it. */
     place: (window, x, y, width, height) => ask('place', { window, x, y, width, height }),
     close: () => helper.stdin.end(),

@@ -1,0 +1,1419 @@
+{
+  "rewind": {
+    "version": 4,
+    "installation": {
+      "id": "00000000-0000-4000-8000-000000000102",
+      "computerId": "00000000-0000-4000-8000-000000000101",
+      "name": "Desktop",
+      "platform": "windows"
+    },
+    "fleet": {
+      "computers": [
+        {
+          "id": "00000000-0000-4000-8000-000000000101",
+          "name": "Desktop"
+        }
+      ],
+      "environments": [
+        {
+          "id": "00000000-0000-4000-8000-000000000102",
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "name": "Windows",
+          "platform": "windows"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000103",
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "name": "Ubuntu",
+          "platform": "wsl",
+          "discoveredOn": "00000000-0000-4000-8000-000000000102"
+        }
+      ],
+      "accounts": [
+        {
+          "id": "00000000-0000-4000-8000-000000000111",
+          "name": "Personal",
+          "provider": "claude",
+          "purpose": "personal"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000112",
+          "name": "Work",
+          "provider": "claude",
+          "purpose": "work"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000113",
+          "name": "Codex",
+          "provider": "codex",
+          "purpose": "work"
+        }
+      ],
+      "connections": [
+        {
+          "id": "00000000-0000-4000-8000-000000000121",
+          "accountId": "00000000-0000-4000-8000-000000000111",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "profile": "existing"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000122",
+          "accountId": "00000000-0000-4000-8000-000000000112",
+          "environmentId": "00000000-0000-4000-8000-000000000103",
+          "profile": "isolated"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000123",
+          "accountId": "00000000-0000-4000-8000-000000000113",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "profile": "existing"
+        }
+      ]
+    },
+    "accounts": {
+      "models": {}
+    },
+    "conversations": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "title": "Fix the flaky relay test",
+        "createdAt": "2026-12-22T14:10:00.000Z",
+        "updatedAt": "2026-12-22T14:50:00.000Z",
+        "settings": {
+          "provider": "claude",
+          "model": "opus",
+          "reasoning": "",
+          "instructions": "",
+          "connectionId": "00000000-0000-4000-8000-000000000121"
+        },
+        "location": {
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "path": "C:\\Projects\\atlas"
+        },
+        "messages": [
+          {
+            "id": "00000000-0000-4000-8000-000000001001",
+            "role": "user",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:11:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "The relay test fails one time in twenty."
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001002",
+            "role": "assistant",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:12:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "It waits for a job that was never acknowledged."
+              }
+            ],
+            "runId": "00000000-0000-4000-8000-000000002001",
+            "fileChanges": {
+              "revision": 1,
+              "edits": [
+                {
+                  "id": "e1",
+                  "files": []
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001003",
+            "role": "user",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:13:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "Keep the acknowledgement as it is, and give the test its own clock."
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001004",
+            "role": "assistant",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:14:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "The test has a clock of its own now."
+              }
+            ],
+            "runId": "00000000-0000-4000-8000-000000002002"
+          }
+        ]
+      }
+    ],
+    "answers": {}
+  },
+  "undo-files": {
+    "version": 4,
+    "installation": {
+      "id": "00000000-0000-4000-8000-000000000102",
+      "computerId": "00000000-0000-4000-8000-000000000101",
+      "name": "Desktop",
+      "platform": "windows"
+    },
+    "fleet": {
+      "computers": [
+        {
+          "id": "00000000-0000-4000-8000-000000000101",
+          "name": "Desktop"
+        }
+      ],
+      "environments": [
+        {
+          "id": "00000000-0000-4000-8000-000000000102",
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "name": "Windows",
+          "platform": "windows"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000103",
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "name": "Ubuntu",
+          "platform": "wsl",
+          "discoveredOn": "00000000-0000-4000-8000-000000000102"
+        }
+      ],
+      "accounts": [
+        {
+          "id": "00000000-0000-4000-8000-000000000111",
+          "name": "Personal",
+          "provider": "claude",
+          "purpose": "personal"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000112",
+          "name": "Work",
+          "provider": "claude",
+          "purpose": "work"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000113",
+          "name": "Codex",
+          "provider": "codex",
+          "purpose": "work"
+        }
+      ],
+      "connections": [
+        {
+          "id": "00000000-0000-4000-8000-000000000121",
+          "accountId": "00000000-0000-4000-8000-000000000111",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "profile": "existing"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000122",
+          "accountId": "00000000-0000-4000-8000-000000000112",
+          "environmentId": "00000000-0000-4000-8000-000000000103",
+          "profile": "isolated"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000123",
+          "accountId": "00000000-0000-4000-8000-000000000113",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "profile": "existing"
+        }
+      ]
+    },
+    "accounts": {
+      "models": {}
+    },
+    "conversations": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "title": "Fix the flaky relay test",
+        "createdAt": "2026-12-22T14:10:00.000Z",
+        "updatedAt": "2026-12-22T14:50:00.000Z",
+        "settings": {
+          "provider": "claude",
+          "model": "opus",
+          "reasoning": "",
+          "instructions": "",
+          "connectionId": "00000000-0000-4000-8000-000000000121"
+        },
+        "location": {
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "path": "C:\\Projects\\atlas"
+        },
+        "messages": [
+          {
+            "id": "00000000-0000-4000-8000-000000001001",
+            "role": "user",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:11:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "The relay test fails one time in twenty."
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001002",
+            "role": "assistant",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:12:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "It waits for a job that was never acknowledged."
+              }
+            ],
+            "runId": "00000000-0000-4000-8000-000000002001",
+            "fileChanges": {
+              "revision": 1,
+              "edits": [
+                {
+                  "id": "e1",
+                  "files": []
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001003",
+            "role": "user",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:13:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "Keep the acknowledgement as it is, and give the test its own clock."
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001004",
+            "role": "assistant",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:14:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "The test has a clock of its own now."
+              }
+            ],
+            "runId": "00000000-0000-4000-8000-000000002002"
+          }
+        ]
+      }
+    ],
+    "answers": {
+      "undo_files": {
+        "files": [
+          "C:\\Projects\\atlas\\relay\\jobs.ts",
+          "C:\\Projects\\atlas\\tests\\relay.spec.ts"
+        ],
+        "undone": false
+      }
+    }
+  },
+  "undone-files": {
+    "version": 4,
+    "installation": {
+      "id": "00000000-0000-4000-8000-000000000102",
+      "computerId": "00000000-0000-4000-8000-000000000101",
+      "name": "Desktop",
+      "platform": "windows"
+    },
+    "fleet": {
+      "computers": [
+        {
+          "id": "00000000-0000-4000-8000-000000000101",
+          "name": "Desktop"
+        }
+      ],
+      "environments": [
+        {
+          "id": "00000000-0000-4000-8000-000000000102",
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "name": "Windows",
+          "platform": "windows"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000103",
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "name": "Ubuntu",
+          "platform": "wsl",
+          "discoveredOn": "00000000-0000-4000-8000-000000000102"
+        }
+      ],
+      "accounts": [
+        {
+          "id": "00000000-0000-4000-8000-000000000111",
+          "name": "Personal",
+          "provider": "claude",
+          "purpose": "personal"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000112",
+          "name": "Work",
+          "provider": "claude",
+          "purpose": "work"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000113",
+          "name": "Codex",
+          "provider": "codex",
+          "purpose": "work"
+        }
+      ],
+      "connections": [
+        {
+          "id": "00000000-0000-4000-8000-000000000121",
+          "accountId": "00000000-0000-4000-8000-000000000111",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "profile": "existing"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000122",
+          "accountId": "00000000-0000-4000-8000-000000000112",
+          "environmentId": "00000000-0000-4000-8000-000000000103",
+          "profile": "isolated"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000123",
+          "accountId": "00000000-0000-4000-8000-000000000113",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "profile": "existing"
+        }
+      ]
+    },
+    "accounts": {
+      "models": {}
+    },
+    "conversations": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "title": "Fix the flaky relay test",
+        "createdAt": "2026-12-22T14:10:00.000Z",
+        "updatedAt": "2026-12-22T14:50:00.000Z",
+        "settings": {
+          "provider": "claude",
+          "model": "opus",
+          "reasoning": "",
+          "instructions": "",
+          "connectionId": "00000000-0000-4000-8000-000000000121"
+        },
+        "location": {
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "path": "C:\\Projects\\atlas"
+        },
+        "messages": [
+          {
+            "id": "00000000-0000-4000-8000-000000001001",
+            "role": "user",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:11:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "The relay test fails one time in twenty."
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001002",
+            "role": "assistant",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:12:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "It waits for a job that was never acknowledged."
+              }
+            ],
+            "runId": "00000000-0000-4000-8000-000000002001",
+            "fileChanges": {
+              "revision": 1,
+              "edits": [
+                {
+                  "id": "e1",
+                  "files": []
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001003",
+            "role": "user",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:13:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "Keep the acknowledgement as it is, and give the test its own clock."
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001004",
+            "role": "assistant",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:14:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "The test has a clock of its own now."
+              }
+            ],
+            "runId": "00000000-0000-4000-8000-000000002002"
+          }
+        ]
+      }
+    ],
+    "answers": {
+      "undo_files": {
+        "files": ["C:\\Projects\\atlas\\relay\\jobs.ts"],
+        "undone": true
+      }
+    }
+  },
+  "import-chats": {
+    "version": 4,
+    "installation": {
+      "id": "00000000-0000-4000-8000-000000000102",
+      "computerId": "00000000-0000-4000-8000-000000000101",
+      "name": "Desktop",
+      "platform": "windows"
+    },
+    "fleet": {
+      "computers": [
+        {
+          "id": "00000000-0000-4000-8000-000000000101",
+          "name": "Desktop"
+        }
+      ],
+      "environments": [
+        {
+          "id": "00000000-0000-4000-8000-000000000102",
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "name": "Windows",
+          "platform": "windows"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000103",
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "name": "Ubuntu",
+          "platform": "wsl",
+          "discoveredOn": "00000000-0000-4000-8000-000000000102"
+        }
+      ],
+      "accounts": [
+        {
+          "id": "00000000-0000-4000-8000-000000000111",
+          "name": "Personal",
+          "provider": "claude",
+          "purpose": "personal"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000112",
+          "name": "Work",
+          "provider": "claude",
+          "purpose": "work"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000113",
+          "name": "Codex",
+          "provider": "codex",
+          "purpose": "work"
+        }
+      ],
+      "connections": [
+        {
+          "id": "00000000-0000-4000-8000-000000000121",
+          "accountId": "00000000-0000-4000-8000-000000000111",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "profile": "existing"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000122",
+          "accountId": "00000000-0000-4000-8000-000000000112",
+          "environmentId": "00000000-0000-4000-8000-000000000103",
+          "profile": "isolated"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000123",
+          "accountId": "00000000-0000-4000-8000-000000000113",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "profile": "existing"
+        }
+      ]
+    },
+    "accounts": {
+      "models": {}
+    },
+    "conversations": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "title": "Fix the flaky relay test",
+        "createdAt": "2026-12-22T14:10:00.000Z",
+        "updatedAt": "2026-12-22T14:50:00.000Z",
+        "settings": {
+          "provider": "claude",
+          "model": "opus",
+          "reasoning": "",
+          "instructions": "",
+          "connectionId": "00000000-0000-4000-8000-000000000121"
+        },
+        "location": {
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "path": "C:\\Projects\\atlas"
+        },
+        "messages": [
+          {
+            "id": "00000000-0000-4000-8000-000000001001",
+            "role": "user",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:11:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "The relay test fails one time in twenty."
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001002",
+            "role": "assistant",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:12:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "It waits for a job that was never acknowledged."
+              }
+            ],
+            "runId": "00000000-0000-4000-8000-000000002001",
+            "fileChanges": {
+              "revision": 1,
+              "edits": [
+                {
+                  "id": "e1",
+                  "files": []
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001003",
+            "role": "user",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:13:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "Keep the acknowledgement as it is, and give the test its own clock."
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001004",
+            "role": "assistant",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:14:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "The test has a clock of its own now."
+              }
+            ],
+            "runId": "00000000-0000-4000-8000-000000002002"
+          }
+        ]
+      }
+    ],
+    "answers": {
+      "list_import_sources": [
+        {
+          "id": "personal",
+          "provider": "claude",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "connectionId": "00000000-0000-4000-8000-000000000121"
+        },
+        {
+          "id": "work",
+          "provider": "claude",
+          "environmentId": "00000000-0000-4000-8000-000000000103",
+          "connectionId": "00000000-0000-4000-8000-000000000122"
+        },
+        {
+          "id": "codex",
+          "provider": "codex",
+          "environmentId": "00000000-0000-4000-8000-000000000102"
+        }
+      ],
+      "import_chat": {
+        "$waits": true
+      }
+    },
+    "listings": {
+      "personal": {
+        "source": "personal",
+        "chats": [
+          {
+            "key": "00000000000000000000000000000001",
+            "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1",
+            "title": "Speed up the voxel mesher",
+            "preview": "First prompt of Speed up the voxel mesher",
+            "path": "C:\\Projects\\atlas",
+            "updatedAt": "2026-12-22T09:12:00Z",
+            "origin": "desktop",
+            "location": {
+              "computerId": "00000000-0000-4000-8000-000000000101",
+              "environmentId": "00000000-0000-4000-8000-000000000102",
+              "path": "C:\\Projects\\atlas"
+            },
+            "connectionId": "00000000-0000-4000-8000-000000000121",
+            "model": "claude-opus-5-5"
+          },
+          {
+            "key": "00000000000000000000000000000002",
+            "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2",
+            "title": "Tidy the release notes",
+            "preview": "First prompt of Tidy the release notes",
+            "path": "C:\\Projects\\notes",
+            "updatedAt": "2026-12-21T18:40:00Z",
+            "origin": "cli",
+            "location": {
+              "computerId": "00000000-0000-4000-8000-000000000101",
+              "environmentId": "00000000-0000-4000-8000-000000000102",
+              "path": "C:\\Projects\\atlas"
+            },
+            "connectionId": "00000000-0000-4000-8000-000000000121"
+          },
+          {
+            "key": "00000000000000000000000000000003",
+            "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa3",
+            "title": "Atlas as a chat Agent Studio started",
+            "preview": "First prompt of Atlas as a chat Agent Studio started",
+            "path": "C:\\Projects\\atlas",
+            "updatedAt": "2026-12-20T10:00:00Z",
+            "origin": "studio",
+            "location": {
+              "computerId": "00000000-0000-4000-8000-000000000101",
+              "environmentId": "00000000-0000-4000-8000-000000000102",
+              "path": "C:\\Projects\\atlas"
+            },
+            "connectionId": "00000000-0000-4000-8000-000000000121",
+            "conversationId": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "key": "00000000000000000000000000000004",
+            "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa4",
+            "title": "Plan the import of old chats",
+            "preview": "First prompt of Plan the import of old chats",
+            "path": "C:\\Projects\\atlas",
+            "updatedAt": "2026-12-19T10:00:00Z",
+            "origin": "desktop",
+            "location": {
+              "computerId": "00000000-0000-4000-8000-000000000101",
+              "environmentId": "00000000-0000-4000-8000-000000000102",
+              "path": "C:\\Projects\\atlas"
+            },
+            "connectionId": "00000000-0000-4000-8000-000000000121",
+            "imported": true,
+            "conversationId": "00000000-0000-4000-8000-000000000001",
+            "model": "claude-sonnet-5-5"
+          }
+        ]
+      },
+      "work": {
+        "source": "work",
+        "chats": [
+          {
+            "key": "00000000000000000000000000000005",
+            "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa5",
+            "title": "Move the queue to the new workers, one region at a time, and keep the old ones until every job they hold has ended",
+            "preview": "First prompt of Move the queue to the new workers, one region at a time, and keep the old ones until every job they hold has ended",
+            "path": "/home/vera/queue",
+            "updatedAt": "2026-12-17T10:00:00Z",
+            "origin": "ide",
+            "location": {
+              "computerId": "00000000-0000-4000-8000-000000000101",
+              "environmentId": "00000000-0000-4000-8000-000000000103",
+              "path": "/home/vera/queue"
+            },
+            "connectionId": "00000000-0000-4000-8000-000000000122",
+            "archived": true
+          },
+          {
+            "key": "00000000000000000000000000000006",
+            "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa6",
+            "title": "Look into the slow start",
+            "preview": "First prompt of Look into the slow start",
+            "path": "D:\\Gone",
+            "updatedAt": "2026-11-30T10:00:00Z",
+            "origin": "cli",
+            "location": {
+              "computerId": "00000000-0000-4000-8000-000000000101",
+              "environmentId": "00000000-0000-4000-8000-000000000102",
+              "path": "C:\\Projects\\atlas"
+            },
+            "connectionId": "00000000-0000-4000-8000-000000000122",
+            "unavailable": "Its folder, D:\\Gone, is not on this computer."
+          }
+        ],
+        "truncated": true
+      },
+      "codex": "Could not start Codex to read its chats"
+    }
+  },
+  "undo-checking": {
+    "version": 4,
+    "installation": {
+      "id": "00000000-0000-4000-8000-000000000102",
+      "computerId": "00000000-0000-4000-8000-000000000101",
+      "name": "Desktop",
+      "platform": "windows"
+    },
+    "fleet": {
+      "computers": [
+        {
+          "id": "00000000-0000-4000-8000-000000000101",
+          "name": "Desktop"
+        }
+      ],
+      "environments": [
+        {
+          "id": "00000000-0000-4000-8000-000000000102",
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "name": "Windows",
+          "platform": "windows"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000103",
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "name": "Ubuntu",
+          "platform": "wsl",
+          "discoveredOn": "00000000-0000-4000-8000-000000000102"
+        }
+      ],
+      "accounts": [
+        {
+          "id": "00000000-0000-4000-8000-000000000111",
+          "name": "Personal",
+          "provider": "claude",
+          "purpose": "personal"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000112",
+          "name": "Work",
+          "provider": "claude",
+          "purpose": "work"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000113",
+          "name": "Codex",
+          "provider": "codex",
+          "purpose": "work"
+        }
+      ],
+      "connections": [
+        {
+          "id": "00000000-0000-4000-8000-000000000121",
+          "accountId": "00000000-0000-4000-8000-000000000111",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "profile": "existing"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000122",
+          "accountId": "00000000-0000-4000-8000-000000000112",
+          "environmentId": "00000000-0000-4000-8000-000000000103",
+          "profile": "isolated"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000123",
+          "accountId": "00000000-0000-4000-8000-000000000113",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "profile": "existing"
+        }
+      ]
+    },
+    "accounts": {
+      "models": {}
+    },
+    "conversations": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "title": "Fix the flaky relay test",
+        "createdAt": "2026-12-22T14:10:00.000Z",
+        "updatedAt": "2026-12-22T14:50:00.000Z",
+        "settings": {
+          "provider": "claude",
+          "model": "opus",
+          "reasoning": "",
+          "instructions": "",
+          "connectionId": "00000000-0000-4000-8000-000000000121"
+        },
+        "location": {
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "path": "C:\\Projects\\atlas"
+        },
+        "messages": [
+          {
+            "id": "00000000-0000-4000-8000-000000001001",
+            "role": "user",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:11:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "The relay test fails one time in twenty."
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001002",
+            "role": "assistant",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:12:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "It waits for a job that was never acknowledged."
+              }
+            ],
+            "runId": "00000000-0000-4000-8000-000000002001",
+            "fileChanges": {
+              "revision": 1,
+              "edits": [
+                {
+                  "id": "e1",
+                  "files": []
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001003",
+            "role": "user",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:13:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "Keep the acknowledgement as it is, and give the test its own clock."
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001004",
+            "role": "assistant",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:14:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "The test has a clock of its own now."
+              }
+            ],
+            "runId": "00000000-0000-4000-8000-000000002002"
+          }
+        ]
+      }
+    ],
+    "answers": {
+      "undo_files": {
+        "$waits": true
+      }
+    }
+  },
+  "undo-failed": {
+    "version": 4,
+    "installation": {
+      "id": "00000000-0000-4000-8000-000000000102",
+      "computerId": "00000000-0000-4000-8000-000000000101",
+      "name": "Desktop",
+      "platform": "windows"
+    },
+    "fleet": {
+      "computers": [
+        {
+          "id": "00000000-0000-4000-8000-000000000101",
+          "name": "Desktop"
+        }
+      ],
+      "environments": [
+        {
+          "id": "00000000-0000-4000-8000-000000000102",
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "name": "Windows",
+          "platform": "windows"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000103",
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "name": "Ubuntu",
+          "platform": "wsl",
+          "discoveredOn": "00000000-0000-4000-8000-000000000102"
+        }
+      ],
+      "accounts": [
+        {
+          "id": "00000000-0000-4000-8000-000000000111",
+          "name": "Personal",
+          "provider": "claude",
+          "purpose": "personal"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000112",
+          "name": "Work",
+          "provider": "claude",
+          "purpose": "work"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000113",
+          "name": "Codex",
+          "provider": "codex",
+          "purpose": "work"
+        }
+      ],
+      "connections": [
+        {
+          "id": "00000000-0000-4000-8000-000000000121",
+          "accountId": "00000000-0000-4000-8000-000000000111",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "profile": "existing"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000122",
+          "accountId": "00000000-0000-4000-8000-000000000112",
+          "environmentId": "00000000-0000-4000-8000-000000000103",
+          "profile": "isolated"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000123",
+          "accountId": "00000000-0000-4000-8000-000000000113",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "profile": "existing"
+        }
+      ]
+    },
+    "accounts": {
+      "models": {}
+    },
+    "conversations": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "title": "Fix the flaky relay test",
+        "createdAt": "2026-12-22T14:10:00.000Z",
+        "updatedAt": "2026-12-22T14:50:00.000Z",
+        "settings": {
+          "provider": "claude",
+          "model": "opus",
+          "reasoning": "",
+          "instructions": "",
+          "connectionId": "00000000-0000-4000-8000-000000000121"
+        },
+        "location": {
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "path": "C:\\Projects\\atlas"
+        },
+        "messages": [
+          {
+            "id": "00000000-0000-4000-8000-000000001001",
+            "role": "user",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:11:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "The relay test fails one time in twenty."
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001002",
+            "role": "assistant",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:12:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "It waits for a job that was never acknowledged."
+              }
+            ],
+            "runId": "00000000-0000-4000-8000-000000002001",
+            "fileChanges": {
+              "revision": 1,
+              "edits": [
+                {
+                  "id": "e1",
+                  "files": []
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001003",
+            "role": "user",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:13:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "Keep the acknowledgement as it is, and give the test its own clock."
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001004",
+            "role": "assistant",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:14:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "The test has a clock of its own now."
+              }
+            ],
+            "runId": "00000000-0000-4000-8000-000000002002"
+          }
+        ]
+      }
+    ],
+    "answers": {
+      "undo_files": {
+        "$fails": "relay\\jobs.ts changed since this reply."
+      }
+    }
+  },
+  "import-reading": {
+    "version": 4,
+    "installation": {
+      "id": "00000000-0000-4000-8000-000000000102",
+      "computerId": "00000000-0000-4000-8000-000000000101",
+      "name": "Desktop",
+      "platform": "windows"
+    },
+    "fleet": {
+      "computers": [
+        {
+          "id": "00000000-0000-4000-8000-000000000101",
+          "name": "Desktop"
+        }
+      ],
+      "environments": [
+        {
+          "id": "00000000-0000-4000-8000-000000000102",
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "name": "Windows",
+          "platform": "windows"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000103",
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "name": "Ubuntu",
+          "platform": "wsl",
+          "discoveredOn": "00000000-0000-4000-8000-000000000102"
+        }
+      ],
+      "accounts": [
+        {
+          "id": "00000000-0000-4000-8000-000000000111",
+          "name": "Personal",
+          "provider": "claude",
+          "purpose": "personal"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000112",
+          "name": "Work",
+          "provider": "claude",
+          "purpose": "work"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000113",
+          "name": "Codex",
+          "provider": "codex",
+          "purpose": "work"
+        }
+      ],
+      "connections": [
+        {
+          "id": "00000000-0000-4000-8000-000000000121",
+          "accountId": "00000000-0000-4000-8000-000000000111",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "profile": "existing"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000122",
+          "accountId": "00000000-0000-4000-8000-000000000112",
+          "environmentId": "00000000-0000-4000-8000-000000000103",
+          "profile": "isolated"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000123",
+          "accountId": "00000000-0000-4000-8000-000000000113",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "profile": "existing"
+        }
+      ]
+    },
+    "accounts": {
+      "models": {}
+    },
+    "conversations": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "title": "Fix the flaky relay test",
+        "createdAt": "2026-12-22T14:10:00.000Z",
+        "updatedAt": "2026-12-22T14:50:00.000Z",
+        "settings": {
+          "provider": "claude",
+          "model": "opus",
+          "reasoning": "",
+          "instructions": "",
+          "connectionId": "00000000-0000-4000-8000-000000000121"
+        },
+        "location": {
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "path": "C:\\Projects\\atlas"
+        },
+        "messages": [
+          {
+            "id": "00000000-0000-4000-8000-000000001001",
+            "role": "user",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:11:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "The relay test fails one time in twenty."
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001002",
+            "role": "assistant",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:12:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "It waits for a job that was never acknowledged."
+              }
+            ],
+            "runId": "00000000-0000-4000-8000-000000002001",
+            "fileChanges": {
+              "revision": 1,
+              "edits": [
+                {
+                  "id": "e1",
+                  "files": []
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001003",
+            "role": "user",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:13:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "Keep the acknowledgement as it is, and give the test its own clock."
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001004",
+            "role": "assistant",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:14:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "The test has a clock of its own now."
+              }
+            ],
+            "runId": "00000000-0000-4000-8000-000000002002"
+          }
+        ]
+      }
+    ],
+    "answers": {
+      "list_import_sources": {
+        "$waits": true
+      }
+    }
+  },
+  "import-empty": {
+    "version": 4,
+    "installation": {
+      "id": "00000000-0000-4000-8000-000000000102",
+      "computerId": "00000000-0000-4000-8000-000000000101",
+      "name": "Desktop",
+      "platform": "windows"
+    },
+    "fleet": {
+      "computers": [
+        {
+          "id": "00000000-0000-4000-8000-000000000101",
+          "name": "Desktop"
+        }
+      ],
+      "environments": [
+        {
+          "id": "00000000-0000-4000-8000-000000000102",
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "name": "Windows",
+          "platform": "windows"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000103",
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "name": "Ubuntu",
+          "platform": "wsl",
+          "discoveredOn": "00000000-0000-4000-8000-000000000102"
+        }
+      ],
+      "accounts": [
+        {
+          "id": "00000000-0000-4000-8000-000000000111",
+          "name": "Personal",
+          "provider": "claude",
+          "purpose": "personal"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000112",
+          "name": "Work",
+          "provider": "claude",
+          "purpose": "work"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000113",
+          "name": "Codex",
+          "provider": "codex",
+          "purpose": "work"
+        }
+      ],
+      "connections": [
+        {
+          "id": "00000000-0000-4000-8000-000000000121",
+          "accountId": "00000000-0000-4000-8000-000000000111",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "profile": "existing"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000122",
+          "accountId": "00000000-0000-4000-8000-000000000112",
+          "environmentId": "00000000-0000-4000-8000-000000000103",
+          "profile": "isolated"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000123",
+          "accountId": "00000000-0000-4000-8000-000000000113",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "profile": "existing"
+        }
+      ]
+    },
+    "accounts": {
+      "models": {}
+    },
+    "conversations": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "title": "Fix the flaky relay test",
+        "createdAt": "2026-12-22T14:10:00.000Z",
+        "updatedAt": "2026-12-22T14:50:00.000Z",
+        "settings": {
+          "provider": "claude",
+          "model": "opus",
+          "reasoning": "",
+          "instructions": "",
+          "connectionId": "00000000-0000-4000-8000-000000000121"
+        },
+        "location": {
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "path": "C:\\Projects\\atlas"
+        },
+        "messages": [
+          {
+            "id": "00000000-0000-4000-8000-000000001001",
+            "role": "user",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:11:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "The relay test fails one time in twenty."
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001002",
+            "role": "assistant",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:12:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "It waits for a job that was never acknowledged."
+              }
+            ],
+            "runId": "00000000-0000-4000-8000-000000002001",
+            "fileChanges": {
+              "revision": 1,
+              "edits": [
+                {
+                  "id": "e1",
+                  "files": []
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001003",
+            "role": "user",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:13:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "Keep the acknowledgement as it is, and give the test its own clock."
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001004",
+            "role": "assistant",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:14:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "The test has a clock of its own now."
+              }
+            ],
+            "runId": "00000000-0000-4000-8000-000000002002"
+          }
+        ]
+      }
+    ],
+    "answers": {
+      "list_import_sources": []
+    }
+  }
+}

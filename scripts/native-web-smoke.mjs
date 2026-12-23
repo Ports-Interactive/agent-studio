@@ -1,10 +1,12 @@
 // Native check of web content in the 2.0 window (docs/MIGRATION-2.0.md, ticket 5): real windows on
 // a Windows desktop of their own (hidden-desktop.mjs), with artifacts, visuals, screens, a model and
 // a video in web views beneath them, and what a user does sent as the system sends it. Colors, the
-// pointer, the keyboard, the wheel, stills under dialogs and out of sight, and how a long chat of
-// visuals scrolls (native/pictures/window/checks.rs).
+// pointer, the keyboard, the wheel, stills under dialogs and out of sight, how a long chat of visuals
+// scrolls, what the files of a reply do, and how long a photo of 24 megapixels takes to show
+// (native/pictures/window/checks.rs).
 //
-//   node scripts/native-web-smoke.mjs [colors] [pages] [chat] [pace] [--scale 1.5] [--built]
+//   node scripts/native-web-smoke.mjs [frame] [colors] [pages] [chat] [files] [photo] [pace]
+//     [--scale 1.5] [--built]
 //
 // `pace` measures frames: run it with nothing else at work on the computer.
 import assert from 'node:assert/strict';
@@ -29,7 +31,7 @@ const LONGEST = 180_000;
 if (!built)
   execFileSync(
     'cargo',
-    ['build', '--profile', 'pictures', '--features', 'checks', '--bin', 'native-checks'],
+    ['build', '--profile', 'pictures', '--features', 'pictures,checks', '--bin', 'native-checks'],
     { cwd: join(root, 'native'), stdio: 'inherit' },
   );
 rmSync(out, { recursive: true, force: true });

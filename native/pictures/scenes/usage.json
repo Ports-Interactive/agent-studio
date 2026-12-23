@@ -1,0 +1,259 @@
+{
+  "usage-panel": {
+    "size": [900, 720],
+    "shots": {
+      "near": [],
+      "hover": [["hover", "usage/seven_day"]],
+      "focus": [["key", "Tab"]],
+      "reached": [["click", "show/302"]],
+      "last": [["click", "show/303"]],
+      "checking": [["click", "show/304"]],
+      "none": [["click", "show/305"]],
+      "new": [["click", "show/new"]],
+      "near-open": [["click", "usage/context"], ["away"]],
+      "reached-open": [["click", "show/302"], ["click", "usage/context"], ["away"]],
+      "last-open": [["click", "show/303"], ["click", "usage/context"], ["away"]],
+      "none-open": [["click", "show/305"], ["click", "usage/context"], ["away"]],
+      "open-60ms": [
+        ["click", "usage/context"],
+        ["wait", 60]
+      ],
+      "reached-end": [
+        ["click", "show/302"],
+        ["click", "usage/context"],
+        ["click", "usage-details/context"],
+        ["key", "End"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"]
+      ],
+      "last-end": [
+        ["click", "show/303"],
+        ["click", "usage/context"],
+        ["click", "usage-details/context"],
+        ["key", "End"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"]
+      ]
+    }
+  },
+  "usage-window-narrow": {
+    "app": "usage",
+    "place": "00000000-0000-4000-8000-000000000301",
+    "size": [860, 720],
+    "window": [860, 720],
+    "measures": {
+      "usage": ".usage-panel",
+      "usage/context": ".usage-chip:nth-child(1)",
+      "usage/five_hour": ".usage-chip:nth-child(2)",
+      "usage/seven_day": ".usage-chip:nth-child(3)",
+      "usage/fable-weekly": ".usage-chip:nth-child(4)"
+    },
+    "shots": { "closed": [] },
+    "whole": true
+  },
+  "usage-window": {
+    "app": "usage",
+    "place": "00000000-0000-4000-8000-000000000301",
+    "size": [1200, 720],
+    "measures": {
+      "usage": ".usage-panel",
+      "usage/context": ".usage-chip:nth-child(1)",
+      "usage/five_hour": ".usage-chip:nth-child(2)",
+      "usage/seven_day": ".usage-chip:nth-child(3)",
+      "usage/fable-weekly": ".usage-chip:nth-child(4)",
+      "usage-details": ".usage-details",
+      "usage-details/context": ".usage-cards > .usage-card:nth-child(1)",
+      "usage-details/compaction": ".usage-cards > .usage-card:nth-child(2)",
+      "usage-details/five_hour": ".usage-cards > .usage-card:nth-child(3)"
+    },
+    "shots": {
+      "closed": [],
+      "open": [["click", "usage/context"], ["away"]]
+    },
+    "whole": true
+  },
+  "usage-lists": {
+    "size": [1200, 1000],
+    "shots": {
+      "rest": []
+    }
+  },
+  "usage-costs": {
+    "app": "usage",
+    "place": "costs",
+    "size": [1200, 1500],
+    "measures": {
+      "filters": ".cost-page .filters",
+      "period": ".cost-page .filters .toggles",
+      "Period/Today": ".filters .toggles button:nth-child(1)",
+      "Period/12 weeks": ".filters .toggles button:nth-child(4)",
+      "Period/All": ".filters .toggles button:nth-child(5)",
+      "amounts": ".cost-page .filters .end .toggles",
+      "Amounts/Per hour worked": ".cost-page:has(.tile:first-child[aria-pressed='true']) .end button:nth-child(2)",
+      "Parts/Models": ".card-heading .toggles button:nth-child(2)",
+      "tiles": ".cost-page .tiles",
+      "tile/Estimated cost": ".tile:nth-child(1)",
+      "tile/5-hour limit": ".tile:nth-child(2)",
+      "tile/Weekly limit": ".tile:nth-child(3)",
+      "by time": ".cost-page > .card",
+      "by account": ".pair > .card:nth-child(1)",
+      "by model": ".pair > .card:nth-child(2)",
+      "account/claude:personal": ".pair > .card:nth-child(1) button.row[aria-label^='Personal']",
+      "by hour": ".cost-page > .hours",
+      "week": ".heat",
+      "missing": ".cost-page > .note",
+      "tip": ".tip",
+      "Amounts/Per $100": ".cost-page:has(.tile:first-child[aria-pressed='false']) .end button:nth-child(2)"
+    },
+    "differs": [
+      {
+        "why": "a browser draws a bar on its way up between two pixels",
+        "shots": ["rise-90ms"],
+        "at": [896, 384, 16, 16]
+      }
+    ],
+    "shots": {
+      "week": [],
+      "all": [["click", "Period/All"]],
+      "quarter": [["click", "Period/12 weeks"], ["away"]],
+      "today": [["click", "Period/Today"], ["away"]],
+      "models": [["click", "Parts/Models"], ["away"]],
+      "weekly": [["click", "tile/Weekly limit"], ["away"]],
+      "per-hour": [["click", "Amounts/Per hour worked"], ["away"]],
+      "normal": [
+        ["click", "Period/12 weeks"],
+        ["click", "tile/Weekly limit"],
+        ["click", "Amounts/Per $100"],
+        ["away"]
+      ],
+      "account": [["click", "account/claude:personal"], ["away"]],
+      "tip-column": [["hover", "by time"]],
+      "tip-hour": [
+        ["click", "Period/12 weeks"],
+        ["hover", "week"]
+      ],
+      "key-column": [
+        ["click", "by time"],
+        ["key", "ArrowLeft", 2]
+      ],
+      "rise-90ms": [
+        ["click", "Period/12 weeks"],
+        ["wait", 90]
+      ],
+      "hover-row": [["hover", "account/claude:personal"]],
+      "hover-tile": [["hover", "tile/Weekly limit"]]
+    },
+    "whole": true
+  },
+  "usage-costs-none": {
+    "app": "chats",
+    "place": "costs",
+    "size": [1200, 720],
+    "measures": {
+      "none": ".cost-page > .empty"
+    },
+    "shots": {
+      "rest": []
+    },
+    "whole": true
+  },
+  "usage-time": {
+    "size": [1200, 1100],
+    "shots": {
+      "chat": [["click", "open/chat"], ["away"]],
+      "long": [["click", "open/long"], ["away"]],
+      "pointer": [
+        ["click", "open/long"],
+        ["hover", "ribbon"]
+      ],
+      "many": [["click", "open/many"], ["away"]],
+      "notes": [["click", "open/long"], ["click", "steps-by/notes"], ["away"]],
+      "grow-90ms": [
+        ["click", "open/chat"],
+        ["wait", 90]
+      ]
+    }
+  },
+  "usage-time-end": {
+    "size": [1200, 1100],
+    "beyond": ["total"],
+    "shots": {
+      "chat": [
+        ["click", "open/chat"],
+        ["click", "total"],
+        ["key", "End"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"]
+      ],
+      "long": [
+        ["click", "open/long"],
+        ["click", "total"],
+        ["key", "End"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"]
+      ],
+      "many": [
+        ["click", "open/many"],
+        ["click", "total"],
+        ["key", "End"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"],
+        ["away"]
+      ]
+    }
+  },
+  "usage-time-short": {
+    "size": [1200, 1100],
+    "shots": {
+      "plain": [["click", "open/plain"], ["away"]],
+      "none": [["click", "open/none"], ["away"]],
+      "reply": [["click", "open/chat"], ["click", "time-report/chat/replies/1/opens"], ["away"]],
+      "last": [["click", "open/chat"], ["click", "time-scope/reply"], ["away"]]
+    }
+  },
+  "usage-time-card": {
+    "size": [740, 1000],
+    "shots": {
+      "rest": []
+    }
+  }
+}

@@ -1,7 +1,7 @@
 use super::at;
 use agent_studio_native::{
     look::HasLook,
-    settings::{Settings, Shown},
+    settings::AppUpdates,
     ui::{TITLE_BAR, measured, title_bar},
     updates::{Channel, Phase, Status},
 };
@@ -10,11 +10,9 @@ use gpui_kit::{
     Window, div, px,
 };
 
-pub fn open(cx: &mut App) -> Entity<Settings> {
-    cx.new(|_| Settings::of(Shown::default()))
-}
+pub struct Cards(Vec<(&'static str, Entity<AppUpdates>)>);
 
-pub fn draw(settings: &Entity<Settings>, _: &mut Window, cx: &mut App) -> AnyElement {
+pub fn open(cx: &mut App) -> Cards {
     let version = || Some("2.0.0".parse().unwrap());
     let status = |phase| Status {
         phase,
@@ -67,21 +65,21 @@ pub fn draw(settings: &Entity<Settings>, _: &mut Window, cx: &mut App) -> AnyEle
             false,
         ),
     ];
+    let cards = cards.map(|(name, status, replies_running)| {
+        let status = cx.new(|_| status);
+        (name, AppUpdates::of(status, replies_running, cx))
+    });
+    Cards(cards.into())
+}
+
+pub fn draw(cards: &Cards, _: &mut Window, cx: &mut App) -> AnyElement {
     // Two to a row, each as high as it is.
     let mut rows: Vec<Vec<AnyElement>> = Vec::new();
-    for (at, (name, status, replies_running)) in cards.into_iter().enumerate() {
-        let shown = Shown {
-            status: Some(status),
-            replies_running,
-            ..Shown::default()
-        };
-        let card = settings.update(cx, |settings, cx| {
-            settings.updates(&shown, cx).into_any_element()
-        });
+    for (at, (name, card)) in cards.0.iter().enumerate() {
         let card = div()
-            .id(name)
+            .id(*name)
             .w(px(418.))
-            .child(measured(name, card))
+            .child(measured(*name, card.clone()))
             .into_any_element();
         if at % 2 == 0 {
             rows.push(Vec::new());

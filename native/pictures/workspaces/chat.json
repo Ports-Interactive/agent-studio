@@ -1,0 +1,1762 @@
+{
+ "version": 3,
+ "installation": {
+  "id": "00000000-0000-4000-8000-000000000102",
+  "computerId": "00000000-0000-4000-8000-000000000101",
+  "name": "Desktop",
+  "platform": "windows"
+ },
+ "fleet": {
+  "computers": [
+   {
+    "id": "00000000-0000-4000-8000-000000000101",
+    "name": "Desktop"
+   }
+  ],
+  "environments": [
+   {
+    "id": "00000000-0000-4000-8000-000000000102",
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "name": "Windows",
+    "platform": "windows"
+   }
+  ],
+  "accounts": [
+   {
+    "id": "00000000-0000-4000-8000-000000000111",
+    "name": "Personal",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000112",
+    "name": "Codex",
+    "provider": "codex",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000113",
+    "name": "Work",
+    "provider": "claude",
+    "purpose": "work"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000114",
+    "name": "Gemini",
+    "provider": "gemini",
+    "purpose": "personal"
+   }
+  ],
+  "connections": [
+   {
+    "id": "00000000-0000-4000-8000-000000000121",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000111",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000122",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000112",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000123",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000113",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000124",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000114",
+    "profile": "existing"
+   }
+  ]
+ },
+ "preferences": {
+  "lastProvider": "claude",
+  "modelByProvider": {
+   "claude": "opus",
+   "codex": "gpt-6.3-astra"
+  },
+  "reasoningByProvider": {},
+  "connectionByProvider": {
+   "claude": "00000000-0000-4000-8000-000000000121",
+   "codex": "00000000-0000-4000-8000-000000000122"
+  },
+  "recentLocations": [
+   {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\garden-planner"
+   }
+  ]
+ },
+ "accountColors": [
+  {
+   "accountId": "00000000-0000-4000-8000-000000000111",
+   "color": "orange"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000112",
+   "color": "teal"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000113",
+   "color": "violet"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000114",
+   "color": "blue"
+  }
+ ],
+ "folderIcons": [
+  {
+   "environmentId": "00000000-0000-4000-8000-000000000102",
+   "path": "C:\\Projects\\atlas",
+   "icon": "compass",
+   "chosenAt": "2026-12-20T09:00:00.000Z"
+  },
+  {
+   "environmentId": "00000000-0000-4000-8000-000000000102",
+   "path": "C:\\Projects\\garden-planner",
+   "icon": "flower",
+   "chosenAt": "2026-12-20T09:00:00.000Z"
+  }
+ ],
+ "pins": [],
+ "appSessions": [
+  {
+   "id": "00000000-0000-4000-8000-000000000900",
+   "environmentId": "00000000-0000-4000-8000-000000000102",
+   "startedAt": "2026-12-21T08:30:00.000Z"
+  }
+ ],
+ "conversations": [
+  {
+   "id": "00000000-0000-4000-8000-000000000201",
+   "title": "Rename the settings page",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T14:20:00.000Z",
+   "updatedAt": "2026-12-22T14:21:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005026",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Rename the settings page to Preferences, and keep the old address working."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:20:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005027",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "The page is called Preferences now, in the sidebar and in its title. The old address leads to it.\n\nTwo links in the documentation still used the old name, so I changed them too."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:21:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005028",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000202",
+   "title": "Read large files once",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T10:00:00.000Z",
+   "updatedAt": "2026-12-22T10:36:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005002",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "The importer reads each file twice. Why?"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T10:00:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005003",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "It counts the lines first, to show how far it is, and reads the file again to parse it. The count needs the whole file, so a large one is read from the disk twice."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T10:01:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005004",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005005",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Can it stream them instead?"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T10:05:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005006",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Yes. The size of the file is known without reading it, so the progress can go by bytes. The parser then takes what the reader hands it, a line at a time, and nothing is read twice.\n\nThe only thing lost is the number of rows before the end, which the summary shows once it is done anyway."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T10:06:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005007",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005008",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "What happens to a file that is cut short?"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T10:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005009",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "The last line fails to parse, and the importer says that the row is wrong. It should say that the file ended early."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T10:11:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005010",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005011",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Then report the line it ended on."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T10:15:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005012",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "It now keeps the number of the last whole line. A file cut short says: The file ends in line 1204, before its row does."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T10:16:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005013",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005014",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Does that hold on Windows, where lines end in two characters?"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T10:20:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005015",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "It does. The reader takes either end, and counts lines rather than characters."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T10:21:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005016",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005017",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Write the test for it."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T10:25:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005018",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "The test writes a file of three rows, cuts it in the middle of the last one, and expects the message with line 3."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T10:26:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005019",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005020",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "And one for a file without a last line end."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T10:30:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005021",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Added. A file whose last line has no end is whole, so the test expects every row and no message."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T10:31:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005022",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005023",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Good. What is left?"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T10:35:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005024",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "The progress bar still shows rows. It should show bytes now, or it stands still until the end.\n\nThat is a change of one line in the view, and one in its test."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T10:36:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005025",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000203",
+   "title": "Update the dependencies",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T11:02:00.000Z",
+   "updatedAt": "2026-12-22T11:03:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005029",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Update the dependencies."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T11:02:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005030",
+     "role": "assistant",
+     "blocks": [],
+     "status": "error",
+     "createdAt": "2026-12-22T11:03:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005031",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "error": "Claude Code ended before it answered: the network is unreachable."
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000204",
+   "title": "Port the parser",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T12:10:00.000Z",
+   "updatedAt": "2026-12-22T12:11:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005032",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Port the parser to the new grammar."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T12:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005033",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "The first half is done: the lexer reads the new grammar."
+      }
+     ],
+     "status": "error",
+     "createdAt": "2026-12-22T12:11:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005034",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "error": "You've hit your session limit · resets 1:50pm (America/Sao_Paulo)",
+     "usageLimit": {
+      "revision": 1,
+      "text": "You've hit your session limit · resets 1:50pm (America/Sao_Paulo)"
+     },
+     "autoContinue": {
+      "at": "2026-12-22T16:50:00.000Z"
+     }
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000205",
+   "title": "Draw the icon",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T12:40:00.000Z",
+   "updatedAt": "2026-12-22T12:41:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005035",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Draw an icon of a compass."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T12:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005036",
+     "role": "assistant",
+     "blocks": [],
+     "status": "cancelled",
+     "createdAt": "2026-12-22T12:41:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005037",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000206",
+   "title": "Clean up the build",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T13:01:00.000Z",
+   "updatedAt": "2026-12-22T13:02:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005038",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Clean up the build folder."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T13:01:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005039",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "The folder is clean, and the lock file is as it was."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T13:02:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000004102",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "steering": [
+      {
+       "id": "00000000-0000-4000-8000-000000004101",
+       "runId": "00000000-0000-4000-8000-000000004102",
+       "sequence": 1,
+       "text": "Leave the lock file as it is."
+      }
+     ],
+     "steeringPlaces": [
+      {
+       "id": "00000000-0000-4000-8000-000000004101",
+       "after": 0,
+       "at": "2026-12-22T13:03:00.000Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000207",
+   "title": "Watch the release",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T13:11:00.000Z",
+   "updatedAt": "2026-12-22T13:32:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005041",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Is the release out? The notes are ready on my side."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T13:11:00.000Z",
+     "fromChat": {
+      "chatId": "00000000-0000-4000-8000-000000000201",
+      "name": "Rename the settings page"
+     }
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005042",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "It is out since this morning."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T13:12:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005043",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005044",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Monitor \"deploys\" ended (exit code 0)"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T13:21:00.000Z",
+     "fromWork": {
+      "kind": "monitor"
+     }
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005045",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "The last deploy went through."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T13:22:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005046",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005047",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Continue where you left off."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T13:31:00.000Z",
+     "sentBy": "limit"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005048",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Nothing is left to do."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T13:32:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005049",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000208",
+   "title": "Name the project",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-18T18:20:00.000Z",
+   "updatedAt": "2026-12-22T09:41:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005050",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Suggest a name for the project."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-18T18:20:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005051",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Atlas, since it maps the others."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-18T18:21:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005052",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005053",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Something shorter?"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T09:02:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005054",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Map."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T09:03:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005055",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005056",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Atlas it is."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T09:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005057",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Then I use it from now on."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T09:41:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005058",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000209",
+   "title": "Look for the leak",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T14:59:00.000Z",
+   "updatedAt": "2026-12-22T14:59:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005059",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Memory grows by a megabyte an hour. Where does it go?"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:59:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005060",
+     "role": "assistant",
+     "blocks": [],
+     "status": "running",
+     "createdAt": "2026-12-22T14:59:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005061",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000210",
+   "title": "Compare the two parsers",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "sonnet",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T09:10:00.000Z",
+   "updatedAt": "2026-12-22T09:21:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005062",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Which of the two parsers is faster?"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T09:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005063",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "The hand-written one, by a third."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T09:11:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005064",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005065",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Measure it again with the large file."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T09:20:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005066",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "It still is, by a quarter."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T09:21:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005067",
+     "settings": {
+      "provider": "claude",
+      "model": "sonnet",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000123"
+     },
+     "modelName": "Sonnet 5.5",
+     "executionLabel": "Work · Desktop / Windows",
+     "durationMs": 64000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000211",
+   "title": "Split the work",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T13:40:00.000Z",
+   "updatedAt": "2026-12-22T13:41:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005068",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Split this between two chats."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T13:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000004001",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Both run now. I go on once they end."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T13:41:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000004002",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000212",
+   "title": "Write the reader",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T13:41:00.000Z",
+   "updatedAt": "2026-12-22T13:42:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005069",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Write the reader."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T13:41:00.000Z",
+     "fromChat": {
+      "chatId": "00000000-0000-4000-8000-000000000211",
+      "name": "Split the work"
+     }
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005070",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "The reader is written."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T13:42:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005071",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    }
+   ],
+   "startedBy": {
+    "chatId": "00000000-0000-4000-8000-000000000211",
+    "runId": "00000000-0000-4000-8000-000000004002"
+   }
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000213",
+   "title": "Write the parser",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.3-astra",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000122"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T13:42:00.000Z",
+   "updatedAt": "2026-12-22T13:43:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005072",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Write the parser."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T13:42:00.000Z",
+     "fromChat": {
+      "chatId": "00000000-0000-4000-8000-000000000211",
+      "name": "Split the work"
+     }
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005073",
+     "role": "assistant",
+     "blocks": [],
+     "status": "error",
+     "createdAt": "2026-12-22T13:43:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005074",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "error": "You've hit your session limit · resets 1:50pm (America/Sao_Paulo)",
+     "usageLimit": {
+      "revision": 1,
+      "text": "You've hit your session limit · resets 1:50pm (America/Sao_Paulo)"
+     }
+    }
+   ],
+   "startedBy": {
+    "chatId": "00000000-0000-4000-8000-000000000211",
+    "runId": "00000000-0000-4000-8000-000000004002"
+   }
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000215",
+   "title": "Ask without a folder",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.3-astra",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000122"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": ""
+   },
+   "createdAt": "2026-12-22T08:10:00.000Z",
+   "updatedAt": "2026-12-22T08:11:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005075",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "What does idempotent mean?"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T08:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005076",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "That doing it twice changes nothing more than doing it once."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T08:11:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005077",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000122"
+     },
+     "modelName": "GPT-6.3-Astra",
+     "executionLabel": "Codex · Desktop / Windows",
+     "durationMs": 64000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000216",
+   "title": "Sort the notes",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\notes-of-the-meetings-with-the-garden-planner"
+   },
+   "createdAt": "2026-12-22T08:40:00.000Z",
+   "updatedAt": "2026-12-22T08:41:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005078",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Sort the notes by date."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T08:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005079",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "They are in order now, the newest first."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T08:41:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005080",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000217",
+   "title": "List the endpoints",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121",
+    "outputSchema": "{\"type\":\"object\"}"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T08:50:00.000Z",
+   "updatedAt": "2026-12-22T08:51:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005081",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "List the endpoints of the server."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T08:50:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005082",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "{\n  \"endpoints\": [\n    { \"path\": \"/health\", \"method\": \"GET\", \"signed\": false },\n    { \"path\": \"/v1/state\", \"method\": \"GET\", \"signed\": true }\n  ],\n  \"count\": 2,\n  \"note\": \"Every other address answers with the page of the Viewer, which signs in by itself before it asks for anything more.\"\n}"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T08:51:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005083",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121",
+      "outputSchema": "{\"type\":\"object\"}"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    }
+   ]
+  }
+ ],
+ "accounts": {
+  "clis": [
+   {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   {
+    "id": "codex",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   {
+    "id": "gemini",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   }
+  ],
+  "statuses": {
+   "00000000-0000-4000-8000-000000000121": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   "00000000-0000-4000-8000-000000000122": {
+    "id": "codex",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   "00000000-0000-4000-8000-000000000123": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "work@example.com"
+   },
+   "00000000-0000-4000-8000-000000000124": {
+    "id": "gemini",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   }
+  }
+ },
+ "answers": {
+  "list_folders": {
+   "path": "C:\\Projects\\atlas",
+   "parent": "C:\\Projects",
+   "entries": [
+    {
+     "name": ".cache",
+     "path": "C:\\Projects\\atlas\\.cache",
+     "hidden": true,
+     "repository": false
+    },
+    {
+     "name": "assets",
+     "path": "C:\\Projects\\atlas\\assets",
+     "hidden": false,
+     "repository": false
+    },
+    {
+     "name": "docs",
+     "path": "C:\\Projects\\atlas\\docs",
+     "hidden": false,
+     "repository": false
+    },
+    {
+     "name": "importer",
+     "path": "C:\\Projects\\atlas\\importer",
+     "hidden": false,
+     "repository": true
+    },
+    {
+     "name": "native",
+     "path": "C:\\Projects\\atlas\\native",
+     "hidden": false,
+     "repository": false
+    },
+    {
+     "name": "scripts",
+     "path": "C:\\Projects\\atlas\\scripts",
+     "hidden": false,
+     "repository": false
+    },
+    {
+     "name": "site",
+     "path": "C:\\Projects\\atlas\\site",
+     "hidden": false,
+     "repository": true
+    },
+    {
+     "name": "tests",
+     "path": "C:\\Projects\\atlas\\tests",
+     "hidden": false,
+     "repository": false
+    }
+   ],
+   "truncated": false,
+   "places": [
+    {
+     "kind": "home",
+     "name": "Home",
+     "path": "C:\\Users\\dev"
+    },
+    {
+     "kind": "folder",
+     "name": "Projects",
+     "path": "C:\\Projects"
+    },
+    {
+     "kind": "folder",
+     "name": "Desktop",
+     "path": "C:\\Users\\dev\\Desktop"
+    },
+    {
+     "kind": "drive",
+     "name": "C:\\",
+     "path": "C:\\"
+    },
+    {
+     "kind": "drive",
+     "name": "D:\\",
+     "path": "D:\\"
+    }
+   ]
+  },
+  "list_models": {
+   "claude": [
+    {
+     "id": "",
+     "name": "CLI default · Opus 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "medium",
+     "contextWindow": 200000,
+     "contextSource": "Reported by the CLI",
+     "fastMode": true
+    },
+    {
+     "id": "opus",
+     "name": "Opus 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "medium",
+     "contextWindow": 200000,
+     "contextSource": "Reported by the CLI",
+     "fastMode": true
+    },
+    {
+     "id": "fable",
+     "name": "Fable 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "medium",
+     "contextWindow": 200000,
+     "contextSource": "Reported by the CLI"
+    },
+    {
+     "id": "sonnet",
+     "name": "Sonnet 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "medium",
+     "contextWindow": 200000,
+     "contextSource": "Reported by the CLI"
+    },
+    {
+     "id": "haiku",
+     "name": "Haiku 5.5",
+     "reasoningLevels": [],
+     "defaultReasoning": "medium",
+     "contextWindow": 200000,
+     "contextSource": "Reported by the CLI"
+    }
+   ],
+   "codex": [
+    {
+     "id": "",
+     "name": "CLI default · GPT-6.3 Astra",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+     ],
+     "defaultReasoning": "medium",
+     "contextWindow": 200000,
+     "contextSource": "Reported by the CLI",
+     "fastMode": true,
+     "fastModeDetail": "2x speed, increased usage",
+     "persistent": true
+    },
+    {
+     "id": "gpt-6.3-astra",
+     "name": "GPT-6.3 Astra",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+     ],
+     "defaultReasoning": "medium",
+     "contextWindow": 200000,
+     "contextSource": "Reported by the CLI",
+     "fastMode": true,
+     "fastModeDetail": "2x speed, increased usage",
+     "persistent": true,
+     "persistentDetail": "Works until it is done, and wakes by itself"
+    },
+    {
+     "id": "gpt-5.6-sol",
+     "name": "GPT-5.6 Sol",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "medium",
+     "contextWindow": 200000,
+     "contextSource": "Reported by the CLI"
+    }
+   ]
+  }
+ }
+}

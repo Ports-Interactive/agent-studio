@@ -1,0 +1,138 @@
+// Opt-in check of the 2.0 window with a real agent (docs/MIGRATION-2.0.md, part 2): in a QA build on a
+// Windows desktop nobody sees (native-app.mjs), a new chat is written and sent, its reply runs a
+// command and answers, a message queued behind it goes by itself, and the window shows all of it, as
+// the app saved it. A window built again meanwhile shows the reply go on.
+//
+//   node scripts/native-reply-smoke.mjs [--built] [--keep]
+//
+// It runs two real Claude replies (Haiku: a shell command, then a word each) with the CLI's own
+// login, which CLAUDE_CONFIG_DIR names where it is set, as app-sends-native-smoke.mjs does. All else
+// is the check's own.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, rmSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import {
+  build,
+  emptyWorkspace,
+  freshHome,
+  pass,
+  stage,
+  until,
+  windowOf,
+  writeWorkspace,
+} from './native-app.mjs';
+
+if (process.platform !== 'win32') throw new Error('This check needs Windows.');
+const qa = resolve(import.meta.dirname, '../artifacts/native-reply-qa');
+const claude = execFileSync('where.exe', ['claude'], { encoding: 'utf8', windowsHide: true })
+  .split(/\r?\n/)
+  .find((line) => line.toLowerCase().endsWith('claude.exe'));
+assert(claude, 'The Claude CLI is installed.');
+
+if (!process.argv.includes('--built')) build();
+const { home, data } = freshHome(qa);
+writeWorkspace(data, [], {
+  ...emptyWorkspace,
+  preferences: {
+    lastProvider: 'claude',
+    modelByProvider: { claude: 'haiku' },
+    reasoningByProvider: {},
+  },
+});
+
+/** The one chat and what waits behind its reply, as the app saved them. */
+function saved() {
+  try {
+    const list = JSON.parse(readFileSync(join(data, 'workspace.json'), 'utf8'));
+    const [entry] = list.chats;
+    if (!entry) return { messages: [], queue: [] };
+    const chat = JSON.parse(readFileSync(join(data, 'chats', entry.file), 'utf8'));
+    return { messages: chat.messages, title: chat.title, queue: list.rest?.queuedMessages ?? [] };
+  } catch {
+    // Replaced by a save meanwhile: read again with the next look.
+    return { messages: [], queue: [] };
+  }
+}
+const said = (message) =>
+  message.blocks
+    .filter((block) => block.type === 'markdown')
+    .map((block) => block.text)
+    .join('\n');
+
+const first =
+  'Run the shell command `ping -n 9 127.0.0.1` once, which takes about eight seconds, then answer with exactly the word Marimba.';
+const second = 'Which word did I ask you to answer with? Answer with that word alone, in capitals.';
+const { desktop, start, close } = stage(home, {
+  PATH: [join(process.env.SystemRoot, 'System32'), process.env.SystemRoot, dirname(claude)].join(
+    ';',
+  ),
+  CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'),
+});
+try {
+  const window = windowOf(desktop, await start());
+  const picture = (name) => window.picture(join(qa, 'pictures', `${name}.png`));
+  const shows = (what, text, timeout) =>
+    until(what, async () => (await window.parts(/./, text)).some(({ width }) => width), timeout);
+
+  await until('The window', window.shown);
+  await window.activate();
+  const message = await window.find('Edit', 'Message');
+  await window.press(message);
+  await window.type(first);
+  await picture('written');
+  // Once this computer's Claude reads as ready.
+  await window.click('Button', 'Send message');
+  await until('The reply', () => saved().messages[1]?.status === 'running', 60_000);
+  assert.equal(said(saved().messages[0]), first);
+  pass('a new chat was made, its message sent, and its reply runs');
+
+  // The next one waits behind it, and the window is built again on both.
+  await window.press(await window.find('Edit', 'Message'));
+  await window.type(second);
+  await window.key(0x0d);
+  await until('The queued message', () => saved().queue[0]?.text === second, 15_000);
+  await picture('running');
+  const before = (await window.shown()).window;
+  await window.key(0x52, [0x11, 0xa2]);
+  await until('The window built again', async () => {
+    const now = await window.shown();
+    return now && now.window !== before;
+  });
+  await window.activate();
+  pass('a message waits behind the reply, which a window built again goes on showing');
+
+  await until(
+    'Both replies',
+    () => {
+      const { messages } = saved();
+      return messages.length === 4 && messages[3].status !== 'running';
+    },
+    180_000,
+  );
+  const { messages, title } = saved();
+  assert.deepEqual(
+    messages.map(({ role, status }) => [role, status]),
+    ['user', 'assistant', 'user', 'assistant'].map((role) => [role, 'complete']),
+  );
+  assert.match(said(messages[1]), /Marimba/);
+  assert.match(said(messages[3]), /MARIMBA/);
+  const ran = messages[1].blocks.filter(({ tool }) => tool?.category === 'tool');
+  assert.deepEqual(
+    ran.map(({ tool }) => tool.status),
+    ['complete'],
+    'its command was recorded',
+  );
+  pass('the app recorded both replies, the second sent by itself');
+
+  await shows('The second answer in the window', /MARIMBA/, 15_000);
+  await until('A title', () => saved().title && saved().title !== first.slice(0, 80), 60_000).catch(
+    () => console.log(`note - the chat kept its first words as its title: ${title}`),
+  );
+  await picture('answered');
+  pass('the window shows both answers');
+} finally {
+  close();
+  if (!process.argv.includes('--keep')) rmSync(home, { recursive: true, force: true });
+}

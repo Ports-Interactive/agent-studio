@@ -1,0 +1,382 @@
+{
+ "version": 3,
+ "installation": {
+  "id": "00000000-0000-4000-8000-000000000102",
+  "computerId": "00000000-0000-4000-8000-000000000101",
+  "name": "Desktop",
+  "platform": "windows"
+ },
+ "fleet": {
+  "computers": [
+   {
+    "id": "00000000-0000-4000-8000-000000000101",
+    "name": "Desktop"
+   }
+  ],
+  "environments": [
+   {
+    "id": "00000000-0000-4000-8000-000000000102",
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "name": "Windows",
+    "platform": "windows"
+   }
+  ],
+  "accounts": [
+   {
+    "id": "00000000-0000-4000-8000-000000000111",
+    "name": "Personal",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000112",
+    "name": "Codex",
+    "provider": "codex",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000113",
+    "name": "Work",
+    "provider": "claude",
+    "purpose": "work"
+   }
+  ],
+  "connections": [
+   {
+    "id": "00000000-0000-4000-8000-000000000121",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000111",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000122",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000112",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000123",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000113",
+    "profile": "isolated"
+   }
+  ]
+ },
+ "preferences": {
+  "lastProvider": "claude",
+  "modelByProvider": {
+   "claude": "opus",
+   "codex": "gpt-6.3-astra"
+  },
+  "reasoningByProvider": {},
+  "connectionByProvider": {
+   "claude": "00000000-0000-4000-8000-000000000121",
+   "codex": "00000000-0000-4000-8000-000000000122"
+  },
+  "recentLocations": [
+   {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\garden-planner"
+   }
+  ]
+ },
+ "accountColors": [
+  {
+   "accountId": "00000000-0000-4000-8000-000000000111",
+   "color": "orange"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000112",
+   "color": "teal"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000113",
+   "color": "violet"
+  }
+ ],
+ "folderIcons": [
+  {
+   "environmentId": "00000000-0000-4000-8000-000000000102",
+   "path": "C:\\Projects\\atlas",
+   "icon": "compass",
+   "chosenAt": "2026-12-20T09:00:00.000Z"
+  },
+  {
+   "environmentId": "00000000-0000-4000-8000-000000000102",
+   "path": "C:\\Projects\\garden-planner",
+   "icon": "flower",
+   "chosenAt": "2026-12-20T09:00:00.000Z"
+  }
+ ],
+ "appSessions": [
+  {
+   "id": "00000000-0000-4000-8000-000000000900",
+   "environmentId": "00000000-0000-4000-8000-000000000102",
+   "startedAt": "2026-12-21T08:30:00.000Z"
+  }
+ ],
+ "accounts": {
+  "clis": [
+   {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   {
+    "id": "codex",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   }
+  ],
+  "statuses": {
+   "00000000-0000-4000-8000-000000000121": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   "00000000-0000-4000-8000-000000000122": {
+    "id": "codex",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   "00000000-0000-4000-8000-000000000123": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "work@example.com"
+   }
+  }
+ },
+ "comparisons": [
+  {
+   "id": "00000000-0000-4000-8000-000000000700",
+   "createdAt": "2026-12-22T14:56:00.000Z",
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "isolation": "worktree",
+   "runs": [
+    {
+     "conversationId": "00000000-0000-4000-8000-000000000001",
+     "worktree": 0,
+     "branch": "agent-studio/compare-0a1b2c3d-1"
+    },
+    {
+     "conversationId": "00000000-0000-4000-8000-000000000002",
+     "worktree": 1,
+     "branch": "agent-studio/compare-0a1b2c3d-2"
+    },
+    {
+     "conversationId": "00000000-0000-4000-8000-000000000003",
+     "worktree": 2,
+     "branch": "agent-studio/compare-0a1b2c3d-3"
+    },
+    {
+     "conversationId": "00000000-0000-4000-8000-000000000004",
+     "worktree": 3,
+     "branch": "agent-studio/compare-0a1b2c3d-4"
+    }
+   ],
+   "at": "2026-12-22T14:56:00.000Z",
+   "picked": "00000000-0000-4000-8000-000000000002",
+   "applied": "2026-12-22T14:59:00.000Z"
+  }
+ ],
+ "conversations": [
+  {
+   "id": "00000000-0000-4000-8000-000000000001",
+   "title": "Fix the last token",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Users\\someone\\AppData\\Local\\studio\\worktrees\\0a1b2c3d-1\\atlas"
+   },
+   "createdAt": "2026-12-22T14:56:00.000Z",
+   "updatedAt": "2026-12-22T14:56:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000002007",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "The parser drops the last token of a line that ends without a newline. Find out why, fix it, and add a test that fails without the fix.\n\nKeep the change small:\n- no new dependency\n- the public API stays as it is\n- say what you ran"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:56:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000002008",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Fixed."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:56:01.000Z",
+     "runId": "00000000-0000-4000-8000-000000002009",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 41200,
+     "usage": {
+      "input": 900,
+      "output": 40,
+      "costUsd": 0.004,
+      "sessionCostUsd": 0.004,
+      "scope": "reply"
+     }
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000002",
+   "title": "Fix the last token",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "sonnet",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000123"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Users\\someone\\AppData\\Local\\studio\\worktrees\\0a1b2c3d-2\\atlas"
+   },
+   "createdAt": "2026-12-22T14:56:00.000Z",
+   "updatedAt": "2026-12-22T14:56:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000002010",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "The parser drops the last token of a line that ends without a newline. Find out why, fix it, and add a test that fails without the fix.\n\nKeep the change small:\n- no new dependency\n- the public API stays as it is\n- say what you ran"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:56:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000002011",
+     "role": "assistant",
+     "blocks": [],
+     "status": "error",
+     "createdAt": "2026-12-22T14:56:01.000Z",
+     "runId": "00000000-0000-4000-8000-000000002012",
+     "settings": {
+      "provider": "claude",
+      "model": "sonnet",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000123"
+     },
+     "modelName": "Sonnet 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 8000,
+     "error": "The CLI ended."
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000003",
+   "title": "Fix the last token",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.3-astra",
+    "reasoning": "xhigh",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000122",
+    "fastMode": true
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Users\\someone\\AppData\\Local\\studio\\worktrees\\0a1b2c3d-3\\atlas"
+   },
+   "createdAt": "2026-12-22T14:56:00.000Z",
+   "updatedAt": "2026-12-22T14:56:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000002013",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "The parser drops the last token of a line that ends without a newline. Find out why, fix it, and add a test that fails without the fix.\n\nKeep the change small:\n- no new dependency\n- the public API stays as it is\n- say what you ran"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:56:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000002014",
+     "role": "assistant",
+     "blocks": [],
+     "status": "cancelled",
+     "createdAt": "2026-12-22T14:56:01.000Z",
+     "runId": "00000000-0000-4000-8000-000000002015",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "xhigh",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000122",
+      "fastMode": true
+     },
+     "modelName": "GPT-6.3-Astra",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 3723000
+    }
+   ]
+  }
+ ]
+}

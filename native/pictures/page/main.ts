@@ -17,6 +17,17 @@ mount(scene.default, { target: document.body });
 await document.fonts.ready;
 await scene.ready?.();
 
+/** Whether a box that scrolls it has it out of sight, where a long list of the window's makes nothing. */
+function isScrolledAway(element: Element) {
+  const { top, bottom } = element.getBoundingClientRect();
+  for (let box = element.parentElement; box; box = box.parentElement) {
+    if (!/auto|scroll/.test(getComputedStyle(box).overflowY)) continue;
+    const view = box.getBoundingClientRect();
+    if (bottom <= view.top || top >= view.bottom) return true;
+  }
+  return false;
+}
+
 /** Where what the scene names is: elements with `data-measure`, and the scene's own selectors. */
 function measure() {
   const places: Record<string, number[]> = {};
@@ -31,25 +42,35 @@ function measure() {
     add(element.dataset.measure!, element);
   for (const [key, selector] of Object.entries(scene.measures ?? {})) {
     const element = document.querySelector(selector);
-    if (element) add(key, element);
+    if (element && !isScrolledAway(element)) add(key, element);
   }
   return places;
 }
 
-/** Stops everything that moves where it is `after` milliseconds into it, or at its end. */
+/** Stops everything that moves where it is `after` milliseconds into it, or at its end. What moves for
+ * as long as something lasts stands as it does without motion then. */
 function still(after: number | null) {
+  // In the app a dialog over the page lies on a layer of its own, which draws its text in gray.
+  for (const dialog of document.querySelectorAll<HTMLElement>('dialog:modal'))
+    dialog.style.willChange = 'opacity';
+  if (after === null) finish();
   for (const animation of document.getAnimations()) {
-    const timing = animation.effect?.getComputedTiming();
-    const end = Number(timing?.endTime ?? 0);
+    if (after === null) {
+      animation.cancel();
+      continue;
+    }
     animation.pause();
-    animation.currentTime = after ?? (Number.isFinite(end) ? end : 1000);
+    animation.currentTime = after;
   }
 }
 
-/** Brings everything that moves and ends to its end. */
+/** Brings everything that moves and ends to its end, and answers how many did. */
 function finish() {
-  for (const animation of document.getAnimations())
-    if (Number.isFinite(Number(animation.effect?.getComputedTiming().endTime))) animation.finish();
+  const moving = document
+    .getAnimations()
+    .filter((one) => Number.isFinite(Number(one.effect?.getComputedTiming().endTime)));
+  for (const animation of moving) animation.finish();
+  return moving.length;
 }
 
 Object.assign(window, { measure, still, finish });

@@ -62,6 +62,16 @@ pub fn draw(state: &Entity<State>, _: &mut Window, cx: &mut App) -> AnyElement {
                 .w(px(260.))
                 .child(text_area("empty", "Instructions", &now.empty).rows(3)),
         )
+        // So much that its thumb is as short as one gets.
+        .child(
+            at(532., 120.).child(measured(
+                "long",
+                scroll_box("long")
+                    .w(px(120.))
+                    .h(px(100.))
+                    .child(div().h(px(40000.))),
+            )),
+        )
         // Where the first box's thumb is.
         .child(at(216., 40.).child(measured("thumb", div().w(px(6.)).h(px(12.)))))
         .into_any_element()

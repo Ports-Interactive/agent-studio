@@ -1,0 +1,5137 @@
+{
+ "version": 3,
+ "installation": {
+  "id": "00000000-0000-4000-8000-000000000102",
+  "computerId": "00000000-0000-4000-8000-000000000101",
+  "name": "Desktop",
+  "platform": "windows"
+ },
+ "fleet": {
+  "computers": [
+   {
+    "id": "00000000-0000-4000-8000-000000000101",
+    "name": "Desktop"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000104",
+    "name": "Harbour server"
+   }
+  ],
+  "environments": [
+   {
+    "id": "00000000-0000-4000-8000-000000000102",
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "name": "Windows",
+    "platform": "windows"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000103",
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "name": "WSL · Ubuntu",
+    "platform": "wsl",
+    "distribution": "Ubuntu",
+    "discoveredOn": "00000000-0000-4000-8000-000000000102"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000105",
+    "computerId": "00000000-0000-4000-8000-000000000104",
+    "name": "Linux",
+    "platform": "linux"
+   }
+  ],
+  "accounts": [
+   {
+    "id": "00000000-0000-4000-8000-000000000111",
+    "name": "Personal",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000112",
+    "name": "Codex",
+    "provider": "codex",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000113",
+    "name": "Work",
+    "provider": "claude",
+    "purpose": "work"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000114",
+    "name": "Google",
+    "provider": "gemini",
+    "purpose": "personal"
+   }
+  ],
+  "connections": [
+   {
+    "id": "00000000-0000-4000-8000-000000000121",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000111",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000122",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000112",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000123",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000113",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000124",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000114",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000125",
+    "environmentId": "00000000-0000-4000-8000-000000000103",
+    "accountId": "00000000-0000-4000-8000-000000000111",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000126",
+    "environmentId": "00000000-0000-4000-8000-000000000105",
+    "accountId": "00000000-0000-4000-8000-000000000111",
+    "profile": "existing"
+   }
+  ]
+ },
+ "preferences": {
+  "lastProvider": "claude",
+  "modelByProvider": {
+   "claude": "opus",
+   "codex": "gpt-6.3-astra"
+  },
+  "reasoningByProvider": {
+   "claude": {
+    "opus": "high"
+   }
+  },
+  "connectionByProvider": {
+   "claude": "00000000-0000-4000-8000-000000000121",
+   "codex": "00000000-0000-4000-8000-000000000122"
+  },
+  "recentLocations": [
+   {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\lantern"
+   }
+  ]
+ },
+ "accountColors": [
+  {
+   "accountId": "00000000-0000-4000-8000-000000000111",
+   "color": "orange"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000112",
+   "color": "teal"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000113",
+   "color": "violet"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000114",
+   "color": "blue"
+  }
+ ],
+ "folderIcons": [
+  {
+   "environmentId": "00000000-0000-4000-8000-000000000102",
+   "path": "C:\\Projects\\tidepool",
+   "icon": "sailboat",
+   "chosenAt": "2026-12-20T09:00:00.000Z"
+  },
+  {
+   "environmentId": "00000000-0000-4000-8000-000000000102",
+   "path": "C:\\Projects\\lantern",
+   "icon": "lamp",
+   "chosenAt": "2026-12-20T09:00:00.000Z"
+  },
+  {
+   "environmentId": "00000000-0000-4000-8000-000000000103",
+   "path": "/home/me/buoys",
+   "icon": "anchor",
+   "chosenAt": "2026-12-20T09:00:00.000Z"
+  },
+  {
+   "environmentId": "00000000-0000-4000-8000-000000000105",
+   "path": "/srv/harbour",
+   "icon": "globe",
+   "chosenAt": "2026-12-20T09:00:00.000Z"
+  }
+ ],
+ "pins": [
+  {
+   "conversationId": "00000000-0000-4000-8000-000000000011",
+   "at": "2026-12-22T09:20:00.000Z"
+  }
+ ],
+ "appSessions": [
+  {
+   "id": "00000000-0000-4000-8000-000000000951",
+   "environmentId": "00000000-0000-4000-8000-000000000102",
+   "startedAt": "2026-12-12T08:00:00.000Z"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000952",
+   "environmentId": "00000000-0000-4000-8000-000000000102",
+   "startedAt": "2026-12-19T09:30:00.000Z"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000953",
+   "environmentId": "00000000-0000-4000-8000-000000000102",
+   "startedAt": "2026-12-22T07:45:00.000Z"
+  }
+ ],
+ "conversations": [
+  {
+   "id": "00000000-0000-4000-8000-000000000001",
+   "title": "Show the tide as a chart",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-21T16:10:00.000Z",
+   "updatedAt": "2026-12-22T14:55:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005006",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "The tide table is hard to read. Could the page open with a chart, as in this sketch?\n\nKeep the table below it, please."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T16:10:00.000Z",
+     "images": [
+      {
+       "id": "00000000-0000-4000-8000-000000005005",
+       "name": "sketch.png",
+       "mediaType": "image/png",
+       "bytes": 300000,
+       "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+     ]
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005007",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "activity",
+       "text": "I’ll read how the table gets its readings, then draw the same ones.",
+       "progress": {
+        "id": "p1",
+        "revision": 1
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "read1",
+        "name": "Read",
+        "operation": "read",
+        "path": "C:\\Projects\\tidepool\\src\\routes\\+page.svelte",
+        "elapsedMs": 180
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "read2",
+        "name": "Read",
+        "operation": "read",
+        "path": "C:\\Projects\\tidepool\\src\\lib\\tide.ts",
+        "elapsedMs": 180
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Search file contents",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "grep1",
+        "name": "Search file contents",
+        "operation": "grep",
+        "query": "turns\\(",
+        "path": "C:\\Projects\\tidepool\\src",
+        "elapsedMs": 90
+       }
+      },
+      {
+       "type": "reasoning",
+       "id": "r1:0",
+       "revision": 1,
+       "text": "The table asks for the turns alone. A curve needs what lies between them.",
+       "truncated": false
+      },
+      {
+       "type": "activity",
+       "text": "The readings hold the turns alone, so the curve follows a cosine between two.",
+       "progress": {
+        "id": "p2",
+        "revision": 1
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Edit",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "edit1",
+        "name": "Edit",
+        "operation": "edit",
+        "path": "C:\\Projects\\tidepool\\src\\lib\\tide.ts",
+        "elapsedMs": 40
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Edit",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "write1",
+        "name": "Edit",
+        "operation": "edit",
+        "path": "C:\\Projects\\tidepool\\src\\lib\\TideChart.svelte",
+        "elapsedMs": 40
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Run command",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "test1",
+        "name": "Run command",
+        "operation": "command",
+        "commandRun": true,
+        "command": "npm run test -- tide",
+        "shell": "bash",
+        "elapsedMs": 4200,
+        "output": {
+         "lines": 12,
+         "bytes": 640,
+         "exitCode": 0
+        },
+        "detail": "Run the tide’s tests"
+       }
+      },
+      {
+       "type": "markdown",
+       "text": "The page opens with a chart of the day’s tide now, and the table stays below it.\n\n## What changed\n\n- `TideChart.svelte` draws the curve from the same readings as the table, with **high and low water** marked.\n- The next turn of the tide is told above it, as in your sketch.\n- A station without readings says so instead of showing an empty chart.\n\n| Station | High water | Low water | Range |\n|---|---|---|---:|\n| Porto Novo | 04:12, 16:38 | 10:21, 22:47 | 2.4 m |\n| Ilha do Farol | 04:31, 16:55 | 10:44, 23:06 | 1.9 m |\n| Barra Grande | 05:02, 17:24 | 11:13, 23:40 | 3.1 m |\n\nBetween two turns the water moves as half a cosine:\n\n```ts\nexport function height(from: Turn, to: Turn, at: number): number {\n  // Between two turns the water moves as half a cosine.\n  const share = (at - from.at) / (to.at - from.at);\n  return from.height + ((to.height - from.height) * (1 - Math.cos(Math.PI * share))) / 2;\n}\n```\n\n> Heights are above chart datum, not above the sea bed.\n\n1. Run `npm run dev` and open the page of a harbour.\n2. Change the day with the arrows, or press <kbd>T</kbd> for today."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005008",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 754000,
+     "createdAt": "2026-12-21T16:11:00.000Z",
+     "fileChanges": {
+      "revision": 1,
+      "edits": [
+       {
+        "id": "edit1",
+        "files": [
+         {
+          "path": "C:\\Projects\\tidepool\\src\\lib\\tide.ts",
+          "kind": "modified",
+          "hunks": [
+           {
+            "oldStart": 18,
+            "oldLines": 3,
+            "newStart": 18,
+            "newLines": 4,
+            "lines": [
+             " export type Turn = { at: number; height: number };",
+             "-export const turns = (station: Station) => station.turns;",
+             "+export const turns = (station: Station, day: Day) =>",
+             "+  station.turns.filter((turn) => isOn(turn.at, day));",
+             " "
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "id": "write1",
+        "files": [
+         {
+          "path": "C:\\Projects\\tidepool\\src\\lib\\TideChart.svelte",
+          "kind": "added",
+          "hunks": [
+           {
+            "oldStart": 1,
+            "oldLines": 0,
+            "newStart": 1,
+            "newLines": 9,
+            "lines": [
+             "+<script lang=\"ts\">",
+             "+  import { height, turns } from './tide';",
+             "+  let { station, day } = $props();",
+             "+  const points = $derived(turns(station, day));",
+             "+</script>",
+             "+",
+             "+<svg viewBox=\"0 0 720 220\" role=\"img\" aria-label=\"Tide of the day\">",
+             "+  <path d={curve(points)} />",
+             "+</svg>"
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     "usage": {
+      "revision": 1,
+      "scope": "reply",
+      "input": 48200,
+      "cachedInput": 41000,
+      "output": 5200,
+      "contextInput": 61400,
+      "contextWindow": 400000,
+      "model": "claude-opus-5-6",
+      "costUsd": 0.62
+     }
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005009",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Good. How does it look beside the old page?"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T13:02:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005010",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "activity",
+       "text": "Both pages open at the same hour of the same harbour.",
+       "progress": {
+        "id": "p1",
+        "revision": 1
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Run command",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "shot1",
+        "name": "Run command",
+        "operation": "command",
+        "commandRun": true,
+        "command": "npm run shots -- porto-novo",
+        "shell": "bash",
+        "elapsedMs": 4200,
+        "output": {
+         "lines": 12,
+         "bytes": 640,
+         "exitCode": 0
+        },
+        "detail": "Picture both pages"
+       }
+      },
+      {
+       "type": "markdown",
+       "text": "The same afternoon in Porto Novo, before and after:\n\n<!-- files:pair -->\n\nThe three harbours with readings, and those without:\n\n<!-- files:gallery -->\n\nThe chart takes the room the photo had, so the table begins **120 px higher** than it did."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005004",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 98000,
+     "createdAt": "2026-12-22T13:03:00.000Z",
+     "sentFiles": [
+      {
+       "id": "pair",
+       "revision": 1,
+       "runId": "00000000-0000-4000-8000-000000005004",
+       "toolId": "pair",
+       "compare": true,
+       "caption": "Porto Novo at three in the afternoon",
+       "files": [
+        {
+         "index": 0,
+         "name": "before.png",
+         "mediaType": "image/png",
+         "bytes": 300000,
+         "width": 1000,
+         "height": 700,
+         "label": "Before"
+        },
+        {
+         "index": 1,
+         "name": "after.png",
+         "mediaType": "image/png",
+         "bytes": 310000,
+         "width": 1000,
+         "height": 700,
+         "label": "After"
+        }
+       ]
+      },
+      {
+       "id": "gallery",
+       "revision": 1,
+       "runId": "00000000-0000-4000-8000-000000005004",
+       "toolId": "gallery",
+       "files": [
+        {
+         "index": 0,
+         "name": "porto-novo.png",
+         "mediaType": "image/png",
+         "bytes": 410000,
+         "width": 1200,
+         "height": 800
+        },
+        {
+         "index": 1,
+         "name": "ilha-do-farol.png",
+         "mediaType": "image/png",
+         "bytes": 380000,
+         "width": 600,
+         "height": 1200
+        },
+        {
+         "index": 2,
+         "name": "nothing-yet.png",
+         "mediaType": "image/png",
+         "bytes": 9300,
+         "width": 800,
+         "height": 800
+        },
+        {
+         "index": 3,
+         "name": "barra-grande.png",
+         "mediaType": "image/png",
+         "bytes": 350000,
+         "width": 1600,
+         "height": 600
+        },
+        {
+         "index": 4,
+         "name": "narrow.png",
+         "mediaType": "image/png",
+         "bytes": 300000,
+         "width": 900,
+         "height": 700
+        }
+       ]
+      }
+     ],
+     "questions": [
+      {
+       "id": "00000000-0000-4000-8000-000000005001",
+       "revision": 2,
+       "status": "answered",
+       "questions": [
+        {
+         "id": "units",
+         "header": "Units",
+         "multiSelect": false,
+         "question": "Which units should the chart begin with?",
+         "options": [
+          {
+           "label": "Metres",
+           "description": "As the tables are"
+          },
+          {
+           "label": "Feet",
+           "description": "As the old page was"
+          }
+         ]
+        }
+       ],
+       "response": {
+        "requestId": "00000000-0000-4000-8000-000000005001",
+        "answers": [
+         {
+          "id": "units",
+          "values": [
+           "Metres"
+          ]
+         }
+        ],
+        "skipped": false
+       }
+      }
+     ]
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005012",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Write the release notes as a page I can send around."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:20:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005013",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "activity",
+       "text": "I’ll write it as a page, with both pictures in it.",
+       "progress": {
+        "id": "p1",
+        "revision": 1
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Edit",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "write2",
+        "name": "Edit",
+        "operation": "edit",
+        "path": "C:\\Projects\\tidepool\\src\\notes\\release.html",
+        "elapsedMs": 40
+       }
+      },
+      {
+       "type": "markdown",
+       "text": "The page tells what is new in three short parts, and prints on one sheet.\n\n<!-- artifact:notes -->\n\nThe names of the harbours are as the readings spell them."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005003",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 131000,
+     "createdAt": "2026-12-22T14:21:00.000Z",
+     "steering": [
+      {
+       "id": "00000000-0000-4000-8000-000000005002",
+       "runId": "00000000-0000-4000-8000-000000005003",
+       "sequence": 1,
+       "text": "Leave the prices out of it."
+      }
+     ],
+     "steeringPlaces": [
+      {
+       "id": "00000000-0000-4000-8000-000000005002",
+       "after": 1,
+       "at": "2026-12-22T14:22:00.000Z"
+      }
+     ],
+     "artifacts": [
+      {
+       "id": "notes",
+       "revision": 1,
+       "title": "Release notes",
+       "language": "html",
+       "source": "$sample:artifact.html"
+      }
+     ],
+     "compactions": [
+      {
+       "id": "k1",
+       "revision": 2,
+       "status": "complete",
+       "trigger": "auto",
+       "preTokens": 368200,
+       "after": 1
+      }
+     ]
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005015",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Now show the wind under the tide, on the same hours."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:52:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005016",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "activity",
+       "text": "The wind comes hourly, the tide by its turns. I’ll put both on one line of hours.",
+       "progress": {
+        "id": "p1",
+        "revision": 1
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "read1",
+        "name": "Read",
+        "operation": "read",
+        "path": "C:\\Projects\\tidepool\\src\\lib\\wind.ts",
+        "elapsedMs": 180
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "read2",
+        "name": "Read",
+        "operation": "read",
+        "path": "C:\\Projects\\tidepool\\src\\lib\\TideChart.svelte",
+        "elapsedMs": 180
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Edit",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "edit3",
+        "name": "Edit",
+        "operation": "edit",
+        "path": "C:\\Projects\\tidepool\\src\\lib\\TideChart.svelte",
+        "elapsedMs": 40
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Run command",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "git1",
+        "name": "Run command",
+        "operation": "command",
+        "commandRun": true,
+        "command": "git diff --stat",
+        "shell": "bash",
+        "elapsedMs": 4200,
+        "output": {
+         "lines": 3,
+         "bytes": 120,
+         "exitCode": 0
+        }
+       }
+      },
+      {
+       "type": "activity",
+       "text": "The hours line up. Two sub-agents check the harbours without wind while I test.",
+       "progress": {
+        "id": "p2",
+        "revision": 1
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Sub-agents",
+       "tool": {
+        "revision": 4,
+        "category": "agent",
+        "status": "running",
+        "facts": [],
+        "sources": [],
+        "agents": [
+         {
+          "id": "gaps",
+          "name": "Look for gaps in the wind",
+          "status": "running",
+          "task": "Find the harbours whose readings of the wind have gaps.",
+          "startMs": 61000,
+          "model": "claude-sonnet-5-6",
+          "reasoning": "high",
+          "messages": [
+           {
+            "id": "m1",
+            "text": "Two harbours have none at night.",
+            "complete": true
+           }
+          ]
+         },
+         {
+          "id": "shots",
+          "name": "Picture the narrow page",
+          "status": "running",
+          "background": true,
+          "startMs": 82000,
+          "model": "claude-haiku-5-5"
+         },
+         {
+          "id": "docs",
+          "name": "Check the docs",
+          "status": "complete",
+          "elapsedMs": 21000
+         }
+        ],
+        "id": "claude:agents",
+        "name": "Sub-agents"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "child1",
+        "name": "Read",
+        "operation": "read",
+        "path": "C:\\Projects\\tidepool\\src\\lib\\stations.ts",
+        "parentId": "gaps"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Run command",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "running",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "serve1",
+        "name": "Run command",
+        "operation": "command",
+        "commandRun": true,
+        "command": "npm run dev",
+        "shell": "bash",
+        "elapsedMs": 212000,
+        "background": true,
+        "detail": "Start the dev server"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Run command",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "running",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "test2",
+        "name": "Run command",
+        "operation": "command",
+        "commandRun": true,
+        "command": "npm run test -- wind tide",
+        "shell": "bash",
+        "elapsedMs": 38000,
+        "detail": "Run both charts’ tests"
+       }
+      }
+     ],
+     "status": "running",
+     "runId": "00000000-0000-4000-8000-000000005017",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "createdAt": "2026-12-22T14:55:00.000Z",
+     "plan": {
+      "revision": 3,
+      "steps": [
+       {
+        "id": "s1",
+        "title": "Read the readings of the wind",
+        "status": "complete"
+       },
+       {
+        "id": "s2",
+        "title": "Draw the wind under the tide",
+        "status": "complete"
+       },
+       {
+        "id": "s3",
+        "title": "Keep both in step",
+        "status": "running"
+       },
+       {
+        "id": "s4",
+        "title": "Test both charts",
+        "status": "pending"
+       }
+      ]
+     },
+     "fileChanges": {
+      "revision": 1,
+      "edits": [
+       {
+        "id": "edit3",
+        "files": [
+         {
+          "path": "C:\\Projects\\tidepool\\src\\lib\\TideChart.svelte",
+          "kind": "modified",
+          "hunks": [
+           {
+            "oldStart": 7,
+            "oldLines": 3,
+            "newStart": 7,
+            "newLines": 4,
+            "lines": [
+             " <svg viewBox=\"0 0 720 220\" role=\"img\" aria-label=\"Tide of the day\">",
+             "-  <path d={curve(points)} />",
+             "+  <path class=\"tide\" d={curve(points)} />",
+             "+  <Wind {station} {day} top={180} />",
+             " </svg>"
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     "usage": {
+      "revision": 2,
+      "scope": "reply",
+      "input": 92400,
+      "cachedInput": 88000,
+      "output": 3100,
+      "contextInput": 141800,
+      "contextWindow": 400000,
+      "model": "claude-opus-5-6"
+     }
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000010",
+   "title": "Review the chart’s code",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-5.6-sol",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000122"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-22T14:50:00.000Z",
+   "updatedAt": "2026-12-22T14:50:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005175",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Review the chart’s code"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:50:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005176",
+     "role": "assistant",
+     "blocks": [],
+     "status": "running",
+     "runId": "00000000-0000-4000-8000-000000005177",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-5.6-sol",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000122"
+     },
+     "modelName": "GPT-5.6 Sol",
+     "executionLabel": "Personal · Desktop / Windows",
+     "createdAt": "2026-12-22T14:50:00.000Z"
+    }
+   ],
+   "startedBy": {
+    "chatId": "00000000-0000-4000-8000-000000000001"
+   }
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000002",
+   "title": "Which map to draw the harbours on",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "fable",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000123"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-22T14:44:00.000Z",
+   "updatedAt": "2026-12-22T14:45:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005018",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "The harbours need a map. Which tiles would you take?"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:44:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005020",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "activity",
+       "text": "I compared what each costs and where its data comes from.",
+       "progress": {
+        "id": "p1",
+        "revision": 1
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Web search",
+       "tool": {
+        "revision": 1,
+        "category": "search",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "web1",
+        "name": "Web search",
+        "query": "coastal map tiles",
+        "elapsedMs": 2100
+       }
+      },
+      {
+       "type": "markdown",
+       "text": "Three would do. They differ in what they show of the coast, and in what they ask of a page that uses them."
+      }
+     ],
+     "status": "running",
+     "runId": "00000000-0000-4000-8000-000000005021",
+     "settings": {
+      "provider": "claude",
+      "model": "fable",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000123"
+     },
+     "modelName": "Fable 5.5",
+     "executionLabel": "Work · Desktop / Windows",
+     "createdAt": "2026-12-22T14:45:00.000Z",
+     "questions": [
+      {
+       "id": "00000000-0000-4000-8000-000000005019",
+       "revision": 1,
+       "status": "pending",
+       "questions": [
+        {
+         "id": "tiles",
+         "header": "Tiles",
+         "question": "Which tiles should the map use?",
+         "options": [
+          {
+           "label": "Our own drawing",
+           "description": "The coast alone, in the page’s colors. Nothing to load from others."
+          },
+          {
+           "label": "Open sea charts",
+           "description": "Depths and marks, kept up by sailors. Asks for a credit line."
+          },
+          {
+           "label": "Satellite",
+           "description": "Photos of the coast, billed by the view."
+          }
+         ],
+         "multiSelect": false
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000004",
+   "title": "Bring the readings of the buoys in",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "haiku",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000125"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000103",
+    "path": "/home/me/buoys"
+   },
+   "createdAt": "2026-12-22T14:31:00.000Z",
+   "updatedAt": "2026-12-22T14:31:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005157",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Bring the readings of the buoys in"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:31:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005158",
+     "role": "assistant",
+     "blocks": [],
+     "status": "running",
+     "runId": "00000000-0000-4000-8000-000000005159",
+     "settings": {
+      "provider": "claude",
+      "model": "haiku",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000125"
+     },
+     "modelName": "Haiku 5.5",
+     "executionLabel": "Personal · Desktop / Windows",
+     "createdAt": "2026-12-22T14:31:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000003",
+   "title": "Plan the offline mode",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.3-astra",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000122",
+    "planMode": true
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\lantern"
+   },
+   "createdAt": "2026-12-22T14:12:00.000Z",
+   "updatedAt": "2026-12-22T14:13:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005022",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Lantern should open without a connection. How would you do it?"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:12:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005023",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "read1",
+        "name": "Read",
+        "operation": "read",
+        "path": "C:\\Projects\\tidepool\\src\\service-worker.ts",
+        "elapsedMs": 180
+       }
+      },
+      {
+       "type": "markdown",
+       "text": "Nothing is changed yet. This is what I would do, in the order I would do it."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005024",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000122"
+     },
+     "modelName": "GPT-6.3 Astra",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 187000,
+     "createdAt": "2026-12-22T14:13:00.000Z",
+     "proposedPlans": [
+      {
+       "id": "plan1",
+       "revision": 2,
+       "complete": true,
+       "truncated": false,
+       "text": "# Open Lantern without a connection\n\n## Summary\n\nKeep the shell and the last week’s pages, and say how old they are.\n\n## Steps\n\n1. Keep the shell as it is built, by its version.\n2. Keep each page as it is read, for a week.\n3. Tell the age of what shows while there is no connection.\n\n## Test plan\n\n- Open it, take the network away, and open it again.\n- Change the version while it is offline."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000005",
+   "title": "Keep the last station on the phone",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "sonnet",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000123"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-22T14:05:00.000Z",
+   "updatedAt": "2026-12-22T14:05:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005160",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Keep the last station on the phone"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:05:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005161",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "error",
+     "runId": "00000000-0000-4000-8000-000000005162",
+     "settings": {
+      "provider": "claude",
+      "model": "sonnet",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000123"
+     },
+     "modelName": "Sonnet 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 3600000,
+     "createdAt": "2026-12-22T14:05:00.000Z",
+     "error": "You've hit your session limit · resets 4pm (UTC)",
+     "usageLimit": {
+      "revision": 1,
+      "text": "You've hit your session limit · resets 4pm (UTC)"
+     },
+     "autoContinue": {
+      "at": "2026-12-22T16:01:00.000Z",
+      "changedAt": "2026-12-22T14:00:00.000Z"
+     }
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000006",
+   "title": "Read the forecast twice a day",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.3-astra",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000122"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-22T13:44:00.000Z",
+   "updatedAt": "2026-12-22T13:44:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005163",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Read the forecast twice a day"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T13:44:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005164",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005165",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000122"
+     },
+     "modelName": "GPT-6.3 Astra",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-22T13:44:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000007",
+   "title": "Names of the islands in both languages",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "gemini",
+    "model": "gemini-4-neon",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000124"
+   },
+   "createdAt": "2026-12-22T13:20:00.000Z",
+   "updatedAt": "2026-12-22T13:20:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005166",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Names of the islands in both languages"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T13:20:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005167",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005168",
+     "settings": {
+      "provider": "gemini",
+      "model": "gemini-4-neon",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000124"
+     },
+     "modelName": "Gemini 4 Neon",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-22T13:20:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000008",
+   "title": "Make the lantern’s icon",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "fable",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000123"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\lantern"
+   },
+   "createdAt": "2026-12-22T12:58:00.000Z",
+   "updatedAt": "2026-12-22T12:58:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005169",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Make the lantern’s icon"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T12:58:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005170",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005171",
+     "settings": {
+      "provider": "claude",
+      "model": "fable",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000123"
+     },
+     "modelName": "Fable 5.5",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-22T12:58:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000009",
+   "title": "Move the site to the new server",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000126"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000104",
+    "environmentId": "00000000-0000-4000-8000-000000000105",
+    "path": "/srv/harbour"
+   },
+   "createdAt": "2026-12-22T12:10:00.000Z",
+   "updatedAt": "2026-12-22T12:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005172",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Move the site to the new server"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T12:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005173",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005174",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000126"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-22T12:10:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000011",
+   "title": "What is left before 2.0",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-22T09:15:00.000Z",
+   "updatedAt": "2026-12-22T09:15:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005178",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "What is left before 2.0"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T09:15:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005179",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005180",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-22T09:15:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000200",
+   "title": "Round the heights to a centimetre",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-22T07:10:00.000Z",
+   "updatedAt": "2026-12-22T07:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005025",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Round the heights to a centimetre"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T07:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005026",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005027",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-22T07:10:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000201",
+   "title": "Certificates of the harbour site",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000126"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000104",
+    "environmentId": "00000000-0000-4000-8000-000000000105",
+    "path": "/srv/harbour"
+   },
+   "createdAt": "2026-12-21T21:40:00.000Z",
+   "updatedAt": "2026-12-21T21:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005028",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Certificates of the harbour site"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T21:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005029",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005030",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000126"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-21T21:40:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000202",
+   "title": "Drop the old API",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000103",
+    "path": "/home/me/buoys"
+   },
+   "createdAt": "2026-12-21T12:10:00.000Z",
+   "updatedAt": "2026-12-21T12:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005031",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Drop the old API"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T12:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005032",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005033",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-21T12:10:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000203",
+   "title": "Light theme for the lantern",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "fable",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000123"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\lantern"
+   },
+   "createdAt": "2026-12-21T02:40:00.000Z",
+   "updatedAt": "2026-12-21T02:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005034",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Light theme for the lantern"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T02:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005035",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005036",
+     "settings": {
+      "provider": "claude",
+      "model": "fable",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000123"
+     },
+     "modelName": "Fable 5.5",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-21T02:40:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000204",
+   "title": "Print the week on one sheet",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.3-astra",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000122"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\lantern"
+   },
+   "createdAt": "2026-12-20T17:10:00.000Z",
+   "updatedAt": "2026-12-20T17:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005037",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Print the week on one sheet"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-20T17:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005038",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005039",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000122"
+     },
+     "modelName": "GPT-6.3 Astra",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-20T17:10:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000205",
+   "title": "Read the buoys over the radio",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "haiku",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000125"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000103",
+    "path": "/home/me/buoys"
+   },
+   "createdAt": "2026-12-20T07:40:00.000Z",
+   "updatedAt": "2026-12-20T07:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005040",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Read the buoys over the radio"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-20T07:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005041",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005042",
+     "settings": {
+      "provider": "claude",
+      "model": "haiku",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000125"
+     },
+     "modelName": "Haiku 5.5",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-20T07:40:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000206",
+   "title": "Sort the stations from north to south",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-19T22:10:00.000Z",
+   "updatedAt": "2026-12-19T22:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005043",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Sort the stations from north to south"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-19T22:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005044",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005045",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-19T22:10:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000207",
+   "title": "A shorter name for the harbours page",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "sonnet",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000123"
+   },
+   "createdAt": "2026-12-19T12:40:00.000Z",
+   "updatedAt": "2026-12-19T12:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005046",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "A shorter name for the harbours page"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-19T12:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005047",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005048",
+     "settings": {
+      "provider": "claude",
+      "model": "sonnet",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000123"
+     },
+     "modelName": "Sonnet 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-19T12:40:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000208",
+   "title": "What is a neap tide?",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "gemini",
+    "model": "gemini-4-neon",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000124"
+   },
+   "createdAt": "2026-12-19T03:10:00.000Z",
+   "updatedAt": "2026-12-19T03:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005049",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "What is a neap tide?"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-19T03:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005050",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005051",
+     "settings": {
+      "provider": "gemini",
+      "model": "gemini-4-neon",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000124"
+     },
+     "modelName": "Gemini 4 Neon",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-19T03:10:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000209",
+   "title": "Why the page jumps as fonts load",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.3-astra",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000122"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-18T17:40:00.000Z",
+   "updatedAt": "2026-12-18T17:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005052",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Why the page jumps as fonts load"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-18T17:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005053",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005054",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000122"
+     },
+     "modelName": "GPT-6.3 Astra",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-18T17:40:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000210",
+   "title": "Tests that wait for the tide",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-5.6-sol",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000122"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-18T08:10:00.000Z",
+   "updatedAt": "2026-12-18T08:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005055",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Tests that wait for the tide"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-18T08:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005056",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005057",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-5.6-sol",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000122"
+     },
+     "modelName": "GPT-5.6 Sol",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-18T08:10:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000211",
+   "title": "Round the heights to a centimetre",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-17T22:40:00.000Z",
+   "updatedAt": "2026-12-17T22:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005058",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Round the heights to a centimetre"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-17T22:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005059",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005060",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-17T22:40:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000212",
+   "title": "Certificates of the harbour site",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000126"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000104",
+    "environmentId": "00000000-0000-4000-8000-000000000105",
+    "path": "/srv/harbour"
+   },
+   "createdAt": "2026-12-17T13:10:00.000Z",
+   "updatedAt": "2026-12-17T13:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005061",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Certificates of the harbour site"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-17T13:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005062",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005063",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000126"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-17T13:10:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000213",
+   "title": "Drop the old API",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000103",
+    "path": "/home/me/buoys"
+   },
+   "createdAt": "2026-12-17T03:40:00.000Z",
+   "updatedAt": "2026-12-17T03:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005064",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Drop the old API"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-17T03:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005065",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005066",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-17T03:40:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000214",
+   "title": "Light theme for the lantern",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "fable",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000123"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\lantern"
+   },
+   "createdAt": "2026-12-16T18:10:00.000Z",
+   "updatedAt": "2026-12-16T18:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005067",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Light theme for the lantern"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-16T18:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005068",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005069",
+     "settings": {
+      "provider": "claude",
+      "model": "fable",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000123"
+     },
+     "modelName": "Fable 5.5",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-16T18:10:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000215",
+   "title": "Print the week on one sheet",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.3-astra",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000122"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\lantern"
+   },
+   "createdAt": "2026-12-16T08:40:00.000Z",
+   "updatedAt": "2026-12-16T08:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005070",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Print the week on one sheet"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-16T08:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005071",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005072",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000122"
+     },
+     "modelName": "GPT-6.3 Astra",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-16T08:40:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000216",
+   "title": "Read the buoys over the radio",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "haiku",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000125"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000103",
+    "path": "/home/me/buoys"
+   },
+   "createdAt": "2026-12-15T23:10:00.000Z",
+   "updatedAt": "2026-12-15T23:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005073",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Read the buoys over the radio"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-15T23:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005074",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005075",
+     "settings": {
+      "provider": "claude",
+      "model": "haiku",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000125"
+     },
+     "modelName": "Haiku 5.5",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-15T23:10:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000217",
+   "title": "Sort the stations from north to south",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-15T13:40:00.000Z",
+   "updatedAt": "2026-12-15T13:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005076",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Sort the stations from north to south"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-15T13:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005077",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005078",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-15T13:40:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000218",
+   "title": "A shorter name for the harbours page",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "sonnet",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000123"
+   },
+   "createdAt": "2026-12-15T04:10:00.000Z",
+   "updatedAt": "2026-12-15T04:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005079",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "A shorter name for the harbours page"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-15T04:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005080",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005081",
+     "settings": {
+      "provider": "claude",
+      "model": "sonnet",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000123"
+     },
+     "modelName": "Sonnet 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-15T04:10:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000219",
+   "title": "What is a neap tide?",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "gemini",
+    "model": "gemini-4-neon",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000124"
+   },
+   "createdAt": "2026-12-14T18:40:00.000Z",
+   "updatedAt": "2026-12-14T18:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005082",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "What is a neap tide?"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-14T18:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005083",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005084",
+     "settings": {
+      "provider": "gemini",
+      "model": "gemini-4-neon",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000124"
+     },
+     "modelName": "Gemini 4 Neon",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-14T18:40:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000220",
+   "title": "Why the page jumps as fonts load",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.3-astra",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000122"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-14T09:10:00.000Z",
+   "updatedAt": "2026-12-14T09:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005085",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Why the page jumps as fonts load"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-14T09:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005086",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005087",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000122"
+     },
+     "modelName": "GPT-6.3 Astra",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-14T09:10:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000221",
+   "title": "Tests that wait for the tide",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-5.6-sol",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000122"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-13T23:40:00.000Z",
+   "updatedAt": "2026-12-13T23:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005088",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Tests that wait for the tide"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-13T23:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005089",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005090",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-5.6-sol",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000122"
+     },
+     "modelName": "GPT-5.6 Sol",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-13T23:40:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000222",
+   "title": "Round the heights to a centimetre",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-13T14:10:00.000Z",
+   "updatedAt": "2026-12-13T14:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005091",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Round the heights to a centimetre"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-13T14:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005092",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005093",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-13T14:10:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000223",
+   "title": "Certificates of the harbour site",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000126"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000104",
+    "environmentId": "00000000-0000-4000-8000-000000000105",
+    "path": "/srv/harbour"
+   },
+   "createdAt": "2026-12-13T04:40:00.000Z",
+   "updatedAt": "2026-12-13T04:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005094",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Certificates of the harbour site"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-13T04:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005095",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005096",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000126"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-13T04:40:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000224",
+   "title": "Drop the old API",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000103",
+    "path": "/home/me/buoys"
+   },
+   "createdAt": "2026-12-12T19:10:00.000Z",
+   "updatedAt": "2026-12-12T19:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005097",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Drop the old API"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-12T19:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005098",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005099",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-12T19:10:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000225",
+   "title": "Light theme for the lantern",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "fable",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000123"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\lantern"
+   },
+   "createdAt": "2026-12-12T09:40:00.000Z",
+   "updatedAt": "2026-12-12T09:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005100",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Light theme for the lantern"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-12T09:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005101",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005102",
+     "settings": {
+      "provider": "claude",
+      "model": "fable",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000123"
+     },
+     "modelName": "Fable 5.5",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-12T09:40:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000226",
+   "title": "Print the week on one sheet",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.3-astra",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000122"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\lantern"
+   },
+   "createdAt": "2026-12-12T00:10:00.000Z",
+   "updatedAt": "2026-12-12T00:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005103",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Print the week on one sheet"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-12T00:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005104",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005105",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000122"
+     },
+     "modelName": "GPT-6.3 Astra",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-12T00:10:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000227",
+   "title": "Read the buoys over the radio",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "haiku",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000125"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000103",
+    "path": "/home/me/buoys"
+   },
+   "createdAt": "2026-12-11T14:40:00.000Z",
+   "updatedAt": "2026-12-11T14:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005106",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Read the buoys over the radio"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-11T14:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005107",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005108",
+     "settings": {
+      "provider": "claude",
+      "model": "haiku",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000125"
+     },
+     "modelName": "Haiku 5.5",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-11T14:40:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000228",
+   "title": "Sort the stations from north to south",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-11T05:10:00.000Z",
+   "updatedAt": "2026-12-11T05:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005109",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Sort the stations from north to south"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-11T05:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005110",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005111",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-11T05:10:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000229",
+   "title": "A shorter name for the harbours page",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "sonnet",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000123"
+   },
+   "createdAt": "2026-12-10T19:40:00.000Z",
+   "updatedAt": "2026-12-10T19:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005112",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "A shorter name for the harbours page"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-10T19:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005113",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005114",
+     "settings": {
+      "provider": "claude",
+      "model": "sonnet",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000123"
+     },
+     "modelName": "Sonnet 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-10T19:40:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000230",
+   "title": "What is a neap tide?",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "gemini",
+    "model": "gemini-4-neon",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000124"
+   },
+   "createdAt": "2026-12-10T10:10:00.000Z",
+   "updatedAt": "2026-12-10T10:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005115",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "What is a neap tide?"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-10T10:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005116",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005117",
+     "settings": {
+      "provider": "gemini",
+      "model": "gemini-4-neon",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000124"
+     },
+     "modelName": "Gemini 4 Neon",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-10T10:10:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000231",
+   "title": "Why the page jumps as fonts load",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.3-astra",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000122"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-10T00:40:00.000Z",
+   "updatedAt": "2026-12-10T00:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005118",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Why the page jumps as fonts load"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-10T00:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005119",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005120",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000122"
+     },
+     "modelName": "GPT-6.3 Astra",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-10T00:40:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000232",
+   "title": "Tests that wait for the tide",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-5.6-sol",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000122"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-09T15:10:00.000Z",
+   "updatedAt": "2026-12-09T15:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005121",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Tests that wait for the tide"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-09T15:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005122",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005123",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-5.6-sol",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000122"
+     },
+     "modelName": "GPT-5.6 Sol",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-09T15:10:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000233",
+   "title": "Round the heights to a centimetre",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-09T05:40:00.000Z",
+   "updatedAt": "2026-12-09T05:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005124",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Round the heights to a centimetre"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-09T05:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005125",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005126",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-09T05:40:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000234",
+   "title": "Certificates of the harbour site",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000126"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000104",
+    "environmentId": "00000000-0000-4000-8000-000000000105",
+    "path": "/srv/harbour"
+   },
+   "createdAt": "2026-12-08T20:10:00.000Z",
+   "updatedAt": "2026-12-08T20:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005127",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Certificates of the harbour site"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-08T20:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005128",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005129",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000126"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-08T20:10:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000235",
+   "title": "Drop the old API",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000103",
+    "path": "/home/me/buoys"
+   },
+   "createdAt": "2026-12-08T10:40:00.000Z",
+   "updatedAt": "2026-12-08T10:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005130",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Drop the old API"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-08T10:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005131",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005132",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-08T10:40:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000236",
+   "title": "Light theme for the lantern",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "fable",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000123"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\lantern"
+   },
+   "createdAt": "2026-12-08T01:10:00.000Z",
+   "updatedAt": "2026-12-08T01:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005133",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Light theme for the lantern"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-08T01:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005134",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005135",
+     "settings": {
+      "provider": "claude",
+      "model": "fable",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000123"
+     },
+     "modelName": "Fable 5.5",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-08T01:10:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000237",
+   "title": "Print the week on one sheet",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.3-astra",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000122"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\lantern"
+   },
+   "createdAt": "2026-12-07T15:40:00.000Z",
+   "updatedAt": "2026-12-07T15:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005136",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Print the week on one sheet"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-07T15:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005137",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005138",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000122"
+     },
+     "modelName": "GPT-6.3 Astra",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-07T15:40:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000238",
+   "title": "Read the buoys over the radio",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "haiku",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000125"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000103",
+    "path": "/home/me/buoys"
+   },
+   "createdAt": "2026-12-07T06:10:00.000Z",
+   "updatedAt": "2026-12-07T06:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005139",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Read the buoys over the radio"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-07T06:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005140",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005141",
+     "settings": {
+      "provider": "claude",
+      "model": "haiku",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000125"
+     },
+     "modelName": "Haiku 5.5",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-07T06:10:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000239",
+   "title": "Sort the stations from north to south",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-06T20:40:00.000Z",
+   "updatedAt": "2026-12-06T20:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005142",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Sort the stations from north to south"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-06T20:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005143",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005144",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-06T20:40:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000240",
+   "title": "A shorter name for the harbours page",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "sonnet",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000123"
+   },
+   "createdAt": "2026-12-06T11:10:00.000Z",
+   "updatedAt": "2026-12-06T11:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005145",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "A shorter name for the harbours page"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-06T11:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005146",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005147",
+     "settings": {
+      "provider": "claude",
+      "model": "sonnet",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000123"
+     },
+     "modelName": "Sonnet 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-06T11:10:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000241",
+   "title": "What is a neap tide?",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "gemini",
+    "model": "gemini-4-neon",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000124"
+   },
+   "createdAt": "2026-12-06T01:40:00.000Z",
+   "updatedAt": "2026-12-06T01:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005148",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "What is a neap tide?"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-06T01:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005149",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005150",
+     "settings": {
+      "provider": "gemini",
+      "model": "gemini-4-neon",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000124"
+     },
+     "modelName": "Gemini 4 Neon",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-06T01:40:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000242",
+   "title": "Why the page jumps as fonts load",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.3-astra",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000122"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-05T16:10:00.000Z",
+   "updatedAt": "2026-12-05T16:10:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005151",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Why the page jumps as fonts load"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-05T16:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005152",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005153",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000122"
+     },
+     "modelName": "GPT-6.3 Astra",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-05T16:10:00.000Z"
+    }
+   ],
+   "archived": true
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000243",
+   "title": "Tests that wait for the tide",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-5.6-sol",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000122"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-05T06:40:00.000Z",
+   "updatedAt": "2026-12-05T06:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005154",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Tests that wait for the tide"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-05T06:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005155",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005156",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-5.6-sol",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000122"
+     },
+     "modelName": "GPT-5.6 Sol",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-05T06:40:00.000Z"
+    }
+   ],
+   "archived": true
+  }
+ ],
+ "accounts": {
+  "clis": [
+   {
+    "id": "claude",
+    "installed": true,
+    "version": "2.1.340",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   {
+    "id": "codex",
+    "installed": true,
+    "version": "2.1.340",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   {
+    "id": "gemini",
+    "installed": true,
+    "version": "2.1.340",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   }
+  ],
+  "statuses": {
+   "00000000-0000-4000-8000-000000000121": {
+    "id": "claude",
+    "installed": true,
+    "version": "2.1.340",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   "00000000-0000-4000-8000-000000000122": {
+    "id": "codex",
+    "installed": true,
+    "version": "2.1.340",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   "00000000-0000-4000-8000-000000000123": {
+    "id": "claude",
+    "installed": true,
+    "version": "2.1.340",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "work@example.com"
+   },
+   "00000000-0000-4000-8000-000000000124": {
+    "id": "gemini",
+    "installed": true,
+    "version": "2.1.340",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   "00000000-0000-4000-8000-000000000125": {
+    "id": "claude",
+    "installed": true,
+    "version": "2.1.340",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   }
+  },
+  "usage": {
+   "00000000-0000-4000-8000-000000000121": {
+    "provider": "claude",
+    "connectionId": "00000000-0000-4000-8000-000000000121",
+    "checkedAt": 1797951540,
+    "context": null,
+    "detail": "Fixture",
+    "credits": null,
+    "windows": [
+     {
+      "id": "five_hour",
+      "label": "5-hour",
+      "usedPercent": 34,
+      "resetsAt": 1797959520,
+      "windowMinutes": 300,
+      "model": null,
+      "bucket": "claude"
+     },
+     {
+      "id": "seven_day",
+      "label": "Weekly",
+      "usedPercent": 58,
+      "resetsAt": 1798158960,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "claude"
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000122": {
+    "provider": "codex",
+    "connectionId": "00000000-0000-4000-8000-000000000122",
+    "checkedAt": 1797951540,
+    "context": null,
+    "detail": "Fixture",
+    "credits": null,
+    "windows": [
+     {
+      "id": "five_hour",
+      "label": "5-hour",
+      "usedPercent": 12,
+      "resetsAt": 1797959520,
+      "windowMinutes": 300,
+      "model": null,
+      "bucket": "codex"
+     },
+     {
+      "id": "seven_day",
+      "label": "Weekly",
+      "usedPercent": 41,
+      "resetsAt": 1798158960,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "codex"
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000123": {
+    "provider": "claude",
+    "connectionId": "00000000-0000-4000-8000-000000000123",
+    "checkedAt": 1797951540,
+    "context": null,
+    "detail": "Fixture",
+    "credits": null,
+    "windows": [
+     {
+      "id": "five_hour",
+      "label": "5-hour",
+      "usedPercent": 71,
+      "resetsAt": 1797959520,
+      "windowMinutes": 300,
+      "model": null,
+      "bucket": "claude"
+     },
+     {
+      "id": "seven_day",
+      "label": "Weekly",
+      "usedPercent": 22,
+      "resetsAt": 1798158960,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "claude"
+     }
+    ]
+   }
+  }
+ },
+ "images": {
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": "before-0"
+ },
+ "answers": {
+  "live_runs": [
+   {
+    "runId": "00000000-0000-4000-8000-000000005017",
+    "conversationId": "00000000-0000-4000-8000-000000000001",
+    "job": false,
+    "ended": false,
+    "seq": 0
+   },
+   {
+    "runId": "00000000-0000-4000-8000-000000005177",
+    "conversationId": "00000000-0000-4000-8000-000000000010",
+    "job": false,
+    "ended": false,
+    "seq": 0
+   },
+   {
+    "runId": "00000000-0000-4000-8000-000000005021",
+    "conversationId": "00000000-0000-4000-8000-000000000002",
+    "job": false,
+    "ended": false,
+    "seq": 0
+   },
+   {
+    "runId": "00000000-0000-4000-8000-000000005159",
+    "conversationId": "00000000-0000-4000-8000-000000000004",
+    "job": false,
+    "ended": false,
+    "seq": 0
+   }
+  ],
+  "read_context": {
+   "provider": "claude",
+   "model": "opus",
+   "checkedAt": 1797951492000,
+   "execution": "Windows · Claude Code 2.1.339",
+   "folder": "C:\\Projects\\atlas",
+   "profile": "C:\\Users\\vera\\.claude",
+   "truncated": false,
+   "entries": [
+    {
+     "name": "CLAUDE.md",
+     "path": "C:\\Projects\\atlas\\CLAUDE.md",
+     "kind": "instructions",
+     "scope": "Project",
+     "status": "reported",
+     "detail": "",
+     "bytes": 400978,
+     "chars": 400875,
+     "lines": 6683
+    },
+    {
+     "name": "CLAUDE.md",
+     "path": "C:\\Users\\vera\\.claude\\CLAUDE.md",
+     "kind": "instructions",
+     "scope": "User",
+     "status": "reported",
+     "detail": "",
+     "bytes": 2310,
+     "chars": 2310,
+     "lines": 39
+    },
+    {
+     "name": "CLAUDE.local.md",
+     "path": "C:\\Projects\\atlas\\CLAUDE.local.md",
+     "kind": "instructions",
+     "scope": "Project",
+     "status": "discovered",
+     "detail": "",
+     "bytes": 900,
+     "chars": 900,
+     "lines": 15
+    },
+    {
+     "name": "relay.md",
+     "path": "C:\\Projects\\atlas\\.claude\\rules\\relay.md",
+     "kind": "instructions",
+     "scope": "Project rules",
+     "status": "discovered",
+     "detail": "Loaded for relay/** and src/lib/sync.ts.",
+     "bytes": 18400,
+     "chars": 18400,
+     "lines": 307,
+     "scoped": true
+    },
+    {
+     "name": "AGENTS.md",
+     "path": "C:\\Projects\\atlas\\AGENTS.md",
+     "kind": "instructions",
+     "scope": "Project",
+     "status": "reference",
+     "detail": "",
+     "bytes": 1204,
+     "chars": 1204,
+     "lines": 20
+    },
+    {
+     "name": "release-notes",
+     "path": "C:\\Projects\\atlas\\.claude\\skills\\release-notes\\SKILL.md",
+     "kind": "skills",
+     "scope": "Project",
+     "status": "reported",
+     "detail": "Writes the notes of a release from the commits since the last one."
+    },
+    {
+     "name": "svg-art",
+     "path": "C:\\Users\\vera\\.claude\\skills\\svg-art\\SKILL.md",
+     "kind": "skills",
+     "scope": "User",
+     "status": "reported",
+     "detail": "Draws icons and logos as vectors."
+    },
+    {
+     "name": "old-deploy",
+     "path": "C:\\Users\\vera\\.claude\\skills\\old-deploy\\SKILL.md",
+     "kind": "skills",
+     "scope": "User",
+     "status": "disabled",
+     "detail": ""
+    },
+    {
+     "name": "changelog",
+     "path": "C:\\Users\\vera\\.claude\\skills\\changelog\\SKILL.md",
+     "kind": "skills",
+     "scope": "User",
+     "status": "reported",
+     "detail": ""
+    },
+    {
+     "name": "db-migrate",
+     "path": "C:\\Users\\vera\\.claude\\skills\\db-migrate\\SKILL.md",
+     "kind": "skills",
+     "scope": "User",
+     "status": "reported",
+     "detail": ""
+    },
+    {
+     "name": "e2e-tests",
+     "path": "C:\\Users\\vera\\.claude\\skills\\e2e-tests\\SKILL.md",
+     "kind": "skills",
+     "scope": "User",
+     "status": "reported",
+     "detail": ""
+    },
+    {
+     "name": "i18n",
+     "path": "C:\\Users\\vera\\.claude\\skills\\i18n\\SKILL.md",
+     "kind": "skills",
+     "scope": "User",
+     "status": "reported",
+     "detail": ""
+    },
+    {
+     "name": "load-test",
+     "path": "C:\\Users\\vera\\.claude\\skills\\load-test\\SKILL.md",
+     "kind": "skills",
+     "scope": "User",
+     "status": "reported",
+     "detail": ""
+    },
+    {
+     "name": "pdf-report",
+     "path": "C:\\Users\\vera\\.claude\\skills\\pdf-report\\SKILL.md",
+     "kind": "skills",
+     "scope": "User",
+     "status": "reported",
+     "detail": ""
+    },
+    {
+     "name": "perf-trace",
+     "path": "C:\\Users\\vera\\.claude\\skills\\perf-trace\\SKILL.md",
+     "kind": "skills",
+     "scope": "User",
+     "status": "reported",
+     "detail": ""
+    },
+    {
+     "name": "sprite-sheet",
+     "path": "C:\\Users\\vera\\.claude\\skills\\sprite-sheet\\SKILL.md",
+     "kind": "skills",
+     "scope": "User",
+     "status": "reported",
+     "detail": ""
+    },
+    {
+     "name": "threat-model",
+     "path": "C:\\Users\\vera\\.claude\\skills\\threat-model\\SKILL.md",
+     "kind": "skills",
+     "scope": "User",
+     "status": "reported",
+     "detail": ""
+    },
+    {
+     "name": "MEMORY.md",
+     "path": "C:\\Users\\vera\\.claude\\projects\\C--Projects-atlas\\memory\\MEMORY.md",
+     "kind": "memories",
+     "scope": "Project memory",
+     "status": "reported",
+     "detail": "",
+     "bytes": 5200,
+     "chars": 5200,
+     "lines": 87
+    },
+    {
+     "name": "relay-timeouts.md",
+     "path": "C:\\Users\\vera\\.claude\\projects\\C--Projects-atlas\\memory\\relay-timeouts.md",
+     "kind": "memories",
+     "scope": "Project memory",
+     "status": "discovered",
+     "detail": ""
+    },
+    {
+     "name": "agent_studio",
+     "path": "",
+     "kind": "mcps",
+     "scope": "Agent Studio",
+     "status": "connected",
+     "detail": "Provided by the app."
+    },
+    {
+     "name": "docs-mcp",
+     "path": "",
+     "kind": "mcps",
+     "scope": "User",
+     "status": "connected",
+     "detail": ""
+    },
+    {
+     "name": "linear",
+     "path": "",
+     "kind": "mcps",
+     "scope": "Project",
+     "status": "needsAuth",
+     "detail": ""
+    },
+    {
+     "name": "figma",
+     "path": "",
+     "kind": "mcps",
+     "scope": "User",
+     "status": "disabled",
+     "detail": ""
+    },
+    {
+     "name": "PreToolUse · Command 1",
+     "path": "C:\\Projects\\atlas\\.claude\\settings.json",
+     "kind": "hooks",
+     "scope": "Project",
+     "status": "configured",
+     "detail": "Command hook. Matcher: Bash."
+    },
+    {
+     "name": "Stop · Command 2",
+     "path": "C:\\Projects\\atlas\\.claude\\settings.json",
+     "kind": "hooks",
+     "scope": "Project",
+     "status": "needsReview",
+     "detail": "Command hook. Trust: modified."
+    },
+    {
+     "name": "SessionStart · Command 3",
+     "path": "C:\\Users\\vera\\.claude\\settings.json",
+     "kind": "hooks",
+     "scope": "User",
+     "status": "disabled",
+     "detail": "Disabled in the selected profile."
+    }
+   ],
+   "notes": [
+    "Linked to this computer's Claude directory."
+   ],
+   "commands": []
+  },
+  "read_instruction_files": null,
+  "manage_plugins": {
+   "plugins": [
+    {
+     "id": "review@acme",
+     "name": "review@acme",
+     "version": "1.4.0",
+     "scope": "user",
+     "enabled": true
+    },
+    {
+     "id": "figma@design-tools",
+     "name": "figma@design-tools",
+     "version": "0.9.2",
+     "scope": "project",
+     "enabled": false
+    },
+    {
+     "id": "telemetry@acme",
+     "name": "telemetry@acme",
+     "version": "",
+     "scope": "user",
+     "enabled": null
+    }
+   ],
+   "message": "Saved for the next reply.",
+   "details": [
+    "Skills (3)",
+    "Hooks (1)",
+    "MCP servers (0)"
+   ],
+   "pluginDirs": [
+    "C:\\plugins\\local-review"
+   ],
+   "pluginUrls": [],
+   "skillRoots": []
+  },
+  "manage_mcp": {
+   "status": "pending",
+   "operationId": "00000000-0000-4000-8000-000000007001",
+   "callbackAllowed": true,
+   "servers": [],
+   "authorizationUrl": "https://example.com/oauth?state=synthetic",
+   "message": "Waiting for the browser sign-in."
+  },
+  "read_native_instructions": {
+   "provider": "claude",
+   "checkedAt": 1797951492000,
+   "notice": "Claude records its prompt when a session starts and after each compaction.",
+   "blocks": [
+    {
+     "label": "System prompt",
+     "text": "1. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n2. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n3. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n4. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n5. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n\n7. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n8. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n9. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n10. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n11. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n\n13. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n14. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n15. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n16. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n17. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n",
+     "capturedAt": "2026-12-22T14:48:03.000Z",
+     "version": "2.1.339",
+     "model": "claude-opus-5-6"
+    },
+    {
+     "label": "Appended instructions",
+     "text": "Run tests in the foreground.",
+     "capturedAt": null,
+     "version": null,
+     "model": null
+    }
+   ],
+   "studioGuidance": "Agent Studio shows your reply as Markdown.\nName the language of every fenced block."
+  },
+  "pc_history": [
+   {
+    "id": "pc-95400",
+    "conversationId": "00000000-0000-4000-8000-000000000003",
+    "purpose": "Physics step at 60 Hz",
+    "minutes": 2,
+    "askedAt": 1797856200000,
+    "openedAt": 1797856200400,
+    "endedAt": 1797856230600,
+    "endedBy": "release",
+    "waitedMs": 400,
+    "windowMs": 30200,
+    "contaminated": false,
+    "ranBeside": [],
+    "blockers": [],
+    "others": [],
+    "held": {
+     "chats": 0,
+     "ms": 0,
+     "refused": 0,
+     "causes": []
+    },
+    "machine": {
+     "samples": 40,
+     "cpuAverage": 42.3,
+     "cpuPeak": 71,
+     "holderAverage": 24.8,
+     "othersAverage": 3.4,
+     "othersPeak": 9.2,
+     "memoryTotal": 68719476736,
+     "memoryUsedPeak": 35433480192,
+     "memoryAvailableLeast": 25769803776,
+     "programs": []
+    }
+   },
+   {
+    "id": "pc-90400",
+    "conversationId": "00000000-0000-4000-8000-000000000008",
+    "purpose": "Profile the build",
+    "minutes": 2,
+    "askedAt": 1797861200000,
+    "openedAt": null,
+    "endedAt": 1797861440000,
+    "endedBy": "reply",
+    "waitedMs": null,
+    "windowMs": null,
+    "ranBeside": [],
+    "blockers": [
+     {
+      "conversationId": "00000000-0000-4000-8000-000000000002",
+      "label": "`cargo build`",
+      "ms": 240000
+     }
+    ],
+    "others": [],
+    "held": {
+     "chats": 0,
+     "ms": 0,
+     "refused": 0,
+     "causes": []
+    },
+    "machine": {
+     "samples": 0,
+     "cpuAverage": 42.3,
+     "cpuPeak": 71,
+     "holderAverage": 24.8,
+     "othersAverage": 3.4,
+     "othersPeak": 9.2,
+     "memoryTotal": 68719476736,
+     "memoryUsedPeak": 35433480192,
+     "memoryAvailableLeast": 25769803776,
+     "programs": []
+    }
+   },
+   {
+    "kind": "turn",
+    "id": "turn-a",
+    "conversationId": "00000000-0000-4000-8000-000000000002",
+    "name": "the Unreal editor",
+    "landing": false,
+    "purpose": "Bake the lights of the bridge",
+    "askedAt": 1797862200000,
+    "grantedAt": 1797862200000,
+    "endedAt": 1797864000000,
+    "endedBy": "reply",
+    "waitedMs": 200,
+    "heldMs": 1800000,
+    "waiting": 0
+   },
+   {
+    "id": "pc-5400",
+    "conversationId": "00000000-0000-4000-8000-000000000004",
+    "purpose": "Frame times of the square pin at the bridge",
+    "minutes": 2,
+    "askedAt": 1797946200000,
+    "openedAt": 1797946212300,
+    "endedAt": 1797946276300,
+    "endedBy": "release",
+    "waitedMs": 12300,
+    "windowMs": 64000,
+    "contaminated": false,
+    "ranBeside": [],
+    "blockers": [],
+    "others": [
+     {
+      "conversationId": "00000000-0000-4000-8000-000000000005",
+      "label": "Read the notes `cat notes.md`",
+      "ms": 2100
+     }
+    ],
+    "held": {
+     "chats": 1,
+     "ms": 64000,
+     "refused": 1,
+     "causes": [
+      {
+       "conversationId": "00000000-0000-4000-8000-000000000005",
+       "label": "`cargo build`",
+       "ms": 51000
+      },
+      {
+       "conversationId": "00000000-0000-4000-8000-000000000002",
+       "label": "handing over",
+       "ms": 5000
+      }
+     ]
+    },
+    "machine": {
+     "samples": 40,
+     "cpuAverage": 42.3,
+     "cpuPeak": 71,
+     "holderAverage": 24.8,
+     "othersAverage": 3.4,
+     "othersPeak": 9.2,
+     "memoryTotal": 68719476736,
+     "memoryUsedPeak": 35433480192,
+     "memoryAvailableLeast": 25769803776,
+     "programs": [
+      {
+       "name": "cl.exe",
+       "owner": "user",
+       "processes": 2,
+       "cpuAverage": 5.1,
+       "cpuPeak": 21,
+       "memoryPeak": 2147483648
+      },
+      {
+       "name": "UnrealEditor.exe",
+       "owner": {
+        "chat": "00000000-0000-4000-8000-000000000002"
+       },
+       "processes": 1,
+       "cpuAverage": 2,
+       "cpuPeak": 4,
+       "memoryPeak": 15032385536
+      },
+      {
+       "name": "vmmemWSL",
+       "owner": "wsl",
+       "processes": 1,
+       "cpuAverage": 1,
+       "cpuPeak": 3,
+       "memoryPeak": 6442450944
+      }
+     ],
+     "insideWsl": true
+    },
+    "idle": [
+     {
+      "conversationId": "00000000-0000-4000-8000-000000000002",
+      "label": "`python3 watch-pr-comments.py 5201`",
+      "ms": 12000
+     }
+    ]
+   },
+   {
+    "id": "pc-3000",
+    "conversationId": "00000000-0000-4000-8000-000000000001",
+    "purpose": "Benchmark of chunk meshing",
+    "minutes": 2,
+    "askedAt": 1797948600000,
+    "openedAt": 1797948695400,
+    "endedAt": 1797948817200,
+    "endedBy": "release",
+    "waitedMs": 95400,
+    "windowMs": 121800,
+    "contaminated": true,
+    "ranBeside": [
+     {
+      "conversationId": "00000000-0000-4000-8000-000000000002",
+      "label": "Level step 3 `npm test`",
+      "ms": 31000
+     },
+     {
+      "owner": {
+       "session": "claude-cli"
+      },
+      "name": "cl.exe",
+      "ms": 84000,
+      "cpuAverage": 41,
+      "cpuPeak": 60
+     }
+    ],
+    "blockers": [
+     {
+      "conversationId": "00000000-0000-4000-8000-000000000008",
+      "label": "Rebuild the merged candidate `Tools/Build.ps1 -Candidate -Configuration Development -Reason \"the merged candidate of the stamina bar\"`",
+      "ms": 72400
+     },
+     {
+      "conversationId": "00000000-0000-4000-8000-000000000002",
+      "label": "handing over",
+      "ms": 23000
+     }
+    ],
+    "others": [],
+    "held": {
+     "chats": 3,
+     "ms": 194000,
+     "refused": 5,
+     "causes": []
+    },
+    "machine": {
+     "samples": 40,
+     "cpuAverage": 42.3,
+     "cpuPeak": 71,
+     "holderAverage": 24.8,
+     "othersAverage": 39.5,
+     "othersPeak": 52,
+     "memoryTotal": 68719476736,
+     "memoryUsedPeak": 35433480192,
+     "memoryAvailableLeast": 25769803776,
+     "programs": []
+    },
+    "asks": [
+     {
+      "conversationId": "00000000-0000-4000-8000-000000000002",
+      "readMs": 1887,
+      "endedMs": 6344,
+      "ended": "handed over",
+      "programs": [
+       {
+        "name": "UnrealEditor.exe",
+        "outcome": "closed"
+       }
+      ]
+     },
+     {
+      "conversationId": "00000000-0000-4000-8000-000000000003",
+      "ended": "not handed over",
+      "programs": []
+     }
+    ],
+    "stopped": [
+     {
+      "by": "00000000-0000-4000-8000-000000000001",
+      "conversationId": "00000000-0000-4000-8000-000000000099",
+      "background": true,
+      "programs": [
+       {
+        "name": "node.exe",
+        "outcome": "ended"
+       }
+      ]
+     }
+    ],
+    "frozen": [
+     {
+      "conversationId": "00000000-0000-4000-8000-000000000002",
+      "name": "ShaderCompileWorker.exe",
+      "processes": 3
+     }
+    ]
+   },
+   {
+    "id": "pc-1800",
+    "conversationId": "00000000-0000-4000-8000-000000000005",
+    "purpose": "Rivers: water simulation, warm cache",
+    "minutes": 2,
+    "askedAt": 1797949800000,
+    "openedAt": 1797949804100,
+    "endedAt": 1797949823000,
+    "endedBy": "release",
+    "waitedMs": 4100,
+    "windowMs": 18900,
+    "contaminated": false,
+    "ranBeside": [],
+    "blockers": [],
+    "others": [],
+    "held": {
+     "chats": 0,
+     "ms": 0,
+     "refused": 0,
+     "causes": []
+    },
+    "machine": {
+     "samples": 40,
+     "cpuAverage": 42.3,
+     "cpuPeak": 71,
+     "holderAverage": 24.8,
+     "othersAverage": 3.4,
+     "othersPeak": 9.2,
+     "memoryTotal": 68719476736,
+     "memoryUsedPeak": 35433480192,
+     "memoryAvailableLeast": 25769803776,
+     "programs": []
+    }
+   },
+   {
+    "kind": "turn",
+    "id": "turn-b",
+    "conversationId": "00000000-0000-4000-8000-000000000004",
+    "name": "the landing of github.com/simpx-tech/bluevox",
+    "landing": true,
+    "purpose": "Merge and push",
+    "askedAt": 1797950100000,
+    "grantedAt": 1797950105000,
+    "endedAt": 1797950160000,
+    "endedBy": "release",
+    "waitedMs": 5000,
+    "heldMs": 55000,
+    "waiting": 1
+   },
+   {
+    "kind": "turn",
+    "id": "turn-c",
+    "conversationId": "00000000-0000-4000-8000-000000000008",
+    "name": "the landing of github.com/simpx-tech/bluevox",
+    "landing": true,
+    "purpose": "Final check and push",
+    "askedAt": 1797950300000,
+    "grantedAt": 1797950400000,
+    "endedAt": 1797951500000,
+    "endedBy": "stalled",
+    "waitedMs": 100000,
+    "heldMs": 1100000,
+    "waiting": 2
+   }
+  ],
+  "resource_usage": {
+   "at": 1797951600000,
+   "cores": 32,
+   "cpu": {
+    "total": 38.4,
+    "studio": 21.6
+   },
+   "memory": {
+    "total": 68719476736,
+    "used": 44238163148.8,
+    "studio": 12348030976
+   },
+   "gpu": {
+    "total": 12.2,
+    "studio": 6.1
+   }
+  },
+  "shutdown_watch": {
+   "armed": false,
+   "running": []
+  },
+  "manage_repository": {
+   "repository": true,
+   "current": "main",
+   "default": "main",
+   "branches": [
+    {
+     "name": "main"
+    },
+    {
+     "name": "wind"
+    }
+   ]
+  },
+  "list_models": {
+   "claude": [
+    {
+     "id": "",
+     "name": "CLI default · Opus 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "medium",
+     "contextWindow": 400000,
+     "contextSource": "Reported by the CLI",
+     "fastMode": true
+    },
+    {
+     "id": "opus",
+     "name": "Opus 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "medium",
+     "contextWindow": 400000,
+     "contextSource": "Reported by the CLI",
+     "fastMode": true
+    },
+    {
+     "id": "fable",
+     "name": "Fable 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "medium",
+     "contextWindow": 400000,
+     "contextSource": "Reported by the CLI"
+    },
+    {
+     "id": "sonnet",
+     "name": "Sonnet 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "medium",
+     "contextWindow": 400000,
+     "contextSource": "Reported by the CLI"
+    },
+    {
+     "id": "haiku",
+     "name": "Haiku 5.5",
+     "reasoningLevels": [],
+     "defaultReasoning": "medium",
+     "contextWindow": 400000,
+     "contextSource": "Reported by the CLI"
+    }
+   ],
+   "codex": [
+    {
+     "id": "",
+     "name": "CLI default · GPT-6.3 Astra",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "medium",
+     "contextWindow": 400000,
+     "contextSource": "Reported by the CLI",
+     "fastMode": true,
+     "persistent": true
+    },
+    {
+     "id": "gpt-6.3-astra",
+     "name": "GPT-6.3 Astra",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "medium",
+     "contextWindow": 400000,
+     "contextSource": "Reported by the CLI",
+     "fastMode": true,
+     "persistent": true
+    },
+    {
+     "id": "gpt-5.6-sol",
+     "name": "GPT-5.6 Sol",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "medium",
+     "contextWindow": 400000,
+     "contextSource": "Reported by the CLI"
+    }
+   ]
+  }
+ }
+}

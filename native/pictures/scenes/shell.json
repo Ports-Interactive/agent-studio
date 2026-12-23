@@ -1,0 +1,38 @@
+{
+  "window": {
+    "app": "chats",
+    "place": "00000000-0000-4000-8000-000000000001",
+    "size": [
+      1200,
+      720
+    ],
+    "measures": {
+      "sidebar": ".sidebar",
+      "brand": ".brand .brand-mark"
+    },
+    "shots": {
+      "rest": []
+    },
+    "whole": true
+  },
+  "window-narrow": {
+    "app": "chats",
+    "place": "00000000-0000-4000-8000-000000000001",
+    "size": [
+      860,
+      720
+    ],
+    "window": [
+      860,
+      720
+    ],
+    "measures": {
+      "sidebar": ".sidebar",
+      "brand": ".brand .brand-mark"
+    },
+    "shots": {
+      "rest": []
+    },
+    "whole": true
+  }
+}

@@ -5,6 +5,7 @@ import { access, copyFile, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { triangleGlb } from '../../tests/model-fixture.ts';
+import { makeShown } from './shown.mjs';
 
 const pages = fileURLToPath(new URL('samples', import.meta.url));
 export const samples = resolve(pages, '../../../artifacts/native-samples');
@@ -14,6 +15,7 @@ export async function makeSamples() {
   await mkdir(samples, { recursive: true });
   for (const page of await readdir(pages)) await copyFile(join(pages, page), join(samples, page));
   await writeFile(join(samples, 'figure.glb'), triangleGlb({ animated: false }));
+  await makeShown(samples);
   const video = join(samples, 'clip.webm');
   if (
     !(await access(video).then(

@@ -1,0 +1,907 @@
+{
+ "version": 3,
+ "installation": {
+  "id": "00000000-0000-4000-8000-000000000102",
+  "computerId": "00000000-0000-4000-8000-000000000101",
+  "name": "Desktop",
+  "platform": "windows"
+ },
+ "fleet": {
+  "computers": [
+   {
+    "id": "00000000-0000-4000-8000-000000000101",
+    "name": "Desktop"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000104",
+    "name": "Studio server"
+   }
+  ],
+  "environments": [
+   {
+    "id": "00000000-0000-4000-8000-000000000102",
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "name": "Windows",
+    "platform": "windows"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000103",
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "name": "WSL · Ubuntu",
+    "platform": "wsl",
+    "distribution": "Ubuntu",
+    "discoveredOn": "00000000-0000-4000-8000-000000000102"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000105",
+    "computerId": "00000000-0000-4000-8000-000000000104",
+    "name": "Linux",
+    "platform": "linux"
+   }
+  ],
+  "accounts": [
+   {
+    "id": "00000000-0000-4000-8000-000000000111",
+    "name": "Personal",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000112",
+    "name": "Codex",
+    "provider": "codex",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000113",
+    "name": "Work",
+    "provider": "claude",
+    "purpose": "work"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000114",
+    "name": "Google",
+    "provider": "gemini",
+    "purpose": "personal"
+   }
+  ],
+  "connections": [
+   {
+    "id": "00000000-0000-4000-8000-000000000121",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000111",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000122",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000112",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000123",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000113",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000124",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000114",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000125",
+    "environmentId": "00000000-0000-4000-8000-000000000103",
+    "accountId": "00000000-0000-4000-8000-000000000111",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000126",
+    "environmentId": "00000000-0000-4000-8000-000000000105",
+    "accountId": "00000000-0000-4000-8000-000000000111",
+    "profile": "existing"
+   }
+  ]
+ },
+ "preferences": {
+  "lastProvider": "claude",
+  "modelByProvider": {
+   "claude": "opus",
+   "codex": "gpt-6.3-astra"
+  },
+  "reasoningByProvider": {},
+  "connectionByProvider": {
+   "claude": "00000000-0000-4000-8000-000000000121",
+   "codex": "00000000-0000-4000-8000-000000000122"
+  },
+  "recentLocations": [
+   {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\garden-planner"
+   }
+  ]
+ },
+ "accountColors": [
+  {
+   "accountId": "00000000-0000-4000-8000-000000000111",
+   "color": "orange"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000112",
+   "color": "teal"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000113",
+   "color": "violet"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000114",
+   "color": "blue"
+  }
+ ],
+ "folderIcons": [
+  {
+   "environmentId": "00000000-0000-4000-8000-000000000102",
+   "path": "C:\\Projects\\atlas",
+   "icon": "compass",
+   "chosenAt": "2026-12-20T09:00:00.000Z"
+  },
+  {
+   "environmentId": "00000000-0000-4000-8000-000000000102",
+   "path": "C:\\Projects\\garden-planner",
+   "icon": "flower",
+   "chosenAt": "2026-12-20T09:00:00.000Z"
+  },
+  {
+   "environmentId": "00000000-0000-4000-8000-000000000103",
+   "path": "/home/me/relay-tools",
+   "icon": "satellite",
+   "chosenAt": "2026-12-20T09:00:00.000Z"
+  }
+ ],
+ "pins": [],
+ "snoozes": [],
+ "appSessions": [
+  {
+   "id": "00000000-0000-4000-8000-000000000951",
+   "environmentId": "00000000-0000-4000-8000-000000000102",
+   "startedAt": "2026-12-20T08:00:00.000Z"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000952",
+   "environmentId": "00000000-0000-4000-8000-000000000102",
+   "startedAt": "2026-12-21T14:30:00.000Z"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000953",
+   "environmentId": "00000000-0000-4000-8000-000000000105",
+   "startedAt": "2026-12-22T07:45:00.000Z"
+  }
+ ],
+ "comparisons": [],
+ "conversations": [
+  {
+   "id": "00000000-0000-4000-8000-000000000001",
+   "title": "Measure the frame times",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T14:50:00.000Z",
+   "updatedAt": "2026-12-22T14:50:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005091",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Measure the frame times"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:50:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005092",
+     "role": "assistant",
+     "blocks": [],
+     "status": "running",
+     "runId": "00000000-0000-4000-8000-000000005093",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "createdAt": "2026-12-22T14:50:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000002",
+   "title": "Profile the importer",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.3-astra",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000122"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T14:49:00.000Z",
+   "updatedAt": "2026-12-22T14:49:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005094",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Profile the importer"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:49:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005095",
+     "role": "assistant",
+     "blocks": [],
+     "status": "running",
+     "runId": "00000000-0000-4000-8000-000000005096",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000122"
+     },
+     "modelName": "GPT-6.3 Astra",
+     "executionLabel": "Personal · Desktop / Windows",
+     "createdAt": "2026-12-22T14:49:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000003",
+   "title": "Build the installer",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "sonnet",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000123"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T14:48:00.000Z",
+   "updatedAt": "2026-12-22T14:48:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005097",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Build the installer"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:48:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005098",
+     "role": "assistant",
+     "blocks": [],
+     "status": "running",
+     "runId": "00000000-0000-4000-8000-000000005099",
+     "settings": {
+      "provider": "claude",
+      "model": "sonnet",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000123"
+     },
+     "modelName": "Sonnet 5",
+     "executionLabel": "Personal · Desktop / Windows",
+     "createdAt": "2026-12-22T14:48:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000004",
+   "title": "Run the browser suite",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-5.6-sol",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000122"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T14:47:00.000Z",
+   "updatedAt": "2026-12-22T14:47:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005100",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Run the browser suite"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:47:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005101",
+     "role": "assistant",
+     "blocks": [],
+     "status": "running",
+     "runId": "00000000-0000-4000-8000-000000005102",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-5.6-sol",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000122"
+     },
+     "modelName": "GPT-5.6-Sol",
+     "executionLabel": "Personal · Desktop / Windows",
+     "createdAt": "2026-12-22T14:47:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000005",
+   "title": "Play the opening scene",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "gemini",
+    "model": "gemini-4-neon",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000124"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\garden-planner"
+   },
+   "createdAt": "2026-12-22T14:46:00.000Z",
+   "updatedAt": "2026-12-22T14:46:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005103",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Play the opening scene"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:46:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005104",
+     "role": "assistant",
+     "blocks": [],
+     "status": "running",
+     "runId": "00000000-0000-4000-8000-000000005105",
+     "settings": {
+      "provider": "gemini",
+      "model": "gemini-4-neon",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000124"
+     },
+     "modelName": "Gemini 4 Neon",
+     "executionLabel": "Personal · Desktop / Windows",
+     "createdAt": "2026-12-22T14:46:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000006",
+   "title": "Land the sync fix",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "fable",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000123"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\garden-planner"
+   },
+   "createdAt": "2026-12-22T14:45:00.000Z",
+   "updatedAt": "2026-12-22T14:45:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005106",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Land the sync fix"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:45:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005107",
+     "role": "assistant",
+     "blocks": [],
+     "status": "running",
+     "runId": "00000000-0000-4000-8000-000000005108",
+     "settings": {
+      "provider": "claude",
+      "model": "fable",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000123"
+     },
+     "modelName": "Fable 5.1",
+     "executionLabel": "Personal · Desktop / Windows",
+     "createdAt": "2026-12-22T14:45:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000007",
+   "title": "Wait for the landing",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "haiku",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000125"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\garden-planner"
+   },
+   "createdAt": "2026-12-22T14:44:00.000Z",
+   "updatedAt": "2026-12-22T14:44:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005109",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Wait for the landing"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:44:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005110",
+     "role": "assistant",
+     "blocks": [],
+     "status": "running",
+     "runId": "00000000-0000-4000-8000-000000005111",
+     "settings": {
+      "provider": "claude",
+      "model": "haiku",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000125"
+     },
+     "modelName": "Haiku 4.5",
+     "executionLabel": "Personal · Desktop / Windows",
+     "createdAt": "2026-12-22T14:44:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000008",
+   "title": "Hold the landing turn",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\garden-planner"
+   },
+   "createdAt": "2026-12-22T14:43:00.000Z",
+   "updatedAt": "2026-12-22T14:43:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005112",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Hold the landing turn"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:43:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005113",
+     "role": "assistant",
+     "blocks": [],
+     "status": "running",
+     "runId": "00000000-0000-4000-8000-000000005114",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "createdAt": "2026-12-22T14:43:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000009",
+   "title": "Watch the nightly build",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.3-astra",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000122"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\garden-planner"
+   },
+   "createdAt": "2026-12-22T14:42:00.000Z",
+   "updatedAt": "2026-12-22T14:42:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005115",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Watch the nightly build"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:42:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005116",
+     "role": "assistant",
+     "blocks": [],
+     "status": "running",
+     "runId": "00000000-0000-4000-8000-000000005117",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000122"
+     },
+     "modelName": "GPT-6.3 Astra",
+     "executionLabel": "Personal · Desktop / Windows",
+     "createdAt": "2026-12-22T14:42:00.000Z",
+     "compactions": [
+      {
+       "id": "c1",
+       "revision": 1,
+       "status": "running",
+       "trigger": "auto"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000010",
+   "title": "Watch the deploy",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\garden-planner"
+   },
+   "createdAt": "2026-12-22T14:41:00.000Z",
+   "updatedAt": "2026-12-22T14:41:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005118",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Watch the deploy"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:41:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005119",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005120",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-22T14:41:00.000Z"
+    }
+   ]
+  }
+ ],
+ "accounts": {
+  "clis": [
+   {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   {
+    "id": "codex",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   }
+  ],
+  "statuses": {
+   "00000000-0000-4000-8000-000000000121": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   "00000000-0000-4000-8000-000000000122": {
+    "id": "codex",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   "00000000-0000-4000-8000-000000000123": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "work@example.com"
+   },
+   "00000000-0000-4000-8000-000000000124": {
+    "id": "gemini",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   "00000000-0000-4000-8000-000000000125": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   }
+  }
+ },
+ "answers": {
+  "pc_state": {
+   "revision": 1,
+   "reservations": [
+    {
+     "id": "pc-1",
+     "conversationId": "00000000-0000-4000-8000-000000000001",
+     "purpose": "Frame times of the first draw",
+     "scope": "computer",
+     "phase": "open",
+     "askedAt": 1797950400000,
+     "waitingFor": [],
+     "held": 1,
+     "openedAt": 1797951480000,
+     "minutes": 5
+    }
+   ],
+   "waiting": [
+    "00000000-0000-4000-8000-000000000002"
+   ],
+   "waits": [
+    {
+     "conversationId": "00000000-0000-4000-8000-000000000002",
+     "since": 1797951480000,
+     "label": "Profile it"
+    }
+   ],
+   "works": [
+    {
+     "conversationId": "00000000-0000-4000-8000-000000000003",
+     "weight": "build",
+     "label": "Build the installer `npm run tauri build`",
+     "since": 1797951300000
+    },
+    {
+     "conversationId": "00000000-0000-4000-8000-000000000004",
+     "weight": "run",
+     "label": "Run the browser tests `npx playwright test`",
+     "since": 1797951300000,
+     "run": "tests"
+    },
+    {
+     "conversationId": "00000000-0000-4000-8000-000000000005",
+     "weight": "run",
+     "label": "Play it `Game.exe`",
+     "since": 1797951300000,
+     "run": "game"
+    }
+   ],
+   "turns": [
+    {
+     "id": "t1",
+     "name": "the landing of example.com/me/atlas",
+     "landing": true,
+     "conversationId": "00000000-0000-4000-8000-000000000008",
+     "purpose": "Land it",
+     "askedAt": 1797949800000,
+     "grantedAt": 1797949860000
+    },
+    {
+     "id": "t2",
+     "name": "the landing of example.com/me/atlas",
+     "landing": true,
+     "conversationId": "00000000-0000-4000-8000-000000000007",
+     "purpose": "Land it",
+     "askedAt": 1797949800000
+    }
+   ],
+   "trains": [
+    {
+     "id": "train:atlas",
+     "repository": "example.com/me/atlas",
+     "startedAt": 1797951000000,
+     "cars": [
+      {
+       "id": "car-1",
+       "conversationId": "00000000-0000-4000-8000-000000000006",
+       "purpose": "Land the sync fix",
+       "branch": "sync-fix",
+       "sha": "5e1f0c2",
+       "queuedAt": 1797950760000,
+       "riding": true
+      }
+     ]
+    }
+   ]
+  },
+  "resource_usage": {
+   "at": 1797951600000,
+   "cores": 32,
+   "cpu": {
+    "total": 38.4,
+    "studio": 21.6
+   },
+   "memory": {
+    "total": 68719476736,
+    "used": 44238163148.8,
+    "studio": 12348030976
+   },
+   "gpu": {
+    "total": 12.2,
+    "studio": 6.1
+   }
+  },
+  "set_shutdown_watch": {
+   "armed": true,
+   "running": []
+  },
+  "shutdown_watch": {
+   "armed": false,
+   "running": []
+  },
+  "manage_repository": {
+   "files": 3,
+   "commits": 1,
+   "kept": false
+  },
+  "background_work": [
+   {
+    "conversationId": "00000000-0000-4000-8000-000000000010",
+    "runs": [
+     {
+      "id": "watch",
+      "runId": "00000000-0000-4000-8000-000000005120",
+      "kind": "monitor",
+      "label": "Watch the deploy",
+      "elapsedMs": 60000
+     }
+    ],
+    "monitored": true
+   }
+  ]
+ }
+}

@@ -1,0 +1,1202 @@
+{
+  "version": 3,
+  "installation": {
+    "id": "00000000-0000-4000-8000-000000000102",
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "name": "Desktop",
+    "platform": "windows"
+  },
+  "fleet": {
+    "computers": [
+      {
+        "id": "00000000-0000-4000-8000-000000000101",
+        "name": "Desktop"
+      }
+    ],
+    "environments": [
+      {
+        "id": "00000000-0000-4000-8000-000000000102",
+        "computerId": "00000000-0000-4000-8000-000000000101",
+        "name": "Windows",
+        "platform": "windows"
+      }
+    ],
+    "accounts": [
+      {
+        "id": "00000000-0000-4000-8000-000000000111",
+        "name": "Personal",
+        "provider": "claude",
+        "purpose": "personal"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000112",
+        "name": "Codex",
+        "provider": "codex",
+        "purpose": "personal"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000113",
+        "name": "Work",
+        "provider": "claude",
+        "purpose": "work"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000114",
+        "name": "Gemini",
+        "provider": "gemini",
+        "purpose": "personal"
+      }
+    ],
+    "connections": [
+      {
+        "id": "00000000-0000-4000-8000-000000000121",
+        "environmentId": "00000000-0000-4000-8000-000000000102",
+        "accountId": "00000000-0000-4000-8000-000000000111",
+        "profile": "existing"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000122",
+        "environmentId": "00000000-0000-4000-8000-000000000102",
+        "accountId": "00000000-0000-4000-8000-000000000112",
+        "profile": "existing"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000123",
+        "environmentId": "00000000-0000-4000-8000-000000000102",
+        "accountId": "00000000-0000-4000-8000-000000000113",
+        "profile": "isolated"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000124",
+        "environmentId": "00000000-0000-4000-8000-000000000102",
+        "accountId": "00000000-0000-4000-8000-000000000114",
+        "profile": "existing"
+      }
+    ]
+  },
+  "preferences": {
+    "lastProvider": "claude",
+    "modelByProvider": {
+      "claude": "opus",
+      "codex": "gpt-6.3-astra"
+    },
+    "reasoningByProvider": {},
+    "connectionByProvider": {
+      "claude": "00000000-0000-4000-8000-000000000121",
+      "codex": "00000000-0000-4000-8000-000000000122"
+    },
+    "recentLocations": [
+      {
+        "computerId": "00000000-0000-4000-8000-000000000101",
+        "environmentId": "00000000-0000-4000-8000-000000000102",
+        "path": "C:\\Projects\\atlas"
+      },
+      {
+        "computerId": "00000000-0000-4000-8000-000000000101",
+        "environmentId": "00000000-0000-4000-8000-000000000102",
+        "path": "C:\\Projects\\garden-planner"
+      }
+    ]
+  },
+  "accountColors": [
+    {
+      "accountId": "00000000-0000-4000-8000-000000000111",
+      "color": "orange"
+    },
+    {
+      "accountId": "00000000-0000-4000-8000-000000000112",
+      "color": "teal"
+    },
+    {
+      "accountId": "00000000-0000-4000-8000-000000000113",
+      "color": "violet"
+    },
+    {
+      "accountId": "00000000-0000-4000-8000-000000000114",
+      "color": "blue"
+    }
+  ],
+  "folderIcons": [
+    {
+      "environmentId": "00000000-0000-4000-8000-000000000102",
+      "path": "C:\\Projects\\atlas",
+      "icon": "compass",
+      "chosenAt": "2026-12-20T09:00:00.000Z"
+    },
+    {
+      "environmentId": "00000000-0000-4000-8000-000000000102",
+      "path": "C:\\Projects\\garden-planner",
+      "icon": "flower",
+      "chosenAt": "2026-12-20T09:00:00.000Z"
+    }
+  ],
+  "pins": [],
+  "appSessions": [
+    {
+      "id": "00000000-0000-4000-8000-000000000900",
+      "environmentId": "00000000-0000-4000-8000-000000000102",
+      "startedAt": "2026-12-21T08:30:00.000Z"
+    }
+  ],
+  "accounts": {
+    "clis": [
+      {
+        "id": "claude",
+        "installed": true,
+        "version": "1.2.3",
+        "auth": "ready",
+        "detail": "Signed in",
+        "location": "Windows",
+        "account": "me@example.com"
+      },
+      {
+        "id": "codex",
+        "installed": true,
+        "version": "1.2.3",
+        "auth": "ready",
+        "detail": "Signed in",
+        "location": "Windows",
+        "account": "me@example.com"
+      },
+      {
+        "id": "gemini",
+        "installed": true,
+        "version": "1.2.3",
+        "auth": "ready",
+        "detail": "Signed in",
+        "location": "Windows",
+        "account": "me@example.com"
+      }
+    ],
+    "statuses": {
+      "00000000-0000-4000-8000-000000000121": {
+        "id": "claude",
+        "installed": true,
+        "version": "1.2.3",
+        "auth": "ready",
+        "detail": "Signed in",
+        "location": "Windows",
+        "account": "me@example.com"
+      },
+      "00000000-0000-4000-8000-000000000122": {
+        "id": "codex",
+        "installed": true,
+        "version": "1.2.3",
+        "auth": "ready",
+        "detail": "Signed in",
+        "location": "Windows",
+        "account": "me@example.com"
+      },
+      "00000000-0000-4000-8000-000000000123": {
+        "id": "claude",
+        "installed": true,
+        "version": "1.2.3",
+        "auth": "ready",
+        "detail": "Signed in",
+        "location": "Windows",
+        "account": "work@example.com"
+      },
+      "00000000-0000-4000-8000-000000000124": {
+        "id": "gemini",
+        "installed": true,
+        "version": "1.2.3",
+        "auth": "ready",
+        "detail": "Signed in",
+        "location": "Windows",
+        "account": "me@example.com"
+      }
+    }
+  },
+  "answers": {
+    "list_folders": {
+      "path": "C:\\Projects\\atlas",
+      "parent": "C:\\Projects",
+      "entries": [
+        {
+          "name": ".cache",
+          "path": "C:\\Projects\\atlas\\.cache",
+          "hidden": true,
+          "repository": false
+        },
+        {
+          "name": "assets",
+          "path": "C:\\Projects\\atlas\\assets",
+          "hidden": false,
+          "repository": false
+        },
+        {
+          "name": "docs",
+          "path": "C:\\Projects\\atlas\\docs",
+          "hidden": false,
+          "repository": false
+        },
+        {
+          "name": "importer",
+          "path": "C:\\Projects\\atlas\\importer",
+          "hidden": false,
+          "repository": true
+        },
+        {
+          "name": "native",
+          "path": "C:\\Projects\\atlas\\native",
+          "hidden": false,
+          "repository": false
+        },
+        {
+          "name": "scripts",
+          "path": "C:\\Projects\\atlas\\scripts",
+          "hidden": false,
+          "repository": false
+        },
+        {
+          "name": "site",
+          "path": "C:\\Projects\\atlas\\site",
+          "hidden": false,
+          "repository": true
+        },
+        {
+          "name": "tests",
+          "path": "C:\\Projects\\atlas\\tests",
+          "hidden": false,
+          "repository": false
+        }
+      ],
+      "truncated": false,
+      "places": [
+        {
+          "kind": "home",
+          "name": "Home",
+          "path": "C:\\Users\\dev"
+        },
+        {
+          "kind": "folder",
+          "name": "Projects",
+          "path": "C:\\Projects"
+        },
+        {
+          "kind": "folder",
+          "name": "Desktop",
+          "path": "C:\\Users\\dev\\Desktop"
+        },
+        {
+          "kind": "drive",
+          "name": "C:\\",
+          "path": "C:\\"
+        },
+        {
+          "kind": "drive",
+          "name": "D:\\",
+          "path": "D:\\"
+        }
+      ]
+    }
+  },
+  "conversations": [
+    {
+      "id": "00000000-0000-4000-8000-000000000502",
+      "title": "Keep the size of the window",
+      "titleStatus": "generated",
+      "settings": {
+        "provider": "claude",
+        "model": "opus",
+        "reasoning": "",
+        "instructions": "",
+        "connectionId": "00000000-0000-4000-8000-000000000121"
+      },
+      "location": {
+        "computerId": "00000000-0000-4000-8000-000000000101",
+        "environmentId": "00000000-0000-4000-8000-000000000102",
+        "path": "C:\\Users\\me\\Projects\\studio"
+      },
+      "createdAt": "2026-12-22T14:39:50.000Z",
+      "updatedAt": "2026-12-22T14:40:00.000Z",
+      "messages": [
+        {
+          "id": "00000000-0000-4000-8000-000000007001",
+          "role": "user",
+          "status": "complete",
+          "createdAt": "2026-12-22T14:39:50.000Z",
+          "blocks": [
+            {
+              "type": "markdown",
+              "text": "Why does the window forget its size?"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "status": "complete",
+          "blocks": [
+            {
+              "type": "activity",
+              "text": "Connected to Claude"
+            },
+            {
+              "type": "activity",
+              "text": "I’ll look at how the window keeps its size, then change it.",
+              "progress": {
+                "id": "p1",
+                "revision": 1
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Read",
+              "tool": {
+                "id": "read1",
+                "revision": 1,
+                "category": "tool",
+                "name": "Read",
+                "status": "complete",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "read",
+                "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts",
+                "elapsedMs": 220
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Read",
+              "tool": {
+                "id": "read2",
+                "revision": 1,
+                "category": "tool",
+                "name": "Read",
+                "status": "complete",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "read",
+                "path": "C:\\Users\\me\\Projects\\studio\\src\\saved.ts",
+                "elapsedMs": 220
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Search file contents",
+              "tool": {
+                "id": "grep1",
+                "revision": 1,
+                "category": "tool",
+                "name": "Search file contents",
+                "status": "complete",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "grep",
+                "query": "resize\\(",
+                "path": "C:\\Users\\me\\Projects\\studio\\src",
+                "elapsedMs": 90
+              }
+            },
+            {
+              "type": "reasoning",
+              "id": "msg1:0",
+              "revision": 1,
+              "text": "The size is written on close, so a crash loses it.\n\nBetter to keep it as it changes.",
+              "truncated": false
+            },
+            {
+              "type": "activity",
+              "text": "Read",
+              "tool": {
+                "id": "read3",
+                "revision": 1,
+                "category": "tool",
+                "name": "Read",
+                "status": "complete",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "read",
+                "path": "C:\\Users\\me\\Projects\\studio\\docs\\WINDOW.md",
+                "elapsedMs": 220
+              }
+            },
+            {
+              "type": "activity",
+              "text": "The size is kept on close alone. I’ll keep it as it changes.",
+              "progress": {
+                "id": "p2",
+                "revision": 1
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Edit",
+              "tool": {
+                "id": "edit1",
+                "revision": 1,
+                "category": "tool",
+                "name": "Edit",
+                "status": "complete",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "edit",
+                "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts",
+                "elapsedMs": 40
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Write",
+              "tool": {
+                "id": "write1",
+                "revision": 1,
+                "category": "tool",
+                "name": "Write",
+                "status": "complete",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "edit",
+                "path": "C:\\Users\\me\\Projects\\studio\\src\\saved.ts",
+                "elapsedMs": 30
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Run command",
+              "tool": {
+                "id": "test1",
+                "revision": 1,
+                "category": "tool",
+                "name": "Run command",
+                "status": "error",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "command",
+                "commandRun": true,
+                "command": "npm run test:unit -- src/window.test.ts",
+                "shell": "bash",
+                "elapsedMs": 8300,
+                "detail": "Run the window’s tests",
+                "output": {
+                  "lines": 6,
+                  "bytes": 240,
+                  "exitCode": 1
+                }
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Restarted after a lost connection"
+            },
+            {
+              "type": "activity",
+              "text": "Run command",
+              "tool": {
+                "id": "test2",
+                "revision": 1,
+                "category": "tool",
+                "name": "Run command",
+                "status": "complete",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "command",
+                "commandRun": true,
+                "command": "npm run test:unit -- src/window.test.ts",
+                "shell": "bash",
+                "elapsedMs": 7900,
+                "detail": "Run the window’s tests",
+                "output": {
+                  "lines": 214,
+                  "bytes": 18400,
+                  "exitCode": 0
+                }
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Web search",
+              "tool": {
+                "id": "web1",
+                "revision": 1,
+                "category": "search",
+                "name": "Web search",
+                "status": "complete",
+                "facts": [],
+                "sources": [
+                  {
+                    "title": "Window size and placement",
+                    "url": "https://learn.example.com/window/placement"
+                  },
+                  {
+                    "title": "A window that opens where it was left",
+                    "url": "https://blog.example.com/windows"
+                  }
+                ],
+                "agents": [],
+                "query": "keep the size of a window between two starts"
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Sub-agents",
+              "tool": {
+                "id": "claude:agents",
+                "revision": 4,
+                "category": "agent",
+                "name": "Sub-agents",
+                "status": "complete",
+                "facts": [],
+                "sources": [],
+                "agents": [
+                  {
+                    "id": "reader",
+                    "name": "Read the window code",
+                    "status": "complete",
+                    "task": "Read src/window.ts and say how it keeps the size of the window between two starts of the app.",
+                    "startMs": 1000
+                  },
+                  {
+                    "id": "tests",
+                    "name": "Run the browser tests",
+                    "status": "error",
+                    "parentId": "reader",
+                    "background": true
+                  },
+                  {
+                    "id": "docs",
+                    "name": "Check the docs",
+                    "status": "complete",
+                    "task": "Look for what the docs say of it."
+                  }
+                ]
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Read",
+              "tool": {
+                "id": "child1",
+                "revision": 1,
+                "category": "tool",
+                "name": "Read",
+                "status": "error",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "read",
+                "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts",
+                "parentId": "reader"
+              }
+            },
+            {
+              "type": "activity",
+              "text": "All of it passes now.",
+              "progress": {
+                "id": "p4",
+                "revision": 1
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Read",
+              "tool": {
+                "id": "shot1",
+                "revision": 1,
+                "category": "tool",
+                "name": "Read",
+                "status": "complete",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "read",
+                "path": "C:\\Users\\me\\Projects\\studio\\artifacts\\window.png",
+                "elapsedMs": 220,
+                "output": {
+                  "lines": 0,
+                  "bytes": 0,
+                  "images": 1
+                }
+              }
+            },
+            {
+              "type": "markdown",
+              "text": "The window now opens as large as it was left."
+            }
+          ],
+          "durationMs": 184300,
+          "fileChanges": {
+            "revision": 1,
+            "edits": [
+              {
+                "id": "edit1",
+                "files": [
+                  {
+                    "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts",
+                    "kind": "modified",
+                    "hunks": [
+                      {
+                        "oldStart": 14,
+                        "oldLines": 5,
+                        "newStart": 14,
+                        "newLines": 6,
+                        "lines": [
+                          " export function open(window: Window) {",
+                          "-  const size = [1200, 720];",
+                          "+  const size = saved(window) ?? [1200, 720];",
+                          "+  window.minimum = [640, 480];",
+                          "   window.resize(size);",
+                          "   window.show();",
+                          " }"
+                        ]
+                      },
+                      {
+                        "oldStart": 92,
+                        "oldLines": 4,
+                        "newStart": 93,
+                        "newLines": 3,
+                        "lines": [
+                          " function close() {",
+                          "-  // Nothing is kept.",
+                          "   return true;",
+                          " }"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "write1",
+                "files": [
+                  {
+                    "path": "C:\\Users\\me\\Projects\\studio\\src\\saved.ts",
+                    "kind": "added",
+                    "hunks": [
+                      {
+                        "oldStart": 0,
+                        "oldLines": 0,
+                        "newStart": 1,
+                        "newLines": 2,
+                        "lines": [
+                          "+export const saved = () => undefined;",
+                          "+"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "compactions": [
+            {
+              "id": "k1",
+              "revision": 2,
+              "status": "complete",
+              "trigger": "auto",
+              "preTokens": 371204,
+              "after": 9
+            }
+          ],
+          "id": "00000000-0000-4000-8000-000000007002",
+          "runId": "00000000-0000-4000-8000-000000008002",
+          "createdAt": "2026-12-22T14:40:00.000Z",
+          "settings": {
+            "provider": "claude",
+            "model": "opus",
+            "reasoning": "",
+            "instructions": "",
+            "connectionId": "00000000-0000-4000-8000-000000000121"
+          },
+          "modelName": "Opus 5.6",
+          "executionLabel": "Personal · Desktop / Windows",
+          "plan": {
+            "revision": 4,
+            "explanation": "Keep the window’s size, then check it.",
+            "steps": [
+              {
+                "id": "s1",
+                "title": "Read how the size is kept",
+                "status": "complete"
+              },
+              {
+                "id": "s2",
+                "title": "Keep it as it changes",
+                "status": "complete"
+              },
+              {
+                "id": "s3",
+                "title": "Check it on a second display",
+                "status": "running"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000503",
+      "title": "Keep it as it changes",
+      "titleStatus": "generated",
+      "settings": {
+        "provider": "claude",
+        "model": "opus",
+        "reasoning": "",
+        "instructions": "",
+        "connectionId": "00000000-0000-4000-8000-000000000121"
+      },
+      "location": {
+        "computerId": "00000000-0000-4000-8000-000000000101",
+        "environmentId": "00000000-0000-4000-8000-000000000102",
+        "path": "C:\\Users\\me\\Projects\\studio"
+      },
+      "createdAt": "2026-12-22T14:56:00.000Z",
+      "updatedAt": "2026-12-22T14:56:10.000Z",
+      "messages": [
+        {
+          "id": "00000000-0000-4000-8000-000000007004",
+          "role": "user",
+          "status": "complete",
+          "createdAt": "2026-12-22T14:56:00.000Z",
+          "blocks": [
+            {
+              "type": "markdown",
+              "text": "Keep it as it changes too."
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "status": "running",
+          "blocks": [
+            {
+              "type": "activity",
+              "text": "Connected to Claude"
+            },
+            {
+              "type": "activity",
+              "text": "I’ll look at how the window keeps its size, then change it.",
+              "progress": {
+                "id": "p1",
+                "revision": 1
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Read",
+              "tool": {
+                "id": "read1",
+                "revision": 1,
+                "category": "tool",
+                "name": "Read",
+                "status": "complete",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "read",
+                "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts",
+                "elapsedMs": 220
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Read",
+              "tool": {
+                "id": "read2",
+                "revision": 1,
+                "category": "tool",
+                "name": "Read",
+                "status": "complete",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "read",
+                "path": "C:\\Users\\me\\Projects\\studio\\src\\saved.ts",
+                "elapsedMs": 220
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Search file contents",
+              "tool": {
+                "id": "grep1",
+                "revision": 1,
+                "category": "tool",
+                "name": "Search file contents",
+                "status": "complete",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "grep",
+                "query": "resize\\(",
+                "path": "C:\\Users\\me\\Projects\\studio\\src",
+                "elapsedMs": 90
+              }
+            },
+            {
+              "type": "reasoning",
+              "id": "msg1:0",
+              "revision": 1,
+              "text": "The size is written on close, so a crash loses it.\n\nBetter to keep it as it changes.",
+              "truncated": false
+            },
+            {
+              "type": "activity",
+              "text": "Read",
+              "tool": {
+                "id": "read3",
+                "revision": 1,
+                "category": "tool",
+                "name": "Read",
+                "status": "complete",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "read",
+                "path": "C:\\Users\\me\\Projects\\studio\\docs\\WINDOW.md",
+                "elapsedMs": 220
+              }
+            },
+            {
+              "type": "activity",
+              "text": "The size is kept on close alone. I’ll keep it as it changes.",
+              "progress": {
+                "id": "p2",
+                "revision": 1
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Edit",
+              "tool": {
+                "id": "edit1",
+                "revision": 1,
+                "category": "tool",
+                "name": "Edit",
+                "status": "complete",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "edit",
+                "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts",
+                "elapsedMs": 40
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Write",
+              "tool": {
+                "id": "write1",
+                "revision": 1,
+                "category": "tool",
+                "name": "Write",
+                "status": "complete",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "edit",
+                "path": "C:\\Users\\me\\Projects\\studio\\src\\saved.ts",
+                "elapsedMs": 30
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Run command",
+              "tool": {
+                "id": "test1",
+                "revision": 1,
+                "category": "tool",
+                "name": "Run command",
+                "status": "error",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "command",
+                "commandRun": true,
+                "command": "npm run test:unit -- src/window.test.ts",
+                "shell": "bash",
+                "elapsedMs": 8300,
+                "detail": "Run the window’s tests",
+                "output": {
+                  "lines": 6,
+                  "bytes": 240,
+                  "exitCode": 1
+                }
+              }
+            },
+            {
+              "type": "activity",
+              "text": "One of them fails: the size is read before the window is there.",
+              "progress": {
+                "id": "p3",
+                "revision": 1
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Run command",
+              "tool": {
+                "id": "git1",
+                "revision": 1,
+                "category": "tool",
+                "name": "Run command",
+                "status": "complete",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "command",
+                "commandRun": true,
+                "command": "git diff --stat",
+                "shell": "bash",
+                "elapsedMs": 130,
+                "output": {
+                  "lines": 2,
+                  "bytes": 90,
+                  "exitCode": 0
+                }
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Run command",
+              "tool": {
+                "id": "git2",
+                "revision": 1,
+                "category": "tool",
+                "name": "Run command",
+                "status": "complete",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "command",
+                "commandRun": true,
+                "command": "git status --short",
+                "shell": "bash",
+                "elapsedMs": 90,
+                "output": {
+                  "lines": 1,
+                  "bytes": 20,
+                  "exitCode": 0
+                }
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Run command",
+              "tool": {
+                "id": "serve1",
+                "revision": 1,
+                "category": "tool",
+                "name": "Run command",
+                "status": "running",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "command",
+                "commandRun": true,
+                "command": "npm run dev",
+                "shell": "bash",
+                "background": true,
+                "detail": "Start the dev server",
+                "elapsedMs": 40000
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Sub-agents",
+              "tool": {
+                "id": "claude:agents",
+                "revision": 4,
+                "category": "agent",
+                "name": "Sub-agents",
+                "status": "running",
+                "facts": [],
+                "sources": [],
+                "agents": [
+                  {
+                    "id": "reader",
+                    "name": "Read the window code",
+                    "status": "running",
+                    "task": "Read src/window.ts and say how it keeps the size of the window between two starts of the app.",
+                    "startMs": 1000
+                  },
+                  {
+                    "id": "tests",
+                    "name": "Run the browser tests",
+                    "status": "running",
+                    "parentId": "reader",
+                    "background": true
+                  },
+                  {
+                    "id": "docs",
+                    "name": "Check the docs",
+                    "status": "complete",
+                    "task": "Look for what the docs say of it."
+                  }
+                ]
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Read",
+              "tool": {
+                "id": "child1",
+                "revision": 1,
+                "category": "tool",
+                "name": "Read",
+                "status": "complete",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "read",
+                "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts",
+                "parentId": "reader"
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Search file contents",
+              "tool": {
+                "id": "child2",
+                "revision": 1,
+                "category": "tool",
+                "name": "Search file contents",
+                "status": "running",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "grep",
+                "query": "innerWidth",
+                "parentId": "reader"
+              }
+            },
+            {
+              "type": "activity",
+              "text": "Run command",
+              "tool": {
+                "id": "build1",
+                "revision": 1,
+                "category": "tool",
+                "name": "Run command",
+                "status": "running",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "operation": "command",
+                "commandRun": true,
+                "command": "cd native && cargo test --lib window:: 2>&1 | tail -40\necho done",
+                "shell": "bash",
+                "elapsedMs": 65400,
+                "progress": {
+                  "kind": "output",
+                  "atElapsedMs": 61000
+                }
+              }
+            },
+            {
+              "type": "activity",
+              "text": "mcp__linear__list_issues",
+              "tool": {
+                "id": "mcp1",
+                "revision": 1,
+                "category": "tool",
+                "name": "mcp__linear__list_issues",
+                "status": "running",
+                "facts": [],
+                "sources": [],
+                "agents": [],
+                "waiting": true,
+                "input": "{\"team\":\"STU\"}"
+              }
+            }
+          ],
+          "fileChanges": {
+            "revision": 1,
+            "edits": [
+              {
+                "id": "edit1",
+                "files": [
+                  {
+                    "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts",
+                    "kind": "modified",
+                    "hunks": [
+                      {
+                        "oldStart": 14,
+                        "oldLines": 5,
+                        "newStart": 14,
+                        "newLines": 6,
+                        "lines": [
+                          " export function open(window: Window) {",
+                          "-  const size = [1200, 720];",
+                          "+  const size = saved(window) ?? [1200, 720];",
+                          "+  window.minimum = [640, 480];",
+                          "   window.resize(size);",
+                          "   window.show();",
+                          " }"
+                        ]
+                      },
+                      {
+                        "oldStart": 92,
+                        "oldLines": 4,
+                        "newStart": 93,
+                        "newLines": 3,
+                        "lines": [
+                          " function close() {",
+                          "-  // Nothing is kept.",
+                          "   return true;",
+                          " }"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "write1",
+                "files": [
+                  {
+                    "path": "C:\\Users\\me\\Projects\\studio\\src\\saved.ts",
+                    "kind": "added",
+                    "hunks": [
+                      {
+                        "oldStart": 0,
+                        "oldLines": 0,
+                        "newStart": 1,
+                        "newLines": 2,
+                        "lines": [
+                          "+export const saved = () => undefined;",
+                          "+"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "compactions": [
+            {
+              "id": "k1",
+              "revision": 2,
+              "status": "complete",
+              "trigger": "auto",
+              "preTokens": 371204,
+              "after": 9
+            }
+          ],
+          "id": "00000000-0000-4000-8000-000000007005",
+          "runId": "00000000-0000-4000-8000-000000008005",
+          "createdAt": "2026-12-22T14:56:10.000Z",
+          "settings": {
+            "provider": "claude",
+            "model": "opus",
+            "reasoning": "",
+            "instructions": "",
+            "connectionId": "00000000-0000-4000-8000-000000000121"
+          },
+          "modelName": "Opus 5.6",
+          "executionLabel": "Personal · Desktop / Windows"
+        }
+      ]
+    }
+  ]
+}

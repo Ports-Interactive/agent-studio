@@ -1,0 +1,376 @@
+{
+ "version": 3,
+ "installation": {
+  "id": "00000000-0000-4000-8000-000000000102",
+  "computerId": "00000000-0000-4000-8000-000000000101",
+  "name": "Desktop",
+  "platform": "windows"
+ },
+ "fleet": {
+  "computers": [
+   {
+    "id": "00000000-0000-4000-8000-000000000101",
+    "name": "Desktop"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000104",
+    "name": "Laptop"
+   }
+  ],
+  "environments": [
+   {
+    "id": "00000000-0000-4000-8000-000000000102",
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "name": "Windows",
+    "platform": "windows"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000103",
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "name": "WSL · Ubuntu",
+    "platform": "wsl",
+    "distribution": "Ubuntu",
+    "discoveredOn": "00000000-0000-4000-8000-000000000102"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000105",
+    "computerId": "00000000-0000-4000-8000-000000000104",
+    "name": "macOS",
+    "platform": "macos"
+   }
+  ],
+  "accounts": [
+   {
+    "id": "00000000-0000-4000-8000-000000000111",
+    "name": "Personal",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000112",
+    "name": "Work",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000113",
+    "name": "Side projects",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000114",
+    "name": "ChatGPT Plus",
+    "provider": "codex",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000115",
+    "name": "ChatGPT Business",
+    "provider": "codex",
+    "purpose": "personal"
+   }
+  ],
+  "connections": [
+   {
+    "id": "00000000-0000-4000-8000-000000000121",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000111",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000122",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000112",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000123",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000113",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000124",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000114",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000125",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000115",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000128",
+    "environmentId": "00000000-0000-4000-8000-000000000105",
+    "accountId": "00000000-0000-4000-8000-000000000111",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000129",
+    "environmentId": "00000000-0000-4000-8000-000000000105",
+    "accountId": "00000000-0000-4000-8000-000000000113",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000130",
+    "environmentId": "00000000-0000-4000-8000-000000000103",
+    "accountId": "00000000-0000-4000-8000-000000000111",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000131",
+    "environmentId": "00000000-0000-4000-8000-000000000103",
+    "accountId": "00000000-0000-4000-8000-000000000112",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000132",
+    "environmentId": "00000000-0000-4000-8000-000000000103",
+    "accountId": "00000000-0000-4000-8000-000000000113",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000133",
+    "environmentId": "00000000-0000-4000-8000-000000000103",
+    "accountId": "00000000-0000-4000-8000-000000000114",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000134",
+    "environmentId": "00000000-0000-4000-8000-000000000103",
+    "accountId": "00000000-0000-4000-8000-000000000115",
+    "profile": "isolated"
+   }
+  ]
+ },
+ "accountColors": [
+  {
+   "accountId": "00000000-0000-4000-8000-000000000111",
+   "color": "orange"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000112",
+   "color": "violet"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000113",
+   "color": "green"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000114",
+   "color": "teal"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000115",
+   "color": "blue"
+  }
+ ],
+ "preferences": {
+  "lastProvider": "claude",
+  "modelByProvider": {
+   "claude": "opus"
+  },
+  "reasoningByProvider": {},
+  "connectionByProvider": {
+   "claude": "00000000-0000-4000-8000-000000000121"
+  },
+  "balanceAccounts": true,
+  "balanceExcludedConnections": [
+   "00000000-0000-4000-8000-000000000125"
+  ],
+  "idleCompactTokens": 200000
+ },
+ "autoCompactDefaults": {
+  "claude": 500000
+ },
+ "codexInstructions": "Run the tests to their end before you answer.\nWrite commit messages in the past tense.",
+ "appSessions": [],
+ "conversations": [],
+ "accounts": {
+  "statuses": {
+   "00000000-0000-4000-8000-000000000121": {
+    "id": "claude",
+    "installed": true,
+    "version": "2.1.340",
+    "auth": "ready",
+    "detail": "Signed in"
+   },
+   "00000000-0000-4000-8000-000000000122": {
+    "id": "claude",
+    "installed": true,
+    "version": "2.1.340",
+    "auth": "ready",
+    "detail": "Signed in"
+   },
+   "00000000-0000-4000-8000-000000000123": {
+    "id": "claude",
+    "installed": true,
+    "version": "2.1.340",
+    "auth": "login",
+    "detail": "Sign in again"
+   },
+   "00000000-0000-4000-8000-000000000124": {
+    "id": "codex",
+    "installed": true,
+    "version": "2.1.340",
+    "auth": "ready",
+    "detail": "Signed in"
+   },
+   "00000000-0000-4000-8000-000000000125": {
+    "id": "codex",
+    "installed": true,
+    "version": "2.1.340",
+    "auth": "ready",
+    "detail": "Signed in"
+   },
+   "00000000-0000-4000-8000-000000000130": {
+    "id": "claude",
+    "installed": true,
+    "version": "2.1.340",
+    "auth": "ready",
+    "detail": "Signed in"
+   },
+   "00000000-0000-4000-8000-000000000131": {
+    "id": "claude",
+    "installed": true,
+    "version": "2.1.340",
+    "auth": "ready",
+    "detail": "Signed in"
+   },
+   "00000000-0000-4000-8000-000000000132": {
+    "id": "claude",
+    "installed": true,
+    "version": "2.1.340",
+    "auth": "ready",
+    "detail": "Signed in"
+   },
+   "00000000-0000-4000-8000-000000000133": {
+    "id": "codex",
+    "installed": true,
+    "version": "2.1.340",
+    "auth": "ready",
+    "detail": "Signed in"
+   },
+   "00000000-0000-4000-8000-000000000134": {
+    "id": "codex",
+    "installed": true,
+    "version": "2.1.340",
+    "auth": "ready",
+    "detail": "Signed in"
+   }
+  },
+  "clis": [
+   {
+    "id": "codex",
+    "installed": true,
+    "version": "2.1.340",
+    "auth": "ready",
+    "detail": "Signed in"
+   },
+   {
+    "id": "claude",
+    "installed": true,
+    "version": "2.1.340",
+    "auth": "ready",
+    "detail": "Signed in"
+   },
+   {
+    "id": "gemini",
+    "installed": true,
+    "version": "2.1.340",
+    "auth": "ready",
+    "detail": "Signed in"
+   }
+  ]
+ },
+ "answers": {
+  "plugin:app|version": "$version",
+  "desktop_notification_settings": {
+   "enabled": true,
+   "sound": true
+  },
+  "window_behavior": {
+   "closeToTray": true,
+   "area": "tray",
+   "clickOpens": true
+  },
+  "pc_settings": {
+   "lullMinutes": 3
+  },
+  "worktree_folder": {
+   "path": "C:\\Users\\vivi\\AppData\\Local\\agent-studio\\worktrees"
+  },
+  "app_update_status": {
+   "currentVersion": "$version",
+   "phase": "current",
+   "channel": "stable",
+   "checkedAt": 1797950460000,
+   "repliesRunning": false
+  },
+  "cli_update_status": {
+   "automatic": {
+    "claude": true,
+    "codex": true,
+    "gemini": false
+   },
+   "statuses": [
+    {
+     "provider": "claude",
+     "environmentId": "00000000-0000-4000-8000-000000000102",
+     "phase": "current",
+     "version": "2.1.340",
+     "checkedAt": 1797950460000
+    },
+    {
+     "provider": "claude",
+     "environmentId": "00000000-0000-4000-8000-000000000103",
+     "phase": "updated",
+     "version": "2.1.340",
+     "previous": "2.1.339",
+     "checkedAt": 1797950460000
+    },
+    {
+     "provider": "codex",
+     "environmentId": "00000000-0000-4000-8000-000000000102",
+     "phase": "waiting",
+     "version": "0.178.0",
+     "checkedAt": 1797950460000,
+     "message": "Codex updates once the replies that use it have finished."
+    }
+   ]
+  },
+  "installed_fonts": [
+   {
+    "family": "Arial",
+    "mono": false
+   },
+   {
+    "family": "Cascadia Code",
+    "mono": true
+   },
+   {
+    "family": "Consolas",
+    "mono": true
+   },
+   {
+    "family": "Georgia",
+    "mono": false
+   },
+   {
+    "family": "Segoe UI",
+    "mono": false
+   },
+   {
+    "family": "Tahoma",
+    "mono": false
+   },
+   {
+    "family": "Verdana",
+    "mono": false
+   }
+  ]
+ }
+}

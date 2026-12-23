@@ -291,7 +291,11 @@ export async function desktop(
               const { conversations, changed } = w.studioChange(
                 store.chats,
                 args,
-                (message: any, kept: any) => ({ ...message, blocks: kept.blocks }),
+                (message: any, kept: any) => ({
+                  ...message,
+                  blocks: kept.blocks,
+                  ...(kept.fileChanges ? { fileChanges: kept.fileChanges } : {}),
+                }),
               );
               // A queued message the app sent meanwhile stays gone, as its merge keeps it.
               const gone = new Set(w.sentItems ?? []);

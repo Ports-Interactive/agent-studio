@@ -1,0 +1,155 @@
+{
+  "version": 3,
+  "installation": {
+    "id": "00000000-0000-4000-8000-000000000202",
+    "computerId": "00000000-0000-4000-8000-000000000201",
+    "name": "Desktop",
+    "platform": "windows"
+  },
+  "fleet": {
+    "computers": [
+      {
+        "id": "00000000-0000-4000-8000-000000000201",
+        "name": "Desktop"
+      }
+    ],
+    "environments": [
+      {
+        "id": "00000000-0000-4000-8000-000000000202",
+        "computerId": "00000000-0000-4000-8000-000000000201",
+        "name": "Windows",
+        "platform": "windows"
+      }
+    ],
+    "accounts": [
+      {
+        "id": "00000000-0000-4000-8000-000000000211",
+        "name": "Personal",
+        "provider": "claude",
+        "purpose": "personal"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000214",
+        "name": "ChatGPT Plus",
+        "provider": "codex",
+        "purpose": "personal"
+      }
+    ],
+    "connections": [
+      {
+        "id": "00000000-0000-4000-8000-000000000221",
+        "environmentId": "00000000-0000-4000-8000-000000000202",
+        "accountId": "00000000-0000-4000-8000-000000000211",
+        "profile": "existing"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000224",
+        "environmentId": "00000000-0000-4000-8000-000000000202",
+        "accountId": "00000000-0000-4000-8000-000000000214",
+        "profile": "existing"
+      }
+    ]
+  },
+  "preferences": {
+    "lastProvider": "claude",
+    "modelByProvider": {
+      "claude": "opus"
+    },
+    "reasoningByProvider": {},
+    "connectionByProvider": {
+      "claude": "00000000-0000-4000-8000-000000000221"
+    }
+  },
+  "autoCompactDefaults": {
+    "codex": 300000
+  },
+  "claudeInstructions": "",
+  "appSessions": [],
+  "conversations": [],
+  "accounts": {
+    "statuses": {
+      "00000000-0000-4000-8000-000000000221": {
+        "id": "claude",
+        "installed": true,
+        "version": "2.1.340",
+        "auth": "ready",
+        "detail": "Signed in"
+      },
+      "00000000-0000-4000-8000-000000000224": {
+        "id": "codex",
+        "installed": true,
+        "version": "2.1.340",
+        "auth": "ready",
+        "detail": "Signed in"
+      }
+    },
+    "clis": [
+      {
+        "id": "codex",
+        "installed": true,
+        "version": "2.1.340",
+        "auth": "ready",
+        "detail": "Signed in"
+      },
+      {
+        "id": "claude",
+        "installed": true,
+        "version": "2.1.340",
+        "auth": "ready",
+        "detail": "Signed in"
+      },
+      {
+        "id": "gemini",
+        "installed": true,
+        "version": "2.1.340",
+        "auth": "ready",
+        "detail": "Signed in"
+      }
+    ]
+  },
+  "answers": {
+    "plugin:app|version": "$version",
+    "desktop_notification_settings": {
+      "enabled": false,
+      "sound": false,
+      "lastError": "The chime could not play: no sound device is connected."
+    },
+    "window_behavior": {
+      "closeToTray": true,
+      "area": "tray",
+      "clickOpens": true,
+      "unavailable": "This desktop shows no tray icons, so closing the window quits Agent Studio."
+    },
+    "pc_settings": {
+      "lullMinutes": 7.5
+    },
+    "worktree_folder": {
+      "chosen": "D:\\Projects of the studio\\Worktrees of every repository, side by side",
+      "path": "D:\\Projects of the studio\\Worktrees of every repository, side by side\\agent-studio-worktrees\\of-this-computer"
+    },
+    "app_update_status": {
+      "currentVersion": "$version",
+      "phase": "ready",
+      "channel": "beta",
+      "version": "9.4.0",
+      "notes": "Workflows pause and resume from the sidebar.\n\n- Chats open where they were left\n- The composer keeps what was pasted",
+      "checkedAt": 1797950460000,
+      "repliesRunning": true
+    },
+    "cli_update_status": {
+      "automatic": {
+        "claude": false,
+        "codex": true,
+        "gemini": true
+      },
+      "notice": "Updates of the CLIs wait: AGENT_STUDIO_NO_CLI_UPDATES is set.",
+      "statuses": []
+    },
+    "installed_fonts": [
+      {
+        "family": "Verdana",
+        "mono": false
+      }
+    ]
+  }
+}

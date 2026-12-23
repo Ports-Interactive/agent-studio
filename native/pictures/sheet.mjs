@@ -15,7 +15,8 @@ const sides = ['page', 'native', 'difference'];
 const pictures = await Promise.all(
   sides.map(async (side) => readPng(await readFile(join(out, side, `${file}.png`)))),
 );
-const scale = 1.5;
+const shots = JSON.parse(await readFile(join(out, 'results.json'), 'utf8'));
+const { scale } = shots.find((shot) => shot.file === file);
 const [x, y, width, height] =
   numbers.length >= 4
     ? numbers.slice(0, 4).map((value) => Math.round(value * scale))

@@ -1,0 +1,108 @@
+{
+  "resource-bars": {
+    "of": "resource-meters",
+    "now": "2026-12-22T15:00:00.000Z",
+    "size": [300, 100],
+    "look": {
+      "resourceMeters": "bars"
+    },
+    "shots": {
+      "rest": [],
+      "hover": [["hover", "resources-meters"]],
+      "focus": [["key", "Tab"]]
+    }
+  },
+  "resource-compact": {
+    "of": "resource-meters",
+    "now": "2026-12-22T15:00:00.000Z",
+    "size": [300, 100],
+    "look": {
+      "resourceMeters": "compact"
+    },
+    "shots": {
+      "rest": [],
+      "hover": [["hover", "resources-meters"]],
+      "press": [["press", "resources-meters"]]
+    }
+  },
+  "resource-button": {
+    "of": "resource-meters",
+    "now": "2026-12-22T15:00:00.000Z",
+    "size": [300, 100],
+    "look": {
+      "resourceMeters": "button"
+    },
+    "shots": {
+      "rest": [],
+      "hover": [["hover", "resources-button"]]
+    }
+  },
+  "resources": {
+    "now": "2026-12-22T15:00:00.000Z",
+    "size": [1200, 1000],
+    "shots": {
+      "rest": [],
+      "sorted": [
+        ["key", "Tab", 2],
+        ["key", "Enter"]
+      ],
+      "programs": [["click", "chat:00000000-0000-4000-8000-000000000002/programs"], ["away"]],
+      "hover-chat": [["hover", "chat:00000000-0000-4000-8000-000000000002/open"]],
+      "all": [["click", "user/programs"], ["away"]],
+      "scrolled": [
+        ["click", "user/programs"],
+        ["away"],
+        ["key", "End"],
+        ["key", "End"],
+        ["key", "End"]
+      ]
+    }
+  },
+  "resources-large": {
+    "of": "resources",
+    "now": "2026-12-22T15:00:00.000Z",
+    "size": [1200, 1080],
+    "look": {
+      "version": 1,
+      "sizes": {
+        "interface": 17
+      }
+    },
+    "themes": ["dark"],
+    "shots": {
+      "programs": [["click", "chat:00000000-0000-4000-8000-000000000002/programs"], ["away"]]
+    }
+  },
+  "resource-bars-large": {
+    "of": "resource-meters",
+    "now": "2026-12-22T15:00:00.000Z",
+    "size": [300, 120],
+    "look": {
+      "version": 1,
+      "sizes": {
+        "interface": 17
+      },
+      "resourceMeters": "bars"
+    },
+    "themes": ["dark"],
+    "shots": {
+      "rest": []
+    }
+  },
+  "resource-compact-large": {
+    "of": "resource-meters",
+    "now": "2026-12-22T15:00:00.000Z",
+    "size": [300, 120],
+    "look": {
+      "version": 1,
+      "sizes": {
+        "interface": 17
+      },
+      "resourceMeters": "compact"
+    },
+    "themes": ["dark"],
+    "shots": {
+      "rest": []
+    }
+  }
+}

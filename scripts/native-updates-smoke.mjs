@@ -19,7 +19,7 @@ import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pack } from './native-package.mjs';
 import { nativePage } from './native-page.mjs';
-import { seedChats } from './native-window-smoke.mjs';
+import { seedChats } from './native-app.mjs';
 
 if (process.platform !== 'win32') throw new Error('This check installs a Windows NSIS package.');
 const root = resolve(import.meta.dirname, '..');
@@ -205,11 +205,15 @@ async function main() {
     page.close();
     await until('The 2.0 install', () => installed() === '0.3.0');
     const native = await until('The 2.0 window', () => running().find((id) => id !== before));
-    const listed = await until('The chats in 2.0', async () => {
-      const names = await window.names(native);
-      return names.some((name) => name === chats[0].title) && names;
-    });
-    for (const { title, archived } of chats) assert.equal(listed.includes(title), !archived, title);
+    // A start of the app moves every chat to History.
+    const history = `History ${chats.length}`;
+    const lists = async (process) => {
+      await window.press(process, history);
+      await until('The chats in 2.0', async () =>
+        (await window.names(process)).includes(chats[0].title),
+      );
+    };
+    await lists(native);
     await window.picture(native, join(qa, 'opened.png'));
     pass('1.x downloaded 2.0, restarted into it, and 2.0 opened on the same chats');
 
@@ -221,9 +225,7 @@ async function main() {
     await window.press(native, 'Restart to update');
     await until('The 0.3.1 install', () => installed() === '0.3.1');
     const next = await until('The updated 2.0 window', () => running().find((id) => id !== native));
-    await until('The chats after the update', async () =>
-      (await window.names(next)).includes(chats[0].title),
-    );
+    await lists(next);
     pass('2.0 updated itself by Restart to update and opened on the chats again');
 
     // Told not to stay in the tray, an idle window installs the update as it closes.

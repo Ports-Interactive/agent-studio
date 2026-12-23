@@ -1,0 +1,2141 @@
+{
+  "folder": "C:\\Users\\me\\Projects\\studio",
+  "messages": {
+    "live": {
+      "id": "live",
+      "role": "assistant",
+      "status": "running",
+      "runId": "run-live",
+      "createdAt": "2026-12-22T14:56:10.000Z",
+      "settings": {
+        "provider": "claude",
+        "model": "opus",
+        "reasoning": "high",
+        "instructions": "",
+        "connectionId": "c1"
+      },
+      "modelName": "Opus 5.5",
+      "blocks": [
+        {
+          "type": "activity",
+          "text": "Connected to Claude"
+        },
+        {
+          "type": "activity",
+          "text": "I’ll look at how the window keeps its size, then change it.",
+          "progress": {
+            "id": "p1",
+            "revision": 1
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Read",
+          "tool": {
+            "id": "read1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Read",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "read",
+            "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts",
+            "elapsedMs": 220
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Read",
+          "tool": {
+            "id": "read2",
+            "revision": 1,
+            "category": "tool",
+            "name": "Read",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "read",
+            "path": "C:\\Users\\me\\Projects\\studio\\src\\saved.ts",
+            "elapsedMs": 220
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Search file contents",
+          "tool": {
+            "id": "grep1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Search file contents",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "grep",
+            "query": "resize\\(",
+            "path": "C:\\Users\\me\\Projects\\studio\\src",
+            "elapsedMs": 90
+          }
+        },
+        {
+          "type": "reasoning",
+          "id": "msg1:0",
+          "revision": 1,
+          "text": "The size is written on close, so a crash loses it.\n\nBetter to keep it as it changes.",
+          "truncated": false
+        },
+        {
+          "type": "activity",
+          "text": "Read",
+          "tool": {
+            "id": "read3",
+            "revision": 1,
+            "category": "tool",
+            "name": "Read",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "read",
+            "path": "C:\\Users\\me\\Projects\\studio\\docs\\WINDOW.md",
+            "elapsedMs": 220
+          }
+        },
+        {
+          "type": "activity",
+          "text": "The size is kept on close alone. I’ll keep it as it changes.",
+          "progress": {
+            "id": "p2",
+            "revision": 1
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Edit",
+          "tool": {
+            "id": "edit1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Edit",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "edit",
+            "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts",
+            "elapsedMs": 40
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Write",
+          "tool": {
+            "id": "write1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Write",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "edit",
+            "path": "C:\\Users\\me\\Projects\\studio\\src\\saved.ts",
+            "elapsedMs": 30
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Run command",
+          "tool": {
+            "id": "test1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Run command",
+            "status": "error",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "command",
+            "commandRun": true,
+            "command": "npm run test:unit -- src/window.test.ts",
+            "shell": "bash",
+            "elapsedMs": 8300,
+            "detail": "Run the window’s tests",
+            "output": {
+              "lines": 6,
+              "bytes": 240,
+              "exitCode": 1
+            }
+          }
+        },
+        {
+          "type": "activity",
+          "text": "One of them fails: the size is read before the window is there.",
+          "progress": {
+            "id": "p3",
+            "revision": 1
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Run command",
+          "tool": {
+            "id": "git1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Run command",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "command",
+            "commandRun": true,
+            "command": "git diff --stat",
+            "shell": "bash",
+            "elapsedMs": 130,
+            "output": {
+              "lines": 2,
+              "bytes": 90,
+              "exitCode": 0
+            }
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Run command",
+          "tool": {
+            "id": "git2",
+            "revision": 1,
+            "category": "tool",
+            "name": "Run command",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "command",
+            "commandRun": true,
+            "command": "git status --short",
+            "shell": "bash",
+            "elapsedMs": 90,
+            "output": {
+              "lines": 1,
+              "bytes": 20,
+              "exitCode": 0
+            }
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Run command",
+          "tool": {
+            "id": "serve1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Run command",
+            "status": "running",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "command",
+            "commandRun": true,
+            "command": "npm run dev",
+            "shell": "bash",
+            "background": true,
+            "detail": "Start the dev server",
+            "elapsedMs": 40000
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Sub-agents",
+          "tool": {
+            "id": "claude:agents",
+            "revision": 4,
+            "category": "agent",
+            "name": "Sub-agents",
+            "status": "running",
+            "facts": [],
+            "sources": [],
+            "agents": [
+              {
+                "id": "reader",
+                "name": "Read the window code",
+                "status": "running",
+                "task": "Read src/window.ts and say how it keeps the size of the window between two starts of the app.",
+                "startMs": 1000
+              },
+              {
+                "id": "tests",
+                "name": "Run the browser tests",
+                "status": "running",
+                "parentId": "reader",
+                "background": true
+              },
+              {
+                "id": "docs",
+                "name": "Check the docs",
+                "status": "complete",
+                "task": "Look for what the docs say of it."
+              }
+            ]
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Read",
+          "tool": {
+            "id": "child1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Read",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "read",
+            "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts",
+            "parentId": "reader"
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Search file contents",
+          "tool": {
+            "id": "child2",
+            "revision": 1,
+            "category": "tool",
+            "name": "Search file contents",
+            "status": "running",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "grep",
+            "query": "innerWidth",
+            "parentId": "reader"
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Run command",
+          "tool": {
+            "id": "build1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Run command",
+            "status": "running",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "command",
+            "commandRun": true,
+            "command": "cd native && cargo test --lib window:: 2>&1 | tail -40\necho done",
+            "shell": "bash",
+            "elapsedMs": 65400,
+            "progress": {
+              "kind": "output",
+              "atElapsedMs": 61000
+            }
+          }
+        },
+        {
+          "type": "activity",
+          "text": "mcp__linear__list_issues",
+          "tool": {
+            "id": "mcp1",
+            "revision": 1,
+            "category": "tool",
+            "name": "mcp__linear__list_issues",
+            "status": "running",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "waiting": true,
+            "input": "{\"team\":\"STU\"}"
+          }
+        }
+      ],
+      "fileChanges": {
+        "revision": 1,
+        "edits": [
+          {
+            "id": "edit1",
+            "files": [
+              {
+                "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts",
+                "kind": "modified",
+                "hunks": [
+                  {
+                    "oldStart": 14,
+                    "oldLines": 5,
+                    "newStart": 14,
+                    "newLines": 6,
+                    "lines": [
+                      " export function open(window: Window) {",
+                      "-  const size = [1200, 720];",
+                      "+  const size = saved(window) ?? [1200, 720];",
+                      "+  window.minimum = [640, 480];",
+                      "   window.resize(size);",
+                      "   window.show();",
+                      " }"
+                    ]
+                  },
+                  {
+                    "oldStart": 92,
+                    "oldLines": 4,
+                    "newStart": 93,
+                    "newLines": 3,
+                    "lines": [
+                      " function close() {",
+                      "-  // Nothing is kept.",
+                      "   return true;",
+                      " }"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "write1",
+            "files": [
+              {
+                "path": "C:\\Users\\me\\Projects\\studio\\src\\saved.ts",
+                "kind": "added",
+                "hunks": [
+                  {
+                    "oldStart": 0,
+                    "oldLines": 0,
+                    "newStart": 1,
+                    "newLines": 2,
+                    "lines": [
+                      "+export const saved = () => undefined;",
+                      "+"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "compactions": [
+        {
+          "id": "k1",
+          "revision": 2,
+          "status": "complete",
+          "trigger": "auto",
+          "preTokens": 371204,
+          "after": 9
+        }
+      ]
+    },
+    "ended": {
+      "id": "ended",
+      "role": "assistant",
+      "status": "complete",
+      "runId": "run-ended",
+      "createdAt": "2026-12-22T14:56:10.000Z",
+      "settings": {
+        "provider": "claude",
+        "model": "opus",
+        "reasoning": "high",
+        "instructions": "",
+        "connectionId": "c1"
+      },
+      "modelName": "Opus 5.5",
+      "blocks": [
+        {
+          "type": "activity",
+          "text": "Connected to Claude"
+        },
+        {
+          "type": "activity",
+          "text": "I’ll look at how the window keeps its size, then change it.",
+          "progress": {
+            "id": "p1",
+            "revision": 1
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Read",
+          "tool": {
+            "id": "read1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Read",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "read",
+            "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts",
+            "elapsedMs": 220
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Read",
+          "tool": {
+            "id": "read2",
+            "revision": 1,
+            "category": "tool",
+            "name": "Read",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "read",
+            "path": "C:\\Users\\me\\Projects\\studio\\src\\saved.ts",
+            "elapsedMs": 220
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Search file contents",
+          "tool": {
+            "id": "grep1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Search file contents",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "grep",
+            "query": "resize\\(",
+            "path": "C:\\Users\\me\\Projects\\studio\\src",
+            "elapsedMs": 90
+          }
+        },
+        {
+          "type": "reasoning",
+          "id": "msg1:0",
+          "revision": 1,
+          "text": "The size is written on close, so a crash loses it.\n\nBetter to keep it as it changes.",
+          "truncated": false
+        },
+        {
+          "type": "activity",
+          "text": "Read",
+          "tool": {
+            "id": "read3",
+            "revision": 1,
+            "category": "tool",
+            "name": "Read",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "read",
+            "path": "C:\\Users\\me\\Projects\\studio\\docs\\WINDOW.md",
+            "elapsedMs": 220
+          }
+        },
+        {
+          "type": "activity",
+          "text": "The size is kept on close alone. I’ll keep it as it changes.",
+          "progress": {
+            "id": "p2",
+            "revision": 1
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Edit",
+          "tool": {
+            "id": "edit1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Edit",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "edit",
+            "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts",
+            "elapsedMs": 40
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Write",
+          "tool": {
+            "id": "write1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Write",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "edit",
+            "path": "C:\\Users\\me\\Projects\\studio\\src\\saved.ts",
+            "elapsedMs": 30
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Run command",
+          "tool": {
+            "id": "test1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Run command",
+            "status": "error",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "command",
+            "commandRun": true,
+            "command": "npm run test:unit -- src/window.test.ts",
+            "shell": "bash",
+            "elapsedMs": 8300,
+            "detail": "Run the window’s tests",
+            "output": {
+              "lines": 6,
+              "bytes": 240,
+              "exitCode": 1
+            }
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Restarted after a lost connection"
+        },
+        {
+          "type": "activity",
+          "text": "Run command",
+          "tool": {
+            "id": "test2",
+            "revision": 1,
+            "category": "tool",
+            "name": "Run command",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "command",
+            "commandRun": true,
+            "command": "npm run test:unit -- src/window.test.ts",
+            "shell": "bash",
+            "elapsedMs": 7900,
+            "detail": "Run the window’s tests",
+            "output": {
+              "lines": 214,
+              "bytes": 18400,
+              "exitCode": 0
+            }
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Web search",
+          "tool": {
+            "id": "web1",
+            "revision": 1,
+            "category": "search",
+            "name": "Web search",
+            "status": "complete",
+            "facts": [],
+            "sources": [
+              {
+                "title": "Window size and placement",
+                "url": "https://learn.example.com/window/placement"
+              },
+              {
+                "title": "A window that opens where it was left",
+                "url": "https://blog.example.com/windows"
+              }
+            ],
+            "agents": [],
+            "query": "keep the size of a window between two starts"
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Sub-agents",
+          "tool": {
+            "id": "claude:agents",
+            "revision": 4,
+            "category": "agent",
+            "name": "Sub-agents",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [
+              {
+                "id": "reader",
+                "name": "Read the window code",
+                "status": "complete",
+                "task": "Read src/window.ts and say how it keeps the size of the window between two starts of the app.",
+                "startMs": 1000
+              },
+              {
+                "id": "tests",
+                "name": "Run the browser tests",
+                "status": "error",
+                "parentId": "reader",
+                "background": true
+              },
+              {
+                "id": "docs",
+                "name": "Check the docs",
+                "status": "complete",
+                "task": "Look for what the docs say of it."
+              }
+            ]
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Read",
+          "tool": {
+            "id": "child1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Read",
+            "status": "error",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "read",
+            "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts",
+            "parentId": "reader"
+          }
+        },
+        {
+          "type": "activity",
+          "text": "All of it passes now.",
+          "progress": {
+            "id": "p4",
+            "revision": 1
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Read",
+          "tool": {
+            "id": "shot1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Read",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "read",
+            "path": "C:\\Users\\me\\Projects\\studio\\artifacts\\window.png",
+            "elapsedMs": 220,
+            "output": {
+              "lines": 0,
+              "bytes": 0,
+              "images": 1
+            }
+          }
+        },
+        {
+          "type": "markdown",
+          "text": "The window keeps its size as it changes now."
+        }
+      ],
+      "durationMs": 184300,
+      "fileChanges": {
+        "revision": 1,
+        "edits": [
+          {
+            "id": "edit1",
+            "files": [
+              {
+                "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts",
+                "kind": "modified",
+                "hunks": [
+                  {
+                    "oldStart": 14,
+                    "oldLines": 5,
+                    "newStart": 14,
+                    "newLines": 6,
+                    "lines": [
+                      " export function open(window: Window) {",
+                      "-  const size = [1200, 720];",
+                      "+  const size = saved(window) ?? [1200, 720];",
+                      "+  window.minimum = [640, 480];",
+                      "   window.resize(size);",
+                      "   window.show();",
+                      " }"
+                    ]
+                  },
+                  {
+                    "oldStart": 92,
+                    "oldLines": 4,
+                    "newStart": 93,
+                    "newLines": 3,
+                    "lines": [
+                      " function close() {",
+                      "-  // Nothing is kept.",
+                      "   return true;",
+                      " }"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "write1",
+            "files": [
+              {
+                "path": "C:\\Users\\me\\Projects\\studio\\src\\saved.ts",
+                "kind": "added",
+                "hunks": [
+                  {
+                    "oldStart": 0,
+                    "oldLines": 0,
+                    "newStart": 1,
+                    "newLines": 2,
+                    "lines": [
+                      "+export const saved = () => undefined;",
+                      "+"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "compactions": [
+        {
+          "id": "k1",
+          "revision": 2,
+          "status": "complete",
+          "trigger": "auto",
+          "preTokens": 371204,
+          "after": 9
+        }
+      ]
+    },
+    "stopped": {
+      "id": "stopped",
+      "role": "assistant",
+      "status": "cancelled",
+      "runId": "run-stopped",
+      "createdAt": "2026-12-22T14:56:10.000Z",
+      "settings": {
+        "provider": "claude",
+        "model": "opus",
+        "reasoning": "high",
+        "instructions": "",
+        "connectionId": "c1"
+      },
+      "modelName": "Opus 5.5",
+      "blocks": [
+        {
+          "type": "activity",
+          "text": "Read",
+          "tool": {
+            "id": "read1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Read",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "read",
+            "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts",
+            "elapsedMs": 220
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Run command",
+          "tool": {
+            "id": "build1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Run command",
+            "status": "running",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "command",
+            "commandRun": true,
+            "command": "cargo build",
+            "shell": "bash",
+            "elapsedMs": 12000
+          }
+        }
+      ],
+      "durationMs": 14000
+    },
+    "failed": {
+      "id": "failed",
+      "role": "assistant",
+      "status": "error",
+      "runId": "run-failed",
+      "createdAt": "2026-12-22T14:56:10.000Z",
+      "settings": {
+        "provider": "claude",
+        "model": "opus",
+        "reasoning": "high",
+        "instructions": "",
+        "connectionId": "c1"
+      },
+      "modelName": "Opus 5.5",
+      "blocks": [
+        {
+          "type": "activity",
+          "text": "Read",
+          "tool": {
+            "id": "read1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Read",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "read",
+            "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts",
+            "elapsedMs": 220
+          }
+        }
+      ],
+      "error": "The CLI ended.",
+      "durationMs": 2100
+    },
+    "limited": {
+      "id": "limited",
+      "role": "assistant",
+      "status": "error",
+      "runId": "run-limited",
+      "createdAt": "2026-12-22T14:56:10.000Z",
+      "settings": {
+        "provider": "claude",
+        "model": "opus",
+        "reasoning": "high",
+        "instructions": "",
+        "connectionId": "c1"
+      },
+      "modelName": "Opus 5.5",
+      "blocks": [
+        {
+          "type": "activity",
+          "text": "Read",
+          "tool": {
+            "id": "read1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Read",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "read",
+            "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts",
+            "elapsedMs": 220
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Edit",
+          "tool": {
+            "id": "edit1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Edit",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "edit",
+            "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts"
+          }
+        }
+      ],
+      "usageLimit": {
+        "revision": 1,
+        "text": "You’ve hit your session limit · resets 1:50pm"
+      },
+      "durationMs": 9000
+    },
+    "outcomes": {
+      "id": "outcomes",
+      "role": "assistant",
+      "status": "running",
+      "runId": "run-outcomes",
+      "createdAt": "2026-12-22T14:56:10.000Z",
+      "settings": {
+        "provider": "claude",
+        "model": "opus",
+        "reasoning": "high",
+        "instructions": "",
+        "connectionId": "c1"
+      },
+      "modelName": "Opus 5.5",
+      "blocks": [
+        {
+          "type": "activity",
+          "text": "Run command",
+          "tool": {
+            "id": "o1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Run command",
+            "status": "error",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "command",
+            "commandRun": true,
+            "command": "npm test",
+            "shell": "bash",
+            "elapsedMs": 2300
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Run command",
+          "tool": {
+            "id": "o2",
+            "revision": 1,
+            "category": "tool",
+            "name": "Run command",
+            "status": "blocked",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "command",
+            "commandRun": true,
+            "command": "git push",
+            "shell": "bash"
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Run command",
+          "tool": {
+            "id": "o3",
+            "revision": 1,
+            "category": "tool",
+            "name": "Run command",
+            "status": "cancelled",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "command",
+            "commandRun": true,
+            "command": "npm run dev",
+            "shell": "bash"
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Run command",
+          "tool": {
+            "id": "o4",
+            "revision": 1,
+            "category": "tool",
+            "name": "Run command",
+            "status": "unknown",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "command",
+            "commandRun": true,
+            "command": "npm run lint",
+            "shell": "bash"
+          }
+        },
+        {
+          "type": "activity",
+          "text": "mcp__linear__get_issue",
+          "tool": {
+            "id": "o5",
+            "revision": 1,
+            "category": "tool",
+            "name": "mcp__linear__get_issue",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "input": "{\"id\":\"STU-31\"}"
+          }
+        }
+      ]
+    },
+    "results": {
+      "id": "results",
+      "role": "assistant",
+      "status": "complete",
+      "runId": "run-results",
+      "createdAt": "2026-12-22T14:56:10.000Z",
+      "settings": {
+        "provider": "claude",
+        "model": "opus",
+        "reasoning": "high",
+        "instructions": "",
+        "connectionId": "c1"
+      },
+      "modelName": "Opus 5.5",
+      "blocks": [
+        {
+          "type": "activity",
+          "text": "Read",
+          "tool": {
+            "id": "file",
+            "revision": 1,
+            "category": "tool",
+            "name": "Read",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "read",
+            "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts",
+            "elapsedMs": 220,
+            "output": {
+              "lines": 40,
+              "bytes": 889
+            }
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Run command",
+          "tool": {
+            "id": "tests",
+            "revision": 1,
+            "category": "tool",
+            "name": "Run command",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "command",
+            "commandRun": true,
+            "command": "node \"C:/Users/me/.claude/hooks/context.cjs\" --cwd studio\nnpm run test:unit -- \\\n  src/window.test.ts src/saved.test.ts src/a-longer-name-that-does-not-fit-the-line.test.ts --reporter=verbose",
+            "shell": "bash",
+            "elapsedMs": 8300,
+            "detail": "Run the window’s tests",
+            "output": {
+              "lines": 30,
+              "bytes": 1687,
+              "exitCode": 0
+            }
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Run command",
+          "tool": {
+            "id": "broken",
+            "revision": 1,
+            "category": "tool",
+            "name": "Run command",
+            "status": "error",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "command",
+            "commandRun": true,
+            "command": "cargo build --locked",
+            "shell": "powershell",
+            "elapsedMs": 4100,
+            "output": {
+              "lines": 5,
+              "bytes": 300,
+              "exitCode": 101
+            }
+          }
+        },
+        {
+          "type": "activity",
+          "text": "mcp__linear__list_issues",
+          "tool": {
+            "id": "mcp",
+            "revision": 1,
+            "category": "tool",
+            "name": "mcp__linear__list_issues",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "input": "{\n  \"team\": \"STU\",\n  \"limit\": 20,\n  \"open\": true\n}",
+            "output": {
+              "lines": 1,
+              "bytes": 30
+            }
+          }
+        },
+        {
+          "type": "activity",
+          "text": "View image",
+          "tool": {
+            "id": "shot",
+            "revision": 1,
+            "category": "tool",
+            "name": "View image",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "viewImage",
+            "path": "C:\\Users\\me\\Projects\\studio\\artifacts\\window.png",
+            "output": {
+              "lines": 0,
+              "bytes": 52000,
+              "images": 2
+            }
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Run command",
+          "tool": {
+            "id": "partial",
+            "revision": 1,
+            "category": "tool",
+            "name": "Run command",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "command",
+            "commandRun": true,
+            "command": "journalctl -n 100000",
+            "shell": "bash",
+            "output": {
+              "lines": 100000,
+              "bytes": 9400000,
+              "exitCode": 0
+            }
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Run command",
+          "tool": {
+            "id": "silent",
+            "revision": 1,
+            "category": "tool",
+            "name": "Run command",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "command",
+            "commandRun": true,
+            "command": "git add -A",
+            "shell": "bash",
+            "output": {
+              "lines": 0,
+              "bytes": 0,
+              "exitCode": 0
+            }
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Run command",
+          "tool": {
+            "id": "lost",
+            "revision": 1,
+            "category": "tool",
+            "name": "Run command",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "command",
+            "commandRun": true,
+            "command": "make",
+            "shell": "bash"
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Run command",
+          "tool": {
+            "id": "reading",
+            "revision": 1,
+            "category": "tool",
+            "name": "Run command",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "command",
+            "commandRun": true,
+            "command": "cat large.log",
+            "shell": "bash",
+            "output": {
+              "lines": 12,
+              "bytes": 800,
+              "exitCode": 0
+            }
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Run command",
+          "tool": {
+            "id": "gone",
+            "revision": 1,
+            "category": "tool",
+            "name": "Run command",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "command",
+            "commandRun": true,
+            "command": "cat old.log",
+            "shell": "bash",
+            "output": {
+              "lines": 12,
+              "bytes": 800,
+              "exitCode": 0
+            }
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Connected tool: deploy",
+          "tool": {
+            "id": "facts",
+            "revision": 1,
+            "category": "tool",
+            "name": "Connected tool: deploy",
+            "status": "complete",
+            "facts": [
+              {
+                "label": "Environment",
+                "value": "preview"
+              },
+              {
+                "label": "Branch",
+                "value": "fix/window-size"
+              }
+            ],
+            "sources": [],
+            "agents": [],
+            "detail": "Deploys the preview of this branch.",
+            "waitMs": 4200,
+            "elapsedMs": 9000
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Connected tool: ping",
+          "tool": {
+            "id": "nothing",
+            "revision": 1,
+            "category": "tool",
+            "name": "Connected tool: ping",
+            "status": "complete",
+            "facts": [],
+            "sources": [],
+            "agents": []
+          }
+        }
+      ],
+      "durationMs": 60000
+    },
+    "finished": {
+      "id": "finished",
+      "role": "assistant",
+      "status": "complete",
+      "runId": "run-finished",
+      "createdAt": "2026-12-22T14:56:10.000Z",
+      "settings": {
+        "provider": "claude",
+        "model": "opus",
+        "reasoning": "high",
+        "instructions": "",
+        "connectionId": "c1"
+      },
+      "modelName": "Opus 5.5",
+      "blocks": [
+        {
+          "type": "markdown",
+          "text": "Done."
+        }
+      ],
+      "durationMs": 184300,
+      "usage": {
+        "revision": 3,
+        "input": 182430,
+        "output": 9210,
+        "cachedInput": 171002,
+        "reasoningOutput": 3010,
+        "costUsd": 1.234567,
+        "scope": "reply",
+        "model": "claude-opus-5-5"
+      },
+      "plan": {
+        "revision": 4,
+        "explanation": "Keep the window’s size, then check it.",
+        "steps": [
+          {
+            "id": "s1",
+            "title": "Read how the size is kept",
+            "status": "complete"
+          },
+          {
+            "id": "s2",
+            "title": "Keep it as it changes",
+            "status": "complete"
+          },
+          {
+            "id": "s3",
+            "title": "Check it on a second display",
+            "status": "running"
+          }
+        ]
+      },
+      "fileChanges": {
+        "revision": 7,
+        "edits": [
+          {
+            "id": "e1",
+            "files": [
+              {
+                "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts",
+                "kind": "modified",
+                "hunks": [
+                  {
+                    "oldStart": 14,
+                    "oldLines": 5,
+                    "newStart": 14,
+                    "newLines": 6,
+                    "lines": [
+                      " export function open(window: Window) {",
+                      "-  const size = [1200, 720];",
+                      "+  const size = saved(window) ?? [1200, 720];",
+                      "+  window.minimum = [640, 480];",
+                      "   window.resize(size);",
+                      "   window.show();",
+                      " }"
+                    ]
+                  },
+                  {
+                    "oldStart": 92,
+                    "oldLines": 4,
+                    "newStart": 93,
+                    "newLines": 3,
+                    "lines": [
+                      " function close() {",
+                      "-  // Nothing is kept.",
+                      "   return true;",
+                      " }"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "e2",
+            "files": [
+              {
+                "path": "C:\\Users\\me\\Projects\\studio\\src\\saved.ts",
+                "kind": "added",
+                "hunks": [
+                  {
+                    "oldStart": 0,
+                    "oldLines": 0,
+                    "newStart": 1,
+                    "newLines": 2,
+                    "lines": [
+                      "+export const saved = () => undefined;",
+                      "+"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "e3",
+            "files": [
+              {
+                "path": "C:\\Users\\me\\Projects\\studio\\src\\old-size.ts",
+                "kind": "deleted"
+              }
+            ]
+          },
+          {
+            "id": "e4",
+            "files": [
+              {
+                "path": "C:\\Users\\me\\Projects\\studio\\docs\\WINDOW.md",
+                "kind": "renamed",
+                "hunks": [],
+                "previousPath": "C:\\Users\\me\\Projects\\studio\\docs\\SIZE.md"
+              }
+            ]
+          },
+          {
+            "id": "a",
+            "files": [
+              {
+                "path": "C:\\Users\\me\\Projects\\studio\\tests\\a.test.ts",
+                "kind": "modified",
+                "hunks": [
+                  {
+                    "oldStart": 14,
+                    "oldLines": 5,
+                    "newStart": 14,
+                    "newLines": 6,
+                    "lines": [
+                      " export function open(window: Window) {",
+                      "-  const size = [1200, 720];",
+                      "+  const size = saved(window) ?? [1200, 720];",
+                      "+  window.minimum = [640, 480];",
+                      "   window.resize(size);",
+                      "   window.show();",
+                      " }"
+                    ]
+                  },
+                  {
+                    "oldStart": 92,
+                    "oldLines": 4,
+                    "newStart": 93,
+                    "newLines": 3,
+                    "lines": [
+                      " function close() {",
+                      "-  // Nothing is kept.",
+                      "   return true;",
+                      " }"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "b",
+            "files": [
+              {
+                "path": "C:\\Users\\me\\Projects\\studio\\tests\\b.test.ts",
+                "kind": "modified",
+                "hunks": [
+                  {
+                    "oldStart": 14,
+                    "oldLines": 5,
+                    "newStart": 14,
+                    "newLines": 6,
+                    "lines": [
+                      " export function open(window: Window) {",
+                      "-  const size = [1200, 720];",
+                      "+  const size = saved(window) ?? [1200, 720];",
+                      "+  window.minimum = [640, 480];",
+                      "   window.resize(size);",
+                      "   window.show();",
+                      " }"
+                    ]
+                  },
+                  {
+                    "oldStart": 92,
+                    "oldLines": 4,
+                    "newStart": 93,
+                    "newLines": 3,
+                    "lines": [
+                      " function close() {",
+                      "-  // Nothing is kept.",
+                      "   return true;",
+                      " }"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "c",
+            "files": [
+              {
+                "path": "C:\\Users\\me\\Projects\\studio\\tests\\c.test.ts",
+                "kind": "modified",
+                "hunks": [
+                  {
+                    "oldStart": 14,
+                    "oldLines": 5,
+                    "newStart": 14,
+                    "newLines": 6,
+                    "lines": [
+                      " export function open(window: Window) {",
+                      "-  const size = [1200, 720];",
+                      "+  const size = saved(window) ?? [1200, 720];",
+                      "+  window.minimum = [640, 480];",
+                      "   window.resize(size);",
+                      "   window.show();",
+                      " }"
+                    ]
+                  },
+                  {
+                    "oldStart": 92,
+                    "oldLines": 4,
+                    "newStart": 93,
+                    "newLines": 3,
+                    "lines": [
+                      " function close() {",
+                      "-  // Nothing is kept.",
+                      "   return true;",
+                      " }"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "m1",
+            "files": [
+              {
+                "path": "C:\\Users\\me\\.claude\\projects\\C--work-studio\\memory\\window-size.md",
+                "kind": "modified",
+                "hunks": [
+                  {
+                    "oldStart": 14,
+                    "oldLines": 5,
+                    "newStart": 14,
+                    "newLines": 6,
+                    "lines": [
+                      " export function open(window: Window) {",
+                      "-  const size = [1200, 720];",
+                      "+  const size = saved(window) ?? [1200, 720];",
+                      "+  window.minimum = [640, 480];",
+                      "   window.resize(size);",
+                      "   window.show();",
+                      " }"
+                    ]
+                  },
+                  {
+                    "oldStart": 92,
+                    "oldLines": 4,
+                    "newStart": 93,
+                    "newLines": 3,
+                    "lines": [
+                      " function close() {",
+                      "-  // Nothing is kept.",
+                      "   return true;",
+                      " }"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "older": {
+      "id": "older",
+      "role": "assistant",
+      "status": "error",
+      "runId": "run-older",
+      "createdAt": "2026-12-22T14:56:10.000Z",
+      "settings": {
+        "provider": "claude",
+        "model": "opus",
+        "reasoning": "high",
+        "instructions": "",
+        "connectionId": "c1"
+      },
+      "modelName": "Opus 5.5",
+      "blocks": [
+        {
+          "type": "markdown",
+          "text": "Done."
+        }
+      ],
+      "error": "The CLI ended."
+    },
+    "working": {
+      "id": "working",
+      "role": "assistant",
+      "status": "running",
+      "runId": "run-working",
+      "createdAt": "2026-12-22T14:56:10.000Z",
+      "settings": {
+        "provider": "claude",
+        "model": "opus",
+        "reasoning": "high",
+        "instructions": "",
+        "connectionId": "c1"
+      },
+      "modelName": "Opus 5.5",
+      "blocks": [
+        {
+          "type": "activity",
+          "text": "Sub-agents",
+          "tool": {
+            "id": "claude:agents",
+            "revision": 4,
+            "category": "agent",
+            "name": "Sub-agents",
+            "status": "running",
+            "facts": [],
+            "sources": [],
+            "agents": [
+              {
+                "id": "reader",
+                "name": "Read the window code",
+                "status": "running",
+                "task": "Read src/window.ts and say how it keeps the size of the window between two starts of the app.",
+                "startMs": 1000
+              },
+              {
+                "id": "tests",
+                "name": "Run the browser tests",
+                "status": "running",
+                "parentId": "reader",
+                "background": true
+              },
+              {
+                "id": "docs",
+                "name": "Check the docs",
+                "status": "complete",
+                "task": "Look for what the docs say of it."
+              }
+            ]
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Read",
+          "tool": {
+            "id": "w1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Read",
+            "status": "running",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "read",
+            "path": "C:\\Users\\me\\Projects\\studio\\src\\window.ts",
+            "parentId": "reader"
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Run command",
+          "tool": {
+            "id": "serve1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Run command",
+            "status": "running",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "command",
+            "commandRun": true,
+            "command": "npm run dev",
+            "shell": "bash",
+            "background": true,
+            "detail": "Start the dev server",
+            "elapsedMs": 40000
+          }
+        },
+        {
+          "type": "activity",
+          "text": "Monitor",
+          "tool": {
+            "id": "watch1",
+            "revision": 1,
+            "category": "tool",
+            "name": "Monitor",
+            "status": "running",
+            "facts": [],
+            "sources": [],
+            "agents": [],
+            "operation": "monitor",
+            "background": true,
+            "elapsedMs": 3900000
+          }
+        },
+        {
+          "type": "markdown",
+          "text": "Done."
+        }
+      ],
+      "plan": {
+        "revision": 2,
+        "steps": [
+          {
+            "id": "s0",
+            "title": "Step 1 of the work",
+            "status": "complete"
+          },
+          {
+            "id": "s1",
+            "title": "Step 2 of the work",
+            "status": "running",
+            "activeForm": "Keeping the size of the window as it changes"
+          },
+          {
+            "id": "s2",
+            "title": "Step 3 of the work",
+            "status": "pending"
+          }
+        ]
+      },
+      "nativeWorkflows": {
+        "revision": 5,
+        "runs": [
+          {
+            "id": "f1",
+            "taskId": "t",
+            "runId": "r",
+            "name": "Review the change",
+            "status": "running",
+            "description": "Three reviewers read the change, then one sums it up.",
+            "scriptPath": "C:\\Users\\me\\review.js",
+            "error": "",
+            "phases": [
+              {
+                "index": 1,
+                "title": "Review"
+              },
+              {
+                "index": 2,
+                "title": "Sum up"
+              }
+            ],
+            "agents": [
+              {
+                "index": 1,
+                "id": "n1",
+                "label": "Correctness",
+                "phaseIndex": 1,
+                "model": "claude-sonnet-5-5",
+                "status": "complete",
+                "tokens": 48210,
+                "durationMs": 91000,
+                "result": "Two findings:\n- the size is read too early\n- nothing checks it"
+              },
+              {
+                "index": 2,
+                "id": "n2",
+                "label": "Tests",
+                "phaseIndex": 1,
+                "model": "claude-sonnet-5-5",
+                "status": "running",
+                "tokens": 1200,
+                "durationMs": null,
+                "result": ""
+              },
+              {
+                "index": 3,
+                "id": "n3",
+                "label": "",
+                "phaseIndex": 9,
+                "model": "",
+                "status": "pending",
+                "tokens": null,
+                "durationMs": null,
+                "result": ""
+              }
+            ],
+            "tokens": 49410,
+            "durationMs": 120400
+          }
+        ]
+      }
+    },
+    "compacted": {
+      "id": "compacted",
+      "role": "assistant",
+      "status": "complete",
+      "runId": "run-compacted",
+      "createdAt": "2026-12-22T14:56:10.000Z",
+      "settings": {
+        "provider": "claude",
+        "model": "opus",
+        "reasoning": "high",
+        "instructions": "",
+        "connectionId": "c1"
+      },
+      "modelName": "Opus 5.5",
+      "blocks": [],
+      "compact": true,
+      "durationMs": 41000,
+      "compactions": [
+        {
+          "id": "k",
+          "revision": 2,
+          "status": "complete",
+          "trigger": "manual",
+          "preTokens": 371204,
+          "usageRevision": 1
+        }
+      ],
+      "usage": {
+        "revision": 2,
+        "contextInput": 70412
+      }
+    },
+    "compacting": {
+      "id": "compacting",
+      "role": "assistant",
+      "status": "running",
+      "runId": "run-compacting",
+      "createdAt": "2026-12-22T14:56:10.000Z",
+      "settings": {
+        "provider": "claude",
+        "model": "opus",
+        "reasoning": "high",
+        "instructions": "",
+        "connectionId": "c1"
+      },
+      "modelName": "Opus 5.5",
+      "blocks": [],
+      "compact": true,
+      "compactions": [
+        {
+          "id": "k",
+          "revision": 2,
+          "status": "running",
+          "trigger": "manual",
+          "preTokens": 371204,
+          "usageRevision": 1
+        }
+      ]
+    },
+    "idled": {
+      "id": "idled",
+      "role": "assistant",
+      "status": "complete",
+      "runId": "run-idled",
+      "createdAt": "2026-12-22T14:56:10.000Z",
+      "settings": {
+        "provider": "claude",
+        "model": "opus",
+        "reasoning": "high",
+        "instructions": "",
+        "connectionId": "c1"
+      },
+      "modelName": "Opus 5.5",
+      "blocks": [],
+      "compact": true,
+      "idleCompact": true,
+      "durationMs": 41000,
+      "compactions": [
+        {
+          "id": "k",
+          "revision": 2,
+          "status": "complete",
+          "trigger": "manual",
+          "preTokens": 371204,
+          "usageRevision": 1
+        }
+      ],
+      "usage": {
+        "revision": 2,
+        "contextInput": 70412
+      }
+    },
+    "uncompacted": {
+      "id": "uncompacted",
+      "role": "assistant",
+      "status": "error",
+      "runId": "run-uncompacted",
+      "createdAt": "2026-12-22T14:56:10.000Z",
+      "settings": {
+        "provider": "claude",
+        "model": "opus",
+        "reasoning": "high",
+        "instructions": "",
+        "connectionId": "c1"
+      },
+      "modelName": "Opus 5.5",
+      "blocks": [],
+      "compact": true,
+      "error": "Not enough messages to compact."
+    }
+  },
+  "outputs": {
+    "file": {
+      "version": 1,
+      "toolId": "t",
+      "truncated": false,
+      "stdout": {
+        "text": "import { saved } from \"./saved\";\n\nexport function open(window: Window) {\n  const size = saved(window) ?? [1200, 720];\n\twindow.resize(size); // as it was left\n  window.show();\n}\n\nimport { saved } from \"./saved\";\n\nexport function open(window: Window) {\n  const size = saved(window) ?? [1200, 720];\n\twindow.resize(size); // as it was left\n  window.show();\n}\n\nimport { saved } from \"./saved\";\n\nexport function open(window: Window) {\n  const size = saved(window) ?? [1200, 720];\n\twindow.resize(size); // as it was left\n  window.show();\n}\n\nimport { saved } from \"./saved\";\n\nexport function open(window: Window) {\n  const size = saved(window) ?? [1200, 720];\n\twindow.resize(size); // as it was left\n  window.show();\n}\n\nimport { saved } from \"./saved\";\n\nexport function open(window: Window) {\n  const size = saved(window) ?? [1200, 720];\n\twindow.resize(size); // as it was left\n  window.show();\n}\n",
+        "bytes": 889,
+        "complete": true
+      },
+      "stderr": {
+        "text": "",
+        "bytes": 0,
+        "complete": true
+      },
+      "images": [],
+      "imagesOmitted": 0,
+      "startLine": 1
+    },
+    "tests": {
+      "version": 1,
+      "toolId": "t",
+      "truncated": false,
+      "stdout": {
+        "text": " ok 1 src/window.test.ts > opens as it was left (0 ms)\n ok 2 src/window.test.ts > opens as it was left (7 ms)\n ok 3 src/window.test.ts > opens as it was left (14 ms)\n ok 4 src/window.test.ts > opens as it was left (21 ms)\n ok 5 src/window.test.ts > opens as it was left (5 ms)\n ok 6 src/window.test.ts > opens as it was left (12 ms)\n ok 7 src/window.test.ts > opens as it was left (19 ms)\n ok 8 src/window.test.ts > opens as it was left (3 ms)\n ok 9 src/window.test.ts > opens as it was left (10 ms)\n ok 10 src/window.test.ts > opens as it was left (17 ms)\n ok 11 src/window.test.ts > opens as it was left (1 ms)\n ok 12 src/window.test.ts > opens as it was left (8 ms)\n ok 13 src/window.test.ts > opens as it was left (15 ms)\n ok 14 src/window.test.ts > opens as it was left (22 ms)\n ok 15 src/window.test.ts > opens as it was left (6 ms)\n ok 16 src/window.test.ts > opens as it was left (13 ms)\n ok 17 src/window.test.ts > opens as it was left (20 ms)\n ok 18 src/window.test.ts > opens as it was left (4 ms)\n ok 19 src/window.test.ts > opens as it was left (11 ms)\n ok 20 src/window.test.ts > opens as it was left (18 ms)\n ok 21 src/window.test.ts > opens as it was left (2 ms)\n ok 22 src/window.test.ts > opens as it was left (9 ms)\n ok 23 src/window.test.ts > opens as it was left (16 ms)\n ok 24 src/window.test.ts > opens as it was left (0 ms)\n ok 25 src/window.test.ts > opens as it was left (7 ms)\n ok 26 src/window.test.ts > opens as it was left (14 ms)\n ok 27 src/window.test.ts > opens as it was left (21 ms)\n ok 28 src/window.test.ts > opens as it was left (5 ms)\n ok 29 src/window.test.ts > opens as it was left (12 ms)\n ok 30 src/window.test.ts > opens as it was left (19 ms)\n",
+        "bytes": 1688,
+        "complete": true
+      },
+      "stderr": {
+        "text": "",
+        "bytes": 0,
+        "complete": true
+      },
+      "images": [],
+      "imagesOmitted": 0
+    },
+    "broken": {
+      "version": 1,
+      "toolId": "t",
+      "truncated": false,
+      "stdout": {
+        "text": "   Compiling studio v2.0.0\n",
+        "bytes": 27,
+        "complete": true
+      },
+      "stderr": {
+        "text": "error[E0425]: cannot find value `size` in this scope\n  --> src/window.rs:14:9\n   |\n14 |         size\n   |         ^^^^ not found in this scope\n",
+        "bytes": 143,
+        "complete": true
+      },
+      "images": [],
+      "imagesOmitted": 0
+    },
+    "mcp": {
+      "version": 1,
+      "toolId": "t",
+      "truncated": false,
+      "stdout": {
+        "text": "[{\"id\":\"STU-31\",\"title\":\"Keep the window’s size\"}]",
+        "bytes": 52,
+        "complete": true
+      },
+      "stderr": {
+        "text": "",
+        "bytes": 0,
+        "complete": true
+      },
+      "images": [],
+      "imagesOmitted": 0
+    },
+    "shot": {
+      "version": 1,
+      "toolId": "t",
+      "truncated": false,
+      "stdout": {
+        "text": "",
+        "bytes": 0,
+        "complete": true
+      },
+      "stderr": {
+        "text": "",
+        "bytes": 0,
+        "complete": true
+      },
+      "images": [],
+      "imagesOmitted": 1
+    },
+    "partial": {
+      "version": 1,
+      "toolId": "t",
+      "truncated": true,
+      "stdout": {
+        "text": "Dec 22 14:00:01 studio kernel: up\nDec 22 14:00:02 studio systemd: started",
+        "bytes": 9400000,
+        "complete": false
+      },
+      "stderr": {
+        "text": "",
+        "bytes": 0,
+        "complete": true
+      },
+      "images": [],
+      "imagesOmitted": 0
+    },
+    "gone": {
+      "error": "That computer is offline."
+    },
+    "reading": {
+      "version": 1,
+      "toolId": "t",
+      "truncated": false,
+      "stdout": {
+        "text": "twelve lines",
+        "bytes": 12,
+        "complete": true
+      },
+      "stderr": {
+        "text": "",
+        "bytes": 0,
+        "complete": true
+      },
+      "images": [],
+      "imagesOmitted": 0
+    },
+    "test1": {
+      "version": 1,
+      "toolId": "t",
+      "truncated": false,
+      "stdout": {
+        "text": " FAIL  src/window.test.ts > opens as it was left\nExpected [800, 600], received [1200, 720]\n",
+        "bytes": 91,
+        "complete": true
+      },
+      "stderr": {
+        "text": "",
+        "bytes": 0,
+        "complete": true
+      },
+      "images": [],
+      "imagesOmitted": 0
+    },
+    "test2": {
+      "version": 1,
+      "toolId": "t",
+      "truncated": false,
+      "stdout": {
+        "text": " ok 1 src/window.test.ts > opens as it was left (0 ms)\n ok 2 src/window.test.ts > opens as it was left (7 ms)\n ok 3 src/window.test.ts > opens as it was left (14 ms)\n ok 4 src/window.test.ts > opens as it was left (21 ms)\n ok 5 src/window.test.ts > opens as it was left (5 ms)\n ok 6 src/window.test.ts > opens as it was left (12 ms)\n ok 7 src/window.test.ts > opens as it was left (19 ms)\n ok 8 src/window.test.ts > opens as it was left (3 ms)\n ok 9 src/window.test.ts > opens as it was left (10 ms)\n ok 10 src/window.test.ts > opens as it was left (17 ms)\n ok 11 src/window.test.ts > opens as it was left (1 ms)\n ok 12 src/window.test.ts > opens as it was left (8 ms)\n ok 13 src/window.test.ts > opens as it was left (15 ms)\n ok 14 src/window.test.ts > opens as it was left (22 ms)\n ok 15 src/window.test.ts > opens as it was left (6 ms)\n ok 16 src/window.test.ts > opens as it was left (13 ms)\n ok 17 src/window.test.ts > opens as it was left (20 ms)\n ok 18 src/window.test.ts > opens as it was left (4 ms)\n ok 19 src/window.test.ts > opens as it was left (11 ms)\n ok 20 src/window.test.ts > opens as it was left (18 ms)\n ok 21 src/window.test.ts > opens as it was left (2 ms)\n ok 22 src/window.test.ts > opens as it was left (9 ms)\n ok 23 src/window.test.ts > opens as it was left (16 ms)\n ok 24 src/window.test.ts > opens as it was left (0 ms)\n ok 25 src/window.test.ts > opens as it was left (7 ms)\n ok 26 src/window.test.ts > opens as it was left (14 ms)\n ok 27 src/window.test.ts > opens as it was left (21 ms)\n ok 28 src/window.test.ts > opens as it was left (5 ms)\n ok 29 src/window.test.ts > opens as it was left (12 ms)\n ok 30 src/window.test.ts > opens as it was left (19 ms)",
+        "bytes": 1687,
+        "complete": true
+      },
+      "stderr": {
+        "text": "",
+        "bytes": 0,
+        "complete": true
+      },
+      "images": [],
+      "imagesOmitted": 0
+    },
+    "git1": {
+      "version": 1,
+      "toolId": "t",
+      "truncated": false,
+      "stdout": {
+        "text": " src/window.ts | 5 +++--\n 1 file changed",
+        "bytes": 40,
+        "complete": true
+      },
+      "stderr": {
+        "text": "",
+        "bytes": 0,
+        "complete": true
+      },
+      "images": [],
+      "imagesOmitted": 0
+    }
+  }
+}

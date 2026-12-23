@@ -1,0 +1,970 @@
+{
+ "sidebar-foot": {
+  "app": "sidebar",
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {
+   "sidebarMotion": false
+  },
+  "whole": true,
+  "size": [
+   260,
+   720
+  ],
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "resources-meters": ".resource-tracker, .resource-compact",
+   "resources-button": ".resource-button",
+   "reservations-gauge": ".pc-button",
+   "costs": ".costs-button",
+   "connections": ".connections-button",
+   "settings": ".settings-button",
+   "shut-down": ".shutdown-toggle"
+  },
+  "shots": {
+   "rest": [
+    [
+     "away"
+    ]
+   ],
+   "gauge": [
+    [
+     "hover",
+     "reservations-gauge"
+    ]
+   ],
+   "meters": [
+    [
+     "hover",
+     "resources-meters"
+    ]
+   ],
+   "open": [
+    [
+     "click",
+     "costs"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "on": [
+    [
+     "click",
+     "shut-down"
+    ],
+    [
+     "away"
+    ]
+   ]
+  }
+ },
+ "sidebar-foot-bars": {
+  "app": "sidebar",
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {
+   "sidebarMotion": false,
+   "resourceMeters": "bars"
+  },
+  "whole": true,
+  "size": [
+   260,
+   720
+  ],
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "resources-meters": ".resource-tracker, .resource-compact",
+   "resources-button": ".resource-button",
+   "reservations-gauge": ".pc-button",
+   "costs": ".costs-button",
+   "connections": ".connections-button",
+   "settings": ".settings-button",
+   "shut-down": ".shutdown-toggle"
+  },
+  "shots": {
+   "rest": [
+    [
+     "away"
+    ]
+   ],
+   "meters": [
+    [
+     "hover",
+     "resources-meters"
+    ]
+   ]
+  }
+ },
+ "sidebar-foot-button": {
+  "app": "sidebar",
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {
+   "sidebarMotion": false,
+   "resourceMeters": "button"
+  },
+  "whole": true,
+  "size": [
+   260,
+   720
+  ],
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "resources-meters": ".resource-tracker, .resource-compact",
+   "resources-button": ".resource-button",
+   "reservations-gauge": ".pc-button",
+   "costs": ".costs-button",
+   "connections": ".connections-button",
+   "settings": ".settings-button",
+   "shut-down": ".shutdown-toggle"
+  },
+  "shots": {
+   "rest": [
+    [
+     "away"
+    ]
+   ]
+  }
+ },
+ "sidebar-measuring": {
+  "app": "sidebar-measuring",
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {
+   "sidebarMotion": false
+  },
+  "whole": true,
+  "size": [
+   260,
+   720
+  ],
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "resources-meters": ".resource-tracker, .resource-compact",
+   "resources-button": ".resource-button",
+   "reservations-gauge": ".pc-button",
+   "costs": ".costs-button",
+   "connections": ".connections-button",
+   "settings": ".settings-button",
+   "shut-down": ".shutdown-toggle",
+   "chat:00000000-0000-4000-8000-000000000001": "[data-conversation=\"00000000-0000-4000-8000-000000000001\"]",
+   "chat:00000000-0000-4000-8000-000000000002": "[data-conversation=\"00000000-0000-4000-8000-000000000002\"]",
+   "chat:00000000-0000-4000-8000-000000000003": "[data-conversation=\"00000000-0000-4000-8000-000000000003\"]",
+   "chat:00000000-0000-4000-8000-000000000004": "[data-conversation=\"00000000-0000-4000-8000-000000000004\"]",
+   "chat:00000000-0000-4000-8000-000000000005": "[data-conversation=\"00000000-0000-4000-8000-000000000005\"]",
+   "chat:00000000-0000-4000-8000-000000000006": "[data-conversation=\"00000000-0000-4000-8000-000000000006\"]",
+   "chat:00000000-0000-4000-8000-000000000007": "[data-conversation=\"00000000-0000-4000-8000-000000000007\"]",
+   "chat:00000000-0000-4000-8000-000000000008": "[data-conversation=\"00000000-0000-4000-8000-000000000008\"]",
+   "chat:00000000-0000-4000-8000-000000000009": "[data-conversation=\"00000000-0000-4000-8000-000000000009\"]",
+   "chat:00000000-0000-4000-8000-000000000010": "[data-conversation=\"00000000-0000-4000-8000-000000000010\"]"
+  },
+  "shots": {
+   "rest": [
+    [
+     "away"
+    ]
+   ],
+   "gauge": [
+    [
+     "hover",
+     "reservations-gauge"
+    ]
+   ]
+  }
+ },
+ "sidebar-narrow": {
+  "app": "sidebar-narrow",
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {
+   "sidebarMotion": false
+  },
+  "whole": true,
+  "size": [
+   260,
+   720
+  ],
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "resources-meters": ".resource-tracker, .resource-compact",
+   "resources-button": ".resource-button",
+   "reservations-gauge": ".pc-button",
+   "costs": ".costs-button",
+   "connections": ".connections-button",
+   "settings": ".settings-button",
+   "shut-down": ".shutdown-toggle",
+   "chat:00000000-0000-4000-8000-000000000001": "[data-conversation=\"00000000-0000-4000-8000-000000000001\"]",
+   "chat:00000000-0000-4000-8000-000000000002": "[data-conversation=\"00000000-0000-4000-8000-000000000002\"]",
+   "chat:00000000-0000-4000-8000-000000000003": "[data-conversation=\"00000000-0000-4000-8000-000000000003\"]"
+  },
+  "shots": {
+   "rest": [
+    [
+     "away"
+    ]
+   ]
+  }
+ },
+ "sidebar-narrow-bars": {
+  "app": "sidebar-narrow",
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {
+   "sidebarMotion": false,
+   "resourceMeters": "bars",
+   "sizes": {
+    "interface": 17
+   }
+  },
+  "whole": true,
+  "size": [
+   260,
+   720
+  ],
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "resources-meters": ".resource-tracker, .resource-compact",
+   "resources-button": ".resource-button",
+   "reservations-gauge": ".pc-button",
+   "costs": ".costs-button",
+   "connections": ".connections-button",
+   "settings": ".settings-button",
+   "shut-down": ".shutdown-toggle",
+   "chat:00000000-0000-4000-8000-000000000001": "[data-conversation=\"00000000-0000-4000-8000-000000000001\"]",
+   "chat:00000000-0000-4000-8000-000000000002": "[data-conversation=\"00000000-0000-4000-8000-000000000002\"]",
+   "chat:00000000-0000-4000-8000-000000000003": "[data-conversation=\"00000000-0000-4000-8000-000000000003\"]"
+  },
+  "shots": {
+   "rest": [
+    [
+     "away"
+    ]
+   ]
+  }
+ },
+ "sidebar-empty": {
+  "app": "sidebar-empty",
+  "look": {
+   "sidebarMotion": false
+  },
+  "whole": true,
+  "size": [
+   260,
+   720
+  ],
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "tab-history": "#conversation-tab-history",
+   "mode-workflow": "#mode-workflow",
+   "new": ".sidebar-modes .icon-button",
+   "empty": ".conversation-section:not([hidden]) .sidebar-empty-state, .workflow-list .sidebar-empty-state"
+  },
+  "shots": {
+   "active": [
+    [
+     "away"
+    ]
+   ],
+   "history": [
+    [
+     "click",
+     "tab-history"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "workflow": [
+    [
+     "click",
+     "mode-workflow"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "search": [
+    [
+     "click",
+     "search"
+    ],
+    [
+     "type",
+     "x"
+    ],
+    [
+     "away"
+    ]
+   ]
+  }
+ },
+ "sidebar-work": {
+  "app": "sidebar-work",
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {
+   "sidebarMotion": false
+  },
+  "whole": true,
+  "size": [
+   260,
+   900
+  ],
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "mode-workflow": "#mode-workflow",
+   "run:00000000-0000-4000-8000-000000000305": ".running-workflows .conversation-row:nth-of-type(1) .conversation-item",
+   "draft:00000000-0000-4000-8000-000000000071": ".scratch-item"
+  },
+  "shots": {
+   "active": [
+    [
+     "away"
+    ]
+   ],
+   "workflow": [
+    [
+     "click",
+     "mode-workflow"
+    ],
+    [
+     "away"
+    ]
+   ]
+  }
+ },
+ "sidebar-large": {
+  "app": "sidebar",
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {
+   "sidebarMotion": false,
+   "sizes": {
+    "interface": 17
+   },
+   "corners": 1.5
+  },
+  "whole": true,
+  "size": [
+   300,
+   1560
+  ],
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat:00000000-0000-4000-8000-000000000001": "[data-conversation=\"00000000-0000-4000-8000-000000000001\"]",
+   "chat:00000000-0000-4000-8000-000000000002": "[data-conversation=\"00000000-0000-4000-8000-000000000002\"]",
+   "chat:00000000-0000-4000-8000-000000000003": "[data-conversation=\"00000000-0000-4000-8000-000000000003\"]",
+   "chat:00000000-0000-4000-8000-000000000004": "[data-conversation=\"00000000-0000-4000-8000-000000000004\"]",
+   "chat:00000000-0000-4000-8000-000000000005": "[data-conversation=\"00000000-0000-4000-8000-000000000005\"]",
+   "chat:00000000-0000-4000-8000-000000000006": "[data-conversation=\"00000000-0000-4000-8000-000000000006\"]",
+   "chat:00000000-0000-4000-8000-000000000007": "[data-conversation=\"00000000-0000-4000-8000-000000000007\"]",
+   "chat:00000000-0000-4000-8000-000000000008": "[data-conversation=\"00000000-0000-4000-8000-000000000008\"]",
+   "chat:00000000-0000-4000-8000-000000000009": "[data-conversation=\"00000000-0000-4000-8000-000000000009\"]",
+   "chat:00000000-0000-4000-8000-000000000010": "[data-conversation=\"00000000-0000-4000-8000-000000000010\"]",
+   "chat:00000000-0000-4000-8000-000000000013": "[data-conversation=\"00000000-0000-4000-8000-000000000013\"]",
+   "chat:00000000-0000-4000-8000-000000000014": "[data-conversation=\"00000000-0000-4000-8000-000000000014\"]",
+   "chat:00000000-0000-4000-8000-000000000015": "[data-conversation=\"00000000-0000-4000-8000-000000000015\"]",
+   "chat:00000000-0000-4000-8000-000000000016": "[data-conversation=\"00000000-0000-4000-8000-000000000016\"]",
+   "chat:00000000-0000-4000-8000-000000000017": "[data-conversation=\"00000000-0000-4000-8000-000000000017\"]",
+   "chat:00000000-0000-4000-8000-000000000020": "[data-conversation=\"00000000-0000-4000-8000-000000000020\"]",
+   "started:00000000-0000-4000-8000-000000000011": "[data-subchat=\"00000000-0000-4000-8000-000000000011\"]",
+   "title:Snoozed": "#snoozed-heading",
+   "title:Reset": "#reset-heading",
+   "title:Pinned": "#pinned-heading-active",
+   "section:active/00000000-0000-4000-8000-000000000101": ".computer-group-toggle[title=\"Desktop\"]",
+   "section:active/00000000-0000-4000-8000-000000000104": ".computer-group-toggle[title=\"Studio server\"]",
+   "card:00000000-0000-4000-8000-000000000031": ".snoozed-list .snoozed-chat",
+   "card:00000000-0000-4000-8000-000000000032": ".reset-chats .snoozed-chat"
+  },
+  "differs": [
+   {
+    "why": "1.x moves this icon towards its text as the interface's text grows",
+    "at": [
+     56,
+     1024,
+     24,
+     16
+    ]
+   }
+  ],
+  "shots": {
+   "rest": [
+    [
+     "away"
+    ]
+   ],
+   "nested": [
+    [
+     "hover",
+     "chat:00000000-0000-4000-8000-000000000010"
+    ]
+   ]
+  }
+ },
+ "sidebar-folded": {
+  "app": "sidebar",
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {
+   "sidebarMotion": false
+  },
+  "whole": true,
+  "size": [
+   260,
+   1360
+  ],
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat:00000000-0000-4000-8000-000000000001": "[data-conversation=\"00000000-0000-4000-8000-000000000001\"]",
+   "chat:00000000-0000-4000-8000-000000000002": "[data-conversation=\"00000000-0000-4000-8000-000000000002\"]",
+   "chat:00000000-0000-4000-8000-000000000014": "[data-conversation=\"00000000-0000-4000-8000-000000000014\"]",
+   "chat:00000000-0000-4000-8000-000000000016": "[data-conversation=\"00000000-0000-4000-8000-000000000016\"]",
+   "section:active/00000000-0000-4000-8000-000000000103": ".computer-group-toggle[title=\"WSL · Ubuntu\"]",
+   "section:active/00000000-0000-4000-8000-000000000104": ".computer-group-toggle[title=\"Studio server\"]",
+   "folder:active/00000000-0000-4000-8000-000000000101/00000000-0000-4000-8000-000000000101/00000000-0000-4000-8000-000000000102/00000000-0000-4000-8000-000000000102/C:\\Projects\\garden-planner": "#conversation-panel-active .folder-group-toggle[title*=\"garden-planner\"]"
+  },
+  "shots": {
+   "active": [
+    [
+     "click",
+     "section:active/00000000-0000-4000-8000-000000000104"
+    ],
+    [
+     "click",
+     "section:active/00000000-0000-4000-8000-000000000103"
+    ],
+    [
+     "click",
+     "folder:active/00000000-0000-4000-8000-000000000101/00000000-0000-4000-8000-000000000101/00000000-0000-4000-8000-000000000102/00000000-0000-4000-8000-000000000102/C:\\Projects\\garden-planner"
+    ],
+    [
+     "away"
+    ]
+   ]
+  }
+ },
+ "sidebar-folded-history": {
+  "app": "sidebar",
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {
+   "sidebarMotion": false
+  },
+  "whole": true,
+  "size": [
+   260,
+   900
+  ],
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat:00000000-0000-4000-8000-000000000043": "[data-conversation=\"00000000-0000-4000-8000-000000000043\"]",
+   "chat:00000000-0000-4000-8000-000000000044": "[data-conversation=\"00000000-0000-4000-8000-000000000044\"]",
+   "tab-history": "#conversation-tab-history",
+   "section:history/00000000-0000-4000-8000-000000000952": ".conversation-session:nth-child(2) .session-group-toggle"
+  },
+  "shots": {
+   "history": [
+    [
+     "click",
+     "tab-history"
+    ],
+    [
+     "click",
+     "section:history/00000000-0000-4000-8000-000000000952"
+    ],
+    [
+     "away"
+    ]
+   ]
+  }
+ },
+ "sidebar-menu": {
+  "app": "sidebar",
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {
+   "sidebarMotion": false
+  },
+  "whole": true,
+  "size": [
+   460,
+   1000
+  ],
+  "measures": {
+   "chat-menu": ".conversation-context-menu",
+   "started:00000000-0000-4000-8000-000000000011": "[data-subchat=\"00000000-0000-4000-8000-000000000011\"]",
+   "chat:00000000-0000-4000-8000-000000000005": "[data-conversation=\"00000000-0000-4000-8000-000000000005\"]",
+   "chat:00000000-0000-4000-8000-000000000007": "[data-conversation=\"00000000-0000-4000-8000-000000000007\"]",
+   "chat:00000000-0000-4000-8000-000000000016": "[data-conversation=\"00000000-0000-4000-8000-000000000016\"]"
+  },
+  "shots": {
+   "chat": [
+    [
+     "menu",
+     "chat:00000000-0000-4000-8000-000000000005"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "running": [
+    [
+     "menu",
+     "chat:00000000-0000-4000-8000-000000000007"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "pinned": [
+    [
+     "menu",
+     "chat:00000000-0000-4000-8000-000000000016"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "started": [
+    [
+     "menu",
+     "started:00000000-0000-4000-8000-000000000011"
+    ],
+    [
+     "away"
+    ]
+   ]
+  }
+ },
+ "sidebar-menu-history": {
+  "app": "sidebar",
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {
+   "sidebarMotion": false
+  },
+  "whole": true,
+  "size": [
+   460,
+   1100
+  ],
+  "measures": {
+   "chat-menu": ".conversation-context-menu",
+   "tab-history": "#conversation-tab-history",
+   "chat:00000000-0000-4000-8000-000000000041": "[data-conversation=\"00000000-0000-4000-8000-000000000041\"]"
+  },
+  "shots": {
+   "snoozed": [
+    [
+     "click",
+     "tab-history"
+    ],
+    [
+     "menu",
+     "chat:00000000-0000-4000-8000-000000000041"
+    ],
+    [
+     "away"
+    ]
+   ]
+  }
+ },
+ "sidebar-drag": {
+  "app": "sidebar",
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {
+   "sidebarMotion": false
+  },
+  "whole": true,
+  "size": [
+   260,
+   1360
+  ],
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat:00000000-0000-4000-8000-000000000001": "[data-conversation=\"00000000-0000-4000-8000-000000000001\"]",
+   "chat:00000000-0000-4000-8000-000000000002": "[data-conversation=\"00000000-0000-4000-8000-000000000002\"]",
+   "chat:00000000-0000-4000-8000-000000000003": "[data-conversation=\"00000000-0000-4000-8000-000000000003\"]",
+   "chat:00000000-0000-4000-8000-000000000005": "[data-conversation=\"00000000-0000-4000-8000-000000000005\"]",
+   "chat:00000000-0000-4000-8000-000000000007": "[data-conversation=\"00000000-0000-4000-8000-000000000007\"]",
+   "chat:00000000-0000-4000-8000-000000000008": "[data-conversation=\"00000000-0000-4000-8000-000000000008\"]",
+   "chat:00000000-0000-4000-8000-000000000010": "[data-conversation=\"00000000-0000-4000-8000-000000000010\"]",
+   "chat:00000000-0000-4000-8000-000000000013": "[data-conversation=\"00000000-0000-4000-8000-000000000013\"]",
+   "chat:00000000-0000-4000-8000-000000000016": "[data-conversation=\"00000000-0000-4000-8000-000000000016\"]"
+  },
+  "differs": [
+   {
+    "why": "what a drag moves lies on whole pixels of the display",
+    "at": [
+     32,
+     624,
+     16,
+     176
+    ]
+   }
+  ],
+  "shots": {
+   "chat": [
+    [
+     "press",
+     "chat:00000000-0000-4000-8000-000000000008"
+    ],
+    [
+     "hover",
+     "chat:00000000-0000-4000-8000-000000000003"
+    ]
+   ],
+   "down": [
+    [
+     "press",
+     "chat:00000000-0000-4000-8000-000000000001"
+    ],
+    [
+     "hover",
+     "chat:00000000-0000-4000-8000-000000000007"
+    ]
+   ]
+  }
+ },
+ "sidebar-delete": {
+  "app": "sidebar",
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {
+   "sidebarMotion": false
+  },
+  "whole": true,
+  "window": [
+   900,
+   1000
+  ],
+  "size": [
+   900,
+   1000
+  ],
+  "measures": {
+   "chat:00000000-0000-4000-8000-000000000002": "[data-conversation=\"00000000-0000-4000-8000-000000000002\"]",
+   "chat:00000000-0000-4000-8000-000000000010": "[data-conversation=\"00000000-0000-4000-8000-000000000010\"]",
+   "chat-menu": ".conversation-context-menu",
+   "delete-chat": ".modal",
+   "chat-menu/delete": ".conversation-context-menu .danger, .conversation-context-menu button:last-child"
+  },
+  "shots": {
+   "running": [
+    [
+     "menu",
+     "chat:00000000-0000-4000-8000-000000000002"
+    ],
+    [
+     "click",
+     "chat-menu/delete"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "along": [
+    [
+     "menu",
+     "chat:00000000-0000-4000-8000-000000000010"
+    ],
+    [
+     "click",
+     "chat-menu/delete"
+    ],
+    [
+     "away"
+    ]
+   ]
+  }
+ },
+ "sidebar-width": {
+  "app": "sidebar",
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {
+   "sidebarMotion": false
+  },
+  "whole": true,
+  "window": [
+   1200,
+   900
+  ],
+  "size": [
+   560,
+   900
+  ],
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat:00000000-0000-4000-8000-000000000001": "[data-conversation=\"00000000-0000-4000-8000-000000000001\"]",
+   "chat:00000000-0000-4000-8000-000000000002": "[data-conversation=\"00000000-0000-4000-8000-000000000002\"]",
+   "chat:00000000-0000-4000-8000-000000000003": "[data-conversation=\"00000000-0000-4000-8000-000000000003\"]",
+   "chat:00000000-0000-4000-8000-000000000004": "[data-conversation=\"00000000-0000-4000-8000-000000000004\"]",
+   "chat:00000000-0000-4000-8000-000000000005": "[data-conversation=\"00000000-0000-4000-8000-000000000005\"]",
+   "chat:00000000-0000-4000-8000-000000000006": "[data-conversation=\"00000000-0000-4000-8000-000000000006\"]",
+   "chat:00000000-0000-4000-8000-000000000007": "[data-conversation=\"00000000-0000-4000-8000-000000000007\"]",
+   "chat:00000000-0000-4000-8000-000000000008": "[data-conversation=\"00000000-0000-4000-8000-000000000008\"]",
+   "chat:00000000-0000-4000-8000-000000000016": "[data-conversation=\"00000000-0000-4000-8000-000000000016\"]",
+   "chat:00000000-0000-4000-8000-000000000017": "[data-conversation=\"00000000-0000-4000-8000-000000000017\"]",
+   "sidebar-resizer": ".sidebar-resizer"
+  },
+  "shots": {
+   "narrow": [
+    [
+     "click",
+     "sidebar-resizer"
+    ],
+    [
+     "away"
+    ],
+    [
+     "key",
+     "Home"
+    ]
+   ],
+   "wide": [
+    [
+     "click",
+     "sidebar-resizer"
+    ],
+    [
+     "away"
+    ],
+    [
+     "key",
+     "End"
+    ]
+   ]
+  }
+ },
+ "sidebar-pointed": {
+  "app": "sidebar",
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {
+   "sidebarMotion": false
+  },
+  "whole": true,
+  "size": [
+   260,
+   1360
+  ],
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat:00000000-0000-4000-8000-000000000001": "[data-conversation=\"00000000-0000-4000-8000-000000000001\"]",
+   "chat:00000000-0000-4000-8000-000000000002": "[data-conversation=\"00000000-0000-4000-8000-000000000002\"]",
+   "chat:00000000-0000-4000-8000-000000000003": "[data-conversation=\"00000000-0000-4000-8000-000000000003\"]",
+   "chat:00000000-0000-4000-8000-000000000004": "[data-conversation=\"00000000-0000-4000-8000-000000000004\"]",
+   "chat:00000000-0000-4000-8000-000000000005": "[data-conversation=\"00000000-0000-4000-8000-000000000005\"]",
+   "chat:00000000-0000-4000-8000-000000000006": "[data-conversation=\"00000000-0000-4000-8000-000000000006\"]",
+   "chat:00000000-0000-4000-8000-000000000007": "[data-conversation=\"00000000-0000-4000-8000-000000000007\"]",
+   "chat:00000000-0000-4000-8000-000000000008": "[data-conversation=\"00000000-0000-4000-8000-000000000008\"]",
+   "chat:00000000-0000-4000-8000-000000000009": "[data-conversation=\"00000000-0000-4000-8000-000000000009\"]",
+   "chat:00000000-0000-4000-8000-000000000010": "[data-conversation=\"00000000-0000-4000-8000-000000000010\"]",
+   "chat:00000000-0000-4000-8000-000000000013": "[data-conversation=\"00000000-0000-4000-8000-000000000013\"]",
+   "chat:00000000-0000-4000-8000-000000000014": "[data-conversation=\"00000000-0000-4000-8000-000000000014\"]",
+   "chat:00000000-0000-4000-8000-000000000015": "[data-conversation=\"00000000-0000-4000-8000-000000000015\"]",
+   "chat:00000000-0000-4000-8000-000000000016": "[data-conversation=\"00000000-0000-4000-8000-000000000016\"]",
+   "chat:00000000-0000-4000-8000-000000000017": "[data-conversation=\"00000000-0000-4000-8000-000000000017\"]",
+   "chat:00000000-0000-4000-8000-000000000020": "[data-conversation=\"00000000-0000-4000-8000-000000000020\"]",
+   "started:00000000-0000-4000-8000-000000000011": "[data-subchat=\"00000000-0000-4000-8000-000000000011\"]",
+   "mode-workflow": "#mode-workflow"
+  },
+  "shots": {
+   "row": [
+    [
+     "hover",
+     "chat:00000000-0000-4000-8000-000000000008"
+    ]
+   ],
+   "nested": [
+    [
+     "hover",
+     "chat:00000000-0000-4000-8000-000000000010"
+    ]
+   ],
+   "started": [
+    [
+     "hover",
+     "started:00000000-0000-4000-8000-000000000011"
+    ]
+   ],
+   "keyboard": [
+    [
+     "click",
+     "search"
+    ],
+    [
+     "key",
+     "Tab",
+     4
+    ]
+   ]
+  }
+ },
+ "sidebar-active": {
+  "app": "sidebar",
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {
+   "sidebarMotion": false
+  },
+  "whole": true,
+  "size": [
+   260,
+   1360
+  ],
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat:00000000-0000-4000-8000-000000000001": "[data-conversation=\"00000000-0000-4000-8000-000000000001\"]",
+   "chat:00000000-0000-4000-8000-000000000002": "[data-conversation=\"00000000-0000-4000-8000-000000000002\"]",
+   "chat:00000000-0000-4000-8000-000000000003": "[data-conversation=\"00000000-0000-4000-8000-000000000003\"]",
+   "chat:00000000-0000-4000-8000-000000000004": "[data-conversation=\"00000000-0000-4000-8000-000000000004\"]",
+   "chat:00000000-0000-4000-8000-000000000005": "[data-conversation=\"00000000-0000-4000-8000-000000000005\"]",
+   "chat:00000000-0000-4000-8000-000000000006": "[data-conversation=\"00000000-0000-4000-8000-000000000006\"]",
+   "chat:00000000-0000-4000-8000-000000000007": "[data-conversation=\"00000000-0000-4000-8000-000000000007\"]",
+   "chat:00000000-0000-4000-8000-000000000008": "[data-conversation=\"00000000-0000-4000-8000-000000000008\"]",
+   "chat:00000000-0000-4000-8000-000000000009": "[data-conversation=\"00000000-0000-4000-8000-000000000009\"]",
+   "chat:00000000-0000-4000-8000-000000000010": "[data-conversation=\"00000000-0000-4000-8000-000000000010\"]",
+   "chat:00000000-0000-4000-8000-000000000013": "[data-conversation=\"00000000-0000-4000-8000-000000000013\"]",
+   "chat:00000000-0000-4000-8000-000000000014": "[data-conversation=\"00000000-0000-4000-8000-000000000014\"]",
+   "chat:00000000-0000-4000-8000-000000000015": "[data-conversation=\"00000000-0000-4000-8000-000000000015\"]",
+   "chat:00000000-0000-4000-8000-000000000016": "[data-conversation=\"00000000-0000-4000-8000-000000000016\"]",
+   "chat:00000000-0000-4000-8000-000000000017": "[data-conversation=\"00000000-0000-4000-8000-000000000017\"]",
+   "chat:00000000-0000-4000-8000-000000000020": "[data-conversation=\"00000000-0000-4000-8000-000000000020\"]",
+   "started:00000000-0000-4000-8000-000000000011": "[data-subchat=\"00000000-0000-4000-8000-000000000011\"]"
+  },
+  "shots": {
+   "rest": [
+    [
+     "away"
+    ]
+   ]
+  }
+ },
+ "sidebar-history": {
+  "app": "sidebar",
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {
+   "sidebarMotion": false
+  },
+  "whole": true,
+  "size": [
+   260,
+   720
+  ],
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "tab-history": "#conversation-tab-history",
+   "chat:00000000-0000-4000-8000-000000000040": "[data-conversation=\"00000000-0000-4000-8000-000000000040\"]",
+   "chat:00000000-0000-4000-8000-000000000043": "[data-conversation=\"00000000-0000-4000-8000-000000000043\"]"
+  },
+  "shots": {
+   "rest": [
+    [
+     "click",
+     "tab-history"
+    ],
+    [
+     "away"
+    ]
+   ]
+  }
+ },
+ "sidebar-search": {
+  "app": "sidebar",
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {
+   "sidebarMotion": false
+  },
+  "whole": true,
+  "size": [
+   260,
+   720
+  ],
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat:00000000-0000-4000-8000-000000000009": "[data-conversation=\"00000000-0000-4000-8000-000000000009\"]"
+  },
+  "shots": {
+   "found": [
+    [
+     "click",
+     "search"
+    ],
+    [
+     "type",
+     "garden"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "none": [
+    [
+     "click",
+     "search"
+    ],
+    [
+     "type",
+     "zebra"
+    ],
+    [
+     "away"
+    ]
+   ]
+  }
+ }
+}

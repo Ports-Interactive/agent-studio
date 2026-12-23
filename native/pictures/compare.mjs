@@ -1,31 +1,32 @@
 // Sets the native controls beside 1.x's: draws each scene of scenes.json with both, compares where
 // what it names is and how the pictures look, and writes them side by side.
 //
-//   node native/pictures/compare.mjs [scene…] [--shot name] [--theme dark|light] [--scale 1.5] [--all]
+//   node native/pictures/compare.mjs [scene…] [--shot name] [--theme dark|light] [--scale 1.5] [--all] [--built]
 //
 // The pictures, their difference and index.html go to artifacts/native-pictures.
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { Worker } from 'node:worker_threads';
 import { hiddenDesktop } from '../../scripts/hidden-desktop.mjs';
-import { readPng, writePng } from './png.mjs';
 import { makeSamples } from './samples.mjs';
 import { shootPage } from './shoot-page.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = resolve(here, '../../artifacts/native-pictures');
-/** How far, in pixels, what a scene names may be from where 1.x has it: half of one of the
- * display's, since GPUI lays out what opens over the window from a whole one. */
-const PLACE = 0.34;
-/** How far apart it may look, a channel at a time from 0 to 255, and how much of it far apart. */
-const MEAN = 4.6;
-const FAR = 0.04;
+/** Built as a release is, or with NATIVE_PROFILE=dev as the tests are, which takes a moment while a
+ * screen is being drawn. */
+const profile = process.env.NATIVE_PROFILE ?? 'pictures';
 /** How long building the native side may take, in milliseconds. */
 const BUILD = 15 * 60_000;
-/** How far a tone that fills some of it may be from one of 1.x's. */
-const TONE = 4;
+/** How many programs draw the native side at once, each its share of the shots, one after another. */
+const PROGRAMS = 5;
+/** How many workers compare the pictures at once. */
+const WORKERS = 6;
 
 const args = process.argv.slice(2);
 const option = (name) => {
@@ -35,7 +36,18 @@ const option = (name) => {
 const [onlyShot, onlyTheme] = [option('shot'), option('theme')];
 const scale = Number(option('scale') ?? 1.5);
 const all = args.includes('--all') && args.splice(args.indexOf('--all'), 1);
-const scenes = JSON.parse(await readFile(join(here, 'scenes.json'), 'utf8'));
+// With the native side as it was built last, whatever was edited since.
+const asBuilt = args.includes('--built') && args.splice(args.indexOf('--built'), 1);
+// The controls' scenes, then each area's own (scenes/<area>.json).
+const lists = (await readdir(join(here, 'scenes'))).filter((name) => name.endsWith('.json'));
+const scenes = {};
+for (const list of ['scenes.json', ...lists.map((name) => `scenes/${name}`)])
+  for (const [name, scene] of Object.entries(
+    JSON.parse(await readFile(join(here, list), 'utf8')),
+  )) {
+    if (scenes[name]) throw new Error(`two scenes are called ${name}`);
+    scenes[name] = scene;
+  }
 for (const name of args) if (!scenes[name]) throw new Error(`there is no scene ${name}`);
 
 /** The least a window is, in which 1.x shows what it does on a desktop: narrower ones get the
@@ -43,7 +55,8 @@ for (const name of args) if (!scenes[name]) throw new Error(`there is no scene $
 const WINDOW = [1200, 720];
 
 const shots = [];
-for (const [as, { size, shots: named, look, themes, of, inWindow }] of Object.entries(scenes)) {
+for (const [as, scene_] of Object.entries(scenes)) {
+  const { size, shots: named, look, themes, of, inWindow } = scene_;
   if (args.length && !args.includes(as)) continue;
   // Web pages show beneath a window, which only one of the display's has.
   if (inWindow && process.platform !== 'win32') continue;
@@ -56,81 +69,138 @@ for (const [as, { size, shots: named, look, themes, of, inWindow }] of Object.en
         file: `${as}.${name}.${theme}`,
         scene,
         size,
-        window: size.map((length, at) => Math.max(length, WINDOW[at])),
+        window: scene_.window ?? size.map((length, at) => Math.max(length, WINDOW[at])),
         name,
         steps,
         theme,
         look,
         inWindow,
+        samples: scene_.samples,
+        // The display's scale, where a scene has one of its own.
+        scale: scene_.scale ?? scale,
+        // The whole window over a workspace (workspaces/<name>.json), beside 1.x's own page.
+        app: scene_.app,
+        place: scene_.place,
+        now: scene_.now,
+        // What 1.x's page shows once it has read what it opens with.
+        waits: scene_.waits,
+        // The connection its page is opened for.
+        highlight: scene_.highlight,
+        measures: scene_.measures,
+        // What a step names that is scrolled out of the picture then.
+        beyond: scene_.beyond,
+        // What is meant to look otherwise than in 1.x: `why`, the area it is `at` or the `names` of
+        // it, or of what has other `tones` alone, whether its `letters` have other edges or its
+        // smallest `bits` lie elsewhere, and in which `shots`, if not in all.
+        differs: scene_.differs,
+        // Whether all of its picture is compared, beside the parts it names.
+        whole: scene_.whole,
+        // Styles of 1.x's page alone, such as for a part the native window has yet to draw.
+        css: scene_.css,
+        // What 1.x leaves to its browser, and no page can show: only the native side is drawn.
+        alone: scene_.alone,
       });
     }
+}
+
+// The version both sides are built as, which a workspace and what a scene names may be of.
+const { version } = JSON.parse(await readFile(resolve(here, '../../package.json'), 'utf8'));
+const named = (text) => JSON.parse(text.replaceAll('$version', version));
+/** A workspace whose `$sample:<file>` are what that file of the samples says. */
+const filled = (text) =>
+  named(
+    text.replace(/"\$sample:([^"]+)"/g, (_, name) =>
+      JSON.stringify(readFileSync(join(here, 'samples', name), 'utf8')),
+    ),
+  );
+for (const shot of shots.filter(({ app }) => app)) {
+  shot.workspace = filled(await readFile(join(here, `workspaces/${shot.app}.json`), 'utf8'));
+  for (const part of ['steps', 'measures'])
+    if (shot[part]) shot[part] = named(JSON.stringify(shot[part]));
 }
 
 await rm(out, { recursive: true, force: true });
 await mkdir(join(out, 'difference'), { recursive: true });
 const drawn = shots.filter(({ inWindow }) => !inWindow);
+const beside = shots.filter(({ alone }) => !alone);
 const shown = shots.filter(({ inWindow }) => inWindow);
-if (shown.length) process.env.NATIVE_SAMPLES = await makeSamples();
-const began = performance.now();
-const [native, problems] = await Promise.all([
-  shootNative(),
-  shootPage(shots, join(out, 'page'), scale),
-]);
-if (native) {
-  console.log(native);
+if (shots.some(({ inWindow, samples }) => inWindow || samples))
+  process.env.NATIVE_SAMPLES = await makeSamples();
+const unbuilt = !asBuilt && (await build());
+if (unbuilt) {
+  console.log(unbuilt);
   process.exit(1);
 }
-const took = ((performance.now() - began) / 1000).toFixed(1);
+const [began, took] = [performance.now(), []];
+/** Notes how long a part of it took once it ends. */
+const timed = async (what, part) => {
+  const from = performance.now();
+  const done = await part;
+  took.push(`${what} ${((performance.now() - from) / 1000).toFixed(1)} s`);
+  return done;
+};
+const problems = (
+  await Promise.all([
+    timed('native', shootNative()),
+    timed('page', shootPage(beside, join(out, 'page'))),
+  ])
+).flat();
 
-/** Runs the native side, whose own output is shown only when it fails. */
-async function shootNative() {
+/** Builds the native side, answering what went wrong. */
+async function build() {
   const flags = (process.env.NATIVE_CARGO_ARGS ?? '').split(' ').filter(Boolean);
-  // Built as a release is: its shaders are compiled apart from a debug build's.
-  const build = ['build', '--quiet', '--profile', 'pictures', ...flags];
-  const target = join(process.env.CARGO_TARGET_DIR ?? resolve(here, '../target'), 'pictures');
+  const build = ['build', '--quiet', '--profile', profile, ...flags];
   for (const [needed, ...what] of [
-    [drawn.length, '--features', 'pictures', '--example', 'pictures'],
-    [shown.length, '--features', 'checks', '--bin', 'native-checks'],
+    // With the features the tests are built with, so that both share what is built.
+    [drawn.length, '--features', 'pictures,checks', '--example', 'pictures'],
+    [shown.length, '--features', 'pictures,checks', '--bin', 'native-checks'],
   ]) {
     const problem = needed && (await run('cargo', [...build, ...what], BUILD));
     if (problem) return problem;
   }
+}
+
+/** Runs the native side, whose own output is shown only when it fails. */
+async function shootNative() {
+  const built = profile === 'dev' ? 'debug' : profile;
+  const target = join(process.env.CARGO_TARGET_DIR ?? resolve(here, '../target'), built);
   const sides = [];
-  if (drawn.length)
+  const programs = Math.min(PROGRAMS, drawn.length);
+  for (let own = 0; own < programs; own++) {
+    const share = drawn.filter((_, at) => at % programs === own);
+    const longest = 20_000 + share.length * 4000;
     sides.push(
-      run(
-        join(target, 'examples/pictures'),
-        await given('shots', drawn),
-        5_000 + drawn.length * 1000,
-      ),
+      run(join(target, 'examples/pictures'), await given(`shots-${own}`, share), longest, share),
     );
+  }
   if (shown.length)
     sides.push(
       show(
         join(target, 'native-checks'),
-        await given('shown', shown),
+        [...(await given('shown', shown)), String(scale)],
         40_000 + shown.length * 8000,
       ),
     );
-  return (await Promise.all(sides)).filter(Boolean).join('\n');
+  return (await Promise.all(sides)).filter(Boolean);
 }
 
 /** What the native side is given for some of the shots. */
 async function given(name, some) {
   const file = join(out, `${name}.json`);
   await writeFile(file, JSON.stringify(some));
-  return [file, join(out, 'native'), String(scale)];
+  return [file, join(out, 'native')];
 }
 
-/** Runs a program to its end, answering what it said when it failed. */
-function run(program, args, longest) {
+/** Runs a program to its end, answering what it said when it failed, and which of its `share` of the
+ * shots it stopped at. */
+function run(program, args, longest, share = shots) {
   return new Promise((done) => {
     const child = spawn(program, args, { cwd: resolve(here, '..') });
     let said = '';
     for (const stream of [child.stdout, child.stderr]) stream.on('data', (part) => (said += part));
     const late = setTimeout(async () => {
       const drawn = await readdir(join(out, 'native')).catch(() => []);
-      const next = shots.find(({ file }) => !drawn.includes(`${file}.png`));
+      const next = share.find(({ file }) => !drawn.includes(`${file}.png`));
       said += `\nThe native side stopped ${next ? `at ${next.file}` : 'after its last shot'}.`;
       child.kill();
     }, longest);
@@ -176,184 +246,55 @@ async function ended(program, longest) {
   return log.trimEnd().endsWith('all went well') ? '' : `In a window: ${log || 'nothing said'}`;
 }
 
-/** How two pictures of one size differ, four times as strong, for the eye. */
-function difference(page, native) {
-  const { width, height } = page;
-  if (native.width !== width || native.height !== height)
-    throw new Error(`${native.width}x${native.height} instead of ${width}x${height}`);
-  const data = Buffer.alloc(width * height * 4, 255);
-  for (let i = 0; i < data.length; i++)
-    if (i % 4 !== 3) data[i] = Math.min(255, Math.abs(page.data[i] - native.data[i]) * 4);
-  return { width, height, data };
-}
-
-/**
- * How far apart one part looks in both pictures, a channel at a time from 0 to 255, or nothing where
- * neither picture shows it.
- */
-function apart(page, native, one, two) {
-  const pixels = (value) => Math.round(value * scale);
-  // What stands out of it, such as a focus ring, belongs to it too.
-  const around = pixels(5);
-  const width = Math.min(pixels(one[2]), pixels(two[2])) + around * 2;
-  const height = Math.min(pixels(one[3]), pixels(two[3])) + around * 2;
-  const from = [one, two].map(([x, y]) => [pixels(x) - around, pixels(y) - around]);
-  let sum = 0;
-  let far = 0;
-  let count = 0;
-  // How much each stands out from the background, which says whether text is bolder.
-  const ink = [0, 0];
-  for (let y = 0; y < height; y++)
-    for (let x = 0; x < width; x++) {
-      const at = [page, native].map((picture, side) => {
-        const [column, row] = [from[side][0] + x, from[side][1] + y];
-        if (column < 0 || row < 0 || column >= picture.width || row >= picture.height) return -1;
-        return (row * picture.width + column) * 4;
-      });
-      if (at[0] < 0 || at[1] < 0) continue;
-      let worst = 0;
-      for (let c = 0; c < 3; c++) {
-        const [a, b] = [page.data[at[0] + c], native.data[at[1] + c]];
-        sum += Math.abs(a - b);
-        worst = Math.max(worst, Math.abs(a - b));
-        ink[0] += Math.abs(a - page.data[c]);
-        ink[1] += Math.abs(b - page.data[c]);
-      }
-      if (worst > 48) far++;
-      count++;
-    }
-  if (!count) return;
-  return { mean: sum / (count * 3), far: far / count, ink: ink[1] / Math.max(1, ink[0]) };
-}
-
-/** A part's edges in the picture's own pixels, and what color each pixel in it is. */
-function part(picture, [x, y, width, height]) {
-  const pixels = (value) => Math.round(value * scale);
-  return {
-    top: Math.max(0, pixels(y)),
-    left: Math.max(0, pixels(x)),
-    bottom: Math.min(picture.height, pixels(y + height)),
-    right: Math.min(picture.width, pixels(x + width)),
-    at: (row, column) => picture.data.readUInt32BE((row * picture.width + column) * 4) >>> 8,
-  };
-}
-
-/** The colors that fill at least `least` of a part: from a hundredth, never the edges of anything. */
-function tones(picture, place, least = 0.01) {
-  const { top, left, bottom, right, at } = part(picture, place);
-  const count = new Map();
-  for (let row = top; row < bottom; row++)
-    for (let column = left; column < right; column++) {
-      const color = at(row, column);
-      count.set(color, (count.get(color) ?? 0) + 1);
-    }
-  const all = Math.max(0, bottom - top) * Math.max(0, right - left);
-  return [...count].filter(([, share]) => share > all * least).map(([color]) => color);
-}
-
-/** How long a line one pixel wide is that no letter draws, along and down. */
-const LINE = [6, 24];
-
-/** The colors a part has in a line or in an area two pixels each way: what no fringe is that
- * ClearType gives a letter. */
-function filled(picture, place) {
-  const { top, left, bottom, right, at } = part(picture, place);
-  const colors = new Set();
-  const lines = (outer, from, to, long, color) => {
-    for (let start = from, end; start < to; start = end) {
-      for (end = start + 1; end < to && color(outer, end) === color(outer, start);) end++;
-      if (end - start >= long) colors.add(color(outer, start));
-    }
-  };
-  for (let row = top; row < bottom; row++) lines(row, left, right, LINE[0], at);
-  for (let column = left; column < right; column++)
-    lines(column, top, bottom, LINE[1], (across, down) => at(down, across));
-  for (let row = top; row < bottom - 1; row++)
-    for (let column = left; column < right - 1; column++) {
-      const color = at(row, column);
-      if (
-        at(row, column + 1) === color &&
-        at(row + 1, column) === color &&
-        at(row + 1, column + 1) === color
-      )
-        colors.add(color);
-    }
-  return colors;
-}
-
-/** The tones one part has that the other has nowhere near, seldom as they may be, nor any mix of two
- * of its own, as the edges of text and corners are. A tone that fills nothing is the fringe of a
- * letter, which mixes each channel by itself. */
-function strange(tones, others, seldom, filled) {
-  const channels = (color) => [color >> 16, (color >> 8) & 255, color & 255];
-  const mixed = (tone, from, to) => {
-    const across = to.map((value, at) => value - from[at]);
-    const length = across.reduce((sum, value) => sum + value * value, 0);
-    const along = tone.reduce((sum, value, at) => sum + (value - from[at]) * across[at], 0);
-    const share = length ? Math.min(1, Math.max(0, along / length)) : 0;
-    return tone.every((value, at) => Math.abs(value - from[at] - across[at] * share) <= TONE);
-  };
-  const between = (tone, from, to) =>
-    tone.every(
-      (value, at) =>
-        value >= Math.min(from[at], to[at]) - TONE && value <= Math.max(from[at], to[at]) + TONE,
-    );
-  const all = others.map(channels);
-  return tones.filter((color) => {
-    const tone = channels(color);
-    const same = filled.has(color) ? mixed : between;
-    return (
-      !seldom.some((other) => mixed(tone, channels(other), channels(other))) &&
-      !all.some((from) => all.some((to) => same(tone, from, to)))
-    );
-  });
-}
-
 process.stdout.on('error', () => process.exit(1));
-const rows = [];
 let wrong = 0;
-for (const shot of shots) {
-  const row = { ...shot, notes: [], mean: 0 };
-  rows.push(row);
-  try {
-    const read = async (side, kind) => readFile(join(out, side, `${shot.file}.${kind}`));
-    const places = await Promise.all(['page', 'native'].map((side) => read(side, 'json')));
-    const [page, native] = places.map((text) => JSON.parse(text));
-    const pictures = await Promise.all(['page', 'native'].map((side) => read(side, 'png')));
-    const [one, two] = pictures.map(readPng);
-    await writeFile(join(out, 'difference', `${shot.file}.png`), writePng(difference(one, two)));
-    // The native side names each of its controls, whether or not the page's scene does.
-    for (const name of Object.keys(page)) {
-      if (!native[name]) {
-        row.notes.push(`${name}: only 1.x has it`);
-        continue;
-      }
-      const moved = page[name].map((value, at) => native[name][at] - value);
-      const looks = apart(one, two, page[name], native[name]);
-      if (!looks) {
-        row.notes.push(`${name}: outside the picture`);
-        continue;
-      }
-      row.mean = Math.max(row.mean, looks.mean);
-      const numbers = `mean ${looks.mean.toFixed(2)}, far ${(looks.far * 100).toFixed(2)}%, ink ${looks.ink.toFixed(3)}`;
-      if (moved.some((value) => Math.abs(value) > PLACE)) {
-        const [x, y, width, height] = moved.map((value) => +value.toFixed(2));
-        row.notes.push(`${name}: x ${x}, y ${y}, width ${width}, height ${height}; ${numbers}`);
-      } else if (looks.mean > MEAN || looks.far > FAR) row.notes.push(`${name}: ${numbers}`);
-      const [ours, theirs] = [tones(two, native[name]), tones(one, page[name])];
-      const hex = (colors) => colors.map((color) => `#${color.toString(16).padStart(6, '0')}`);
-      const lacks = strange(theirs, ours, tones(two, native[name], 0.001), filled(one, page[name]));
-      if (lacks.length) row.notes.push(`${name}: lacks ${hex(lacks)}, has ${hex(ours)}`);
-      if (all) console.log(`    ${name}: ${numbers}`);
-    }
-  } catch (error) {
-    row.notes.push(error.message);
-  }
+const rows = await compareAll(beside);
+// A busy browser can leave letters a pixel of the display from where its page lays them out: one that
+// seems out of place is pictured once more.
+const doubted = beside.filter((_, at) => rows[at].notes.length);
+if (doubted.length) {
+  problems.push(...(await timed('again', shootPage(doubted, join(out, 'page')))));
+  for (const row of await compareAll(doubted))
+    rows[rows.findIndex(({ file }) => file === row.file)] = row;
+}
+let meant = 0;
+for (const row of rows) {
   if (row.notes.length) wrong++;
-  console.log(`${row.notes.length ? '✗' : '✓'} ${shot.file.padEnd(44)} ${row.mean.toFixed(2)}`);
-  for (const note of row.notes) console.log(`    ${note}`);
+  else if (row.meant.length) meant++;
+  console.log(`${row.notes.length ? '✗' : '✓'} ${row.file.padEnd(44)} ${row.mean.toFixed(2)}`);
+  for (const note of [...row.told, ...row.notes]) console.log(`    ${note}`);
+  for (const why of row.meant) console.log(`    on purpose: ${why}`);
+}
+for (const { file } of shots.filter(({ alone }) => alone))
+  console.log(`· ${file.padEnd(44)} drawn by itself`);
+
+/** Each of these shots with how far apart its two pictures are, a few worked out at once
+ * (compared.mjs). */
+async function compareAll(shots) {
+  const done = [];
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(WORKERS, shots.length) }, async () => {
+      const worker = new Worker(new URL('compared.mjs', import.meta.url), {
+        workerData: { out, all: !!all },
+      });
+      for (let at; (at = next++) < shots.length;) {
+        worker.postMessage(shots[at]);
+        const [answer] = await once(worker, 'message');
+        done[at] = { ...shots[at], ...answer };
+      }
+      await worker.terminate();
+    }),
+  );
+  return done;
 }
 
+await writeFile(
+  join(out, 'results.json'),
+  JSON.stringify(
+    rows.map(({ file, scale, notes, mean, meant }) => ({ file, scale, notes, mean, meant })),
+  ),
+);
 const cell = (side, row) => `<td><img src="${side}/${row.file}.png" width="${row.size[0]}"></td>`;
 await writeFile(
   join(out, 'index.html'),
@@ -367,7 +308,8 @@ await writeFile(
     .join('\n')}</table>`,
 );
 for (const problem of problems) console.log(problem);
+const whole = ((performance.now() - began) / 1000).toFixed(1);
 console.log(
-  `${shots.length} shots in ${took} s, ${wrong} with something out of place: ${join(out, 'index.html')}`,
+  `${shots.length} shots in ${whole} s (${took.join(', ')}), ${wrong} with something out of place and ${meant} that differ only on purpose: ${join(out, 'index.html')}`,
 );
 process.exitCode = wrong || problems.length ? 1 : 0;

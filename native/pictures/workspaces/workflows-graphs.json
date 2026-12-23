@@ -1,0 +1,1278 @@
+{
+ "definition": {
+  "name": "Ship a change",
+  "description": "",
+  "graph": {
+   "nodes": [
+    {
+     "id": "start",
+     "key": "start",
+     "type": "start",
+     "title": "Manual",
+     "position": {
+      "x": 144,
+      "y": 0
+     },
+     "config": {
+      "inputs": [
+       {
+        "name": "topic",
+        "label": "Topic",
+        "default": "The sidebar",
+        "multiline": false
+       },
+       {
+        "name": "folder",
+        "label": "",
+        "default": "",
+        "multiline": false
+       }
+      ]
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    },
+    {
+     "id": "draft",
+     "key": "draft",
+     "type": "agent",
+     "title": "Draft the change",
+     "position": {
+      "x": 144,
+      "y": 160
+     },
+     "config": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "max",
+      "prompt": "Draft {{input.topic}}."
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    },
+    {
+     "id": "check",
+     "key": "check",
+     "type": "condition",
+     "title": "Anything left to fix?",
+     "position": {
+      "x": 144,
+      "y": 330
+     },
+     "config": {
+      "left": "{{draft.output}}",
+      "op": "contains",
+      "right": "TODO",
+      "ignoreCase": true
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    },
+    {
+     "id": "fix",
+     "key": "fix",
+     "type": "message",
+     "title": "Fix it in the same chat, then read what came of it",
+     "position": {
+      "x": 0,
+      "y": 500
+     },
+     "config": {
+      "target": "step",
+      "step": "draft",
+      "text": "Fix what is left.",
+      "mode": "next",
+      "wait": true
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    },
+    {
+     "id": "files",
+     "key": "files",
+     "type": "loop",
+     "title": "Each file",
+     "position": {
+      "x": 288,
+      "y": 500
+     },
+     "config": {
+      "items": "{{draft.json.files}}",
+      "parallel": false
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    },
+    {
+     "id": "test",
+     "key": "test",
+     "type": "command",
+     "title": "Run the checks",
+     "position": {
+      "x": 432,
+      "y": 690
+     },
+     "config": {
+      "shell": "bash",
+      "script": "",
+      "timeout": 0
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    },
+    {
+     "id": "post",
+     "key": "post",
+     "type": "confirm",
+     "title": "Post it?",
+     "position": {
+      "x": 144,
+      "y": 860
+     },
+     "config": {
+      "header": "Review",
+      "question": "Post the change to the team, with the notes the checks left behind and a link to it?",
+      "approve": "Post",
+      "reject": "Skip"
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    },
+    {
+     "id": "end",
+     "key": "end",
+     "type": "end",
+     "title": "End",
+     "position": {
+      "x": 288,
+      "y": 1040
+     },
+     "config": {
+      "output": "{{draft.output}}",
+      "status": "completed"
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    }
+   ],
+   "edges": [
+    {
+     "id": "start-out-draft",
+     "source": "start",
+     "sourcePort": "out",
+     "target": "draft"
+    },
+    {
+     "id": "draft-out-check",
+     "source": "draft",
+     "sourcePort": "out",
+     "target": "check"
+    },
+    {
+     "id": "check-true-fix",
+     "source": "check",
+     "sourcePort": "true",
+     "target": "fix"
+    },
+    {
+     "id": "check-false-files",
+     "source": "check",
+     "sourcePort": "false",
+     "target": "files"
+    },
+    {
+     "id": "fix-out-check",
+     "source": "fix",
+     "sourcePort": "out",
+     "target": "check"
+    },
+    {
+     "id": "files-each-test",
+     "source": "files",
+     "sourcePort": "each",
+     "target": "test"
+    },
+    {
+     "id": "files-done-end",
+     "source": "files",
+     "sourcePort": "done",
+     "target": "end"
+    },
+    {
+     "id": "test-error-post",
+     "source": "test",
+     "sourcePort": "error",
+     "target": "post"
+    },
+    {
+     "id": "post-approved-end",
+     "source": "post",
+     "sourcePort": "approved",
+     "target": "end"
+    }
+   ]
+  },
+  "runsOn": "",
+  "elsewhere": true,
+  "createdAt": "2026-12-22T14:00:00.000Z",
+  "updatedAt": "2026-12-22T14:00:00.000Z",
+  "createdBy": {
+   "kind": "user",
+   "environmentId": "9ec566bc-0101-4881-803e-1c7b041aa1e6"
+  },
+  "updatedBy": {
+   "kind": "user",
+   "environmentId": "9ec566bc-0101-4881-803e-1c7b041aa1e6"
+  }
+ },
+ "run": {
+  "detail": "Each file running",
+  "createdAt": "2026-12-22T14:00:00.000Z",
+  "updatedAt": "2026-12-22T14:09:00.000Z",
+  "startedAt": "2026-12-22T14:00:00.000Z",
+  "createdBy": {
+   "kind": "user",
+   "environmentId": "9ec566bc-0101-4881-803e-1c7b041aa1e6"
+  },
+  "driver": {
+   "preferred": "9ec566bc-0101-4881-803e-1c7b041aa1e6",
+   "elsewhere": true
+  },
+  "inputs": {
+   "topic": "The sidebar",
+   "folder": ""
+  },
+  "commands": [],
+  "handled": [],
+  "questions": [
+   {
+    "id": "7e10b709-1330-4994-8a5b-f5f82477e9a8",
+    "revision": 0,
+    "status": "pending",
+    "source": "step",
+    "activationId": "a0b539aa-df8b-447f-8531-0557900b9ce4",
+    "confirm": {
+     "approve": "Post",
+     "reject": "Skip"
+    },
+    "createdAt": "2026-12-22T14:07:00.000Z",
+    "questions": [
+     {
+      "id": "answer",
+      "header": "Review",
+      "question": "Post the change to the team?",
+      "options": [
+       {
+        "label": "Post",
+        "description": ""
+       },
+       {
+        "label": "Skip",
+        "description": ""
+       }
+      ],
+      "multiSelect": false
+     }
+    ]
+   }
+  ],
+  "notes": [],
+  "activations": [
+   {
+    "id": "f2adbe73-6e19-4cff-8742-129dc667f6c0",
+    "revision": 1,
+    "nodeId": "start",
+    "scope": "",
+    "status": "done",
+    "attempts": 1,
+    "createdAt": "2026-12-22T14:00:00.000Z",
+    "startedAt": "2026-12-22T14:00:00.000Z",
+    "endedAt": "2026-12-22T14:00:01.000Z"
+   },
+   {
+    "id": "648ab9a5-f27e-483e-85b9-e426e30f7f24",
+    "revision": 1,
+    "nodeId": "draft",
+    "scope": "",
+    "status": "done",
+    "attempts": 1,
+    "createdAt": "2026-12-22T14:00:00.000Z",
+    "startedAt": "2026-12-22T14:00:01.000Z",
+    "endedAt": "2026-12-22T14:03:00.000Z",
+    "conversationId": "84eddf56-445d-4ec7-84a8-3040a83411fe"
+   },
+   {
+    "id": "0599d397-bbf6-4835-875d-6251a7af75a1",
+    "revision": 1,
+    "nodeId": "check",
+    "scope": "",
+    "status": "done",
+    "attempts": 1,
+    "createdAt": "2026-12-22T14:00:00.000Z",
+    "startedAt": "2026-12-22T14:03:00.000Z",
+    "endedAt": "2026-12-22T14:03:01.000Z",
+    "output": {
+     "port": "true"
+    }
+   },
+   {
+    "id": "371ca07e-a2a3-4679-8b45-48f1c9afe374",
+    "revision": 1,
+    "nodeId": "fix",
+    "scope": "",
+    "status": "done",
+    "attempts": 1,
+    "createdAt": "2026-12-22T14:00:00.000Z",
+    "startedAt": "2026-12-22T14:03:01.000Z",
+    "endedAt": "2026-12-22T14:05:00.000Z",
+    "conversationId": "84eddf56-445d-4ec7-84a8-3040a83411fe"
+   },
+   {
+    "id": "f7378602-4cde-44a6-89b8-29d8fdb3d76e",
+    "revision": 1,
+    "nodeId": "check",
+    "scope": "",
+    "status": "done",
+    "attempts": 1,
+    "createdAt": "2026-12-22T14:00:00.000Z",
+    "startedAt": "2026-12-22T14:05:00.000Z",
+    "endedAt": "2026-12-22T14:05:01.000Z",
+    "output": {
+     "port": "false"
+    }
+   },
+   {
+    "id": "53f5fcce-99ac-4fe4-8a12-0585340f8a54",
+    "revision": 1,
+    "nodeId": "files",
+    "scope": "",
+    "status": "running",
+    "attempts": 1,
+    "createdAt": "2026-12-22T14:00:00.000Z",
+    "startedAt": "2026-12-22T14:05:01.000Z",
+    "loop": {
+     "items": [
+      "a",
+      "b",
+      "c"
+     ],
+     "next": 3,
+     "done": 1,
+     "outputs": [
+      "x"
+     ],
+     "parallel": true,
+     "finished": [
+      0
+     ]
+    }
+   },
+   {
+    "id": "3f9fa45e-2b1b-4612-8189-984bf89b230b",
+    "revision": 1,
+    "nodeId": "test",
+    "scope": "53f5fcce-99ac-4fe4-8a12-0585340f8a54#0",
+    "status": "done",
+    "attempts": 1,
+    "createdAt": "2026-12-22T14:00:00.000Z",
+    "startedAt": "2026-12-22T14:05:02.000Z",
+    "endedAt": "2026-12-22T14:06:00.000Z",
+    "output": {
+     "text": "12 passed"
+    }
+   },
+   {
+    "id": "c2cdb178-708b-46fb-89db-67f009d82e67",
+    "revision": 1,
+    "nodeId": "test",
+    "scope": "53f5fcce-99ac-4fe4-8a12-0585340f8a54#1",
+    "status": "running",
+    "attempts": 1,
+    "createdAt": "2026-12-22T14:00:00.000Z",
+    "startedAt": "2026-12-22T14:05:02.000Z",
+    "conversationId": "41ef20fe-9e72-451b-8935-3eab3e8dee04"
+   },
+   {
+    "id": "0c2362de-d6a8-4bd0-8cbc-d3226cd77fd5",
+    "revision": 1,
+    "nodeId": "test",
+    "scope": "53f5fcce-99ac-4fe4-8a12-0585340f8a54#2",
+    "status": "failed",
+    "attempts": 1,
+    "createdAt": "2026-12-22T14:00:00.000Z",
+    "startedAt": "2026-12-22T14:05:02.000Z",
+    "endedAt": "2026-12-22T14:07:00.000Z",
+    "conversationId": "fb56d89c-fb17-4c49-867d-7da19bbb8c3b",
+    "error": "One test failed: the sidebar keeps its width."
+   },
+   {
+    "id": "a0b539aa-df8b-447f-8531-0557900b9ce4",
+    "revision": 1,
+    "nodeId": "post",
+    "scope": "",
+    "status": "waiting",
+    "attempts": 1,
+    "createdAt": "2026-12-22T14:00:00.000Z",
+    "startedAt": "2026-12-22T14:07:00.000Z",
+    "waitFor": "question",
+    "wait": "Waiting for approval",
+    "questionId": "7e10b709-1330-4994-8a5b-f5f82477e9a8"
+   }
+  ],
+  "tasks": [],
+  "agents": [],
+  "sessions": [],
+  "timers": [],
+  "inbox": [],
+  "children": [],
+  "alerts": [],
+  "graph": {
+   "nodes": [
+    {
+     "id": "start",
+     "key": "start",
+     "type": "start",
+     "title": "Manual",
+     "position": {
+      "x": 144,
+      "y": 0
+     },
+     "config": {
+      "inputs": [
+       {
+        "name": "topic",
+        "label": "Topic",
+        "default": "The sidebar",
+        "multiline": false
+       },
+       {
+        "name": "folder",
+        "label": "",
+        "default": "",
+        "multiline": false
+       }
+      ]
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    },
+    {
+     "id": "draft",
+     "key": "draft",
+     "type": "agent",
+     "title": "Draft the change",
+     "position": {
+      "x": 144,
+      "y": 160
+     },
+     "config": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "max",
+      "prompt": "Draft {{input.topic}}."
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    },
+    {
+     "id": "check",
+     "key": "check",
+     "type": "condition",
+     "title": "Anything left to fix?",
+     "position": {
+      "x": 144,
+      "y": 330
+     },
+     "config": {
+      "left": "{{draft.output}}",
+      "op": "contains",
+      "right": "TODO",
+      "ignoreCase": true
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    },
+    {
+     "id": "fix",
+     "key": "fix",
+     "type": "message",
+     "title": "Fix it in the same chat, then read what came of it",
+     "position": {
+      "x": 0,
+      "y": 500
+     },
+     "config": {
+      "target": "step",
+      "step": "draft",
+      "text": "Fix what is left.",
+      "mode": "next",
+      "wait": true
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    },
+    {
+     "id": "files",
+     "key": "files",
+     "type": "loop",
+     "title": "Each file",
+     "position": {
+      "x": 288,
+      "y": 500
+     },
+     "config": {
+      "items": "{{draft.json.files}}",
+      "parallel": false
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    },
+    {
+     "id": "test",
+     "key": "test",
+     "type": "command",
+     "title": "Run the checks",
+     "position": {
+      "x": 432,
+      "y": 690
+     },
+     "config": {
+      "shell": "bash",
+      "script": "npm test",
+      "timeout": 0
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    },
+    {
+     "id": "post",
+     "key": "post",
+     "type": "confirm",
+     "title": "Post it?",
+     "position": {
+      "x": 144,
+      "y": 860
+     },
+     "config": {
+      "header": "Review",
+      "question": "Post the change to the team, with the notes the checks left behind and a link to it?",
+      "approve": "Post",
+      "reject": "Skip"
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    },
+    {
+     "id": "end",
+     "key": "end",
+     "type": "end",
+     "title": "End",
+     "position": {
+      "x": 288,
+      "y": 1040
+     },
+     "config": {
+      "output": "{{draft.output}}",
+      "status": "completed"
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    }
+   ],
+   "edges": [
+    {
+     "id": "start-out-draft",
+     "source": "start",
+     "sourcePort": "out",
+     "target": "draft"
+    },
+    {
+     "id": "draft-out-check",
+     "source": "draft",
+     "sourcePort": "out",
+     "target": "check"
+    },
+    {
+     "id": "check-true-fix",
+     "source": "check",
+     "sourcePort": "true",
+     "target": "fix"
+    },
+    {
+     "id": "check-false-files",
+     "source": "check",
+     "sourcePort": "false",
+     "target": "files"
+    },
+    {
+     "id": "fix-out-check",
+     "source": "fix",
+     "sourcePort": "out",
+     "target": "check"
+    },
+    {
+     "id": "files-each-test",
+     "source": "files",
+     "sourcePort": "each",
+     "target": "test"
+    },
+    {
+     "id": "files-done-end",
+     "source": "files",
+     "sourcePort": "done",
+     "target": "end"
+    },
+    {
+     "id": "test-error-post",
+     "source": "test",
+     "sourcePort": "error",
+     "target": "post"
+    },
+    {
+     "id": "post-approved-end",
+     "source": "post",
+     "sourcePort": "approved",
+     "target": "end"
+    }
+   ]
+  },
+  "mode": "static",
+  "title": "Ship a change",
+  "status": "running",
+  "definition": {
+   "id": "6a097e88-2598-4aca-8643-94cc05aa806a",
+   "revision": 3,
+   "name": "Ship a change"
+  }
+ },
+ "ended": {
+  "detail": "Each file running",
+  "createdAt": "2026-12-22T14:00:00.000Z",
+  "updatedAt": "2026-12-22T14:09:00.000Z",
+  "startedAt": "2026-12-22T14:00:00.000Z",
+  "createdBy": {
+   "kind": "user",
+   "environmentId": "9ec566bc-0101-4881-803e-1c7b041aa1e6"
+  },
+  "driver": {
+   "preferred": "9ec566bc-0101-4881-803e-1c7b041aa1e6",
+   "elsewhere": true
+  },
+  "inputs": {
+   "topic": "The sidebar",
+   "folder": ""
+  },
+  "commands": [],
+  "handled": [],
+  "questions": [],
+  "notes": [],
+  "activations": [
+   {
+    "id": "f2adbe73-6e19-4cff-8742-129dc667f6c0",
+    "revision": 1,
+    "nodeId": "start",
+    "scope": "",
+    "status": "done",
+    "attempts": 1,
+    "createdAt": "2026-12-22T14:00:00.000Z",
+    "startedAt": "2026-12-22T14:00:00.000Z",
+    "endedAt": "2026-12-22T14:00:01.000Z"
+   },
+   {
+    "id": "648ab9a5-f27e-483e-85b9-e426e30f7f24",
+    "revision": 1,
+    "nodeId": "draft",
+    "scope": "",
+    "status": "done",
+    "attempts": 1,
+    "createdAt": "2026-12-22T14:00:00.000Z",
+    "startedAt": "2026-12-22T14:00:01.000Z",
+    "endedAt": "2026-12-22T14:03:00.000Z",
+    "conversationId": "84eddf56-445d-4ec7-84a8-3040a83411fe"
+   },
+   {
+    "id": "0599d397-bbf6-4835-875d-6251a7af75a1",
+    "revision": 1,
+    "nodeId": "check",
+    "scope": "",
+    "status": "done",
+    "attempts": 1,
+    "createdAt": "2026-12-22T14:00:00.000Z",
+    "startedAt": "2026-12-22T14:03:00.000Z",
+    "endedAt": "2026-12-22T14:03:01.000Z",
+    "output": {
+     "port": "true"
+    }
+   },
+   {
+    "id": "7e05bbf5-219a-4af3-8406-b25e5fe3559c",
+    "revision": 1,
+    "nodeId": "files",
+    "scope": "",
+    "status": "skipped",
+    "attempts": 1,
+    "createdAt": "2026-12-22T14:00:00.000Z",
+    "startedAt": "2026-12-22T14:05:01.000Z",
+    "endedAt": "2026-12-22T14:05:01.000Z"
+   },
+   {
+    "id": "0c988c85-4c62-4ea0-8ba0-3f4f110d0737",
+    "revision": 1,
+    "nodeId": "fix",
+    "scope": "",
+    "status": "stopped",
+    "attempts": 1,
+    "createdAt": "2026-12-22T14:00:00.000Z",
+    "startedAt": "2026-12-22T14:05:01.000Z",
+    "endedAt": "2026-12-22T14:05:01.000Z"
+   }
+  ],
+  "tasks": [],
+  "agents": [],
+  "sessions": [],
+  "timers": [],
+  "inbox": [],
+  "children": [],
+  "alerts": [],
+  "graph": {
+   "nodes": [
+    {
+     "id": "start",
+     "key": "start",
+     "type": "start",
+     "title": "Manual",
+     "position": {
+      "x": 144,
+      "y": 0
+     },
+     "config": {
+      "inputs": [
+       {
+        "name": "topic",
+        "label": "Topic",
+        "default": "The sidebar",
+        "multiline": false
+       },
+       {
+        "name": "folder",
+        "label": "",
+        "default": "",
+        "multiline": false
+       }
+      ]
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    },
+    {
+     "id": "draft",
+     "key": "draft",
+     "type": "agent",
+     "title": "Draft the change",
+     "position": {
+      "x": 144,
+      "y": 160
+     },
+     "config": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "max",
+      "prompt": "Draft {{input.topic}}."
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    },
+    {
+     "id": "check",
+     "key": "check",
+     "type": "condition",
+     "title": "Anything left to fix?",
+     "position": {
+      "x": 144,
+      "y": 330
+     },
+     "config": {
+      "left": "{{draft.output}}",
+      "op": "contains",
+      "right": "TODO",
+      "ignoreCase": true
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    },
+    {
+     "id": "fix",
+     "key": "fix",
+     "type": "message",
+     "title": "Fix it in the same chat, then read what came of it",
+     "position": {
+      "x": 0,
+      "y": 500
+     },
+     "config": {
+      "target": "step",
+      "step": "draft",
+      "text": "Fix what is left.",
+      "mode": "next",
+      "wait": true
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    },
+    {
+     "id": "files",
+     "key": "files",
+     "type": "loop",
+     "title": "Each file",
+     "position": {
+      "x": 288,
+      "y": 500
+     },
+     "config": {
+      "items": "{{draft.json.files}}",
+      "parallel": false
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    },
+    {
+     "id": "test",
+     "key": "test",
+     "type": "command",
+     "title": "Run the checks",
+     "position": {
+      "x": 432,
+      "y": 690
+     },
+     "config": {
+      "shell": "bash",
+      "script": "npm test",
+      "timeout": 0
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    },
+    {
+     "id": "post",
+     "key": "post",
+     "type": "confirm",
+     "title": "Post it?",
+     "position": {
+      "x": 144,
+      "y": 860
+     },
+     "config": {
+      "header": "Review",
+      "question": "Post the change to the team, with the notes the checks left behind and a link to it?",
+      "approve": "Post",
+      "reject": "Skip"
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    },
+    {
+     "id": "end",
+     "key": "end",
+     "type": "end",
+     "title": "End",
+     "position": {
+      "x": 288,
+      "y": 1040
+     },
+     "config": {
+      "output": "{{draft.output}}",
+      "status": "completed"
+     },
+     "onError": "stop",
+     "retries": 0,
+     "retryDelay": 0,
+     "notes": ""
+    }
+   ],
+   "edges": [
+    {
+     "id": "start-out-draft",
+     "source": "start",
+     "sourcePort": "out",
+     "target": "draft"
+    },
+    {
+     "id": "draft-out-check",
+     "source": "draft",
+     "sourcePort": "out",
+     "target": "check"
+    },
+    {
+     "id": "check-true-fix",
+     "source": "check",
+     "sourcePort": "true",
+     "target": "fix"
+    },
+    {
+     "id": "check-false-files",
+     "source": "check",
+     "sourcePort": "false",
+     "target": "files"
+    },
+    {
+     "id": "fix-out-check",
+     "source": "fix",
+     "sourcePort": "out",
+     "target": "check"
+    },
+    {
+     "id": "files-each-test",
+     "source": "files",
+     "sourcePort": "each",
+     "target": "test"
+    },
+    {
+     "id": "files-done-end",
+     "source": "files",
+     "sourcePort": "done",
+     "target": "end"
+    },
+    {
+     "id": "test-error-post",
+     "source": "test",
+     "sourcePort": "error",
+     "target": "post"
+    },
+    {
+     "id": "post-approved-end",
+     "source": "post",
+     "sourcePort": "approved",
+     "target": "end"
+    }
+   ]
+  },
+  "mode": "static",
+  "title": "Ship a change",
+  "status": "completed",
+  "definition": {
+   "id": "6a097e88-2598-4aca-8643-94cc05aa806a",
+   "revision": 3,
+   "name": "Ship a change"
+  },
+  "endedAt": "2026-12-22T14:09:00.000Z",
+  "output": "Shipped."
+ },
+ "mission": {
+  "detail": "",
+  "createdAt": "2026-12-22T14:00:00.000Z",
+  "updatedAt": "2026-12-22T14:09:00.000Z",
+  "startedAt": "2026-12-22T14:00:00.000Z",
+  "createdBy": {
+   "kind": "user",
+   "environmentId": "9ec566bc-0101-4881-803e-1c7b041aa1e6"
+  },
+  "driver": {
+   "preferred": "9ec566bc-0101-4881-803e-1c7b041aa1e6",
+   "elsewhere": true
+  },
+  "inputs": {},
+  "commands": [],
+  "handled": [],
+  "questions": [
+   {
+    "id": "ab91399c-22db-4302-8078-7f3a56cfdd76",
+    "revision": 0,
+    "status": "pending",
+    "source": "orchestrator",
+    "createdAt": "2026-12-22T14:08:00.000Z",
+    "questions": [
+     {
+      "id": "a",
+      "header": "Style",
+      "question": "Realistic footsteps, or the soft ones?",
+      "options": [
+       {
+        "label": "Realistic",
+        "description": ""
+       },
+       {
+        "label": "Soft",
+        "description": ""
+       }
+      ],
+      "multiSelect": false
+     }
+    ]
+   }
+  ],
+  "notes": [],
+  "activations": [],
+  "tasks": [
+   {
+    "id": "list",
+    "revision": 1,
+    "title": "List what is missing",
+    "description": "",
+    "status": "done",
+    "dependsOn": [],
+    "phase": "",
+    "result": "Eleven sounds, in three groups.",
+    "createdAt": "2026-12-22T14:01:00.000Z",
+    "updatedAt": "2026-12-22T14:01:00.000Z"
+   },
+   {
+    "id": "steps",
+    "revision": 1,
+    "title": "Footsteps",
+    "description": "",
+    "status": "running",
+    "dependsOn": [
+     "list"
+    ],
+    "phase": "",
+    "result": "",
+    "createdAt": "2026-12-22T14:01:00.000Z",
+    "updatedAt": "2026-12-22T14:01:00.000Z"
+   },
+   {
+    "id": "doors",
+    "revision": 1,
+    "title": "Doors and chests",
+    "description": "",
+    "status": "blocked",
+    "dependsOn": [
+     "list"
+    ],
+    "phase": "Second",
+    "result": "",
+    "createdAt": "2026-12-22T14:01:00.000Z",
+    "updatedAt": "2026-12-22T14:01:00.000Z"
+   },
+   {
+    "id": "mix",
+    "revision": 1,
+    "title": "Mix them all",
+    "description": "Levels that match.",
+    "status": "planned",
+    "dependsOn": [
+     "steps",
+     "doors"
+    ],
+    "phase": "",
+    "result": "",
+    "createdAt": "2026-12-22T14:01:00.000Z",
+    "updatedAt": "2026-12-22T14:01:00.000Z"
+   }
+  ],
+  "agents": [
+   {
+    "conversationId": "12f49286-2c35-4d2a-817b-54dd856527f4",
+    "revision": 1,
+    "role": "orchestrator",
+    "title": "Orchestrator 1",
+    "environmentId": "0f33c78c-eab7-46ce-81d7-07e7f08ba6ba",
+    "connectionId": "d89606ce-a2a7-4d27-8bc4-038ff3359882",
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "max",
+    "status": "done",
+    "after": [],
+    "startedAt": "2026-12-22T14:01:00.000Z",
+    "endedAt": "2026-12-22T14:02:00.000Z"
+   },
+   {
+    "conversationId": "bc6f76b3-7bf7-4c03-8fb3-6d7be21ac0f1",
+    "revision": 1,
+    "role": "orchestrator",
+    "title": "Orchestrator 2",
+    "environmentId": "9ec566bc-0101-4881-803e-1c7b041aa1e6",
+    "connectionId": "d89606ce-a2a7-4d27-8bc4-038ff3359882",
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "max",
+    "status": "running",
+    "after": [],
+    "startedAt": "2026-12-22T14:01:00.000Z"
+   },
+   {
+    "conversationId": "d9b5d795-5267-4c7d-837d-d61471a2cdb7",
+    "revision": 1,
+    "role": "worker",
+    "title": "Footsteps",
+    "environmentId": "9ec566bc-0101-4881-803e-1c7b041aa1e6",
+    "connectionId": "d89606ce-a2a7-4d27-8bc4-038ff3359882",
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "max",
+    "status": "running",
+    "after": [],
+    "startedAt": "2026-12-22T14:01:00.000Z",
+    "taskId": "steps"
+   },
+   {
+    "conversationId": "74ec51af-2218-4124-80f9-aab59de90e11",
+    "revision": 1,
+    "role": "worker",
+    "title": "Footsteps on snow",
+    "environmentId": "0f33c78c-eab7-46ce-81d7-07e7f08ba6ba",
+    "connectionId": "d89606ce-a2a7-4d27-8bc4-038ff3359882",
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "max",
+    "status": "done",
+    "after": [],
+    "startedAt": "2026-12-22T14:01:00.000Z",
+    "taskId": "steps",
+    "endedAt": "2026-12-22T14:06:00.000Z"
+   },
+   {
+    "conversationId": "0d8d8947-ee5f-429d-8f17-f573a8c991d3",
+    "revision": 1,
+    "role": "worker",
+    "title": "Doors",
+    "environmentId": "9ec566bc-0101-4881-803e-1c7b041aa1e6",
+    "connectionId": "d89606ce-a2a7-4d27-8bc4-038ff3359882",
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "max",
+    "status": "waiting",
+    "after": [],
+    "startedAt": "2026-12-22T14:01:00.000Z",
+    "taskId": "doors",
+    "wait": "Usage limit until 15:20"
+   },
+   {
+    "conversationId": "38435b14-93a0-4bc7-84dd-c02382efef05",
+    "revision": 1,
+    "role": "worker",
+    "title": "Scout",
+    "environmentId": "9ec566bc-0101-4881-803e-1c7b041aa1e6",
+    "connectionId": "d89606ce-a2a7-4d27-8bc4-038ff3359882",
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "max",
+    "status": "done",
+    "after": [],
+    "startedAt": "2026-12-22T14:01:00.000Z",
+    "endedAt": "2026-12-22T14:04:00.000Z"
+   }
+  ],
+  "sessions": [
+   {
+    "conversationId": "12f49286-2c35-4d2a-817b-54dd856527f4",
+    "environmentId": "0f33c78c-eab7-46ce-81d7-07e7f08ba6ba",
+    "connectionId": "d89606ce-a2a7-4d27-8bc4-038ff3359882",
+    "startedAt": "2026-12-22T14:00:00.000Z",
+    "endedAt": "2026-12-22T14:02:00.000Z",
+    "reason": "start",
+    "turns": 3,
+    "failures": 0
+   },
+   {
+    "conversationId": "bc6f76b3-7bf7-4c03-8fb3-6d7be21ac0f1",
+    "environmentId": "9ec566bc-0101-4881-803e-1c7b041aa1e6",
+    "connectionId": "d89606ce-a2a7-4d27-8bc4-038ff3359882",
+    "startedAt": "2026-12-22T14:02:00.000Z",
+    "reason": "driver",
+    "turns": 2,
+    "failures": 0
+   }
+  ],
+  "timers": [],
+  "inbox": [],
+  "children": [
+   {
+    "runId": "f0545f59-0cdb-477f-8599-444f1e4e9911",
+    "revision": 1,
+    "title": "Export the pack",
+    "wait": true,
+    "status": "completed"
+   }
+  ],
+  "alerts": [],
+  "graph": {
+   "nodes": [],
+   "edges": []
+  },
+  "mode": "dynamic",
+  "title": "Make the sound effects",
+  "status": "running",
+  "mission": {
+   "text": "Make every sound effect the game still lacks.",
+   "orchestrator": {
+    "provider": "claude",
+    "connectionId": "d89606ce-a2a7-4d27-8bc4-038ff3359882",
+    "model": "opus",
+    "reasoning": "max"
+   }
+  }
+ },
+ "computers": {
+  "9ec566bc-0101-4881-803e-1c7b041aa1e6": "Desktop",
+  "0f33c78c-eab7-46ce-81d7-07e7f08ba6ba": "VPS"
+ },
+ "accounts": {
+  "d89606ce-a2a7-4d27-8bc4-038ff3359882": "Work"
+ },
+ "chats": {
+  "84eddf56-445d-4ec7-84a8-3040a83411fe": {
+   "title": "Ship a change · Draft the change"
+  },
+  "41ef20fe-9e72-451b-8935-3eab3e8dee04": {
+   "title": "Ship a change · Run the checks",
+   "does": "writing"
+  },
+  "fb56d89c-fb17-4c49-867d-7da19bbb8c3b": {
+   "title": "Ship a change · Run the checks"
+  },
+  "bc6f76b3-7bf7-4c03-8fb3-6d7be21ac0f1": {
+   "title": "Make the sound effects",
+   "does": "thinking"
+  },
+  "d9b5d795-5267-4c7d-837d-d61471a2cdb7": {
+   "title": "Footsteps",
+   "does": "thinking"
+  }
+ }
+}

@@ -1,0 +1,210 @@
+// What the checks of the real 2.0 app share (native-window-smoke.mjs, native-reply-smoke.mjs): a
+// build of native/ with a QA identity, a home of its own with chats in it, and the app running on a
+// Windows desktop nobody sees (hidden-desktop.mjs), read and used by what its window tells assistive
+// technology. It neither shows on the user's screen nor touches their app, chats or logins.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { hiddenDesktop } from './hidden-desktop.mjs';
+
+const root = resolve(import.meta.dirname, '..');
+/** Checks run beside each other under identities of their own: one app of each runs at a time. */
+const own = process.env.NATIVE_QA ? `-${process.env.NATIVE_QA}` : '';
+export const identifier = `com.vinicius.agentstudio.native-qa${own}`;
+export const product = `Agent Studio Native QA${own}`;
+export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+export const pass = (check) => console.log(`ok - ${check}`);
+
+const target = process.env.CARGO_TARGET_DIR ?? join(root, 'native/target');
+/** `NATIVE_PROFILE=release` checks the app as it ships. */
+const profile = process.env.NATIVE_PROFILE ?? 'dev';
+const folder = profile === 'dev' ? 'debug' : profile;
+const program = join(target, folder, 'agent-studio.exe').replaceAll('/', '\\');
+
+export function build() {
+  execFileSync('cargo', ['build', '--profile', profile, '--bin', 'agent-studio'], {
+    cwd: join(root, 'native'),
+    stdio: 'inherit',
+    env: { ...process.env, TAURI_CONFIG: JSON.stringify({ identifier, productName: product }) },
+  });
+}
+
+/** What a workspace holds beside its chats before anything is connected. */
+export const emptyWorkspace = {
+  version: 3,
+  fleet: { computers: [], environments: [], accounts: [], connections: [] },
+  preferences: { lastProvider: 'claude', modelByProvider: {}, reasoningByProvider: {} },
+};
+
+/** Writes chats into an app's data folder, in the files of its own version (workspace_file.rs). */
+export function writeWorkspace(data, conversations, rest = emptyWorkspace) {
+  mkdirSync(join(data, 'chats'), { recursive: true });
+  const chats = conversations.map((chat) => {
+    const text = JSON.stringify(chat);
+    const file = `${chat.id}.1.json`;
+    writeFileSync(join(data, 'chats', file), text);
+    return { id: chat.id, file, bytes: Buffer.byteLength(text) };
+  });
+  writeFileSync(
+    join(data, 'workspace.json'),
+    JSON.stringify({ version: 4, saves: 1, chats, rest }),
+  );
+  // The app leaves the user's CLIs alone, and tells them nothing.
+  const off = (name, value) => writeFileSync(join(data, name), JSON.stringify(value));
+  off('cli-updates.json', { claude: false, codex: false, gemini: false });
+  off('desktop-notifications.json', { enabled: false, sound: false });
+}
+
+/** Seeds `count` chats that hold no message. */
+export function seedChats(data, count) {
+  const titles = ['Fix the flaky relay test', 'Plan the release', 'Why the badge counts twice'];
+  const at = (minutes) => new Date(Date.UTC(2026, 11, 20, 12) - minutes * 60_000).toISOString();
+  const settings = { provider: 'codex', model: '', reasoning: '', instructions: '' };
+  const seeded = Array.from({ length: count }, (_, index) => ({
+    id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+    title: `${titles[index % 3]} ${index + 1}`,
+    settings,
+    archived: index % 4 === 3,
+    createdAt: at(index * 60 + 30),
+    updatedAt: at(index * 60),
+    messages: [],
+  }));
+  writeWorkspace(data, seeded);
+  return seeded;
+}
+
+/** An empty home in `folder`, and where the app keeps its data in it. */
+export function freshHome(folder) {
+  const home = join(folder, 'home');
+  const data = join(home, 'AppData/Local', identifier);
+  rmSync(home, { recursive: true, force: true });
+  for (const made of [data, join(home, 'AppData/Roaming'), join(folder, 'pictures')])
+    mkdirSync(made, { recursive: true });
+  return { home, data };
+}
+
+/** What the app may see of this computer: its own home, and no CLI, login or chat of the user's. */
+export function environment(home, more) {
+  const env = {};
+  for (const [name, value] of Object.entries(process.env))
+    if (!/^(CLAUDE|ANTHROPIC|CODEX|AGENT_STUDIO|GEMINI|GOOGLE|WSLENV|TAURI)/i.test(name))
+      env[name] = value;
+  return {
+    ...env,
+    USERPROFILE: home,
+    LOCALAPPDATA: join(home, 'AppData/Local'),
+    APPDATA: join(home, 'AppData/Roaming'),
+    PATH: `${process.env.SystemRoot}\\System32`,
+    ...more,
+  };
+}
+
+export async function until(what, check, timeout = 20_000) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    const value = await check();
+    if (value) return value;
+    assert(Date.now() < deadline, `${what} never came`);
+    await sleep(100);
+  }
+}
+
+export const running = (id) => {
+  try {
+    process.kill(id, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** The desktop the app runs on, with its home. `close` ends every app started there. */
+export function stage(home, more = {}) {
+  const desktop = hiddenDesktop(environment(home, more));
+  const started = [];
+  return {
+    desktop,
+    /** Starts the app, or has another launch of it ask the running one to show. */
+    start: async () => {
+      const app = await desktop.start(program, home);
+      started.push(app);
+      return app;
+    },
+    close: () => {
+      for (const app of started) if (running(app)) process.kill(app);
+      desktop.close();
+    },
+  };
+}
+
+/** The app's window, read and used as a person with a screen reader does. */
+export function windowOf(desktop, app) {
+  const all = async () => (await desktop.windows(app)).filter(({ title }) => title === product);
+  const shown = async () => (await all()).find(({ visible }) => visible);
+  /** The parts with this role and name, each a pattern or the whole of it, in reading order. */
+  const parts = async (role, name) => {
+    const window = await shown();
+    const told = window ? await desktop.parts(window.window) : [];
+    const is = (wanted, text) => (wanted instanceof RegExp ? wanted.test(text) : wanted === text);
+    return told.filter(
+      (part) => is(role, part.role) && (name === undefined || is(name, part.name)),
+    );
+  };
+  /** The first part of that role and name that can be pressed, once it is there. */
+  const find = (role, name, timeout) =>
+    until(
+      `${role} ${name}`,
+      async () => (await parts(role, name)).find(({ width, enabled }) => width && enabled),
+      timeout,
+    );
+  const press = async ({ x, y, width, height }) => {
+    await desktop.click(Math.round(x + width / 2), Math.round(y + height / 2));
+    await sleep(250);
+  };
+  /** A part of the page shown, brought into view by the wheel as a person does. */
+  const reach = async (role, name) => {
+    for (let turn = 0; ; turn++) {
+      const part = await find(role, name);
+      const { x, y, width, height } = await shown();
+      const [top, bottom] = [y + height * 0.1, y + height * 0.9];
+      const middle = part.y + part.height / 2;
+      if (turn === 60 || (middle > top && middle < bottom)) return part;
+      await desktop.wheel(
+        Math.round(x + width * 0.6),
+        Math.round(y + height / 2),
+        middle > bottom ? -3 : 3,
+      );
+      await sleep(350);
+    }
+  };
+  /** Clicks the middle of a part. */
+  const click = async (role, name) => {
+    const part = await find(role, name);
+    await press(part);
+    return part;
+  };
+  return {
+    all,
+    shown,
+    parts,
+    find,
+    reach,
+    press,
+    click,
+    /** Opens a chat of History, where a start of the app moves them. */
+    openChat: async (title) => {
+      await click('TabItem', /^History/);
+      await click('Button', new RegExp(`^${title}`));
+    },
+    /** Types into what has the keyboard. */
+    type: async (text) => desktop.type((await shown()).window, text, 8),
+    /** Presses a key by its virtual code, with others held. */
+    key: async (key, held) => desktop.press((await shown()).window, key, held),
+    activate: async () => desktop.activate((await shown()).window),
+    picture: async (path) => {
+      await sleep(700);
+      await desktop.picture((await shown()).window, path);
+    },
+  };
+}

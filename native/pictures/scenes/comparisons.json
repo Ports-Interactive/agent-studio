@@ -1,0 +1,81 @@
+{
+  "compare-runs": {
+    "size": [608, 130],
+    "shots": {
+      "rest": [],
+      "add": [["click", "compare-add"], ["away"]],
+      "hover-add": [["hover", "compare-add"]],
+      "sequence": [["click", "one-at-a-time"], ["away"]],
+      "focus": [["key", "Tab", 3]]
+    }
+  },
+  "comparison": {
+    "app": "comparison",
+    "place": "00000000-0000-4000-8000-000000000001",
+    "size": [1200, 720],
+    "without": [".reply-footer", ".message-actions:not(.user-actions)", ".work-history"],
+    "measures": {
+      "comparison-header": ".comparison-header",
+      "comparison-task": ".comparison-task",
+      "run-0-header": ".comparison-run:nth-child(1) .run-header",
+      "run-1-header": ".comparison-run:nth-child(2) .run-header",
+      "run-2-header": ".comparison-run:nth-child(3) .run-header",
+      "run-0": ".comparison-run:nth-child(1)",
+      "run-1": ".comparison-run:nth-child(2)",
+      "run-2-waiting": ".comparison-run:nth-child(3) .run-waiting",
+      "run-2/start": ".run-waiting button",
+      "run-0/open": ".comparison-run:nth-child(1) .run-controls .text-button",
+      "run-0/pick": ".comparison-run:nth-child(1) .run-pick",
+      "run-1/pick": ".comparison-run:nth-child(2) .run-pick",
+      "apply": ".comparison-actions .secondary",
+      "remove-worktrees": ".comparison-actions .icon-button",
+      "comparison": "dialog[open]",
+      "of-comparison": ".comparison-banner"
+    },
+    "shots": {
+      "rest": [],
+      "hover-pick": [["hover", "run-1/pick"]],
+      "apply": [["click", "apply"], ["away"]],
+      "remove": [["click", "remove-worktrees"], ["away"]],
+      "alone": [["click", "run-0/open"], ["away"]]
+    },
+    "whole": true
+  },
+  "comparison-back": {
+    "app": "comparison",
+    "place": "00000000-0000-4000-8000-000000000001",
+    "size": [1200, 720],
+    "without": [".reply-footer", ".message-actions:not(.user-actions)", ".work-history"],
+    "measures": {
+      "run-0-header": ".comparison-run:nth-child(1) .run-header",
+      "run-0": ".comparison-run:nth-child(1)",
+      "run-1": ".comparison-run:nth-child(2)",
+      "run-0/open": ".comparison-run:nth-child(1) .run-controls .text-button",
+      "of-comparison/open": ".comparison-banner .text-button"
+    },
+    "shots": {
+      "rest": [["click", "run-0/open"], ["click", "of-comparison/open"], ["away"]]
+    },
+    "whole": true
+  },
+  "comparison-ended": {
+    "app": "comparison-ended",
+    "place": "00000000-0000-4000-8000-000000000001",
+    "size": [1200, 720],
+    "without": [".reply-footer", ".message-actions:not(.user-actions)", ".work-history"],
+    "measures": {
+      "comparison-header": ".comparison-header",
+      "comparison-task": ".comparison-task",
+      "task-more": ".comparison-task .text-button",
+      "run-0-header": ".comparison-run:nth-child(1) .run-header",
+      "run-1-header": ".comparison-run:nth-child(2) .run-header",
+      "run-0": ".comparison-run:nth-child(1)",
+      "run-1": ".comparison-run:nth-child(2)"
+    },
+    "shots": {
+      "rest": [],
+      "whole-task": [["click", "task-more"], ["away"]]
+    },
+    "whole": true
+  }
+}

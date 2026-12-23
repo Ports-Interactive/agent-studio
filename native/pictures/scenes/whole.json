@@ -1,0 +1,951 @@
+{
+ "whole-chat": {
+  "app": "whole",
+  "size": [
+   1380,
+   900
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat": "#chat-area",
+   "toolbar": ".chat-toolbar",
+   "messages": ".chat-scroll",
+   "composer": ".composer",
+   "composer-row": ".composer-bottom"
+  },
+  "shots": {
+   "rest": [],
+   "up-6": [
+    [
+     "wheel",
+     "messages",
+     -6
+    ]
+   ],
+   "up-12": [
+    [
+     "wheel",
+     "messages",
+     -12
+    ]
+   ],
+   "up-18": [
+    [
+     "wheel",
+     "messages",
+     -18
+    ]
+   ],
+   "up-24": [
+    [
+     "wheel",
+     "messages",
+     -24
+    ]
+   ],
+   "up-30": [
+    [
+     "wheel",
+     "messages",
+     -30
+    ]
+   ],
+   "up-36": [
+    [
+     "wheel",
+     "messages",
+     -36
+    ]
+   ],
+   "top": [
+    [
+     "wheel",
+     "messages",
+     -90
+    ]
+   ]
+  },
+  "place": "00000000-0000-4000-8000-000000000001"
+ },
+ "whole-question": {
+  "app": "whole",
+  "size": [
+   1380,
+   900
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat": "#chat-area",
+   "toolbar": ".chat-toolbar",
+   "messages": ".chat-scroll",
+   "composer": ".composer",
+   "composer-row": ".composer-bottom"
+  },
+  "shots": {
+   "rest": []
+  },
+  "place": "00000000-0000-4000-8000-000000000002"
+ },
+ "whole-plan": {
+  "app": "whole",
+  "size": [
+   1380,
+   900
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat": "#chat-area",
+   "toolbar": ".chat-toolbar",
+   "messages": ".chat-scroll",
+   "composer": ".composer",
+   "composer-row": ".composer-bottom"
+  },
+  "shots": {
+   "rest": []
+  },
+  "place": "00000000-0000-4000-8000-000000000003"
+ },
+ "whole-new": {
+  "app": "whole",
+  "size": [
+   1380,
+   900
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat": "#chat-area",
+   "toolbar": ".chat-toolbar",
+   "messages": ".chat-scroll",
+   "composer": ".composer",
+   "composer-row": ".composer-bottom"
+  },
+  "shots": {
+   "rest": []
+  },
+  "beyond": [
+   "messages"
+  ]
+ },
+ "whole-history": {
+  "app": "whole",
+  "size": [
+   1380,
+   900
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "tab-history": "#conversation-tab-history",
+   "context": "[aria-label=\"Model context\"]",
+   "reservations-gauge": ".pc-button",
+   "resources-meters": ".resource-tracker, .resource-compact"
+  },
+  "shots": {
+   "rest": [
+    [
+     "click",
+     "tab-history"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "down": [
+    [
+     "click",
+     "tab-history"
+    ],
+    [
+     "wheel",
+     "sidebar",
+     8
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "place": "00000000-0000-4000-8000-000000000001"
+ },
+ "whole-beside": {
+  "app": "whole",
+  "size": [
+   1380,
+   900
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat": "#chat-area",
+   "toolbar": ".chat-toolbar",
+   "messages": ".chat-scroll",
+   "composer": ".composer",
+   "composer-row": ".composer-bottom",
+   "agent:00000000-0000-4000-8000-000000000001:0": "[data-order=\"00000000-0000-4000-8000-000000000001\"] .subchats li:first-child button",
+   "subagent-panel": ".subagent-panel",
+   "subagent-panel/close": ".subagent-panel [aria-label=\"Close sub-agent\"]",
+   "00000000-0000-4000-8000-000000005013/artifact/notes/side": ".artifact-side",
+   "artifact-viewer": "#artifact-viewer",
+   "artifact-viewer/close": "#artifact-viewer [aria-label=\"Close artifact\"]"
+  },
+  "shots": {
+   "subagent": [
+    [
+     "click",
+     "agent:00000000-0000-4000-8000-000000000001:0"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "artifact": [
+    [
+     "click",
+     "00000000-0000-4000-8000-000000005013/artifact/notes/side"
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "place": "00000000-0000-4000-8000-000000000001",
+  "differs": [
+   {
+    "why": "a page shows with a browser, which a picture has none of",
+    "shots": [
+     "artifact"
+    ],
+    "at": [
+     1120,
+     512,
+     32,
+     32
+    ]
+   }
+  ]
+ },
+ "whole-image": {
+  "app": "whole",
+  "size": [
+   1380,
+   900
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "messages": ".chat-scroll",
+   "00000000-0000-4000-8000-000000005010/00000000-0000-4000-8000-000000005004/gallery/0/0/row 1/tile 0/open": ".gallery-row:nth-child(2) .gallery-tile:first-child button"
+  },
+  "shots": {
+   "rest": [
+    [
+     "wheel",
+     "messages",
+     -7
+    ],
+    [
+     "click",
+     "00000000-0000-4000-8000-000000005010/00000000-0000-4000-8000-000000005004/gallery/0/0/row 1/tile 0/open"
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "place": "00000000-0000-4000-8000-000000000001"
+ },
+ "whole-dialogs": {
+  "app": "whole",
+  "size": [
+   1380,
+   900
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "tab-history": "#conversation-tab-history",
+   "context": "[aria-label=\"Model context\"]",
+   "reservations-gauge": ".pc-button",
+   "resources-meters": ".resource-tracker, .resource-compact"
+  },
+  "shots": {
+   "context": [
+    [
+     "click",
+     "context"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "reservations": [
+    [
+     "click",
+     "reservations-gauge"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "resources": [
+    [
+     "click",
+     "resources-meters"
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "place": "00000000-0000-4000-8000-000000000001"
+ },
+ "whole-connections": {
+  "app": "connections",
+  "size": [
+   1380,
+   900
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools"
+  },
+  "shots": {
+   "rest": []
+  },
+  "place": "connections"
+ },
+ "whole-settings": {
+  "app": "settings",
+  "size": [
+   1380,
+   900
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools"
+  },
+  "shots": {
+   "rest": []
+  },
+  "place": "settings"
+ },
+ "whole-costs": {
+  "app": "usage",
+  "size": [
+   1380,
+   900
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools"
+  },
+  "shots": {
+   "rest": []
+  },
+  "place": "costs"
+ },
+ "small-chat": {
+  "app": "whole",
+  "size": [
+   840,
+   640
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat": "#chat-area",
+   "toolbar": ".chat-toolbar",
+   "messages": ".chat-scroll",
+   "composer": ".composer",
+   "composer-row": ".composer-bottom"
+  },
+  "shots": {
+   "rest": [],
+   "up": [
+    [
+     "wheel",
+     "messages",
+     -8
+    ]
+   ]
+  },
+  "place": "00000000-0000-4000-8000-000000000001",
+  "window": [
+   840,
+   640
+  ]
+ },
+ "small-question": {
+  "app": "whole",
+  "size": [
+   840,
+   640
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat": "#chat-area",
+   "toolbar": ".chat-toolbar",
+   "messages": ".chat-scroll",
+   "composer": ".composer",
+   "composer-row": ".composer-bottom"
+  },
+  "shots": {
+   "rest": []
+  },
+  "place": "00000000-0000-4000-8000-000000000002",
+  "window": [
+   840,
+   640
+  ]
+ },
+ "small-new": {
+  "app": "whole",
+  "size": [
+   840,
+   640
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat": "#chat-area",
+   "toolbar": ".chat-toolbar",
+   "messages": ".chat-scroll",
+   "composer": ".composer",
+   "composer-row": ".composer-bottom"
+  },
+  "shots": {
+   "rest": []
+  },
+  "window": [
+   840,
+   640
+  ],
+  "beyond": [
+   "messages"
+  ]
+ },
+ "small-connections": {
+  "app": "connections",
+  "size": [
+   840,
+   640
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools"
+  },
+  "shots": {
+   "rest": []
+  },
+  "place": "connections",
+  "window": [
+   840,
+   640
+  ]
+ },
+ "small-settings": {
+  "app": "settings",
+  "size": [
+   840,
+   640
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools"
+  },
+  "shots": {
+   "rest": []
+  },
+  "place": "settings",
+  "window": [
+   840,
+   640
+  ]
+ },
+ "small-costs": {
+  "app": "usage",
+  "size": [
+   840,
+   640
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools"
+  },
+  "shots": {
+   "rest": []
+  },
+  "place": "costs",
+  "window": [
+   840,
+   640
+  ]
+ },
+ "large-chat": {
+  "app": "whole",
+  "size": [
+   1920,
+   1200
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat": "#chat-area",
+   "toolbar": ".chat-toolbar",
+   "messages": ".chat-scroll",
+   "composer": ".composer",
+   "composer-row": ".composer-bottom"
+  },
+  "shots": {
+   "rest": [],
+   "up": [
+    [
+     "wheel",
+     "messages",
+     -14
+    ]
+   ]
+  },
+  "place": "00000000-0000-4000-8000-000000000001"
+ },
+ "chat-at-100": {
+  "app": "whole",
+  "size": [
+   1380,
+   1000
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat": "#chat-area",
+   "toolbar": ".chat-toolbar",
+   "messages": ".chat-scroll",
+   "composer": ".composer",
+   "composer-row": ".composer-bottom"
+  },
+  "shots": {
+   "rest": [],
+   "up": [
+    [
+     "wheel",
+     "messages",
+     -12
+    ]
+   ]
+  },
+  "place": "00000000-0000-4000-8000-000000000001",
+  "scale": 1
+ },
+ "chat-at-125": {
+  "app": "whole",
+  "size": [
+   1380,
+   1000
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat": "#chat-area",
+   "toolbar": ".chat-toolbar",
+   "messages": ".chat-scroll",
+   "composer": ".composer",
+   "composer-row": ".composer-bottom"
+  },
+  "shots": {
+   "rest": [],
+   "up": [
+    [
+     "wheel",
+     "messages",
+     -12
+    ]
+   ]
+  },
+  "place": "00000000-0000-4000-8000-000000000001",
+  "scale": 1.25
+ },
+ "chat-at-200": {
+  "app": "whole",
+  "size": [
+   1380,
+   900
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat": "#chat-area",
+   "toolbar": ".chat-toolbar",
+   "messages": ".chat-scroll",
+   "composer": ".composer",
+   "composer-row": ".composer-bottom"
+  },
+  "shots": {
+   "rest": [],
+   "up": [
+    [
+     "wheel",
+     "messages",
+     -12
+    ]
+   ]
+  },
+  "place": "00000000-0000-4000-8000-000000000001",
+  "scale": 2
+ },
+ "chat-larger": {
+  "app": "whole",
+  "size": [
+   1380,
+   900
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat": "#chat-area",
+   "toolbar": ".chat-toolbar",
+   "messages": ".chat-scroll",
+   "composer": ".composer",
+   "composer-row": ".composer-bottom"
+  },
+  "shots": {
+   "rest": [],
+   "up": [
+    [
+     "wheel",
+     "messages",
+     -14
+    ]
+   ]
+  },
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {
+   "sizes": {
+    "interface": 16,
+    "chat": 17,
+    "code": 14
+   }
+  }
+ },
+ "chat-in-another-theme": {
+  "app": "whole",
+  "size": [
+   1380,
+   900
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat": "#chat-area",
+   "toolbar": ".chat-toolbar",
+   "messages": ".chat-scroll",
+   "composer": ".composer",
+   "composer-row": ".composer-bottom"
+  },
+  "shots": {
+   "rest": [],
+   "up": [
+    [
+     "wheel",
+     "messages",
+     -12
+    ]
+   ]
+  },
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {
+   "themes": {
+    "dark": "tokyo-night",
+    "light": "sepia"
+   }
+  }
+ },
+ "chat-in-own-fonts": {
+  "app": "whole",
+  "size": [
+   1380,
+   900
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat": "#chat-area",
+   "toolbar": ".chat-toolbar",
+   "messages": ".chat-scroll",
+   "composer": ".composer",
+   "composer-row": ".composer-bottom"
+  },
+  "shots": {
+   "rest": [],
+   "up": [
+    [
+     "wheel",
+     "messages",
+     -12
+    ]
+   ]
+  },
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {
+   "fonts": {
+    "interface": "Segoe UI",
+    "chat": "Georgia",
+    "code": "Consolas"
+   }
+  }
+ },
+ "narrow-connections": {
+  "app": "connections",
+  "size": [
+   840,
+   2430
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "title": ".section-heading h2",
+   "heading": ".section-heading",
+   "refresh-connections": ".refresh-connections",
+   "computer 0": ".fleet-computer:nth-child(1)",
+   "computer 0 heading": ".fleet-computer:nth-child(1) .computer-heading",
+   "computer 0 name": ".fleet-computer:nth-child(1) h3",
+   "computer 0 state": ".fleet-computer:nth-child(1) .computer-state",
+   "computer 0 codex": ".fleet-computer:nth-child(1) .computer-providers > :nth-child(1)",
+   "computer 0 claude": ".fleet-computer:nth-child(1) .computer-providers > :nth-child(2)",
+   "computer 0 gemini": ".fleet-computer:nth-child(1) .computer-providers > :nth-child(3)",
+   "computer 1": ".fleet-computer:nth-child(2)",
+   "computer 1 heading": ".fleet-computer:nth-child(2) .computer-heading",
+   "computer 1 name": ".fleet-computer:nth-child(2) h3",
+   "computer 1 state": ".fleet-computer:nth-child(2) .computer-state",
+   "computer 1 codex": ".fleet-computer:nth-child(2) .computer-providers > :nth-child(1)",
+   "computer 1 claude": ".fleet-computer:nth-child(2) .computer-providers > :nth-child(2)",
+   "computer 1 gemini": ".fleet-computer:nth-child(2) .computer-providers > :nth-child(3)",
+   "relay": ".fleet-relay",
+   "00000000-0000-4000-8000-000000000121": "[data-connection=\"00000000-0000-4000-8000-000000000121\"]",
+   "00000000-0000-4000-8000-000000000122": "[data-connection=\"00000000-0000-4000-8000-000000000122\"]",
+   "00000000-0000-4000-8000-000000000123": "[data-connection=\"00000000-0000-4000-8000-000000000123\"]",
+   "00000000-0000-4000-8000-000000000129": "[data-connection=\"00000000-0000-4000-8000-000000000129\"]",
+   "00000000-0000-4000-8000-000000000124": "[data-connection=\"00000000-0000-4000-8000-000000000124\"]",
+   "set-up-sync": ".fleet-relay .secondary",
+   "00000000-0000-4000-8000-000000000121/chat": "[data-connection=\"00000000-0000-4000-8000-000000000121\"] .fleet-actions .secondary",
+   "00000000-0000-4000-8000-000000000121/sign-in": "[data-connection=\"00000000-0000-4000-8000-000000000121\"] .sign-in",
+   "00000000-0000-4000-8000-000000000101/add": ".fleet-computer:nth-child(1) .computer-heading .secondary"
+  },
+  "shots": {
+   "rest": []
+  },
+  "place": "connections",
+  "window": [
+   840,
+   2430
+  ]
+ },
+ "narrow-settings": {
+  "app": "settings",
+  "size": [
+   840,
+   5440
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "appearance": "section[aria-labelledby=\"appearance-heading\"]",
+   "notifications": "section[aria-labelledby=\"notifications-heading\"]",
+   "background": "section[aria-labelledby=\"background-heading\"]",
+   "reservations": "section[aria-labelledby=\"reservations-heading\"]",
+   "worktrees": "section[aria-labelledby=\"worktrees-heading\"]",
+   "updates": "section[aria-labelledby=\"updates-heading\"]",
+   "cli-updates": "section[aria-labelledby=\"cli-updates-heading\"]",
+   "new-chats": "section[aria-labelledby=\"new-chats-heading\"]",
+   "claude-instructions": "section[aria-labelledby=\"claude-instructions-heading\"]",
+   "codex-instructions": "section[aria-labelledby=\"codex-instructions-heading\"]",
+   "auto-compact": "section[aria-labelledby=\"auto-compact-heading\"]",
+   "idle-compact": "section[aria-labelledby=\"idle-compact-heading\"]",
+   "workspace-data": "section[aria-labelledby=\"workspace-data-heading\"]",
+   "about": "section[aria-labelledby=\"about-heading\"]",
+   "import-theme": ".import-open",
+   "contrast": "input[aria-label=\"Contrast\"]",
+   "more-colors": ".more summary",
+   "interface-font": "[aria-label=\"Interface font\"]",
+   "line-spacing": ".stepper[aria-label=\"Line spacing\"]",
+   "sidebar-motion/box": ".controls .group:last-child .checkbox input",
+   "appearance-colors": "[aria-labelledby=\"appearance-colors\"]",
+   "appearance-text": "[aria-labelledby=\"appearance-text\"]",
+   "appearance-layout": "[aria-labelledby=\"appearance-layout\"]",
+   "interface-size": "[role=\"group\"][aria-label=\"Interface text size\"]"
+  },
+  "shots": {
+   "rest": []
+  },
+  "place": "settings",
+  "window": [
+   840,
+   5440
+  ],
+  "waits": ".releases"
+ },
+ "narrow-costs": {
+  "app": "usage",
+  "size": [
+   840,
+   1600
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "filters": ".cost-page .filters",
+   "period": ".cost-page .filters .toggles",
+   "Period/Today": ".filters .toggles button:nth-child(1)",
+   "Period/12 weeks": ".filters .toggles button:nth-child(4)",
+   "Period/All": ".filters .toggles button:nth-child(5)",
+   "amounts": ".cost-page .filters .end .toggles",
+   "Amounts/Per hour worked": ".cost-page:has(.tile:first-child[aria-pressed='true']) .end button:nth-child(2)",
+   "Parts/Models": ".card-heading .toggles button:nth-child(2)",
+   "tiles": ".cost-page .tiles",
+   "tile/Estimated cost": ".tile:nth-child(1)",
+   "tile/5-hour limit": ".tile:nth-child(2)",
+   "tile/Weekly limit": ".tile:nth-child(3)",
+   "by time": ".cost-page > .card",
+   "by account": ".pair > .card:nth-child(1)",
+   "by model": ".pair > .card:nth-child(2)",
+   "account/claude:personal": ".pair > .card:nth-child(1) button.row[aria-label^='Personal']",
+   "by hour": ".cost-page > .hours",
+   "week": ".heat",
+   "missing": ".cost-page > .note",
+   "tip": ".tip",
+   "Amounts/Per $100": ".cost-page:has(.tile:first-child[aria-pressed='false']) .end button:nth-child(2)"
+  },
+  "shots": {
+   "rest": []
+  },
+  "place": "costs",
+  "window": [
+   840,
+   1600
+  ]
+ }
+}

@@ -17,13 +17,18 @@ use windows_sys::Win32::UI::{
     WindowsAndMessaging::{IDC_ARROW, IDC_HAND, IDC_IBEAM, LoadCursorW},
 };
 
+/// Whether the check `name` runs: with none named, all of them do.
+pub fn is_asked(name: &str, named: &[String]) -> bool {
+    named.is_empty() || named.iter().any(|named| named == name)
+}
+
 pub async fn run(
     named: &[String],
     say: &impl Fn(&str),
     scale: f32,
     cx: &mut AsyncApp,
 ) -> Result<()> {
-    let is_asked = |name: &str| named.is_empty() || named.iter().any(|named| named == name);
+    let is_asked = |name: &str| is_asked(name, named);
     if is_asked("frame") {
         the_frame_follows_the_look(say, scale, cx).await?;
     }
@@ -36,6 +41,12 @@ pub async fn run(
     }
     if is_asked("chat") {
         a_chat_scrolls(say, scale, cx).await?;
+    }
+    if is_asked("files") {
+        crate::files::files_work(say, scale, cx).await?;
+    }
+    if is_asked("photo") {
+        crate::photo::a_photo_shows(say, scale, cx).await?;
     }
     if is_asked("pace") {
         crate::pace::frames_keep_pace(say, scale, cx).await?;

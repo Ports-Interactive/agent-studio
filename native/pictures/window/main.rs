@@ -7,13 +7,22 @@
 #[cfg(windows)]
 mod checks;
 #[cfg(windows)]
+mod files;
+#[cfg(windows)]
 mod pace;
+#[cfg(windows)]
+mod photo;
 #[cfg(windows)]
 #[path = "../native/scenes/mod.rs"]
 mod scenes;
 #[cfg(windows)]
 #[path = "../native/shot.rs"]
 mod shot;
+#[cfg(all(windows, feature = "speed"))]
+mod speed;
+#[cfg(all(windows, feature = "speed"))]
+#[global_allocator]
+static HEAP: speed::heap::Sampled = speed::heap::Sampled;
 #[cfg(windows)]
 mod window;
 
@@ -26,7 +35,12 @@ fn main() -> anyhow::Result<()> {
     let scale: f32 = args.next().context("at which scale?")?.parse()?;
     std::fs::create_dir_all(&folder)?;
     let shots = serde_json::from_slice(&std::fs::read(shots)?)?;
-    window::run(shots, args.collect(), folder, scale)
+    let checks: Vec<String> = args.collect();
+    match checks.split_first() {
+        #[cfg(feature = "speed")]
+        Some((first, does)) if first == "speed" => speed::run(does, folder, scale),
+        _ => window::run(shots, checks, folder, scale),
+    }
 }
 
 #[cfg(not(windows))]

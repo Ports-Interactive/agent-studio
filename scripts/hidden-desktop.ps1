@@ -4,7 +4,9 @@
 # desktop once this process and the windows on it are gone.
 param([Parameter(Mandatory)][string]$Desktop)
 $ErrorActionPreference = 'Stop'
-Add-Type -ReferencedAssemblies System.Drawing @'
+# What is read and written is in every language, whatever the console's own.
+[Console]::InputEncoding = [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+Add-Type -ReferencedAssemblies System.Drawing, UIAutomationClient, UIAutomationTypes, WindowsBase @'
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -13,6 +15,7 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Windows.Automation;
 public static class HiddenDesktop {
   delegate bool EnumProc(IntPtr window, IntPtr data);
   [StructLayout(LayoutKind.Sequential)]
@@ -240,6 +243,54 @@ public static class HiddenDesktop {
       return told;
     });
   }
+  // What a window tells assistive technology, in the order it reads it: each part's role, name,
+  // place on the screen and state, and how deep it lies.
+  public static Hashtable[] Parts(IntPtr window) {
+    return There(() => {
+      var asked = new CacheRequest { TreeScope = TreeScope.Subtree, TreeFilter = Automation.RawViewCondition };
+      foreach (var property in new[] {
+        AutomationElement.NameProperty, AutomationElement.ControlTypeProperty, AutomationElement.BoundingRectangleProperty,
+        AutomationElement.IsEnabledProperty, AutomationElement.HasKeyboardFocusProperty, AutomationElement.LocalizedControlTypeProperty,
+        ValuePattern.ValueProperty, TogglePattern.ToggleStateProperty, SelectionItemPattern.IsSelectedProperty,
+        ExpandCollapsePattern.ExpandCollapseStateProperty
+      }) asked.Add(property);
+      var found = new List<Hashtable>();
+      Walk(AutomationElement.FromHandle(window).GetUpdatedCache(asked), 0, found);
+      return found.ToArray();
+    });
+  }
+  static void Walk(AutomationElement at, int depth, List<Hashtable> found) {
+    var box = at.Cached.BoundingRectangle;
+    var part = new Hashtable {
+      { "role", at.Cached.ControlType.ProgrammaticName.Replace("ControlType.", "") }, { "name", at.Cached.Name },
+      { "enabled", at.Cached.IsEnabled }, { "focused", at.Cached.HasKeyboardFocus }, { "depth", depth }
+    };
+    if (!box.IsEmpty) {
+      part["x"] = (int)box.X; part["y"] = (int)box.Y; part["width"] = (int)box.Width; part["height"] = (int)box.Height;
+    }
+    Tell(at, part, "value", ValuePattern.ValueProperty);
+    Tell(at, part, "toggled", TogglePattern.ToggleStateProperty);
+    Tell(at, part, "selected", SelectionItemPattern.IsSelectedProperty);
+    Tell(at, part, "expanded", ExpandCollapsePattern.ExpandCollapseStateProperty);
+    found.Add(part);
+    foreach (AutomationElement child in at.CachedChildren) Walk(child, depth + 1, found);
+  }
+  static void Tell(AutomationElement at, Hashtable part, string name, AutomationProperty property) {
+    var value = at.GetCachedPropertyValue(property, true);
+    if (value != null && value != AutomationElement.NotSupported) part[name] = value is bool ? value : value.ToString();
+  }
+  // Turns the wheel over a point of the screen by so many notches, down where they are negative.
+  public static bool Wheel(int x, int y, int notches) {
+    return There(() => {
+      var at = WindowFromPoint(new Spot { X = x, Y = y });
+      var screen = new IntPtr((y << 16) | (x & 0xFFFF));
+      for (var turn = 0; turn < Math.Abs(notches); turn++) {
+        PostMessage(at, 0x020A, new IntPtr(Math.Sign(notches) * 120 << 16), screen); // WM_MOUSEWHEEL
+        Thread.Sleep(30);
+      }
+      return true;
+    });
+  }
   // Moves and sizes a window without activating it.
   public static bool Place(IntPtr window, int x, int y, int width, int height) {
     return There(() => SetWindowPos(window, IntPtr.Zero, x, y, width, height, 0x0014)); // SWP_NOZORDER | SWP_NOACTIVATE
@@ -278,6 +329,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'stack' { , @([HiddenDesktop]::Stack($window)) }
       'hit' { , @([HiddenDesktop]::Hit($request.x, $request.y)) }
       'click' { [HiddenDesktop]::Click($request.x, $request.y) }
+      'wheel' { [HiddenDesktop]::Wheel($request.x, $request.y, $request.notches) }
+      'parts' { , @([HiddenDesktop]::Parts($window)) }
       'place' { [HiddenDesktop]::Place($window, $request.x, $request.y, $request.width, $request.height) }
       default { throw "Unknown request $($request.action)" }
     }

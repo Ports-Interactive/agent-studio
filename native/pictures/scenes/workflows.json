@@ -1,0 +1,1339 @@
+{
+ "workflows-canvas": {
+  "size": [
+   1912,
+   784
+  ],
+  "shots": {
+   "rest": []
+  }
+ },
+ "workflows-editor": {
+  "app": "workflows",
+  "whole": true,
+  "size": [
+   1440,
+   860
+  ],
+  "look": {
+   "sidebarMotion": false
+  },
+  "place": "workflow:6a097e88-2598-4aca-8643-94cc05aa806a",
+  "measures": {
+   "workflow": ".workflow-page",
+   "chat": ".workflow-tools [aria-label=\"Chat\"]",
+   "runs": ".runs-picker .picker-trigger",
+   "run": ".workflow-tools [aria-label=\"Run\"]",
+   "settings": ".workflow-tools [aria-label=\"Workflow settings\"]",
+   "workflow-name": ".title-input",
+   "Workflow steps": ".workflow-canvas",
+   "add-step": ".canvas-tools .add-menu > button",
+   "arrange": ".canvas-tools > button",
+   "step-settings": ".workflow-inspector",
+   "workflow-settings": ".workflow-settings",
+   "delete-workflow": ".delete-workflow",
+   "card/start": ".svelte-flow__node[data-id=\"start\"] .workflow-card",
+   "card/draft": ".svelte-flow__node[data-id=\"draft\"] .workflow-card",
+   "card/check": ".svelte-flow__node[data-id=\"check\"] .workflow-card",
+   "card/fix": ".svelte-flow__node[data-id=\"fix\"] .workflow-card",
+   "card/files": ".svelte-flow__node[data-id=\"files\"] .workflow-card",
+   "card/test": ".svelte-flow__node[data-id=\"test\"] .workflow-card",
+   "card/post": ".svelte-flow__node[data-id=\"post\"] .workflow-card",
+   "card/end": ".svelte-flow__node[data-id=\"end\"] .workflow-card"
+  },
+  "shots": {
+   "rest": [],
+   "step": [
+    [
+     "click",
+     "card/draft"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "settings": [
+    [
+     "click",
+     "settings"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "adds": [
+    [
+     "click",
+     "add-step"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "runs": [
+    [
+     "click",
+     "runs"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "pressed": [
+    [
+     "menu",
+     "card/check"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "starts": [
+    [
+     "click",
+     "run"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "keys": [
+    [
+     "click",
+     "card/draft"
+    ],
+    [
+     "away"
+    ],
+    [
+     "key",
+     "Tab"
+    ]
+   ],
+   "delete": [
+    [
+     "click",
+     "settings"
+    ],
+    [
+     "click",
+     "delete-workflow"
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "differs": [
+   {
+    "why": "a browser draws a line between two pixels in quarters of one",
+    "tones": [
+     "card/draft"
+    ]
+   }
+  ]
+ },
+ "workflows-large": {
+  "app": "workflows",
+  "whole": true,
+  "size": [
+   1440,
+   860
+  ],
+  "look": {
+   "sidebarMotion": false,
+   "sizes": {
+    "interface": 16,
+    "chat": 17
+   }
+  },
+  "place": "workflow:6a097e88-2598-4aca-8643-94cc05aa806a",
+  "measures": {
+   "workflow": ".workflow-page",
+   "chat": ".workflow-tools [aria-label=\"Chat\"]",
+   "runs": ".runs-picker .picker-trigger",
+   "run": ".workflow-tools [aria-label=\"Run\"]",
+   "settings": ".workflow-tools [aria-label=\"Workflow settings\"]",
+   "workflow-name": ".title-input",
+   "Workflow steps": ".workflow-canvas",
+   "add-step": ".canvas-tools .add-menu > button",
+   "arrange": ".canvas-tools > button",
+   "step-settings": ".workflow-inspector",
+   "workflow-settings": ".workflow-settings",
+   "delete-workflow": ".delete-workflow",
+   "card/start": ".svelte-flow__node[data-id=\"start\"] .workflow-card",
+   "card/draft": ".svelte-flow__node[data-id=\"draft\"] .workflow-card",
+   "card/check": ".svelte-flow__node[data-id=\"check\"] .workflow-card",
+   "card/fix": ".svelte-flow__node[data-id=\"fix\"] .workflow-card",
+   "card/files": ".svelte-flow__node[data-id=\"files\"] .workflow-card",
+   "card/test": ".svelte-flow__node[data-id=\"test\"] .workflow-card",
+   "card/post": ".svelte-flow__node[data-id=\"post\"] .workflow-card",
+   "card/end": ".svelte-flow__node[data-id=\"end\"] .workflow-card"
+  },
+  "shots": {
+   "rest": [],
+   "step": [
+    [
+     "click",
+     "card/draft"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "settings": [
+    [
+     "click",
+     "settings"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "starts": [
+    [
+     "click",
+     "run"
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "beyond": [
+   "card/post",
+   "card/end"
+  ]
+ },
+ "workflows-small": {
+  "app": "workflows",
+  "whole": true,
+  "size": [
+   840,
+   640
+  ],
+  "look": {
+   "sidebarMotion": false
+  },
+  "place": "workflow:6a097e88-2598-4aca-8643-94cc05aa806a",
+  "measures": {
+   "workflow": ".workflow-page",
+   "chat": ".workflow-tools [aria-label=\"Chat\"]",
+   "runs": ".runs-picker .picker-trigger",
+   "run": ".workflow-tools [aria-label=\"Run\"]",
+   "settings": ".workflow-tools [aria-label=\"Workflow settings\"]",
+   "workflow-name": ".title-input",
+   "Workflow steps": ".workflow-canvas",
+   "add-step": ".canvas-tools .add-menu > button",
+   "arrange": ".canvas-tools > button",
+   "step-settings": ".workflow-inspector",
+   "workflow-settings": ".workflow-settings",
+   "delete-workflow": ".delete-workflow",
+   "card/start": ".svelte-flow__node[data-id=\"start\"] .workflow-card",
+   "card/draft": ".svelte-flow__node[data-id=\"draft\"] .workflow-card",
+   "card/check": ".svelte-flow__node[data-id=\"check\"] .workflow-card",
+   "card/fix": ".svelte-flow__node[data-id=\"fix\"] .workflow-card",
+   "card/files": ".svelte-flow__node[data-id=\"files\"] .workflow-card",
+   "card/test": ".svelte-flow__node[data-id=\"test\"] .workflow-card",
+   "card/post": ".svelte-flow__node[data-id=\"post\"] .workflow-card",
+   "card/end": ".svelte-flow__node[data-id=\"end\"] .workflow-card"
+  },
+  "shots": {
+   "rest": [],
+   "step": [
+    [
+     "click",
+     "card/draft"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "settings": [
+    [
+     "click",
+     "settings"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "runs": [
+    [
+     "click",
+     "runs"
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "window": [
+   840,
+   640
+  ],
+  "beyond": [
+   "card/post",
+   "card/end"
+  ],
+  "differs": [
+   {
+    "why": "a browser draws a line between two pixels in quarters of one",
+    "tones": [
+     "card/draft"
+    ]
+   },
+   {
+    "why": "a step's settings scroll, where 1.x's run out of their panel",
+    "at": [
+     560,
+     120,
+     280,
+     520
+    ],
+    "shots": [
+     "step"
+    ],
+    "letters": true
+   },
+   {
+    "why": "a step's settings scroll, where 1.x's run out of their panel",
+    "at": [
+     424,
+     608,
+     416,
+     32
+    ],
+    "shots": [
+     "step"
+    ]
+   },
+   {
+    "why": "they lie over it",
+    "shots": [
+     "step"
+    ],
+    "names": [
+     "card/test"
+    ]
+   }
+  ]
+ },
+ "workflows-small-run": {
+  "app": "workflows",
+  "whole": true,
+  "size": [
+   840,
+   640
+  ],
+  "look": {
+   "sidebarMotion": false
+  },
+  "place": "workflow:6a097e88-2598-4aca-8643-94cc05aa806a",
+  "measures": {
+   "workflow": ".workflow-page",
+   "chat": ".workflow-tools [aria-label=\"Chat\"]",
+   "runs": ".runs-picker .picker-trigger",
+   "back": ".workflow-toolbar .back",
+   "pause": ".workflow-tools [aria-label=\"Pause\"]",
+   "stop": ".workflow-tools [aria-label=\"Stop\"]",
+   "delete-run": ".workflow-tools [aria-label=\"Delete this run\"]",
+   "history-tool": ".workflow-tools [aria-label=\"History\"]",
+   "history": ".run-sheet",
+   "needs-you": ".needs-you",
+   "Run steps": ".workflow-canvas",
+   "runs/options/9c97ef21-778c-4a97-8fbd-32800d17411d": ".runs-picker [role=\"option\"]:nth-of-type(2)"
+  },
+  "shots": {
+   "rest": [
+    [
+     "click",
+     "runs"
+    ],
+    [
+     "click",
+     "runs/options/9c97ef21-778c-4a97-8fbd-32800d17411d"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "history": [
+    [
+     "click",
+     "runs"
+    ],
+    [
+     "click",
+     "runs/options/9c97ef21-778c-4a97-8fbd-32800d17411d"
+    ],
+    [
+     "click",
+     "history-tool"
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "window": [
+   840,
+   640
+  ],
+  "differs": [
+   {
+    "why": "the history opens at its end, which 1.x's scrollbar leaves it a line short of",
+    "shots": [
+     "history"
+    ],
+    "names": [
+     "history"
+    ],
+    "at": [
+     520,
+     114,
+     320,
+     526
+    ]
+   }
+  ]
+ },
+ "workflows-chat": {
+  "app": "workflows",
+  "whole": true,
+  "size": [
+   1440,
+   860
+  ],
+  "look": {
+   "sidebarMotion": false
+  },
+  "place": "workflow:6a097e88-2598-4aca-8643-94cc05aa806a",
+  "measures": {
+   "workflow": ".workflow-page",
+   "chat": ".workflow-tools [aria-label=\"Chat\"]",
+   "runs": ".runs-picker .picker-trigger",
+   "run": ".workflow-tools [aria-label=\"Run\"]",
+   "settings": ".workflow-tools [aria-label=\"Workflow settings\"]",
+   "workflow-name": ".title-input",
+   "Workflow steps": ".workflow-canvas",
+   "add-step": ".canvas-tools .add-menu > button",
+   "arrange": ".canvas-tools > button",
+   "step-settings": ".workflow-inspector",
+   "workflow-settings": ".workflow-settings",
+   "delete-workflow": ".delete-workflow",
+   "chat-card": ".workflow-chat-card"
+  },
+  "shots": {
+   "open": [
+    [
+     "click",
+     "chat"
+    ],
+    [
+     "away"
+    ]
+   ]
+  }
+ },
+ "workflows-steps": {
+  "app": "workflows",
+  "whole": true,
+  "size": [
+   1440,
+   1400
+  ],
+  "look": {
+   "sidebarMotion": false
+  },
+  "place": "workflow:9c962446-c4b3-4788-82b4-45afbce47613",
+  "measures": {
+   "workflow": ".workflow-page",
+   "chat": ".workflow-tools [aria-label=\"Chat\"]",
+   "runs": ".runs-picker .picker-trigger",
+   "run": ".workflow-tools [aria-label=\"Run\"]",
+   "settings": ".workflow-tools [aria-label=\"Workflow settings\"]",
+   "workflow-name": ".title-input",
+   "Workflow steps": ".workflow-canvas",
+   "add-step": ".canvas-tools .add-menu > button",
+   "arrange": ".canvas-tools > button",
+   "step-settings": ".workflow-inspector",
+   "workflow-settings": ".workflow-settings",
+   "delete-workflow": ".delete-workflow",
+   "card/agent": ".svelte-flow__node[data-id=\"agent\"] .workflow-card",
+   "card/message": ".svelte-flow__node[data-id=\"message\"] .workflow-card",
+   "card/read": ".svelte-flow__node[data-id=\"read\"] .workflow-card",
+   "card/condition": ".svelte-flow__node[data-id=\"condition\"] .workflow-card",
+   "card/loop": ".svelte-flow__node[data-id=\"loop\"] .workflow-card",
+   "card/merge": ".svelte-flow__node[data-id=\"merge\"] .workflow-card",
+   "card/wait": ".svelte-flow__node[data-id=\"wait\"] .workflow-card",
+   "card/pause": ".svelte-flow__node[data-id=\"pause\"] .workflow-card",
+   "card/ask": ".svelte-flow__node[data-id=\"ask\"] .workflow-card",
+   "card/confirm": ".svelte-flow__node[data-id=\"confirm\"] .workflow-card",
+   "card/notify": ".svelte-flow__node[data-id=\"notify\"] .workflow-card",
+   "card/set": ".svelte-flow__node[data-id=\"set\"] .workflow-card",
+   "card/command": ".svelte-flow__node[data-id=\"command\"] .workflow-card",
+   "card/screen": ".svelte-flow__node[data-id=\"screen\"] .workflow-card",
+   "card/action": ".svelte-flow__node[data-id=\"action\"] .workflow-card",
+   "card/data": ".svelte-flow__node[data-id=\"data\"] .workflow-card",
+   "card/child": ".svelte-flow__node[data-id=\"child\"] .workflow-card",
+   "card/goal": ".svelte-flow__node[data-id=\"goal\"] .workflow-card",
+   "card/end": ".svelte-flow__node[data-id=\"end\"] .workflow-card",
+   "value/trigger.output": ".values button:first-child"
+  },
+  "shots": {
+   "rest": [],
+   "agent": [
+    [
+     "click",
+     "card/agent"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "message": [
+    [
+     "click",
+     "card/message"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "read": [
+    [
+     "click",
+     "card/read"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "condition": [
+    [
+     "click",
+     "card/condition"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "loop": [
+    [
+     "click",
+     "card/loop"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "merge": [
+    [
+     "click",
+     "card/merge"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "wait": [
+    [
+     "click",
+     "card/wait"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "pause": [
+    [
+     "click",
+     "card/pause"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "ask": [
+    [
+     "click",
+     "card/ask"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "confirm": [
+    [
+     "click",
+     "card/confirm"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "notify": [
+    [
+     "click",
+     "card/notify"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "set": [
+    [
+     "click",
+     "card/set"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "command": [
+    [
+     "click",
+     "card/command"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "screen": [
+    [
+     "click",
+     "card/screen"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "action": [
+    [
+     "click",
+     "card/action"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "data": [
+    [
+     "click",
+     "card/data"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "child": [
+    [
+     "click",
+     "card/child"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "goal": [
+    [
+     "click",
+     "card/goal"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "end": [
+    [
+     "click",
+     "card/end"
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "beyond": [
+   "card/merge",
+   "card/set",
+   "card/goal"
+  ],
+  "differs": [
+   {
+    "why": "a browser draws a line between two pixels in quarters of one",
+    "tones": [
+     "card/command",
+     "card/screen",
+     "card/action",
+     "card/data"
+    ]
+   },
+   {
+    "why": "the name of a unit has the room it takes",
+    "at": [
+     1016,
+     320,
+     392,
+     32
+    ],
+    "shots": [
+     "pause"
+    ]
+   }
+  ]
+ },
+ "workflows-triggers": {
+  "app": "workflows",
+  "whole": true,
+  "size": [
+   1440,
+   1400
+  ],
+  "look": {
+   "sidebarMotion": false
+  },
+  "place": "workflow:fbc42c84-06f1-4e06-8cda-cf071854fd82",
+  "measures": {
+   "workflow": ".workflow-page",
+   "chat": ".workflow-tools [aria-label=\"Chat\"]",
+   "runs": ".runs-picker .picker-trigger",
+   "run": ".workflow-tools [aria-label=\"Run\"]",
+   "settings": ".workflow-tools [aria-label=\"Workflow settings\"]",
+   "workflow-name": ".title-input",
+   "Workflow steps": ".workflow-canvas",
+   "add-step": ".canvas-tools .add-menu > button",
+   "arrange": ".canvas-tools > button",
+   "step-settings": ".workflow-inspector",
+   "workflow-settings": ".workflow-settings",
+   "delete-workflow": ".delete-workflow",
+   "card/schedule": ".svelte-flow__node[data-id=\"schedule\"] .workflow-card",
+   "card/chat": ".svelte-flow__node[data-id=\"chat\"] .workflow-card",
+   "card/workflow": ".svelte-flow__node[data-id=\"workflow\"] .workflow-card",
+   "card/webhook": ".svelte-flow__node[data-id=\"webhook\"] .workflow-card",
+   "card/computer": ".svelte-flow__node[data-id=\"computer\"] .workflow-card",
+   "card/usage": ".svelte-flow__node[data-id=\"usage\"] .workflow-card",
+   "card/watch": ".svelte-flow__node[data-id=\"watch\"] .workflow-card"
+  },
+  "shots": {
+   "schedule": [
+    [
+     "click",
+     "card/schedule"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "chat": [
+    [
+     "click",
+     "card/chat"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "workflow": [
+    [
+     "click",
+     "card/workflow"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "webhook": [
+    [
+     "click",
+     "card/webhook"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "computer": [
+    [
+     "click",
+     "card/computer"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "usage": [
+    [
+     "click",
+     "card/usage"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "watch": [
+    [
+     "click",
+     "card/watch"
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "differs": [
+   {
+    "why": "a browser draws a line between two pixels in quarters of one",
+    "tones": [
+     "card/schedule"
+    ]
+   },
+   {
+    "why": "1.x leaves out the space before the dot",
+    "at": [
+     320,
+     80,
+     128,
+     16
+    ]
+   },
+   {
+    "why": "the name of a unit has the room it takes, and the window draws its time fields itself",
+    "at": [
+     1016,
+     480,
+     392,
+     240
+    ],
+    "shots": [
+     "schedule"
+    ]
+   },
+   {
+    "why": "the window draws its time fields itself",
+    "at": [
+     1016,
+     1184,
+     392,
+     64
+    ],
+    "shots": [
+     "watch"
+    ]
+   }
+  ]
+ },
+ "workflows-run": {
+  "app": "workflows",
+  "whole": true,
+  "size": [
+   1440,
+   860
+  ],
+  "look": {
+   "sidebarMotion": false
+  },
+  "place": "workflow:8fbe55cc-eb76-443f-8960-586c5addbc59",
+  "measures": {
+   "workflow": ".workflow-page",
+   "chat": ".workflow-tools [aria-label=\"Chat\"]",
+   "runs": ".runs-picker .picker-trigger",
+   "back": ".workflow-toolbar .back",
+   "pause": ".workflow-tools [aria-label=\"Pause\"]",
+   "stop": ".workflow-tools [aria-label=\"Stop\"]",
+   "delete-run": ".workflow-tools [aria-label=\"Delete this run\"]",
+   "history-tool": ".workflow-tools [aria-label=\"History\"]",
+   "history": ".run-sheet",
+   "needs-you": ".needs-you",
+   "Run steps": ".workflow-canvas",
+   "runs/options/21a2a59f-bbb1-41ea-8bf8-01db0e82a354": ".runs-picker [role=\"option\"]:nth-of-type(1)",
+   "card/draft": ".svelte-flow__node[data-id=\"draft\"] .workflow-card",
+   "card/files": ".svelte-flow__node[data-id=\"files\"] .workflow-card",
+   "card/test": ".svelte-flow__node[data-id=\"test\"] .workflow-card",
+   "card/post": ".svelte-flow__node[data-id=\"post\"] .workflow-card",
+   "entry/648ab9a5-f27e-483e-85b9-e426e30f7f24": ".entries > li:nth-child(2) .entry-head",
+   "entry/0c2362de-d6a8-4bd0-8cbc-d3226cd77fd5": ".entries > li:nth-child(10) .entry-head"
+  },
+  "shots": {
+   "rest": [
+    [
+     "click",
+     "runs"
+    ],
+    [
+     "click",
+     "runs/options/21a2a59f-bbb1-41ea-8bf8-01db0e82a354"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "pressed": [
+    [
+     "click",
+     "runs"
+    ],
+    [
+     "click",
+     "runs/options/21a2a59f-bbb1-41ea-8bf8-01db0e82a354"
+    ],
+    [
+     "menu",
+     "card/draft"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "stop": [
+    [
+     "click",
+     "runs"
+    ],
+    [
+     "click",
+     "runs/options/21a2a59f-bbb1-41ea-8bf8-01db0e82a354"
+    ],
+    [
+     "click",
+     "stop"
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "differs": [
+   {
+    "why": "a browser draws a line between two pixels in quarters of one",
+    "tones": [
+     "card/test"
+    ]
+   }
+  ]
+ },
+ "workflows-run-card": {
+  "app": "workflows",
+  "whole": true,
+  "size": [
+   1440,
+   860
+  ],
+  "look": {
+   "sidebarMotion": false
+  },
+  "place": "workflow:8fbe55cc-eb76-443f-8960-586c5addbc59",
+  "measures": {
+   "workflow": ".workflow-page",
+   "chat": ".workflow-tools [aria-label=\"Chat\"]",
+   "runs": ".runs-picker .picker-trigger",
+   "back": ".workflow-toolbar .back",
+   "pause": ".workflow-tools [aria-label=\"Pause\"]",
+   "stop": ".workflow-tools [aria-label=\"Stop\"]",
+   "delete-run": ".workflow-tools [aria-label=\"Delete this run\"]",
+   "history-tool": ".workflow-tools [aria-label=\"History\"]",
+   "history": ".run-sheet",
+   "needs-you": ".needs-you",
+   "Run steps": ".workflow-canvas",
+   "runs/options/21a2a59f-bbb1-41ea-8bf8-01db0e82a354": ".runs-picker [role=\"option\"]:nth-of-type(1)",
+   "card/draft": ".svelte-flow__node[data-id=\"draft\"] .workflow-card",
+   "card/files": ".svelte-flow__node[data-id=\"files\"] .workflow-card",
+   "card/test": ".svelte-flow__node[data-id=\"test\"] .workflow-card",
+   "card/post": ".svelte-flow__node[data-id=\"post\"] .workflow-card",
+   "entry/c2cdb178-708b-46fb-89db-67f009d82e67": ".entries > li:nth-child(2) .entry-head"
+  },
+  "shots": {
+   "chosen": [
+    [
+     "click",
+     "runs"
+    ],
+    [
+     "click",
+     "runs/options/21a2a59f-bbb1-41ea-8bf8-01db0e82a354"
+    ],
+    [
+     "click",
+     "card/test"
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "differs": [
+   {
+    "why": "a browser draws a line between two pixels in quarters of one",
+    "tones": [
+     "card/test"
+    ]
+   }
+  ]
+ },
+ "workflows-ended": {
+  "app": "workflows",
+  "whole": true,
+  "size": [
+   1440,
+   860
+  ],
+  "look": {
+   "sidebarMotion": false
+  },
+  "place": "workflow:6a097e88-2598-4aca-8643-94cc05aa806a",
+  "measures": {
+   "workflow": ".workflow-page",
+   "chat": ".workflow-tools [aria-label=\"Chat\"]",
+   "runs": ".runs-picker .picker-trigger",
+   "back": ".workflow-toolbar .back",
+   "pause": ".workflow-tools [aria-label=\"Pause\"]",
+   "stop": ".workflow-tools [aria-label=\"Stop\"]",
+   "delete-run": ".workflow-tools [aria-label=\"Delete this run\"]",
+   "history-tool": ".workflow-tools [aria-label=\"History\"]",
+   "history": ".run-sheet",
+   "needs-you": ".needs-you",
+   "Run steps": ".workflow-canvas",
+   "runs/options/9c97ef21-778c-4a97-8fbd-32800d17411d": ".runs-picker [role=\"option\"]:nth-of-type(2)",
+   "entry/648ab9a5-f27e-483e-85b9-e426e30f7f24": ".entries > li:nth-child(2) .entry-head"
+  },
+  "shots": {
+   "completed": [
+    [
+     "click",
+     "runs"
+    ],
+    [
+     "click",
+     "runs/options/9c97ef21-778c-4a97-8fbd-32800d17411d"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "history": [
+    [
+     "click",
+     "runs"
+    ],
+    [
+     "click",
+     "runs/options/9c97ef21-778c-4a97-8fbd-32800d17411d"
+    ],
+    [
+     "click",
+     "history-tool"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "entry": [
+    [
+     "click",
+     "runs"
+    ],
+    [
+     "click",
+     "runs/options/9c97ef21-778c-4a97-8fbd-32800d17411d"
+    ],
+    [
+     "click",
+     "history-tool"
+    ],
+    [
+     "click",
+     "entry/648ab9a5-f27e-483e-85b9-e426e30f7f24"
+    ],
+    [
+     "away"
+    ]
+   ]
+  }
+ },
+ "workflows-failed": {
+  "app": "workflows",
+  "whole": true,
+  "size": [
+   1440,
+   860
+  ],
+  "look": {
+   "sidebarMotion": false
+  },
+  "place": "workflow:6a097e88-2598-4aca-8643-94cc05aa806a",
+  "measures": {
+   "workflow": ".workflow-page",
+   "chat": ".workflow-tools [aria-label=\"Chat\"]",
+   "runs": ".runs-picker .picker-trigger",
+   "back": ".workflow-toolbar .back",
+   "pause": ".workflow-tools [aria-label=\"Pause\"]",
+   "stop": ".workflow-tools [aria-label=\"Stop\"]",
+   "delete-run": ".workflow-tools [aria-label=\"Delete this run\"]",
+   "history-tool": ".workflow-tools [aria-label=\"History\"]",
+   "history": ".run-sheet",
+   "needs-you": ".needs-you",
+   "Run steps": ".workflow-canvas",
+   "runs/options/b7f02cb0-d9aa-4c12-8356-f4f0973b0bac": ".runs-picker [role=\"option\"]:nth-of-type(1)",
+   "entry/fff51197-d5f3-4a28-8abb-9c8979921ba8": ".entries > li:nth-child(8) .entry-head"
+  },
+  "shots": {
+   "failed": [
+    [
+     "click",
+     "runs"
+    ],
+    [
+     "click",
+     "runs/options/b7f02cb0-d9aa-4c12-8356-f4f0973b0bac"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "broke": [
+    [
+     "click",
+     "runs"
+    ],
+    [
+     "click",
+     "runs/options/b7f02cb0-d9aa-4c12-8356-f4f0973b0bac"
+    ],
+    [
+     "click",
+     "history-tool"
+    ],
+    [
+     "click",
+     "entry/fff51197-d5f3-4a28-8abb-9c8979921ba8"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "delete": [
+    [
+     "click",
+     "runs"
+    ],
+    [
+     "click",
+     "runs/options/b7f02cb0-d9aa-4c12-8356-f4f0973b0bac"
+    ],
+    [
+     "click",
+     "delete-run"
+    ],
+    [
+     "away"
+    ]
+   ]
+  }
+ },
+ "workflows-mission": {
+  "app": "workflows",
+  "whole": true,
+  "size": [
+   1440,
+   860
+  ],
+  "look": {
+   "sidebarMotion": false
+  },
+  "place": "workflow:26a2d575-57b9-4ffe-8c09-3e859bf183db",
+  "measures": {
+   "workflow": ".workflow-page",
+   "chat": ".workflow-tools [aria-label=\"Chat\"]",
+   "runs": ".runs-picker .picker-trigger",
+   "back": ".workflow-toolbar .back",
+   "pause": ".workflow-tools [aria-label=\"Pause\"]",
+   "stop": ".workflow-tools [aria-label=\"Stop\"]",
+   "delete-run": ".workflow-tools [aria-label=\"Delete this run\"]",
+   "history-tool": ".workflow-tools [aria-label=\"History\"]",
+   "history": ".run-sheet",
+   "needs-you": ".needs-you",
+   "Dynamic workflow graph": ".workflow-canvas",
+   "notes": ".notes-toggle",
+   "add-note": ".notes > .text-button",
+   "change-driver": ".meta .text-button"
+  },
+  "shots": {
+   "rest": [],
+   "alone": [
+    [
+     "click",
+     "chat"
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "beyond": [
+   "notes",
+   "change-driver"
+  ]
+ },
+ "workflows-notes": {
+  "app": "workflows",
+  "whole": true,
+  "size": [
+   1440,
+   1400
+  ],
+  "look": {
+   "sidebarMotion": false
+  },
+  "place": "workflow:26a2d575-57b9-4ffe-8c09-3e859bf183db",
+  "measures": {
+   "workflow": ".workflow-page",
+   "chat": ".workflow-tools [aria-label=\"Chat\"]",
+   "runs": ".runs-picker .picker-trigger",
+   "back": ".workflow-toolbar .back",
+   "pause": ".workflow-tools [aria-label=\"Pause\"]",
+   "stop": ".workflow-tools [aria-label=\"Stop\"]",
+   "delete-run": ".workflow-tools [aria-label=\"Delete this run\"]",
+   "history-tool": ".workflow-tools [aria-label=\"History\"]",
+   "history": ".run-sheet",
+   "needs-you": ".needs-you",
+   "Dynamic workflow graph": ".workflow-canvas",
+   "notes": ".notes-toggle",
+   "add-note": ".notes > .text-button",
+   "change-driver": ".meta .text-button"
+  },
+  "shots": {
+   "rest": [],
+   "open": [
+    [
+     "click",
+     "notes"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "new": [
+    [
+     "click",
+     "notes"
+    ],
+    [
+     "click",
+     "add-note"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "driver": [
+    [
+     "click",
+     "change-driver"
+    ],
+    [
+     "away"
+    ]
+   ]
+  }
+ },
+ "workflows-notes-large": {
+  "app": "workflows",
+  "whole": true,
+  "size": [
+   1440,
+   1400
+  ],
+  "look": {
+   "sidebarMotion": false,
+   "sizes": {
+    "interface": 16,
+    "chat": 17
+   }
+  },
+  "place": "workflow:26a2d575-57b9-4ffe-8c09-3e859bf183db",
+  "measures": {
+   "workflow": ".workflow-page",
+   "chat": ".workflow-tools [aria-label=\"Chat\"]",
+   "runs": ".runs-picker .picker-trigger",
+   "back": ".workflow-toolbar .back",
+   "pause": ".workflow-tools [aria-label=\"Pause\"]",
+   "stop": ".workflow-tools [aria-label=\"Stop\"]",
+   "delete-run": ".workflow-tools [aria-label=\"Delete this run\"]",
+   "history-tool": ".workflow-tools [aria-label=\"History\"]",
+   "history": ".run-sheet",
+   "needs-you": ".needs-you",
+   "Dynamic workflow graph": ".workflow-canvas",
+   "notes": ".notes-toggle",
+   "add-note": ".notes > .text-button",
+   "change-driver": ".meta .text-button"
+  },
+  "shots": {
+   "open": [
+    [
+     "click",
+     "notes"
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "differs": [
+   {
+    "why": "DirectWrite kerns a variable font in whole units, which leaves what follows a label up to a 16th of a pixel further",
+    "at": [
+     400,
+     1280,
+     32,
+     48
+    ],
+    "shots": [
+     "open"
+    ]
+   }
+  ]
+ },
+ "workflows-new": {
+  "app": "workflows",
+  "whole": true,
+  "size": [
+   1440,
+   860
+  ],
+  "look": {
+   "sidebarMotion": false
+  },
+  "place": "workflow:new",
+  "measures": {
+   "New workflow": ".workflow-canvas",
+   "welcome/dynamic": ".workflow-kind [data-kind=\"mission\"]"
+  },
+  "shots": {
+   "rest": [],
+   "dynamic": [
+    [
+     "click",
+     "welcome/dynamic"
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "differs": [
+   {
+    "why": "the graph stays in the middle as its room grows",
+    "at": [
+     944,
+     448,
+     112,
+     48
+    ],
+    "shots": [
+     "dynamic"
+    ],
+    "bits": true
+   }
+  ]
+ }
+}

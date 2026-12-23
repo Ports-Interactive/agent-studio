@@ -1,6 +1,6 @@
 //! A window that shows a scene, and what a user does in it: every step reaches it as the system's
 //! own messages would.
-use crate::{checks, scenes, shot::Shot};
+use crate::{checks, photo, scenes, shot::Shot};
 use agent_studio_core::{App as Core, manage_states, tool_output};
 use agent_studio_native::{
     assets::Assets,
@@ -10,7 +10,7 @@ use agent_studio_native::{
 };
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use gpui_kit::{
-    App, AsyncApp, Bounds, QuitMode, TitlebarOptions, Window, WindowBounds, WindowHandle,
+    AnyView, App, AsyncApp, Bounds, QuitMode, TitlebarOptions, Window, WindowBounds, WindowHandle,
     WindowOptions, base::Root, point, px, size,
 };
 use serde_json::json;
@@ -32,7 +32,9 @@ use windows_sys::Win32::{
     },
     Storage::Xps::PrintWindow,
     UI::{
-        Input::KeyboardAndMouse::{GetFocus, MAPVK_VK_TO_VSC, MapVirtualKeyW, SetKeyboardState},
+        Input::KeyboardAndMouse::{
+            GetFocus, MAPVK_VK_TO_VSC, MapVirtualKeyW, SetFocus, SetKeyboardState,
+        },
         WindowsAndMessaging::{
             GetCursor, GetWindowRect, HCURSOR, HTCLIENT, PostMessageW, SendMessageW, WM_CHAR,
             WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
@@ -59,6 +61,9 @@ pub fn run(shots: Vec<Shot>, checks: Vec<String>, folder: PathBuf, scale: f32) -
     };
     let data = folder.join("data");
     keep_samples(&data)?;
+    if shots.is_empty() && checks::is_asked("photo", &checks) {
+        photo::keep(&data)?;
+    }
     let core = Core::headless(&data);
     manage_states(&core);
     gpui_kit::application().with_assets(Assets).run(move |cx| {
@@ -68,6 +73,7 @@ pub fn run(shots: Vec<Shot>, checks: Vec<String>, folder: PathBuf, scale: f32) -
         bind_keys(cx);
         cx.set_global(ui::Measures::default());
         let client = Client::connect(&core, cx);
+        cx.set_global(scenes::viewers::Real(client.clone()));
         web::init(Some(client), cx);
         cx.spawn(async move |cx| {
             let mut well = true;
@@ -107,11 +113,15 @@ fn keep_samples(data: &Path) -> Result<()> {
     };
     let model = keep("figure.glb", "model-0.glb")?;
     let video = keep("clip.webm", "file-0.webm")?;
+    let sound = keep("tone.wav", "file-1.wav")?;
     let meta = json!({
         "version": 2,
         "toolId": scenes::web::TOOL,
         "models": [{ "file": "model-0.glb", "format": "glb", "bytes": model }],
-        "others": [{ "file": "file-0.webm", "mediaType": "video/webm", "bytes": video }],
+        "others": [
+            { "file": "file-0.webm", "mediaType": "video/webm", "bytes": video },
+            { "file": "file-1.wav", "mediaType": "audio/wav", "bytes": sound },
+        ],
     });
     std::fs::write(folder.join("meta.json"), meta.to_string())?;
     Ok(())
@@ -119,13 +129,25 @@ fn keep_samples(data: &Path) -> Result<()> {
 
 async fn picture(shot: &Shot, folder: &Path, scale: f32, cx: &mut AsyncApp) -> Result<()> {
     cx.update(|cx| look::init(&shot.kept(), None, cx));
-    let stage = Stage::open(&shot.scene, shot.window, scale, cx).await?;
+    let stage = Stage::of_shot(shot, scale, cx).await?;
     stage.shown(cx).await?;
     for step in &shot.steps {
         let on = step.get(1).and_then(|on| on.as_str()).unwrap_or("");
         match step.first().and_then(|what| what.as_str()).unwrap_or("") {
             "hover" => stage.point(on, cx).await?,
             "click" => stage.click(on, cx).await?,
+            // Where nothing answers the pointer.
+            "away" => {
+                stage
+                    .point_at(shot.window.map(|length| length - 2.), cx)
+                    .await
+            }
+            "wheel" => {
+                let at = stage.middle(on, cx).await?;
+                let notches = step.get(2).and_then(|notches| notches.as_i64());
+                stage.point_at(at, cx).await;
+                stage.wheel(at, notches.context("how far?")? as i32);
+            }
             other => bail!("a window has no step {other}"),
         }
         stage.rest(700, cx).await;
@@ -152,6 +174,26 @@ pub struct Stage {
 impl Stage {
     pub async fn open(
         scene: &str,
+        window: [f32; 2],
+        scale: f32,
+        cx: &mut AsyncApp,
+    ) -> Result<Self> {
+        Self::of_shot(&Shot::of(scene, window, scale), scale, cx).await
+    }
+
+    /// Opens what `shot` pictures.
+    pub async fn of_shot(shot: &Shot, scale: f32, cx: &mut AsyncApp) -> Result<Self> {
+        let pictured = shot.clone();
+        let scene = move |window: &mut Window, cx: &mut App| {
+            let view = scenes::of_shot(&pictured, window, cx);
+            view.unwrap_or_else(|| scenes::none(cx)).into()
+        };
+        Self::over(scene, shot.window, scale, cx).await
+    }
+
+    /// Opens what `view` makes.
+    pub async fn over(
+        view: impl FnOnce(&mut Window, &mut App) -> AnyView + 'static,
         [width, height]: [f32; 2],
         scale: f32,
         cx: &mut AsyncApp,
@@ -163,9 +205,10 @@ impl Stage {
                 appears_transparent: true,
                 ..TitlebarOptions::default()
             }),
+            // As the app's own.
+            inactive_frame_interval: None,
             ..WindowOptions::default()
         };
-        let name = scene.to_owned();
         let native = Rc::new(Cell::new(None));
         let handle = native.clone();
         let display = Rc::new(Cell::new(scale));
@@ -177,7 +220,7 @@ impl Stage {
                     actual.set(of);
                     of == scale
                 }));
-                let view = scenes::open(&name, window, cx).unwrap_or_else(|| scenes::none(cx));
+                let view = view(window, cx);
                 gpui_kit::AppContext::new(cx, |cx| Root::new(view, window, cx))
             })
         });
@@ -232,7 +275,7 @@ impl Stage {
     /// Waits until the scene's pages show and have drawn.
     pub async fn shown(&self, cx: &mut AsyncApp) -> Result<Duration> {
         let took = self
-            .until("what the pages show", cx, |_, cx| scenes::web::is_shown(cx))
+            .until("what the pages show", cx, |_, cx| scenes::is_ready(cx))
             .await?;
         self.rest(900, cx).await;
         Ok(took)
@@ -261,7 +304,7 @@ impl Stage {
         }))
     }
 
-    async fn middle(&self, name: &str, cx: &mut AsyncApp) -> Result<[f32; 2]> {
+    pub async fn middle(&self, name: &str, cx: &mut AsyncApp) -> Result<[f32; 2]> {
         let places = self.places(cx).await?;
         let place = places.get(name);
         let [x, y, width, height] = place.ok_or_else(|| anyhow!("the scene has no {name}"))?;
@@ -280,6 +323,12 @@ impl Stage {
         Ok(())
     }
 
+    /// The window's own handle.
+    #[cfg(feature = "speed")]
+    pub fn native(&self) -> isize {
+        self.native
+    }
+
     fn post(&self, window: isize, message: u32, wparam: usize, lparam: isize) {
         // SAFETY: a message of plain numbers, to a window that may have closed.
         unsafe { PostMessageW(window as _, message, wparam, lparam) };
@@ -292,8 +341,34 @@ impl Stage {
     }
 
     pub async fn point_at(&self, at: [f32; 2], cx: &AsyncApp) {
-        self.post(self.native, WM_MOUSEMOVE, 0, self.packed(at));
+        self.moves(at, false);
         self.rest(60, cx).await;
+    }
+
+    /// Moves the pointer there, with its left button held or not.
+    pub fn moves(&self, at: [f32; 2], held: bool) {
+        self.post(
+            self.native,
+            WM_MOUSEMOVE,
+            usize::from(held),
+            self.packed(at),
+        );
+    }
+
+    /// Presses the pointer's left button there, or lets it go.
+    #[cfg(feature = "speed")]
+    pub fn button(&self, at: [f32; 2], down: bool) {
+        let message = if down { WM_LBUTTONDOWN } else { WM_LBUTTONUP };
+        self.post(self.native, message, usize::from(down), self.packed(at));
+    }
+
+    /// Types one character into whatever has the keyboard.
+    #[cfg(feature = "speed")]
+    pub fn types(&self, letter: char) {
+        let mut units = [0; 2];
+        for unit in letter.encode_utf16(&mut units) {
+            self.post(self.keyboard(), WM_CHAR, usize::from(*unit), 1);
+        }
     }
 
     /// The cursor the window shows with the pointer at a place. The system finds at once that its
@@ -346,19 +421,29 @@ impl Stage {
         self.post(self.native, WM_MOUSEWHEEL, turned, place as i32 as isize);
     }
 
+    /// What has the keyboard. The system gives it to a window that opens only where the user is, which
+    /// is never here: one that opens after another closed takes it first.
+    fn keyboard(&self) -> isize {
+        // SAFETY: asks of this thread's own windows, and gives one of them the keyboard.
+        unsafe {
+            if GetFocus().is_null() {
+                SetFocus(self.native as _);
+            }
+            GetFocus() as isize
+        }
+    }
+
     /// Presses a key by its virtual code in whatever has the keyboard, with `held` down.
     pub async fn key(&self, key: u16, held: &[u16], cx: &AsyncApp) {
-        // SAFETY: this thread's own keyboard state, and messages to its own focused window.
-        let (focused, scan) = unsafe {
+        let focused = self.keyboard();
+        // SAFETY: this thread's own keyboard state.
+        let scan = unsafe {
             let mut keys = [0u8; 256];
             for held in held {
                 keys[usize::from(*held)] = 0x80;
             }
             SetKeyboardState(keys.as_ptr());
-            (
-                GetFocus() as isize,
-                MapVirtualKeyW(u32::from(key), MAPVK_VK_TO_VSC),
-            )
+            MapVirtualKeyW(u32::from(key), MAPVK_VK_TO_VSC)
         };
         let details = (scan << 16 | 1) as isize;
         self.post(focused, WM_KEYDOWN, usize::from(key), details);
@@ -372,9 +457,7 @@ impl Stage {
     /// Types into whatever has the keyboard.
     pub async fn write(&self, text: &str, cx: &AsyncApp) {
         for letter in text.encode_utf16() {
-            // SAFETY: reads which window has the keyboard.
-            let focused = unsafe { GetFocus() } as isize;
-            self.post(focused, WM_CHAR, usize::from(letter), 1);
+            self.post(self.keyboard(), WM_CHAR, usize::from(letter), 1);
             self.rest(30, cx).await;
         }
     }

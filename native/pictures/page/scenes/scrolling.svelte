@@ -12,6 +12,8 @@
 </div>
 <textarea data-measure="text" rows="3" value={text}></textarea>
 <textarea data-measure="empty" rows="3" placeholder="Instructions"></textarea>
+<!-- So much that its thumb is as short as one gets. -->
+<div class="long" data-measure="long"><p></p></div>
 <!-- Where the first box's thumb is. -->
 <div class="thumb" data-measure="thumb"></div>
 
@@ -33,6 +35,16 @@
     height: 60px;
     overflow-x: auto;
     white-space: nowrap;
+  }
+  .long {
+    left: 532px;
+    top: 120px;
+    width: 120px;
+    height: 100px;
+    overflow-y: auto;
+  }
+  .long p {
+    height: 40000px;
   }
   .thumb {
     left: 216px;

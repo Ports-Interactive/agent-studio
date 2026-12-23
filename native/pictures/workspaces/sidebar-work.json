@@ -1,0 +1,890 @@
+{
+ "version": 3,
+ "installation": {
+  "id": "00000000-0000-4000-8000-000000000102",
+  "computerId": "00000000-0000-4000-8000-000000000101",
+  "name": "Desktop",
+  "platform": "windows"
+ },
+ "fleet": {
+  "computers": [
+   {
+    "id": "00000000-0000-4000-8000-000000000101",
+    "name": "Desktop"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000104",
+    "name": "Studio server"
+   }
+  ],
+  "environments": [
+   {
+    "id": "00000000-0000-4000-8000-000000000102",
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "name": "Windows",
+    "platform": "windows"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000103",
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "name": "WSL · Ubuntu",
+    "platform": "wsl",
+    "distribution": "Ubuntu",
+    "discoveredOn": "00000000-0000-4000-8000-000000000102"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000105",
+    "computerId": "00000000-0000-4000-8000-000000000104",
+    "name": "Linux",
+    "platform": "linux"
+   }
+  ],
+  "accounts": [
+   {
+    "id": "00000000-0000-4000-8000-000000000111",
+    "name": "Personal",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000112",
+    "name": "Codex",
+    "provider": "codex",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000113",
+    "name": "Work",
+    "provider": "claude",
+    "purpose": "work"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000114",
+    "name": "Google",
+    "provider": "gemini",
+    "purpose": "personal"
+   }
+  ],
+  "connections": [
+   {
+    "id": "00000000-0000-4000-8000-000000000121",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000111",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000122",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000112",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000123",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000113",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000124",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000114",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000125",
+    "environmentId": "00000000-0000-4000-8000-000000000103",
+    "accountId": "00000000-0000-4000-8000-000000000111",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000126",
+    "environmentId": "00000000-0000-4000-8000-000000000105",
+    "accountId": "00000000-0000-4000-8000-000000000111",
+    "profile": "existing"
+   }
+  ]
+ },
+ "preferences": {
+  "lastProvider": "claude",
+  "modelByProvider": {
+   "claude": "opus",
+   "codex": "gpt-6.3-astra"
+  },
+  "reasoningByProvider": {},
+  "connectionByProvider": {
+   "claude": "00000000-0000-4000-8000-000000000121",
+   "codex": "00000000-0000-4000-8000-000000000122"
+  },
+  "recentLocations": [
+   {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\garden-planner"
+   }
+  ]
+ },
+ "accountColors": [
+  {
+   "accountId": "00000000-0000-4000-8000-000000000111",
+   "color": "orange"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000112",
+   "color": "teal"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000113",
+   "color": "violet"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000114",
+   "color": "blue"
+  }
+ ],
+ "folderIcons": [
+  {
+   "environmentId": "00000000-0000-4000-8000-000000000102",
+   "path": "C:\\Projects\\atlas",
+   "icon": "compass",
+   "chosenAt": "2026-12-20T09:00:00.000Z"
+  },
+  {
+   "environmentId": "00000000-0000-4000-8000-000000000102",
+   "path": "C:\\Projects\\garden-planner",
+   "icon": "flower",
+   "chosenAt": "2026-12-20T09:00:00.000Z"
+  },
+  {
+   "environmentId": "00000000-0000-4000-8000-000000000103",
+   "path": "/home/me/relay-tools",
+   "icon": "satellite",
+   "chosenAt": "2026-12-20T09:00:00.000Z"
+  }
+ ],
+ "pins": [],
+ "snoozes": [],
+ "appSessions": [
+  {
+   "id": "00000000-0000-4000-8000-000000000951",
+   "environmentId": "00000000-0000-4000-8000-000000000102",
+   "startedAt": "2026-12-20T08:00:00.000Z"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000952",
+   "environmentId": "00000000-0000-4000-8000-000000000102",
+   "startedAt": "2026-12-21T14:30:00.000Z"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000953",
+   "environmentId": "00000000-0000-4000-8000-000000000105",
+   "startedAt": "2026-12-22T07:45:00.000Z"
+  }
+ ],
+ "comparisons": [],
+ "conversations": [
+  {
+   "id": "00000000-0000-4000-8000-000000000001",
+   "title": "Fix the flaky relay test",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T14:40:00.000Z",
+   "updatedAt": "2026-12-22T14:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005121",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Fix the flaky relay test"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005122",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005123",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-22T14:40:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000064",
+   "title": "Build the order page",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "sonnet",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000123"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T14:31:00.000Z",
+   "updatedAt": "2026-12-22T14:31:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005136",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Build the order page"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:31:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005137",
+     "role": "assistant",
+     "blocks": [],
+     "status": "running",
+     "runId": "00000000-0000-4000-8000-000000005138",
+     "settings": {
+      "provider": "claude",
+      "model": "sonnet",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000123"
+     },
+     "modelName": "Sonnet 5",
+     "executionLabel": "Personal · Desktop / Windows",
+     "createdAt": "2026-12-22T14:31:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000063",
+   "title": "Ship the greenhouse site",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T14:30:00.000Z",
+   "updatedAt": "2026-12-22T14:30:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005133",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Ship the greenhouse site"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:30:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005134",
+     "role": "assistant",
+     "blocks": [],
+     "status": "running",
+     "runId": "00000000-0000-4000-8000-000000005135",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "createdAt": "2026-12-22T14:30:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000062",
+   "title": "Check last night",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T14:22:00.000Z",
+   "updatedAt": "2026-12-22T14:22:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005130",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Check last night"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:22:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005131",
+     "role": "assistant",
+     "blocks": [],
+     "status": "running",
+     "runId": "00000000-0000-4000-8000-000000005132",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "createdAt": "2026-12-22T14:22:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000061",
+   "title": "Collect the numbers",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.3-astra",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000122"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T14:20:00.000Z",
+   "updatedAt": "2026-12-22T14:20:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005127",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Collect the numbers"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T14:21:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005128",
+     "role": "assistant",
+     "blocks": [],
+     "status": "running",
+     "runId": "00000000-0000-4000-8000-000000005129",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000122"
+     },
+     "modelName": "GPT-6.3 Astra",
+     "executionLabel": "Personal · Desktop / Windows",
+     "createdAt": "2026-12-22T14:21:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000010",
+   "title": "Plan the spring beds",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "gemini",
+    "model": "gemini-3.8-flash",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000124"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\garden-planner"
+   },
+   "createdAt": "2026-12-22T12:00:00.000Z",
+   "updatedAt": "2026-12-22T12:00:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005124",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Plan the spring beds"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T12:00:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005125",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005126",
+     "settings": {
+      "provider": "gemini",
+      "model": "gemini-3.8-flash",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000124"
+     },
+     "modelName": "Gemini 3.8 Flash",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-22T12:00:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000065",
+   "title": "Audit the dependencies",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T11:05:00.000Z",
+   "updatedAt": "2026-12-22T11:05:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005139",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Audit the dependencies"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T11:05:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005140",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005141",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-22T11:05:00.000Z"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000066",
+   "title": "Nightly report",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T09:00:00.000Z",
+   "updatedAt": "2026-12-22T09:00:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005142",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Nightly report"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T09:00:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005143",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "runId": "00000000-0000-4000-8000-000000005144",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000,
+     "createdAt": "2026-12-22T09:00:00.000Z"
+    }
+   ]
+  }
+ ],
+ "accounts": {
+  "clis": [
+   {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   {
+    "id": "codex",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   }
+  ],
+  "statuses": {
+   "00000000-0000-4000-8000-000000000121": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   "00000000-0000-4000-8000-000000000122": {
+    "id": "codex",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   "00000000-0000-4000-8000-000000000123": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "work@example.com"
+   },
+   "00000000-0000-4000-8000-000000000124": {
+    "id": "gemini",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   "00000000-0000-4000-8000-000000000125": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   }
+  }
+ },
+ "answers": {
+  "pc_state": {
+   "revision": 1,
+   "reservations": [],
+   "works": [],
+   "turns": []
+  },
+  "resource_usage": {
+   "at": 1797951600000,
+   "cores": 32,
+   "cpu": {
+    "total": 38.4,
+    "studio": 21.6
+   },
+   "memory": {
+    "total": 68719476736,
+    "used": 44238163148.8,
+    "studio": 12348030976
+   },
+   "gpu": {
+    "total": 12.2,
+    "studio": 6.1
+   }
+  },
+  "set_shutdown_watch": {
+   "armed": true,
+   "running": []
+  },
+  "shutdown_watch": {
+   "armed": false,
+   "running": []
+  },
+  "manage_repository": {
+   "files": 3,
+   "commits": 1,
+   "kept": false
+  },
+  "load_drafts": {
+   "version": 1,
+   "drafts": [
+    {
+     "key": "scratch:00000000-0000-4000-8000-000000000071",
+     "text": "Water the tomatoes twice a week",
+     "scratch": {
+      "computerId": "00000000-0000-4000-8000-000000000101",
+      "location": {
+       "computerId": "00000000-0000-4000-8000-000000000101",
+       "environmentId": "00000000-0000-4000-8000-000000000102",
+       "path": "C:\\Projects\\garden-planner"
+      },
+      "createdAt": 1797948600000
+     },
+     "updatedAt": 1797948600000
+    },
+    {
+     "key": "scratch:00000000-0000-4000-8000-000000000072",
+     "text": "Notes for the talk",
+     "scratch": {
+      "computerId": "00000000-0000-4000-8000-000000000101",
+      "location": {
+       "computerId": "00000000-0000-4000-8000-000000000101",
+       "environmentId": "00000000-0000-4000-8000-000000000102",
+       "path": ""
+      },
+      "createdAt": 1797948300000
+     },
+     "updatedAt": 1797948300000
+    }
+   ]
+  },
+  "app_runs_workflows": true,
+  "workflows_state": {
+   "mode": "local",
+   "standIn": false,
+   "revision": 1,
+   "error": "",
+   "memoryError": "",
+   "watches": {},
+   "driving": [],
+   "running": 0,
+   "missions": {},
+   "own": [],
+   "looked": true,
+   "unheard": {}
+  },
+  "workflow_store": {
+   "revision": 1,
+   "now": 1797951600000,
+   "docs": [
+    {
+     "description": "",
+     "detail": "Collect the numbers",
+     "questions": 0,
+     "running": 2,
+     "steps": 4,
+     "alerts": [],
+     "conversations": [
+      "00000000-0000-4000-8000-000000000061",
+      "00000000-0000-4000-8000-000000000062"
+     ],
+     "listed": [],
+     "schedules": [],
+     "triggers": [],
+     "id": "00000000-0000-4000-8000-000000000305",
+     "kind": "run",
+     "revision": 1,
+     "updatedAt": "2026-12-22T14:20:00.000Z",
+     "createdAt": "2026-12-22T14:20:00.000Z",
+     "title": "Nightly report",
+     "status": "running",
+     "mode": "static",
+     "definitionId": "00000000-0000-4000-8000-000000000301"
+    },
+    {
+     "description": "",
+     "detail": "Building the order page",
+     "questions": 1,
+     "running": 0,
+     "steps": 0,
+     "alerts": [],
+     "conversations": [
+      "00000000-0000-4000-8000-000000000063",
+      "00000000-0000-4000-8000-000000000064"
+     ],
+     "listed": [],
+     "schedules": [],
+     "triggers": [],
+     "id": "00000000-0000-4000-8000-000000000302",
+     "kind": "run",
+     "revision": 1,
+     "updatedAt": "2026-12-22T12:30:00.000Z",
+     "createdAt": "2026-12-22T12:30:00.000Z",
+     "title": "Ship the greenhouse site",
+     "status": "running",
+     "mode": "dynamic",
+     "chat": "00000000-0000-4000-8000-000000000063"
+    },
+    {
+     "description": "",
+     "detail": "",
+     "questions": 0,
+     "running": 0,
+     "steps": 0,
+     "alerts": [],
+     "conversations": [
+      "00000000-0000-4000-8000-000000000065"
+     ],
+     "listed": [],
+     "schedules": [],
+     "triggers": [],
+     "id": "00000000-0000-4000-8000-000000000304",
+     "kind": "run",
+     "revision": 1,
+     "updatedAt": "2026-12-22T11:00:00.000Z",
+     "createdAt": "2026-12-22T11:00:00.000Z",
+     "title": "Audit the dependencies",
+     "status": "paused",
+     "mode": "dynamic",
+     "chat": "00000000-0000-4000-8000-000000000065"
+    },
+    {
+     "description": "",
+     "detail": "",
+     "questions": 0,
+     "running": 0,
+     "steps": 0,
+     "alerts": [],
+     "conversations": [
+      "00000000-0000-4000-8000-000000000066"
+     ],
+     "listed": [],
+     "schedules": [],
+     "triggers": [],
+     "id": "00000000-0000-4000-8000-000000000301",
+     "kind": "definition",
+     "revision": 1,
+     "updatedAt": "2026-12-22T13:00:00.000Z",
+     "title": "Nightly report",
+     "mode": "static",
+     "chat": "00000000-0000-4000-8000-000000000066"
+    },
+    {
+     "description": "",
+     "detail": "",
+     "questions": 0,
+     "running": 0,
+     "steps": 0,
+     "alerts": [],
+     "conversations": [],
+     "listed": [],
+     "schedules": [],
+     "triggers": [],
+     "id": "00000000-0000-4000-8000-000000000303",
+     "kind": "definition",
+     "revision": 1,
+     "updatedAt": "2026-12-22T10:00:00.000Z",
+     "title": "Weekly digest of the garden",
+     "mode": "static"
+    }
+   ],
+   "removed": [],
+   "leases": {},
+   "store": "local",
+   "events": {}
+  }
+ }
+}

@@ -1,0 +1,115 @@
+{
+  "administration": {
+    "version": 4,
+    "installation": {
+      "id": "00000000-0000-4000-8000-000000000102",
+      "computerId": "00000000-0000-4000-8000-000000000101",
+      "name": "Desktop",
+      "platform": "windows"
+    },
+    "fleet": {
+      "computers": [
+        {
+          "id": "00000000-0000-4000-8000-000000000101",
+          "name": "Desktop"
+        }
+      ],
+      "environments": [
+        {
+          "id": "00000000-0000-4000-8000-000000000102",
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "name": "Windows",
+          "platform": "windows"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000103",
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "name": "Ubuntu",
+          "platform": "wsl",
+          "discoveredOn": "00000000-0000-4000-8000-000000000102"
+        }
+      ],
+      "accounts": [
+        {
+          "id": "00000000-0000-4000-8000-000000000111",
+          "name": "Personal",
+          "provider": "claude",
+          "purpose": "personal"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000112",
+          "name": "Work",
+          "provider": "claude",
+          "purpose": "work"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000113",
+          "name": "Codex",
+          "provider": "codex",
+          "purpose": "work"
+        }
+      ],
+      "connections": [
+        {
+          "id": "00000000-0000-4000-8000-000000000121",
+          "accountId": "00000000-0000-4000-8000-000000000111",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "profile": "existing"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000122",
+          "accountId": "00000000-0000-4000-8000-000000000112",
+          "environmentId": "00000000-0000-4000-8000-000000000103",
+          "profile": "isolated"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000123",
+          "accountId": "00000000-0000-4000-8000-000000000113",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "profile": "existing"
+        }
+      ]
+    },
+    "accounts": {
+      "models": {}
+    },
+    "conversations": [],
+    "answers": {
+      "relay_resume": "https://relay.example",
+      "relay_sync": {}
+    },
+    "access": {
+      "role": "admin",
+      "workspaceId": "owner",
+      "workspaces": [
+        {
+          "id": "ana",
+          "name": "Ana",
+          "role": "member",
+          "enabled": true
+        },
+        {
+          "id": "owner",
+          "name": "Owner",
+          "role": "admin",
+          "enabled": true
+        },
+        {
+          "id": "old",
+          "name": "Workshop laptop",
+          "role": "member",
+          "enabled": false
+        }
+      ]
+    },
+    "made": {
+      "workspace": {
+        "id": "new",
+        "name": "Guest",
+        "role": "member",
+        "enabled": true
+      },
+      "token": "b7Qm2-xV9tL0sWk4JdR8yHc3NfZaE6uGpT1oBiS5-Me"
+    }
+  }
+}

@@ -90,6 +90,7 @@ impl State {
                     url: web::model_address(RUN, 0, TOOL),
                     lighting: "studio".into(),
                     chat: true,
+                    left: web::Left::default(),
                 },
             ),
             (

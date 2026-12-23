@@ -1,5 +1,6 @@
 // Writes the icons the native window draws (native/assets/icons) from the Lucide release 1.x uses:
-// every icon its components import, so both versions draw the same shapes.
+// every icon its components import, so both versions draw the same shapes, and those of what the
+// browser drew for 1.x.
 //
 //   node scripts/native-icons.mjs          Write them again, after 1.x imports another or Lucide moves.
 //   node scripts/native-icons.mjs --check  Fail when they are not what 1.x imports now.
@@ -24,10 +25,13 @@ export function imported(text) {
   return names;
 }
 
+/** The menu of a text field was the browser's (native/src/ui/field_menu.rs). */
+const own = ['BookPlus', 'ClipboardPaste', 'SpellCheck', 'TextSelect'];
+
 const sources = readdirSync(join(root, 'src'), { recursive: true, withFileTypes: true })
   .filter((entry) => entry.isFile() && /\.(svelte|ts)$/.test(entry.name))
   .map((entry) => readFileSync(join(entry.parentPath, entry.name), 'utf8'));
-const names = [...new Set(sources.flatMap(imported))].sort();
+const names = [...new Set([...sources.flatMap(imported), ...own])].sort();
 
 /** Each exported name's file, aliases included. */
 const files = new Map();

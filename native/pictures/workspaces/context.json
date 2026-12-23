@@ -1,0 +1,1060 @@
+{
+  "context": {
+    "version": 3,
+    "installation": {
+      "id": "00000000-0000-4000-8000-000000000102",
+      "computerId": "00000000-0000-4000-8000-000000000101",
+      "name": "Desktop",
+      "platform": "windows"
+    },
+    "fleet": {
+      "computers": [
+        {
+          "id": "00000000-0000-4000-8000-000000000101",
+          "name": "Desktop"
+        }
+      ],
+      "environments": [
+        {
+          "id": "00000000-0000-4000-8000-000000000102",
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "name": "Windows",
+          "platform": "windows"
+        }
+      ],
+      "accounts": [
+        {
+          "id": "00000000-0000-4000-8000-000000000111",
+          "name": "Personal",
+          "provider": "claude",
+          "purpose": "personal"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000112",
+          "name": "Codex",
+          "provider": "codex",
+          "purpose": "personal"
+        }
+      ],
+      "connections": [
+        {
+          "id": "00000000-0000-4000-8000-000000000121",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "accountId": "00000000-0000-4000-8000-000000000111",
+          "profile": "existing"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000122",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "accountId": "00000000-0000-4000-8000-000000000112",
+          "profile": "existing"
+        }
+      ]
+    },
+    "accounts": {
+      "models": {
+        "00000000-0000-4000-8000-000000000121": [
+          {
+            "id": "opus",
+            "name": "Opus 5.6",
+            "contextWindow": 1000000
+          }
+        ]
+      },
+      "statuses": {
+        "00000000-0000-4000-8000-000000000121": {
+          "installed": true,
+          "auth": "ready"
+        }
+      }
+    },
+    "conversations": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "title": "Fix the flaky relay test",
+        "location": {
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "path": "C:\\Projects\\atlas"
+        },
+        "createdAt": "2026-12-22T14:50:00.000Z",
+        "updatedAt": "2026-12-22T14:50:00.000Z",
+        "settings": {
+          "provider": "claude",
+          "model": "opus",
+          "reasoning": "",
+          "instructions": "",
+          "connectionId": "00000000-0000-4000-8000-000000000121"
+        },
+        "messages": [
+          {
+            "id": "00000000-0000-4000-8000-000000001000",
+            "role": "user",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:48:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "The relay test fails one time in twenty."
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001001",
+            "role": "assistant",
+            "status": "complete",
+            "runId": "00000000-0000-4000-8000-000000001002",
+            "createdAt": "2026-12-22T14:49:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "It waits for the server now."
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "answers": {
+      "read_context": {
+        "provider": "claude",
+        "model": "opus",
+        "checkedAt": 1797951492000,
+        "execution": "Windows · Claude Code 2.1.339",
+        "folder": "C:\\Projects\\atlas",
+        "profile": "C:\\Users\\vera\\.claude",
+        "truncated": false,
+        "entries": [
+          {
+            "name": "CLAUDE.md",
+            "path": "C:\\Projects\\atlas\\CLAUDE.md",
+            "kind": "instructions",
+            "scope": "Project",
+            "status": "reported",
+            "detail": "",
+            "bytes": 400978,
+            "chars": 400875,
+            "lines": 6683
+          },
+          {
+            "name": "CLAUDE.md",
+            "path": "C:\\Users\\vera\\.claude\\CLAUDE.md",
+            "kind": "instructions",
+            "scope": "User",
+            "status": "reported",
+            "detail": "",
+            "bytes": 2310,
+            "chars": 2310,
+            "lines": 39
+          },
+          {
+            "name": "CLAUDE.local.md",
+            "path": "C:\\Projects\\atlas\\CLAUDE.local.md",
+            "kind": "instructions",
+            "scope": "Project",
+            "status": "discovered",
+            "detail": "",
+            "bytes": 900,
+            "chars": 900,
+            "lines": 15
+          },
+          {
+            "name": "relay.md",
+            "path": "C:\\Projects\\atlas\\.claude\\rules\\relay.md",
+            "kind": "instructions",
+            "scope": "Project rules",
+            "status": "discovered",
+            "detail": "Loaded for relay/** and src/lib/sync.ts.",
+            "bytes": 18400,
+            "chars": 18400,
+            "lines": 307,
+            "scoped": true
+          },
+          {
+            "name": "AGENTS.md",
+            "path": "C:\\Projects\\atlas\\AGENTS.md",
+            "kind": "instructions",
+            "scope": "Project",
+            "status": "reference",
+            "detail": "",
+            "bytes": 1204,
+            "chars": 1204,
+            "lines": 20
+          },
+          {
+            "name": "release-notes",
+            "path": "C:\\Projects\\atlas\\.claude\\skills\\release-notes\\SKILL.md",
+            "kind": "skills",
+            "scope": "Project",
+            "status": "reported",
+            "detail": "Writes the notes of a release from the commits since the last one."
+          },
+          {
+            "name": "svg-art",
+            "path": "C:\\Users\\vera\\.claude\\skills\\svg-art\\SKILL.md",
+            "kind": "skills",
+            "scope": "User",
+            "status": "reported",
+            "detail": "Draws icons and logos as vectors."
+          },
+          {
+            "name": "old-deploy",
+            "path": "C:\\Users\\vera\\.claude\\skills\\old-deploy\\SKILL.md",
+            "kind": "skills",
+            "scope": "User",
+            "status": "disabled",
+            "detail": ""
+          },
+          {
+            "name": "changelog",
+            "path": "C:\\Users\\vera\\.claude\\skills\\changelog\\SKILL.md",
+            "kind": "skills",
+            "scope": "User",
+            "status": "reported",
+            "detail": ""
+          },
+          {
+            "name": "db-migrate",
+            "path": "C:\\Users\\vera\\.claude\\skills\\db-migrate\\SKILL.md",
+            "kind": "skills",
+            "scope": "User",
+            "status": "reported",
+            "detail": ""
+          },
+          {
+            "name": "e2e-tests",
+            "path": "C:\\Users\\vera\\.claude\\skills\\e2e-tests\\SKILL.md",
+            "kind": "skills",
+            "scope": "User",
+            "status": "reported",
+            "detail": ""
+          },
+          {
+            "name": "i18n",
+            "path": "C:\\Users\\vera\\.claude\\skills\\i18n\\SKILL.md",
+            "kind": "skills",
+            "scope": "User",
+            "status": "reported",
+            "detail": ""
+          },
+          {
+            "name": "load-test",
+            "path": "C:\\Users\\vera\\.claude\\skills\\load-test\\SKILL.md",
+            "kind": "skills",
+            "scope": "User",
+            "status": "reported",
+            "detail": ""
+          },
+          {
+            "name": "pdf-report",
+            "path": "C:\\Users\\vera\\.claude\\skills\\pdf-report\\SKILL.md",
+            "kind": "skills",
+            "scope": "User",
+            "status": "reported",
+            "detail": ""
+          },
+          {
+            "name": "perf-trace",
+            "path": "C:\\Users\\vera\\.claude\\skills\\perf-trace\\SKILL.md",
+            "kind": "skills",
+            "scope": "User",
+            "status": "reported",
+            "detail": ""
+          },
+          {
+            "name": "sprite-sheet",
+            "path": "C:\\Users\\vera\\.claude\\skills\\sprite-sheet\\SKILL.md",
+            "kind": "skills",
+            "scope": "User",
+            "status": "reported",
+            "detail": ""
+          },
+          {
+            "name": "threat-model",
+            "path": "C:\\Users\\vera\\.claude\\skills\\threat-model\\SKILL.md",
+            "kind": "skills",
+            "scope": "User",
+            "status": "reported",
+            "detail": ""
+          },
+          {
+            "name": "MEMORY.md",
+            "path": "C:\\Users\\vera\\.claude\\projects\\C--Projects-atlas\\memory\\MEMORY.md",
+            "kind": "memories",
+            "scope": "Project memory",
+            "status": "reported",
+            "detail": "",
+            "bytes": 5200,
+            "chars": 5200,
+            "lines": 87
+          },
+          {
+            "name": "relay-timeouts.md",
+            "path": "C:\\Users\\vera\\.claude\\projects\\C--Projects-atlas\\memory\\relay-timeouts.md",
+            "kind": "memories",
+            "scope": "Project memory",
+            "status": "discovered",
+            "detail": ""
+          },
+          {
+            "name": "agent_studio",
+            "path": "",
+            "kind": "mcps",
+            "scope": "Agent Studio",
+            "status": "connected",
+            "detail": "Provided by the app."
+          },
+          {
+            "name": "docs-mcp",
+            "path": "",
+            "kind": "mcps",
+            "scope": "User",
+            "status": "connected",
+            "detail": ""
+          },
+          {
+            "name": "linear",
+            "path": "",
+            "kind": "mcps",
+            "scope": "Project",
+            "status": "needsAuth",
+            "detail": ""
+          },
+          {
+            "name": "figma",
+            "path": "",
+            "kind": "mcps",
+            "scope": "User",
+            "status": "disabled",
+            "detail": ""
+          },
+          {
+            "name": "PreToolUse · Command 1",
+            "path": "C:\\Projects\\atlas\\.claude\\settings.json",
+            "kind": "hooks",
+            "scope": "Project",
+            "status": "configured",
+            "detail": "Command hook. Matcher: Bash."
+          },
+          {
+            "name": "Stop · Command 2",
+            "path": "C:\\Projects\\atlas\\.claude\\settings.json",
+            "kind": "hooks",
+            "scope": "Project",
+            "status": "needsReview",
+            "detail": "Command hook. Trust: modified."
+          },
+          {
+            "name": "SessionStart · Command 3",
+            "path": "C:\\Users\\vera\\.claude\\settings.json",
+            "kind": "hooks",
+            "scope": "User",
+            "status": "disabled",
+            "detail": "Disabled in the selected profile."
+          }
+        ],
+        "notes": ["Linked to this computer's Claude directory."],
+        "commands": []
+      },
+      "read_instruction_files": null,
+      "manage_plugins": {
+        "plugins": [
+          {
+            "id": "review@acme",
+            "name": "review@acme",
+            "version": "1.4.0",
+            "scope": "user",
+            "enabled": true
+          },
+          {
+            "id": "figma@design-tools",
+            "name": "figma@design-tools",
+            "version": "0.9.2",
+            "scope": "project",
+            "enabled": false
+          },
+          {
+            "id": "telemetry@acme",
+            "name": "telemetry@acme",
+            "version": "",
+            "scope": "user",
+            "enabled": null
+          }
+        ],
+        "message": "Saved for the next reply.",
+        "details": ["Skills (3)", "Hooks (1)", "MCP servers (0)"],
+        "pluginDirs": ["C:\\plugins\\local-review"],
+        "pluginUrls": [],
+        "skillRoots": []
+      },
+      "manage_mcp": {
+        "status": "pending",
+        "operationId": "00000000-0000-4000-8000-000000007001",
+        "callbackAllowed": true,
+        "servers": [],
+        "authorizationUrl": "https://example.com/oauth?state=synthetic",
+        "message": "Waiting for the browser sign-in."
+      },
+      "read_native_instructions": {
+        "provider": "claude",
+        "checkedAt": 1797951492000,
+        "notice": "Claude records its prompt when a session starts and after each compaction.",
+        "blocks": [
+          {
+            "label": "System prompt",
+            "text": "1. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n2. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n3. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n4. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n5. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n\n7. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n8. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n9. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n10. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n11. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n\n13. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n14. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n15. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n16. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n17. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n",
+            "capturedAt": "2026-12-22T14:48:03.000Z",
+            "version": "2.1.339",
+            "model": "claude-opus-5-6"
+          },
+          {
+            "label": "Appended instructions",
+            "text": "Run tests in the foreground.",
+            "capturedAt": null,
+            "version": null,
+            "model": null
+          }
+        ],
+        "studioGuidance": "Agent Studio shows your reply as Markdown.\nName the language of every fenced block."
+      }
+    }
+  },
+  "context-codex": {
+    "version": 3,
+    "installation": {
+      "id": "00000000-0000-4000-8000-000000000102",
+      "computerId": "00000000-0000-4000-8000-000000000101",
+      "name": "Desktop",
+      "platform": "windows"
+    },
+    "fleet": {
+      "computers": [
+        {
+          "id": "00000000-0000-4000-8000-000000000101",
+          "name": "Desktop"
+        }
+      ],
+      "environments": [
+        {
+          "id": "00000000-0000-4000-8000-000000000102",
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "name": "Windows",
+          "platform": "windows"
+        }
+      ],
+      "accounts": [
+        {
+          "id": "00000000-0000-4000-8000-000000000111",
+          "name": "Personal",
+          "provider": "claude",
+          "purpose": "personal"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000112",
+          "name": "Codex",
+          "provider": "codex",
+          "purpose": "personal"
+        }
+      ],
+      "connections": [
+        {
+          "id": "00000000-0000-4000-8000-000000000121",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "accountId": "00000000-0000-4000-8000-000000000111",
+          "profile": "existing"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000122",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "accountId": "00000000-0000-4000-8000-000000000112",
+          "profile": "existing"
+        }
+      ]
+    },
+    "accounts": {
+      "models": {
+        "00000000-0000-4000-8000-000000000122": [
+          {
+            "id": "gpt-6.3-astra",
+            "name": "GPT-6.3-Astra",
+            "contextWindow": 1000000
+          }
+        ]
+      },
+      "statuses": {
+        "00000000-0000-4000-8000-000000000122": {
+          "installed": true,
+          "auth": "ready"
+        }
+      }
+    },
+    "conversations": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "title": "Fix the flaky relay test",
+        "location": {
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "path": "C:\\Projects\\atlas"
+        },
+        "createdAt": "2026-12-22T14:50:00.000Z",
+        "updatedAt": "2026-12-22T14:50:00.000Z",
+        "settings": {
+          "provider": "codex",
+          "model": "gpt-6.3-astra",
+          "reasoning": "",
+          "instructions": "",
+          "connectionId": "00000000-0000-4000-8000-000000000122"
+        },
+        "messages": [
+          {
+            "id": "00000000-0000-4000-8000-000000001000",
+            "role": "user",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:48:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "The relay test fails one time in twenty."
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "answers": {
+      "read_context": {
+        "provider": "codex",
+        "model": "gpt-6.3-astra",
+        "checkedAt": 1797951492000,
+        "execution": "Windows · Codex 0.178.0",
+        "folder": "C:\\Projects\\atlas",
+        "profile": "C:\\Users\\vera\\.codex",
+        "truncated": true,
+        "instructionLimit": 32768,
+        "entries": [
+          {
+            "name": "AGENTS.md",
+            "path": "C:\\Users\\vera\\.codex\\AGENTS.md",
+            "kind": "instructions",
+            "scope": "User",
+            "status": "discovered",
+            "detail": "",
+            "bytes": 50000,
+            "chars": 50000,
+            "lines": 833
+          },
+          {
+            "name": "CLAUDE.md",
+            "path": "C:\\Projects\\atlas\\CLAUDE.md",
+            "kind": "instructions",
+            "scope": "Project",
+            "status": "discovered",
+            "detail": "",
+            "bytes": 400978,
+            "chars": 400875,
+            "lines": 6683
+          },
+          {
+            "name": "fixture",
+            "path": "C:\\skills\\fixture\\SKILL.md",
+            "kind": "skills",
+            "scope": "User",
+            "status": "reported",
+            "detail": "Fixture skill"
+          },
+          {
+            "name": "retired",
+            "path": "C:\\skills\\retired\\SKILL.md",
+            "kind": "skills",
+            "scope": "User",
+            "status": "disabled",
+            "detail": ""
+          },
+          {
+            "name": "docs-mcp",
+            "path": "",
+            "kind": "mcps",
+            "scope": "User",
+            "status": "configured",
+            "detail": ""
+          },
+          {
+            "name": "changelog",
+            "path": "C:\\skills\\changelog\\SKILL.md",
+            "kind": "skills",
+            "scope": "User",
+            "status": "reported",
+            "detail": ""
+          },
+          {
+            "name": "db-migrate",
+            "path": "C:\\skills\\db-migrate\\SKILL.md",
+            "kind": "skills",
+            "scope": "User",
+            "status": "reported",
+            "detail": ""
+          },
+          {
+            "name": "e2e-tests",
+            "path": "C:\\skills\\e2e-tests\\SKILL.md",
+            "kind": "skills",
+            "scope": "User",
+            "status": "reported",
+            "detail": ""
+          },
+          {
+            "name": "i18n",
+            "path": "C:\\skills\\i18n\\SKILL.md",
+            "kind": "skills",
+            "scope": "User",
+            "status": "reported",
+            "detail": ""
+          },
+          {
+            "name": "load-test",
+            "path": "C:\\skills\\load-test\\SKILL.md",
+            "kind": "skills",
+            "scope": "User",
+            "status": "reported",
+            "detail": ""
+          },
+          {
+            "name": "pdf-report",
+            "path": "C:\\skills\\pdf-report\\SKILL.md",
+            "kind": "skills",
+            "scope": "User",
+            "status": "reported",
+            "detail": ""
+          },
+          {
+            "name": "perf-trace",
+            "path": "C:\\skills\\perf-trace\\SKILL.md",
+            "kind": "skills",
+            "scope": "User",
+            "status": "reported",
+            "detail": ""
+          },
+          {
+            "name": "sprite-sheet",
+            "path": "C:\\skills\\sprite-sheet\\SKILL.md",
+            "kind": "skills",
+            "scope": "User",
+            "status": "reported",
+            "detail": ""
+          },
+          {
+            "name": "threat-model",
+            "path": "C:\\skills\\threat-model\\SKILL.md",
+            "kind": "skills",
+            "scope": "User",
+            "status": "reported",
+            "detail": ""
+          }
+        ],
+        "notes": [],
+        "commands": []
+      },
+      "read_instruction_files": null,
+      "manage_plugins": {
+        "plugins": [
+          {
+            "id": "review@acme",
+            "name": "review@acme",
+            "version": "1.4.0",
+            "scope": "user",
+            "enabled": true
+          },
+          {
+            "id": "figma@design-tools",
+            "name": "figma@design-tools",
+            "version": "0.9.2",
+            "scope": "project",
+            "enabled": false
+          },
+          {
+            "id": "telemetry@acme",
+            "name": "telemetry@acme",
+            "version": "",
+            "scope": "user",
+            "enabled": null
+          }
+        ],
+        "message": "Saved for the next reply.",
+        "details": ["Skills (3)", "Hooks (1)", "MCP servers (0)"],
+        "pluginDirs": ["C:\\plugins\\local-review"],
+        "pluginUrls": [],
+        "skillRoots": []
+      },
+      "manage_mcp": {
+        "status": "complete",
+        "message": "Configuration reload requested.",
+        "servers": [
+          {
+            "name": "browser",
+            "status": "connected"
+          }
+        ]
+      },
+      "read_native_instructions": {
+        "provider": "claude",
+        "checkedAt": 1797951492000,
+        "notice": "Claude records its prompt when a session starts and after each compaction.",
+        "blocks": [
+          {
+            "label": "System prompt",
+            "text": "1. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n2. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n3. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n4. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n5. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n\n7. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n8. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n9. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n10. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n11. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n\n13. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n14. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n15. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n16. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n17. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n",
+            "capturedAt": "2026-12-22T14:48:03.000Z",
+            "version": "2.1.339",
+            "model": "claude-opus-5-6"
+          },
+          {
+            "label": "Appended instructions",
+            "text": "Run tests in the foreground.",
+            "capturedAt": null,
+            "version": null,
+            "model": null
+          }
+        ],
+        "studioGuidance": "Agent Studio shows your reply as Markdown.\nName the language of every fenced block."
+      }
+    }
+  },
+  "context-loading": {
+    "version": 3,
+    "installation": {
+      "id": "00000000-0000-4000-8000-000000000102",
+      "computerId": "00000000-0000-4000-8000-000000000101",
+      "name": "Desktop",
+      "platform": "windows"
+    },
+    "fleet": {
+      "computers": [
+        {
+          "id": "00000000-0000-4000-8000-000000000101",
+          "name": "Desktop"
+        }
+      ],
+      "environments": [
+        {
+          "id": "00000000-0000-4000-8000-000000000102",
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "name": "Windows",
+          "platform": "windows"
+        }
+      ],
+      "accounts": [
+        {
+          "id": "00000000-0000-4000-8000-000000000111",
+          "name": "Personal",
+          "provider": "claude",
+          "purpose": "personal"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000112",
+          "name": "Codex",
+          "provider": "codex",
+          "purpose": "personal"
+        }
+      ],
+      "connections": [
+        {
+          "id": "00000000-0000-4000-8000-000000000121",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "accountId": "00000000-0000-4000-8000-000000000111",
+          "profile": "existing"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000122",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "accountId": "00000000-0000-4000-8000-000000000112",
+          "profile": "existing"
+        }
+      ]
+    },
+    "accounts": {
+      "models": {
+        "00000000-0000-4000-8000-000000000121": [
+          {
+            "id": "opus",
+            "name": "Opus 5.6",
+            "contextWindow": 1000000
+          }
+        ]
+      },
+      "statuses": {
+        "00000000-0000-4000-8000-000000000121": {
+          "installed": true,
+          "auth": "ready"
+        }
+      }
+    },
+    "conversations": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "title": "Fix the flaky relay test",
+        "location": {
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "path": "C:\\Projects\\atlas"
+        },
+        "createdAt": "2026-12-22T14:50:00.000Z",
+        "updatedAt": "2026-12-22T14:50:00.000Z",
+        "settings": {
+          "provider": "claude",
+          "model": "opus",
+          "reasoning": "",
+          "instructions": "",
+          "connectionId": "00000000-0000-4000-8000-000000000121"
+        },
+        "messages": [
+          {
+            "id": "00000000-0000-4000-8000-000000001000",
+            "role": "user",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:48:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "The relay test fails one time in twenty."
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001001",
+            "role": "assistant",
+            "status": "complete",
+            "runId": "00000000-0000-4000-8000-000000001002",
+            "createdAt": "2026-12-22T14:49:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "It waits for the server now."
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "answers": {
+      "read_context": { "$waits": true },
+      "read_instruction_files": null
+    }
+  },
+  "context-failed": {
+    "version": 3,
+    "installation": {
+      "id": "00000000-0000-4000-8000-000000000102",
+      "computerId": "00000000-0000-4000-8000-000000000101",
+      "name": "Desktop",
+      "platform": "windows"
+    },
+    "fleet": {
+      "computers": [
+        {
+          "id": "00000000-0000-4000-8000-000000000101",
+          "name": "Desktop"
+        }
+      ],
+      "environments": [
+        {
+          "id": "00000000-0000-4000-8000-000000000102",
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "name": "Windows",
+          "platform": "windows"
+        }
+      ],
+      "accounts": [
+        {
+          "id": "00000000-0000-4000-8000-000000000111",
+          "name": "Personal",
+          "provider": "claude",
+          "purpose": "personal"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000112",
+          "name": "Codex",
+          "provider": "codex",
+          "purpose": "personal"
+        }
+      ],
+      "connections": [
+        {
+          "id": "00000000-0000-4000-8000-000000000121",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "accountId": "00000000-0000-4000-8000-000000000111",
+          "profile": "existing"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000122",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "accountId": "00000000-0000-4000-8000-000000000112",
+          "profile": "existing"
+        }
+      ]
+    },
+    "accounts": {
+      "models": {
+        "00000000-0000-4000-8000-000000000121": [
+          {
+            "id": "opus",
+            "name": "Opus 5.6",
+            "contextWindow": 1000000
+          }
+        ]
+      },
+      "statuses": {
+        "00000000-0000-4000-8000-000000000121": {
+          "installed": true,
+          "auth": "ready"
+        }
+      }
+    },
+    "conversations": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "title": "Fix the flaky relay test",
+        "location": {
+          "computerId": "00000000-0000-4000-8000-000000000101",
+          "environmentId": "00000000-0000-4000-8000-000000000102",
+          "path": "C:\\Projects\\atlas"
+        },
+        "createdAt": "2026-12-22T14:50:00.000Z",
+        "updatedAt": "2026-12-22T14:50:00.000Z",
+        "settings": {
+          "provider": "claude",
+          "model": "opus",
+          "reasoning": "",
+          "instructions": "Answer in Portuguese.\nKeep the tests green, and never push.",
+          "connectionId": "00000000-0000-4000-8000-000000000121"
+        },
+        "messages": [
+          {
+            "id": "00000000-0000-4000-8000-000000001000",
+            "role": "user",
+            "status": "complete",
+            "createdAt": "2026-12-22T14:48:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "The relay test fails one time in twenty."
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000001001",
+            "role": "assistant",
+            "status": "complete",
+            "runId": "00000000-0000-4000-8000-000000001002",
+            "createdAt": "2026-12-22T14:49:00.000Z",
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "It waits for the server now."
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "answers": {
+      "read_context": {
+        "provider": "claude",
+        "model": "opus",
+        "checkedAt": 1797951492000,
+        "execution": "Windows · Claude Code 2.1.339",
+        "folder": "C:\\Projects\\atlas",
+        "profile": "C:\\Users\\vera\\.claude",
+        "truncated": false,
+        "entries": [
+          {
+            "name": "CLAUDE.md",
+            "path": "C:\\Users\\vera\\.claude\\CLAUDE.md",
+            "kind": "instructions",
+            "scope": "User",
+            "status": "reported",
+            "detail": "",
+            "bytes": 2310,
+            "chars": 2310,
+            "lines": 39
+          },
+          {
+            "name": "CLAUDE.local.md",
+            "path": "C:\\Projects\\atlas\\CLAUDE.local.md",
+            "kind": "instructions",
+            "scope": "Project",
+            "status": "discovered",
+            "detail": "",
+            "bytes": 900,
+            "chars": 900,
+            "lines": 15
+          }
+        ],
+        "notes": [],
+        "commands": []
+      },
+      "read_instruction_files": null,
+      "manage_plugins": {
+        "plugins": [
+          {
+            "id": "review@acme",
+            "name": "review@acme",
+            "version": "1.4.0",
+            "scope": "user",
+            "enabled": true
+          },
+          {
+            "id": "figma@design-tools",
+            "name": "figma@design-tools",
+            "version": "0.9.2",
+            "scope": "project",
+            "enabled": false
+          },
+          {
+            "id": "telemetry@acme",
+            "name": "telemetry@acme",
+            "version": "",
+            "scope": "user",
+            "enabled": null
+          }
+        ],
+        "message": "Saved for the next reply.",
+        "details": ["Skills (3)", "Hooks (1)", "MCP servers (0)"],
+        "pluginDirs": ["C:\\plugins\\local-review"],
+        "pluginUrls": [],
+        "skillRoots": []
+      },
+      "manage_mcp": {
+        "status": "pending",
+        "operationId": "00000000-0000-4000-8000-000000007001",
+        "callbackAllowed": true,
+        "servers": [],
+        "authorizationUrl": "https://example.com/oauth?state=synthetic",
+        "message": "Waiting for the browser sign-in."
+      },
+      "read_native_instructions": {
+        "provider": "claude",
+        "checkedAt": 1797951492000,
+        "notice": "Claude records its prompt when a session starts and after each compaction.",
+        "blocks": [
+          {
+            "label": "System prompt",
+            "text": "1. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n2. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n3. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n4. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n5. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n\n7. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n8. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n9. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n10. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n11. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n\n13. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n14. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n15. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n16. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n17. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n",
+            "capturedAt": "2026-12-22T14:48:03.000Z",
+            "version": "2.1.339",
+            "model": "claude-opus-5-6"
+          },
+          {
+            "label": "Appended instructions",
+            "text": "Run tests in the foreground.",
+            "capturedAt": null,
+            "version": null,
+            "model": null
+          }
+        ],
+        "studioGuidance": "Agent Studio shows your reply as Markdown.\nName the language of every fenced block."
+      }
+    },
+    "fails": "The selected folder is unavailable. Context was not inspected."
+  }
+}

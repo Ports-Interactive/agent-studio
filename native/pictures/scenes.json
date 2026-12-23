@@ -6,6 +6,56 @@
       "rest": []
     }
   },
+  "icons": {
+    "size": [280, 270],
+    "themes": ["dark"],
+    "shots": {
+      "rest": []
+    }
+  },
+  "icons-at-100": {
+    "size": [280, 270],
+    "themes": ["dark"],
+    "of": "icons",
+    "differs": [
+      {
+        "why": "a browser smooths the lines of a small icon in steps of its own",
+        "tones": [
+          "11 at 0",
+          "11 at 2",
+          "11 at 4",
+          "12 at 0",
+          "12 at 2",
+          "12 at 4",
+          "13 at 0",
+          "13 at 2",
+          "13 at 4"
+        ]
+      }
+    ],
+    "scale": 1,
+    "shots": {
+      "rest": []
+    }
+  },
+  "icons-at-125": {
+    "size": [280, 270],
+    "themes": ["dark"],
+    "of": "icons",
+    "scale": 1.25,
+    "shots": {
+      "rest": []
+    }
+  },
+  "icons-at-200": {
+    "size": [280, 270],
+    "themes": ["dark"],
+    "of": "icons",
+    "scale": 2,
+    "shots": {
+      "rest": []
+    }
+  },
   "text": {
     "size": [720, 340],
     "shots": {
@@ -120,6 +170,15 @@
       "press-thumb": [["press", "thumb"]]
     }
   },
+  "scrolling-middle": {
+    "of": "scrolling",
+    "alone": true,
+    "size": [820, 230],
+    "shots": {
+      "down": [["middle", "down"]],
+      "across": [["middle", "across"]]
+    }
+  },
   "cards": {
     "size": [900, 910],
     "shots": {
@@ -155,23 +214,47 @@
   },
   "choices-large": {
     "of": "choices",
-    "look": { "sizes": { "interface": 17 }, "corners": 1.6 },
+    "look": {
+      "sizes": {
+        "interface": 17
+      },
+      "corners": 1.6
+    },
     "size": [640, 240],
     "themes": ["dark"],
-    "shots": { "rest": [] }
+    "shots": {
+      "rest": []
+    }
   },
   "buttons-ocean": {
     "of": "buttons",
-    "look": { "themes": { "dark": "midnight", "light": "sepia" }, "sizes": { "interface": 12 } },
+    "look": {
+      "themes": {
+        "dark": "midnight",
+        "light": "sepia"
+      },
+      "sizes": {
+        "interface": 12
+      }
+    },
     "size": [720, 250],
-    "shots": { "rest": [] }
+    "shots": {
+      "rest": []
+    }
   },
   "pickers-large": {
     "of": "pickers",
-    "look": { "sizes": { "interface": 16 }, "corners": 0 },
+    "look": {
+      "sizes": {
+        "interface": 16
+      },
+      "corners": 0
+    },
     "size": [700, 480],
     "themes": ["light"],
-    "shots": { "open": [["click", "model"]] }
+    "shots": {
+      "open": [["click", "model"]]
+    }
   },
   "web": {
     "inWindow": true,

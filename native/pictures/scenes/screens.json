@@ -1,0 +1,679 @@
+{
+ "screens-tree": {
+  "app": "screens",
+  "size": [
+   260,
+   720
+  ],
+  "look": {
+   "sidebarMotion": false
+  },
+  "measures": {
+   "sidebar": ".sidebar",
+   "tab-screens": "#conversation-tab-screens",
+   "screen:00000000-0000-4000-8000-000000000501": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000501\"]",
+   "screen:00000000-0000-4000-8000-000000000502": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000502\"]",
+   "screen:00000000-0000-4000-8000-000000000503": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000503\"]",
+   "screen:00000000-0000-4000-8000-000000000504": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000504\"]",
+   "screen:00000000-0000-4000-8000-000000000505": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000505\"]",
+   "screen:00000000-0000-4000-8000-000000000506": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000506\"]",
+   "screen:00000000-0000-4000-8000-000000000507": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000507\"]",
+   "group:00000000-0000-4000-8000-000000000601": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000601\"]",
+   "group:00000000-0000-4000-8000-000000000602": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000602\"]",
+   "group:00000000-0000-4000-8000-000000000603": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000603\"]",
+   "group:00000000-0000-4000-8000-000000000604": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000604\"]",
+   "group:00000000-0000-4000-8000-000000000605": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000605\"]",
+   "computer:00000000-0000-4000-8000-000000000101": "[data-screen-computer=\"00000000-0000-4000-8000-000000000101\"] .computer-group-toggle",
+   "computer:00000000-0000-4000-8000-000000000101/new": "[data-screen-computer=\"00000000-0000-4000-8000-000000000101\"] .computer-new-chat",
+   "computer:00000000-0000-4000-8000-000000000103": "[data-screen-computer=\"00000000-0000-4000-8000-000000000103\"] .computer-group-toggle",
+   "group:00000000-0000-4000-8000-000000000602/new": ".screen-group[data-screen-drop=\"00000000-0000-4000-8000-000000000602\"] > .screen-group-row .folder-new-chat",
+   "screens/naming": ".screen-group-editor input",
+   "screens/menu": ".screen-tree-menu"
+  },
+  "shots": {
+   "rest": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "hover-computer": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "hover",
+     "computer:00000000-0000-4000-8000-000000000101"
+    ]
+   ],
+   "hover-group": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "hover",
+     "group:00000000-0000-4000-8000-000000000602"
+    ]
+   ],
+   "hover-new": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "hover",
+     "group:00000000-0000-4000-8000-000000000602/new"
+    ]
+   ],
+   "hover-screen": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "hover",
+     "screen:00000000-0000-4000-8000-000000000504"
+    ]
+   ],
+   "folded": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "click",
+     "group:00000000-0000-4000-8000-000000000602"
+    ],
+    [
+     "click",
+     "computer:00000000-0000-4000-8000-000000000103"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "naming": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "click",
+     "computer:00000000-0000-4000-8000-000000000101/new"
+    ],
+    [
+     "type",
+     "Dashboards"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "keyboard": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "away"
+    ],
+    [
+     "key",
+     "Tab",
+     3
+    ]
+   ]
+  },
+  "whole": true
+ },
+ "screens-naming": {
+  "app": "screens",
+  "size": [
+   260,
+   720
+  ],
+  "look": {
+   "sidebarMotion": false
+  },
+  "measures": {
+   "sidebar": ".sidebar",
+   "tab-screens": "#conversation-tab-screens",
+   "screen:00000000-0000-4000-8000-000000000501": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000501\"]",
+   "screen:00000000-0000-4000-8000-000000000502": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000502\"]",
+   "screen:00000000-0000-4000-8000-000000000503": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000503\"]",
+   "screen:00000000-0000-4000-8000-000000000504": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000504\"]",
+   "screen:00000000-0000-4000-8000-000000000505": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000505\"]",
+   "screen:00000000-0000-4000-8000-000000000506": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000506\"]",
+   "screen:00000000-0000-4000-8000-000000000507": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000507\"]",
+   "group:00000000-0000-4000-8000-000000000601": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000601\"]",
+   "group:00000000-0000-4000-8000-000000000602": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000602\"]",
+   "group:00000000-0000-4000-8000-000000000603": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000603\"]",
+   "group:00000000-0000-4000-8000-000000000604": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000604\"]",
+   "group:00000000-0000-4000-8000-000000000605": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000605\"]",
+   "computer:00000000-0000-4000-8000-000000000101": "[data-screen-computer=\"00000000-0000-4000-8000-000000000101\"] .computer-group-toggle",
+   "computer:00000000-0000-4000-8000-000000000101/new": "[data-screen-computer=\"00000000-0000-4000-8000-000000000101\"] .computer-new-chat",
+   "computer:00000000-0000-4000-8000-000000000103": "[data-screen-computer=\"00000000-0000-4000-8000-000000000103\"] .computer-group-toggle",
+   "screens/naming": ".screen-group-editor input",
+   "screens/menu": ".screen-tree-menu",
+   "screens/menu/to/top": ".screen-tree-menu > .menu-label + button",
+   "screens/menu/to/00000000-0000-4000-8000-000000000602": ".screen-tree-menu > .menu-label:first-child + button + button",
+   "screens/menu/new": ".screen-tree-menu > button[role=\"menuitem\"]",
+   "screens/menu/rename": ".screen-tree-menu > button[role=\"menuitem\"]:nth-child(2)"
+  },
+  "shots": {
+   "group": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "menu",
+     "group:00000000-0000-4000-8000-000000000602"
+    ],
+    [
+     "click",
+     "screens/menu/new"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "rename": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "menu",
+     "group:00000000-0000-4000-8000-000000000601"
+    ],
+    [
+     "click",
+     "screens/menu/rename"
+    ],
+    [
+     "type",
+     "Build tools"
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "whole": true
+ },
+ "screens-drag": {
+  "app": "screens",
+  "size": [
+   260,
+   720
+  ],
+  "look": {
+   "sidebarMotion": false
+  },
+  "measures": {
+   "sidebar": ".sidebar",
+   "tab-screens": "#conversation-tab-screens",
+   "screen:00000000-0000-4000-8000-000000000501": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000501\"]",
+   "screen:00000000-0000-4000-8000-000000000502": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000502\"]",
+   "screen:00000000-0000-4000-8000-000000000503": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000503\"]",
+   "screen:00000000-0000-4000-8000-000000000504": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000504\"]",
+   "screen:00000000-0000-4000-8000-000000000505": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000505\"]",
+   "screen:00000000-0000-4000-8000-000000000506": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000506\"]",
+   "screen:00000000-0000-4000-8000-000000000507": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000507\"]",
+   "group:00000000-0000-4000-8000-000000000601": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000601\"]",
+   "group:00000000-0000-4000-8000-000000000602": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000602\"]",
+   "group:00000000-0000-4000-8000-000000000604": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000604\"]",
+   "group:00000000-0000-4000-8000-000000000605": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000605\"]",
+   "computer:00000000-0000-4000-8000-000000000101": "[data-screen-computer=\"00000000-0000-4000-8000-000000000101\"] .computer-group-toggle",
+   "computer:00000000-0000-4000-8000-000000000101/new": "[data-screen-computer=\"00000000-0000-4000-8000-000000000101\"] .computer-new-chat",
+   "computer:00000000-0000-4000-8000-000000000103": "[data-screen-computer=\"00000000-0000-4000-8000-000000000103\"] .computer-group-toggle",
+   "group:00000000-0000-4000-8000-000000000602/new": ".screen-group[data-screen-drop=\"00000000-0000-4000-8000-000000000602\"] > .screen-group-row .folder-new-chat",
+   "screens/naming": ".screen-group-editor input",
+   "screens/menu": ".screen-tree-menu"
+  },
+  "shots": {
+   "screen": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "press",
+     "screen:00000000-0000-4000-8000-000000000506"
+    ],
+    [
+     "hover",
+     "group:00000000-0000-4000-8000-000000000604"
+    ]
+   ],
+   "group": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "press",
+     "group:00000000-0000-4000-8000-000000000601"
+    ],
+    [
+     "hover",
+     "group:00000000-0000-4000-8000-000000000602"
+    ]
+   ]
+  },
+  "whole": true
+ },
+ "screens-menu": {
+  "app": "screens",
+  "size": [
+   560,
+   900
+  ],
+  "window": [
+   1200,
+   900
+  ],
+  "look": {
+   "sidebarMotion": false
+  },
+  "measures": {
+   "sidebar": ".sidebar",
+   "tab-screens": "#conversation-tab-screens",
+   "screen:00000000-0000-4000-8000-000000000501": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000501\"]",
+   "screen:00000000-0000-4000-8000-000000000502": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000502\"]",
+   "screen:00000000-0000-4000-8000-000000000503": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000503\"]",
+   "screen:00000000-0000-4000-8000-000000000504": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000504\"]",
+   "screen:00000000-0000-4000-8000-000000000505": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000505\"]",
+   "screen:00000000-0000-4000-8000-000000000506": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000506\"]",
+   "screen:00000000-0000-4000-8000-000000000507": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000507\"]",
+   "group:00000000-0000-4000-8000-000000000601": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000601\"]",
+   "group:00000000-0000-4000-8000-000000000602": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000602\"]",
+   "group:00000000-0000-4000-8000-000000000603": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000603\"]",
+   "group:00000000-0000-4000-8000-000000000604": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000604\"]",
+   "group:00000000-0000-4000-8000-000000000605": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000605\"]",
+   "computer:00000000-0000-4000-8000-000000000101": "[data-screen-computer=\"00000000-0000-4000-8000-000000000101\"] .computer-group-toggle",
+   "computer:00000000-0000-4000-8000-000000000101/new": "[data-screen-computer=\"00000000-0000-4000-8000-000000000101\"] .computer-new-chat",
+   "computer:00000000-0000-4000-8000-000000000103": "[data-screen-computer=\"00000000-0000-4000-8000-000000000103\"] .computer-group-toggle",
+   "group:00000000-0000-4000-8000-000000000602/new": ".screen-group[data-screen-drop=\"00000000-0000-4000-8000-000000000602\"] > .screen-group-row .folder-new-chat",
+   "screens/naming": ".screen-group-editor input",
+   "screens/menu": ".screen-tree-menu",
+   "screens/menu/to/top": ".screen-tree-menu > .menu-label + button",
+   "screens/menu/to/00000000-0000-4000-8000-000000000602": ".screen-tree-menu > .menu-label:first-child + button + button",
+   "screens/menu/new": ".screen-tree-menu > button[role=\"menuitem\"]"
+  },
+  "shots": {
+   "screen": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "menu",
+     "screen:00000000-0000-4000-8000-000000000503"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "screen-hover": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "menu",
+     "screen:00000000-0000-4000-8000-000000000503"
+    ],
+    [
+     "hover",
+     "screens/menu/to/00000000-0000-4000-8000-000000000602"
+    ]
+   ],
+   "group": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "menu",
+     "group:00000000-0000-4000-8000-000000000602"
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "whole": true
+ },
+ "screens-none": {
+  "app": "screens-none",
+  "size": [
+   260,
+   720
+  ],
+  "look": {
+   "sidebarMotion": false
+  },
+  "measures": {
+   "sidebar": ".sidebar",
+   "tab-screens": "#conversation-tab-screens",
+   "screens/empty": "#conversation-panel-screens .sidebar-empty-state"
+  },
+  "shots": {
+   "rest": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "whole": true
+ },
+ "screens-failed": {
+  "app": "screens-failed",
+  "size": [
+   260,
+   720
+  ],
+  "look": {
+   "sidebarMotion": false
+  },
+  "measures": {
+   "sidebar": ".sidebar",
+   "tab-screens": "#conversation-tab-screens",
+   "screens/empty": "#conversation-panel-screens .sidebar-empty-state"
+  },
+  "shots": {
+   "rest": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "whole": true
+ },
+ "screen-bar": {
+  "app": "screens",
+  "size": [
+   1200,
+   720
+  ],
+  "window": [
+   1200,
+   720
+  ],
+  "look": {
+   "sidebarMotion": false
+  },
+  "measures": {
+   "sidebar": ".sidebar",
+   "tab-screens": "#conversation-tab-screens",
+   "screen:00000000-0000-4000-8000-000000000501": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000501\"]",
+   "screen/bar": ".screen-toolbar",
+   "screen/title": ".screen-heading h1",
+   "screen/where": ".screen-heading p",
+   "screen/frame": ".screen-frame",
+   "screen/jobs": ".screen-jobs-button",
+   "screen/chat": "[aria-label=\"Open the chat that made this screen\"]",
+   "screen/reload": "[aria-label=\"Reload this screen\"]",
+   "screen/delete": "[aria-label=\"Delete this screen\"]"
+  },
+  "whole": true,
+  "differs": [
+   {
+    "why": "a page shows with a browser, which a picture has none of",
+    "at": [
+     704,
+     392,
+     32,
+     32
+    ]
+   }
+  ],
+  "shots": {
+   "runs": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "click",
+     "screen:00000000-0000-4000-8000-000000000501"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "hover-jobs": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "click",
+     "screen:00000000-0000-4000-8000-000000000501"
+    ],
+    [
+     "hover",
+     "screen/jobs"
+    ]
+   ],
+   "hover-reload": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "click",
+     "screen:00000000-0000-4000-8000-000000000501"
+    ],
+    [
+     "hover",
+     "screen/reload"
+    ]
+   ]
+  }
+ },
+ "screen-dialogs": {
+  "app": "screens",
+  "size": [
+   1200,
+   720
+  ],
+  "window": [
+   1200,
+   720
+  ],
+  "look": {
+   "sidebarMotion": false
+  },
+  "measures": {
+   "sidebar": ".sidebar",
+   "tab-screens": "#conversation-tab-screens",
+   "screen:00000000-0000-4000-8000-000000000501": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000501\"]",
+   "screen/jobs": ".screen-jobs-button",
+   "screen/delete": "[aria-label=\"Delete this screen\"]",
+   "screen-jobs": "dialog:modal.wide",
+   "delete-screen": "dialog:modal:not(.wide)",
+   "screen-jobs/list": ".jobs-list",
+   "screen-jobs/output": ".job-text",
+   "screen-jobs/remove": ".job-output-tools button",
+   "screen-jobs/job/00000000-0000-4000-8000-000000000701": ".jobs-list li:nth-child(1) .job-row",
+   "screen-jobs/job/00000000-0000-4000-8000-000000000702": ".jobs-list li:nth-child(2) .job-row",
+   "screen-jobs/job/00000000-0000-4000-8000-000000000703": ".jobs-list li:nth-child(3) .job-row",
+   "screen-jobs/job/00000000-0000-4000-8000-000000000704": ".jobs-list li:nth-child(4) .job-row",
+   "screen-jobs/job/00000000-0000-4000-8000-000000000705": ".jobs-list li:nth-child(5) .job-row",
+   "screen-jobs/job/00000000-0000-4000-8000-000000000706": ".jobs-list li:nth-child(6) .job-row",
+   "screen-jobs/job/00000000-0000-4000-8000-000000000707": ".jobs-list li:nth-child(7) .job-row",
+   "screen-jobs/job/00000000-0000-4000-8000-000000000708": ".jobs-list li:nth-child(8) .job-row",
+   "delete-screen/cancel": ".dialog-actions .secondary",
+   "delete-screen/delete": ".dialog-actions .danger"
+  },
+  "differs": [
+   {
+    "why": "1.x leaves out the space before the dot",
+    "shots": [
+     "jobs",
+     "jobs-hover"
+    ],
+    "at": [
+     272,
+     192,
+     48,
+     16
+    ]
+   }
+  ],
+  "shots": {
+   "jobs": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "click",
+     "screen:00000000-0000-4000-8000-000000000501"
+    ],
+    [
+     "click",
+     "screen/jobs"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "jobs-hover": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "click",
+     "screen:00000000-0000-4000-8000-000000000501"
+    ],
+    [
+     "click",
+     "screen/jobs"
+    ],
+    [
+     "hover",
+     "screen-jobs/job/00000000-0000-4000-8000-000000000703"
+    ]
+   ],
+   "delete": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "click",
+     "screen:00000000-0000-4000-8000-000000000501"
+    ],
+    [
+     "click",
+     "screen/delete"
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "whole": true
+ },
+ "screen-idle": {
+  "app": "screens-idle",
+  "size": [
+   1200,
+   720
+  ],
+  "window": [
+   1200,
+   720
+  ],
+  "look": {
+   "sidebarMotion": false
+  },
+  "measures": {
+   "sidebar": ".sidebar",
+   "tab-screens": "#conversation-tab-screens",
+   "screen:00000000-0000-4000-8000-000000000501": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000501\"]",
+   "screen:00000000-0000-4000-8000-000000000502": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000502\"]",
+   "screen:00000000-0000-4000-8000-000000000503": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000503\"]",
+   "screen:00000000-0000-4000-8000-000000000504": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000504\"]",
+   "screen:00000000-0000-4000-8000-000000000505": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000505\"]",
+   "screen:00000000-0000-4000-8000-000000000506": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000506\"]",
+   "screen:00000000-0000-4000-8000-000000000507": "[data-screen-drag=\"screen:00000000-0000-4000-8000-000000000507\"]",
+   "group:00000000-0000-4000-8000-000000000601": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000601\"]",
+   "group:00000000-0000-4000-8000-000000000602": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000602\"]",
+   "group:00000000-0000-4000-8000-000000000603": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000603\"]",
+   "group:00000000-0000-4000-8000-000000000604": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000604\"]",
+   "group:00000000-0000-4000-8000-000000000605": "[data-screen-drag=\"group:00000000-0000-4000-8000-000000000605\"]",
+   "computer:00000000-0000-4000-8000-000000000101": "[data-screen-computer=\"00000000-0000-4000-8000-000000000101\"] .computer-group-toggle",
+   "computer:00000000-0000-4000-8000-000000000101/new": "[data-screen-computer=\"00000000-0000-4000-8000-000000000101\"] .computer-new-chat",
+   "computer:00000000-0000-4000-8000-000000000103": "[data-screen-computer=\"00000000-0000-4000-8000-000000000103\"] .computer-group-toggle",
+   "group:00000000-0000-4000-8000-000000000602/new": ".screen-group[data-screen-drop=\"00000000-0000-4000-8000-000000000602\"] > .screen-group-row .folder-new-chat",
+   "screens/naming": ".screen-group-editor input",
+   "screens/menu": ".screen-tree-menu",
+   "screen/jobs": ".screen-jobs-button",
+   "screen-jobs": "dialog:modal.wide"
+  },
+  "shots": {
+   "jobs": [
+    [
+     "click",
+     "tab-screens"
+    ],
+    [
+     "click",
+     "screen:00000000-0000-4000-8000-000000000501"
+    ],
+    [
+     "click",
+     "screen/jobs"
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "whole": true
+ },
+ "screen": {
+  "size": [
+   1200,
+   720
+  ],
+  "inWindow": true,
+  "shots": {
+   "rest": [],
+   "hover-delete": [
+    [
+     "hover",
+     "screen/delete"
+    ]
+   ]
+  }
+ },
+ "screen-states": {
+  "size": [
+   900,
+   660
+  ],
+  "shots": {
+   "rest": []
+  }
+ }
+}

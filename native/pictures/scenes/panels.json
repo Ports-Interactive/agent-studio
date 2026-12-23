@@ -1,0 +1,78 @@
+{
+  "artifact": {
+    "size": [1200, 720],
+    "shots": {
+      "source": [["click", "artifact-viewer/view/source"], ["away"]],
+      "hover-preview": [
+        ["click", "artifact-viewer/view/source"],
+        ["hover", "artifact-viewer/view/preview"]
+      ],
+      "focus-tab": [
+        ["click", "artifact-viewer/view/source"],
+        ["key", "ArrowLeft"],
+        ["key", "ArrowRight"]
+      ],
+      "hover-restart": [
+        ["click", "artifact-viewer/view/source"],
+        ["hover", "artifact-viewer/restart"]
+      ],
+      "saved": [
+        ["click", "artifact-viewer/view/source"],
+        ["click", "artifact-viewer/download"],
+        ["away"]
+      ],
+      "large": [
+        ["click", "artifact-viewer/view/source"],
+        ["click", "artifact-viewer/turn"],
+        ["away"]
+      ]
+    }
+  },
+  "artifact-drawer": {
+    "of": "artifact",
+    "size": [1000, 720],
+    "window": [1000, 720],
+    "shots": { "source": [["click", "artifact-viewer/view/source"], ["away"]] }
+  },
+  "artifact-page": {
+    "of": "artifact",
+    "size": [1200, 720],
+    "inWindow": true,
+    "shots": { "rest": [] }
+  },
+  "visual-large": { "size": [1200, 720], "inWindow": true, "shots": { "rest": [] } },
+  "claude-page": {
+    "size": [1200, 720],
+    "shots": {
+      "rest": [],
+      "hover-close": [["hover", "claude-page-viewer/close"]],
+      "large": [["click", "claude-page-viewer/turn"], ["away"]]
+    }
+  },
+  "subagent": {
+    "size": [1200, 720],
+    "shots": {
+      "done": [],
+      "failed": [["click", "failed"], ["away"]],
+      "running": [["click", "running"], ["away"]],
+      "aside": [["click", "aside"], ["away"]],
+      "focus-divider": [["click", "aside"], ["click", "aside"], ["away"], ["key", "Tab"]]
+    }
+  },
+  "subagent-drawer": {
+    "of": "subagent",
+    "size": [1000, 720],
+    "window": [1000, 720],
+    "shots": { "failed": [["click", "subagent-panel/mark"], ["away"]] }
+  },
+  "pages": {
+    "size": [1200, 720],
+    "shots": {
+      "rest": [],
+      "hover": [["hover", "reply/pages/report/open"]],
+      "hover-end": [["hover", "reply/artifact/dashboard/side"]],
+      "press": [["press", "reply/pages/builds/open"]],
+      "focus": [["click", "reply/pages/report/browser"], ["away"], ["key", "Tab"]]
+    }
+  }
+}

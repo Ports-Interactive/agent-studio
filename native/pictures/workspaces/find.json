@@ -1,0 +1,352 @@
+{
+ "version": 3,
+ "installation": {
+  "id": "00000000-0000-4000-8000-000000000102",
+  "computerId": "00000000-0000-4000-8000-000000000101",
+  "name": "Desktop",
+  "platform": "windows"
+ },
+ "fleet": {
+  "computers": [
+   {
+    "id": "00000000-0000-4000-8000-000000000101",
+    "name": "Desktop"
+   }
+  ],
+  "environments": [
+   {
+    "id": "00000000-0000-4000-8000-000000000102",
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "name": "Windows",
+    "platform": "windows"
+   }
+  ],
+  "accounts": [
+   {
+    "id": "00000000-0000-4000-8000-000000000111",
+    "name": "Personal",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000112",
+    "name": "Codex",
+    "provider": "codex",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000113",
+    "name": "Work",
+    "provider": "claude",
+    "purpose": "work"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000114",
+    "name": "Gemini",
+    "provider": "gemini",
+    "purpose": "personal"
+   }
+  ],
+  "connections": [
+   {
+    "id": "00000000-0000-4000-8000-000000000121",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000111",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000122",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000112",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000123",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000113",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000124",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "accountId": "00000000-0000-4000-8000-000000000114",
+    "profile": "existing"
+   }
+  ]
+ },
+ "preferences": {
+  "lastProvider": "claude",
+  "modelByProvider": {
+   "claude": "opus",
+   "codex": "gpt-6.3-astra"
+  },
+  "reasoningByProvider": {},
+  "connectionByProvider": {
+   "claude": "00000000-0000-4000-8000-000000000121",
+   "codex": "00000000-0000-4000-8000-000000000122"
+  },
+  "recentLocations": [
+   {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\garden-planner"
+   }
+  ]
+ },
+ "accountColors": [
+  {
+   "accountId": "00000000-0000-4000-8000-000000000111",
+   "color": "orange"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000112",
+   "color": "teal"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000113",
+   "color": "violet"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000114",
+   "color": "blue"
+  }
+ ],
+ "folderIcons": [
+  {
+   "environmentId": "00000000-0000-4000-8000-000000000102",
+   "path": "C:\\Projects\\atlas",
+   "icon": "compass",
+   "chosenAt": "2026-12-20T09:00:00.000Z"
+  },
+  {
+   "environmentId": "00000000-0000-4000-8000-000000000102",
+   "path": "C:\\Projects\\garden-planner",
+   "icon": "flower",
+   "chosenAt": "2026-12-20T09:00:00.000Z"
+  }
+ ],
+ "pins": [],
+ "appSessions": [
+  {
+   "id": "00000000-0000-4000-8000-000000000900",
+   "environmentId": "00000000-0000-4000-8000-000000000102",
+   "startedAt": "2026-12-21T08:30:00.000Z"
+  }
+ ],
+ "accounts": {
+  "clis": [
+   {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   {
+    "id": "codex",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   {
+    "id": "gemini",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   }
+  ],
+  "statuses": {
+   "00000000-0000-4000-8000-000000000121": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   "00000000-0000-4000-8000-000000000122": {
+    "id": "codex",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   },
+   "00000000-0000-4000-8000-000000000123": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "work@example.com"
+   },
+   "00000000-0000-4000-8000-000000000124": {
+    "id": "gemini",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "me@example.com"
+   }
+  }
+ },
+ "answers": {
+  "list_folders": {
+   "path": "C:\\Projects\\atlas",
+   "parent": "C:\\Projects",
+   "entries": [
+    {
+     "name": ".cache",
+     "path": "C:\\Projects\\atlas\\.cache",
+     "hidden": true,
+     "repository": false
+    },
+    {
+     "name": "assets",
+     "path": "C:\\Projects\\atlas\\assets",
+     "hidden": false,
+     "repository": false
+    },
+    {
+     "name": "docs",
+     "path": "C:\\Projects\\atlas\\docs",
+     "hidden": false,
+     "repository": false
+    },
+    {
+     "name": "importer",
+     "path": "C:\\Projects\\atlas\\importer",
+     "hidden": false,
+     "repository": true
+    },
+    {
+     "name": "native",
+     "path": "C:\\Projects\\atlas\\native",
+     "hidden": false,
+     "repository": false
+    },
+    {
+     "name": "scripts",
+     "path": "C:\\Projects\\atlas\\scripts",
+     "hidden": false,
+     "repository": false
+    },
+    {
+     "name": "site",
+     "path": "C:\\Projects\\atlas\\site",
+     "hidden": false,
+     "repository": true
+    },
+    {
+     "name": "tests",
+     "path": "C:\\Projects\\atlas\\tests",
+     "hidden": false,
+     "repository": false
+    }
+   ],
+   "truncated": false,
+   "places": [
+    {
+     "kind": "home",
+     "name": "Home",
+     "path": "C:\\Users\\dev"
+    },
+    {
+     "kind": "folder",
+     "name": "Projects",
+     "path": "C:\\Projects"
+    },
+    {
+     "kind": "folder",
+     "name": "Desktop",
+     "path": "C:\\Users\\dev\\Desktop"
+    },
+    {
+     "kind": "drive",
+     "name": "C:\\",
+     "path": "C:\\"
+    },
+    {
+     "kind": "drive",
+     "name": "D:\\",
+     "path": "D:\\"
+    }
+   ]
+  }
+ },
+ "conversations": [
+  {
+   "id": "00000000-0000-4000-8000-000000000202",
+   "title": "Read large files once",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000121"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000101",
+    "environmentId": "00000000-0000-4000-8000-000000000102",
+    "path": "C:\\Projects\\atlas"
+   },
+   "createdAt": "2026-12-22T10:00:00.000Z",
+   "updatedAt": "2026-12-22T10:36:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000005002",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "The importer reads each file twice. Why?"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T10:00:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000005003",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "The importer opens each file two times: once to count its lines, and once to parse them. A large File is therefore read from the disk twice.\n\n| File | Lines | Read twice |\n| --- | ---: | --- |\n| `profile.csv` | 1,204 | yes |\n| small files | 12 | no |\n\n```rust\nfn lines(file: &File) -> usize {\n    // Counts the file first, only to show progress.\n    BufReader::new(file).lines().count()\n}\n```\n\nCounting while it parses opens every file once, and `Progress` then goes by the bytes read."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T10:01:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000005004",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000121"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Personal · Desktop / Windows",
+     "durationMs": 64000
+    }
+   ]
+  }
+ ]
+}

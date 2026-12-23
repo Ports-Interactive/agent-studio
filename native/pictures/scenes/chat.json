@@ -1,0 +1,747 @@
+{
+  "chat-rest": {
+    "app": "chat",
+    "place": "00000000-0000-4000-8000-000000000201",
+    "size": [
+      1200,
+      720
+    ],
+    "measures": {
+      "messages": ".chat-scroll",
+      "chat": "#chat-area",
+      "toolbar": ".chat-toolbar",
+      "computer": ".computer-setting .picker-trigger",
+      "folder": ".folder-setting .picker-trigger",
+      "agent": ".agent-setting .picker-trigger",
+      "bubble": ".user-text",
+      "rewind": ".user-actions",
+      "mark": ".message:not(.user) .message-avatar",
+      "heading": ".message:not(.user) .message-heading",
+      "prose": ".message:not(.user) .prose > :last-child"
+    },
+    "shots": {
+      "rest": [],
+      "rewind": [
+        [
+          "hover",
+          "bubble"
+        ]
+      ]
+    },
+    "whole": true
+  },
+  "chat-new": {
+    "app": "chat",
+    "size": [
+      1200,
+      720
+    ],
+    "measures": {
+      "chat": "#chat-area",
+      "toolbar": ".chat-toolbar",
+      "computer": ".computer-setting .picker-trigger",
+      "folder": ".folder-setting .picker-trigger",
+      "agent": ".agent-setting .picker-trigger",
+      "welcome/mark": ".welcome-account > *, .large-provider",
+      "welcome/with": ".chat-empty > .eyebrow",
+      "welcome/asks": ".chat-empty h1"
+    },
+    "shots": {
+      "rest": []
+    },
+    "whole": true
+  },
+  "chat-computer": {
+    "app": "chat",
+    "size": [
+      1200,
+      720
+    ],
+    "measures": {
+      "computer": ".computer-setting .picker-trigger",
+      "computer/popover": ".computer-setting .picker-popover"
+    },
+    "shots": {
+      "open": [
+        [
+          "click",
+          "computer"
+        ],
+        [
+          "away"
+        ]
+      ]
+    },
+    "whole": true
+  },
+  "chat-folder": {
+    "app": "chat",
+    "size": [
+      1200,
+      720
+    ],
+    "measures": {
+      "folder": ".folder-setting .picker-trigger",
+      "folder/popover": ".folder-setting .picker-popover"
+    },
+    "shots": {
+      "open": [
+        [
+          "click",
+          "folder"
+        ],
+        [
+          "away"
+        ]
+      ]
+    },
+    "whole": true
+  },
+  "chat-agent": {
+    "app": "chat",
+    "size": [
+      1200,
+      720
+    ],
+    "measures": {
+      "agent": ".agent-setting .picker-trigger",
+      "agent/popover": ".agent-setting .picker-popover"
+    },
+    "shots": {
+      "open": [
+        [
+          "click",
+          "agent"
+        ],
+        [
+          "away"
+        ]
+      ]
+    },
+    "whole": true
+  },
+  "chat-folders": {
+    "app": "chat",
+    "size": [
+      1200,
+      720
+    ],
+    "measures": {
+      "folder": ".folder-setting .picker-trigger",
+      "folder/options/browse": ".folder-setting .picker-option:last-child",
+      "folders": "dialog[open]",
+      "folders/environment": ".browser-scope .picker-trigger",
+      "folders/recent/C:\\Projects\\garden-planner": ".places-group:nth-of-type(2) .place:nth-child(2)",
+      "folders/home": ".browser-places > :last-child .place:first-child",
+      "folders/place/D:\\": ".browser-places > :last-child .place:last-child",
+      "folders/parent": ".location-bar .icon-button:first-child",
+      "folders/edit": ".breadcrumbs + .icon-button",
+      "folders/path": ".path-form input",
+      "folders/go": ".path-form .secondary",
+      "folders/filter": ".filter-field",
+      "folders/hidden/box": ".hidden-toggle input",
+      "folders/folder/C:\\Projects\\atlas\\importer": ".folder-open[title*=\"importer\"]",
+      "folders/jump": ".jump-row",
+      "folders/cancel": ".dialog-actions .secondary",
+      "folders/use": ".dialog-actions .primary"
+    },
+    "shots": {
+      "open": [
+        [
+          "click",
+          "folder"
+        ],
+        [
+          "click",
+          "folder/options/browse"
+        ]
+      ],
+      "hover": [
+        [
+          "click",
+          "folder"
+        ],
+        [
+          "click",
+          "folder/options/browse"
+        ],
+        [
+          "hover",
+          "folders/folder/C:\\Projects\\atlas\\importer"
+        ]
+      ],
+      "keys": [
+        [
+          "click",
+          "folder"
+        ],
+        [
+          "click",
+          "folder/options/browse"
+        ],
+        [
+          "key",
+          "ArrowDown",
+          3
+        ],
+        [
+          "away"
+        ]
+      ],
+      "filter": [
+        [
+          "click",
+          "folder"
+        ],
+        [
+          "click",
+          "folder/options/browse"
+        ],
+        [
+          "type",
+          "do"
+        ]
+      ],
+      "jump": [
+        [
+          "click",
+          "folder"
+        ],
+        [
+          "click",
+          "folder/options/browse"
+        ],
+        [
+          "type",
+          "C:\\Work\\atlas"
+        ]
+      ],
+      "path": [
+        [
+          "click",
+          "folder"
+        ],
+        [
+          "click",
+          "folder/options/browse"
+        ],
+        [
+          "click",
+          "folders/edit"
+        ],
+        [
+          "key",
+          "End"
+        ],
+        [
+          "away"
+        ]
+      ],
+      "hidden": [
+        [
+          "click",
+          "folder"
+        ],
+        [
+          "click",
+          "folder/options/browse"
+        ],
+        [
+          "click",
+          "folders/hidden/box"
+        ],
+        [
+          "away"
+        ]
+      ]
+    },
+    "whole": true
+  },
+  "chat-instructions": {
+    "app": "chat",
+    "place": "00000000-0000-4000-8000-000000000201",
+    "size": [
+      1200,
+      900
+    ],
+    "measures": {
+      "instructions": "[aria-label=\"Chat instructions\"]",
+      "chat-instructions": ".modal",
+      "instructions/text": ".modal label:nth-of-type(1) textarea",
+      "instructions/schema": ".modal label:nth-of-type(2) textarea",
+      "instructions/fallback": ".modal label:nth-of-type(3) input",
+      "instructions/budget": ".modal label:nth-of-type(4) input",
+      "instructions/save": ".modal .primary"
+    },
+    "shots": {
+      "open": [
+        [
+          "click",
+          "instructions"
+        ],
+        [
+          "away"
+        ]
+      ]
+    },
+    "whole": true
+  },
+  "chat-failed": {
+    "app": "chat",
+    "place": "00000000-0000-4000-8000-000000000203",
+    "size": [
+      1200,
+      720
+    ],
+    "measures": {
+      "messages": ".chat-scroll",
+      "bubble": ".user-text",
+      "mark": ".message:not(.user) .message-avatar",
+      "heading": ".message:not(.user) .message-heading",
+      "prose": ".message:not(.user) .prose",
+      "error": ".message-error"
+    },
+    "shots": {
+      "rest": []
+    },
+    "whole": true
+  },
+  "chat-limited": {
+    "app": "chat",
+    "place": "00000000-0000-4000-8000-000000000204",
+    "size": [
+      1200,
+      720
+    ],
+    "measures": {
+      "messages": ".chat-scroll",
+      "mark": ".message:not(.user) .message-avatar",
+      "heading": ".message:not(.user) .message-heading",
+      "prose": ".message:not(.user) .prose",
+      "limit": ".usage-limit",
+      "switch-account": ".usage-limit .secondary"
+    },
+    "shots": {
+      "rest": []
+    },
+    "whole": true
+  },
+  "chat-stopped": {
+    "app": "chat",
+    "place": "00000000-0000-4000-8000-000000000205",
+    "size": [
+      1200,
+      720
+    ],
+    "measures": {
+      "messages": ".chat-scroll",
+      "mark": ".message:not(.user) .message-avatar",
+      "heading": ".message:not(.user) .message-heading",
+      "prose": ".message:not(.user) .prose",
+      "stopped": ".message:not(.user) .message-content > .small"
+    },
+    "shots": {
+      "rest": []
+    },
+    "whole": true
+  },
+  "chat-steered": {
+    "app": "chat",
+    "place": "00000000-0000-4000-8000-000000000206",
+    "size": [
+      1200,
+      720
+    ],
+    "measures": {
+      "messages": ".chat-scroll",
+      "bubble": ".message.user .user-text",
+      "steer": ".steer-message",
+      "mark": ".message:not(.user) .message-avatar",
+      "heading": ".message:not(.user) .message-heading",
+      "prose": ".message:not(.user) .prose"
+    },
+    "shots": {
+      "rest": []
+    },
+    "whole": true
+  },
+  "chat-notes": {
+    "app": "chat",
+    "place": "00000000-0000-4000-8000-000000000207",
+    "size": [
+      1200,
+      960
+    ],
+    "measures": {
+      "messages": ".chat-scroll",
+      "sender": ".message-column > .message:nth-of-type(1) .message-heading",
+      "letter": ".message-column > .message:nth-of-type(1) .user-text",
+      "note": ".message-column > .message:nth-of-type(5) .reply-switch"
+    },
+    "shots": {
+      "rest": []
+    },
+    "whole": true
+  },
+  "chat-days": {
+    "app": "chat",
+    "place": "00000000-0000-4000-8000-000000000208",
+    "size": [
+      1200,
+      720
+    ],
+    "measures": {
+      "messages": ".chat-scroll",
+      "day": ".message-column > .message-day:nth-last-child(4)"
+    },
+    "shots": {
+      "rest": []
+    },
+    "whole": true
+  },
+  "chat-running": {
+    "app": "chat",
+    "place": "00000000-0000-4000-8000-000000000209",
+    "size": [
+      1200,
+      720
+    ],
+    "measures": {
+      "messages": ".chat-scroll",
+      "bubble": ".user-text",
+      "mark": ".message:not(.user) .message-avatar",
+      "heading": ".message:not(.user) .message-heading",
+      "status": ".live-label"
+    },
+    "shots": {
+      "rest": []
+    },
+    "whole": true
+  },
+  "chat-switched": {
+    "app": "chat",
+    "place": "00000000-0000-4000-8000-000000000210",
+    "size": [
+      1200,
+      720
+    ],
+    "measures": {
+      "messages": ".chat-scroll",
+      "switch": ".reply-switch",
+      "next-message": ".next-reply-settings"
+    },
+    "shots": {
+      "rest": []
+    },
+    "whole": true
+  },
+  "chat-started": {
+    "app": "chat",
+    "place": "00000000-0000-4000-8000-000000000211",
+    "size": [
+      1200,
+      720
+    ],
+    "measures": {
+      "messages": ".chat-scroll",
+      "mark": ".message:not(.user) .message-avatar",
+      "heading": ".message:not(.user) .message-heading",
+      "prose": ".message:not(.user) .prose",
+      "started": ".started-chats li:last-child > *",
+      "00000000-0000-4000-8000-000000004001/started/00000000-0000-4000-8000-000000000213": "[data-started=\"00000000-0000-4000-8000-000000000213\"]"
+    },
+    "shots": {
+      "rest": [],
+      "hover": [
+        [
+          "hover",
+          "00000000-0000-4000-8000-000000004001/started/00000000-0000-4000-8000-000000000213"
+        ]
+      ]
+    },
+    "whole": true
+  },
+  "chat-sub": {
+    "app": "chat",
+    "place": "00000000-0000-4000-8000-000000000211",
+    "size": [
+      1200,
+      720
+    ],
+    "measures": {
+      "messages": ".chat-scroll",
+      "00000000-0000-4000-8000-000000004001/started/00000000-0000-4000-8000-000000000213": "[data-started=\"00000000-0000-4000-8000-000000000213\"]",
+      "toolbar": ".chat-toolbar",
+      "of-chat": ".starter-banner",
+      "letter": ".user-text",
+      "sender": ".message:first-of-type .message-heading"
+    },
+    "shots": {
+      "rest": [
+        [
+          "click",
+          "00000000-0000-4000-8000-000000004001/started/00000000-0000-4000-8000-000000000213"
+        ],
+        [
+          "away"
+        ]
+      ]
+    },
+    "whole": true
+  },
+  "chat-long": {
+    "app": "chat",
+    "place": "00000000-0000-4000-8000-000000000202",
+    "size": [
+      1200,
+      720
+    ],
+    "measures": {
+      "messages": ".chat-scroll",
+      "jump-to-latest": ".jump-to-end",
+      "mark": ".message:last-child .message-avatar"
+    },
+    "shots": {
+      "rest": [],
+      "up": [
+        [
+          "click",
+          "messages"
+        ],
+        [
+          "key",
+          "PageUp",
+          2
+        ],
+        [
+          "key",
+          "ArrowDown",
+          1
+        ],
+        [
+          "away"
+        ]
+      ]
+    },
+    "whole": true
+  },
+  "chat-large": {
+    "app": "chat",
+    "place": "00000000-0000-4000-8000-000000000216",
+    "size": [
+      840,
+      720
+    ],
+    "measures": {
+      "messages": ".chat-scroll",
+      "chat": "#chat-area",
+      "toolbar": ".chat-toolbar",
+      "computer": ".computer-setting .picker-trigger",
+      "agent": ".agent-setting .picker-trigger",
+      "actions": ".mobile-actions-toggle",
+      "actions/menu": ".action-items.open",
+      "bubble": ".user-text",
+      "mark": ".message:not(.user) .message-avatar",
+      "heading": ".message:not(.user) .message-heading"
+    },
+    "shots": {
+      "rest": [],
+      "actions": [
+        [
+          "click",
+          "actions"
+        ],
+        [
+          "away"
+        ]
+      ]
+    },
+    "window": [
+      840,
+      720
+    ],
+    "look": {
+      "sizes": {
+        "interface": 18,
+        "chat": 17
+      }
+    },
+    "whole": true
+  },
+  "chat-narrow": {
+    "app": "chat",
+    "place": "00000000-0000-4000-8000-000000000216",
+    "size": [
+      860,
+      720
+    ],
+    "measures": {
+      "messages": ".chat-scroll",
+      "chat": "#chat-area",
+      "toolbar": ".chat-toolbar",
+      "computer": ".computer-setting .picker-trigger",
+      "folder": ".folder-setting .picker-trigger",
+      "agent": ".agent-setting .picker-trigger",
+      "bubble": ".user-text",
+      "mark": ".message:not(.user) .message-avatar",
+      "heading": ".message:not(.user) .message-heading",
+      "prose": ".message:not(.user) .prose"
+    },
+    "shots": {
+      "rest": []
+    },
+    "window": [
+      860,
+      720
+    ],
+    "whole": true
+  },
+  "chat-structured": {
+    "app": "chat",
+    "place": "00000000-0000-4000-8000-000000000217",
+    "size": [
+      1200,
+      720
+    ],
+    "measures": {
+      "messages": ".chat-scroll",
+      "mark": ".message:not(.user) .message-avatar",
+      "heading": ".message:not(.user) .message-heading",
+      "structured": ".message:not(.user) .prose"
+    },
+    "shots": {
+      "rest": []
+    },
+    "whole": true
+  },
+  "chat-find": {
+    "app": "find",
+    "alone": true,
+    "place": "00000000-0000-4000-8000-000000000202",
+    "size": [
+      1200,
+      720
+    ],
+    "shots": {
+      "open": [
+        [
+          "key",
+          "Ctrl+F"
+        ]
+      ],
+      "found": [
+        [
+          "key",
+          "Ctrl+F"
+        ],
+        [
+          "type",
+          "file"
+        ]
+      ],
+      "table": [
+        [
+          "key",
+          "Ctrl+F"
+        ],
+        [
+          "type",
+          "file"
+        ],
+        [
+          "key",
+          "Enter",
+          3
+        ]
+      ],
+      "code": [
+        [
+          "key",
+          "Ctrl+F"
+        ],
+        [
+          "type",
+          "file"
+        ],
+        [
+          "key",
+          "Enter",
+          7
+        ]
+      ],
+      "nothing": [
+        [
+          "key",
+          "Ctrl+F"
+        ],
+        [
+          "type",
+          "folder"
+        ]
+      ],
+      "hover": [
+        [
+          "key",
+          "Ctrl+F"
+        ],
+        [
+          "type",
+          "file"
+        ],
+        [
+          "hover",
+          "find-next"
+        ]
+      ]
+    }
+  },
+  "chat-find-large": {
+    "of": "chat-find",
+    "app": "find",
+    "alone": true,
+    "place": "00000000-0000-4000-8000-000000000202",
+    "size": [
+      860,
+      720
+    ],
+    "window": [
+      860,
+      720
+    ],
+    "look": {
+      "sizes": {
+        "interface": 18,
+        "chat": 17
+      }
+    },
+    "shots": {
+      "found": [
+        [
+          "key",
+          "Ctrl+F"
+        ],
+        [
+          "type",
+          "read twice"
+        ]
+      ]
+    }
+  },
+  "chat-middle": {
+    "app": "chat",
+    "alone": true,
+    "place": "00000000-0000-4000-8000-000000000202",
+    "size": [
+      1200,
+      720
+    ],
+    "shots": {
+      "mark": [
+        [
+          "middle",
+          "messages"
+        ]
+      ]
+    }
+  }
+}

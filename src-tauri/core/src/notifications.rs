@@ -106,7 +106,13 @@ impl Notice {
                             .or_else(|| event.strip_prefix("elicitation:"))
                             .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
                 } else {
+                    // What an agent tells while its reply goes on is named by its message
+                    // (`messageKeys` in the page).
                     event == "terminal"
+                        || self.kind == Kind::Complete
+                            && event
+                                .strip_prefix("message:")
+                                .is_some_and(|id| !id.is_empty())
                 }
                 && self
                     .conversation_id
@@ -339,6 +345,14 @@ mod tests {
         assert!(n.validate().is_ok());
         n.title = Some("Fix the login flow".into());
         n.body = None;
+        // An agent tells the user something while its reply goes on.
+        n.tag = format!("{id}:message:msg_01AbC-2");
+        assert!(n.validate().is_ok());
+        n.kind = Kind::Error;
+        assert!(n.validate().is_err());
+        n.kind = Kind::Complete;
+        n.tag = format!("{id}:message:");
+        assert!(n.validate().is_err());
         n.tag = format!("{id}:attention");
         assert!(n.validate().is_err());
         n.kind = Kind::Attention;

@@ -755,6 +755,27 @@ pub(crate) struct LineLayoutIndex {
     wrapped_lines_index: usize,
 }
 
+impl LineLayoutIndex {
+    /// Where this is among the lines of another frame, in which what was at `from` is at `to`. Lines
+    /// shaped before a font was added were not taken over.
+    pub(crate) fn moved(&self, from: &Self, to: &Self) -> Self {
+        if from.font_generation != to.font_generation {
+            return to.clone();
+        }
+        Self {
+            font_generation: to.font_generation,
+            lines_index: self.lines_index - from.lines_index + to.lines_index,
+            wrapped_lines_index: self.wrapped_lines_index - from.wrapped_lines_index
+                + to.wrapped_lines_index,
+        }
+    }
+
+    pub(crate) fn is_before(&self, other: &Self) -> bool {
+        self.lines_index <= other.lines_index
+            && self.wrapped_lines_index <= other.wrapped_lines_index
+    }
+}
+
 impl LineLayoutCache {
     pub fn new(
         platform_text_system: Arc<dyn PlatformTextSystem>,

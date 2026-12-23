@@ -1,8 +1,8 @@
 use crate::{
     AnyElement, AnyEntity, AnyWeakEntity, App, AvailableSpace, Bounds, ContentMask, Context,
     Element, ElementId, Entity, EntityId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, PaintIndex, Pixels, PrepaintStateIndex, Render, RenderOnce, Size, Style,
-    StyleRefinement, TextStyle, WeakEntity,
+    LayoutId, PaintIndex, ParentElement, Pixels, PrepaintStateIndex, Render, RenderOnce, Size,
+    Style, StyleRefinement, Styled, TakenOver, TextStyle, WeakEntity, div, size,
 };
 use crate::window::a11y::ViewNodes;
 use crate::{Empty, Window};
@@ -42,10 +42,23 @@ impl AnyView {
     /// Embed this view as a cached [`ViewElement`] laid out at `style`.
     ///
     /// The rendered subtree is recycled from the previous frame unless
-    /// [Context::notify] was called on the backing entity since it was rendered
-    /// (or [Window::refresh] is called, which ignores caching).
+    /// [Context::notify] was called since it was rendered on the backing entity or on any
+    /// other that was read to render it (or [Window::refresh] is called, which ignores
+    /// caching).
     pub fn cached(self, style: StyleRefinement) -> ViewElement<AnyView> {
         self.into_element().cached(style)
+    }
+
+    /// As [`Entity::kept`].
+    pub fn kept(self, width: Pixels, of: u64) -> ViewElement<AnyView> {
+        self.into_element().kept(width, of)
+    }
+
+    /// As [`Entity::cached_while`].
+    pub fn cached_while(self, style: StyleRefinement, of: u64) -> ViewElement<AnyView> {
+        let mut element = self.into_element();
+        element.keeps = Some(Keeps::Styled(style, Some(of)));
+        element
     }
 
     /// Convert this to a weak handle.
@@ -250,14 +263,35 @@ impl<T: Render> View for Entity<T> {
 impl<T: Render> Entity<T> {
     /// Embed this entity as a cached [`ViewElement`] laid out at `style`.
     ///
-    /// The rendered subtree is reused until the entity is notified (or the
-    /// cached bounds / text style change). Caching requires a definite size:
+    /// The rendered subtree is reused until the entity, or another one that was read to
+    /// render it, is notified (or the cached bounds / text style change). Caching requires a definite size:
     /// a cached view is laid out from `style` and is *not* measured from its
     /// contents. Use [`ViewElement::new`] (or `.child(entity)`) for the
     /// uncached case.
     #[track_caller]
     pub fn cached(self, style: StyleRefinement) -> ViewElement<Entity<T>> {
         ViewElement::with_type_name(self, type_name::<T>()).cached(style)
+    }
+
+    /// Embed this entity as a cached [`ViewElement`] `width` wide and as high as its contents
+    /// ask for, where [`Entity::cached`] has a height of its own.
+    ///
+    /// The rendered subtree is reused until the entity, or another one that was read to
+    /// render it, is notified, and for as long as `of` stays the same: a number that changes
+    /// with whatever else it is rendered from. Its contents are laid out apart from what is
+    /// around them, in a column of their own.
+    #[track_caller]
+    pub fn kept(self, width: Pixels, of: u64) -> ViewElement<Entity<T>> {
+        ViewElement::with_type_name(self, type_name::<T>()).kept(width, of)
+    }
+
+    /// As [`Entity::cached`], and only for as long as `of` stays the same, as with
+    /// [`Entity::kept`].
+    #[track_caller]
+    pub fn cached_while(self, style: StyleRefinement, of: u64) -> ViewElement<Entity<T>> {
+        let mut element = ViewElement::with_type_name(self, type_name::<T>());
+        element.keeps = Some(Keeps::Styled(style, Some(of)));
+        element
     }
 }
 
@@ -267,11 +301,24 @@ impl<T: Render> Entity<T> {
 pub struct ViewElement<V: View> {
     view: Option<V>,
     entity_id: Option<EntityId>,
-    cached_style: Option<StyleRefinement>,
+    /// Its [`ElementId`], where that is not its entity's.
+    name: Option<ElementId>,
+    keeps: Option<Keeps>,
+    /// The entity whose changes alone do not have it rendered again.
+    but_for: Option<EntityId>,
     #[cfg(feature = "profiler")]
     view_type_name: &'static str,
     #[cfg(debug_assertions)]
     source: &'static core::panic::Location<'static>,
+}
+
+/// How a view whose rendered subtree is reused is laid out.
+#[derive(Clone)]
+enum Keeps {
+    /// By a style, never by its contents, which are reused while the number stays the same.
+    Styled(StyleRefinement, Option<u64>),
+    /// This wide and as high as its contents, which are reused while the number stays the same.
+    Measured(Pixels, u64),
 }
 
 impl<V: View> ViewElement<V> {
@@ -289,7 +336,9 @@ impl<V: View> ViewElement<V> {
         let entity_id = view.entity_id();
         ViewElement {
             entity_id,
-            cached_style: None,
+            name: None,
+            keeps: None,
+            but_for: None,
             #[cfg(feature = "profiler")]
             view_type_name,
             view: Some(view),
@@ -308,12 +357,45 @@ impl<V: View> ViewElement<V> {
     /// Reach this through [`Entity::cached`] or [`AnyView::cached`], which are
     /// entity-backed by construction.
     pub(crate) fn cached(mut self, style: StyleRefinement) -> Self {
-        self.cached_style = Some(style);
+        self.keeps = Some(Keeps::Styled(style, None));
+        self
+    }
+
+    /// Gives the elements within it the same ids whichever entity it is rendered from, as one
+    /// that is made again each time it comes into sight.
+    pub fn named(mut self, name: impl Into<ElementId>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// Keeps the rendered subtree as `entity` changes, which the number given to [`Entity::kept`]
+    /// or [`Entity::cached_while`] tells of as far as it matters to this view: one that changes many
+    /// times a second, of which most views show little.
+    pub fn but_for(mut self, entity: Option<EntityId>) -> Self {
+        self.but_for = entity;
+        self
+    }
+
+    /// As [`Self::cached`], `width` wide and as high as its contents ask for.
+    pub(crate) fn kept(mut self, width: Pixels, of: u64) -> Self {
+        self.keeps = Some(Keeps::Measured(width, of));
         self
     }
 }
 
 struct ViewElementState {
+    /// What it was rendered from beside entities, where that was told.
+    of: Option<u64>,
+    /// The last frame it was rendered or reused in, by itself or with the view around it, and the
+    /// last one it was painted in: what the ranges below are of.
+    frame: u64,
+    painted: u64,
+    /// How wide it was asked to be, where it has the height its contents ask for, and that height:
+    /// what its bounds make of it is off by a 64th of a pixel at some places in the window.
+    width: Option<Pixels>,
+    height: Pixels,
+    /// What its contents used before its prepaint, as they were laid out to find its height.
+    measured: Range<PrepaintStateIndex>,
     prepaint_range: Range<PrepaintStateIndex>,
     paint_range: Range<PaintIndex>,
     cache_key: ViewElementCacheKey,
@@ -322,6 +404,63 @@ struct ViewElementState {
     accessed_entities: FxHashSet<EntityId>,
     /// What it told assistive technology, told again when its prepaint is reused.
     a11y_nodes: Option<ViewNodes>,
+}
+
+impl ViewElementState {
+    /// Follows what was laid out and prepainted of it into the frame that took it over with the
+    /// view around it: the range of that view before its prepaint, and that of its prepaint, with
+    /// what they told assistive technology before and now. It can then be reused by itself in the
+    /// next frame, as something else of that view changes.
+    fn taken_over(
+        &mut self,
+        frame: u64,
+        (measured, prepainted): (&TakenOver<PrepaintStateIndex>, &TakenOver<PrepaintStateIndex>),
+        told: (Option<&Range<usize>>, Option<&ViewNodes>),
+    ) {
+        if self.frame + 1 != frame {
+            return;
+        }
+        let Some(prepaint_range) = prepainted.moves(&self.prepaint_range) else {
+            return;
+        };
+        let own = prepainted.moves(&self.measured);
+        let Some(measured) = own.or_else(|| measured.moves(&self.measured)) else {
+            return;
+        };
+        (self.prepaint_range, self.measured) = (prepaint_range, measured);
+        self.frame = frame;
+        if let (Some(from), Some(to)) = told {
+            let nodes = self.a11y_nodes.take();
+            self.a11y_nodes = nodes.and_then(|nodes| nodes.told_with(from, to));
+        }
+    }
+
+
+    /// Whether nothing the view was rendered from has changed since, but for the entity it is told
+    /// of otherwise.
+    fn is_current(&self, entity_id: EntityId, but_for: Option<EntityId>, window: &Window) -> bool {
+        let mut changed = window.changed_entities.intersection(&self.accessed_entities);
+        self.cache_key.text_style == window.text_style()
+            && !window.dirty_views.contains(&entity_id)
+            && changed.all(|entity| Some(*entity) == but_for)
+            && !window.refreshing
+            && (self.of.is_some() || !window.in_cached_view)
+            // Its ranges are of the frame before.
+            && self.frame + 1 == window.frame_number
+            && self.painted == self.frame
+            && window.a11y.can_retell(self.a11y_nodes.as_ref())
+    }
+}
+
+/// What a view was laid out as: nothing yet where it may be reused.
+#[derive(Default)]
+#[doc(hidden)]
+pub struct ViewLayout {
+    element: Option<AnyElement>,
+    /// Where its contents were laid out apart, the entities read and what was used for that.
+    apart: Option<(FxHashSet<EntityId>, Range<PrepaintStateIndex>)>,
+    /// How high it is, where its contents say so.
+    height: Pixels,
 }
 
 struct ViewElementCacheKey {
@@ -350,11 +489,12 @@ fn render_view<V: View>(view: V, window: &mut Window, cx: &mut App) -> AnyElemen
 }
 
 impl<V: View> Element for ViewElement<V> {
-    type RequestLayoutState = Option<AnyElement>;
+    type RequestLayoutState = ViewLayout;
     type PrepaintState = Option<AnyElement>;
 
     fn id(&self) -> Option<ElementId> {
-        self.entity_id.map(ElementId::View)
+        let entity = || self.entity_id.map(ElementId::View);
+        self.name.clone().or_else(entity)
     }
 
     fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
@@ -367,7 +507,7 @@ impl<V: View> Element for ViewElement<V> {
 
     fn request_layout(
         &mut self,
-        _id: Option<&GlobalElementId>,
+        global_id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         window: &mut Window,
         cx: &mut App,
@@ -379,7 +519,8 @@ impl<V: View> Element for ViewElement<V> {
             let view = &mut self.view;
             let layout = request_layout_view(
                 entity_id,
-                self.cached_style.as_ref(),
+                global_id,
+                (self.keeps.as_ref(), self.but_for),
                 window,
                 cx,
                 &mut |window, cx| render_view(view.take().unwrap(), window, cx),
@@ -415,6 +556,7 @@ impl<V: View> Element for ViewElement<V> {
             let prepainted = prepaint_view(
                 entity_id,
                 global_id,
+                (self.keeps.as_ref(), self.but_for),
                 bounds,
                 element,
                 window,
@@ -450,7 +592,7 @@ impl<V: View> Element for ViewElement<V> {
             let start = window.window_profiler.begin_view();
             paint_view(
                 entity_id,
-                self.cached_style.is_some(),
+                self.keeps.is_some(),
                 global_id,
                 element,
                 window,
@@ -478,27 +620,88 @@ impl Render for EmptyView {
     }
 }
 
+/// What a view renders that is `width` wide and as high as it asks for: as in a column, where it takes
+/// all of the width, which a flex box laid out by itself does not.
+fn as_wide(width: Pixels, element: AnyElement) -> AnyElement {
+    let column = div().flex().flex_col().w(width).child(element);
+    column.into_any_element()
+}
+
 #[inline(never)]
 fn request_layout_view(
     entity_id: EntityId,
-    cached_style: Option<&StyleRefinement>,
+    global_id: Option<&GlobalElementId>,
+    (keeps, but_for): (Option<&Keeps>, Option<EntityId>),
     window: &mut Window,
     cx: &mut App,
     render: &mut dyn FnMut(&mut Window, &mut App) -> AnyElement,
-) -> (LayoutId, Option<AnyElement>) {
+) -> (LayoutId, ViewLayout) {
     window.with_rendered_view(entity_id, |window| {
         let caching_disabled = window.is_inspector_picking(cx);
-        match cached_style {
-            Some(style) if !caching_disabled => {
+        match keeps {
+            Some(Keeps::Styled(style, _)) if !caching_disabled => {
                 let mut root_style = Style::default();
                 root_style.refine(style);
                 let layout_id = window.request_layout(root_style, None, cx);
-                (layout_id, None)
+                (layout_id, ViewLayout::default())
+            }
+            Some(Keeps::Measured(width, of)) if !caching_disabled => {
+                let known = window
+                    .kept_element_state::<ViewElementState>(global_id.unwrap())
+                    .filter(|state| {
+                        state.of == Some(*of)
+                            && state.width == Some(*width)
+                            && state.is_current(entity_id, but_for, window)
+                    })
+                    .map(|state| state.height);
+                let (height, layout) = match known {
+                    Some(height) => {
+                        let layout = ViewLayout {
+                            height,
+                            ..ViewLayout::default()
+                        };
+                        (height, layout)
+                    }
+                    None => {
+                        let within = mem::replace(&mut window.in_cached_view, true);
+                        let start = window.prepaint_index();
+                        let ((element, height), accessed_entities) =
+                            cx.detect_accessed_entities(|cx| {
+                                let mut element = as_wide(*width, render(window, cx));
+                                let room = size(
+                                    AvailableSpace::Definite(*width),
+                                    AvailableSpace::MinContent,
+                                );
+                                let height = element.layout_as_root(room, window, cx).height;
+                                (element, height)
+                            });
+                        let measured = start..window.prepaint_index();
+                        window.in_cached_view = within;
+                        let layout = ViewLayout {
+                            element: Some(element),
+                            apart: Some((accessed_entities, measured)),
+                            height,
+                        };
+                        (height, layout)
+                    }
+                };
+                let size = size((*width).into(), height.into());
+                let root_style = Style {
+                    size,
+                    min_size: size,
+                    flex_shrink: 0.,
+                    ..Style::default()
+                };
+                (window.request_layout(root_style, None, cx), layout)
             }
             _ => {
                 let mut element = render(window, cx);
                 let layout_id = element.request_layout(window, cx);
-                (layout_id, Some(element))
+                let layout = ViewLayout {
+                    element: Some(element),
+                    ..ViewLayout::default()
+                };
+                (layout_id, layout)
             }
         }
     })
@@ -510,11 +713,15 @@ fn request_layout_component(
     window: &mut Window,
     cx: &mut App,
     render: &mut dyn FnMut(&mut Window, &mut App) -> AnyElement,
-) -> (LayoutId, Option<AnyElement>) {
+) -> (LayoutId, ViewLayout) {
     window.with_id(ElementId::from(name), |window| {
         let mut element = render(window, cx);
         let layout_id = element.request_layout(window, cx);
-        (layout_id, Some(element))
+        let layout = ViewLayout {
+            element: Some(element),
+            ..ViewLayout::default()
+        };
+        (layout_id, layout)
     })
 }
 
@@ -522,15 +729,29 @@ fn request_layout_component(
 fn prepaint_view(
     entity_id: EntityId,
     global_id: Option<&GlobalElementId>,
+    (keeps, but_for): (Option<&Keeps>, Option<EntityId>),
     bounds: Bounds<Pixels>,
-    element: &mut Option<AnyElement>,
+    layout: &mut ViewLayout,
     window: &mut Window,
     cx: &mut App,
     render: &mut dyn FnMut(&mut Window, &mut App) -> AnyElement,
 ) -> Option<AnyElement> {
     window.set_view_id(entity_id);
     window.with_rendered_view(entity_id, |window| {
-        if let Some(mut element) = element.take() {
+        let of = match keeps {
+            Some(Keeps::Measured(_, of)) => Some(*of),
+            Some(Keeps::Styled(_, of)) => *of,
+            None => None,
+        };
+        let width = match keeps {
+            Some(Keeps::Measured(width, _)) => Some(*width),
+            _ => None,
+        };
+        let mut laid_out = layout.element.take();
+        let caching_disabled = window.is_inspector_picking(cx);
+        if (keeps.is_none() || caching_disabled)
+            && let Some(mut element) = laid_out.take()
+        {
             element.prepaint(window, cx);
             return Some(element);
         }
@@ -544,19 +765,36 @@ fn prepaint_view(
 
                 // Opacity is compared by bits so that a NaN opacity still matches itself
                 // and the view keeps using its cache.
-                if let Some(mut element_state) = element_state
+                if laid_out.is_none()
+                    && let Some(mut element_state) = element_state
                     && element_state.cache_key.bounds == bounds
                     && element_state.cache_key.content_mask == content_mask
-                    && element_state.cache_key.text_style == text_style
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
-                    && !window.dirty_views.contains(&entity_id)
-                    && !window.refreshing
-                    && window.a11y.can_retell(element_state.a11y_nodes.as_ref())
+                    && element_state.of == of
+                    && element_state.width == width
+                    && element_state.is_current(entity_id, but_for, window)
                 {
+                    element_state.frame = window.frame_number;
+                    let measured = window.reuse_measured(element_state.measured.clone());
+                    let laid_out = TakenOver {
+                        from: mem::replace(&mut element_state.measured, measured.clone()),
+                        to: measured.start,
+                    };
                     let prepaint_start = window.prepaint_index();
                     window.reuse_prepaint(element_state.prepaint_range.clone());
                     let told = element_state.a11y_nodes.take();
+                    let before = told.as_ref().map(ViewNodes::nodes);
                     element_state.a11y_nodes = window.a11y.retell(told);
+                    let prepainted = TakenOver {
+                        from: element_state.prepaint_range.clone(),
+                        to: prepaint_start.clone(),
+                    };
+                    let frame = window.frame_number;
+                    let told = element_state.a11y_nodes.as_ref();
+                    window.change_taken_over(&prepainted.from, |within: &mut ViewElementState| {
+                        let around = (&laid_out, &prepainted);
+                        within.taken_over(frame, around, (before.as_ref(), told));
+                    });
                     cx.entities
                         .extend_accessed(element_state.accessed_entities.iter().copied());
                     let prepaint_end = window.prepaint_index();
@@ -565,23 +803,45 @@ fn prepaint_view(
                     return (None, element_state);
                 }
 
-                let refreshing = mem::replace(&mut window.refreshing, true);
+                let within = mem::replace(&mut window.in_cached_view, true);
                 let prepaint_start = window.prepaint_index();
                 let a11y_start = window.a11y.begin_view();
-                let (element, accessed_entities) = cx.detect_accessed_entities(|cx| {
-                    let mut element = render(window, cx);
-                    element.layout_as_root(Size::<AvailableSpace>::from(bounds.size), window, cx);
-                    element.prepaint_at(bounds.origin, window, cx);
-                    element
-                });
+                let (element, mut accessed_entities) =
+                    cx.detect_accessed_entities(|cx| match laid_out {
+                        Some(mut element) => {
+                            element.prepaint_at(bounds.origin, window, cx);
+                            element
+                        }
+                        None => {
+                            let mut element = render(window, cx);
+                            if let Some(width) = width {
+                                element = as_wide(width, element);
+                            }
+                            let room = Size::<AvailableSpace>::from(bounds.size);
+                            element.layout_as_root(room, window, cx);
+                            element.prepaint_at(bounds.origin, window, cx);
+                            element
+                        }
+                    });
+                let mut measured = prepaint_start.clone()..prepaint_start.clone();
+                if let Some((accessed, used)) = layout.apart.take() {
+                    accessed_entities.extend(accessed);
+                    measured = used;
+                }
 
                 let prepaint_end = window.prepaint_index();
-                window.refreshing = refreshing;
+                window.in_cached_view = within;
                 let a11y_nodes = window.a11y.end_view(a11y_start);
 
                 (
                     Some(element),
                     ViewElementState {
+                        of,
+                        frame: window.frame_number,
+                        painted: 0,
+                        width,
+                        height: layout.height,
+                        measured,
                         accessed_entities,
                         a11y_nodes,
                         prepaint_range: prepaint_start..prepaint_end,
@@ -602,14 +862,15 @@ fn prepaint_view(
 #[inline(never)]
 fn prepaint_component(
     name: &'static str,
-    element: &mut Option<AnyElement>,
+    layout: &mut ViewLayout,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
+    let mut element = layout.element.take().unwrap();
     window.with_id(ElementId::from(name), |window| {
-        element.as_mut().unwrap().prepaint(window, cx);
+        element.prepaint(window, cx);
     });
-    Some(element.take().unwrap())
+    Some(element)
 }
 
 #[inline(never)]
@@ -638,14 +899,29 @@ fn paint_view(
                     // actually painted, and output replayed under a different opacity is
                     // redrawn on the next frame.
                     if let Some(element) = element {
-                        let refreshing = mem::replace(&mut window.refreshing, true);
+                        let within = mem::replace(&mut window.in_cached_view, true);
                         let ((), accessed_entities) =
                             cx.detect_accessed_entities(|cx| element.paint(window, cx));
                         element_state.accessed_entities.extend(accessed_entities);
-                        window.refreshing = refreshing;
+                        window.in_cached_view = within;
                         element_state.cache_key.opacity = opacity;
                     } else {
-                        window.reuse_paint(element_state.paint_range.clone());
+                        let paint_range = element_state.paint_range.clone();
+                        window.reuse_paint(paint_range.clone());
+                        let repainted = TakenOver {
+                            from: paint_range,
+                            to: paint_start.clone(),
+                        };
+                        let frame = window.frame_number;
+                        window.change_repainted(
+                            &repainted.from,
+                            |within: &mut ViewElementState| {
+                                if within.frame == frame && within.painted + 1 == frame {
+                                    within.paint_range = repainted.moves(&within.paint_range);
+                                    within.painted = frame;
+                                }
+                            },
+                        );
                         if element_state.cache_key.opacity.to_bits() != opacity.to_bits() {
                             window.request_animation_frame();
                         }
@@ -653,6 +929,7 @@ fn paint_view(
 
                     let paint_end = window.paint_index();
                     element_state.paint_range = paint_start..paint_end;
+                    element_state.painted = window.frame_number;
 
                     ((), element_state)
                 },

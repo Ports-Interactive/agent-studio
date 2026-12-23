@@ -174,8 +174,11 @@ pub fn change(
             let recorded = records.filter(|records| records.holds(id));
             Ok::<_, String>(match (change.whole, change.kept.is_empty(), recorded) {
                 // A whole chat that names no work to keep is written as it came, unless it is
-                // saved so already.
-                (Some(whole), true, None) if parts::id(whole).as_deref() == Some(*id) => {
+                // saved so already, or was rewound, whose saved copy may hold more of it.
+                (Some(whole), true, None)
+                    if parts::id(whole).as_deref() == Some(*id)
+                        && !light::may_be_rewound(whole.get()) =>
+                {
                     Ok((!saved.holds(id, whole.get())?).then(|| whole.get().to_owned()))
                 }
                 (_, _, None) => apply(saved.text(id)?.as_deref(), &change),
@@ -521,6 +524,10 @@ fn merge_with_sync(
             (None, None) => continue,
         };
         let change: Change = serde_json::from_str(change.get()).map_err(|_| INVALID)?;
+        let current = if gone { None } else { saved.text(id)? };
+        if (current.as_deref()).is_some_and(|current| builds_on(&change, current, &base)) {
+            continue;
+        }
         // The window's copy, as its change builds on the copy it holds; one that does not build
         // on it is left as the change made it of what is saved.
         let sent = match apply(Some(&base), &change) {
@@ -528,7 +535,10 @@ fn merge_with_sync(
             Ok(None) => base.clone(),
             Err(_) => continue,
         };
-        let current = if gone { None } else { saved.text(id)? };
+        // Of what a rewind took out, the copy it holds may know less than what is saved.
+        let sent = (current.as_deref())
+            .and_then(|current| light::whole_rewind(&sent, current))
+            .unwrap_or(sent);
         let results = window::merged(&base, &sent, current.as_deref())?;
         texts.remove(*id);
         let sent_value: Value = serde_json::from_str(&sent).map_err(|_| INVALID)?;
@@ -561,6 +571,28 @@ fn merge_with_sync(
     Ok(holds)
 }
 
+/// Whether a change of a chat's fields alone builds on `saved` rather than on `base`, the copy its
+/// window held as it opened the chats: a window reads each of them a moment later, and so may hold
+/// already what the sync saved since. The two histories tell where one of them was rewound, which
+/// `base` with the fields of the other would be neither.
+fn builds_on(change: &Change, saved: &str, base: &str) -> bool {
+    let Some(head) = change
+        .head
+        .filter(|_| change.messages.is_none() && change.put.is_empty())
+    else {
+        return false;
+    };
+    let of = |text: &str| light::fields(text).map(|fields| history(&fields));
+    let own = of(head.get());
+    own != of(base) && own == of(saved)
+}
+
+/// Which history of its messages a conversation has: each rewind, and each file Undo, begins another.
+fn history(conversation: &light::Fields) -> u64 {
+    let revision = light::field(conversation, "historyRevision");
+    revision.and_then(|it| it.get().parse().ok()).unwrap_or(0)
+}
+
 /// The conversation `saved` with `change` applied: its text, or `None` when that is what is saved.
 fn apply(saved: Option<&str>, change: &Change) -> Result<Option<String>, Refused> {
     let kept: HashSet<&str> = change.kept.iter().map(String::as_str).collect();
@@ -583,6 +615,8 @@ fn apply(saved: Option<&str>, change: &Change) -> Result<Option<String>, Refused
         }
         None => patched(saved.ok_or(Refused::Whole)?, change, &kept)?,
     };
+    let whole = saved.and_then(|saved| light::whole_rewind(&text, saved));
+    let text = whole.unwrap_or(text);
     Ok((saved != Some(text.as_str())).then_some(text))
 }
 
@@ -639,24 +673,56 @@ fn patched(saved: &str, change: &Change, kept: &HashSet<&str>) -> Result<String,
     if light::id(head).as_deref() != Some(change.id.as_str()) {
         return Err(Refused::Invalid);
     }
+    let stands = stands(change, head, &before, &held);
     // The messages a rewind removed, in a head sent: those sent light get their work back.
     let rewind = match change.head.and_then(|_| light::field(head, "rewind")) {
-        Some(rewind) => rewound(rewind.get(), &held, kept)?,
-        None => None,
+        Some(rewind) if stands.is_empty() => rewound(rewind.get(), &held, kept)?,
+        _ => None,
     };
     let placed = head.iter().any(|(name, _)| name == "messages");
     let mut out = String::with_capacity(saved.len() + list.len() / 2);
     light::object(
         &mut out,
         head.iter()
+            .filter(|(name, _)| !stands.contains(&name.as_str()))
             .map(|(name, value)| match (name.as_str(), &rewind) {
                 ("messages", _) => (name.as_str(), list.as_str()),
                 ("rewind", Some(rewind)) => (name.as_str(), rewind.as_str()),
                 _ => (name.as_str(), value.get()),
             })
-            .chain((!placed).then_some(("messages", list.as_str()))),
+            .chain((!placed).then_some(("messages", list.as_str())))
+            .chain(
+                stands
+                    .iter()
+                    .filter_map(|name| Some((*name, light::field(&before, name)?.get()))),
+            ),
     );
     Ok(out)
+}
+
+/// The fields of a conversation's rewind that stay as they are saved, whatever the head sent says of
+/// them, where it tells of a chat as it was before: one of an earlier history, which knows nothing of
+/// what a later rewind took out, or one of a rewind that ended since, as with a turn the chat's CLI
+/// began by itself, of whose messages the chat holds none any more.
+fn stands(
+    change: &Change,
+    head: &light::Fields,
+    saved: &light::Fields,
+    held: &HashMap<String, &RawValue>,
+) -> &'static [&'static str] {
+    if change.head.is_none() {
+        return &[];
+    }
+    let (own, now) = (history(head), history(saved));
+    let out = light::taken_out(head);
+    let ended = !out.is_empty() && !out.iter().any(|id| held.contains_key(id));
+    if own < now && change.messages.is_none() && change.put.is_empty() {
+        &["historyRevision", "rewind"]
+    } else if own == now && ended {
+        &["rewind"]
+    } else {
+        &[]
+    }
 }
 
 /// A rewind sent with messages light, with the work `held` keeps for those `kept` names. `None`
@@ -919,6 +985,99 @@ mod tests {
         ask(root, &mut held, &[A], &[asked]).unwrap();
         back["messages"][1] = reply("r1", "Done");
         assert_eq!(saved(root)["conversations"][0], back);
+    }
+
+    /// A chat whose rewind took a reply with work and a page out of it.
+    fn rewound() -> Value {
+        let mut paged = reply("r1", "Done");
+        paged["artifacts"] =
+            json!([{"id": "x", "revision": 2, "title": "Report", "source": "<p>Page</p>"}]);
+        let mut chat = chat(A, "One", vec![message("u1", "Do it")]);
+        chat["rewind"] = json!({
+            "removed": [message("u2", "More"), paged, reply("r2", "")],
+            "createdAt": "2"
+        });
+        chat
+    }
+    /// The chat as a window that lists it holds it.
+    fn listed(chat: &Value) -> Value {
+        serde_json::from_str(&light::listed(chat.to_string()).text).unwrap()
+    }
+
+    /// The native window's lists hold a chat without the work of its replies and their pages, those a
+    /// rewind took out included, and name none of it as they change its fields.
+    #[test]
+    fn a_rewound_chat_keeps_what_its_rewind_took_out_whoever_changes_it() {
+        let mut now = rewound();
+        let (folder, mut held) = workspace(std::slice::from_ref(&now));
+        let root = folder.path();
+        let mut sent = listed(&now);
+        assert_eq!(sent["rewind"]["removed"][1]["artifacts"][0]["source"], "");
+        // Moved to History, renamed whole, and with the plain light copy of 1.x's page.
+        sent["archived"] = true.into();
+        ask(
+            root,
+            &mut held,
+            &[A],
+            &[json!({"id": A, "head": head(&sent)})],
+        )
+        .unwrap();
+        now["archived"] = true.into();
+        assert_eq!(saved(root)["conversations"][0], now);
+        sent["title"] = "Whole".into();
+        ask(root, &mut held, &[A], &[json!({"id": A, "whole": sent})]).unwrap();
+        now["title"] = "Whole".into();
+        assert_eq!(saved(root)["conversations"][0], now);
+        let mut sent: Value = serde_json::from_str(&light::light(now.to_string()).text).unwrap();
+        sent["updatedAt"] = "3".into();
+        ask(
+            root,
+            &mut held,
+            &[A],
+            &[json!({"id": A, "head": head(&sent)})],
+        )
+        .unwrap();
+        now["updatedAt"] = "3".into();
+        assert_eq!(saved(root)["conversations"][0], now);
+        // Nothing changed in it: nothing is written.
+        let same = json!({"id": A, "head": head(&listed(&now))});
+        assert_eq!(ask(root, &mut held, &[A], &[same]).unwrap(), 0);
+        // What the rewind took out comes back with all of it as well.
+        let taken = now["rewind"]["removed"].as_array().unwrap().clone();
+        let mut back = listed(&now);
+        let returns = back["rewind"]["removed"].take();
+        back.as_object_mut().unwrap().remove("rewind");
+        let asked = json!({
+            "id": A, "head": head(&back), "messages": ["u1", "u2", "r1", "r2"], "put": returns
+        });
+        ask(root, &mut held, &[A], &[asked]).unwrap();
+        now.as_object_mut().unwrap().remove("rewind");
+        now["messages"].as_array_mut().unwrap().extend(taken);
+        assert_eq!(saved(root)["conversations"][0], now);
+    }
+
+    #[test]
+    fn a_rewind_that_ended_meanwhile_does_not_come_back() {
+        let stale = listed(&rewound());
+        // The app added a turn its chat's CLI began by itself, which ends the rewind.
+        let mut now = chat(
+            A,
+            "One",
+            vec![message("u1", "Do it"), message("u3", "A report")],
+        );
+        let (folder, mut held) = workspace(std::slice::from_ref(&now));
+        let root = folder.path();
+        let mut sent = stale;
+        sent["title"] = "Renamed".into();
+        ask(
+            root,
+            &mut held,
+            &[A],
+            &[json!({"id": A, "head": head(&sent)})],
+        )
+        .unwrap();
+        now["title"] = "Renamed".into();
+        assert_eq!(saved(root)["conversations"][0], now);
     }
 
     #[test]

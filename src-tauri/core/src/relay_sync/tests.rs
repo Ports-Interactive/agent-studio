@@ -867,10 +867,97 @@ async fn a_conflict_copy_of_a_window_s_change_stays_through_its_next_one() {
     assert_eq!(desktop.chat(other_id).unwrap()["title"], "Renamed");
 }
 
+/// A chat as the native window's lists hold it, without the work of its replies and their pages, and a
+/// change of its fields beside its messages.
+fn listed(chat: &Value) -> Value {
+    serde_json::from_str(&crate::light::listed(chat.to_string()).text).unwrap()
+}
 fn head_of(chat: &Value) -> Value {
     let mut head = chat.clone();
     head["messages"] = json!([]);
     json!({"id": chat["id"], "head": head})
+}
+
+/// `chat` rewound to before the message `at`, as its `revision`th history.
+fn rewound(chat: &Value, at: usize, revision: u64, when: &str) -> Value {
+    let mut chat = chat.clone();
+    let mut removed = chat["messages"].as_array_mut().unwrap().split_off(at);
+    if let Some(earlier) = chat["rewind"]["removed"].as_array() {
+        removed.extend(earlier.iter().cloned());
+    }
+    chat["rewind"] = json!({"removed": removed, "createdAt": when});
+    chat["historyRevision"] = revision.into();
+    chat["updatedAt"] = when.into();
+    chat
+}
+
+/// A chat of two replies, each with work and a page.
+fn worked() -> Value {
+    let mut messages = Vec::new();
+    for (n, run) in ["1", "2"].into_iter().enumerate() {
+        let id = |of: &str| format!("b0000000-0000-4000-8000-0000000000{n}{of}");
+        messages.push(message(&id("a"), "user", "Do it", "complete"));
+        let mut reply = message(&id("b"), "assistant", "Done", "complete");
+        reply["runId"] = format!("c0000000-0000-4000-8000-00000000000{run}").into();
+        reply["blocks"].as_array_mut().unwrap().insert(
+            0,
+            json!({"type": "reasoning", "id": "r", "text": "Hm", "revision": 1, "truncated": false}),
+        );
+        reply["artifacts"] = json!([{"id": "x", "revision": 1, "title": "Report",
+            "language": "html", "source": "<p>Page</p>"}]);
+        messages.push(reply);
+    }
+    chat(CHAT, "Plan", messages)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_light_copy_of_a_chat_rewound_again_elsewhere_loses_nothing_of_it() {
+    let relay = Relay::start().await;
+    let once = rewound(&worked(), 2, 1, "2026-12-20T01:00:00.000Z");
+    assert_eq!(super::schema::conversation_problem(&once), None);
+    let desktop = Computer::new(&relay, std::slice::from_ref(&once)).await;
+    let phone = Computer::new(&relay, &[]).await;
+    desktop.sync_all().await;
+    phone.sync_all().await;
+    desktop.opens();
+    // The phone rewinds it further, and the desktop's sync saves that.
+    let mut twice = rewound(&once, 1, 2, "2026-12-20T02:00:00.000Z");
+    phone.change(std::slice::from_ref(&twice));
+    phone.sync().await;
+    desktop.sync().await;
+    assert_eq!(desktop.chat(CHAT), Some(twice.clone()));
+    // The desktop's window, which still lists the chat as it was, moves it to History.
+    let mut held = listed(&once);
+    held["archived"] = true.into();
+    desktop.ask(desktop.index(), &[head_of(&held)]).unwrap();
+    twice["archived"] = true.into();
+    assert_eq!(desktop.saved(), [twice.clone()]);
+    desktop.sync().await;
+    phone.sync().await;
+    assert_eq!(phone.saved(), [twice]);
+}
+
+/// A window that starts reads each chat a moment after it opened the list of them, and moves those of
+/// the last session to History at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_rewound_elsewhere_as_a_window_opened_it_is_put_away_as_it_is() {
+    let relay = Relay::start().await;
+    let first = worked();
+    let desktop = Computer::new(&relay, std::slice::from_ref(&first)).await;
+    let phone = Computer::new(&relay, &[]).await;
+    desktop.sync_all().await;
+    phone.sync_all().await;
+    desktop.opens();
+    let mut later = rewound(&first, 2, 1, "2026-12-20T01:00:00.000Z");
+    phone.change(std::slice::from_ref(&later));
+    phone.sync().await;
+    desktop.sync().await;
+    // It read the chat after the sync saved it.
+    let mut held = listed(&later);
+    held["archived"] = true.into();
+    desktop.ask(desktop.index(), &[head_of(&held)]).unwrap();
+    later["archived"] = true.into();
+    assert_eq!(desktop.saved(), [later]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -101,21 +101,25 @@ pub(crate) fn field<'a>(fields: &Fields<'a>, name: &str) -> Option<&'a RawValue>
     fields.iter().find(|(field, _)| field == name).map(|f| f.1)
 }
 
-/// Artifacts without their pages, or `None` when they hold none or cannot be read.
-fn without_pages(artifacts: &str) -> Option<String> {
-    const NONE: &str = r#""""#;
+/// The page of an artifact that comes without it.
+const NO_PAGE: &str = r#""""#;
+
+/// Artifacts with the page `page` gives each in place of its own, or `None` when it gives none or
+/// they cannot be read.
+fn with_pages<'a>(
+    artifacts: &'a str,
+    page: impl Fn(&Fields<'a>, &str) -> Option<&'a str>,
+) -> Option<String> {
     let mut changed = false;
     let artifacts: Vec<String> = list(artifacts)?
         .iter()
         .map(|artifact| {
             let artifact = fields(artifact.get())?;
             let mut out = String::new();
-            let own = artifact.iter().map(|(name, value)| match name.as_str() {
-                "source" => {
-                    changed |= value.get() != NONE;
-                    (name.as_str(), NONE)
-                }
-                _ => (name.as_str(), value.get()),
+            let own = artifact.iter().map(|(name, value)| {
+                let page = (name == "source").then(|| page(&artifact, value.get()));
+                changed |= page.flatten().is_some();
+                (name.as_str(), page.flatten().unwrap_or(value.get()))
             });
             object(&mut out, own);
             Some(out)
@@ -126,6 +130,11 @@ fn without_pages(artifacts: &str) -> Option<String> {
         array(&mut out, artifacts.iter().map(String::as_str));
         out
     })
+}
+
+/// Artifacts without their pages, or `None` when they hold none or cannot be read.
+fn without_pages(artifacts: &str) -> Option<String> {
+    with_pages(artifacts, |_, page| (page != NO_PAGE).then_some(NO_PAGE))
 }
 
 /// A message without its recorded work, nor the pages of its artifacts where it is `listed`, and
@@ -368,6 +377,127 @@ pub fn restore(sent: &str, saved: &str, ids: &HashSet<&str>) -> Option<String> {
             }),
     );
     Some(out)
+}
+
+/// Whether a message records work in its blocks.
+fn works(message: &Fields) -> bool {
+    let blocks = field(message, "blocks").and_then(|blocks| list(blocks.get()));
+    let mut blocks = blocks.into_iter().flatten();
+    blocks.any(|text| !block(text.get()).is_some_and(|block| markdown(&block)))
+}
+
+/// A message with the work and the pages `saved` holds of it where it comes without them, or `None`
+/// when it lacks nothing.
+fn filled(sent: &str, saved: &str) -> Option<String> {
+    let (message, before) = (fields(sent)?, fields(saved)?);
+    let own = |name: &str| field(&message, name).map(RawValue::get);
+    let kept = |name: &str| field(&before, name).map(RawValue::get);
+    let blocks = kept("blocks").filter(|_| works(&before) && !works(&message));
+    let changes = kept("fileChanges").filter(|_| own("fileChanges").is_none());
+    let artifacts = kept("artifacts").and_then(list).unwrap_or_default();
+    let artifacts: Vec<Fields> = artifacts.iter().filter_map(|a| fields(a.get())).collect();
+    let pages = own("artifacts").and_then(|sent| {
+        with_pages(sent, |artifact, page| {
+            let mut kept = artifacts.iter().filter(|kept| id(kept) == id(artifact));
+            let kept = field(kept.next().filter(|_| page == NO_PAGE)?, "source")?.get();
+            (kept != NO_PAGE).then_some(kept)
+        })
+    });
+    if blocks.is_none() && changes.is_none() && pages.is_none() {
+        return None;
+    }
+    // In the order of the saved copy's fields, as `restored` writes one.
+    let mut out = String::with_capacity(sent.len() + saved.len());
+    let value = |name: &str| match name {
+        "blocks" => blocks.or(own(name)),
+        "fileChanges" => changes.or(own(name)),
+        "artifacts" => pages.as_deref().or(own(name)),
+        _ => own(name),
+    };
+    let more = message.iter().map(|(name, _)| name.as_str());
+    let more = more.filter(|name| field(&before, name).is_none());
+    let names = before.iter().map(|(name, _)| name.as_str()).chain(more);
+    object(
+        &mut out,
+        names.filter_map(|name| Some((name, value(name)?))),
+    );
+    Some(out)
+}
+
+/// The ids of the messages a chat's rewind took out of it.
+pub(crate) fn taken_out(chat: &Fields) -> HashSet<String> {
+    let rewind = field(chat, "rewind").and_then(|rewind| fields(rewind.get()));
+    let removed = rewind.as_ref().and_then(|rewind| field(rewind, "removed"));
+    let removed = removed.and_then(|removed| list(removed.get()));
+    let ids = removed.into_iter().flatten().filter_map(|message| {
+        let message = fields(message.get())?;
+        id(&message)
+    });
+    ids.collect()
+}
+
+/// The conversation `sent` with the work and the pages `saved` holds of the messages a rewind took
+/// out of it, or that come back into it, and that come without them: an interface may hold such a
+/// chat light, or without its pages as well (`listed`), and a change of a rewound chat never saves
+/// less of it than is saved, whoever asks and whatever they say they left out. `None` when it lacks
+/// nothing.
+pub(crate) fn whole_rewind(sent: &str, saved: &str) -> Option<String> {
+    if !may_be_rewound(sent) && !may_be_rewound(saved) {
+        return None;
+    }
+    let (conversation, before) = (fields(sent)?, fields(saved)?);
+    let (held, out) = (messages(&before)?, taken_out(&before));
+    let fill = |messages: &RawValue, which: &dyn Fn(&str) -> bool| -> Option<String> {
+        let mut changed = false;
+        let whole: Vec<Cow<str>> = list(messages.get())?
+            .into_iter()
+            .map(|message| {
+                let id = fields(message.get()).and_then(|fields| id(&fields));
+                let saved = id.filter(|id| which(id)).and_then(|id| held.get(&id));
+                let whole = saved.and_then(|saved| filled(message.get(), saved.get()));
+                changed |= whole.is_some();
+                whole.map_or(Cow::Borrowed(message.get()), Cow::Owned)
+            })
+            .collect();
+        changed.then(|| {
+            let mut written = String::new();
+            array(&mut written, whole.iter().map(|message| &**message));
+            written
+        })
+    };
+    let returned =
+        field(&conversation, "messages").and_then(|all| fill(all, &|id| out.contains(id)));
+    let rewind = field(&conversation, "rewind").and_then(|rewind| {
+        let rewind = fields(rewind.get())?;
+        let removed = fill(field(&rewind, "removed")?, &|_| true)?;
+        let mut out = String::new();
+        let own = rewind.iter().map(|(name, value)| match name.as_str() {
+            "removed" => (name.as_str(), removed.as_str()),
+            _ => (name.as_str(), value.get()),
+        });
+        object(&mut out, own);
+        Some(out)
+    });
+    if returned.is_none() && rewind.is_none() {
+        return None;
+    }
+    let mut out = String::with_capacity(sent.len() + saved.len());
+    let own = conversation.iter().map(|(name, value)| {
+        let whole = match name.as_str() {
+            "messages" => returned.as_deref(),
+            "rewind" => rewind.as_deref(),
+            _ => None,
+        };
+        (name.as_str(), whole.unwrap_or(value.get()))
+    });
+    object(&mut out, own);
+    Some(out)
+}
+
+/// Whether a conversation's text may tell of a rewind: most hold none, which is told without taking
+/// them apart.
+pub(crate) fn may_be_rewound(conversation: &str) -> bool {
+    conversation.contains("\"rewind\"")
 }
 
 /// Whether two texts hold the same JSON, whatever the order of their objects' fields.

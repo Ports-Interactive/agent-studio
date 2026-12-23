@@ -14,11 +14,11 @@ use crate::{
     Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
     GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
     KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex,
-    Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent,
+    Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseDownEvent, MouseEvent, MouseMoveEvent,
     MouseUpEvent, MovingPart, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
     PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Priority,
     PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage, RenderImageParams,
-    RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X,
+    RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SceneMove,
     SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation,
     SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
     SystemWindowTabController, TabStopMap, Task, TextInputConfiguration, TextInputStateChange,
@@ -368,6 +368,24 @@ thread_local! {
     /// This allows multiple test Apps to have isolated arenas, preventing
     /// cross-session corruption when the scheduler interleaves their tasks.
     static CURRENT_ELEMENT_ARENA: Cell<Option<*const RefCell<Arena>>> = const { Cell::new(None) };
+}
+
+/// How often a frame is drawn at most before it shows: once more for what its layout tells, once for
+/// what depends on that, and once to spare, so that what changes with every drawing still shows.
+const PASSES: usize = 4;
+
+/// How many frames after what scrolls came to rest the views moved with it are drawn anew.
+const RESTS: usize = 3;
+
+/// How far around it a view that slides is drawn, which is as far as anything of it lies.
+const BEYOND: Pixels = px(65536.);
+
+/// How a view that slides is moved: how far, and where it shows from then on.
+#[derive(Clone, Debug)]
+pub(crate) struct Slide {
+    pub(crate) by: Point<Pixels>,
+    pub(crate) clip: ContentMask<Pixels>,
+    scene: SceneMove,
 }
 
 /// Whether a window draw is currently in progress on this thread.
@@ -875,6 +893,8 @@ pub struct Hitbox {
     pub bounds: Bounds<Pixels>,
     /// The content mask when the hitbox was inserted.
     pub content_mask: ContentMask<Pixels>,
+    /// What of that is its view's own, which moves with it where that slides.
+    own_mask: Option<ContentMask<Pixels>>,
     /// Flags that specify hitbox behavior.
     pub behavior: HitboxBehavior,
 }
@@ -1649,6 +1669,14 @@ pub struct Window {
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
+    /// Where the view that slides and is drawn now shows, of all it draws.
+    slide_clip: Option<ContentMask<Pixels>>,
+    /// The views that slid since they were drawn, with those of them in sight, how many frames none
+    /// did, and whether one is waited for.
+    slid: FxHashSet<EntityId>,
+    slid_in_sight: Vec<EntityId>,
+    slid_rests: usize,
+    slid_waits: bool,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
     /// window, so that only actual changes are forwarded (reconfiguring a live
@@ -1693,6 +1721,11 @@ pub struct Window {
         SingleSubscriberSet<Box<dyn FnMut(WindowVisibility, &mut Window, &mut App) -> bool>>,
     hovered: Rc<Cell<bool>>,
     pub(crate) needs_present: Rc<Cell<bool>>,
+    /// How often the frame that is drawn now was drawn so far, and who is told of each time.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) passes: usize,
+    #[cfg(any(test, feature = "test-support"))]
+    pass_observer: Option<Box<dyn FnMut(&Window, usize)>>,
     /// The rendered scene's [`Scene::animation_frame_interval`]. While it is
     /// `Some`, the scene must keep being presented even when nothing is redrawn.
     scene_animation_interval: Rc<Cell<Option<Duration>>>,
@@ -1711,6 +1744,8 @@ pub struct Window {
     long_press_timer: Option<Task<()>>,
     long_press_capture: Option<EntityId>,
     pub(crate) refreshing: bool,
+    /// What the frame before drew from the atlas is there no more.
+    pub(crate) is_tiles_stale: bool,
     pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
     pub(crate) focus: Option<FocusId>,
     focus_enabled: bool,
@@ -2480,27 +2515,44 @@ impl Window {
                     || high_rate_input;
                 if should_draw {
                     measure("frame duration", || {
+                        // What is found out only as a frame is laid out, such as how wide a column
+                        // came to be or that a scrollbar is needed, has part of it drawn again. A
+                        // browser lays all of that out before it paints: so is it drawn again here
+                        // before it shows, and nobody sees it move into place.
+                        for pass in 1..=PASSES {
+                            handle
+                                .update(&mut cx, |_, window, cx| {
+                                    if pass == 1 {
+                                        #[cfg(feature = "profiler")]
+                                        window
+                                            .window_profiler
+                                            .record_frame_signal(request_frame_options.signal_at);
+                                        if force_render {
+                                            // Bypass cached view reuse so we don't replay stale
+                                            // atlas tile references after a GPU device recovery.
+                                            window.is_tiles_stale = true;
+                                            window.refresh();
+                                        }
+                                    }
+                                    window.draw(cx).clear(cx);
+                                })
+                                .with_context(|| {
+                                    format!("drawing frame for window {:?}", handle.window_id())
+                                })
+                                .log_err();
+                            // What the drawing put off, such as telling a view of its width, was
+                            // done as that update ended.
+                            if !invalidator.is_dirty() {
+                                break;
+                            }
+                        }
                         handle
                             .update(&mut cx, |_, window, cx| {
-                                #[cfg(feature = "profiler")]
-                                window
-                                    .window_profiler
-                                    .record_frame_signal(request_frame_options.signal_at);
-                                if force_render {
-                                    // Bypass cached view reuse so we don't replay stale
-                                    // atlas tile references after a GPU device recovery.
-                                    window.refresh();
-                                }
-                                let arena_clear_needed = window.draw(cx);
                                 window.advance_scene_animations(cx);
                                 window.present();
-                                arena_clear_needed.clear(cx);
                             })
                             .with_context(|| {
-                                format!(
-                                    "drawing and presenting frame for window {:?}",
-                                    handle.window_id()
-                                )
+                                format!("presenting frame for window {:?}", handle.window_id())
                             })
                             .log_err();
                     })
@@ -2883,6 +2935,11 @@ impl Window {
             rendered_entity_stack: Vec::new(),
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
+            slide_clip: None,
+            slid: FxHashSet::default(),
+            slid_in_sight: Vec::new(),
+            slid_rests: 0,
+            slid_waits: false,
             element_opacity: 1.0,
             requested_autoscroll: None,
             last_text_input_configuration: None,
@@ -2918,6 +2975,10 @@ impl Window {
             visibility_observers: SingleSubscriberSet::new(),
             hovered,
             needs_present,
+            #[cfg(any(test, feature = "test-support"))]
+            passes: 0,
+            #[cfg(any(test, feature = "test-support"))]
+            pass_observer: None,
             scene_animation_interval,
             moving_part: None,
             input_rate_tracker,
@@ -2934,6 +2995,7 @@ impl Window {
             long_press_timer: None,
             long_press_capture: None,
             refreshing: false,
+            is_tiles_stale: false,
             activation_observers: SingleSubscriberSet::new(),
             focus: None,
             focus_enabled: true,
@@ -3776,6 +3838,27 @@ impl Window {
         &self.rendered_frame.scene
     }
 
+    /// Hears of each time the window is drawn, with how often it was for the same frame by then: a
+    /// test sees what of a frame would have shown before it stood.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn observe_passes(&mut self, observer: impl FnMut(&Window, usize) + 'static) {
+        self.pass_observer = Some(Box::new(observer));
+    }
+
+    /// Notes where what `name` names is painted in this frame, as a debug selector does.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn record_debug_bounds(&mut self, name: String, bounds: Bounds<Pixels>) {
+        self.invalidator.debug_assert_paint();
+        self.next_frame.record_debug_bounds(name, bounds);
+    }
+
+    /// Where everything named so lies in the most recently rendered frame, in what of it was kept as
+    /// it was drawn before too.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn debug_bounds(&self) -> &FxHashMap<String, Bounds<Pixels>> {
+        &self.rendered_frame.debug_bounds
+    }
+
     /// Every text the most recently rendered frame drew in sight, in their order, so tests can compare
     /// what is seen with what assistive technology is told. A view that was kept as it was drawn
     /// before is not among them: refresh the window first.
@@ -4455,11 +4538,14 @@ impl Window {
         let arena_scope = ElementArenaScope::enter(&cx.element_arena);
 
         if self.platform_window.prepare_frame() {
+            self.is_tiles_stale = true;
             self.refresh();
         }
         self.invalidate_entities();
         self.frame_number += 1;
         cx.entities.clear_accessed();
+        self.slid.clear();
+        self.slid_in_sight.clear();
         debug_assert!(self.rendered_entity_stack.is_empty());
         self.invalidator.set_dirty(false);
         self.requested_autoscroll = None;
@@ -4487,6 +4573,7 @@ impl Window {
                 .unwrap()
                 .clear_if_scale_factor_changed(self.scale_factor);
             if self.scale_factor != self.last_atlas_scale_factor && self.refreshing {
+                self.is_tiles_stale = true;
                 let scale_factor = self.scale_factor;
                 self.sprite_atlas.remove_where(&mut |key| match key {
                     AtlasKey::Glyph(params) => params.scale_factor != scale_factor,
@@ -4601,6 +4688,7 @@ impl Window {
         self.record_entities_accessed(cx);
         self.reset_cursor_style(cx);
         self.refreshing = false;
+        self.is_tiles_stale = false;
         self.invalidator.set_phase(DrawPhase::None);
         // Focus listeners may move focus (e.g. a dock forwarding focus to its active
         // panel). `Window::focus` suppresses `refresh` while a draw is in progress, so
@@ -4619,6 +4707,15 @@ impl Window {
                 .window_profiler
                 .end_draw(frame_dirty.dirty_at, frame_dirty.invalidations);
             self.debug_frame_overlay.record_frame(draw_duration);
+        }
+
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.passes += 1;
+            if let Some(mut observer) = self.pass_observer.take() {
+                observer(self, self.passes);
+                self.pass_observer = Some(observer);
+            }
         }
 
         // Exit the scope to obtain the arena-clear token this draw owes; the
@@ -4796,7 +4893,7 @@ impl Window {
         } else if let Some(active_drag) = cx.active_drag.take() {
             let mut element = active_drag.view.clone().into_any_element();
             let offset = self.mouse_position() - active_drag.cursor_offset;
-            element.prepaint_as_root(offset, AvailableSpace::min_size(), self, cx);
+            element.prepaint_as_root(offset, AvailableSpace::max_size(), self, cx);
             active_drag_element = Some(element);
             cx.active_drag = Some(active_drag);
         } else {
@@ -4877,7 +4974,7 @@ impl Window {
             };
             let mut element = tooltip_request.tooltip.view.clone().into_any_element();
             let mouse_position = tooltip_request.tooltip.mouse_position;
-            let tooltip_size = element.layout_as_root(AvailableSpace::min_size(), self, cx);
+            let tooltip_size = element.layout_as_root(AvailableSpace::max_size(), self, cx);
 
             let mut tooltip_bounds =
                 Bounds::new(mouse_position + point(px(1.), px(1.)), tooltip_size);
@@ -5003,7 +5100,7 @@ impl Window {
                             .iter()
                             .copied(),
                     );
-                    self.reuse_prepaint(prepaint_range);
+                    self.reuse_prepaint(prepaint_range, None);
                 }
                 let prepaint_end = self.prepaint_index();
                 self.next_frame.deferred_draws[deferred_draw_ix].prepaint_range =
@@ -5049,7 +5146,7 @@ impl Window {
                 });
                 deferred_draw.accessed_entities.extend(accessed_entities);
             } else {
-                self.reuse_paint(deferred_draw.paint_range.clone());
+                self.reuse_paint(deferred_draw.paint_range.clone(), None);
             }
             let paint_end = self.paint_index();
             deferred_draw.paint_range = paint_start..paint_end;
@@ -5076,12 +5173,125 @@ impl Window {
         }
     }
 
-    pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
-        self.next_frame.hitboxes.extend(
-            self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
-                .iter()
-                .cloned(),
-        );
+    /// Draws what `draw` does of the view at `bounds` whole, whatever clips it now, so that it can be
+    /// moved as it was drawn (`Slide`): what shows of it is told apart.
+    pub(crate) fn sliding<R>(
+        &mut self,
+        slides: bool,
+        bounds: Bounds<Pixels>,
+        draw: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if !slides {
+            return draw(self);
+        }
+        let clip = self.content_mask();
+        let scene_clip = self.snapped_content_mask().bounds;
+        let own = ContentMask {
+            bounds: bounds.dilate(BEYOND),
+        };
+        let masks = mem::replace(&mut self.content_mask_stack, vec![own]);
+        self.slide_clip = Some(clip);
+        self.next_frame.scene.clip = Some(scene_clip);
+        let drawn = draw(self);
+        self.next_frame.scene.clip = None;
+        self.slide_clip = None;
+        self.content_mask_stack = masks;
+        drawn
+    }
+
+    /// Whether what is drawn now is of a view that slides, within which none does by itself.
+    pub(crate) fn is_sliding(&self) -> bool {
+        self.slide_clip.is_some()
+    }
+
+    /// How a view goes from `from` to `to` as it was drawn, if it can: by whole pixels of the
+    /// display, where every edge and letter comes out as it was. What is told to assistive technology
+    /// and what lies over the window by itself would stay behind.
+    pub(crate) fn slide(
+        &self,
+        from: Point<Pixels>,
+        to: Point<Pixels>,
+        range: &Range<PrepaintStateIndex>,
+    ) -> Option<Slide> {
+        let by = to - from;
+        let scaled = by.map(|by| by.0 * self.scale_factor);
+        let whole = scaled.map(f32::round);
+        let is_whole = |axis: fn(&Point<f32>) -> f32| (axis(&scaled) - axis(&whole)).abs() < 0.01;
+        let can = is_whole(|at| at.x)
+            && is_whole(|at| at.y)
+            && !self.a11y.is_active()
+            && range.start.deferred_draws_index == range.end.deferred_draws_index;
+        can.then(|| Slide {
+            by,
+            clip: self.content_mask(),
+            scene: SceneMove {
+                by: whole.map(ScaledPixels),
+                clip: self.snapped_content_mask().bounds,
+            },
+        })
+    }
+
+    /// Notes that a view shows as it was drawn elsewhere: whatever in it knows where it is, as what
+    /// answers a press there, is out of date until it is drawn anew. That is once nothing slides any
+    /// more, a view in sight with each frame, or as a press or a key comes.
+    pub(crate) fn note_slid(&mut self, view: EntityId, slides_now: bool, in_sight: bool) {
+        if slides_now {
+            self.slid_rests = 0;
+        }
+        self.slid.insert(view);
+        if in_sight {
+            self.slid_in_sight.push(view);
+            self.wait_for_rest();
+        }
+    }
+
+    fn wait_for_rest(&mut self) {
+        if mem::replace(&mut self.slid_waits, true) {
+            return;
+        }
+        self.on_next_frame(|window, cx| {
+            window.slid_waits = false;
+            let Some(view) = window.slid_in_sight.first().copied() else {
+                return;
+            };
+            window.slid_rests += 1;
+            if window.slid_rests < RESTS {
+                return window.wait_for_rest();
+            }
+            cx.notify(view);
+        });
+    }
+
+    /// Draws the views anew that slid, before something asks where they are.
+    fn draw_slid(&mut self, cx: &mut App) {
+        if self.slid.is_empty() {
+            return;
+        }
+        for view in mem::take(&mut self.slid) {
+            self.mark_view_dirty(view);
+        }
+        self.draw(cx).clear(cx);
+    }
+
+    /// Takes over what was prepainted within `range` of the frame before, moved where it slid.
+    pub(crate) fn reuse_prepaint(
+        &mut self,
+        range: Range<PrepaintStateIndex>,
+        slide: Option<&Slide>,
+    ) {
+        let hitboxes =
+            &self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index];
+        self.next_frame.hitboxes.extend(hitboxes.iter().map(|hitbox| {
+            let mut hitbox = hitbox.clone();
+            if let Some(slide) = slide {
+                hitbox.bounds.origin += slide.by;
+                if let Some(own) = &mut hitbox.own_mask {
+                    own.bounds.origin += slide.by;
+                    hitbox.content_mask = own.intersect(&slide.clip);
+                }
+            }
+            hitbox
+        }));
         self.next_frame.tooltip_requests.extend(
             self.rendered_frame.tooltip_requests
                 [range.start.tooltips_index..range.end.tooltips_index]
@@ -5198,14 +5408,17 @@ impl Window {
         }
     }
 
-    pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
+    /// Takes over what was painted within `range` of the frame before, moved where it slid.
+    pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>, slide: Option<&Slide>) {
         // Cached elements still exist in the frame even when their paint methods don't run.
         #[cfg(any(test, feature = "test-support"))]
         for (selector, bounds) in &self.rendered_frame.debug_bounds_records
             [range.start.debug_bounds_index..range.end.debug_bounds_index]
         {
+            let mut bounds = *bounds;
+            bounds.origin += slide.map(|slide| slide.by).unwrap_or_default();
             self.next_frame
-                .record_debug_bounds(selector.clone(), *bounds);
+                .record_debug_bounds(selector.clone(), bounds);
         }
         self.next_frame.cursor_styles.extend(
             self.rendered_frame.cursor_styles
@@ -5238,9 +5451,10 @@ impl Window {
 
         self.text_system
             .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
-        self.next_frame.scene.replay(
+        self.next_frame.scene.replay_moved(
             range.start.scene_index..range.end.scene_index,
             &self.rendered_frame.scene,
+            slide.map(|slide| slide.scene),
         );
         self.next_frame.painted_images.extend_from_slice(
             &self.rendered_frame.painted_images
@@ -5451,6 +5665,20 @@ impl Window {
     pub(crate) fn element_opacity(&self) -> f32 {
         self.invalidator.debug_assert_paint_or_prepaint();
         self.element_opacity
+    }
+
+    /// What of the current content mask shows: a view that slides is drawn whole, beyond what clips it
+    /// ([`crate::ViewElement::slides`]), which is what this is where none of the mask is in it now.
+    /// It should only be called during element drawing.
+    pub fn sight(&self) -> Bounds<Pixels> {
+        let own = self.content_mask();
+        let Some(clip) = self.slide_clip else {
+            return own.bounds;
+        };
+        match own.intersect(&clip).bounds {
+            none if none.is_empty() => clip.bounds,
+            shown => shown,
+        }
     }
 
     /// Obtain the current content mask. This method should only be called during element drawing.
@@ -6702,13 +6930,19 @@ impl Window {
     pub fn insert_hitbox(&mut self, bounds: Bounds<Pixels>, behavior: HitboxBehavior) -> Hitbox {
         self.invalidator.debug_assert_prepaint();
 
-        let content_mask = self.content_mask();
+        let mut content_mask = self.content_mask();
+        let own_mask = self.slide_clip.map(|clip| {
+            let own = content_mask;
+            content_mask = own.intersect(&clip);
+            own
+        });
         let id = self.next_hitbox_id;
         self.next_hitbox_id = self.next_hitbox_id.next();
         let hitbox = Hitbox {
             id,
             bounds,
             content_mask,
+            own_mask,
             behavior,
         };
         self.next_frame.hitboxes.push(hitbox.clone());
@@ -7406,6 +7640,9 @@ impl Window {
     }
 
     fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
+        if event.is::<MouseDownEvent>() {
+            self.draw_slid(cx);
+        }
         self.mouse_hit_test = self.rendered_frame.hit_test(self.mouse_position());
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -7486,6 +7723,9 @@ impl Window {
     }
 
     fn dispatch_key_event(&mut self, event: &dyn Any, cx: &mut App) {
+        if event.is::<KeyDownEvent>() {
+            self.draw_slid(cx);
+        }
         if self.invalidator.is_dirty() {
             self.draw(cx).clear(cx);
         }

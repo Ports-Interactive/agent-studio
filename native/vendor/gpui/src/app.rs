@@ -2452,6 +2452,10 @@ impl App {
 
                 if self.pending_effects.is_empty() {
                     for window in self.windows.values_mut().flatten() {
+                        #[cfg(any(test, feature = "test-support"))]
+                        {
+                            window.passes = 0;
+                        }
                         window.reap_dropped_images();
                         if window.invalidator.is_dirty()
                             || window.needs_present.get()

@@ -1089,6 +1089,8 @@ pub(crate) struct Frame {
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
     #[cfg(any(test, feature = "test-support"))]
     debug_bounds_records: Vec<(String, Bounds<Pixels>)>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) drawn_texts: Vec<String>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -1230,6 +1232,8 @@ impl Frame {
             debug_bounds: FxHashMap::default(),
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds_records: Vec::new(),
+            #[cfg(any(test, feature = "test-support"))]
+            drawn_texts: Vec::new(),
 
             #[cfg(any(feature = "inspector", debug_assertions))]
             next_inspector_instance_ids: FxHashMap::default(),
@@ -1260,6 +1264,7 @@ impl Frame {
         {
             self.debug_bounds.clear();
             self.debug_bounds_records.clear();
+            self.drawn_texts.clear();
         }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -3768,6 +3773,14 @@ impl Window {
     #[cfg(any(feature = "bench-support", feature = "test-support"))]
     pub fn rendered_scene(&self) -> &Scene {
         &self.rendered_frame.scene
+    }
+
+    /// Every text the most recently rendered frame drew in sight, in their order, so tests can compare
+    /// what is seen with what assistive technology is told. A view that was kept as it was drawn
+    /// before is not among them: refresh the window first.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn drawn_texts(&self) -> &[String] {
+        &self.rendered_frame.drawn_texts
     }
 
     /// Returns the quads in the most recently rendered frame's scene, so tests can assert on

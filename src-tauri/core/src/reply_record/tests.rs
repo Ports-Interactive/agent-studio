@@ -477,7 +477,7 @@ fn asked(order: &[&str], changes: Vec<Value>) -> Asked {
             .collect(),
         staged: None,
         adopted: Vec::new(),
-        adopted_meta: false,
+        adopted_meta: None,
     }
 }
 

@@ -991,7 +991,7 @@ mod tests {
                 changes,
                 staged: staged.map(String::from),
                 adopted: Vec::new(),
-                adopted_meta: false,
+                adopted_meta: None,
             },
             None,
             None,

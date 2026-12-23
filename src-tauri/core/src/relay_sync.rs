@@ -270,11 +270,13 @@ pub fn adopt(
         if meta {
             out.push_str(r#","index":"#);
             out.push_str(&serde_json::to_string(&listed.rest).map_err(|_| "Invalid workspace")?);
-            sync.views
+            let read = sync
+                .views
                 .lock()
                 .map_err(|_| "Sync state failed")?
                 .of(interface)
                 .remember_meta(&window::shared(&listed.rest));
+            out.push_str(&format!(r#","read":{read}"#));
         }
         out.push('}');
         Ok(out.into_bytes())

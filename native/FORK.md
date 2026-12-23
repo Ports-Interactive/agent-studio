@@ -52,7 +52,7 @@ new GPUI stays a rebase.
 | Headless animations | The picture checks hold moments of the marks that the window moves by itself | All |
 | `Window::last_press_was_keyboard` | What has the keyboard shows it after a key alone, as `:focus-visible` does | All |
 | `TextSystem::set_letter_fonts` | The app says which font draws a letter its text's own lacks, as a page's order of fonts does. A line stands on its own font, and is higher only where another that lends it a letter needs it | All |
-| The least a text needs | With `use_browser_layout`, text that may break needs the width of its longest word, and not of its whole line | All |
+| The least a text needs | With `use_browser_layout`, text that may break needs the width of its longest word, and not of its whole line. A tooltip, and what is dragged, is as wide as what it holds or as it says it is at most, where it took the least there is | All |
 | Letters down to a 64th | With `use_browser_layout`, letters are shaped at their size cut to a 64th of a device pixel, of which browsers take their widths: at a larger size a long line ended up to a pixel further | All |
 | Discarded layouts untold | What is laid out only to see how it comes out (`Window::transact`) is not told to assistive technology twice | All |
 | Presses out of sight | Assistive technology presses a control that is scrolled out of sight, which a click at its place does not reach | All |

@@ -91,6 +91,38 @@ fn an_icon_says_its_name_once_the_pointer_rests_on_it(cx: &mut TestAppContext) {
     assert!(rest("save", 900, cx).is_none(), "a label is not said twice");
 }
 
+/// Its words stand on one line while they have room, and break only once they are wider than a hint gets.
+#[gpui_kit::test]
+fn a_hint_is_as_wide_as_its_words(cx: &mut TestAppContext) {
+    const SHORT: &str = "Resets Sunday, 02:00. Ahead of pace.";
+    let (_, cx) = stage(cx, |_, _| {
+        let hints = [("short", SHORT.to_owned()), ("long", SHORT.repeat(6))];
+        let boxes = hints.map(|(name, says)| {
+            let there = div().id(name).size(px(80.)).hint(says);
+            measured(name, there)
+        });
+        div().flex().children(boxes).into_any_element()
+    });
+    let mut hints = Vec::new();
+    for name in ["short", "long"] {
+        let at = place(name, cx).unwrap().center();
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.executor().advance_clock(Duration::from_millis(700));
+        cx.run_until_parked();
+        hints.push(place("hint", cx).expect(name).size);
+        cx.simulate_mouse_move(point(px(880.), px(680.)), None, Modifiers::default());
+        cx.run_until_parked();
+    }
+    let [short, long] = hints[..] else {
+        unreachable!()
+    };
+    let line = short.height;
+    assert!(line < px(40.), "it is one line: {short:?}");
+    assert!(short.width > px(150.), "{short:?}");
+    assert_eq!(long.width, px(360.));
+    assert!(long.height > line * 2., "{long:?}");
+}
+
 #[gpui_kit::test]
 fn a_searchable_picker_filters_as_one_types(cx: &mut TestAppContext) {
     let said = Said::default();

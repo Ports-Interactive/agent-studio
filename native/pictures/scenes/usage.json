@@ -52,6 +52,21 @@
       ]
     }
   },
+  "usage-hints": {
+    "of": "usage-panel",
+    "alone": true,
+    "size": [900, 720],
+    "shots": {
+      "limit": [
+        ["hover", "usage/seven_day"],
+        ["wait", 900]
+      ],
+      "context": [
+        ["hover", "usage/context"],
+        ["wait", 900]
+      ]
+    }
+  },
   "usage-window-narrow": {
     "app": "usage",
     "place": "00000000-0000-4000-8000-000000000301",

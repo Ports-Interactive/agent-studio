@@ -4,6 +4,7 @@ use crate::{
     LayoutId, PaintIndex, Pixels, PrepaintStateIndex, Render, RenderOnce, Size, Style,
     StyleRefinement, TextStyle, WeakEntity,
 };
+use crate::window::a11y::ViewNodes;
 use crate::{Empty, Window};
 use anyhow::Result;
 use gpui_util::collections::FxHashSet;
@@ -319,6 +320,8 @@ struct ViewElementState {
     /// The entities the view accessed while it was last drawn, in any phase,
     /// restored when its prepaint is reused so the window stays subscribed.
     accessed_entities: FxHashSet<EntityId>,
+    /// What it told assistive technology, told again when its prepaint is reused.
+    a11y_nodes: Option<ViewNodes>,
 }
 
 struct ViewElementCacheKey {
@@ -548,9 +551,12 @@ fn prepaint_view(
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
                     && !window.dirty_views.contains(&entity_id)
                     && !window.refreshing
+                    && window.a11y.can_retell(element_state.a11y_nodes.as_ref())
                 {
                     let prepaint_start = window.prepaint_index();
                     window.reuse_prepaint(element_state.prepaint_range.clone());
+                    let told = element_state.a11y_nodes.take();
+                    element_state.a11y_nodes = window.a11y.retell(told);
                     cx.entities
                         .extend_accessed(element_state.accessed_entities.iter().copied());
                     let prepaint_end = window.prepaint_index();
@@ -561,6 +567,7 @@ fn prepaint_view(
 
                 let refreshing = mem::replace(&mut window.refreshing, true);
                 let prepaint_start = window.prepaint_index();
+                let a11y_start = window.a11y.begin_view();
                 let (element, accessed_entities) = cx.detect_accessed_entities(|cx| {
                     let mut element = render(window, cx);
                     element.layout_as_root(Size::<AvailableSpace>::from(bounds.size), window, cx);
@@ -570,11 +577,13 @@ fn prepaint_view(
 
                 let prepaint_end = window.prepaint_index();
                 window.refreshing = refreshing;
+                let a11y_nodes = window.a11y.end_view(a11y_start);
 
                 (
                     Some(element),
                     ViewElementState {
                         accessed_entities,
+                        a11y_nodes,
                         prepaint_range: prepaint_start..prepaint_end,
                         paint_range: PaintIndex::default()..PaintIndex::default(),
                         cache_key: ViewElementCacheKey {

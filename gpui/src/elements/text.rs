@@ -672,10 +672,30 @@ impl TextMeasure {
         } = self;
         let font_size = *font_size;
         let line_height = *line_height;
+        // The least a browser gives a text that may break is its longest word.
+        let least_width = (uses_browser_layout()
+            && known_dimensions.width.is_none()
+            && matches!(available_space.width, crate::AvailableSpace::MinContent)
+            && text_style.white_space == WhiteSpace::Normal
+            && text_style.text_overflow.is_none())
+        .then(|| {
+            let lines = window
+                .text_system()
+                .shape_text(text.clone(), font_size, runs, None, None)
+                .log_err()
+                .unwrap_or_default();
+            let widths = lines.iter().map(|line| line.layout.least_width(&line.text));
+            size(widths.fold(px(0.), Pixels::max), line_height * lines.len())
+        });
+        if let Some(least) = least_width
+            && !final_layout
+        {
+            return least;
+        }
         let wrap_width = if text_style.white_space == WhiteSpace::Normal {
             known_dimensions.width.or(match available_space.width {
                 crate::AvailableSpace::Definite(x) => Some(x),
-                _ => None,
+                _ => least_width.map(|least| least.width),
             })
         } else {
             None

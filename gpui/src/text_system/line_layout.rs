@@ -12,7 +12,7 @@ use std::{
     hash::{Hash, Hasher},
     ops::Range,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -502,6 +502,9 @@ pub struct WrappedLineLayout {
 
     /// The width of the line, if it was wrapped
     pub wrap_width: Option<Pixels>,
+
+    /// How wide its widest piece is that no line break can part, once something asks.
+    pub(crate) least_width: OnceLock<Pixels>,
 }
 
 /// A boundary at which a line was wrapped
@@ -514,6 +517,35 @@ pub struct WrapBoundary {
 }
 
 impl WrappedLineLayout {
+    /// The least width that shows its `text` without parting a word: that of the widest piece
+    /// between two places where it may break. The spaces that end one hang over it.
+    pub(crate) fn least_width(&self, text: &str) -> Pixels {
+        *self.least_width.get_or_init(|| {
+            let layout = &self.unwrapped_layout;
+            let mut breaks = LineWrapper::break_indices(text).peekable();
+            let mut glyphs = layout
+                .runs
+                .iter()
+                .flat_map(|run| run.glyphs.iter())
+                .peekable();
+            let (mut widest, mut start, mut end) = (px(0.), px(0.), px(0.));
+            while let Some(glyph) = glyphs.next() {
+                let mut begins = false;
+                while breaks.next_if(|at| *at <= glyph.index).is_some() {
+                    begins = true;
+                }
+                if begins {
+                    widest = widest.max(end - start);
+                    (start, end) = (glyph.position.x, glyph.position.x);
+                }
+                if text.as_bytes().get(glyph.index) != Some(&b' ') {
+                    end = glyphs.peek().map_or(layout.width, |next| next.position.x);
+                }
+            }
+            widest.max(end - start)
+        })
+    }
+
     /// The length of the underlying text, in utf8 bytes.
     pub fn len(&self) -> usize {
         self.unwrapped_layout.len
@@ -870,6 +902,7 @@ impl LineLayoutCache {
                 unwrapped_layout,
                 wrap_boundaries,
                 wrap_width,
+                least_width: OnceLock::new(),
             });
             let key = Arc::new(CacheKey {
                 text,
@@ -1383,6 +1416,28 @@ mod tests {
         // Two letters fill a line of twenty, whatever follows them.
         assert_eq!(breaks(20.), [4, 7]);
         assert_eq!(breaks(60.), [7]);
+    }
+
+    #[test]
+    fn test_the_least_width_is_that_of_the_longest_word() {
+        let least = |text: &str| {
+            let mut layout = make_layout(
+                (0..text.len())
+                    .map(|index| glyph_at(index as f32 * 10., index))
+                    .collect(),
+            );
+            layout.width = px(text.len() as f32 * 10.);
+            layout.len = text.len();
+            let line = WrappedLineLayout {
+                unwrapped_layout: Arc::new(layout),
+                ..Default::default()
+            };
+            line.least_width(text)
+        };
+        assert_eq!(least(""), px(0.));
+        assert_eq!(least("word"), px(40.));
+        assert_eq!(least("a longer word  "), px(60.));
+        assert_eq!(least("half-way there"), px(50.));
     }
 
     #[test]

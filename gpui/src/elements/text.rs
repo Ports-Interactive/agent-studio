@@ -993,6 +993,13 @@ impl TextLayout {
             .bounds
             .context("prepaint has not been performed")?;
 
+        #[cfg(any(test, feature = "test-support"))]
+        if !matches!(pass, TextPaintPass::Background)
+            && bounds.intersects(&window.content_mask().bounds)
+        {
+            let text = element_state.lines.iter().map(|line| &line.text).join("\n");
+            window.next_frame.drawn_texts.push(text);
+        }
         let line_height = element_state.line_height;
         let mut line_origin = bounds.origin;
         let text_style = window.text_style();

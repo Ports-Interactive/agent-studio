@@ -28,6 +28,7 @@
     "detect_environment_login",
     "detect_providers",
     "discover_wsl",
+    "end_abandoned_reply",
     "export_workspace",
     "follow_run",
     "generate_folder_icon",

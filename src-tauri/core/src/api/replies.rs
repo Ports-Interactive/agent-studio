@@ -1,7 +1,9 @@
 //! Replies: sending a message, following the reply by its run, stopping, steering and answering it,
 //! taking back the files it edited, and a new chat's title and folder icon.
 use super::{arguments, entries, json, Answer, Call, Entry, Sink};
-use crate::{chats::By, devices, providers, reply_feed, requests, runner, sends, workflows, App};
+use crate::{
+    chats::By, devices, providers, reply_feed, requests, runner, sends, server, workflows, App,
+};
 use std::{sync::Arc, time::Duration};
 
 pub(super) const CALLS: &[Entry] = entries![
@@ -12,6 +14,7 @@ pub(super) const CALLS: &[Entry] = entries![
     Reads live_runs,
     Acts follow_run,
     Reads cancel_run,
+    Acts end_abandoned_reply,
     Reads release_conversation,
     Acts undo_files,
     Acts answer_question,
@@ -132,6 +135,14 @@ async fn cancel_run(app: App, call: Call) -> Result<Answer, String> {
         }
     }
     json(Ok(()))
+}
+
+/// Ends a reply its user stopped that this computer was to run and nothing runs any more, which no
+/// `cancel_run` reaches (server/abandoned.rs). Answers whether it did: one that runs ends by itself
+/// once it is cancelled.
+async fn end_abandoned_reply(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, conversation_id: String, run_id: String);
+    json(server::abandoned::stop(&app, &conversation_id, &run_id).await)
 }
 
 async fn release_conversation(app: App, call: Call) -> Result<Answer, String> {

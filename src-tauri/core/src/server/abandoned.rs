@@ -5,7 +5,7 @@
 //! while the relay that holds this computer's chats is connected, the app looks at the replies that
 //! end their chats, and ends as stopped, with `ABANDONED`, one that two looks at least twenty seconds
 //! apart found so, each with the relay holding no request for it that a computer still has to take
-//! or finish.
+//! or finish. One its user stops ends at the first look (`stop`).
 //!
 //! A window held every chat in memory. The app reads a chat again only once a save gave it another
 //! file, since a save never writes over one (chat_files.rs).
@@ -259,6 +259,57 @@ async fn look(app: &App, host: &str, mut looks: Looks) -> Result<Looks, String> 
         crate::reply_record::publish_now(app);
     }
     Ok(looks)
+}
+
+/// Ends the reply `run` of a chat, which its user stopped, where it runs nowhere: this computer
+/// runs it but holds no run for it, and nobody else asked this computer for it. Answers whether it
+/// did; a relay that cannot be asked whether another device did is an error, and the reply stays.
+pub(crate) async fn stop(app: &App, chat: &str, run: &str) -> Result<bool, String> {
+    let root = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "Cannot locate app data")?;
+    let (read, of) = (app.clone(), chat.to_owned());
+    let found = crate::panics::spawn_blocking(move || {
+        let text = crate::with_workspace(&read, |root, held| {
+            crate::workspace_file::read_saved(root, held, &[of])
+        })?;
+        let chats: Vec<Option<Box<serde_json::value::RawValue>>> =
+            serde_json::from_slice(&text).map_err(|_| "Unreadable chat")?;
+        let chat = chats.into_iter().next().flatten();
+        Ok::<_, String>(chat.and_then(|chat| ending(chat.get())))
+    })
+    .await
+    .map_err(|_| "Cannot read the saved chats")??;
+    let Some(ending) = found else {
+        return Ok(false);
+    };
+    let Some(reply) = ending.replies.iter().find(|reply| reply.run == run) else {
+        return Ok(false);
+    };
+    let unread = "The saved accounts could not be read.";
+    let fleet = crate::saved::fleet(&root, unread, unread)?;
+    let here = crate::profiles::installation(app)?.id;
+    let dead = || {
+        let (place, connection) = (Some(&ending.location), reply.connection.as_deref());
+        places::runs_on(&fleet, place, connection, &here) && !crate::runner::live(app, run)
+    };
+    if !dead() {
+        return Ok(false);
+    }
+    let relay = app.state::<Relay>();
+    if relay.link().is_some() && !asked_of_nobody(&relay, run).await? {
+        return Ok(false);
+    }
+    // It may have begun here while the relay answered.
+    if !dead() {
+        return Ok(false);
+    }
+    let ended = end(app, chat, reply.message.clone()).await? == Some(true);
+    if ended {
+        crate::reply_record::publish_now(app);
+    }
+    Ok(ended)
 }
 
 /// Whether the relay holds no request for the reply that a computer still has to take or finish.

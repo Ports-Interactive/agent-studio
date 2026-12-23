@@ -120,6 +120,73 @@ async fn a_new_server_registers_itself_in_a_workspace_of_its_own() {
     assert!(saved.complete && saved.ids.is_empty());
 }
 
+/// Whether Stop on the reply `run` of a chat ended it, as an interface asks.
+async fn stop(app: &App, chat: &str, run: &Value) -> Result<Value, String> {
+    let interface = crate::api::connect(app, std::sync::Arc::new(|_, _| Ok(())));
+    let asked = json!({"conversationId": chat, "runId": run});
+    let call = crate::api::Call::json("end_abandoned_reply", asked);
+    interface.call(call).await?.value()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_ends_at_once_a_reply_nothing_runs() {
+    let mut theater = server();
+    let (left, asked, elsewhere) = (running(ACCOUNT), running(ACCOUNT), running(ELSEWHERE));
+    let runs = [&left, &asked, &elsewhere].map(|reply| reply["runId"].clone());
+    let chats = [CHAT, OTHER, PENDING];
+    let replies = [left, asked, elsewhere];
+    let made = chats.iter().zip(replies);
+    let made: Vec<Value> = made
+        .map(|(id, reply)| chat(id, &[said("Go"), reply]))
+        .collect();
+    theater.save(&made, |_| {});
+    // With no relay nobody else can have asked for it.
+    assert_eq!(stop(&theater.app, CHAT, &runs[0]).await, Ok(true.into()));
+    let ended = theater.messages(CHAT)[1].clone();
+    assert_eq!(
+        (&ended["status"], &ended["error"]),
+        (&"cancelled".into(), &ABANDONED.into())
+    );
+    assert!(ended.get("backgroundWait").is_none());
+    assert_eq!(stop(&theater.app, CHAT, &runs[0]).await, Ok(false.into()));
+    // One another computer runs is not this one's to end.
+    assert_eq!(
+        stop(&theater.app, PENDING, &runs[2]).await,
+        Ok(false.into())
+    );
+
+    // One whose request waits on the relay for this computer stays, and so does it while the relay
+    // cannot be asked, which is told.
+    let relay = TestRelay::start().await;
+    let app = &theater.app;
+    let pairs = app.state::<crate::relay::Relay>();
+    pairs
+        .pair_unsaved(&relay.url, TOKEN, &theater.computer)
+        .await
+        .unwrap();
+    let run = runs[1].as_str().unwrap().to_owned();
+    let job = json!({
+        "id": run, "source": PHONE, "target": theater.computer, "method": "run",
+        "args": {"conversationId": OTHER}, "status": "queued", "events": [], "cancel": false,
+    });
+    relay.held.lock().unwrap().jobs.insert(run, job);
+    assert_eq!(stop(app, OTHER, &runs[1]).await, Ok(false.into()));
+    relay.held.lock().unwrap().jobs.clear();
+    relay.held.lock().unwrap().down = true;
+    assert!(stop(app, OTHER, &runs[1]).await.is_err());
+    assert_eq!(theater.messages(OTHER)[1]["status"], "running");
+    relay.held.lock().unwrap().down = false;
+    assert_eq!(stop(app, OTHER, &runs[1]).await, Ok(true.into()));
+
+    // One that runs here ends as its CLI does.
+    let sent = crate::sends::by_app(&theater.app, CHAT, said("Go on"), None).await;
+    let played = theater.next().await;
+    let run = Value::from(played.request.run_id.clone());
+    assert_eq!(stop(&theater.app, CHAT, &run).await, Ok(false.into()));
+    assert_eq!(theater.messages(CHAT)[3]["id"], sent.unwrap());
+    assert_eq!(theater.messages(CHAT)[3]["status"], "running");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn ends_a_reply_nothing_runs_once_the_relay_holds_no_request_for_it() {
     let relay = TestRelay::start().await;

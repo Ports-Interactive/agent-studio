@@ -13,7 +13,7 @@
 use crate::App;
 use std::{path::PathBuf, sync::OnceLock};
 
-mod abandoned;
+pub(crate) mod abandoned;
 #[cfg(test)]
 mod differential_tests;
 mod fleet;

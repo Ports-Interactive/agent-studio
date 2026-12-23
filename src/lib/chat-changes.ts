@@ -155,15 +155,16 @@ export function askArguments(
     staged?: string;
     plain: boolean;
     // The copies this window took from the app's sync since its last change, by the file each
-    // was read from, and whether it took the settings (src-tauri/core/src/relay_sync/window.rs).
+    // was read from, and the settings, by the number of their reading
+    // (src-tauri/core/src/relay_sync/window.rs).
     adopted?: { id: string; file: string | null }[];
-    adoptedMeta?: boolean;
+    adoptedMeta?: number;
   },
 ) {
   const named = {
     ...(staged ? { staged } : {}),
     ...(adopted?.length ? { adopted } : {}),
-    ...(adoptedMeta ? { adoptedMeta } : {}),
+    ...(adoptedMeta !== undefined ? { adoptedMeta } : {}),
   };
   return plain
     ? { index, order, changes: chunk?.changes ?? [], ...named }

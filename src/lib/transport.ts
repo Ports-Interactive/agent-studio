@@ -897,17 +897,17 @@ async function appPoll(urgent: boolean): Promise<AppOutcome | undefined> {
   return read.data;
 }
 // The copies of chats this window took from the app's sync since its last change, by the file
-// each was read from, and whether it took the settings: its next change names them, and builds on
-// them (src-tauri/core/src/relay_sync/window.rs).
+// each was read from, and the settings, by the number of their reading: its next change names them,
+// and builds on them (src-tauri/core/src/relay_sync/window.rs).
 let adoptedChats = new Map<string, string | null>();
-let adoptedMeta = false;
+let adoptedMeta: number | undefined;
 /** This window took the app's copy of a chat, read from `file`, or took it as gone. */
 export function noteAdopted(id: string, file: string | null) {
   adoptedChats.set(id, file);
 }
-/** This window took the app's copy of the replicated settings. */
-export function noteAdoptedMeta() {
-  adoptedMeta = true;
+/** This window took the app's copy of the replicated settings, of the reading `read`. */
+export function noteAdoptedMeta(read: number | undefined) {
+  adoptedMeta = read;
 }
 function takeAdopted() {
   const taken = {
@@ -915,12 +915,12 @@ function takeAdopted() {
     adoptedMeta,
   };
   adoptedChats = new Map();
-  adoptedMeta = false;
+  adoptedMeta = undefined;
   return taken;
 }
 function restoreAdopted(taken: ReturnType<typeof takeAdopted>) {
   for (const { id, file } of taken.adopted) if (!adoptedChats.has(id)) adoptedChats.set(id, file);
-  adoptedMeta ||= taken.adoptedMeta;
+  adoptedMeta ??= taken.adoptedMeta;
 }
 const adoptedAnswerSchema = z.object({
   chats: z.array(
@@ -932,11 +932,13 @@ const adoptedAnswerSchema = z.object({
     }),
   ),
   index: z.record(z.string(), z.unknown()).optional(),
+  read: z.number().optional(),
 });
 /**
  * The app's copies of chats its sync saved, for this window to take: `whole` and `light` as the
  * window holds them, the latter without their replies' work, whose ids `kept` names; one that
- * is not saved comes as `null`. With `meta`, the workspace without its conversations too.
+ * is not saved comes as `null`. With `meta`, the workspace without its conversations too, and the
+ * number of that reading, by which the window tells that it took it (`noteAdoptedMeta`).
  */
 export async function readAdopted(whole: string[], light: string[], meta: boolean) {
   const answer = adoptedAnswerSchema.parse(
@@ -950,6 +952,7 @@ export async function readAdopted(whole: string[], light: string[], meta: boolea
       kept: item.kept ?? [],
     })),
     meta: answer.index ? sharedMetaSchema.parse(answer.index) : undefined,
+    read: answer.read,
   };
 }
 /** Hears what the app's sync saved, for this window to take. */

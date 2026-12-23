@@ -168,6 +168,48 @@ impl Following {
     }
 }
 
+/// An interface takes the settings it reads unless it changed its own meanwhile. What it took is told
+/// by its reading, so a later one it could not take is merged with its next change: a queued message
+/// the app sent meanwhile does not come back, to be sent again.
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_read_and_not_taken_are_merged_with_the_next_change() {
+    use crate::sends::tests::{chat, id, Theater, CHAT};
+    let theater = Theater::open();
+    theater.save(&[chat(CHAT, &[])], |_| {});
+    let (a, b) = (
+        Interface::connect(&theater.app),
+        Interface::connect(&theater.app),
+    );
+    for interface in [&a, &b] {
+        interface.call("open_workspace", json!({})).await;
+    }
+    let queued = json!({
+        "id": id(), "conversationId": CHAT, "text": "Next", "from": id(), "held": true,
+        "at": "2026-12-20T14:00:00.000Z",
+    });
+    let saves = |index: Value, took: &Value| json!({ "index": index, "order": [CHAT], "changes": [], "adoptedMeta": took });
+    let asks = json!({ "whole": [], "light": [], "meta": true });
+    // Another queues a message, which this one takes.
+    let mut waiting = theater.index();
+    waiting["queuedMessages"] = json!([queued]);
+    b.call("change_workspace", saves(waiting, &Value::Null))
+        .await;
+    let taken = a.call("adopt_chats", asks.clone()).await;
+    // It goes, which this one reads as well, and leaves since it pins a chat itself.
+    let mut sent = theater.index();
+    sent["queuedMessages"] = json!([]);
+    b.call("change_workspace", saves(sent, &Value::Null)).await;
+    a.call("adopt_chats", asks).await;
+    let mut own = taken["index"].clone();
+    let pin = json!({ "conversationId": CHAT, "at": "2026-12-20T14:01:00.000Z" });
+    own["pins"] = json!([pin]);
+    assert!(taken["read"].is_u64());
+    a.call("change_workspace", saves(own, &taken["read"])).await;
+    let saved = theater.saved();
+    assert_eq!(saved["queuedMessages"], json!([]));
+    assert_eq!(saved["pins"], json!([pin]));
+}
+
 /// Ticket 11's test: an interface drives a chat from start to end through the API, with no window,
 /// while another interface connected to the same app hears each change, follows the reply, and
 /// changes the chat too, the app merging the two interfaces' changes.

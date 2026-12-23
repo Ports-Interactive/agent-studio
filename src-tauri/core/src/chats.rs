@@ -44,11 +44,11 @@ pub struct Asked {
     #[serde(default)]
     pub staged: Option<String>,
     /// The copies of chats the window took from the app since its last change, by the file each
-    /// was read from (relay_sync.rs), and whether it took the settings.
+    /// was read from (relay_sync.rs), and the settings, by the number of their reading.
     #[serde(default)]
     pub adopted: Vec<Adopted>,
     #[serde(default, rename = "adoptedMeta")]
-    pub adopted_meta: bool,
+    pub adopted_meta: Option<u64>,
 }
 
 /// A copy of a chat the window took from the app: the file it was read from, or none for a chat
@@ -235,10 +235,8 @@ pub fn change(
             let current = saved.file(&chat.id);
             view.acknowledge(&chat.id, chat.file.as_deref(), current.as_deref());
         }
-        if adopted_meta {
-            if let Some(saved_meta) = &saved_meta {
-                view.acknowledge_meta(saved_meta);
-            }
+        if let (Some(read), Some(saved_meta)) = (adopted_meta, &saved_meta) {
+            view.acknowledge_meta(read, saved_meta);
         }
         if !view.current() {
             sent = merge_with_sync(view, &saved, &asked, &mut texts, &mut order, &mut told)?;
@@ -827,7 +825,7 @@ mod tests {
                 changes: changes.iter().map(raw).collect(),
                 staged: None,
                 adopted: Vec::new(),
-                adopted_meta: false,
+                adopted_meta: None,
             },
             None,
             None,
@@ -1182,7 +1180,7 @@ mod tests {
             changes: vec![raw(&json!({"id": C, "whole": chat(C, "Three", vec![])}))],
             staged: Some("one".into()),
             adopted: Vec::new(),
-            adopted_meta: false,
+            adopted_meta: None,
         };
         change(root, &mut held, asked, None, None).unwrap();
         let titles: Vec<Value> = saved(root)["conversations"]
@@ -1202,7 +1200,7 @@ mod tests {
             changes: vec![],
             staged: Some("three".into()),
             adopted: Vec::new(),
-            adopted_meta: false,
+            adopted_meta: None,
         };
         assert_eq!(
             change(root, &mut held, asked, None, None).unwrap_err(),

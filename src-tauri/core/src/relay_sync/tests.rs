@@ -485,7 +485,7 @@ impl Computer {
                 .collect(),
             staged: None,
             adopted: Vec::new(),
-            adopted_meta: false,
+            adopted_meta: None,
         };
         let sync = self.app.state::<Sync>();
         crate::with_workspace(&self.app, |root, held| {
@@ -1166,7 +1166,7 @@ async fn chats_sync_through_the_real_relay() {
             ],
             staged: None,
             adopted: Vec::new(),
-            adopted_meta: false,
+            adopted_meta: None,
         };
         let sync = app.state::<Sync>();
         crate::with_workspace(app, |root, held| {

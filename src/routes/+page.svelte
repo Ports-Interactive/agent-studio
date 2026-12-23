@@ -5730,7 +5730,7 @@
     if (settings && marks.unsavedIndex()) {
       syncedMeta = true;
       settings = undefined;
-    } else if (settings) noteAdoptedMeta();
+    } else if (settings) noteAdoptedMeta(read.read);
     // The next change of each goes whole, built on the copy taken.
     forgetChatCopies([...upsert.map((c) => c.id), ...remove]);
     await takeChats(upsert, remove, settings, undefined, true);

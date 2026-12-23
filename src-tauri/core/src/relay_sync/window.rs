@@ -81,8 +81,11 @@ pub struct View {
     /// The copies of chats the window read to take them, by the file each was read from, until
     /// its next change tells which it took (`acknowledge`); the last few of each.
     reads: HashMap<String, Vec<Read>>,
-    /// The settings it read to take them.
-    read_meta: Option<Value>,
+    /// The settings it read to take them, by the number of each reading, until its next change tells
+    /// which it took (`acknowledge_meta`); the last few.
+    meta_reads: Vec<(u64, Value)>,
+    /// How many readings of the settings there were.
+    readings: u64,
 }
 
 impl View {
@@ -168,19 +171,30 @@ impl View {
         }
     }
 
-    /// The window read the settings to take them.
-    pub fn remember_meta(&mut self, meta: &Value) {
+    /// The window read the settings to take them. Answers the number of that reading, by which it
+    /// tells that it took them.
+    pub fn remember_meta(&mut self, meta: &Value) -> u64 {
+        self.readings += 1;
         if self.open {
-            self.read_meta = Some(meta.clone());
+            self.meta_reads.push((self.readings, meta.clone()));
+            if self.meta_reads.len() > 4 {
+                self.meta_reads.remove(0);
+            }
         }
+        self.readings
     }
 
-    /// The window took the settings it read, and `saved` are those saved now.
-    pub fn acknowledge_meta(&mut self, saved: &Value) {
-        let Some(read) = self.read_meta.take() else {
+    /// The window took the settings of the reading `read`, and `saved` are those saved now. A later
+    /// reading it could not take, as it had changed its own meanwhile, counts for nothing: its change
+    /// builds on what it took.
+    pub fn acknowledge_meta(&mut self, read: u64, saved: &Value) {
+        let of = |(known, _): &(u64, Value)| *known == read;
+        let Some(at) = self.meta_reads.iter().position(of) else {
             return;
         };
-        self.meta = (!settings::same_meta(&read, saved)).then_some(read);
+        let (_, taken) = self.meta_reads.remove(at);
+        self.meta_reads.retain(|(known, _)| *known > read);
+        self.meta = (!settings::same_meta(&taken, saved)).then_some(taken);
     }
 
     /// Whether the window holds every chat as the sync left it.
@@ -339,6 +353,36 @@ mod tests {
         assert_eq!(view.gone("d"), Some(r#"{"v":4}"#));
         assert_eq!(view.base("d"), None);
         assert_eq!(view.order(&["d".into(), "c".into()], &["c".into()]), ["c"]);
+    }
+
+    #[test]
+    fn settings_read_and_not_taken_are_merged_with_the_window_s() {
+        let fleet = json!({"computers": [], "environments": [], "accounts": [], "connections": []});
+        let pin = |chat: &str| json!({"conversationId": chat, "at": "2026-12-20T00:00:00Z"});
+        let with = |pins: &[&str]| {
+            let pins: Vec<Value> = pins.iter().map(|chat| pin(chat)).collect();
+            json!({"fleet": fleet, "pins": pins})
+        };
+        let mut view = View::default();
+        view.opened();
+        view.meta_synced(&with(&[]));
+        let taken = view.remember_meta(&with(&["a"]));
+        view.remember_meta(&with(&["a", "b"]));
+        let (sent, saved) = (with(&["a", "c"]), with(&["a", "b"]));
+        view.acknowledge_meta(taken, &saved);
+        assert!(!view.current(), "it holds an older copy");
+        assert_eq!(
+            view.settings(&sent, &saved)["pins"],
+            json!([pin("a"), pin("b"), pin("c")])
+        );
+        // The last one it took is what is saved.
+        let taken = view.remember_meta(&saved);
+        view.acknowledge_meta(taken, &saved);
+        assert!(view.current());
+        // One that is not among the last few leaves what it builds on as it was.
+        view.meta_synced(&with(&["a"]));
+        view.acknowledge_meta(taken, &saved);
+        assert!(!view.current());
     }
 
     #[test]

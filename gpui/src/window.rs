@@ -5973,13 +5973,23 @@ impl Window {
         self.invalidator.debug_assert_paint();
 
         let element_opacity = self.element_opacity();
-        let bounds = self.snap_bounds(bounds);
+        // A browser draws an icon as large as it is laid out, from the device pixel
+        // nearest to its corner, and never as large as the pixels it is rounded to.
+        let room = uses_browser_layout().then(|| {
+            let laid_out = bounds.size.scale(self.scale_factor());
+            laid_out.map(|side| (side.0 * 64.).round() as u32)
+        });
+        let mut bounds = self.snap_bounds(bounds);
+        if let Some(room) = room {
+            bounds.size = room.map(|side| ScaledPixels(side.div_ceil(64) as f32));
+        }
 
         let params = RenderSvgParams {
             path,
             size: bounds.size.map(|pixels| {
                 DevicePixels::from((pixels.0 * SMOOTH_SVG_SCALE_FACTOR).ceil() as i32)
             }),
+            room,
         };
 
         let Some(tile) =
@@ -12187,6 +12197,7 @@ mod tests {
         let stale_svg = AtlasKey::Svg(RenderSvgParams {
             path: SharedString::from("icons/test.svg"),
             size: size(DevicePixels(32), DevicePixels(32)),
+            room: None,
         });
 
         cx.update(|window, cx| {

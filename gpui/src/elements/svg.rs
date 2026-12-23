@@ -11,7 +11,7 @@ use crate::{
     App, Asset, Bounds, Element, GlobalElementId, Hitbox, InspectorElementId, InteractiveElement,
     Interactivity, LayoutId, Pixels, Point, Radians, SharedString, Size, SpriteAnimation,
     StyleRefinement, Styled, TransformationMatrix, Window, ease_in_out, ease_out_quint, heartbeat,
-    linear, point, px, quadratic, radians, size,
+    linear, point, px, quadratic, radians, size, util::uses_browser_layout,
 };
 use gpui_scheduler::Instant;
 use gpui_util::ResultExt;
@@ -156,6 +156,11 @@ impl Element for Svg {
             window,
             cx,
             |style, window, cx| {
+                let mut bounds = bounds;
+                if uses_browser_layout() {
+                    // It is drawn from a device pixel on, and turns around its middle there.
+                    bounds.origin = window.pixel_snap_point(bounds.origin);
+                }
                 let center = bounds.center();
                 let scale_factor = window.scale_factor();
                 let animation = self

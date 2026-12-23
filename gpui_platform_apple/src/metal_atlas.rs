@@ -864,6 +864,7 @@ mod tests {
             let key = AtlasKey::Svg(gpui::RenderSvgParams {
                 path: gpui::SharedString::from(format!("g{index}")),
                 size: mono_size,
+                room: None,
             });
             let tile = atlas
                 .get_or_insert_with(key, &mut || {
@@ -879,6 +880,7 @@ mod tests {
             atlas.remove(&AtlasKey::Svg(gpui::RenderSvgParams {
                 path: gpui::SharedString::from(format!("g{index}")),
                 size: mono_size,
+                room: None,
             }));
         }
 
@@ -887,6 +889,7 @@ mod tests {
                 AtlasKey::Svg(gpui::RenderSvgParams {
                     path: gpui::SharedString::from("g_replacement"),
                     size: mono_size,
+                    room: None,
                 }),
                 &mut || Ok(Some((mono_size, Cow::Borrowed(&mono_bytes)))),
             )

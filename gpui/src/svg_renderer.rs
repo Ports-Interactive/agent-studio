@@ -88,6 +88,9 @@ pub const SMOOTH_SVG_SCALE_FACTOR: f32 = 2.;
 pub struct RenderSvgParams {
     pub path: SharedString,
     pub size: Size<DevicePixels>,
+    /// The room the drawing takes of `size` from its top left corner, in 64ths of a
+    /// device pixel. Without it, the drawing is as wide as `size`.
+    pub room: Option<Size<u32>>,
 }
 
 #[derive(Clone)]
@@ -294,7 +297,13 @@ impl SvgRenderer {
         anyhow::ensure!(!params.size.is_zero(), "can't render at a zero size");
 
         let render_pixmap = |bytes| {
-            let pixmap = self.render_pixmap(bytes, SvgSize::Size(params.size))?;
+            let pixmap = match params.room {
+                Some(room) => {
+                    let ParsedSvg(tree) = self.parse_svg(bytes)?;
+                    rasterize_within(&tree, params.size, room)?
+                }
+                None => self.render_pixmap(bytes, SvgSize::Size(params.size))?,
+            };
 
             // Convert the pixmap's pixels into an alpha mask.
             let size = Size::new(
@@ -325,11 +334,34 @@ impl SvgRenderer {
     }
 }
 
-fn rasterize_tree(tree: &usvg::Tree, size: SvgSize) -> Result<Pixmap, usvg::Error> {
-    // Cap the size of the rendered pixmap to avoid texture allocation panics
-    // Related issue: #56466
-    const MAX_SIZE: f32 = 8192.0;
+/// Cap the size of the rendered pixmap to avoid texture allocation panics
+/// Related issue: #56466
+const MAX_SIZE: f32 = 8192.0;
 
+/// Rasterizes `tree` for a mask of `size` as a browser draws it: as large as fits in `room`, which
+/// may end between two pixels, and in the middle of it.
+fn rasterize_within(
+    tree: &usvg::Tree,
+    size: Size<DevicePixels>,
+    room: Size<u32>,
+) -> Result<Pixmap, usvg::Error> {
+    let [width, height] = [size.width, size.height].map(|side| i32::from(side) as f32);
+    let cap = (MAX_SIZE / width).min(MAX_SIZE / height).min(1.);
+    let mut pixmap =
+        resvg::tiny_skia::Pixmap::new((width * cap).ceil() as u32, (height * cap).ceil() as u32)
+            .ok_or(usvg::Error::InvalidSize)?;
+    let room = room.map(|side| side as f32 / 64. * SMOOTH_SVG_SCALE_FACTOR * cap);
+    let svg_size = tree.size();
+    let scale = (room.width / svg_size.width()).min(room.height / svg_size.height());
+    let transform = resvg::tiny_skia::Transform::from_scale(scale, scale).post_translate(
+        (room.width - svg_size.width() * scale) / 2.,
+        (room.height - svg_size.height() * scale) / 2.,
+    );
+    resvg::render(tree, transform, &mut pixmap.as_mut());
+    Ok(pixmap)
+}
+
+fn rasterize_tree(tree: &usvg::Tree, size: SvgSize) -> Result<Pixmap, usvg::Error> {
     let svg_size = tree.size();
     let (mut width, mut height) = match size {
         SvgSize::Size(size) => {
@@ -564,6 +596,41 @@ mod tests {
         let image = renderer.render_parsed(&svg, SvgSize::ExactSize(requested_size))?;
 
         assert_eq!(image.size(0), requested_size);
+        Ok(())
+    }
+
+    #[test]
+    fn a_mask_ends_where_the_room_of_its_drawing_does() -> Result<()> {
+        let renderer = SvgRenderer::new(Arc::new(()));
+        let mask = |width: u32, height: u32| {
+            let params = RenderSvgParams {
+                path: "icon.svg".into(),
+                size: Size::new(width, height)
+                    .map(|side| DevicePixels(side.div_ceil(64) as i32 * 2)),
+                room: Some(Size::new(width, height)),
+            };
+            let icon = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path d="M0 0h24v24H0z" fill="#000"/></svg>"##;
+            let (size, mask) = renderer.render_alpha_mask(&params, Some(icon))?.unwrap();
+            let wide = size.width.0 as usize;
+            let row = mask[wide * (size.height.0 as usize / 2)..][..wide].to_vec();
+            let column = mask
+                .chunks(wide)
+                .map(|row| row[wide / 2])
+                .collect::<Vec<_>>();
+            anyhow::Ok((row, column))
+        };
+        // Sixteen and a half device pixels, of the seventeen it reaches into, each two of the mask's.
+        let ends = |line: &[u8]| (line.len(), line[32], line[33]);
+        let (row, column) = mask(1056, 1056)?;
+        assert_eq!((ends(&row), ends(&column)), ((34, 255, 0), (34, 255, 0)));
+        // One whose room is wider than it is tall lies in the middle.
+        let (row, column) = mask(1024, 512)?;
+        assert!(
+            row.iter()
+                .enumerate()
+                .all(|(at, alpha)| (*alpha == 255) == (8..24).contains(&at))
+        );
+        assert!(column.iter().all(|alpha| *alpha == 255));
         Ok(())
     }
 

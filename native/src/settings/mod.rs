@@ -34,7 +34,7 @@ use crate::{
     look::HasLook,
     model::HasModel,
     shell::page_width,
-    ui::{container_width, draws, hairline, measured, scroll_box},
+    ui::{container_width_of, draws, hairline, measured, scroll_box},
 };
 use gpui_kit::{
     AnyView, App, AppContext as _, Context, IntoElement, ParentElement, Pixels, Render, Styled,
@@ -109,8 +109,8 @@ impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         draws("settings");
         let look = cx.look();
-        let (wide, measures) = container_width(&"settings".into(), window, cx);
-        let wide = wide.unwrap_or_else(|| page_width(window, cx));
+        let expected = page_width(window, cx);
+        let (wide, measures) = container_width_of(&"settings".into(), expected, window, cx);
         let width = cards_in(wide, window, cx);
         // Each is moved as it was drawn while the page scrolls, and drawn again as itself or the
         // settings change: the chats beside those do all the time.

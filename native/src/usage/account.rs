@@ -15,7 +15,7 @@ use crate::{
     format::{self, Look, Millis},
     look::HasLook,
     model::{HasModel, accounts::UsageKey},
-    ui::{Hinted, TextStyles, container_width, measured, spinner, spoken},
+    ui::{Hinted, TextStyles, container_width_of, measured, spinner, spoken},
 };
 use gpui_kit::{
     AnyElement, App, ElementId, IntoElement, ParentElement, Pixels, RenderOnce, Role, SharedString,
@@ -45,7 +45,7 @@ pub fn account(connection: SharedString, unavailable: Option<SharedString>) -> A
 }
 
 impl AccountUsage {
-    /// How wide it is about to be, for the first time it is drawn.
+    /// How wide it is about to be.
     pub fn about(mut self, wide: Pixels) -> Self {
         self.about = Some(wide);
         self
@@ -206,8 +206,8 @@ impl RenderOnce for AccountUsage {
                     .when_some(read, |this, read| this.hint(read)),
             );
 
-        let (wide, watch) = container_width(&id, window, cx);
-        let wide = wide.or(self.about).unwrap_or(look.page_px(600.));
+        let about = self.about.unwrap_or(look.page_px(600.));
+        let (wide, watch) = container_width_of(&id, about, window, cx);
         let folded = wide <= look.text_md * FOLDS;
         let column = if folded { wide } else { (wide - px(28.)) / 2. };
         let reads = Reads {

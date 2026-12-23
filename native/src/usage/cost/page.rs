@@ -17,7 +17,7 @@ use crate::{
     motion::{EASE, fading, moving},
     shell::page_width,
     ui::{
-        Held, Hinted, TextStyles, container_height, container_width, draws, icon, made_of,
+        Held, Hinted, TextStyles, container_height, container_width_of, draws, icon, made_of,
         measured, opaque, part, ringed, scroll_box, sliding_but_for, spoken, spoken_heading,
     },
     usage::{
@@ -661,14 +661,14 @@ impl Render for CostPage {
         draws("costs");
         let look = cx.look();
         let id = ElementId::from("costs");
-        let (wide, watch) = container_width(&id, window, cx);
+        let expected = page_width(window, cx);
+        let (wide, watch) = container_width_of(&id, expected, window, cx);
         let beside = beside(window);
         let below = match window.viewport_size().width {
             narrow if narrow <= px(900.) => px(20.),
             narrow if narrow <= px(1150.) => px(24.),
             _ => px(32.),
         };
-        let wide = wide.unwrap_or_else(|| page_width(window, cx));
         let width = cards_in(wide, window, &look);
         let Some(view) = self.view(room_in(width, &look), cx) else {
             return div().relative().size_full().child(watch);

@@ -19,7 +19,7 @@ use crate::{
     },
     shell::page_width,
     ui::{
-        Button, TextStyles, container_width, disclosure, draws, error_banner, icon, made_of,
+        Button, TextStyles, container_width_of, disclosure, draws, error_banner, icon, made_of,
         measured, scroll_box, sliding_but_for,
     },
 };
@@ -650,8 +650,8 @@ impl Render for ConnectionsPage {
             narrow if narrow <= px(1190.) => px(28.),
             _ => px(40.),
         };
-        let (wide, measures) = container_width(&"connections".into(), window, cx);
-        let wide = wide.unwrap_or_else(|| page_width(window, cx));
+        let expected = page_width(window, cx);
+        let (wide, measures) = container_width_of(&"connections".into(), expected, window, cx);
         let width = wide.min(look.page_width) - sides * 2.;
         let computers = self.listed(cx);
         let list = computers.iter().enumerate();

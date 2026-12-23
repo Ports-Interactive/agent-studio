@@ -26,7 +26,7 @@ use crate::{
     },
     model::HasModel,
     ui::{
-        Button, Kind, Segment, TextStyles, card, container_width, measured, segmented,
+        Button, Kind, Segment, TextStyles, card, container_width_of, measured, segmented,
         sliding_but_for,
     },
 };
@@ -281,8 +281,9 @@ impl Render for Appearance {
         const APART: f32 = 24.;
         let look = cx.look();
         // The sample stands beside the controls while both have room, and above them otherwise.
-        let (wide, measures) = container_width(&"appearance-detail".into(), window, cx);
-        let wide = wide.unwrap_or_else(|| super::card_room(window, cx));
+        let expected = super::card_room(window, cx);
+        let (wide, measures) =
+            container_width_of(&"appearance-detail".into(), expected, window, cx);
         let beside = wide >= look.text_px(640.);
         let half = match beside {
             true => (wide - px(APART)) / 2.,

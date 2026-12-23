@@ -7,9 +7,9 @@ use crate::{
     ui::{Held, Hinted, Touchable, measured, shows_focus},
 };
 use gpui_kit::{
-    App, Context, CursorStyle, ElementId, FocusHandle, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render, Role, Styled,
-    Window, canvas, div, prelude::*, px,
+    App, Context, CursorStyle, ElementId, FocusHandle, Global, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render, Role,
+    Styled, Window, canvas, div, prelude::*, px,
 };
 
 /// What this device keeps its width under.
@@ -71,8 +71,15 @@ fn kept(cx: &App) -> Option<f32> {
 /// How wide the sidebar of `window` is, for what is laid out beside it before that is measured.
 pub fn width(window: &Window, cx: &App) -> Pixels {
     let widths = Widths::of(&cx.look(), window.viewport_size().width.as_f32());
-    px(widths.width(kept(cx)))
+    // While its edge is dragged it is not kept yet.
+    let dragged = cx.try_global::<Chosen>().map(|chosen| chosen.0);
+    px(widths.width(dragged.unwrap_or_else(|| kept(cx))))
 }
+
+/// The width chosen in the window, kept or not.
+struct Chosen(Option<f32>);
+
+impl Global for Chosen {}
 
 /// A drag of its edge.
 struct Drag {
@@ -107,8 +114,9 @@ impl Resizer {
     }
 
     /// How wide the sidebar is in a window as it is now.
-    pub fn width(&mut self, window: &Window, cx: &App) -> f32 {
+    pub fn width(&mut self, window: &Window, cx: &mut App) -> f32 {
         self.widths = Widths::of(&cx.look(), window.viewport_size().width.as_f32());
+        cx.set_global(Chosen(self.chosen));
         self.widths.width(self.chosen)
     }
 

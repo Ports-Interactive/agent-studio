@@ -143,7 +143,7 @@ pub use tick::{Tick, tick};
 pub use title_bar::{Drags, MACOS_BUTTONS, TITLE_BAR, TitleBar, title_bar};
 pub use tool::{Tool, tool};
 pub use touch::{Touch, Touchable, Touching, at_scale, scaled, touch};
-pub use tracks::{AutoFill, auto_fill, container_height, container_width};
+pub use tracks::{AutoFill, auto_fill, container_height, container_width, container_width_of};
 pub use within::{by_itself, in_pixel, room_before, within};
 pub use words::{Words, words};
 

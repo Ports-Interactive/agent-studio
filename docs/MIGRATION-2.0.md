@@ -86,7 +86,7 @@ type-check for macOS from Windows, and web content has no views there yet.
 
 | Ticket | Where it stands |
 |---|---|
-| 1. The GPUI fork | Six crates, 19 changes, each a commit over 0.3.0 ([native/FORK.md](../native/FORK.md)). Beside the prototype's three: Chromium's text, layout and colors for the display's profile, groups that fade as one picture, letter spacing, zoom, and an appearance for the window's frame on Windows. GPUI's own suite passes on Windows. Open: a run on a Mac, and the offer upstream, which GPUI wants a person to begin |
+| 1. The GPUI fork | Six crates, 19 changes for the foundations and as many since for the screens, each a commit over 0.3.0 ([native/FORK.md](../native/FORK.md)). Beside the prototype's three: Chromium's text, layout and colors for the display's profile, groups that fade as one picture, letter spacing, zoom, and an appearance for the window's frame on Windows. GPUI's own suite passes on Windows. Open: a run on a Mac, and the offer upstream, which GPUI wants a person to begin |
 | 2. The window | Done on Windows: a 2.0 build installed over 1.x opens on its chats and updates itself. Starting with Windows is new, and off unless chosen |
 | 3. The design system | Done: 131 pictures of every control, the cards and the title bar match 1.x's own components, dark and light. The controls only one screen has come with that screen |
 | 4. Pictures and tests | The checks stand: pictures beside 1.x, controls driven in windows nobody sees, real windows, frame budgets. GPUI's text was wider because it left out the fonts' kerning, which browsers apply; it is matched. Each screen of part 2 brings its own |
@@ -149,6 +149,52 @@ long chat with many pages scrolls at full frame rate.
 
 Each ticket rebuilds an area to the rules of its file in `.claude/rules/`. It is done when its
 screens match 1.x side by side, in motion too, and its behaviour tests pass.
+
+Built on 2026-12-22 and 23 (`native/src`; [native/SCREENS.md](../native/SCREENS.md) says what each area
+holds and how a screen is made). Every screen of 1.x's window is there, and the whole works on Windows
+over real chats: all 2,188 of a copy of the user's open, and a new chat was written, sent, queued,
+answered by a real Claude and named through it. 276 scenes, 1,436 pictures, match 1.x's own page, dark
+and light, whole windows and moments of what moves among them; 77 differ on purpose, and each says why.
+1,472 tests check what the screens do, and other checks do it in real windows. In all that was compared
+fewer of its frames come late than of 1.x's ([PERFORMANCE.md](PERFORMANCE.md), The native window).
+
+| Ticket | Where it stands |
+|---|---|
+| 6. Sidebar | Done. Thousands of chats cost what is on screen of them |
+| 7. Chat view | Done. Markdown and code colors are ports of marked and highlight.js, compared with 1.x's on 40,000 random texts and 51 languages. Text is chosen across the whole chat. Ctrl+F finds words in it and the middle button scrolls, as WebView2 did both for 1.x |
+| 8. Work history | Done |
+| 9. Composer | Done. Drafts go between it and 1.x's page over the real relay. What is written is checked by the dictionaries Windows has |
+| 10. Questions and plans | Done |
+| 11. Side panels | Done, with claude.ai pages and screens in WebView2 views |
+| 12. Viewers | Done |
+| 13. Connections and Settings | Done |
+| 14. Usage and costs | Done |
+| 15. Workflows | Done: the canvas, all 18 kinds of step, the 8 triggers, runs and dynamic workflows |
+| 16. The rest | Done |
+
+What it does otherwise than 1.x:
+
+- Emoji have flat colors: GPUI draws no gradients of a font's.
+- Finding words covers the chat shown, not the pages, the file viewer or a sub-agent's panel, and
+  Ctrl+F in a web page finds in the chat behind it.
+- Tab reaches the links in sight, and no other box that merely overflows.
+- Ctrl+N waits for any dialog, not for the deletion's alone. A refused rewind or undo is told atop the
+  window. A workflow's times are in 24 hours.
+- A digit chooses the option of its number in a question that waits, while no words are typed there.
+- Text of another program can be dropped anywhere over a chat: in the field under the pointer, or
+  else in the message being written.
+- Better on purpose: several cards of a workflow move and are kept at once, every menu has the arrow
+  keys, long outputs of a run are laid out in parts.
+- The start reads chats as they were made light, kept in `light-chats/` beside them: the chats show
+  about 0.25 s after the first frame, where 2 GB of them took 7 to 19 s.
+
+What is open:
+
+- No Mac and no Linux computer has run it, and web content has no views there yet (Part 1).
+- With assistive technology: every state of the window is read by a test, and no screen reader read it.
+- A chat that opens has one frame of 7 to 10 ms, and a window that is resized is laid out whole for
+  each frame, so 2 to 3% of those frames are late at 239 Hz.
+- A touchpad, the count on the real taskbar, a real alert and the chime were not tried from it.
 
  6. Sidebar: Active, History, Pinned, snooze, reordering, the row marks, agents at work, the footer.
  7. Chat view: messages, markdown, code blocks with Copy and Run, following the end, reading

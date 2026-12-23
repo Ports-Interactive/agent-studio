@@ -9,6 +9,10 @@ native/vendor
 native/assets
 native/src/look/looks.json
 native/src/look/presets.json
+native/pictures/texts
+native/src/text/marked/cases.json
+native/src/text/highlight/cases.json
+native/src/text/highlight/grammars.json
 native/gpui-fork.json
 package-lock.json
 artifacts

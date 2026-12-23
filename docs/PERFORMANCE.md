@@ -89,3 +89,43 @@ Rendering collapsed content up front put about 8,500 elements inside closed disc
 - Native UI thread: from PowerShell, time `SendMessageTimeout(hwnd, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 1000, …)` to the app's `MainWindowHandle` every 20 ms while the page runs. A page stall still answers within milliseconds; a busy UI thread does not. Watching `workspace.json` and `sync-state.json` modification times every second shows steady-state saves.
 - Native builds: use an isolated debug build with its own identifier and a scratch `CARGO_TARGET_DIR`, launched with `npm run start:windows -- -Executable <exe>` ([WINDOWS-STARTUP.md](WINDOWS-STARTUP.md)).
 - Comparing commits or reintroducing a regression: export each with `git archive` into a scratch directory, link `node_modules` to the checkout, and give the copy's `vite.config.js` its own `cacheDir` (and `server.fs.allow` for the linked `node_modules`). A second Vite server in the same checkout shares `node_modules/.vite` and re-optimizes its dependencies while another server may be serving the app. Run its browser tests with `STUDIO_TEST_PORT` set to a free port.
+
+## The native window
+
+Agent Studio 2.0 draws its window itself (`native/`, [MIGRATION-2.0.md](MIGRATION-2.0.md)), so there is no page to keep free: one thread takes what the user does, lays the window out and draws it, and on the owner's 239 Hz 4K display it has 4.18 ms for each frame.
+
+Rules:
+
+- **A frame draws what changed.** The large parts of the window are views that stay as they were drawn (`ui::kept`, over `Entity::kept` of the GPUI fork): the chat's toolbar, its messages and each of their rows, the composer, its usage, and the sidebar's top, list, lines and foot. One is drawn again as an entity it read is notified, or as the number it is given changes, which stands for whatever else it is drawn from. A value in a `Cell` or a `RefCell` tells nobody that it changed: put it in the number, or notify.
+- **Notify what changed, and that alone.** Hints, presses, a selection and the words of a running reply have entities or numbers of their own. `window.refresh()` draws everything again (3 ms), and so does a notified shell.
+- **What moves for good is moved by the scene.** Spinners, wires, dots and bars are animations of the fork (`ui::live_mark`): the window draws nothing for them, and only the pixels they move in are drawn and presented.
+- **A window nobody sees draws nothing**: hidden, minimized, or covered by others, which Windows tells nobody and the fork looks for.
+- **What a chat needed goes as it is left.** Its text's layouts, its rows and what its work kept go with it (`let_go`), four chats are held whole, and a picture nothing shows goes after a minute.
+- **Lists read chats made light**, without the pages of their artifacts (`"listed": true`, 46 MB for 2,188 chats of 2 GB), which the app keeps beside the chats (`light-chats`, `light_chats.rs`).
+
+Measured on 2026-12-23 on the reserved computer over a copy of the owner's 2,188 chats, in a window that fills a 4K display at 150% on a desktop nobody sees, two or three times each. Late are the frames that came more than half a frame after their turn; before is 2.0 without the rules above, and 1.x is its page in Edge. The last two columns say how much of its time the window's thread worked.
+
+| Action | Late: 1.x | before | now | Longest gap: 1.x | before | now | Thread: before | now |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| The wheel scrolls a chat | 1.5% | 0 to 0.1% | 0 to 0.1% | 11 ms | 7 ms | 7 ms | 63% | 38% |
+| A reply streams text | 16.4% | 0.1 to 1.3% | 0 to 0.2% | 20 ms | 9 ms | 7 ms | 40% | 18% |
+| A reply streams calls | 22.6% | 0 to 0.4% | 0% | 37 ms | 8 ms | 6 ms | 76% | 34% |
+| Typing | 3.7% | 0.1 to 1% | 0.3% | 67 ms | 10 ms | 8 ms | 17% | 8% |
+| The pointer over the sidebar | 7.1% | 0.3 to 1.1% | 0.2 to 0.3% | 11 ms | 10 ms | 9 ms | 44% | 15% |
+| Chats open, one after another | 2.7% | 3.3% | 1.7 to 2.6% | 79 ms | 22 ms | 19 ms | 27% | 15% |
+| A large chat opens, 50 frames |  | 5.5 to 5.9% | 1.2 to 3.7% |  | 45 ms | 14 ms | 56% | 34% |
+| The largest opens, 268 MB |  | 1.6 to 3.6% | 1.2 to 1.7% |  | 26 ms | 12 ms | 61% | 23% |
+| A menu, a panel, a selection |  | 0.4 to 1.6% | 0.1 to 1.2% |  | 14 ms | 12 ms | 18 to 36% | 10 to 18% |
+| A dialog with its blur |  | 1 to 1.3% | 1.2 to 1.8% |  | 13 ms | 11 ms | 24% | 15% |
+| The window is resized |  | 1.5% | 2 to 3.2% |  | 10 ms | 10 ms | 41% | 42% |
+
+- Every chat that opens still has one frame of 7 to 10 ms, in which all that depends on the chat shown is drawn anew, and one of a chat never seen has its text laid out. A window that is resized is laid out whole for each frame.
+- With only marks moving, the graphics card is at 1.8%, where drawing the whole window took it to 9.6%, and the window's thread at 4%. Covered, minimized or hidden: no frame, and nothing of either.
+- The first frame comes 0.16 to 0.3 s after the process begins, and the chats 0.24 to 0.28 s after it (6.7 s before, and 19 s with the files read from the disk). A first start of all, which makes every chat light, takes 2 s.
+- The app rests at 245 MB. After 200 chats opened one after another it goes from 294 to 335 MB (before, from 355 to 739). A reply of a thousand calls and a thousand pieces of text leaves nothing behind. 1.x's page takes 1.6 GB over its processes. The largest chat takes 0.4 s to come whole each time it is opened again, off the window's thread, since it is not held once left.
+
+Measuring:
+
+- `node scripts/native-speed.mjs [part …]` does each action in the real window, with `--profile` and `scripts/native-profile.mjs` for where the thread was, and `--heap` for who holds the memory; `node scripts/native-start.mjs` times the app's start ([native/README.md](../native/README.md), Speed). Build first (`--built` after that), reserve the computer, and compare two builds in turns: beside other chats' builds and games the same build reads 0.6% late once and 4.6% the next time.
+- On a hidden desktop Windows tells the window that the pointer left after each move it is sent, which drew all of it: the harness swallows that. Take shares of a core from the processor's cycles, as it does, never from `GetThreadTimes`, which counts by ticks of 15.6 ms.
+- What needs no quiet computer is checked by counting: `native/src/drawn_tests.rs` names the parts each action draws, every native test compares what is kept with the same window drawn whole, the picture check does so for marks, and `every_chat_opens` holds all chats of a copy to a budget of five times what they take.

@@ -474,6 +474,14 @@ physical pixels and which windows are shown above it, the accounts kept, closes,
 and each browser as it ends. It starts again once it passes a megabyte, keeping the one before as
 `claude-pages.old.log`.
 
+The native window (native/) keeps the same file (`native/src/web/journal.rs`), from the panel's side
+and the browser's: the account and the artifact in front of each line, then that the page came on
+screen, left it or is covered by something that blurs it, or what the panel says of it; each view by
+its number as it asks for its browser, is made, shows a page, is shown or hidden and where in the
+window, in physical pixels, loads again, loses a process or closes; and each account's WebView2 as it
+answers or fails and its browser as it ends. A view draws into the window itself, so nothing can lie
+over it unseen, and no other windows are named.
+
 A process cannot safely dump itself while it is stuck, so the watch starts the app's own program
 as a helper, `agent-studio.exe --write-minidump <process id> <name>`, which exits before
 anything else of the app starts. The helper dumps only a process running its own program, into

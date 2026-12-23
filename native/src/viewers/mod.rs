@@ -66,6 +66,12 @@ pub fn files(of: &Of, id: &str, cx: &mut App) -> Vec<Piece> {
     group::pieces(of, id, cx)
 }
 
+/// Has the videos and sounds a message shows play at once when its reader comes to them: `most` of
+/// those not on screen, the last ones first of a message `above` what is. Answers how many do.
+pub fn get_ready(of: &Of, above: bool, most: usize, window: &mut Window, cx: &mut App) -> usize {
+    group::get_ready(of, above, most, window, cx)
+}
+
 /// The images of a message of the user's, over its text.
 pub fn attached(_: &Of, images: &[Image], cx: &mut App) -> Option<AnyElement> {
     if images.is_empty() {

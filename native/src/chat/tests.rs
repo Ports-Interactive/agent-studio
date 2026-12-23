@@ -1,5 +1,6 @@
 //! What one does in the chat: reading it while it grows, going back to it, and what its toolbar and
 //! its dialogs choose.
+mod ahead;
 mod drops;
 mod find;
 mod folders;

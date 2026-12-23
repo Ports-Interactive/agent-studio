@@ -5,9 +5,10 @@ use super::{shelf::Kept, shown, video::played_as};
 use crate::{
     client::Host,
     format,
+    look::HasLook,
     web::{Content, Lent, PageEvent, Phase, Source, WebPage, file_address},
 };
-use gpui_kit::{App, Context, Entity, Global, SharedString, Task, WeakEntity, Window};
+use gpui_kit::{App, Context, Entity, Global, SharedString, Task, WeakEntity, Window, px, size};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -36,6 +37,8 @@ pub struct Sound {
     length: Option<f64>,
     muted: bool,
     error: Option<SharedString>,
+    /// The pointer is over its play button.
+    pointed: bool,
     /// Draws it again once its position shows as another.
     moves: Option<Task<()>>,
 }
@@ -55,6 +58,7 @@ impl Sound {
             length: None,
             muted: false,
             error: None,
+            pointed: false,
             moves: None,
         }
     }
@@ -117,6 +121,29 @@ impl Sound {
             let id = &self.kept.id;
             let address = file_address(&id.run, id.index as usize, &id.tool);
             self.open(address, cx);
+        }
+    }
+
+    pub fn is_on_screen(&self, cx: &App) -> bool {
+        let page = self.page.as_ref();
+        page.is_some_and(|page| page.read(cx).is_on_screen())
+    }
+
+    /// Its reader is near: it plays at once when they come to it. Answers whether it does, unless it is
+    /// on screen by now.
+    pub fn get_ready(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.near(cx);
+        let Some(page) = self.page.clone() else {
+            return false;
+        };
+        let (dot, under) = (size(px(1.), px(1.)), cx.look().bg);
+        page.update(cx, |page, cx| page.get_ready(dot, under, window, cx))
+    }
+
+    /// The pointer came to its play button, or left it.
+    pub fn point(&mut self, over: bool, cx: &App) {
+        if !std::mem::replace(&mut self.pointed, over) && over {
+            self.send(json!({ "type": "near" }), cx);
         }
     }
 

@@ -1,7 +1,9 @@
 //! The messages of the chat shown, in their column (column/): which there are, when one is made
 //! again, and where their reader is among them.
 use super::{
-    Of, Piece, changed,
+    Of, Piece,
+    ahead::Ahead,
+    changed,
     column::{Handle, Lies, Messages, Place, column},
     find::{Ask, Finder},
     message,
@@ -59,6 +61,8 @@ pub struct MessageList {
     slow: bool,
     /// Finds words in it, while its bar is open.
     finder: Option<(Entity<Finder>, Subscription)>,
+    /// Has what its reader comes to next get ready.
+    pub(super) ahead: Ahead,
     _hears: [Subscription; 3],
     _waits: Task<()>,
     _days: Task<()>,
@@ -152,6 +156,7 @@ impl MessageList {
             look: cx.look(),
             slow: false,
             finder: None,
+            ahead: Ahead::default(),
             _hears: hears,
             _waits: waits,
             _days: days,
@@ -169,7 +174,6 @@ impl MessageList {
         &self.id
     }
 
-    #[cfg(test)]
     pub fn handle(&self) -> &Handle {
         &self.handle
     }
@@ -426,6 +430,7 @@ impl Render for MessageList {
             return self.waits(error, cx);
         }
         let live = chat.running().is_some();
+        self.look_ahead(window, cx);
         let finder = self.finder.as_ref().map(|(finder, _)| finder.clone());
         let shown = Shown {
             today: Some(self.today),

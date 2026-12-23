@@ -75,6 +75,7 @@ fn play_button(
     let state = sound.read(cx);
     let (plays, reads, name) = (state.plays(), state.is_reading(), state.name().clone());
     let held = Held::new(id, None, true, window, cx);
+    sound.update(cx, |sound, cx| sound.point(held.hovered(), cx));
     let (background, color) = match held.hovered() {
         true => (look.accent_hover, look.text),
         false => (look.accent, look.accent_fg),

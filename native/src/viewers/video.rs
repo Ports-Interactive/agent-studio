@@ -13,7 +13,7 @@ use crate::{
     format,
     look::HasLook,
     motion::fading,
-    ui::{Held, TextStyles, Touchable, icon, ringed},
+    ui::{Held, TextStyles, Touchable, icon, measured, ringed},
     web::{Content, Lent, PageEvent, Phase, Source, WebPage, file_address, web_view},
 };
 use gpui_kit::{
@@ -21,6 +21,7 @@ use gpui_kit::{
     SharedString, Size, Styled, Window, base, div, prelude::*, px, size,
 };
 use serde_json::{Value, json};
+use std::cell::Cell;
 
 /// What a video tells the viewer that shows it: Escape was pressed in its player.
 pub struct Escaped;
@@ -88,6 +89,24 @@ impl Video {
             let address = file_address(&id.run, id.index as usize, &id.tool);
             self.open(address, cx);
         }
+    }
+
+    pub fn is_on_screen(&self, cx: &App) -> bool {
+        let page = self.page.as_ref();
+        page.is_some_and(|page| page.read(cx).is_on_screen())
+    }
+
+    /// Its reader is near: it stands at its first picture when they come to it, and plays at once.
+    /// Answers whether it does, unless it is on screen by now.
+    pub fn get_ready(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.near(cx);
+        let Some(page) = self.page.clone() else {
+            return false;
+        };
+        let width = px(WIDE.get());
+        let height = room_height(self.size(), window.viewport_size().height)(width);
+        let (room, under) = (size(width, height), cx.look().viewer_scrim);
+        page.update(cx, |page, cx| page.get_ready(room, under, window, cx))
     }
 
     fn open(&mut self, url: String, cx: &mut Context<Self>) {
@@ -301,6 +320,11 @@ fn start(
     ringed(button, &held, height / 2.)
 }
 
+thread_local! {
+    /// How wide the last video of a chat stood there, as the next one will.
+    static WIDE: Cell<f32> = const { Cell::new(768.) };
+}
+
 /// How high a video's room in the chat is for its width, by its picture's shape.
 fn room_height(picture: Option<(u32, u32)>, view: Pixels) -> impl Fn(Pixels) -> Pixels {
     let aspect = picture.map_or(16. / 9., |(width, height)| width as f32 / height as f32);
@@ -317,8 +341,13 @@ pub fn card(
     let look = cx.look();
     let state = video.read(cx);
     let id = state.kept.element("video");
+    let place = format!("video-picture/{}", state.kept.key());
     let (name, detail, large) = (state.name().clone(), state.detail(), state.large);
     let height = room_height(state.size(), window.viewport_size().height);
+    let height = move |width: Pixels| {
+        WIDE.set(width.as_f32());
+        height(width)
+    };
     let shows = match large {
         // The viewer has it: its place stays, so that nothing moves.
         true => div()
@@ -329,7 +358,7 @@ pub fn card(
         false => player(video, look.radius_xs, window, cx),
     };
     file_card(id, "film", name, detail, expand)
-        .child(shaped(height, shows))
+        .child(measured(place, shaped(height, shows)))
         .into_any_element()
 }
 

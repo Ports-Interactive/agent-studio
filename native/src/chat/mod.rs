@@ -10,6 +10,7 @@
 //! The pieces of a message are made again once it changes (`Message::changes`), its work says so
 //! (`work::generation`), or something in the column was pressed. An area whose pieces come and go
 //! otherwise calls `changed`.
+mod ahead;
 mod answer;
 mod banners;
 mod bubble;

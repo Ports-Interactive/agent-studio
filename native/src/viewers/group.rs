@@ -91,6 +91,42 @@ pub fn sets(of: &Of, cx: &mut App) -> Vec<Rc<Set>> {
     sets
 }
 
+/// Has the videos and sounds of a message play at once when its reader comes to them, `most` of those
+/// not on screen: the nearest to one that is, or else from the end of a message `above` the view and
+/// from the beginning of another. Answers how many do. It costs a view of the browser each.
+pub fn get_ready(of: &Of, above: bool, most: usize, window: &mut Window, cx: &mut App) -> usize {
+    let sets = sets(of, cx);
+    let runs = sets.iter().flat_map(|set| &set.runs);
+    let played = runs.filter_map(|run| match run {
+        Run::One(FileKind::Video | FileKind::Audio, shown) => File::of(of, shown, Stands::Over, cx),
+        _ => None,
+    });
+    let played: Vec<_> = played.collect();
+    let on_screen = played.iter().enumerate().filter(|(_, file)| match file {
+        File::Video(video) => video.read(cx).is_on_screen(cx),
+        File::Sound(sound) => sound.read(cx).is_on_screen(cx),
+        _ => false,
+    });
+    let on_screen: Vec<_> = on_screen.map(|(at, _)| at).collect();
+    let mut order: Vec<_> = (0..played.len()).collect();
+    if above {
+        order.reverse();
+    }
+    order.sort_by_key(|at| on_screen.iter().map(|shown| shown.abs_diff(*at)).min());
+    let mut ready = 0;
+    for at in order {
+        if ready == most {
+            break;
+        }
+        ready += usize::from(match &played[at] {
+            File::Video(video) => video.update(cx, |video, cx| video.get_ready(window, cx)),
+            File::Sound(sound) => sound.update(cx, |sound, cx| sound.get_ready(window, cx)),
+            _ => false,
+        });
+    }
+    ready
+}
+
 /// The pieces of the files that stand together from the group `id` on: none for a group that stands
 /// with one before it.
 pub fn pieces(of: &Of, id: &str, cx: &mut App) -> Vec<Piece> {

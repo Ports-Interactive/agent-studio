@@ -8,8 +8,8 @@ use crate::{
     look::{HasLook, Tokens},
     model::{Chat, HasModel, Place},
     ui::{
-        Button, Hinted, TabStyle, TextStyles, fit_grid, flow, icon, measured, quiet_button, report,
-        report_part, report_room, spoken, tabs,
+        Button, Hinted, TabStyle, TextStyles, fit_grid, flow, icon, made_of, measured,
+        quiet_button, report, report_room, report_slides, spoken, tabs,
     },
     usage::{
         figures::{Figures, middling},
@@ -18,7 +18,8 @@ use crate::{
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, ElementId, Entity, FocusHandle,
-    IntoElement, ParentElement, Render, ScrollHandle, SharedString, Styled, Task, Window, div, px,
+    IntoElement, ParentElement, Pixels, Render, ScrollHandle, SharedString, Styled, Task, Window,
+    div, px,
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -454,30 +455,90 @@ impl Render for TimeWindow {
             return dialog.child(reading);
         };
         let room = report_room(MOST[0], &self.scroll, window, cx);
-        let mut sections = vec![("total", Some(self.hero(&shown, window, cx)))];
-        let line = shown.timeline.is_some().then(|| {
-            let line = timeline(self.of_scope("ribbon"), shown.clone());
-            parts::card("chart-no-axes-gantt", "Timeline", cx)
-                .child(line)
-                .into_any_element()
-        });
-        sections.push(("timeline", line));
-        sections.push(("replies", self.responses(&shown, window, cx)));
-        sections.push(("steps", self.steps(&shown, window, cx)));
-        sections.push(("agents", self.agents(&shown, window, cx)));
-        sections.push(("kinds", self.kinds(&shown, window, cx)));
-        sections.push(("commands", self.commands(&shown, window, cx)));
-        sections.push(("calls", self.calls(&shown, room, window, cx)));
+        let mut all: Vec<_> = self.all.iter().collect();
+        all.sort_unstable();
+        let of = made_of((
+            Rc::as_ptr(&shown).addr(),
+            self.whole.as_ref().map(|whole| Rc::as_ptr(whole).addr()),
+            (&self.scope, self.by_notes),
+            all,
+        ));
         let mut children = Vec::new();
-        for (name, section) in sections {
-            let Some(section) = section else {
+        for name in SECTIONS {
+            if !self.has(name, &shown) {
                 continue;
-            };
-            let id = ElementId::from(self.of_scope(name));
+            }
             // Each fades in as its scope shows.
-            let part = report_part(id, measured(format!("part/{name}"), section), window, cx);
-            children.push(part);
+            let id = ElementId::from(self.of_scope(name));
+            let shown = shown.clone();
+            let draw = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                this.section(name, &shown, room, window, cx)
+            };
+            let of = (of, self.is_long(name));
+            children.push(report_slides(id, room, of, draw, window, cx));
         }
         dialog.children(children)
+    }
+}
+
+/// What the window tells, one under another.
+const SECTIONS: [&str; 8] = [
+    "total", "timeline", "replies", "steps", "agents", "kinds", "commands", "calls",
+];
+
+impl TimeWindow {
+    /// Whether there is anything of a section to show.
+    fn has(&self, name: &str, report: &Report) -> bool {
+        match name {
+            "timeline" => report.timeline.is_some(),
+            "replies" => self.is_whole() && report.list.len() > 1,
+            "steps" => !report.steps.is_empty() || !report.notes.is_empty(),
+            "agents" => !report.agents.is_empty(),
+            "kinds" => !report.parts.is_empty(),
+            "commands" => !report.commands.is_empty(),
+            "calls" => !report.ran.is_empty() || !report.written.is_empty(),
+            _ => true,
+        }
+    }
+
+    /// Whether a section shows all of a long list, of which it makes only the rows in sight: it cannot
+    /// be moved as it was drawn.
+    fn is_long(&self, name: &str) -> bool {
+        let lists: &[&str] = match name {
+            "steps" => &["plan", "notes"],
+            "calls" => &["ran", "written"],
+            "replies" => &["replies"],
+            "agents" => &["agents"],
+            "commands" => &["commands"],
+            _ => &[],
+        };
+        let mut lists = lists.iter();
+        lists.any(|list| self.all.contains(&self.of_scope(list)))
+    }
+
+    fn section(
+        &mut self,
+        name: &'static str,
+        shown: &Rc<Report>,
+        room: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let section = match name {
+            "timeline" => {
+                let line = timeline(self.of_scope("ribbon"), shown.clone());
+                let card = parts::card("chart-no-axes-gantt", "Timeline", cx);
+                Some(card.child(line).into_any_element())
+            }
+            "replies" => self.responses(shown, window, cx),
+            "steps" => self.steps(shown, window, cx),
+            "agents" => self.agents(shown, window, cx),
+            "kinds" => self.kinds(shown, window, cx),
+            "commands" => self.commands(shown, window, cx),
+            "calls" => self.calls(shown, room, window, cx),
+            _ => Some(self.hero(shown, window, cx)),
+        };
+        let section = section.unwrap_or_else(|| div().into_any_element());
+        measured(format!("part/{name}"), section).into_any_element()
     }
 }

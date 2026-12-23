@@ -73,24 +73,24 @@ pub fn kept(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    kept_but_for(name, id, width, (made_of(of), None), draw, window, cx)
+    kept_but_for(name, id, width, (made_of(of), &[]), draw, window, cx)
 }
 
-/// As `kept`, though not drawn again as the entity of `of` changes, whose number tells as much of it
+/// As `kept`, though not drawn again as the entities of `of` change, whose number tells as much of them
 /// as the part shows.
 pub fn kept_but_for(
     name: &'static str,
     id: impl Into<ElementId>,
     width: Pixels,
-    (of, but_for): (u64, Option<EntityId>),
+    (of, but_for): (u64, &[EntityId]),
     draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let (id, draw): (ElementId, Draw) = (id.into(), Rc::new(draw));
     let part = part(name, &id, draw, window, cx);
-    let part = part.kept(width, of).named(id).but_for(but_for);
-    part.into_any_element()
+    let part = part.kept(width, of).named(id);
+    part.but_for(but_for.iter().copied()).into_any_element()
 }
 
 /// As `kept`, for a part of a page that scrolls: it is moved as it was drawn, at no more than the
@@ -108,8 +108,7 @@ pub fn sliding(
     sliding_but_for(name, id, width, (made_of(of), &[]), draw, window, cx)
 }
 
-/// As `sliding`, though not drawn again as the entities of `of` change, whose number tells as much of
-/// them as the part shows.
+/// As `sliding`, though not drawn again as the entities of `of` change (`kept_but_for`).
 pub fn sliding_but_for(
     name: &'static str,
     id: impl Into<ElementId>,

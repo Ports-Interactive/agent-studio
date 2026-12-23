@@ -18,8 +18,8 @@ use crate::{
     format::Millis,
     look::{HasLook, Tokens},
     ui::{
-        Held, Hinted, Touchable, fit_grid, flow, icon, long_column, measured, part, quiet_button,
-        report_part, ringed,
+        Held, Hinted, Touchable, fit_grid, flow, icon, long_column, made_of, measured, part,
+        quiet_button, report_slides, ringed,
     },
 };
 use gpui_kit::{
@@ -104,19 +104,32 @@ impl ReservationsWindow {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut sections = Vec::new();
-        let mut add =
-            |id: &'static str, section: Stateful<Div>, window: &mut Window, cx: &mut App| {
-                sections.push(report_part(id, measured(id, section), window, cx));
+        let of = made_of((Rc::as_ptr(&self.history).addr(), self.read_at));
+        type Draws = fn(
+            &ReservationsWindow,
+            Pixels,
+            &Window,
+            &mut Context<ReservationsWindow>,
+        ) -> Stateful<Div>;
+        let mut add = |id: &'static str, list: Option<List>, draws: Draws| {
+            let long = list.is_some_and(|list| self.all.contains(&list));
+            let draw = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                measured(id, draws(this, inside, window, cx)).into_any_element()
             };
+            sections.push(report_slides(id, inside, (of, long), draw, window, cx));
+        };
         if !self.history.records.is_empty() {
-            let together = self.together(inside, cx);
-            add("together", together, window, cx);
-            let records = self.records(window, cx);
-            add("history", records.id("history"), window, cx);
+            add("together", None, |this, inside, _, cx| {
+                this.together(inside, cx)
+            });
+            add("history", Some(List::Records), |this, _, window, cx| {
+                this.records(window, cx).id("history")
+            });
         }
         if !self.history.turns.is_empty() {
-            let turns = self.turn_records(cx);
-            add("turns", turns.id("turns"), window, cx);
+            add("turns", Some(List::Turns), |this, _, _, cx| {
+                this.turn_records(cx).id("turns")
+            });
         }
         sections
     }

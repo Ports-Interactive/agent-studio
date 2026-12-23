@@ -122,7 +122,8 @@ pub use on_line::{code_on_line, on_line};
 pub use picker::{Choice, Picker, picker};
 pub use popover::{Popover, Room, popover, popover_surface};
 pub use report::{
-    QuietButton, Report, quiet_button, report, report_part, report_room, report_width,
+    QuietButton, Report, quiet_button, report, report_part, report_room, report_slides,
+    report_width,
 };
 pub(crate) use ring::outline_length;
 pub use ring::{Ringed, ringed, shows_focus};

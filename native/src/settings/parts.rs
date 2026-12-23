@@ -1,7 +1,7 @@
 //! What the cards share: what they say, how they lay out what they set, and what they wait for.
 use crate::{
     look::HasLook,
-    model::HasModel,
+    model::{HasModel, Told},
     ui::{TextStyles, card_text, measured},
 };
 use gpui_kit::{
@@ -104,6 +104,21 @@ pub(super) fn field(
         Some(most) => field.max_w(most),
         None => field,
     }
+}
+
+/// Has a card do `then` as the workspace's settings change, and not as its chats do, which is all the
+/// time.
+pub(super) fn follow_settings<T: 'static>(
+    cx: &mut Context<T>,
+    then: impl Fn(&mut T, &mut Context<T>) + 'static,
+) {
+    let workspace = cx.model().workspace.clone();
+    cx.subscribe(&workspace, move |card, _, told, cx| {
+        if matches!(told, Told::Settings | Told::Opened) {
+            then(card, cx);
+        }
+    })
+    .detach();
 }
 
 /// Waits for `work` and hands the card what it came to.

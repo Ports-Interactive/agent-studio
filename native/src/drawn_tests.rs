@@ -3,8 +3,10 @@
 //! on a busy computer. scripts/native-speed.mjs tells the time.
 use crate::{
     format,
+    identity::VERSION,
     look::{self, HasLook},
     model::{HasModel, Model, Place, Reading, staged::Staged},
+    settings::Played,
     shell::Shell,
     testing::{place, settle, shapes, stage},
     ui::{self, Button, Measures, drawn, icon, kept, measured, scroll_box, sliding, spinner},
@@ -75,26 +77,9 @@ fn open(cx: &mut TestAppContext) -> (Staged, &mut VisualTestContext) {
         "accounts": { "statuses": { "mine": { "id": "claude", "installed": true,
             "version": "2.1.400", "auth": "ready", "detail": "Signed in", "location": "Windows" } } },
         "conversations": chats,
+        "answers": { "live_runs": [{ "runId": "run", "conversationId": "c0" }] },
     });
-    let staged = cx.update(|cx| {
-        look::init(&BTreeMap::new(), None, cx);
-        ui::init(cx);
-        cx.set_global(Measures::default());
-        let staged = Model::stage(workspace, format::parse(NOW).unwrap(), cx);
-        staged.answers("live_runs", |_| {
-            Ok(json!([{ "runId": "run", "conversationId": "c0" }]))
-        });
-        let nav = cx.model().nav.clone();
-        nav.update(cx, |nav, cx| nav.go(Place::Chat("c0".into()), cx));
-        staged
-    });
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        let shell = cx.new(|cx| Shell::new(window, cx));
-        Root::new(shell, window, cx)
-    });
-    cx.simulate_resize(size(px(1380.), px(900.)));
-    cx.update(|window, _| window.activate_window());
-    settle(cx);
+    let (staged, cx) = over(workspace, Place::Chat("c0".into()), cx);
     let whole = cx.update(|_, cx| {
         let chat = cx.model().workspace.read(cx).held("c0").unwrap();
         chat.read(cx).reading == Reading::Whole
@@ -104,6 +89,121 @@ fn open(cx: &mut TestAppContext) -> (Staged, &mut VisualTestContext) {
     frames(cx);
     drawn();
     (staged, cx)
+}
+
+/// The whole window over `workspace`, showing `place`.
+fn over(
+    workspace: Value,
+    place: Place,
+    cx: &mut TestAppContext,
+) -> (Staged, &mut VisualTestContext) {
+    format::set_locale("en-US");
+    let staged = cx.update(|cx| {
+        look::init(&BTreeMap::new(), None, cx);
+        ui::init(cx);
+        cx.set_global(Measures::default());
+        Played::stand_in(&workspace["answers"], cx);
+        let staged = Model::stage(workspace, format::parse(NOW).unwrap(), cx);
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, cx| nav.go(place, cx));
+        staged
+    });
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let shell = cx.new(|cx| Shell::new(window, cx));
+        Root::new(shell, window, cx)
+    });
+    cx.simulate_resize(size(px(1380.), px(900.)));
+    cx.update(|window, _| window.activate_window());
+    settle(cx);
+    (staged, cx)
+}
+
+/// Turns the wheel at the side of a page, where nothing answers the pointer, a frame after another as
+/// it glides, and answers what those frames drew.
+fn scrolled(by: f32, cx: &mut VisualTestContext) -> BTreeMap<String, usize> {
+    let beside = point(px(256.), px(500.));
+    cx.simulate_mouse_move(beside, None, Modifiers::default());
+    frames(cx);
+    drawn();
+    for _ in 0..12 {
+        cx.simulate_event(ScrollEvent {
+            position: beside,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
+            ..ScrollEvent::default()
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+    }
+    counts()
+}
+
+/// A page that scrolls moves its parts as they were drawn, whatever shows on it.
+#[gpui_kit::test]
+fn scrolling_a_page_draws_none_of_its_parts(cx: &mut TestAppContext) {
+    let full = concat!(env!("CARGO_MANIFEST_DIR"), "/pictures/workspaces/full.json");
+    let full = std::fs::read_to_string(full)
+        .unwrap()
+        .replace("$version", VERSION);
+    let (_, cx) = over(serde_json::from_str(&full).unwrap(), Place::Connections, cx);
+    let pages = [
+        (Place::Connections, "connections"),
+        (Place::Settings, "settings"),
+        (Place::Costs, "costs"),
+    ];
+    for (page, holds) in pages {
+        cx.update(|_, cx| {
+            let nav = cx.model().nav.clone();
+            nav.update(cx, |nav, cx| nav.go(page.clone(), cx));
+        });
+        settle(cx);
+        frames(cx);
+        // Never as far as an end, where it would come to rest and be drawn anew.
+        for by in [31., -29., 23.] {
+            let mut drew = scrolled(by, cx);
+            // The sample of Settings lies on whole pixels from where it begins to stay in sight.
+            let sample = drew.remove("appearance/sample").unwrap_or(0);
+            assert!(sample <= 1, "it was drawn {sample} times");
+            // The page itself, around its parts.
+            assert!(drew[holds] >= 10, "{page:?} by {by}: {drew:?}");
+            let around = |name: &str| name == holds || AROUND.contains(&name);
+            let parts: Vec<_> = drew.keys().filter(|name| !around(name)).collect();
+            assert!(parts.is_empty(), "{page:?} by {by}: {drew:?}");
+        }
+    }
+}
+
+/// What an account's usage says draws that account anew, and none of the others beside it.
+#[gpui_kit::test]
+fn a_reading_draws_its_account_alone(cx: &mut TestAppContext) {
+    let full = concat!(env!("CARGO_MANIFEST_DIR"), "/pictures/workspaces/full.json");
+    let full = std::fs::read_to_string(full)
+        .unwrap()
+        .replace("$version", VERSION);
+    let (_, cx) = over(serde_json::from_str(&full).unwrap(), Place::Connections, cx);
+    frames(cx);
+    drawn();
+    cx.update(|_, cx| {
+        let accounts = cx.model().accounts.clone();
+        accounts.update(cx, |accounts, cx| {
+            let status = accounts.status("connection-3", cx).cloned().unwrap();
+            accounts.learn(&"connection-3".into(), status, cx);
+        });
+    });
+    cx.run_until_parked();
+    let drew = counts();
+    assert_eq!(drew.get("connections/account"), Some(&1), "{drew:?}");
+    // What its agent's accounts used together may be another with it.
+    assert_eq!(drew.get("connections/agent"), Some(&1), "{drew:?}");
+    // A chat that changes is no news here.
+    cx.update(|_, cx| {
+        let workspace = cx.model().workspace.clone();
+        workspace.update(cx, |_, cx| cx.notify());
+    });
+    cx.run_until_parked();
+    let drew = counts();
+    let page = drew.keys().filter(|name| name.starts_with("connections/"));
+    assert_eq!(page.count(), 0, "{drew:?}");
 }
 
 /// Lets the window draw what asks for it.

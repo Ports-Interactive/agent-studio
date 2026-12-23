@@ -405,7 +405,7 @@ pub(super) fn row_content(
         "row",
         row_id(&piece.key),
         width,
-        (made_of((piece.made, told, &found)), chat),
+        (made_of((piece.made, told, &found)), chat.as_slice()),
         move |window, cx| draw(window, cx),
         window,
         cx,

@@ -1,6 +1,6 @@
 //! NewChatSettings.svelte: whether new chats start on the account of their agent that used the least,
 //! and between which accounts on each computer (src/lib/account-balance.ts).
-use super::parts::{alert, checkbox_line, heading, keep, then};
+use super::parts::{alert, checkbox_line, follow_settings, heading, keep, then};
 use crate::{
     look::{HasLook, mix},
     model::{
@@ -47,8 +47,7 @@ impl NewChats {
     pub(super) fn new(window: &mut Window, cx: &mut App) -> Entity<Self> {
         let model = cx.model().clone();
         cx.new(|cx| {
-            cx.observe(&model.workspace, |card: &mut Self, _, cx| card.changed(cx))
-                .detach();
+            follow_settings(cx, Self::changed);
             cx.observe(&model.accounts, |card: &mut Self, _, cx| card.changed(cx))
                 .detach();
             cx.observe_window_activation(window, |card: &mut Self, window, cx| {

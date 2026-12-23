@@ -1,7 +1,7 @@
 //! AutoCompactSettings.svelte and AutoCompactPicker.svelte: the size from which chats compact by
 //! themselves, for new chats of each agent on every device of the workspace, and, with the picker
 //! alone, for one chat (src/lib/auto-compact-defaults.ts).
-use super::parts::{alert, field as labelled, keep, then};
+use super::parts::{alert, field as labelled, follow_settings, keep, then};
 use crate::{
     format,
     look::HasLook,
@@ -192,9 +192,8 @@ pub(super) struct AutoCompact {
 
 impl AutoCompact {
     pub(super) fn new(cx: &mut App) -> Entity<Self> {
-        let workspace = cx.model().workspace.clone();
         cx.new(|cx| {
-            cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
+            follow_settings(cx, |_, cx| cx.notify());
             Self {
                 busy: false,
                 error: None,

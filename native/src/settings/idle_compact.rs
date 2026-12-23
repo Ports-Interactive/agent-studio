@@ -1,6 +1,6 @@
 //! IdleCompactSettings.svelte: from which context an idle Claude chat this computer runs compacts before
 //! its prompt cache expires (src/lib/idle-compact.ts, the core's sends/idle.rs), or never.
-use super::parts::{alert, field, keep, then};
+use super::parts::{alert, field, follow_settings, keep, then};
 use crate::{
     format,
     look::HasLook,
@@ -40,9 +40,8 @@ fn choices(tokens: Option<u64>) -> Vec<Choice> {
 
 impl IdleCompact {
     pub(super) fn new(cx: &mut App) -> Entity<Self> {
-        let workspace = cx.model().workspace.clone();
         cx.new(|cx| {
-            cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
+            follow_settings(cx, |_, cx| cx.notify());
             Self {
                 busy: false,
                 error: None,

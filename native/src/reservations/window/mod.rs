@@ -11,11 +11,14 @@ use crate::{
     format::{self, Look, Millis},
     look::HasLook,
     model::{HasModel, reservations::Reservations},
-    ui::{Button, TextStyles, icon, quiet_button, report, report_part, report_width, spoken},
+    ui::{
+        Button, TextStyles, icon, made_of, quiet_button, report, report_part, report_slides,
+        report_width, spoken,
+    },
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Div, Entity, FocusHandle, IntoElement, ParentElement, Render,
-    ScrollHandle, SharedString, Styled, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, FocusHandle, IntoElement,
+    ParentElement, Render, ScrollHandle, SharedString, Styled, Window, div, px,
 };
 use serde_json::{json, value::RawValue};
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
@@ -231,6 +234,14 @@ impl ReservationsWindow {
     }
 }
 
+/// Sections of the window one under another, as far apart as in it.
+fn in_a_column(sections: Vec<AnyElement>) -> AnyElement {
+    let sections = sections.into_iter();
+    let sections = sections.map(|section| div().flex_none().child(section));
+    let column = div().flex().flex_col().gap(px(14.));
+    column.children(sections).into_any_element()
+}
+
 impl Render for ReservationsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = cx.look();
@@ -238,9 +249,28 @@ impl Render for ReservationsWindow {
         let scroll = self.scrolls[usize::from(shown.is_some())].clone();
         let inside = report_width(&scroll, window, cx);
         let sections = match &shown {
-            Some((_, record)) => self.record(record, inside, window, cx),
+            Some((_, record)) => {
+                let (key, record) = (record.key(), record.clone());
+                let of = made_of((Rc::as_ptr(&self.history).addr(), &key));
+                let draw = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    in_a_column(this.record(&record, inside, window, cx))
+                };
+                let id = ElementId::from((ElementId::from("record"), key));
+                vec![report_slides(id, inside, (of, false), draw, window, cx)]
+            }
             None => {
-                let mut sections = self.live(window, cx);
+                let now = cx.model().reservations.read(cx).now().clone();
+                let any = !now.reservations.is_empty()
+                    || !now.turns.is_empty()
+                    || !now.trains.is_empty()
+                    || self.builds(&now, cx).is_some();
+                let live = any.then(|| {
+                    let draw = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                        in_a_column(this.live(window, cx))
+                    };
+                    report_slides("live", inside, (0, false), draw, window, cx)
+                });
+                let mut sections: Vec<AnyElement> = live.into_iter().collect();
                 sections.extend(self.past(inside, window, cx));
                 sections.extend(self.says(cx).map(|says| {
                     let says = spoken("nothing", says)

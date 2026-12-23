@@ -425,7 +425,7 @@ impl ReservationsWindow {
             .children(self.entries(&id, next, queued, cx))
     }
 
-    fn builds(&self, now: &Snapshot, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn builds(&self, now: &Snapshot, cx: &mut Context<Self>) -> Option<Div> {
         let look = cx.look();
         let id = ElementId::from("builds");
         let mut running: Vec<Entry> = now

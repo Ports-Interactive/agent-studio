@@ -24,14 +24,18 @@ use crate::{
         appearance::{Appearance as Kept, Preference},
         themes::{PRESETS, Theme, ThemeLook},
     },
-    ui::{Button, Kind, Segment, TextStyles, card, container_width, measured, segmented},
+    model::HasModel,
+    ui::{
+        Button, Kind, Segment, TextStyles, card, container_width, measured, segmented,
+        sliding_but_for,
+    },
 };
 use colors::Name;
 use fonts::Fonts;
 use gpui_kit::{
-    App, AppContext as _, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, Render, Role, SharedString, Stateful, StatefulInteractiveElement, Styled, Task,
-    Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, InteractiveElement,
+    IntoElement, ParentElement, Pixels, Render, Role, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Task, Window, div, prelude::*, px,
 };
 use import::Import;
 use std::{collections::HashMap, rc::Rc};
@@ -248,45 +252,81 @@ fn reset(
     vec![div().ml_auto().child(button).into_any_element()]
 }
 
+impl Appearance {
+    /// A part of the card, `width` wide, which is moved as it was drawn while the page scrolls: all of
+    /// it cannot be, since the sample stays in sight.
+    fn part(
+        name: &'static str,
+        width: Pixels,
+        draw: impl Fn(&mut Self, &mut Window, &mut Context<Self>) -> AnyElement + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (card, model) = (cx.entity(), cx.model());
+        // The look is this device's, and nothing here a chat's or an account's.
+        let but_for = [
+            model.workspace.entity_id(),
+            model.accounts.entity_id(),
+            model.next.entity_id(),
+        ];
+        let draw = move |window: &mut Window, cx: &mut App| {
+            card.update(cx, |card, cx| draw(card, window, cx))
+        };
+        sliding_but_for(name, name, width, (0, &but_for), draw, window, cx)
+    }
+}
+
 impl Render for Appearance {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        const APART: f32 = 24.;
         let look = cx.look();
         // The sample stands beside the controls while both have room, and above them otherwise.
         let (wide, measures) = container_width(&"appearance-detail".into(), window, cx);
-        let beside = wide.is_none_or(|wide| wide >= look.text_px(640.));
-        let controls = div()
-            .flex()
-            .flex_col()
-            .gap(px(26.))
-            .min_w(px(0.))
-            .when(beside, |this| this.flex_1())
-            .child(measured("appearance-colors", self.colors(window, cx)))
-            .child(measured("appearance-text", self.text(cx)))
-            .child(measured("appearance-layout", self.layout(cx)));
+        let wide = wide.unwrap_or(look.page_px(680.));
+        let beside = wide >= look.text_px(640.);
+        let half = match beside {
+            true => (wide - px(APART)) / 2.,
+            false => wide,
+        };
+        let choices = |card: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            let preference = div().flex().mt(px(14.)).mb(px(16.));
+            div()
+                .child(preference.child(card.preference(cx)))
+                .child(card.themes(cx))
+                .child(card.import(cx))
+                .into_any_element()
+        };
+        let choices = Self::part("appearance/choices", wide, choices, window, cx);
+        let controls = |card: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(26.))
+                .min_w(px(0.))
+                .child(measured("appearance-colors", card.colors(window, cx)))
+                .child(measured("appearance-text", card.text(cx)))
+                .child(measured("appearance-layout", card.layout(cx)))
+                .into_any_element()
+        };
+        let controls = Self::part("appearance/controls", half, controls, window, cx);
+        let sample = |_: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            appearance_sample(cx).into_any_element()
+        };
+        let sample = Self::part("appearance/sample", half, sample, window, cx);
         let detail = div().relative().flex().pt(px(20.)).child(measures);
         let detail = if beside {
-            let sample = sticky(px(16.), appearance_sample(cx));
-            detail.gap(px(24.)).child(controls).child(sample)
+            let sample = sticky(px(16.), sample);
+            detail.gap(px(APART)).child(controls).child(sample)
         } else {
-            let sample = measured("sample", appearance_sample(cx));
+            let sample = measured("sample", sample);
             detail.flex_col().gap(px(20.)).child(sample).child(controls)
         };
-        card("palette", "Appearance")
-            .child(
-                div()
-                    .flex()
-                    .mt(px(14.))
-                    .mb(px(16.))
-                    .child(self.preference(cx)),
-            )
-            .child(self.themes(cx))
-            .child(self.import(cx))
-            .child(
-                div()
-                    .mt(px(20.))
-                    .border_t_1()
-                    .border_color(look.border)
-                    .child(detail),
-            )
+        card("palette", "Appearance").child(choices).child(
+            div()
+                .mt(px(20.))
+                .border_t_1()
+                .border_color(look.border)
+                .child(detail),
+        )
     }
 }

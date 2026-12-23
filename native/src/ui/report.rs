@@ -4,16 +4,17 @@
 use super::{
     Button, Held, Icon, TextStyles, Touchable, bar_room,
     dialog::{Open, Shown, backdrop},
-    faded, icon, layered, measured, ringed, scroll_box,
+    faded, icon, kept_but_for, layered, measured, ringed, scroll_box, sliding_but_for,
 };
 use crate::{
     look::HasLook,
+    model::HasModel,
     motion::{EASE, entering, fading, moving},
 };
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Edges, ElementId, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Pixels, RenderOnce, ScrollHandle, SharedString, Styled, Window,
-    base, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Edges, ElementId, FocusHandle, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, Pixels, RenderOnce, ScrollHandle, SharedString,
+    Styled, Window, base, div, prelude::*, px,
 };
 use std::rc::Rc;
 
@@ -301,6 +302,38 @@ pub fn report_part(
     let duration = cx.look().duration;
     let shown = entering(&id.into(), duration, window, cx);
     faded(part, shown).into_any_element()
+}
+
+/// As `report_part`, for a part `width` wide that is moved as it was drawn while the report scrolls
+/// (`sliding_but_for`): `view` draws it by `draw`, and again once the number `of` it is another or
+/// anything else it read changes. What the view keeps for itself is told by that number alone. One that
+/// is `long` makes only the rows in sight of a list (`long_column`), and is drawn wherever it is.
+pub fn report_slides<V: 'static>(
+    id: impl Into<ElementId>,
+    width: Pixels,
+    (of, long): (u64, bool),
+    draw: impl Fn(&mut V, &mut Window, &mut Context<V>) -> AnyElement + 'static,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    let (id, view) = (id.into(), cx.entity());
+    let model = cx.model();
+    // What a report shows of these is of another day, or its number says it.
+    let but_for = [
+        view.entity_id(),
+        model.accounts.entity_id(),
+        model.next.entity_id(),
+        model.device.entity_id(),
+    ];
+    let named = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "slides".into());
+    let draw =
+        move |window: &mut Window, cx: &mut App| view.update(cx, |view, cx| draw(view, window, cx));
+    // It is the same part either way, whose controls keep the keyboard as its list gets long.
+    let part = match long {
+        true => kept_but_for("report", named, width, (of, &but_for), draw, window, cx),
+        false => sliding_but_for("report", named, width, (of, &but_for), draw, window, cx),
+    };
+    report_part(id, part, window, cx)
 }
 
 type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;

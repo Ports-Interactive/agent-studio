@@ -17,8 +17,8 @@ use crate::{
     motion::{EASE, fading, moving},
     shell::page_width,
     ui::{
-        Held, Hinted, TextStyles, container_height, container_width, icon, measured, opaque, part,
-        ringed, scroll_box, spoken, spoken_heading,
+        Held, Hinted, TextStyles, container_height, container_width, draws, icon, made_of,
+        measured, opaque, part, ringed, scroll_box, sliding_but_for, spoken, spoken_heading,
     },
     usage::{
         figures::{Figures, line, middling},
@@ -551,6 +551,33 @@ impl CostPage {
         Some(measured("by hour", card).into_any_element())
     }
 
+    /// A part of the report, `width` wide, moved as it was drawn while that scrolls. All it shows is of
+    /// the report as it was worked out, and of the lists that show all they have.
+    fn part(
+        &self,
+        name: &'static str,
+        view: &Rc<View>,
+        width: Pixels,
+        draw: impl Fn(&mut Self, &Rc<View>, &mut Window, &mut Context<Self>) -> AnyElement + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (page, model, view) = (cx.entity(), cx.model().clone(), view.clone());
+        let of = made_of((Rc::as_ptr(&view).addr(), self.whole));
+        let but_for = [
+            page.entity_id(),
+            self.usage.entity_id(),
+            model.workspace.entity_id(),
+            model.accounts.entity_id(),
+            model.next.entity_id(),
+            model.device.entity_id(),
+        ];
+        let draw = move |window: &mut Window, cx: &mut App| {
+            page.update(cx, |page, cx| draw(page, &view, window, cx))
+        };
+        sliding_but_for(name, name, width, (of, &but_for), draw, window, cx)
+    }
+
     /// The report's cards in `width`, under its filters.
     fn cards(
         &self,
@@ -560,29 +587,59 @@ impl CostPage {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let look = cx.look();
-        let tiles = view.tiles.iter().map(|tile| self.tile(tile, window, cx));
-        let tiles: Vec<AnyElement> = tiles.collect();
-        let tiles = grid(width, look.text_px(150.), [px(10.); 2], tiles);
+        let tiles =
+            move |page: &mut Self, view: &Rc<View>, window: &mut Window, cx: &mut Context<Self>| {
+                let tiles = view.tiles.iter().map(|tile| page.tile(tile, window, cx));
+                let tiles: Vec<AnyElement> = tiles.collect();
+                let tiles = grid(width, cx.look().text_px(150.), [px(10.); 2], tiles);
+                let tiles = tiles.id("tiles").role(Role::Group).aria_label("Measure");
+                measured("tiles", tiles).into_any_element()
+            };
+        let tiles = self.part("costs/tiles", view, width, tiles, window, cx);
         let hair = px(look.scale.floor().max(1.) / look.scale);
         let inner = width - (px(16.) + hair) * 2.;
-        let over_time = self.over_time(view, inner, window, cx);
+        let over_time =
+            move |page: &mut Self, view: &Rc<View>, window: &mut Window, cx: &mut Context<Self>| {
+                page.over_time(view, inner, window, cx)
+            };
+        let over_time = self.part("costs/time", view, width, over_time, window, cx);
+        let gap = px(14.);
+        let (pair, wide) = match fits(width, look.text_px(400.), gap, 2) {
+            1 => (div().flex().flex_col().gap(gap), width),
+            _ => {
+                let pair = div().grid().grid_cols(2).items_start().gap(gap);
+                (pair, (width - gap) / 2.)
+            }
+        };
         let lists = Split::BOTH.map(|split| {
-            let list = self.list(view, split, window, cx);
+            let name = match split {
+                Split::Account => "costs/accounts",
+                Split::Model => "costs/models",
+            };
+            let list = move |page: &mut Self,
+                             view: &Rc<View>,
+                             window: &mut Window,
+                             cx: &mut Context<Self>| {
+                page.list(view, split, window, cx).into_any_element()
+            };
+            let list = self.part(name, view, wide, list, window, cx);
             div().min_w(px(0.)).child(list).into_any_element()
         });
-        let gap = px(14.);
-        let pair = match fits(width, look.text_px(400.), gap, 2) {
-            1 => div().flex().flex_col().gap(gap),
-            _ => div().grid().grid_cols(2).items_start().gap(gap),
-        };
+        let hours = view.hours.is_some().then(|| {
+            let hours =
+                move |page: &mut Self, view: &Rc<View>, _: &mut Window, cx: &mut Context<Self>| {
+                    let hours = page.by_hour(view, inner, cx);
+                    hours.unwrap_or_else(|| div().into_any_element())
+                };
+            self.part("costs/hours", view, width, hours, window, cx)
+        });
         let missing = (!view.missing.is_empty())
             .then(|| measured("missing", note(view.missing.clone(), &look)).into_any_element());
-        let tiles = tiles.id("tiles").role(Role::Group).aria_label("Measure");
         let cards = [
-            Some(measured("tiles", tiles).into_any_element()),
+            Some(tiles),
             Some(over_time),
             Some(pair.children(lists).into_any_element()),
-            self.by_hour(view, inner, cx),
+            hours,
             missing,
         ];
         cards.into_iter().flatten().collect()
@@ -601,6 +658,7 @@ fn note(text: impl Into<SharedString>, look: &Tokens) -> Stateful<Div> {
 
 impl Render for CostPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        draws("costs");
         let look = cx.look();
         let id = ElementId::from("costs");
         let (wide, watch) = container_width(&id, window, cx);

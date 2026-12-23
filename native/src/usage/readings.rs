@@ -61,8 +61,7 @@ pub fn reading(provider: Provider, connection: &str, cx: &App) -> Stands {
     let loading = held.loading || first;
     let failed = held.error.is_some() || (!ready && !awaiting);
     let kept = held.value.as_ref().is_some_and(|reading| reading.kept);
-    let expected =
-        state::held(cx).and_then(|usage| usage.read(cx).shown.expected(provider, &connection));
+    let expected = state::expected(provider, &connection, cx);
     Stands {
         reading: pool::Reading {
             connection,

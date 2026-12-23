@@ -224,8 +224,7 @@ fn this_device_keeps_the_readings_for_its_next_start(cx: &mut TestAppContext) {
     assert_eq!(reads(&staged, "one"), 0);
     // An account never read here waits in the places its agent's others showed.
     let expects = cx.update(|cx| {
-        let usage = state(cx);
-        usage.read(cx).shown.expected(Provider::Claude, "two")
+        super::expected(Provider::Claude, &"two".into(), cx)
     });
     assert_eq!(expects.map(|slots| slots.len()), Some(1));
     read(&model, &key("one", ""), cx);

@@ -19,7 +19,7 @@ use super::{
 use crate::{
     format::Millis,
     model::{
-        Clock, Event, HasModel, Model, ReplyTold, Told,
+        Clock, Event, HasModel, Model, Provider, ReplyTold, Told, Workspace,
         accounts::{Reading, UsageKey},
     },
 };
@@ -27,7 +27,9 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, Global, KeystrokeEvent, SharedString, Subscription, Task,
 };
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet},
+    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -148,8 +150,8 @@ pub struct Usage {
     minutes: Option<Task<()>>,
     /// What the reader of the cost report chose.
     pub choices: Choices,
-    /// The kinds of limit each account showed.
-    pub shown: Shown,
+    /// The kinds of limit each account showed, which only its readings change.
+    shown: Rc<RefCell<Shown>>,
     keeping: Option<Task<()>>,
     /// Chats whose title is being made.
     untitled: HashSet<SharedString>,
@@ -157,42 +159,93 @@ pub struct Usage {
     pub open: bool,
     /// Closes them with Escape while they show.
     escape: Option<Subscription>,
-    /// Resets asked for whose outcome is not known, by connection: asked again, each is the same.
-    resets: HashMap<SharedString, String>,
-    ages: Entity<Clock>,
 }
 
-struct State(Entity<Usage>);
+/// What usage holds, and beside it what more shows of than its estimates, which change all the time: a
+/// card that tells the time of a reading is not drawn again for those.
+struct State {
+    usage: Entity<Usage>,
+    /// The workspace it was made for.
+    of: Entity<Workspace>,
+    ages: Entity<Clock>,
+    resets: Entity<Resets>,
+    shown: Rc<RefCell<Shown>>,
+}
 
 impl Global for State {}
+
+/// Resets asked for whose outcome is not known, by connection: asked again, each is the same.
+#[derive(Default)]
+struct Resets(HashMap<SharedString, String>);
 
 /// It, made as it is first asked for.
 pub fn state(cx: &mut App) -> Entity<Usage> {
     held(cx).unwrap_or_else(|| {
         let usage = Usage::new(cx);
-        cx.set_global(State(usage.clone()));
+        let ages = cx.model().clock.read(cx).paced(AGES);
+        let state = State {
+            usage: usage.clone(),
+            of: cx.model().workspace.clone(),
+            ages: cx.new(|_| ages),
+            resets: cx.new(|_| Resets::default()),
+            shown: usage.read(cx).shown.clone(),
+        };
+        cx.set_global(state);
         usage
     })
 }
 
 /// It, where it was made for this model.
 pub fn held(cx: &App) -> Option<Entity<Usage>> {
-    let State(usage) = cx.try_global::<State>()?;
-    let own = usage.read(cx).model.workspace == cx.model().workspace;
-    own.then(|| usage.clone())
+    let state = cx.try_global::<State>()?;
+    (state.of == cx.model().workspace).then(|| state.usage.clone())
 }
 
 /// The time now, for what tells of readings, which age in minutes.
 pub fn now(cx: &mut App) -> Millis {
-    let ages = state(cx).read(cx).ages.clone();
+    state(cx);
+    let ages = cx.global::<State>().ages.clone();
     Clock::read(&ages, cx)
+}
+
+/// The kinds of limit the account `connection` showed here last, where that is known. They change with
+/// its readings alone, by which whoever shows it is told.
+pub fn expected(provider: Provider, connection: &SharedString, cx: &App) -> Option<Vec<Slot>> {
+    held(cx)?;
+    let shown = cx.try_global::<State>()?.shown.borrow();
+    shown.expected(provider, connection)
+}
+
+fn resets(cx: &mut App) -> Entity<Resets> {
+    state(cx);
+    cx.global::<State>().resets.clone()
+}
+
+/// What names the reset of an account that is under way or is asked for now.
+pub fn attempt(connection: &SharedString, cx: &mut App) -> String {
+    resets(cx).update(cx, |Resets(asked), cx| {
+        cx.notify();
+        let attempt = asked.entry(connection.clone());
+        let new = || crate::model::new_id().to_string();
+        attempt.or_insert_with(new).clone()
+    })
+}
+
+pub fn has_attempt(connection: &str, cx: &mut App) -> bool {
+    resets(cx).read(cx).0.contains_key(connection)
+}
+
+/// The outcome of an account's reset is known.
+pub fn settled(connection: &str, cx: &mut App) {
+    resets(cx).update(cx, |Resets(asked), cx| {
+        asked.remove(connection);
+        cx.notify();
+    });
 }
 
 impl Usage {
     fn new(cx: &mut App) -> Entity<Self> {
         let model = cx.model().clone();
-        let ages = model.clock.read(cx).paced(AGES);
-        let ages = cx.new(|_| ages);
         cx.new(|cx: &mut Context<Self>| {
             cx.subscribe(&model.workspace, |usage, _, told, cx| usage.told(told, cx))
                 .detach();
@@ -214,13 +267,11 @@ impl Usage {
                 reports: 0,
                 minutes: None,
                 choices: Choices::default(),
-                shown: Shown::default(),
+                shown: Rc::default(),
                 keeping: None,
                 untitled: HashSet::new(),
                 open: false,
                 escape: None,
-                resets: HashMap::new(),
-                ages,
                 model,
             };
             if usage.model.workspace.read(cx).is_ready() {
@@ -259,7 +310,7 @@ impl Usage {
     /// The chats can be read: what this device kept stands until each account is read again.
     fn opened(&mut self, cx: &mut Context<Self>) {
         let device = self.model.device.read(cx);
-        self.shown = Shown::read(device.get(kept::SHOWN));
+        self.shown.replace(Shown::read(device.get(kept::SHOWN)));
         let workspace = self.model.workspace.read(cx);
         let kept = kept::readings(device.get(kept::READINGS), &workspace.settings().fleet);
         let untitled = workspace.rows().filter(|row| is_untitled(row));
@@ -294,8 +345,9 @@ impl Usage {
         let limits = visible_limits(Some(&snapshot), shows);
         let limits: Vec<Slot> = limits.iter().map(Slot::of).collect();
         let fleet = &self.model.workspace.read(cx).settings().fleet;
-        if self.shown.remember(key.provider, connection, limits, fleet) {
-            let shown = self.shown.text();
+        let mut shown = self.shown.borrow_mut();
+        if shown.remember(key.provider, connection, limits, fleet) {
+            let shown = shown.text();
             let device = self.model.device.clone();
             device.update(cx, |device, cx| device.set(kept::SHOWN, Some(shown), cx));
         }
@@ -457,23 +509,6 @@ impl Usage {
             })
         });
         cx.notify();
-    }
-
-    /// What names the reset of an account that is under way or is asked for now.
-    pub fn attempt(&mut self, connection: &SharedString) -> String {
-        let attempt = self.resets.entry(connection.clone());
-        attempt
-            .or_insert_with(|| crate::model::new_id().to_string())
-            .clone()
-    }
-
-    pub fn has_attempt(&self, connection: &str) -> bool {
-        self.resets.contains_key(connection)
-    }
-
-    /// The outcome of an account's reset is known.
-    pub fn settled(&mut self, connection: &str) {
-        self.resets.remove(connection);
     }
 
     /// A cost report shows: it is worked out at once, and each minute until it is `closed`.

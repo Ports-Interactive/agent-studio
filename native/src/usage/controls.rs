@@ -165,8 +165,7 @@ impl Controls {
         self.busy = true;
         self.result = None;
         let id = self.whose.connection.clone();
-        let usage = state::state(cx);
-        let attempt = usage.update(cx, |usage, _| usage.attempt(&id));
+        let attempt = state::attempt(&id, cx);
         let input = json!({
             "action": "consumeResetCredit", "idempotencyKey": attempt, "confirmed": true,
         });
@@ -199,7 +198,7 @@ impl Controls {
             _ => return "Reset outcome is unconfirmed. Retry this same attempt.".into(),
         };
         let id = self.whose.connection.clone();
-        state::state(cx).update(cx, |usage, _| usage.settled(&id));
+        state::settled(&id, cx);
         let key = UsageKey {
             provider: self.whose.provider,
             connection: Some(id),
@@ -219,7 +218,7 @@ impl Render for Confirm {
         let look = cx.look();
         let controls = self.0.read(cx);
         let (whose, busy) = (controls.whose.clone(), controls.busy);
-        let retries = state::state(cx).read(cx).has_attempt(&whose.connection);
+        let retries = state::has_attempt(&whose.connection, cx);
         let close = |cx: &mut App| {
             cx.model()
                 .nav
@@ -315,8 +314,7 @@ pub fn controls(
         Controls::new(whose.clone(), login.clone(), cx)
     });
     kept.update(cx, |controls, cx| controls.follow(whose.clone(), login, cx));
-    let retries =
-        state::held(cx).is_some_and(|usage| usage.read(cx).has_attempt(&whose.connection));
+    let retries = state::has_attempt(&whose.connection, cx);
     let shown = kept.read(cx);
     let plan = live.plan_type.filter(|plan| !plan.is_empty());
     let plan = plan.map(|plan| note(format!("Plan: {plan}")));

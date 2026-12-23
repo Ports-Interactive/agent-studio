@@ -1,14 +1,15 @@
+use crate::window::a11y::ViewNodes;
 use crate::{
     AnyElement, AnyEntity, AnyWeakEntity, App, AvailableSpace, Bounds, ContentMask, Context,
     Element, ElementId, Entity, EntityId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, PaintIndex, ParentElement, Pixels, PrepaintStateIndex, Render, RenderOnce, Size,
+    LayoutId, PaintIndex, ParentElement, Pixels, PrepaintStateIndex, Render, RenderOnce, Size, Slide,
     Style, StyleRefinement, Styled, TakenOver, TextStyle, WeakEntity, div, size,
 };
-use crate::window::a11y::ViewNodes;
 use crate::{Empty, Window};
 use anyhow::Result;
 use gpui_util::collections::FxHashSet;
 use refineable::Refineable;
+use smallvec::SmallVec;
 use std::mem;
 use std::{
     any::{TypeId, type_name},
@@ -304,10 +305,12 @@ pub struct ViewElement<V: View> {
     /// Its [`ElementId`], where that is not its entity's.
     name: Option<ElementId>,
     keeps: Option<Keeps>,
-    /// The entity whose changes alone do not have it rendered again.
-    but_for: Option<EntityId>,
+    /// The entities whose changes alone do not have it rendered again.
+    but_for: SmallVec<[EntityId; 2]>,
     /// It stays as it was drawn, whatever it is rendered from.
     stands: bool,
+    /// It is moved as it was drawn where it comes to lie elsewhere.
+    slides: bool,
     #[cfg(feature = "profiler")]
     view_type_name: &'static str,
     #[cfg(debug_assertions)]
@@ -340,8 +343,9 @@ impl<V: View> ViewElement<V> {
             entity_id,
             name: None,
             keeps: None,
-            but_for: None,
+            but_for: SmallVec::new(),
             stands: false,
+            slides: false,
             #[cfg(feature = "profiler")]
             view_type_name,
             view: Some(view),
@@ -371,11 +375,11 @@ impl<V: View> ViewElement<V> {
         self
     }
 
-    /// Keeps the rendered subtree as `entity` changes, which the number given to [`Entity::kept`]
-    /// or [`Entity::cached_while`] tells of as far as it matters to this view: one that changes many
-    /// times a second, of which most views show little.
-    pub fn but_for(mut self, entity: Option<EntityId>) -> Self {
-        self.but_for = entity;
+    /// Keeps the rendered subtree as these `entities` change, which the number given to
+    /// [`Entity::kept`] or [`Entity::cached_while`] tells of as far as they matter to this view:
+    /// ones that change many times a second, of which most views show little.
+    pub fn but_for(mut self, entities: impl IntoIterator<Item = EntityId>) -> Self {
+        self.but_for = entities.into_iter().collect();
         self
     }
 
@@ -386,6 +390,16 @@ impl<V: View> ViewElement<V> {
     /// another size by now.
     pub fn stands(mut self, stands: bool) -> Self {
         self.stands = stands;
+        self
+    }
+
+    /// Moves a view of [`Entity::kept`] as it was drawn where nothing but its place changed, as in
+    /// a page that scrolls, rather than render it at each. It is rendered whole for that, out of
+    /// sight too: one that makes only what is in sight of it must not slide. What it noted of its
+    /// place is out of date until it is rendered again, which is once it came to rest, and as a
+    /// press comes.
+    pub fn slides(mut self) -> Self {
+        self.slides = true;
         self
     }
 
@@ -420,6 +434,11 @@ struct ViewElementState {
     /// It stood while something it was rendered from changed: the views within it, which were not
     /// asked meanwhile, are out of date too.
     missed: bool,
+    /// It was drawn whole, to be moved so.
+    whole: bool,
+    /// It moved since it was drawn, and in this frame by so much, for its paint.
+    slid: bool,
+    slide: Option<Slide>,
 }
 
 impl ViewElementState {
@@ -430,11 +449,20 @@ impl ViewElementState {
     fn taken_over(
         &mut self,
         frame: u64,
-        (measured, prepainted): (&TakenOver<PrepaintStateIndex>, &TakenOver<PrepaintStateIndex>),
+        (measured, prepainted): (
+            &TakenOver<PrepaintStateIndex>,
+            &TakenOver<PrepaintStateIndex>,
+        ),
         told: (Option<&Range<usize>>, Option<&ViewNodes>),
+        slide: Option<&Slide>,
     ) {
         if self.frame + 1 != frame {
             return;
+        }
+        if let Some(slide) = slide {
+            // What clips it is of the view around it, and moves too.
+            self.cache_key.bounds.origin += slide.by;
+            self.cache_key.content_mask.bounds.origin += slide.by;
         }
         let Some(prepaint_range) = prepainted.moves(&self.prepaint_range) else {
             return;
@@ -451,7 +479,6 @@ impl ViewElementState {
         }
     }
 
-
     /// Whether what it drew is of the frame before this one, and still can be drawn from.
     fn can_stand(&self, window: &Window) -> bool {
         !window.is_tiles_stale
@@ -460,13 +487,15 @@ impl ViewElementState {
             && window.a11y.can_retell(self.a11y_nodes.as_ref())
     }
 
-    /// Whether nothing the view was rendered from has changed since, but for the entity it is told
+    /// Whether nothing the view was rendered from has changed since, but for the entities it is told
     /// of otherwise.
-    fn is_current(&self, entity_id: EntityId, but_for: Option<EntityId>, window: &Window) -> bool {
-        let mut changed = window.changed_entities.intersection(&self.accessed_entities);
+    fn is_current(&self, entity_id: EntityId, but_for: &[EntityId], window: &Window) -> bool {
+        let mut changed = window
+            .changed_entities
+            .intersection(&self.accessed_entities);
         self.cache_key.text_style == window.text_style()
             && !window.dirty_views.contains(&entity_id)
-            && changed.all(|entity| Some(*entity) == but_for)
+            && changed.all(|entity| but_for.contains(entity))
             && !window.refreshing
             && (self.of.is_some() || !window.in_cached_view)
             // Its ranges are of the frame before.
@@ -544,7 +573,7 @@ impl<V: View> Element for ViewElement<V> {
             let layout = request_layout_view(
                 entity_id,
                 global_id,
-                (self.keeps.as_ref(), self.but_for),
+                (self.keeps.as_ref(), &self.but_for),
                 window,
                 cx,
                 &mut |window, cx| render_view(view.take().unwrap(), window, cx),
@@ -580,7 +609,8 @@ impl<V: View> Element for ViewElement<V> {
             let prepainted = prepaint_view(
                 entity_id,
                 global_id,
-                (self.keeps.as_ref(), self.but_for, self.stands),
+                (self.keeps.as_ref(), &self.but_for),
+                (self.stands, self.slides),
                 bounds,
                 element,
                 window,
@@ -655,7 +685,7 @@ fn as_wide(width: Pixels, element: AnyElement) -> AnyElement {
 fn request_layout_view(
     entity_id: EntityId,
     global_id: Option<&GlobalElementId>,
-    (keeps, but_for): (Option<&Keeps>, Option<EntityId>),
+    (keeps, but_for): (Option<&Keeps>, &[EntityId]),
     window: &mut Window,
     cx: &mut App,
     render: &mut dyn FnMut(&mut Window, &mut App) -> AnyElement,
@@ -753,7 +783,8 @@ fn request_layout_component(
 fn prepaint_view(
     entity_id: EntityId,
     global_id: Option<&GlobalElementId>,
-    (keeps, but_for, stands): (Option<&Keeps>, Option<EntityId>, bool),
+    (keeps, but_for): (Option<&Keeps>, &[EntityId]),
+    (stands, slides): (bool, bool),
     bounds: Bounds<Pixels>,
     layout: &mut ViewLayout,
     window: &mut Window,
@@ -780,6 +811,8 @@ fn prepaint_view(
             return Some(element);
         }
 
+        // One within another that slides moves with it.
+        let slides = slides && !window.is_sliding();
         window.with_element_state::<ViewElementState, _>(
             global_id.unwrap(),
             |element_state, window| {
@@ -788,12 +821,22 @@ fn prepaint_view(
                 let text_style = window.text_style();
                 let opacity = window.element_opacity();
 
+                // Where it lies elsewhere, how what it drew comes there.
+                let slide = element_state.as_ref().and_then(|state| {
+                    let was = &state.cache_key;
+                    let stays = was.bounds == bounds && was.content_mask == content_mask;
+                    let can = slides && state.whole && was.bounds.size == bounds.size && !stays;
+                    let (from, to) = (was.bounds.origin, bounds.origin);
+                    can.then(|| window.slide(from, to, &state.prepaint_range))?
+                });
+
                 // Opacity is compared by bits so that a NaN opacity still matches itself
                 // and the view keeps using its cache.
                 if laid_out.is_none()
                     && let Some(mut element_state) = element_state
-                    && element_state.cache_key.bounds == bounds
-                    && element_state.cache_key.content_mask == content_mask
+                    && (slide.is_some()
+                        || element_state.cache_key.bounds == bounds
+                            && element_state.cache_key.content_mask == content_mask)
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
                     && element_state.width == width
                     && (stands && element_state.can_stand(window)
@@ -809,7 +852,14 @@ fn prepaint_view(
                         to: measured.start,
                     };
                     let prepaint_start = window.prepaint_index();
-                    window.reuse_prepaint(element_state.prepaint_range.clone());
+                    window.reuse_prepaint(element_state.prepaint_range.clone(), slide.as_ref());
+                    element_state.slid |= slide.is_some();
+                    if element_state.slid {
+                        let in_sight = content_mask.bounds.intersects(&bounds);
+                        window.note_slid(entity_id, slide.is_some(), in_sight);
+                    }
+                    element_state.cache_key.bounds = bounds;
+                    element_state.cache_key.content_mask = content_mask;
                     let told = element_state.a11y_nodes.take();
                     let before = told.as_ref().map(ViewNodes::nodes);
                     element_state.a11y_nodes = window.a11y.retell(told);
@@ -821,8 +871,9 @@ fn prepaint_view(
                     let told = element_state.a11y_nodes.as_ref();
                     window.change_taken_over(&prepainted.from, |within: &mut ViewElementState| {
                         let around = (&laid_out, &prepainted);
-                        within.taken_over(frame, around, (before.as_ref(), told));
+                        within.taken_over(frame, around, (before.as_ref(), told), slide.as_ref());
                     });
+                    element_state.slide = slide;
                     cx.entities
                         .extend_accessed(element_state.accessed_entities.iter().copied());
                     let prepaint_end = window.prepaint_index();
@@ -836,7 +887,7 @@ fn prepaint_view(
                 window.refreshing |= missed;
                 let prepaint_start = window.prepaint_index();
                 let a11y_start = window.a11y.begin_view();
-                let (element, mut accessed_entities) =
+                let (element, mut accessed_entities) = window.sliding(slides, bounds, |window| {
                     cx.detect_accessed_entities(|cx| match laid_out {
                         Some(mut element) => {
                             element.prepaint_at(bounds.origin, window, cx);
@@ -852,7 +903,8 @@ fn prepaint_view(
                             element.prepaint_at(bounds.origin, window, cx);
                             element
                         }
-                    });
+                    })
+                });
                 let mut measured = prepaint_start.clone()..prepaint_start.clone();
                 if let Some((accessed, used)) = layout.apart.take() {
                     accessed_entities.extend(accessed);
@@ -876,6 +928,9 @@ fn prepaint_view(
                         accessed_entities,
                         a11y_nodes,
                         missed: false,
+                        whole: slides,
+                        slid: false,
+                        slide: None,
                         prepaint_range: prepaint_start..prepaint_end,
                         paint_range: PaintIndex::default()..PaintIndex::default(),
                         cache_key: ViewElementCacheKey {
@@ -932,14 +987,17 @@ fn paint_view(
                     // redrawn on the next frame.
                     if let Some(element) = element {
                         let within = mem::replace(&mut window.in_cached_view, true);
-                        let ((), accessed_entities) =
-                            cx.detect_accessed_entities(|cx| element.paint(window, cx));
+                        let (whole, bounds) = (element_state.whole, element_state.cache_key.bounds);
+                        let ((), accessed_entities) = window.sliding(whole, bounds, |window| {
+                            cx.detect_accessed_entities(|cx| element.paint(window, cx))
+                        });
                         element_state.accessed_entities.extend(accessed_entities);
                         window.in_cached_view = within;
                         element_state.cache_key.opacity = opacity;
                     } else {
                         let paint_range = element_state.paint_range.clone();
-                        window.reuse_paint(paint_range.clone());
+                        let slide = element_state.slide.take();
+                        window.reuse_paint(paint_range.clone(), slide.as_ref());
                         let repainted = TakenOver {
                             from: paint_range,
                             to: paint_start.clone(),

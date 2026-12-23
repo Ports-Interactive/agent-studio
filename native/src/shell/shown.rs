@@ -11,7 +11,8 @@ use crate::{
     motion::entering,
     screens, settings, sidebar,
     ui::{
-        Button, error_banner, faded, hairline, icon, layered, measured, notice, spinner, title_bar,
+        Button, bar_room, error_banner, faded, hairline, icon, layered, measured, notice, spinner,
+        title_bar,
     },
     usage, workflows,
 };
@@ -24,10 +25,11 @@ use std::time::Duration;
 /// How long the place before stands at most. What takes longer comes with what says that it loads.
 const STANDS: Duration = Duration::from_millis(250);
 
-/// How wide a page's card is within its edge, for what goes by that before it is laid out.
+/// How wide what scrolls in a page is, beside its scrollbar, for what goes by that before it is laid
+/// out.
 pub fn page_width(window: &Window, cx: &App) -> Pixels {
     let look = cx.look();
-    let around = (px(12.) + hairline(&look)) * 2.;
+    let around = (px(12.) + hairline(&look)) * 2. + bar_room(window);
     window.viewport_size().width - sidebar::width(window, cx) - around
 }
 

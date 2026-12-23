@@ -34,11 +34,11 @@ use crate::{
     look::HasLook,
     model::HasModel,
     shell::page_width,
-    ui::{container_width, draws, measured, scroll_box},
+    ui::{container_width, draws, hairline, measured, scroll_box},
 };
 use gpui_kit::{
-    AnyView, App, AppContext as _, Context, IntoElement, ParentElement, Render, Styled, Window,
-    div, px,
+    AnyView, App, AppContext as _, Context, IntoElement, ParentElement, Pixels, Render, Styled,
+    Window, div, px,
 };
 
 /// Everything the page shows, each card by its name.
@@ -80,20 +80,38 @@ pub fn page(window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|_| Settings { cards }).into()
 }
 
+/// The room at the sides of the cards, of which a narrow window leaves them more.
+fn beside(window: &Window) -> Pixels {
+    px(match window.viewport_size().width.as_f32() {
+        wide if wide <= 650. => 18.,
+        wide if wide <= 1190. => 28.,
+        _ => 40.,
+    })
+}
+
+/// How wide the cards are in a page `wide`.
+fn cards_in(wide: Pixels, window: &Window, cx: &App) -> Pixels {
+    wide.min(cx.look().page_px(800.)) - beside(window) * 2.
+}
+
+/// How wide what a card holds is about to be, before it is laid out.
+fn card_room(window: &Window, cx: &App) -> Pixels {
+    let edge = px(if window.viewport_size().width <= px(650.) {
+        16.
+    } else {
+        20.
+    });
+    let card = cards_in(page_width(window, cx), window, cx);
+    card - (edge + hairline(&cx.look())) * 2.
+}
+
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         draws("settings");
         let look = cx.look();
-        // A narrow window leaves the cards more of its width.
-        let beside = match window.viewport_size().width.as_f32() {
-            wide if wide <= 650. => 18.,
-            wide if wide <= 1190. => 28.,
-            _ => 40.,
-        };
-        let most = look.page_px(800.);
         let (wide, measures) = container_width(&"settings".into(), window, cx);
         let wide = wide.unwrap_or_else(|| page_width(window, cx));
-        let width = wide.min(most) - px(beside * 2.);
+        let width = cards_in(wide, window, cx);
         // Each is moved as it was drawn while the page scrolls, and drawn again as itself or the
         // settings change: the chats beside those do all the time.
         let workspace = cx.model().workspace.clone();
@@ -120,9 +138,9 @@ impl Render for Settings {
             .flex_col()
             .gap(px(14.))
             .w_full()
-            .max_w(most)
+            .max_w(look.page_px(800.))
             .mx_auto()
-            .px(px(beside))
+            .px(beside(window))
             .pt(px(36.))
             .pb(px(32.))
             .children(cards);

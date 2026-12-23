@@ -932,7 +932,9 @@ impl RenderOnce for ScrollBox {
         let last = &mut cx.default_global::<Overflowed>().0;
         let is_new = handle.viewport_bounds().size == gpui_kit::Size::default();
         let shown = [Axis::Horizontal, Axis::Vertical].map(|axis| {
-            let before = || last.get(&self.id).is_some_and(|before| before[at(axis)]);
+            // A page seldom fits, which is what to begin with.
+            let page = self.shows_through && axis == Axis::Vertical;
+            let before = || last.get(&self.id).map_or(page, |before| before[at(axis)]);
             let measured = || match is_new {
                 true => before(),
                 false => overflows(&handle, axis),

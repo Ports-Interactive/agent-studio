@@ -223,9 +223,7 @@ fn this_device_keeps_the_readings_for_its_next_start(cx: &mut TestAppContext) {
     assert_eq!(kept_one.windows[0].used_percent, Some(40.));
     assert_eq!(reads(&staged, "one"), 0);
     // An account never read here waits in the places its agent's others showed.
-    let expects = cx.update(|cx| {
-        super::expected(Provider::Claude, &"two".into(), cx)
-    });
+    let expects = cx.update(|cx| super::expected(Provider::Claude, &"two".into(), cx));
     assert_eq!(expects.map(|slots| slots.len()), Some(1));
     read(&model, &key("one", ""), cx);
     assert!(!usage(&model, cx).kept);

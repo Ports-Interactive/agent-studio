@@ -18,8 +18,8 @@ use crate::{
     ui::{Hinted, TextStyles, container_width, measured, spinner, spoken},
 };
 use gpui_kit::{
-    AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, Role, SharedString, Styled,
-    Window, div, prelude::*, px,
+    AnyElement, App, ElementId, IntoElement, ParentElement, Pixels, RenderOnce, Role, SharedString,
+    Styled, Window, div, prelude::*, px,
 };
 
 /// Below this width, counted in the size of the text around it, the limits stand one under
@@ -31,6 +31,7 @@ const BUDGET: &str = "Remaining share of the full limit available per hour or da
 pub struct AccountUsage {
     connection: SharedString,
     unavailable: Option<SharedString>,
+    about: Option<Pixels>,
 }
 
 /// The usage of the account on `connection`. `unavailable` says why it cannot be read, where it
@@ -39,6 +40,15 @@ pub fn account(connection: SharedString, unavailable: Option<SharedString>) -> A
     AccountUsage {
         connection,
         unavailable: unavailable.filter(|reason| !reason.is_empty()),
+        about: None,
+    }
+}
+
+impl AccountUsage {
+    /// How wide it is about to be, for the first time it is drawn.
+    pub fn about(mut self, wide: Pixels) -> Self {
+        self.about = Some(wide);
+        self
     }
 }
 
@@ -197,7 +207,7 @@ impl RenderOnce for AccountUsage {
             );
 
         let (wide, watch) = container_width(&id, window, cx);
-        let wide = wide.unwrap_or(look.page_px(600.));
+        let wide = wide.or(self.about).unwrap_or(look.page_px(600.));
         let folded = wide <= look.text_md * FOLDS;
         let column = if folded { wide } else { (wide - px(28.)) / 2. };
         let reads = Reads {

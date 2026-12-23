@@ -45,12 +45,7 @@ impl ConnectionsPage {
             let agents = computer.agents.iter();
             let agents = agents.map(|agent| self.agent(computer, agent, at, width, window, cx));
             let agents: Vec<_> = agents.collect();
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .mt(px(16.))
-                .children(agents)
+            div().flex().flex_col().gap(px(12.)).children(agents)
         });
         let whole = div()
             .min_w(px(0.))
@@ -86,11 +81,15 @@ impl ConnectionsPage {
                 troubles.push(format!("{}: {error}", place.name));
             }
         }
-        let empty = computer.environments.is_empty();
+        // The room above its agents is one with the heading's own, which it is only within one part.
+        let below = match computer.environments.is_empty() {
+            true => self.nothing_there(computer, cx).into_any_element(),
+            false => div().mt(px(16.)).into_any_element(),
+        };
         div()
             .child(self.computer_heading(standing, computer, own, at, cx))
             .children(troubles.into_iter().map(|trouble| warning(trouble, cx)))
-            .children(empty.then(|| self.nothing_there(computer, cx)))
+            .child(below)
             .into_any_element()
     }
 

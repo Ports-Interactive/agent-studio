@@ -23,6 +23,9 @@ use gpui_kit::{
     prelude::*, px,
 };
 
+/// The room at the sides of an account's card.
+const EDGE: f32 = 16.;
+
 /// Opens a page of the web in the user's browser.
 fn open_page(url: &SharedString, cx: &App) {
     // A sign-in names no other kind of address.
@@ -131,7 +134,7 @@ impl ConnectionsPage {
             .relative()
             .border_t_1()
             .border_color(look.border)
-            .px(px(16.))
+            .px(px(EDGE))
             .pt(px(14.))
             .pb(px(16.))
             .when(marked, |this| this.bg(look.warning_soft).rounded_b(corner))
@@ -216,7 +219,15 @@ impl ConnectionsPage {
             .children(same)
             .children(sharing);
         let unread = status.unread().map(SharedString::from);
-        let used = usage::account(connection.id.clone(), unread);
+        // Beside what can be done, which has the lesser part.
+        let (row, gap, parts) = (frame.width - px(EDGE * 2.), px(24.), [0.7, 2.]);
+        let share = parts[1] / (parts[0] + parts[1]);
+        let about = if frame.narrow {
+            row
+        } else {
+            (row - gap) * share
+        };
+        let used = usage::account(connection.id.clone(), unread).about(about);
         let row = match frame.narrow {
             true => div()
                 .flex()
@@ -227,12 +238,17 @@ impl ConnectionsPage {
             false => div()
                 .flex()
                 .items_start()
-                .gap(px(24.))
-                .child(controls.flex_basis(px(0.)).flex_grow(0.7).min_w(px(160.)))
+                .gap(gap)
+                .child(
+                    controls
+                        .flex_basis(px(0.))
+                        .flex_grow(parts[0])
+                        .min_w(px(160.)),
+                )
                 .child(
                     div()
                         .flex_basis(px(0.))
-                        .flex_grow(2.)
+                        .flex_grow(parts[1])
                         .min_w(px(0.))
                         .child(used),
                 ),

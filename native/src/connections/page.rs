@@ -44,6 +44,8 @@ pub struct Frame<'a> {
     pub narrow: bool,
     /// The card of that connection's account shows that it has the keyboard.
     pub rings: bool,
+    /// How wide the part is that is drawn.
+    pub width: Pixels,
 }
 
 /// A computer as the page lists it, with its agents.
@@ -437,12 +439,14 @@ impl ConnectionsPage {
         cx.notify();
     }
 
-    fn frame<'a>(&self, window: &Window, cx: &'a Context<Self>) -> Frame<'a> {
+    /// What the part `width` wide is drawn from.
+    fn frame<'a>(&self, width: Pixels, window: &Window, cx: &'a Context<Self>) -> Frame<'a> {
         Frame {
             standing: Standing::of(cx),
             highlighted: cx.model().nav.read(cx).highlighted.clone(),
             narrow: window.viewport_size().width <= px(1000.),
             rings: rings(self, window),
+            width,
         }
     }
 
@@ -508,7 +512,7 @@ impl ConnectionsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (page, model) = (cx.entity(), cx.model().clone());
-        let frame = self.frame(window, cx);
+        let frame = self.frame(width, window, cx);
         let shown = (frame.highlighted, frame.narrow, frame.rings);
         let of = made_of((self.number(cx), shown, made_of(of)));
         let but_for = [
@@ -524,7 +528,7 @@ impl ConnectionsPage {
         ];
         let draw = move |window: &mut Window, cx: &mut App| {
             page.update(cx, |page, cx| {
-                let frame = page.frame(window, cx);
+                let frame = page.frame(width, window, cx);
                 draw(page, &frame, cx)
             })
         };

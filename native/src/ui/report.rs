@@ -4,7 +4,7 @@
 use super::{
     Button, Held, Icon, TextStyles, Touchable, bar_room,
     dialog::{Open, Shown, backdrop},
-    faded, icon, kept_but_for, layered, measured, ringed, scroll_box, sliding_but_for,
+    faded, hairline, icon, kept_but_for, layered, measured, ringed, scroll_box, sliding_but_for,
 };
 use crate::{
     look::HasLook,
@@ -20,8 +20,8 @@ use std::rc::Rc;
 
 type OnClose = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// What the room beside its content takes: its edges and what stands within them.
-const BESIDE: f32 = 2. + 48.;
+/// The room at each side of what it holds.
+const BESIDE: f32 = 24.;
 
 #[derive(IntoElement)]
 pub struct Report {
@@ -59,7 +59,7 @@ pub fn report_width(scroll: &ScrollHandle, window: &Window, cx: &App) -> Pixels 
 pub fn report_room(wide: f32, scroll: &ScrollHandle, window: &Window, cx: &App) -> Pixels {
     let scrolls = scroll.max_offset().y > px(0.5);
     let bar = if scrolls { bar_room(window) } else { px(0.) };
-    width(wide, window, cx) - px(BESIDE) - bar
+    width(wide, window, cx) - (px(BESIDE) + hairline(&cx.look())) * 2. - bar
 }
 
 /// One that is open for as long as it is drawn. `close` is the place of its close button for the
@@ -238,7 +238,7 @@ impl RenderOnce for Report {
                 px(self.gap),
                 Edges {
                     top: px(18.),
-                    ..Edges::all(px(24.))
+                    ..Edges::all(px(BESIDE))
                 },
             )
             .flex_auto()

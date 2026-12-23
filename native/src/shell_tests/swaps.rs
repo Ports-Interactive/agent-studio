@@ -19,7 +19,7 @@ use std::{
 
 /// How often the window may be drawn for one frame: once more for what its layout told, and once for
 /// what that did.
-const PASSES: usize = 3;
+const PASSES: usize = 2;
 
 /// The window as it was drawn once.
 struct Drawn {

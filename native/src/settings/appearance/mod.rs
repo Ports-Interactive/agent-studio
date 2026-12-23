@@ -282,14 +282,14 @@ impl Render for Appearance {
         let look = cx.look();
         // The sample stands beside the controls while both have room, and above them otherwise.
         let (wide, measures) = container_width(&"appearance-detail".into(), window, cx);
-        let wide = wide.unwrap_or(look.page_px(680.));
+        let wide = wide.unwrap_or_else(|| super::card_room(window, cx));
         let beside = wide >= look.text_px(640.);
         let half = match beside {
             true => (wide - px(APART)) / 2.,
             false => wide,
         };
         let choices = |card: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
-            let preference = div().flex().mt(px(14.)).mb(px(16.));
+            let preference = div().flex().mb(px(16.));
             div()
                 .child(preference.child(card.preference(cx)))
                 .child(card.themes(cx))
@@ -321,6 +321,8 @@ impl Render for Appearance {
             let sample = measured("sample", sample);
             detail.flex_col().gap(px(20.)).child(sample).child(controls)
         };
+        // The room above the choices is one with the title's.
+        let choices = div().mt(px(14.)).child(choices);
         card("palette", "Appearance").child(choices).child(
             div()
                 .mt(px(20.))

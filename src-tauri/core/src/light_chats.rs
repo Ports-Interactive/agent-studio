@@ -509,7 +509,11 @@ mod tests {
         std::fs::remove_dir_all(root.join(FOLDER)).unwrap();
         std::fs::write(root.join(FOLDER), "").unwrap();
         assert_eq!(said(root, A), "two");
-        let waits = lock(&KEEPER.state).waiting.pop_front();
+        // Other tests' chats wait in the same line.
+        let mut state = lock(&KEEPER.state);
+        let at = state.waiting.iter().position(|kept| kept.root == root);
+        let waits = at.and_then(|at| state.waiting.remove(at));
+        drop(state);
         assert!(
             waits.is_none_or(|kept| keep(&kept.root, &kept.file, &kept.mark, &kept.light).is_err())
         );

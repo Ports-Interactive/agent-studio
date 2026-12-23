@@ -13,12 +13,14 @@ mod browser;
     allow(dead_code, reason = "only Windows has web views yet")
 )]
 mod files;
+mod journal;
 mod page;
 mod pool;
 #[cfg(windows)]
 mod site;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
+mod unseen;
 mod view;
 #[cfg(windows)]
 mod webview2;
@@ -26,18 +28,26 @@ mod webview2;
 mod wheel;
 
 use crate::client::Client;
+use agent_studio_core::diagnostics;
 pub use browser::{Browser, Live, Opening, Taken, Told};
-pub use files::{built, model_address};
+pub use files::{Lent, built, file_address, model_address};
 use gpui_kit::App;
-pub use page::{Content, Named, PageEvent, Phase, Site, Source, WebPage};
+pub use page::{Content, Left, Named, PageEvent, Phase, Site, Source, WebPage};
 use pool::Pool;
 pub use pool::look_behind;
+#[cfg(any(test, feature = "pictures", feature = "checks"))]
+pub use pool::on_screen;
 use std::rc::Rc;
+pub use unseen::{Unmade, made_unseen};
 pub use view::{WebView, web_view};
 
 /// Readies the pages, once, before a window shows one. `client` reads what replies show; a
 /// picture check has none.
 pub fn init(client: Option<Client>, cx: &mut App) {
+    let core = client.as_ref().and_then(Client::core);
+    if let Some(data) = core.and_then(|core| core.path().app_local_data_dir().ok()) {
+        journal::open(data.join(diagnostics::FOLDER));
+    }
     #[cfg(windows)]
     Pool::init(Rc::new(webview2::WebViews::new(client)), cx);
     #[cfg(not(windows))]
@@ -45,4 +55,17 @@ pub fn init(client: Option<Client>, cx: &mut App) {
         let _ = client;
         Pool::init(Rc::new(browser::None), cx);
     }
+}
+
+/// Readies pages that never come, for pictures no browser is in.
+#[cfg(feature = "pictures")]
+pub fn init_idle(cx: &mut App) {
+    init(None, cx);
+    Pool::rest(cx);
+}
+
+/// Has `browser` draw the pages, for a window nobody sees.
+#[cfg(any(test, feature = "checks"))]
+pub fn init_with(browser: Rc<dyn Browser>, cx: &mut App) {
+    Pool::init(browser, cx);
 }

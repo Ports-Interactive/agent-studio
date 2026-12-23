@@ -70,6 +70,9 @@ macro_rules! tokens {
             pub code: Face,
             /// The wordmark's, whatever font the interface has.
             pub brand: Face,
+            /// Whether emphasis leans (`--font-synthesis`): 1.x has no such letters of the app's own
+            /// fonts, and draws them from upright ones once the user chose any font.
+            pub leans: bool,
             /// How large the window shows everything.
             pub zoom: f32,
             /// How many of the display's pixels the window shows one of these in, zoom included.
@@ -90,6 +93,7 @@ macro_rules! tokens {
                     chat,
                     code,
                     brand,
+                    leans: false,
                     zoom,
                     scale: 1.0,
                     $($field: read!(look $kind $name),)*
@@ -99,16 +103,24 @@ macro_rules! tokens {
             /// The colors `share` of the way from `from` to these, and everything else as here: the
             /// frames of a theme crossing over, whose pictures laid over one another come to the same.
             pub fn crossing(&self, from: &Self, share: f32) -> Self {
-                Self {
+                let mut look = Self {
                     mode: self.mode,
                     interface: self.interface.clone(),
                     chat: self.chat.clone(),
                     code: self.code.clone(),
                     brand: self.brand.clone(),
+                    leans: self.leans,
                     zoom: self.zoom,
                     scale: self.scale,
                     $($field: mixed!($kind from.$field, self.$field, share),)*
+                };
+                // A field one theme sees through and the other does not is mixed with the card
+                // beneath it, whose own mix would show through it otherwise.
+                if (from.input_bg.a - self.input_bg.a).abs() > 0.5 {
+                    let [from, to] = [from, self].map(|look| look.surface_1.blend(look.input_bg));
+                    look.input_bg = mix(from, to, share);
                 }
+                look
             }
         }
     };
@@ -176,6 +188,8 @@ tokens! {
     focus_ring: color = "--focus-ring",
     focus_glow: color = "--focus-glow",
     selection: color = "--selection",
+    find_match: color = "--find-match",
+    find_current: color = "--find-current",
     success: color = "--success",
     success_soft: color = "--success-soft",
     warning: color = "--warning",
@@ -439,7 +453,9 @@ fn mix_shadows(from: &[BoxShadow], to: &[BoxShadow], share: f32) -> Vec<BoxShado
 impl Tokens {
     /// The look `settings` give a dark or a light window, with its fonts loaded.
     pub fn new(settings: &Appearance, mode: Mode, cx: &App) -> Self {
-        let [interface, chat, code] = [Role::Interface, Role::Chat, Role::Code].map(|role| {
+        let roles = [Role::Interface, Role::Chat, Role::Code];
+        let leans = roles.map(|role| !settings.fonts.get(role).is_empty());
+        let [interface, chat, code] = roles.map(|role| {
             // Chat text follows the interface's font until it gets its own.
             let kept = match (role, settings.fonts.chat.as_str()) {
                 (Role::Chat, "") => &settings.fonts.interface,
@@ -447,12 +463,7 @@ impl Tokens {
             };
             Face::new(kept, role, settings.ligatures, cx)
         });
-        let faces = [
-            interface,
-            chat,
-            code,
-            Face::new("", Role::Interface, true, cx),
-        ];
+        let faces = [interface, chat, code, Face::brand(cx)];
         let look = settings.look(mode);
         let own = Values::new();
         let read = |over: &Values| {
@@ -465,11 +476,15 @@ impl Tokens {
                 settings.zoom as f32,
             )
         };
-        read(&look.tokens).unwrap_or_else(|error| {
+        let look = read(&look.tokens).unwrap_or_else(|error| {
             // A look that says something unreadable is shown as the app's own.
             eprintln!("The look could not be read: {error}");
             read(&own).expect("the sheet's own look is whole")
-        })
+        });
+        Self {
+            leans: leans.contains(&true),
+            ..look
+        }
     }
 
     /// A scrollbar's part under the pointer, or held, as Chromium makes it from `scrollbar-color`:
@@ -490,6 +505,20 @@ impl Tokens {
     /// How far beneath the top of such a line its letters stand.
     pub fn baseline(&self, size: Pixels) -> Pixels {
         self.interface.baseline(size, self.scale)
+    }
+
+    /// How far beneath the top of a `line` its text of `size` begins, as high as its font asks for:
+    /// half of what the line has besides goes above it, in whole pixels of the display.
+    pub fn half_leading(&self, line: Pixels, size: Pixels) -> Pixels {
+        let besides = (line - self.line(size)).as_f32() * self.scale / 2.;
+        px((besides + 1. / 128.).floor() / self.scale)
+    }
+
+    /// How wide a box is that holds text so wide in one line: layout cuts a width to a 64th of the
+    /// display's pixels, in which its last word would have no room.
+    pub fn holding(&self, width: Pixels) -> Pixels {
+        let sixty_fourths = self.scale * 64.;
+        px((width.as_f32() * sixty_fourths - 1. / 64.).ceil() / sixty_fourths)
     }
 
     /// A length that holds interface text, written in pixels at its usual size.

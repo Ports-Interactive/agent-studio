@@ -5,7 +5,7 @@ use crate::{look::HasLook, motion::moving};
 use gpui_kit::{
     AnyElement, App, Bounds, DispatchPhase, Element, ElementId, Entity, GlobalElementId,
     HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseMoveEvent,
-    ParentElement, Pixels, StatefulInteractiveElement, Styled, Window, canvas,
+    ParentElement, Pixels, Point, StatefulInteractiveElement, Styled, Window, canvas,
 };
 
 /// What the pointer does to a control.
@@ -31,11 +31,28 @@ fn set(touch: &Entity<Touch>, cx: &mut App, change: impl FnOnce(&mut Touch)) {
     }
 }
 
+/// What keeps how the pointer touches something.
+pub trait Touching {
+    fn touch(&self) -> &Entity<Touch>;
+
+    /// Whether what it is of can be used now.
+    fn is_usable(&self) -> bool {
+        true
+    }
+}
+
+impl Touching for Entity<Touch> {
+    fn touch(&self) -> &Entity<Touch> {
+        self
+    }
+}
+
 pub trait Touchable: StatefulInteractiveElement + ParentElement + Sized {
-    /// Keeps `touch` as the pointer comes, goes and presses here. Whether it is here is asked of
+    /// Keeps `of` as the pointer comes, goes and presses here. Whether it is here is asked of
     /// each frame, so that what a dialog covers or a list scrolls away under a still pointer lets
-    /// go of it.
-    fn touches(self, touch: &Entity<Touch>) -> Self {
+    /// go of it. A control that cannot be used now is told to be disabled.
+    fn touches(self, of: &impl Touching) -> Self {
+        let touch = of.touch();
         let (hover, press, release, out) =
             (touch.clone(), touch.clone(), touch.clone(), touch.clone());
         let hovering = canvas(
@@ -58,16 +75,17 @@ pub trait Touchable: StatefulInteractiveElement + ParentElement + Sized {
                 });
             },
         );
-        self.on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            set(&press, cx, |touch| touch.pressed = true)
-        })
-        .on_mouse_up(MouseButton::Left, move |_, _, cx| {
-            set(&release, cx, |touch| touch.pressed = false)
-        })
-        .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
-            set(&out, cx, |touch| touch.pressed = false)
-        })
-        .child(hovering.absolute().inset_0())
+        self.aria_disabled(!of.is_usable())
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                set(&press, cx, |touch| touch.pressed = true)
+            })
+            .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+                set(&release, cx, |touch| touch.pressed = false)
+            })
+            .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+                set(&out, cx, |touch| touch.pressed = false)
+            })
+            .child(hovering.absolute().inset_0())
     }
 }
 
@@ -99,9 +117,28 @@ pub fn scaled(
     }
 }
 
+/// `child` drawn `scale` times its size now, for what works its scale out by itself.
+pub fn at_scale(scale: f32, child: impl IntoElement) -> Scaled {
+    Scaled {
+        scale,
+        child: child.into_any_element(),
+    }
+}
+
 pub struct Scaled {
     scale: f32,
     child: AnyElement,
+}
+
+impl Scaled {
+    /// How far it is moved while it is scaled: to the device pixel nearest to its corner, from which
+    /// a browser draws all of an element it transforms.
+    fn nudge(&self, bounds: Bounds<Pixels>, window: &Window) -> Point<Pixels> {
+        match (self.scale - 1.0).abs() < 1e-4 {
+            true => Point::default(),
+            false => window.pixel_snap_point(bounds.origin) - bounds.origin,
+        }
+    }
 }
 
 impl Element for Scaled {
@@ -130,12 +167,13 @@ impl Element for Scaled {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         _: &mut (),
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.child.prepaint(window, cx);
+        let nudge = self.nudge(bounds, window);
+        window.with_element_offset(nudge, |window| self.child.prepaint(window, cx));
     }
 
     fn paint(
@@ -151,9 +189,8 @@ impl Element for Scaled {
         if (self.scale - 1.0).abs() < 1e-4 {
             return self.child.paint(window, cx);
         }
+        let middle = bounds.center() + self.nudge(bounds, window);
         let child = &mut self.child;
-        window.with_scale(bounds.center(), self.scale, |window| {
-            child.paint(window, cx)
-        });
+        window.with_scale(middle, self.scale, |window| child.paint(window, cx));
     }
 }

@@ -1,0 +1,454 @@
+//! Chats whose reply finished while their reader looked elsewhere, or whose agent told them
+//! something meanwhile (src/lib/finished-chats.ts, chat-finishes.ts): their rows keep a green dot
+//! until they are opened. Reading belongs to the window that did it: marks are never saved,
+//! exported or synced, and live as long as the app.
+use crate::{
+    format::{self, Millis},
+    model::{Message, Row, Status},
+};
+use agent_studio_core::relay_sync::chats::{COPIED, INTERRUPTED};
+use gpui_kit::SharedString;
+use std::collections::HashMap;
+
+/// The error of a reply its computer found it runs no longer.
+const ABANDONED: &str = "This response is no longer running.";
+/// How far another computer's clock may be behind this one's.
+const SKEW: Millis = 60_000;
+
+/// Where the latest reply of a chat stands for an app that tells its reader when chats finish.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Runs,
+    /// It completed, but a Monitor keeps its chat at work.
+    Held,
+    /// It finished the chat in this session.
+    Finished,
+    /// It had ended before this app met it, which is no news.
+    Known,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Standing {
+    pub state: State,
+    archived: bool,
+    updated_at: SharedString,
+}
+
+/// Whether a reply first met now began in the session that started at `started`.
+pub fn began_since(reply: &Message, started: Millis, now: Millis) -> bool {
+    let created = format::parse(&reply.created_at);
+    created.is_some_and(|created| created >= started - SKEW && created <= now)
+}
+
+/// The reply's standing after another look at its chat, and whether it finishes the chat now
+/// (`followReply`). `monitored` says whether Monitors keep the chat at work, and `fresh` whether a
+/// reply not met before is news.
+pub fn follow(
+    last: Option<&Standing>,
+    chat: &Row,
+    reply: &Message,
+    monitored: bool,
+    fresh: bool,
+) -> (Standing, bool) {
+    let stands = |state: State| Standing {
+        state,
+        archived: chat.archived,
+        updated_at: chat.updated_at.clone(),
+    };
+    let was = last.map(|last| last.state);
+    if was == Some(State::Finished) {
+        return (stands(State::Finished), false);
+    }
+    // A reply restored as interrupted may still run on another computer, whose copy replaces it,
+    // so it has not finished until a reply says so. One that ended without its run, in a conflict
+    // copy or found abandoned, is no news either.
+    let no_end = [INTERRUPTED, COPIED, ABANDONED];
+    let error = reply.error.as_deref();
+    let ended = !reply.is_running() && error.is_none_or(|error| !no_end.contains(&error));
+    if !ended {
+        let known = was == Some(State::Known);
+        let state = if known { State::Known } else { State::Runs };
+        return (stands(state), false);
+    }
+    // Only a completed reply hands its chat over to a Monitor.
+    if reply.status == Status::Complete {
+        // Its reader ended the Monitor with the chat: that is no end to tell. A start of the app
+        // moves every chat to History too, and leaves the time of its last use as it was.
+        let put_away = last.is_some_and(|last| {
+            last.state == State::Held
+                && chat.archived
+                && !last.archived
+                && chat.updated_at != last.updated_at
+        });
+        if put_away {
+            return (stands(State::Finished), false);
+        }
+        if monitored {
+            return (stands(State::Held), false);
+        }
+    }
+    if was == Some(State::Known) || (was.is_none() && !fresh) {
+        (stands(State::Known), false)
+    } else {
+        (stands(State::Finished), true)
+    }
+}
+
+/// Where a run stood at the last look, and how many messages it had sent by then.
+#[derive(Clone, Debug)]
+struct Seen {
+    run: SharedString,
+    standing: Standing,
+    sent: usize,
+}
+
+/// The run each chat has not been read since it finished, or told its reader something.
+#[derive(Clone, Debug, Default)]
+pub struct Finished {
+    /// The first look is a baseline: what ended before it is never marked.
+    ready: bool,
+    started: Millis,
+    /// Where each run of a chat stood at the last look, those a later reply followed included, since
+    /// a rewind brings them back.
+    runs: HashMap<SharedString, Vec<Seen>>,
+    marks: HashMap<SharedString, SharedString>,
+}
+
+impl Finished {
+    pub fn new(started: Millis) -> Self {
+        Self {
+            started,
+            ..Self::default()
+        }
+    }
+
+    pub fn is_marked(&self, chat: &str) -> bool {
+        self.marks.contains_key(chat)
+    }
+
+    /// The chat was read. Answers whether it was marked.
+    pub fn read(&mut self, chat: &str) -> bool {
+        self.marks.remove(chat).is_some()
+    }
+
+    /// Looks at these chats: at first every one, and then those that changed. `open` is the one on
+    /// screen, which is read where it stands, and `monitored` says whether Monitors keep a chat at
+    /// work, or nothing while its computer has yet to say. Answers whether a mark came or went.
+    pub fn look<'a>(
+        &mut self,
+        chats: impl Iterator<Item = &'a Row>,
+        open: Option<&str>,
+        monitored: impl Fn(&str) -> Option<bool>,
+        now: Millis,
+    ) -> bool {
+        let mut changed = false;
+        for chat in chats {
+            // A compaction run while the chat was idle leaves the mark of the reply before.
+            let reply = chat.latest_reply();
+            let run = reply.and_then(|reply| reply.run_id.as_ref());
+            let Some(held) = monitored(&chat.id) else {
+                continue;
+            };
+            // Only a mark for the reply a reader would meet now survives.
+            let marked = self.marks.get(&chat.id);
+            let mut unread = run.filter(|run| marked == Some(*run));
+            if let (Some(reply), Some(run)) = (reply, run) {
+                let seen = self.runs.entry(chat.id.clone()).or_default();
+                let last = seen.iter().position(|seen| seen.run == *run);
+                let fresh = self.ready && began_since(reply, self.started, now);
+                let before = last.map(|at| &seen[at].standing);
+                let (standing, finishes) = follow(before, chat, reply, held, fresh);
+                let sent = reply.interim.len();
+                let heard = match last {
+                    Some(at) => seen[at].sent,
+                    None if fresh => 0,
+                    None => sent,
+                };
+                let told = standing.state == State::Runs && sent > heard;
+                if (finishes || told) && open != Some(chat.id.as_ref()) {
+                    unread = Some(run);
+                }
+                let run = run.clone();
+                let now = Seen {
+                    run,
+                    standing,
+                    sent,
+                };
+                match last {
+                    Some(at) => seen[at] = now,
+                    None => seen.push(now),
+                }
+            }
+            if unread != marked {
+                changed = true;
+                match unread.cloned() {
+                    Some(run) => self.marks.insert(chat.id.clone(), run),
+                    None => self.marks.remove(&chat.id),
+                };
+            }
+        }
+        self.ready = true;
+        changed
+    }
+
+    /// Forgets the chats this device no longer holds, which take their marks along. Answers whether
+    /// one had one.
+    pub fn keep(&mut self, held: impl Fn(&str) -> bool) -> bool {
+        let before = self.marks.len();
+        self.marks.retain(|chat, _| held(chat));
+        self.runs.retain(|chat, _| held(chat));
+        self.marks.len() != before
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    const TIME: Millis = 1_790_000_000_000;
+
+    /// A chat whose reply can change between two looks.
+    #[derive(Clone)]
+    struct Given {
+        id: &'static str,
+        archived: bool,
+        updated_at: &'static str,
+        replies: Vec<Value>,
+    }
+
+    fn chat(id: &'static str, status: &str, created: Millis) -> Given {
+        Given {
+            id,
+            archived: false,
+            updated_at: "first",
+            replies: vec![reply(&format!("run-{id}"), status, created)],
+        }
+    }
+
+    fn reply(run: &str, status: &str, created: Millis) -> Value {
+        json!({ "id": run, "role": "assistant", "runId": run, "status": status,
+            "createdAt": format::iso(created) })
+    }
+
+    impl Given {
+        fn set(&mut self, field: &str, value: Value) {
+            self.replies.last_mut().unwrap()[field] = value;
+        }
+
+        fn row(&self) -> Row {
+            let chat = json!({ "id": self.id, "archived": self.archived,
+                "updatedAt": self.updated_at, "messages": self.replies });
+            Row::read(serde_json::from_value(chat).unwrap())
+        }
+    }
+
+    struct Reader {
+        finished: Finished,
+        now: Millis,
+        monitored: Option<bool>,
+    }
+
+    impl Reader {
+        fn new() -> Self {
+            Self {
+                finished: Finished::new(TIME),
+                now: TIME,
+                monitored: Some(false),
+            }
+        }
+
+        fn look(&mut self, chats: &[&Given], open: Option<&str>) -> Vec<String> {
+            let rows: Vec<Row> = chats.iter().map(|chat| chat.row()).collect();
+            let monitored = self.monitored;
+            self.finished
+                .look(rows.iter(), open, |_| monitored, self.now);
+            self.finished
+                .keep(|chat| rows.iter().any(|row| row.id == chat));
+            let mut marks: Vec<String> = self
+                .finished
+                .marks
+                .keys()
+                .map(|id| id.to_string())
+                .collect();
+            marks.sort();
+            marks
+        }
+    }
+
+    #[test]
+    fn what_ended_before_this_session_is_never_marked() {
+        let mut reader = Reader::new();
+        let mut old = chat("old", "complete", TIME - 1000);
+        assert!(reader.look(&[&old], None).is_empty());
+        old.archived = true;
+        let imported = chat("imported", "complete", TIME - 86_400_000);
+        assert!(reader.look(&[&old, &imported], None).is_empty());
+    }
+
+    #[test]
+    fn a_finished_chat_is_marked_until_it_is_opened() {
+        let mut reader = Reader::new();
+        let mut chats = ["a", "b", "c"].map(|id| chat(id, "running", TIME));
+        let all = |chats: &[Given; 3]| chats.clone();
+        let look = |reader: &mut Reader, chats: &[Given; 3], open| {
+            let chats = all(chats);
+            reader.look(&[&chats[0], &chats[1], &chats[2]], open)
+        };
+        assert!(look(&mut reader, &chats, None).is_empty());
+        for (chat, status) in chats.iter_mut().zip(["complete", "error", "cancelled"]) {
+            chat.set("status", status.into());
+        }
+        // The chat on screen is read where it stands.
+        assert_eq!(look(&mut reader, &chats, Some("c")), ["a", "b"]);
+        assert_eq!(look(&mut reader, &chats, None), ["a", "b"]);
+        assert!(reader.finished.read("a") && !reader.finished.read("a"));
+        assert_eq!(look(&mut reader, &chats, None), ["b"]);
+    }
+
+    #[test]
+    fn a_mark_goes_with_its_reply() {
+        let mut reader = Reader::new();
+        let mut talk = chat("a", "running", TIME);
+        reader.look(&[&talk], None);
+        talk.set("status", "complete".into());
+        assert_eq!(reader.look(&[&talk], None), ["a"]);
+        // A reply running again in that chat shows its elapsed time instead of a stale dot.
+        talk.replies.push(reply("later", "running", TIME));
+        assert!(reader.look(&[&talk], None).is_empty());
+        talk.set("status", "complete".into());
+        assert_eq!(reader.look(&[&talk], None), ["a"]);
+        // A rewind that removes the reply, and a deleted chat, take the mark with them.
+        talk.replies.pop();
+        assert!(reader.look(&[&talk], None).is_empty());
+        talk.replies.push(reply("last", "complete", TIME));
+        assert_eq!(reader.look(&[&talk], None), ["a"]);
+        assert!(reader.look(&[], None).is_empty());
+    }
+
+    #[test]
+    fn a_reply_that_came_and_went_between_two_looks_is_news() {
+        let mut reader = Reader::new();
+        reader.look(&[], None);
+        reader.now += 1000;
+        let quick = chat("quick", "complete", TIME + 500);
+        let stale = chat("stale", "complete", TIME - 600_000);
+        assert_eq!(reader.look(&[&quick, &stale], None), ["quick"]);
+    }
+
+    #[test]
+    fn what_an_agent_tells_meanwhile_marks_its_chat() {
+        let told = |count: usize| -> Value {
+            (0..count)
+                .map(|at| json!({ "id": at.to_string() }))
+                .collect()
+        };
+        let mut reader = Reader::new();
+        let mut talk = chat("a", "running", TIME);
+        let mut restored = chat("restored", "running", TIME - 3_600_000);
+        restored.set("interim", told(1));
+        // What was told before the app started is no news.
+        assert!(reader.look(&[&talk, &restored], None).is_empty());
+        talk.set("interim", told(1));
+        assert_eq!(reader.look(&[&talk, &restored], None), ["a"]);
+        reader.finished.read("a");
+        assert!(reader.look(&[&talk, &restored], None).is_empty());
+        // Told something on screen, and elsewhere.
+        talk.set("interim", told(2));
+        assert!(reader.look(&[&talk, &restored], Some("a")).is_empty());
+        assert!(reader.look(&[&talk, &restored], None).is_empty());
+        restored.set("interim", told(2));
+        assert_eq!(reader.look(&[&talk, &restored], None), ["restored"]);
+        // Its end is news of its own.
+        talk.set("status", "complete".into());
+        assert_eq!(reader.look(&[&talk, &restored], None), ["a", "restored"]);
+        // One another computer runs that this app first meets with its message.
+        let mut synced = chat("synced", "running", TIME);
+        synced.set("interim", told(1));
+        assert_eq!(reader.look(&[&synced], None), ["synced"]);
+    }
+
+    #[test]
+    fn an_interrupted_reply_is_marked_once_another_computer_finishes_it() {
+        let mut reader = Reader::new();
+        let mut talk = chat("a", "cancelled", TIME - 30_000);
+        talk.set("error", INTERRUPTED.into());
+        assert!(reader.look(&[&talk], None).is_empty());
+        talk.set("status", "running".into());
+        talk.set("error", Value::Null);
+        assert!(reader.look(&[&talk], None).is_empty());
+        talk.set("status", "complete".into());
+        assert_eq!(reader.look(&[&talk], None), ["a"]);
+    }
+
+    #[test]
+    fn a_chat_its_monitors_keep_at_work_is_marked_once_they_end() {
+        let watched = || {
+            let mut reader = Reader::new();
+            reader.monitored = Some(true);
+            let mut talk = chat("a", "running", TIME);
+            reader.look(&[&talk], None);
+            talk.set("status", "complete".into());
+            assert!(reader.look(&[&talk], None).is_empty());
+            (reader, talk)
+        };
+        let (mut reader, talk) = watched();
+        // Reading the reply is not reading the chat's end, which comes later.
+        assert!(reader.look(&[&talk], Some("a")).is_empty());
+        reader.monitored = Some(false);
+        assert_eq!(reader.look(&[&talk], None), ["a"]);
+        // Once marked, a Monitor its agent arms later takes nothing back.
+        reader.monitored = Some(true);
+        assert_eq!(reader.look(&[&talk], None), ["a"]);
+        // Moving it to History ends them, which is no news; a start of the app is.
+        for (updated_at, marks) in [("later", 0), ("first", 1)] {
+            let (mut reader, mut talk) = watched();
+            talk.archived = true;
+            talk.updated_at = updated_at;
+            assert!(reader.look(&[&talk], None).is_empty());
+            reader.monitored = Some(false);
+            assert_eq!(reader.look(&[&talk], None).len(), marks);
+        }
+        // One that was stopped or failed is marked at once.
+        for status in ["cancelled", "error"] {
+            let mut reader = Reader::new();
+            reader.monitored = Some(true);
+            let mut talk = chat("a", "running", TIME);
+            reader.look(&[&talk], None);
+            talk.set("status", status.into());
+            assert_eq!(reader.look(&[&talk], None), ["a"]);
+        }
+    }
+
+    #[test]
+    fn a_chat_is_judged_once_its_computer_has_said() {
+        let mut reader = Reader::new();
+        let mut talk = chat("a", "running", TIME);
+        reader.look(&[&talk], None);
+        talk.set("status", "complete".into());
+        reader.monitored = None;
+        assert!(reader.look(&[&talk], None).is_empty());
+        reader.monitored = Some(false);
+        assert_eq!(reader.look(&[&talk], None), ["a"]);
+        reader.monitored = None;
+        assert_eq!(reader.look(&[&talk], None), ["a"]);
+    }
+
+    #[test]
+    fn thousands_of_read_chats_stay_read() {
+        let mut reader = Reader::new();
+        reader.look(&[], None);
+        let ids: Vec<&'static str> = (0..3000)
+            .map(|at| &*Box::leak(format!("chat-{at}").into_boxed_str()))
+            .collect();
+        let chats: Vec<Given> = ids.iter().map(|id| chat(id, "complete", TIME)).collect();
+        let chats: Vec<&Given> = chats.iter().collect();
+        assert_eq!(reader.look(&chats, None).len(), 3000);
+        for id in ids {
+            reader.finished.read(id);
+        }
+        for _ in 0..3 {
+            assert!(reader.look(&chats, None).is_empty());
+        }
+    }
+}

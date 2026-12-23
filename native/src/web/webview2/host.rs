@@ -9,7 +9,9 @@ use crate::{
     client::Client,
     web::{
         browser::{Taken, Told},
-        files, site,
+        files, journal,
+        page::Site,
+        site,
         wheel::Reach,
     },
 };
@@ -23,6 +25,7 @@ use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
+    fmt::Display,
     path::PathBuf,
     rc::{Rc, Weak},
     sync::{Arc, PoisonError, atomic::Ordering, mpsc::sync_channel},
@@ -30,11 +33,12 @@ use std::{
 };
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
-    CapturePreviewCompletedHandler, CoreWebView2EnvironmentOptions,
-    CreateCoreWebView2CompositionControllerCompletedHandler,
+    BrowserProcessExitedEventHandler, CapturePreviewCompletedHandler, ContentLoadingEventHandler,
+    CoreWebView2EnvironmentOptions, CreateCoreWebView2CompositionControllerCompletedHandler,
     CreateCoreWebView2EnvironmentCompletedHandler, CursorChangedEventHandler,
     DownloadStartingEventHandler, FocusChangedEventHandler,
     Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND, COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND_NORMAL,
         COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, COREWEBVIEW2_COLOR,
         COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
         COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
@@ -49,8 +53,9 @@ use webview2_com::{
         ICoreWebView2_19, ICoreWebView2_22, ICoreWebView2CompositionController,
         ICoreWebView2Controller, ICoreWebView2Controller2, ICoreWebView2Controller3,
         ICoreWebView2Deferral, ICoreWebView2Environment, ICoreWebView2Environment3,
-        ICoreWebView2EnvironmentOptions, ICoreWebView2Settings3, ICoreWebView2Settings4,
-        ICoreWebView2Settings5, ICoreWebView2Settings6, ICoreWebView2WebResourceRequestedEventArgs,
+        ICoreWebView2Environment5, ICoreWebView2EnvironmentOptions, ICoreWebView2Settings3,
+        ICoreWebView2Settings4, ICoreWebView2Settings5, ICoreWebView2Settings6,
+        ICoreWebView2WebResourceRequestedEventArgs,
     },
     MoveFocusRequestedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler,
     PermissionRequestedEventHandler, ProcessFailedEventHandler, WebMessageReceivedEventHandler,
@@ -88,8 +93,14 @@ pub enum Environment {
 
 pub type Environments = Rc<RefCell<HashMap<PathBuf, Environment>>>;
 
-/// Hands `made` the browser of `folder`, starting it for the first page that needs it.
-fn environment(all: &Environments, folder: PathBuf, made: Made<ICoreWebView2Environment3>) {
+/// Hands `made` the browser of `folder`, starting it for the first page that needs it. The journal
+/// hears of the browser behind a site's pages, whose profile is that of `account`.
+fn environment(
+    all: &Environments,
+    folder: PathBuf,
+    account: Option<String>,
+    made: Made<ICoreWebView2Environment3>,
+) {
     match all.borrow_mut().get_mut(&folder) {
         Some(Environment::Opening(waiting)) => return waiting.push(made),
         Some(Environment::Ready(environment)) => {
@@ -105,6 +116,9 @@ fn environment(all: &Environments, folder: PathBuf, made: Made<ICoreWebView2Envi
     let place = folder.clone();
     let ready = move |result: anyhow::Result<ICoreWebView2Environment3>| {
         let result = result.map_err(|error| format!("{error:#}"));
+        if let Some(account) = &account {
+            follow_browser(account, &result);
+        }
         let before = match &result {
             Ok(environment) => kept
                 .borrow_mut()
@@ -125,9 +139,12 @@ fn environment(all: &Environments, folder: PathBuf, made: Made<ICoreWebView2Envi
     let started = unsafe {
         let options = CoreWebView2EnvironmentOptions::default();
         // As Tauri starts it for 1.x: without the mini menu over selected text, Edge's PDF tools
-        // and its reputation checks of what is on this computer alone.
+        // and its reputation checks of what is on this computer alone, and playing without a press
+        // in the page, since the button of a sound is the window's.
         options.set_additional_browser_arguments(
-            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection".into(),
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+             --autoplay-policy=no-user-gesture-required"
+                .into(),
         );
         CreateCoreWebView2EnvironmentWithOptions(
             PCWSTR::null(),
@@ -150,11 +167,47 @@ fn environment(all: &Environments, folder: PathBuf, made: Made<ICoreWebView2Envi
     }
 }
 
+/// Writes down how the browser behind an account's pages started, and later when it ends: once every
+/// view of it closed, or failing.
+fn follow_browser(account: &str, started: &Result<ICoreWebView2Environment3, String>) {
+    let environment = match started {
+        Ok(environment) => environment,
+        Err(error) => {
+            let what = format_args!("WebView2 did not start: {error}");
+            return journal::note_account(account, what);
+        }
+    };
+    journal::note_account(account, "WebView2 answered");
+    let Ok(environment) = environment.cast::<ICoreWebView2Environment5>() else {
+        return;
+    };
+    let account = account.to_owned();
+    let ended = BrowserProcessExitedEventHandler::create(Box::new(move |_, args| {
+        let (mut kind, mut process) = (COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND::default(), 0);
+        if let Some(args) = args {
+            // SAFETY: WebView2 calls this on the views' thread, with live arguments.
+            unsafe {
+                args.BrowserProcessExitKind(&mut kind)?;
+                args.BrowserProcessId(&mut process)?;
+            }
+        }
+        let how = match kind == COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND_NORMAL {
+            true => "ended",
+            false => "failed",
+        };
+        journal::note_account(&account, format_args!("browser {process} {how}"));
+        Ok(())
+    }));
+    let mut token = 0;
+    // SAFETY: a live browser on its own thread, with a handler it keeps.
+    let _ = unsafe { environment.add_BrowserProcessExited(&ended, &mut token) };
+}
+
 /// What a view goes to.
 pub enum Target {
     /// The page that holds the app's web content (native/web).
     App,
-    Site(String),
+    Site(Site),
 }
 
 /// A visual the window made for a view to draw into.
@@ -166,6 +219,8 @@ unsafe impl Send for Visual {}
 
 /// What a view is made with.
 pub struct Making {
+    /// Which view it is, of those the app opened.
+    pub id: u64,
     pub window: isize,
     pub target: Target,
     pub folder: PathBuf,
@@ -187,6 +242,7 @@ struct View {
 
 /// The WebView2 behind a page, from before it exists.
 pub struct Host {
+    id: u64,
     own: Weak<Host>,
     thread: Thread,
     views: Weak<Views>,
@@ -220,6 +276,7 @@ pub struct Host {
 impl Host {
     pub fn new(making: Making, thread: Thread, views: &Rc<Views>) -> Rc<Self> {
         Rc::new_cyclic(|own| Self {
+            id: making.id,
             own: own.clone(),
             thread,
             views: Rc::downgrade(views),
@@ -250,10 +307,16 @@ impl Host {
         let Some(views) = self.views.upgrade() else {
             return;
         };
+        self.note("asks for its browser");
+        let account = match &self.target {
+            Target::App => None,
+            Target::Site(site) => Some(site.account().to_owned()),
+        };
         let own = self.own.clone();
         environment(
             &views.environments,
             self.folder.clone(),
+            account,
             Box::new(move |environment| {
                 if let Some(host) = own.upgrade() {
                     match environment {
@@ -263,6 +326,29 @@ impl Host {
                 }
             }),
         );
+    }
+
+    /// Writes down what a site's view did (journal.rs).
+    fn note(&self, what: impl Display) {
+        if let Target::Site(site) = &self.target {
+            journal::note(site, format_args!("view {} {what}", self.id));
+        }
+    }
+
+    /// Writes down where a site's view is in the window, in the display's pixels.
+    fn note_place(&self, how: &str) {
+        let seen = match self.visible.get() {
+            true => "shown",
+            false => "hidden",
+        };
+        match self.place.get() {
+            Some(WindowsNativeViewPlace {
+                origin: (x, y),
+                size: (width, height),
+                ..
+            }) => self.note(format_args!("{how}{seen} at {x},{y} {width}x{height}")),
+            None => self.note(format_args!("{how}{seen}, nowhere yet")),
+        }
     }
 
     /// Its browser ended or takes no more: the next page starts another.
@@ -380,10 +466,11 @@ impl Host {
             self.listen(&webview, environment)?;
             let address = match &self.target {
                 Target::App => files::HOST.to_owned(),
-                Target::Site(url) => url.clone(),
+                Target::Site(site) => site.url.clone(),
             };
             webview.Navigate(&HSTRING::from(address))?;
         }
+        self.note_place("made, ");
         if let Some(reason) = self.focus.take() {
             self.move_focus(reason);
         }
@@ -492,6 +579,7 @@ impl Host {
                     let Some(args) = args else { return Ok(()) };
                     let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
                     args.ProcessFailedKind(&mut kind)?;
+                    host.note(format_args!("had a process fail, kind {}", kind.0));
                     // The browser's own process, or the one that draws this page: WebView2 starts
                     // the others again by itself.
                     match kind.0 {
@@ -571,8 +659,16 @@ impl Host {
                 }),
                 &mut token,
             )?;
-            if matches!(self.target, Target::App) {
-                self.serve(webview, environment)?;
+            match self.target {
+                Target::App => self.serve(webview, environment)?,
+                // A site says nothing of itself: it shows from where a browser would show it.
+                Target::Site(_) => webview.add_ContentLoading(
+                    &heard!(ContentLoadingEventHandler, |host, _args| {
+                        host.note("shows a page");
+                        host.tell(Told::Shown);
+                    }),
+                    &mut token,
+                )?,
             }
         }
         Ok(())
@@ -737,6 +833,7 @@ impl Host {
     pub fn placed(&self, place: WindowsNativeViewPlace) {
         self.place.set(Some(place));
         self.apply_place();
+        self.note_place("");
     }
 
     fn apply_place(&self) {
@@ -816,6 +913,7 @@ impl Host {
     pub fn show(&self, visible: bool) {
         self.visible.set(visible);
         self.apply_visible();
+        self.note_place("");
     }
 
     fn apply_visible(&self) {
@@ -858,6 +956,16 @@ impl Host {
                 },
             )
         });
+    }
+
+    /// Goes to its site's page again.
+    pub fn load_again(&self) {
+        if let Target::Site(site) = &self.target {
+            self.note("loads again");
+            let address = HSTRING::from(site.url.as_str());
+            // SAFETY: the string lives through the call.
+            self.with(|made| unsafe { made.webview.Navigate(&address) });
+        }
     }
 
     pub fn move_focus(&self, reason: COREWEBVIEW2_MOVE_FOCUS_REASON) {
@@ -904,6 +1012,7 @@ impl Host {
             // SAFETY: nothing uses the view after.
             let _ = unsafe { made.controller.Close() };
         }
+        self.note("closed");
     }
 }
 

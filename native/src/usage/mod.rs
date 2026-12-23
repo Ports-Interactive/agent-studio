@@ -1,0 +1,115 @@
+//! What the accounts used (docs/MIGRATION-2.0.md, ticket 14): the bars of their limits and their pace,
+//! the panel under the composer, and the reports of costs and of time.
+//!
+//! How much of each limit every chat and reply used is estimated (estimate/) from what the lists hold
+//! of each reply (`records`), off the window's thread and at most every five seconds (state.rs), which
+//! also reads an account again once a reply or a title used it and keeps the readings for the next
+//! start. The cost report adds the same up (cost/), and a time report reads the one chat it is of
+//! (time/). What an account is read as is `Accounts`' (model/accounts.rs). `differential_tests` sets
+//! the rules beside 1.x's own code, on data made at random.
+mod account;
+mod bars;
+mod claude_costs;
+mod controls;
+mod cost;
+mod credit_view;
+mod credits;
+#[cfg(test)]
+mod differential_tests;
+mod estimate;
+mod figures;
+mod growing;
+mod kept;
+mod limits;
+mod meter;
+mod meter_bar;
+mod pace;
+mod panel;
+mod pool;
+mod pool_bars;
+mod pressed;
+mod readings;
+mod reply;
+mod shown;
+mod spend;
+mod state;
+mod stripes;
+#[cfg(test)]
+mod testing;
+mod time;
+mod width;
+mod words;
+
+pub use account::{AccountUsage, account};
+pub use bars::{Columns, columns};
+pub use estimate::records;
+pub use panel::{details, panel};
+pub use pool_bars::{Overall, overall, together};
+pub use reply::{LimitShare, Spend, Total, spend};
+
+use crate::{
+    chat::Of,
+    model::{Message, Provider},
+};
+use gpui_kit::{AnyElement, AnyView, App, IntoElement as _, Pixels, SharedString, Window};
+
+/// Begins what goes on whatever the window shows: the readings this device kept, those read again
+/// after a reply, and the estimates. Once, as the window opens; whatever is asked for here begins it
+/// too.
+pub fn start(cx: &mut App) {
+    state::state(cx);
+}
+
+/// Opens the details of the panel under the composer, as `/usage` does.
+pub fn expand(cx: &mut App) {
+    state::state(cx).update(cx, |usage, cx| usage.show(true, cx));
+}
+
+/// What `messages`, a chat of `provider`, used and cost altogether.
+pub fn chat_total(provider: Provider, messages: &[Message]) -> Total {
+    let own = claude_costs::by_reply(messages);
+    let spend = spend::chat_spend(provider, messages, own.into_iter().flatten());
+    Total {
+        input: spend.input,
+        output: spend.output,
+        cost: spend.cost,
+    }
+}
+
+/// The bars of an account's limits as a row of a picker or a card shows them, and how wide they are.
+/// They are in columns beside those of its computer's other accounts, so that a list of these lines
+/// up.
+pub fn bars(provider: Provider, connection: &str, cx: &mut App) -> Option<(AnyElement, Pixels)> {
+    let columns = columns(&bars::listed_with(connection, cx), cx);
+    let width = columns.width(cx);
+    Some((bars_in(&columns, provider, connection, cx)?, width))
+}
+
+/// As `bars`, in the columns of a list of other accounts.
+pub fn bars_in(
+    columns: &Columns,
+    provider: Provider,
+    connection: &str,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    bars::bars(provider, connection, Some(columns), cx)
+}
+
+/// Where the time of a reply went, at a glance, as the panel under it shows it (TimeReport.svelte),
+/// with the button that opens the whole report on it.
+pub fn reply_time(of: &Of, _: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let (chat, reply) = (of.chat_id.clone(), of.message.clone());
+    let id = SharedString::from(format!("reply-time/{reply}"));
+    let opens = move |cx: &mut App| time_report(&chat, Some(&reply), cx);
+    Some(time::summary::summary(id, of.read(cx)?, opens).into_any_element())
+}
+
+/// Opens the time report of the chat `chat`, at the reply `message` where one is named.
+pub fn time_report(chat: &SharedString, message: Option<&SharedString>, cx: &mut App) {
+    time::window::open(chat, message, cx);
+}
+
+/// The cost report, as the window goes to it.
+pub fn cost_report(_: &mut Window, cx: &mut App) -> AnyView {
+    cost::page::CostPage::new(cx).into()
+}

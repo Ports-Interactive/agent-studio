@@ -1,0 +1,201 @@
+//! The messages that wait for the running reply, as the composer handles them (queue.rs is their
+//! list): what is written goes behind that reply, one comes back to be written on, and the app says
+//! why one waits (`queueMessage` and `takeBackQueued` in src/routes/+page.svelte).
+use super::{
+    drafts::saved::Key,
+    images::Images,
+    queue::{self, Returning},
+    returned,
+    send::{self, Post, tell},
+    standing::Standing,
+    unshared,
+    view::Composer,
+};
+use crate::{
+    client::Told,
+    model::{HasModel, settings::QueuedMessage, settings::list_of},
+};
+use gpui_kit::{AppContext as _, Context, SharedString, Window};
+use serde::Deserialize;
+use serde_json::json;
+
+impl Composer {
+    /// Whether the app is about to send a message the chat queued.
+    pub(super) fn sends_next(&self, standing: &Standing) -> bool {
+        let mut queue = standing.queue.iter();
+        queue.any(|queued| queued.held != Some(true) && !self.taking.contains(&queued.id))
+    }
+
+    pub(super) fn queue(
+        &mut self,
+        chat: SharedString,
+        key: Key,
+        post: Post,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if post.text.is_empty() && post.images.is_empty() {
+            self.trouble = Some("Enter a message first.".into());
+            return cx.notify();
+        }
+        let elsewhere = self.is_elsewhere(cx);
+        self.kept(
+            post,
+            key,
+            elsewhere,
+            window,
+            cx,
+            move |composer, post, window, cx| {
+                if let Err(why) = send::queue(&chat, post, cx) {
+                    composer.trouble = Some(why.into());
+                    return cx.notify();
+                }
+                composer.clear(window, cx);
+                composer.focus(window, cx);
+            },
+        );
+    }
+
+    /// Messages this device queued that go no longer by themselves come back into the composer of
+    /// their chat while it is open here.
+    pub(super) fn take_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let here = cx.model().workspace.read(cx).installation();
+        let here = here.map(|here| here.id.clone());
+        let Some(standing) = &self.standing else {
+            return;
+        };
+        let held = standing.queue.iter().filter(|queued| {
+            queued.held == Some(true)
+                && Some(&queued.from) == here.as_ref()
+                && !self.taking.contains(&queued.id)
+                && !unshared::is_going(&queued.id, cx)
+        });
+        let held: Vec<QueuedMessage> = held.cloned().collect();
+        if !held.is_empty() {
+            self.take_back(held, window, cx);
+        }
+    }
+
+    /// Takes queued messages back into their chat's composer, ahead of its draft. Each is held
+    /// first, so that no computer sends it meanwhile; one sent before its hold arrived stays sent.
+    pub(super) fn take_back(
+        &mut self,
+        items: Vec<QueuedMessage>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let taken = |item: &QueuedMessage| {
+            self.taking.contains(&item.id) || unshared::is_going(&item.id, cx)
+        };
+        let items: Vec<QueuedMessage> = items.into_iter().filter(|item| !taken(item)).collect();
+        let Some(chat) = items.first().map(|item| item.conversation_id.clone()) else {
+            return;
+        };
+        let ids: Vec<SharedString> = items.iter().map(|item| item.id.clone()).collect();
+        self.taking.extend(ids.iter().cloned());
+        cx.notify();
+        let model = cx.model().clone();
+        let goes = items.iter().any(|item| item.held != Some(true));
+        let here = !self.is_elsewhere(cx);
+        // One written a moment ago reaches the app first.
+        let saved = model.workspace.read(cx).saved();
+        if goes && !here {
+            let hold = ids.clone();
+            model.workspace.update(cx, |workspace, cx| {
+                workspace
+                    .change_settings(|raw| queue::hold(list_of(raw, "queuedMessages"), &hold), cx);
+            });
+            send::sync_now(cx);
+        }
+        let holding = (goes && here).then(|| {
+            let (client, ids) = (model.client.clone(), ids.clone());
+            cx.background_spawn(async move {
+                saved.await;
+                let held = client.call::<Vec<SharedString>>("hold_queued", json!({ "ids": ids }));
+                held.await.unwrap_or_default()
+            })
+        });
+        let store = Images::of(cx);
+        cx.spawn_in(window, async move |composer, cx| {
+            let held = match holding {
+                Some(holding) => holding.await,
+                None => ids.clone(),
+            };
+            let mut returning = Vec::new();
+            let mut unread = 0;
+            for item in items.iter().filter(|item| held.contains(&item.id)) {
+                let message = Returning::queued(item);
+                let images = message.images.clone();
+                let read = store.update(cx, |store, cx| store.readable(images, cx));
+                let (images, lost) = read.await;
+                unread += lost;
+                returning.push((item.id.clone(), Returning { images, ..message }));
+            }
+            let _ = composer.update_in(cx, |composer, window, cx| {
+                composer.taking.retain(|id| !ids.contains(id));
+                composer.put_back(&chat, returning, unread, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn put_back(
+        &mut self,
+        chat: &SharedString,
+        returning: Vec<(SharedString, Returning)>,
+        unread: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.notify();
+        let model = cx.model().clone();
+        let queued = queue::of(model.workspace.read(cx).settings(), chat);
+        let still = |id: &SharedString| queued.iter().any(|queued| queued.id == *id);
+        let back: Vec<_> = returning.into_iter().filter(|(id, _)| still(id)).collect();
+        if back.is_empty() {
+            return;
+        }
+        let ids: Vec<SharedString> = back.iter().map(|(id, _)| id.clone()).collect();
+        let several = back.len() > 1;
+        // Each goes ahead of what is there, so the oldest goes last and comes first.
+        let key = Key::chat(chat);
+        let mut content = self.drafts.read(cx).content(&key);
+        for (_, message) in back.into_iter().rev() {
+            content = returned::ahead(chat, content, message, cx);
+        }
+        self.drafts
+            .update(cx, |drafts, cx| drafts.replace(&key, content, cx));
+        model.workspace.update(cx, |workspace, cx| {
+            workspace.change_settings(
+                |raw| queue::remove(list_of(raw, "queuedMessages"), &ids),
+                cx,
+            );
+        });
+        send::sync_now(cx);
+        if self.standing.as_ref().is_none_or(|it| it.key != key) {
+            return;
+        }
+        self.trouble = (unread > 0).then(|| {
+            let images = if unread == 1 { "image" } else { "images" };
+            let messages = if several { "messages" } else { "message" };
+            format!("{unread} {images} of the queued {messages} could not be read.").into()
+        });
+        self.focus(window, cx);
+    }
+
+    /// The app says why a queued message waits although the reply before it is idle.
+    pub(super) fn hear_wait(&mut self, told: &Told, cx: &mut Context<Self>) {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Waits {
+            conversation_id: SharedString,
+            reason: SharedString,
+        }
+        let shown = self.standing.as_ref().and_then(|it| it.chat.clone());
+        if let Some(waits) = told.read::<Waits>()
+            && Some(&waits.conversation_id) == shown.as_ref()
+        {
+            tell(waits.reason, cx);
+        }
+    }
+}

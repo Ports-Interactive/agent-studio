@@ -1,0 +1,382 @@
+//! Chats agents start (src/lib/started-chats.ts): ordinary chats that name the chat whose agent
+//! started them. The lists show them under that chat's row, the two go to History and are deleted
+//! together and count as one, and what one does for its starter is that chat's news: its end alerts
+//! nobody, while what it asks the user does.
+use super::{Row, Status, limits, settings::Head};
+use gpui_kit::SharedString;
+use std::collections::{HashMap, HashSet};
+
+/// The chat each of them was started by, those that stand apart or whose starter is gone left out,
+/// in the order of the chats.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Starters {
+    by: HashMap<SharedString, SharedString>,
+    order: Vec<SharedString>,
+}
+
+impl Starters {
+    pub fn new<'a>(chats: impl Iterator<Item = &'a Head> + Clone) -> Self {
+        let started: Vec<(&Head, &SharedString)> = chats
+            .clone()
+            .filter_map(|chat| Some((chat, starter(chat)?)))
+            .filter(|(chat, by)| **by != chat.id)
+            .collect();
+        if started.is_empty() {
+            return Self::default();
+        }
+        let known: HashSet<&str> = chats.map(|chat| chat.id.as_ref()).collect();
+        let mut starters = Self::default();
+        for (chat, by) in started {
+            if known.contains(by.as_ref()) {
+                starters.by.insert(chat.id.clone(), by.clone());
+                starters.order.push(chat.id.clone());
+            }
+        }
+        starters
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    /// The chats above `id`, the one that started it first.
+    pub fn above(&self, id: &str) -> Vec<&SharedString> {
+        let mut above: Vec<&SharedString> = Vec::new();
+        let mut at = self.by.get(id);
+        while let Some(chat) = at.filter(|chat| *chat != id && !above.contains(chat)) {
+            above.push(chat);
+            at = self.by.get(chat);
+        }
+        above
+    }
+
+    /// The chats `id` started, and those they started.
+    pub fn from(&self, id: &str) -> Vec<SharedString> {
+        let below = |chat: &&SharedString| self.above(chat).iter().any(|above| *above == id);
+        self.order.iter().filter(below).cloned().collect()
+    }
+
+    /// These chats and those their agents started, such as the chats of workflows and theirs.
+    pub fn with_theirs(&self, mut ids: HashSet<SharedString>) -> HashSet<SharedString> {
+        if ids.is_empty() {
+            return ids;
+        }
+        let more: Vec<SharedString> = self
+            .order
+            .iter()
+            .filter(|chat| {
+                self.above(chat)
+                    .into_iter()
+                    .any(|above| ids.contains(above))
+            })
+            .cloned()
+            .collect();
+        ids.extend(more);
+        ids
+    }
+}
+
+/// The chat that started this one and goes on with it: none where it stands apart.
+pub fn starter(chat: &Head) -> Option<&SharedString> {
+    let by = chat.started_by.as_ref()?;
+    (by.apart != Some(true)).then_some(&by.chat_id)
+}
+
+/// Where the lists show started chats.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Under {
+    /// The chats under each row, the oldest first.
+    pub rows: HashMap<SharedString, Vec<SharedString>>,
+    /// The row each of them lies under.
+    pub hosts: HashMap<SharedString, SharedString>,
+}
+
+/// Puts each under the row of the chat it was started for, the topmost one `listed` (`startedRows`).
+/// A chat in use while those above it are in History stands on its own, as does one that is `alone`,
+/// such as a pinned one, and one none of whose starters is listed, as while a search finds it alone.
+/// `row` names the chat whose row stands for another, such as a comparison's first run.
+pub fn under<'a>(
+    chats: impl Iterator<Item = &'a Head> + Clone,
+    starters: &Starters,
+    listed: impl Fn(&str) -> bool,
+    alone: impl Fn(&str) -> bool,
+    row: impl Fn(&SharedString) -> SharedString,
+) -> Under {
+    let mut under = Under::default();
+    if starters.is_empty() {
+        return under;
+    }
+    let archived: HashMap<&str, bool> = chats
+        .clone()
+        .map(|chat| (chat.id.as_ref(), chat.archived))
+        .collect();
+    let away = |id: &str| archived.get(id).copied().unwrap_or_default();
+    let mut nested: Vec<&Head> = chats
+        .filter(|chat| starters.by.contains_key(&chat.id) && !alone(&chat.id))
+        .collect();
+    nested.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+    for chat in nested {
+        let above = starters.above(&chat.id).into_iter().rev().map(&row);
+        let host = above
+            .into_iter()
+            .find(|id| *id != chat.id && listed(id) && (!away(id) || chat.archived));
+        if let Some(host) = host {
+            under.hosts.insert(chat.id.clone(), host.clone());
+            under.rows.entry(host).or_default().push(chat.id.clone());
+        }
+    }
+    under
+}
+
+/// Whether a reply of a started chat works for the chat that started it: it answers a message that
+/// chat's agent wrote, going on after a usage limit included (`worksForStarter`). The latest one is
+/// meant where `reply` names none.
+pub fn works_for_starter(chat: &Row, reply: Option<&str>) -> bool {
+    let Some(starter) = starter(chat) else {
+        return false;
+    };
+    let asked = chat.asked_before(reply);
+    asked.is_some_and(|asked| {
+        let mut senders = asked.senders.iter();
+        senders.any(|sender| sender.chat_id == *starter && sender.result.is_none())
+    })
+}
+
+/// Whether the end of a chat's reply goes unannounced: it did its work for the chat that started it,
+/// which goes on with it and tells the user what came of it (`endsForStarter`). One whose starter is
+/// gone, was put away or ended its own reply without finishing is told as any chat's.
+pub fn ends_for_starter<'a>(chat: &Row, find: impl Fn(&str) -> Option<&'a Row>) -> bool {
+    let Some(by) = &chat.started_by else {
+        return false;
+    };
+    let starter = find(&by.chat_id).filter(|starter| !starter.archived);
+    let goes_on = starter
+        .and_then(last_reply)
+        .is_some_and(|reply| matches!(reply.status, Status::Running | Status::Complete));
+    goes_on && works_for_starter(chat, None)
+}
+
+fn last_reply(chat: &Row) -> Option<&super::Message> {
+    chat.tail().rev().find(|message| message.is_reply())
+}
+
+/// How a chat stands: at work, asking its user something, or its latest reply's end (`standing`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    Working,
+    Asking,
+    Idle,
+    Complete,
+    Error,
+    Cancelled,
+    Limited,
+}
+
+pub fn standing(chat: &Row) -> Standing {
+    let mut running = chat
+        .tail()
+        .filter(|message| message.is_reply() && message.is_running())
+        .peekable();
+    if running.peek().is_some() {
+        return if running.any(|reply| reply.awaits_answer()) {
+            Standing::Asking
+        } else {
+            Standing::Working
+        };
+    }
+    let Some(last) = chat.latest_reply() else {
+        return Standing::Idle;
+    };
+    if limits::limited_reply(chat).is_some_and(|reply| reply.id == last.id) {
+        return Standing::Limited;
+    }
+    match last.status {
+        Status::Error => Standing::Error,
+        Status::Cancelled => Standing::Cancelled,
+        _ => Standing::Complete,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn chat(id: u8, more: Value) -> Row {
+        let mut chat = json!({
+            "id": id.to_string(), "title": format!("Chat {id}"),
+            "createdAt": format!("2026-12-20T12:00:{id:02}.000Z"), "messages": [],
+        });
+        let more = more.as_object().cloned().unwrap();
+        chat.as_object_mut().unwrap().extend(more);
+        Row::read(serde_json::from_value(chat).unwrap())
+    }
+
+    fn started(id: u8, by: u8, more: Value) -> Row {
+        let mut fields = json!({ "startedBy": { "chatId": by.to_string() } });
+        let more = more.as_object().cloned().unwrap();
+        fields.as_object_mut().unwrap().extend(more);
+        chat(id, fields)
+    }
+
+    fn asked(by: u8) -> Value {
+        json!({ "id": format!("asked-{by}"), "role": "user",
+            "senders": [{ "chatId": by.to_string(), "name": "x" }] })
+    }
+
+    fn reply(id: &str, status: &str) -> Value {
+        json!({ "id": id, "role": "assistant", "status": status, "runId": id })
+    }
+
+    fn places(chats: &[Row], listed: impl Fn(&str) -> bool, alone: &[&str]) -> Vec<String> {
+        let heads = chats.iter().map(|chat| &**chat.head());
+        let starters = Starters::new(heads.clone());
+        let under = under(
+            heads,
+            &starters,
+            listed,
+            |id| alone.contains(&id),
+            Clone::clone,
+        );
+        let mut rows: Vec<String> = under
+            .rows
+            .iter()
+            .map(|(host, chats)| format!("{host}: {}", chats.join(" ")))
+            .collect();
+        rows.sort();
+        rows
+    }
+
+    #[test]
+    fn started_chats_lie_under_the_chat_they_were_started_for() {
+        let no = json!({});
+        let chats = [
+            started(4, 1, no.clone()),
+            started(3, 2, no.clone()),
+            started(2, 1, no.clone()),
+            chat(1, no.clone()),
+            chat(5, no.clone()),
+        ];
+        // Oldest first, a chat a started one started included.
+        assert_eq!(places(&chats, |_| true, &[]), ["1: 2 3 4"]);
+        let starters = Starters::new(chats.iter().map(|chat| &**chat.head()));
+        assert_eq!(starters.from("1"), ["4", "3", "2"]);
+        assert_eq!(starters.from("2"), ["3"]);
+        let workflow = HashSet::from(["1".into()]);
+        assert_eq!(starters.with_theirs(workflow).len(), 4);
+        assert!(starters.with_theirs(HashSet::new()).is_empty());
+        // One a search finds without its chat stands by itself, with what it started.
+        assert_eq!(places(&chats, |id| id == "2", &[]), ["2: 3"]);
+        // What a pinned one started stays with the chat above them all.
+        assert_eq!(places(&chats, |_| true, &["2"]), ["1: 3 4"]);
+    }
+
+    #[test]
+    fn one_that_stands_apart_or_whose_starter_is_gone_has_a_row_of_its_own() {
+        let apart = json!({ "startedBy": { "chatId": "1", "apart": true } });
+        let chats = [chat(1, json!({})), chat(2, apart), started(3, 9, json!({}))];
+        assert!(places(&chats, |_| true, &[]).is_empty());
+        // Copies that name each other never loop.
+        let looped = [started(1, 2, json!({})), started(2, 1, json!({}))];
+        places(&looped, |_| true, &[]);
+    }
+
+    #[test]
+    fn one_put_away_stays_with_its_chat_and_one_in_use_leaves_history() {
+        let away = json!({ "archived": true });
+        let none = json!({});
+        let first = [chat(1, none.clone()), started(2, 1, away.clone())];
+        assert_eq!(places(&first, |_| true, &[]), ["1: 2"]);
+        let both = [chat(1, away.clone()), started(2, 1, away.clone())];
+        assert_eq!(places(&both, |_| true, &[]), ["1: 2"]);
+        let used = [chat(1, away.clone()), started(2, 1, none.clone())];
+        assert!(places(&used, |_| true, &[]).is_empty());
+        // One in use whose nearest chat is in History lies under the next one in use.
+        let nested = [
+            chat(1, none.clone()),
+            started(2, 1, away),
+            started(3, 2, none),
+        ];
+        assert_eq!(places(&nested, |_| true, &[]), ["1: 2 3"]);
+    }
+
+    #[test]
+    fn a_comparison_s_row_holds_what_its_runs_started() {
+        let no = json!({});
+        let chats = [chat(1, no.clone()), chat(2, no.clone()), started(3, 2, no)];
+        let heads = chats.iter().map(|chat| &**chat.head());
+        let starters = Starters::new(heads.clone());
+        let lead = |id: &SharedString| if id == "2" { "1".into() } else { id.clone() };
+        let under = under(heads, &starters, |id| id != "2", |_| false, lead);
+        assert_eq!(under.hosts["3"], "1");
+    }
+
+    #[test]
+    fn a_reply_works_for_the_starter_whose_message_it_answers() {
+        let work = |messages: Value| started(2, 1, json!({ "messages": messages }));
+        assert!(works_for_starter(
+            &work(json!([asked(1), reply("a", "complete")])),
+            None
+        ));
+        // It went on by itself once its usage limit reset.
+        let limit = json!({ "id": "l", "role": "user", "sentBy": "limit" });
+        let went = json!([asked(1), reply("a", "error"), limit, reply("b", "running")]);
+        assert!(works_for_starter(&work(went), Some("b")));
+        // The user wrote in it: that reply is theirs, the one before was not.
+        let mine = json!({ "id": "u", "role": "user" });
+        let theirs = work(json!([asked(1), reply("a", "complete"), mine]));
+        assert!(!works_for_starter(&theirs, None));
+        assert!(works_for_starter(&theirs, Some("a")));
+        // Results a chat it started brought it are no words of its own starter.
+        let back = json!({ "id": "r", "role": "user",
+            "senders": [{ "chatId": "1", "name": "x", "result": "complete" }] });
+        assert!(!works_for_starter(
+            &work(json!([asked(1), reply("a", "complete"), back])),
+            None
+        ));
+        let mut apart = json!({ "startedBy": { "chatId": "1", "apart": true } });
+        apart["messages"] = json!([asked(1), reply("a", "complete")]);
+        assert!(!works_for_starter(&chat(2, apart), None));
+    }
+
+    #[test]
+    fn it_ends_quietly_only_while_its_starter_goes_on() {
+        let done = json!([asked(1), reply("a", "complete")]);
+        let work = started(2, 1, json!({ "messages": done }));
+        let quiet = |starter: Option<Row>| {
+            ends_for_starter(&work, |id| starter.as_ref().filter(|chat| chat.id == id))
+        };
+        let with = |status: &str, archived: bool| {
+            Some(chat(
+                1,
+                json!({ "messages": [reply("s", status)], "archived": archived }),
+            ))
+        };
+        assert!(quiet(with("complete", false)));
+        assert!(quiet(with("running", false)));
+        assert!(!quiet(with("error", false)));
+        assert!(!quiet(with("cancelled", false)));
+        assert!(!quiet(with("complete", true)));
+        assert!(!quiet(None));
+    }
+
+    #[test]
+    fn a_chat_stands_as_its_latest_reply_left_it() {
+        let of = |messages: Value| standing(&chat(1, json!({ "messages": messages })));
+        assert_eq!(of(json!([])), Standing::Idle);
+        assert_eq!(of(json!([reply("a", "running")])), Standing::Working);
+        let mut asking = reply("a", "running");
+        asking["questions"] = json!([{ "id": "q", "revision": 1, "status": "pending",
+            "questions": [] }]);
+        assert_eq!(of(json!([asking])), Standing::Asking);
+        assert_eq!(of(json!([reply("a", "error")])), Standing::Error);
+        let mut limited = reply("a", "error");
+        limited["usageLimit"] = json!({ "revision": 1, "text": "Limit." });
+        assert_eq!(of(json!([limited])), Standing::Limited);
+        // One the user wrote after since only failed.
+        let mine = json!({ "id": "u", "role": "user" });
+        assert_eq!(of(json!([limited, mine])), Standing::Error);
+        assert_eq!(of(json!([reply("a", "cancelled")])), Standing::Cancelled);
+        assert_eq!(of(json!([reply("a", "complete")])), Standing::Complete);
+    }
+}

@@ -1,13 +1,15 @@
 //! `<details>`: a heading that opens what lies beneath it, which fades in as it does in 1.x. What a
 //! closed one holds is not made at all.
-use super::{Held, Icon, TextStyles, Touchable, faded, icon, part, ringed};
+use super::{
+    Held, Icon, TextStyles, Touchable, faded, icon, in_line, model_mark::on_pixels, part, ringed,
+};
 use crate::{
     look::{HasLook, Tokens},
     motion::{entering, moving},
 };
 use gpui_kit::{
     AnyElement, App, Div, ElementId, Hsla, IntoElement, ParentElement, Pixels, RenderOnce,
-    SharedString, Styled, Window, base, div, prelude::*, px, svg,
+    SharedString, Styled, TransformationMatrix, Window, base, canvas, div, prelude::*, px,
 };
 use std::rc::Rc;
 
@@ -25,11 +27,18 @@ impl Heading {
     pub fn triangle(&self, size: Pixels, color: Hsla, look: &Tokens) -> impl IntoElement + use<> {
         let name = if self.open { "open" } else { "closed" };
         let side = size * 0.66;
-        let mark = svg()
-            .path(format!("marks/disclosure-{name}.svg"))
-            .size(side)
-            .mt(look.baseline(size) - side)
-            .text_color(color);
+        let path = SharedString::from(format!("marks/disclosure-{name}.svg"));
+        // It fills the pixels its box is rounded to, where an icon is as large as it is laid out.
+        let mark = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, cx| {
+                let bounds = on_pixels(bounds, window);
+                // One that cannot be drawn leaves its place empty.
+                let still = TransformationMatrix::unit();
+                let _ = window.paint_svg(bounds, path, None, still, color, cx);
+            },
+        );
+        let mark = mark.size(side).mt(look.baseline(size) - side);
         // The space after it is of the display's pixels, whatever its scale.
         div()
             .flex_none()
@@ -57,7 +66,9 @@ pub struct Disclosure {
     open: bool,
     draws: Option<Draws>,
     fits: bool,
+    inline: Option<Pixels>,
     ring: Pixels,
+    apart: Pixels,
     content: Option<Content>,
     on_change: Option<OnChange>,
 }
@@ -74,7 +85,9 @@ pub fn disclosure(
         open,
         draws: None,
         fits: false,
+        inline: None,
         ring: px(2.),
+        apart: px(0.),
         content: None,
         on_change: None,
     }
@@ -90,6 +103,19 @@ impl Disclosure {
     /// Has the heading take a press on its words alone, and not on the rest of its line.
     pub fn fits(mut self) -> Self {
         self.fits = true;
+        self
+    }
+
+    /// As `fits`, for a heading that stands in a line of the text around it, as an `inline-flex` one
+    /// does, its baseline `below` above its bottom edge.
+    pub fn inline(mut self, below: Pixels) -> Self {
+        self.inline = Some(below);
+        self
+    }
+
+    /// Keeps `room` below the heading, open or closed.
+    pub fn apart(mut self, room: Pixels) -> Self {
+        self.apart = room;
         self
     }
 
@@ -145,6 +171,11 @@ impl RenderOnce for Disclosure {
                 .child(heading.triangle(look.text_base, look.text, &look))
                 .child(self.label.clone()),
         };
+        // A `summary` is as wide as what it is in, its words at its start.
+        let drawn = match self.fits || self.inline.is_some() {
+            true => drawn,
+            false => drawn.flex_grow(1.),
+        };
         let on_change = self.on_change;
         let button = base::Button::new(held.id.clone())
             .track_focus(&held.focus)
@@ -163,11 +194,11 @@ impl RenderOnce for Disclosure {
             faded(content(window, cx), shown)
         });
         let heading = ringed(button, &held, look.radius_sm).offset(self.ring);
-        div()
-            .map(|this| match self.fits {
-                true => this.child(div().flex().child(heading)),
-                false => this.child(heading),
-            })
-            .children(content)
+        let heading = match self.inline {
+            Some(below) => in_line(heading, below, cx),
+            None if self.fits => div().flex().child(heading),
+            None => div().child(heading),
+        };
+        div().child(heading.mb(self.apart)).children(content)
     }
 }

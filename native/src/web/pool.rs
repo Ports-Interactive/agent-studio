@@ -22,6 +22,8 @@ const WAITS: Duration = Duration::from_secs(60);
 
 pub(super) struct Pool {
     browser: Rc<dyn Browser>,
+    /// Nothing opens: a page waits for as long as it is there.
+    idle: bool,
     pages: Vec<WeakEntity<WebPage>>,
     /// Each with the window it is in.
     spare: Vec<(AnyWindowHandle, Rc<dyn Live>)>,
@@ -35,10 +37,21 @@ impl Pool {
     pub(super) fn init(browser: Rc<dyn Browser>, cx: &mut App) {
         cx.set_global(Self {
             browser,
+            idle: false,
             pages: Vec::new(),
             spare: Vec::new(),
             given: 0,
         });
+    }
+
+    /// Has nothing open, for a picture no browser is in.
+    #[cfg(feature = "pictures")]
+    pub(super) fn rest(cx: &mut App) {
+        cx.global_mut::<Self>().idle = true;
+    }
+
+    pub(super) fn is_idle(cx: &App) -> bool {
+        cx.global::<Self>().idle
     }
 
     pub(super) fn add(page: &Entity<WebPage>, cx: &mut App) {
@@ -137,6 +150,14 @@ impl Pool {
         let pages = Self::pages(cx);
         pages.iter().filter(|page| page.read(cx).is_live()).count()
     }
+}
+
+/// How each page on screen stands, for a picture of a window that waits for them.
+#[cfg(any(test, feature = "pictures", feature = "checks"))]
+pub fn on_screen(cx: &App) -> Vec<super::Phase> {
+    let pages = Pool::pages(cx).into_iter();
+    let pages = pages.filter(|page| page.read(cx).is_on_screen());
+    pages.map(|page| page.read(cx).phase().clone()).collect()
 }
 
 /// Something in this frame blurs what lies beneath it, or no longer does: once the frame is drawn,

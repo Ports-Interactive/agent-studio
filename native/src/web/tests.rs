@@ -3,7 +3,7 @@
 use super::{page::SETTLE, pool::KEPT, *};
 use crate::{
     look,
-    testing::{Stage, focused, keys, settle, stage},
+    testing::{Stage, focused, keys, reads, settle, stage},
     ui::{Button, dialog},
 };
 use futures::channel::mpsc::UnboundedSender;
@@ -20,7 +20,7 @@ use std::{
 };
 
 /// A view the stand-in opened, for one page after another.
-struct Opened {
+pub(crate) struct Opened {
     told: RefCell<UnboundedSender<Told>>,
     view: NativeView,
     /// What it opened for, until it is told what to show.
@@ -40,7 +40,7 @@ struct Opened {
 
 impl Opened {
     /// Loads and shows what it was given, as a browser does.
-    fn load(&self, cx: &mut VisualTestContext) {
+    pub(crate) fn load(&self, cx: &mut VisualTestContext) {
         self.loaded.set(true);
         if self.heard("show").is_empty() {
             self.say(Told::Ready, cx);
@@ -64,12 +64,12 @@ impl Opened {
         !self.closed.get() && !self.rests.get()
     }
 
-    fn say(&self, told: Told, cx: &mut VisualTestContext) {
+    pub(crate) fn say(&self, told: Told, cx: &mut VisualTestContext) {
         let _ = self.told.borrow().unbounded_send(told);
         settle(cx);
     }
 
-    fn heard(&self, kind: &str) -> Vec<Value> {
+    pub(crate) fn heard(&self, kind: &str) -> Vec<Value> {
         let heard = self.heard.borrow();
         let of = heard.iter().filter(|message| message["type"] == kind);
         of.cloned().collect()
@@ -124,11 +124,14 @@ impl Live for Handle {
     fn enter(&self, back: bool) {
         self.0.entered.set(Some(back));
     }
+    fn load_again(&self) {
+        self.send(&json!({ "type": "load again" }));
+    }
 }
 
 /// Every view it opened, the last one last.
 #[derive(Clone, Default)]
-struct Browsing(Rc<RefCell<Vec<Rc<Opened>>>>);
+pub(crate) struct Browsing(Rc<RefCell<Vec<Rc<Opened>>>>);
 
 impl Browser for Browsing {
     fn open(
@@ -145,7 +148,12 @@ impl Browser for Browsing {
                 Source::App(Content::Visual { source }) => source.clone(),
                 Source::App(Content::Video { name, .. }) => name.clone(),
                 Source::App(Content::Screen { source, .. }) => source.clone(),
-                other => panic!("no test opens {other:?}"),
+                Source::App(Content::Model { name, .. } | Content::Audio { name, .. }) => {
+                    name.clone()
+                }
+                Source::App(Content::Views { url, .. }) => url.clone(),
+                Source::App(Content::Artifact { source, .. }) => source.clone(),
+                Source::Site(site) => site.url.clone(),
             },
             heard: RefCell::default(),
             loaded: Cell::new(false),
@@ -162,8 +170,15 @@ impl Browser for Browsing {
 }
 
 impl Browsing {
+    /// Stands in for the browser of all that opens from now on.
+    pub(crate) fn stand_in(cx: &mut App) -> Self {
+        let browsing = Self::default();
+        Pool::init(Rc::new(browsing.clone()), cx);
+        browsing
+    }
+
     /// The view of `source`, now that a page has one.
-    fn of(&self, source: &str) -> Rc<Opened> {
+    pub(crate) fn of(&self, source: &str) -> Rc<Opened> {
         let opened = self.0.borrow();
         let mut serving = opened.iter().filter(|view| view.serves());
         let found = serving.find(|view| view.shows() == source);
@@ -172,11 +187,11 @@ impl Browsing {
             .clone()
     }
     /// How many views opened.
-    fn count(&self) -> usize {
+    pub(crate) fn count(&self) -> usize {
         self.0.borrow().len()
     }
     /// Loads what the views show and have not loaded yet.
-    fn load(&self, cx: &mut VisualTestContext) {
+    pub(crate) fn load(&self, cx: &mut VisualTestContext) {
         let opened = self.0.borrow().clone();
         for view in opened
             .iter()
@@ -466,6 +481,56 @@ fn a_visual_opens_again_as_high_as_it_was(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_model_opens_again_where_its_animation_was(cx: &mut TestAppContext) {
+    let model = |at: usize| match at {
+        0 => Content::Model {
+            name: "A model".into(),
+            format: "glb".into(),
+            url: "http://studio-file.localhost/run/0/tool".into(),
+            lighting: "studio".into(),
+            chat: true,
+            left: Left::default(),
+        },
+        at => visual(at),
+    };
+    let (browsing, chat, view, cx) = chat(20, model, cx);
+    let shown = browsing.of("A model");
+    browsing.load(cx);
+    assert!(shown.heard("leaves").is_empty());
+    let camera = json!({ "position": [1., 2., 3.], "target": [0., 0., 0.] });
+    let shows = |from: usize, cx: &mut VisualTestContext| {
+        for at in [from + 3, from + 6, from + 9, from + 12] {
+            scroll_to(at, &chat, &view, cx);
+            browsing.load(cx);
+        }
+        scroll_to(0, &chat, &view, cx);
+        let again = browsing.of("A model");
+        again.load(cx);
+        again.heard("show")[0]["page"].clone()
+    };
+    // It says where it is as it goes out of sight, before another page takes its view.
+    shown.slow.set(true);
+    scroll_to(3, &chat, &view, cx);
+    assert_eq!(shown.heard("leaves").len(), 1);
+    let left = json!({ "type": "left", "camera": camera, "time": 2.5 });
+    shown.say(Told::Said(left), cx);
+    shown.slow.set(false);
+    shown.taking.take().expect("a picture was asked for")(None);
+    settle(cx);
+    let page = shows(0, cx);
+    assert_eq!(page["time"], 2.5);
+    assert_eq!(page["camera"], camera);
+    // Another animation begins at its start.
+    let own = chat.borrow().pages[0].clone();
+    own.update(cx, |page, _| {
+        page.change(&json!({ "type": "clip", "clip": 1 }));
+    });
+    let page = shows(0, cx);
+    assert_eq!(page["clip"], 1);
+    assert_eq!(page["time"], Value::Null);
+}
+
+#[gpui_kit::test]
 fn a_screen_goes_on_out_of_sight(cx: &mut TestAppContext) {
     let content = |at: usize| match at {
         0 => Content::Screen {
@@ -591,7 +656,31 @@ fn a_system_without_web_views_says_so(cx: &mut TestAppContext) {
         WebPage::new(Source::App(visual(0)), cx)
     });
     let shown = page.clone();
-    let (_, cx) = stage(cx, move |_, _| web_view(&shown).into_any_element());
+    let (_, cx) = stage(cx, move |_, _| {
+        let page = web_view(&shown).named("Sales visualization");
+        page.into_any_element()
+    });
     let failed = Phase::Failed("This build holds no web content.".into());
     assert_eq!(phase(&page, cx), failed);
+    keys("tab", cx);
+    let read = reads(cx);
+    for says in [
+        "Iframe Sales visualization",
+        "Alert",
+        "Label This build holds no web content.",
+    ] {
+        assert!(read.iter().any(|line| line == says), "{says} in {read:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn the_keyboard_goes_past_the_page_of_a_sound(cx: &mut TestAppContext) {
+    let sound = |_| Content::Audio {
+        name: "A sound".into(),
+        url: "http://studio-file.localhost/run/0/tool".into(),
+        time: 0.,
+    };
+    let (_, _, _, cx) = chat(1, sound, cx);
+    keys("tab tab", cx);
+    assert_eq!(focused(cx).as_deref(), Some("after"));
 }

@@ -1,15 +1,15 @@
 //! ColorPicker.svelte: a color, which opens its picker: saturation across and brightness up, the
 //! hue below, the color as text and colors to start from.
 use super::{
-    Button, Held, TextStyles, Touchable, field, icon, part, popover, popover_surface, ringed,
-    value_slider,
+    Button, Held, TextStyles, Touchable, field, hairline, icon, part, popover, popover_surface,
+    ringed, value_slider,
 };
 use crate::{
     look::{
         HasLook,
         colors::{Hsv, Rgb},
     },
-    motion::fading,
+    motion::{crossing_over, fading},
 };
 use gpui_kit::{
     App, Bounds, BoxShadow, Corners, DispatchPhase, ElementId, Entity, FocusHandle, Focusable,
@@ -252,6 +252,7 @@ impl RenderOnce for ColorPicker {
                 .bg(color)
         };
         let shows = set.clone();
+        let tone = crossing_over(&held.id, "well", value.into(), window, cx);
         let well = div()
             .id(held.id.clone())
             .touches(&held.touch)
@@ -271,7 +272,7 @@ impl RenderOnce for ColorPicker {
             .text_color(color)
             .cursor_pointer()
             .on_click(move |_, window, cx| shows(!open, window, cx))
-            .child(swatch(22., look.radius_sm, value.into()))
+            .child(swatch(22., look.radius_sm, tone))
             .child(
                 div()
                     .flex()
@@ -362,7 +363,7 @@ impl RenderOnce for ColorPicker {
                                 })
                         }))
                 };
-                let inner = room.width - px(20.) - px(2.);
+                let inner = room.width - px(20.) - hairline(&look) * 2.;
                 let side = (inner - px(9. * 6.)) / 10.;
                 let picks: Vec<_> = suggestions
                     .iter()

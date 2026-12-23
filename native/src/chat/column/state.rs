@@ -1,0 +1,443 @@
+//! The chat's column as numbers: how high each of its rows is as far as that is known, which of them
+//! show, and where the view stays while they change. The element (element.rs) makes and measures
+//! what `step` asks for, frame by frame, so only what is on screen costs anything.
+//!
+//! The view hangs on the row at its top, never on a distance from the chat's beginning: whatever
+//! changes above, what is read stays where it is. A chat that follows its end hangs on that instead
+//! (.claude/rules/chat-view.md).
+mod laying;
+mod rows;
+#[cfg(test)]
+mod tests;
+
+use super::{
+    super::{
+        Piece,
+        seen_end::{AT_END, SeenEnd},
+    },
+    glide::Glide,
+};
+use gpui_kit::SharedString;
+use std::time::Instant;
+
+/// Less than this is a rounding of the layout.
+const HAIR: f64 = 1e-6;
+/// Blank space below the end is held from this many pixels on.
+const LEAST: f64 = 1.;
+/// How far below the view the end lies before a way back to it is offered.
+const FAR: f64 = 64.;
+/// A move further than this many views goes to its place at once, through rows never measured.
+const LEAP: f64 = 3.;
+/// How many frames what a press or a key changes may take to show.
+const ANSWERS: u8 = 3;
+
+/// A row, and where it begins below the top of the view.
+type Spot = (At, f64);
+
+/// A row's place: its message's, and its own there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct At {
+    pub message: usize,
+    pub row: usize,
+}
+
+impl At {
+    /// A number of its own among all rows of the column, which grows from each to the next, whether or
+    /// not those between are made.
+    pub fn number(self) -> u64 {
+        ((self.message as u64) << 32) | self.row as u64
+    }
+
+    fn numbered(number: u64) -> Self {
+        Self {
+            message: (number >> 32) as usize,
+            row: (number & u64::from(u32::MAX)) as usize,
+        }
+    }
+}
+
+struct Row {
+    piece: Piece,
+    /// As it was last laid out, or a guess until it is.
+    height: f64,
+    known: bool,
+    /// The frame it was last laid out for.
+    frame: u64,
+}
+
+/// What a message's rows were made of, by the numbers the chat gives for it (`Messages`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Made {
+    /// Of all of it.
+    pub generation: u64,
+    /// How often the message itself changed.
+    pub changes: u64,
+    /// What of it its reader opened.
+    pub opened: u64,
+}
+
+impl Made {
+    /// Whether what changed since `before` is the message's own doing, as what a running reply
+    /// brings is, and not its reader's.
+    fn is_by_itself(&self, before: &Self) -> bool {
+        self.changes != before.changes && self.opened == before.opened
+    }
+}
+
+/// A message's rows, made once it comes near the view.
+struct Group {
+    id: SharedString,
+    /// What its rows were made of last, and whether they have to be made again.
+    made: Made,
+    stale: bool,
+    rows: Vec<Row>,
+    /// All its rows', or a guess until they are made.
+    height: f64,
+}
+
+/// What `Column::step` needs before the frame is laid out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// The rows of the message at this place (`Column::made`).
+    Make(usize),
+    /// How high this row is (`Column::measured`).
+    Measure(At),
+    /// The rows of `Column::shown` are laid out.
+    Done,
+}
+
+/// A frame, as the element is about to draw it.
+#[derive(Clone, Copy, Debug)]
+pub struct Frame {
+    pub width: f32,
+    pub height: f64,
+    /// How many of the display's pixels one of these takes.
+    pub scale: f64,
+    pub now: Instant,
+    /// A reply of the chat runs, whose work folds as it goes.
+    pub live: bool,
+}
+
+/// Where a reader was in a chat, to come back to (src/lib/chat-places.ts).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    message: SharedString,
+    row: SharedString,
+    /// How far below the top of the view the row began, and the message.
+    offset: f64,
+    message_offset: f64,
+}
+
+/// Where the next frame goes, when that is not where the last one was.
+#[derive(Clone, Debug, PartialEq)]
+enum Goes {
+    /// To the end, which it follows from then on.
+    End,
+    /// By so many pixels, as the reader scrolls.
+    By(f64),
+    /// To this far from the beginning, as far as that is known.
+    To(f64),
+    /// Back to where its reader was.
+    Back(Place),
+}
+
+/// A press or a key in the column, which may open or close something: what was at the top of the
+/// view, and what was pressed.
+struct Touch {
+    anchors: [Option<Spot>; 2],
+    /// Where what was pressed closed over itself, the row before it takes its place.
+    instead: Option<Spot>,
+    /// Rows came or went, or changed their heights, though their message did not change.
+    seen: bool,
+    left: u8,
+}
+
+/// The reader holds the scrollbar's thumb: how long the column was as they took it, and where they
+/// put it last.
+struct Drag {
+    content: f64,
+    past: f64,
+}
+
+/// The frame as it was laid out.
+#[derive(Clone, Debug, Default)]
+struct Laid {
+    /// The rows on screen, with where each begins from the top of the view.
+    rows: Vec<Spot>,
+    /// Where the column's end lies, when its last row is among them.
+    end: Option<f64>,
+    space: f64,
+    following: bool,
+    /// How far it was moved down again, off its end or its beginning.
+    shift: f64,
+    /// Its end was put at the bottom of the view.
+    at_end: bool,
+}
+
+/// How much blank space may show below the column's end.
+#[derive(Clone, Copy, Debug)]
+enum Blank {
+    Any,
+    UpTo(f64),
+}
+
+pub struct Column {
+    groups: Vec<Group>,
+    width: f32,
+    view: f64,
+    scale: f64,
+    /// The room above its first row and below its last.
+    pads: [f64; 2],
+    frame: u64,
+    now: Option<Instant>,
+    live: bool,
+    /// Every row is laid out, not only what shows.
+    whole: bool,
+    /// Since the last frame a message has other rows, or brought something by itself.
+    brings: bool,
+    /// The row the view hangs on, and where it begins from the top of the view.
+    anchor: Option<Spot>,
+    pub(super) following: bool,
+    /// Blank space below the end that keeps the view in its place.
+    space: f64,
+    /// Where the end lay from the top of the view, while that is known.
+    end: Option<f64>,
+    goes: Option<Goes>,
+    /// A place whose rows are not all there yet.
+    waits: Option<Place>,
+    touch: Option<Touch>,
+    pub(super) glide: Option<Glide>,
+    drag: Option<Drag>,
+    shown: Vec<Spot>,
+    /// How far from the beginning the view is, as far as that is known.
+    past: f64,
+    /// How much further that came to be since it was last asked, without the view having moved.
+    drift: f64,
+    seen: SeenEnd,
+    /// The mean height of the rows that were measured, and how many they are.
+    mean: (f64, u32),
+}
+
+impl Default for Column {
+    fn default() -> Self {
+        Self {
+            groups: Vec::new(),
+            width: 0.,
+            view: 0.,
+            scale: 1.,
+            pads: [0.; 2],
+            frame: 0,
+            now: None,
+            live: false,
+            whole: false,
+            brings: false,
+            anchor: None,
+            following: true,
+            space: 0.,
+            end: None,
+            goes: Some(Goes::End),
+            waits: None,
+            touch: None,
+            glide: None,
+            drag: None,
+            shown: Vec::new(),
+            past: 0.,
+            drift: 0.,
+            seen: SeenEnd::default(),
+            mean: (24., 1),
+        }
+    }
+}
+
+/// What the reader does.
+impl Column {
+    /// Goes to `past` from the beginning, as the wheel, a key or the scrollbar asks.
+    pub fn scroll_to(&mut self, past: f64) {
+        self.waits = None;
+        self.glide = None;
+        if let Some(drag) = &mut self.drag {
+            // The thumb goes along the column as it was when it was taken.
+            let share = past / (drag.content - self.view).max(1.);
+            drag.past = past;
+            let past = share.clamp(0., 1.) * (self.content() - self.view).max(0.);
+            self.goes = Some(Goes::To(past));
+            return;
+        }
+        let by = past - self.past;
+        // Further than is known of there is no place yet: rows are gone through one after another.
+        let is_known = past >= 0. && past <= self.range();
+        self.goes = Some(match is_known && by.abs() > self.view * LEAP {
+            true => Goes::To(past),
+            false => Goes::By(by),
+        });
+    }
+
+    /// The reader asked to go down, with the wheel, a key or the scrollbar. A chat at its end goes
+    /// no further, and follows it again.
+    pub fn asks_down(&mut self, now: Instant) {
+        self.glide = None;
+        self.waits = None;
+        self.seen
+            .down(self.knows_below().then(|| self.range()), now);
+        if self.goes.is_none() && self.range() - self.past < AT_END {
+            self.following = true;
+        }
+    }
+
+    pub fn turns_up(&mut self) {
+        self.glide = None;
+        self.seen.up();
+    }
+
+    /// The reader takes the chat over from its glide, where it is.
+    pub fn takes_over(&mut self) {
+        self.waits = None;
+        if self.glide.take().is_some() {
+            self.following = self.range() - self.past < AT_END;
+        }
+    }
+
+    /// Something was pressed `y` below the top of the view, or a key was in a row there, which may
+    /// open or close something.
+    pub fn touched(&mut self, y: Option<f64>) {
+        let pressed = y.and_then(|y| {
+            let mut rows = self.shown.iter().rev();
+            rows.find(|(_, top)| *top <= y).copied()
+        });
+        self.touch = Some(Touch {
+            anchors: [self.shown.first().copied(), pressed],
+            instead: None,
+            seen: false,
+            left: ANSWERS,
+        });
+    }
+
+    /// The first frame shows the beginning, and not the end.
+    pub fn begin_at_start(&mut self) {
+        self.goes = Some(Goes::To(0.));
+        self.following = false;
+    }
+
+    /// Goes to the end and follows it.
+    pub fn follow_end(&mut self) {
+        self.waits = None;
+        self.glide = None;
+        self.goes = Some(Goes::End);
+        self.space = 0.;
+        self.following = true;
+    }
+
+    /// Whether the chat follows its end, or shows it: a message sent now glides there.
+    pub fn is_at_its_end(&self) -> bool {
+        self.following || self.range() - self.past < AT_END
+    }
+
+    /// The next message glides into view, if the chat is at its end.
+    pub fn arm_glide(&mut self) {
+        if self.is_at_its_end() && self.anchor.is_some() && self.goes.is_none() {
+            self.glide = Some(Glide::default());
+            self.following = true;
+            self.space = 0.;
+        }
+    }
+
+    /// Whether it moves by itself, so another frame has to follow.
+    pub fn is_moving(&self) -> bool {
+        self.glide.is_some()
+    }
+
+    /// Whether there is more of it than its view shows.
+    pub fn scrolls(&self) -> bool {
+        self.range() > 0.5
+    }
+
+    /// Whether a way back to the end is offered: the chat does not follow it, and it lies more than
+    /// a few lines below.
+    pub fn offers_end(&self) -> bool {
+        !self.following && self.content() - self.past - self.view > FAR
+    }
+
+    /// Where the reader is, unless that is the end.
+    pub fn place(&self) -> Option<Place> {
+        if let Some(waits) = &self.waits {
+            return Some(waits.clone());
+        }
+        if self.is_at_its_end() {
+            return None;
+        }
+        let (at, offset) = self.anchor?;
+        let group = &self.groups[at.message];
+        let own = group.rows[..at.row].iter().map(|row| row.height);
+        Some(Place {
+            message: group.id.clone(),
+            row: group.rows.get(at.row)?.piece.key.clone(),
+            offset,
+            message_offset: offset - own.sum::<f64>(),
+        })
+    }
+
+    /// Goes to something in the row at `at`, which begins so far into it and is so high: it lies a third
+    /// down the view then, unless the view shows it already, below the first `covered` of it.
+    pub fn show(&mut self, at: At, [into, height]: [f64; 2], covered: f64) {
+        let shown = self.shown.iter().find(|(row, _)| *row == at);
+        let y = shown.map(|(_, y)| y + into);
+        if y.is_some_and(|y| y >= covered && y + height <= self.view) && self.goes.is_none() {
+            return;
+        }
+        let group = &self.groups[at.message];
+        let own = group.rows[..at.row].iter().map(|row| row.height);
+        let offset = self.view / 3. - into;
+        self.go_back(Place {
+            message: group.id.clone(),
+            row: group.rows[at.row].piece.key.clone(),
+            message_offset: offset - own.sum::<f64>(),
+            offset,
+        });
+        self.following = false;
+    }
+
+    /// Goes back to where the reader was, or to the end where that is gone.
+    pub fn go_back(&mut self, place: Place) {
+        self.goes = Some(Goes::Back(place));
+        self.glide = None;
+    }
+
+    /// What a place waited for may have come.
+    pub fn look_again(&mut self) {
+        if self.goes.is_none()
+            && let Some(place) = self.waits.take()
+        {
+            self.goes = Some(Goes::Back(place));
+        }
+    }
+
+    pub fn past(&self) -> f64 {
+        match (&self.drag, &self.goes) {
+            (Some(drag), _) => drag.past,
+            (_, Some(Goes::By(by))) => self.past + by,
+            (_, Some(Goes::To(past))) => *past,
+            _ => self.past,
+        }
+    }
+
+    /// How long the scrollbar has it, blank space included.
+    pub fn length(&self) -> f64 {
+        let content = self.drag.as_ref().map(|drag| drag.content);
+        content.unwrap_or_else(|| self.content() + self.space)
+    }
+
+    pub fn take_drift(&mut self) -> f64 {
+        std::mem::take(&mut self.drift)
+    }
+
+    pub fn start_drag(&mut self) {
+        self.drag = Some(Drag {
+            content: self.content() + self.space,
+            past: self.past,
+        });
+    }
+
+    pub fn end_drag(&mut self) {
+        self.drag = None;
+    }
+}

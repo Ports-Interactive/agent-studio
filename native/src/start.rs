@@ -6,12 +6,17 @@ use crate::{
     assets::Assets,
     autostart::BACKGROUND,
     client::Client,
+    composer,
     desktop::Desktop,
     identity::{self, IDENTIFIER},
     instance, look,
+    model::{HasModel, Model},
+    screens, sidebar,
+    start_times::mark,
     tray::Tray,
     ui,
     updates::Updates,
+    viewers,
     watchdog::Watchdog,
     web,
     window::{self, Parts, Studio},
@@ -20,9 +25,11 @@ use agent_studio_core::{
     App as Core, device_settings, diagnostics, linking, panics, providers, reservations, runtime,
     server, session, startup,
 };
-use futures::{StreamExt, channel::mpsc};
+use futures::{
+    StreamExt,
+    channel::{mpsc, oneshot},
+};
 use gpui_kit::{App, AppContext as _, QuitMode};
-use serde_json::json;
 use std::rc::Rc;
 
 /// Runs the app to its end, and answers what it exits with.
@@ -127,27 +134,36 @@ fn begin(
     hidden: bool,
     cx: &mut App,
 ) -> anyhow::Result<()> {
+    mark("the window's thread");
     cx.set_quit_mode(QuitMode::Explicit);
     cx.set_app_identity(IDENTIFIER, identity::PRODUCT_NAME);
     let kept = device_settings::kept(&core).unwrap_or_default();
     look::init(
         &kept,
         Some(Rc::new(|changes, cx: &mut App| {
-            let client = cx.global::<Studio>().client.clone();
-            let kept = client.call::<()>("change_device_settings", json!({ "changes": changes }));
-            cx.background_spawn(async move {
-                if let Err(error) = kept.await {
-                    eprintln!("{error}");
+            let device = cx.model().device.clone();
+            device.update(cx, |device, cx| {
+                for (name, value) in changes {
+                    device.set(&name, value, cx);
                 }
-            })
-            .detach();
+            });
         })),
         cx,
     );
     ui::init(cx);
+    ui::spelling::init(cx);
     // The window listens from before anything the app does is told.
     let client = Client::connect(&core, cx);
     web::init(Some(client.clone()), cx);
+    let model = Model::new(client.clone(), kept, cx);
+    let workspace = model.workspace.clone();
+    cx.set_global(model);
+    // Other devices ask this window for pictures of its models from now on.
+    viewers::answer_devices(cx);
+    screens::begin(cx);
+    // Active begins empty with each start of the app, once its chats are read.
+    let ready = sidebar::begin(cx);
+    composer::follow_queues(cx);
     let (changed, mut heard) = mpsc::unbounded();
     let updates = Updates::new(&core, move |status| {
         let _ = changed.unbounded_send(status);
@@ -189,6 +205,7 @@ fn begin(
         asked,
         cx,
     );
+    mark("the window is asked for");
     let opened = window::open(shown, cx);
     cx.spawn(async move |_| {
         if let Err(error) = opened.await {
@@ -199,7 +216,31 @@ fn begin(
     // What the app does for its life, the window or not: sync, sends, the other devices,
     // workflows, reservations and the sweeps of what deleted chats left.
     let _runtime = runtime::handle().enter();
-    agent_studio_core::start(&core);
+    // The replies its last stop interrupted end before anything runs or reads them, and this computer
+    // is among the user's: what 1.x's page did as it opened (the core's server/serve.rs).
+    let (starting, begun) = (core.clone(), oneshot::channel());
+    runtime::spawn(async move {
+        let settled = server::settle_for_window(&starting).await;
+        agent_studio_core::start(&starting);
+        let _ = begun.0.send(settled);
+    });
+    let started = core.clone();
+    cx.spawn(async move |cx| {
+        if let Ok(Err(error)) = begun.1.await {
+            eprintln!("{error}");
+        }
+        mark("what the last stop left is settled");
+        workspace.update(cx, |workspace, cx| workspace.open(cx));
+        // What waited for a window goes on over the chats as this start left them: queued messages,
+        // limits that reset, workflows.
+        if ready.await.is_ok() {
+            mark("the chats");
+            if let Err(error) = server::go_on_for_window(&started) {
+                eprintln!("{error}");
+            }
+        }
+    })
+    .detach();
     // When a Claude profile's two shared files need Windows' permission, ask once for every
     // account that needs it.
     linking::on_permission_needed(Box::new(move || {

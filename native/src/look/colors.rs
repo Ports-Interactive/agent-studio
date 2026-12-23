@@ -135,6 +135,18 @@ impl Rgb {
         }
     }
 
+    /// `share` of `to` in this color, as `color-mix(in oklab, …)` mixes them.
+    pub fn blend(self, to: Self, share: f64) -> Self {
+        let (from, to) = (self.oklab(), to.oklab());
+        let mixed = |at: usize| from[at] + (to[at] - from[at]) * share;
+        let (a, b) = (mixed(1), mixed(2));
+        Self::from(Oklch {
+            l: mixed(0),
+            c: a.hypot(b),
+            h: b.atan2(a).to_degrees(),
+        })
+    }
+
     /// How different two colors look: 0 is the same, about 0.02 just noticeable.
     pub fn difference(self, other: Self) -> f64 {
         let (one, other) = (self.oklab(), other.oklab());

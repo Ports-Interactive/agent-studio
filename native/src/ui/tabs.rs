@@ -1,14 +1,14 @@
 //! `.tabs` of the dialogs and the sidebar's modes: a few views with one shown, whose arrow keys
 //! move along them.
-use super::{Held, TextStyles, Touchable, part, ringed};
+use super::{DISABLED, Held, TextStyles, Touchable, part, ringed};
 use crate::{
     look::HasLook,
     motion::{EASE, fading, moving},
 };
 use gpui_kit::{
     App, BoxShadow, ElementId, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
-    px,
+    Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    prelude::*, px,
 };
 use std::rc::Rc;
 
@@ -34,6 +34,8 @@ pub struct Tabs {
     value: SharedString,
     style: TabStyle,
     fill: bool,
+    along: Option<Pixels>,
+    off: Option<SharedString>,
     on_change: Option<OnChange>,
 }
 
@@ -51,6 +53,8 @@ pub fn tabs(
         value: value.into(),
         style: TabStyle::default(),
         fill: false,
+        along: None,
+        off: None,
         on_change: None,
     }
 }
@@ -61,9 +65,21 @@ impl Tabs {
         self
     }
 
+    /// The room above and below each name, where that is not its style's own.
+    pub fn along(mut self, along: Pixels) -> Self {
+        self.along = Some(along);
+        self
+    }
+
     /// Shares the width they stand in between them, as the sidebar's do.
     pub fn fill(mut self) -> Self {
         self.fill = true;
+        self
+    }
+
+    /// The tab that has nothing to show now, which cannot be gone to.
+    pub fn off(mut self, id: Option<impl Into<SharedString>>) -> Self {
+        self.off = id.map(Into::into);
         self
     }
 
@@ -95,9 +111,14 @@ impl RenderOnce for Tabs {
         let count = self.tabs.len();
         let ids: Vec<SharedString> = self.tabs.iter().map(|(id, _)| id.clone()).collect();
         let shown = ids.iter().position(|id| *id == self.value).unwrap_or(0);
+        let off = ids.iter().position(|id| Some(id) == self.off.as_ref());
         let helds: Vec<Held> = ids
             .iter()
-            .map(|id| Held::new(part(&self.id, id.clone()), None, true, window, cx))
+            .enumerate()
+            .map(|(at, id)| {
+                let id = part(&self.id, id.clone());
+                Held::new(id, None, off != Some(at), window, cx)
+            })
             .collect();
         let focuses: Rc<Vec<_>> = Rc::new(helds.iter().map(|held| held.focus.clone()).collect());
         let ids = Rc::new(ids);
@@ -106,13 +127,13 @@ impl RenderOnce for Tabs {
             .zip(self.tabs)
             .enumerate()
             .map(|(at, (held, (id, name)))| {
-                let chosen = at == shown;
+                let (chosen, is_off) = (at == shown, off == Some(at));
                 // In a tray only the shown one stands out, whatever the pointer is on.
                 let lit = style == TabStyle::Line && held.hovered();
-                let color = if chosen || lit {
-                    look.text
-                } else {
-                    look.text_muted
+                let color = match (is_off, chosen || lit) {
+                    (true, _) => look.text_faint,
+                    (_, true) => look.text,
+                    _ => look.text_muted,
                 };
                 let color = fading(&held.id, "color", color, window, cx);
                 let raised = if chosen { 1. } else { 0. };
@@ -125,6 +146,12 @@ impl RenderOnce for Tabs {
                     window,
                     cx,
                 );
+                let thumb = if chosen {
+                    look.surface_3
+                } else {
+                    look.surface_3.opacity(0.)
+                };
+                let thumb = fading(&held.id, "background", thumb, window, cx);
                 let shadows: Vec<BoxShadow> = look
                     .shadow_sm
                     .iter()
@@ -160,7 +187,10 @@ impl RenderOnce for Tabs {
                     .weight(500.)
                     .whitespace_nowrap()
                     .text_color(color)
-                    .cursor_pointer()
+                    .map(|this| match is_off {
+                        true => this.cursor_not_allowed().opacity(DISABLED),
+                        false => this.cursor_pointer(),
+                    })
                     .map(|this| match style {
                         TabStyle::Tray => this
                             .px(px(12.))
@@ -181,17 +211,18 @@ impl RenderOnce for Tabs {
                             .border_color(look.accent.opacity(raised))
                             .sized(look.text_sm, &look),
                     })
+                    .when_some(self.along, |this, along| this.py(along))
                     .when(style != TabStyle::Line, |this| {
-                        this.bg(look.surface_3.opacity(raised * look.surface_3.a))
-                            .shadow(shadows)
+                        this.bg(thumb).shadow(shadows)
                     })
                     .on_click(move |_, window, cx| {
-                        if let Some(on_change) = &pressed {
+                        if let Some(on_change) = pressed.as_ref().filter(|_| !is_off) {
                             on_change(&id, window, cx);
                         }
                     })
                     .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                        let Some(to) = stepped(&event.keystroke.key, at, count) else {
+                        let to = stepped(&event.keystroke.key, at, count);
+                        let Some(to) = to.filter(|to| off != Some(*to)) else {
                             return;
                         };
                         focuses[to].focus(window, cx);

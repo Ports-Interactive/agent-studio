@@ -1,0 +1,561 @@
+//! Where new chats start (docs/WORKTREES.md): the repositories of their folders as their computers last
+//! read them (src/lib/repositories.svelte.ts), the branch and the worktree chosen for the new chat
+//! being written, and what is prepared before its first message goes (`prepareStart` in
+//! src/routes/+page.svelte).
+use super::{
+    removal::Leaving,
+    repository::{self, Changes, Repository, Switched, worktree_name},
+    switch::SwitchBranch,
+};
+use crate::{
+    client::Host,
+    comparisons,
+    model::{
+        HasModel, Location, Place, Scratch, Told, new_id,
+        next::ScratchesChanged,
+        settings::{Worktree, list_of},
+    },
+    ui::Choice,
+};
+use futures::{FutureExt, channel::oneshot, future::Shared};
+use gpui_kit::{
+    App, AppContext as _, AsyncApp, Context, Entity, Global, SharedString, Task, WeakEntity,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    sync::Arc,
+};
+
+/// Where a chat starts once it is prepared: what its first message is then sent with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Prepared {
+    /// The id the chat has to have, which its worktree is known by: none where any will do.
+    pub id: Option<SharedString>,
+    /// The folder the chat works in: its worktree's own copy of the one chosen.
+    pub location: Location,
+    pub worktree: Option<Worktree>,
+}
+
+impl Prepared {
+    /// In the folder chosen, as it is.
+    fn in_place(location: Location) -> Self {
+        Self {
+            id: None,
+            location,
+            worktree: None,
+        }
+    }
+}
+
+type Outcome = Result<Option<Prepared>, String>;
+
+/// A repository, with its branches as the picker takes them.
+#[derive(Clone)]
+pub(super) struct Known {
+    pub repository: Arc<Repository>,
+    pub options: Rc<Vec<Choice>>,
+    pub notes: Rc<HashMap<SharedString, SharedString>>,
+}
+
+impl Known {
+    fn new(repository: Repository) -> Self {
+        let listed = repository.listed();
+        let option = |branch: &&repository::Branch| Choice {
+            hint: branch.worktree.clone(),
+            ..Choice::new(branch.name.clone(), branch.name.clone())
+        };
+        let notes = listed.iter().filter_map(|branch| {
+            let note = repository.note(branch)?;
+            Some((branch.name.clone(), note))
+        });
+        Self {
+            options: Rc::new(listed.iter().map(option).collect()),
+            notes: Rc::new(notes.collect()),
+            repository: Arc::new(repository),
+        }
+    }
+}
+
+type Reading = Shared<Task<Option<Arc<Repository>>>>;
+
+/// A new chat whose start is being prepared.
+struct Starting {
+    /// The id its chat will have, which tells this start from a later one of the same new chat.
+    id: SharedString,
+    status: SharedString,
+    /// It makes a worktree, which the user can call off.
+    apart: bool,
+    done: oneshot::Sender<Outcome>,
+}
+
+/// What is being prepared, as the composer shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Preparing {
+    pub status: SharedString,
+    /// The user can turn back (`give_up`).
+    pub can_stop: bool,
+}
+
+/// What `prepare` set off.
+struct Begun {
+    /// The new chat being written.
+    scratch: SharedString,
+    id: SharedString,
+    folder: Location,
+    apart: bool,
+    chosen: Option<SharedString>,
+    name: String,
+}
+
+pub(super) struct Starts {
+    /// By folder. A reading stays until the next one, in this window's memory alone.
+    known: HashMap<String, Known>,
+    readings: HashMap<String, Reading>,
+    /// The folder of the new chat shown, whose repository was read as it came to show.
+    shown: Option<String>,
+    starting: HashMap<SharedString, Starting>,
+    pub leaving: Leaving,
+}
+
+struct Own(Entity<Starts>);
+
+impl Global for Own {}
+
+impl Starts {
+    /// The window's own.
+    pub fn of(cx: &mut App) -> Entity<Self> {
+        if let Some(own) = cx.try_global::<Own>() {
+            return own.0.clone();
+        }
+        let own = cx.new(Self::new);
+        cx.set_global(Own(own.clone()));
+        // A folder is read as a new chat shows it, the first one included.
+        own.update(cx, |starts, cx| starts.follow(cx));
+        own
+    }
+
+    fn known(cx: &App) -> Option<&Self> {
+        Some(cx.try_global::<Own>()?.0.read(cx))
+    }
+
+    fn new(cx: &mut Context<Self>) -> Self {
+        let model = cx.model().clone();
+        cx.observe(&model.next, |starts, _, cx| starts.follow(cx))
+            .detach();
+        cx.observe(&model.nav, |starts, _, cx| starts.follow(cx))
+            .detach();
+        // Another computer says that it answers about its repositories.
+        cx.observe(&model.accounts, |starts, _, cx| starts.follow(cx))
+            .detach();
+        cx.observe(&model.workspace, |starts, _, cx| {
+            starts.leaving.follow(cx);
+            starts.follow(cx);
+        })
+        .detach();
+        cx.subscribe(&model.workspace, |starts, _, told, cx| {
+            if let Told::Removed(chats) = told {
+                starts.leaving.removed(chats, cx);
+            }
+        })
+        .detach();
+        // One discarded while it was prepared starts nothing.
+        cx.subscribe(&model.next, |starts, next, _: &ScratchesChanged, cx| {
+            let scratches = next.read(cx).scratches();
+            let there: HashSet<_> = scratches.iter().map(|scratch| scratch.id.clone()).collect();
+            starts.starting.retain(|scratch, _| there.contains(scratch));
+        })
+        .detach();
+        let mut leaving = Leaving::default();
+        leaving.follow(cx);
+        Self {
+            known: HashMap::new(),
+            readings: HashMap::new(),
+            shown: None,
+            starting: HashMap::new(),
+            leaving,
+        }
+    }
+
+    /// The new chat the window shows, unless a workflow or a comparison starts from it.
+    fn scratch(cx: &App) -> Option<&Scratch> {
+        let model = cx.model();
+        if *model.nav.read(cx).place() != Place::NewChat || comparisons::comparing(cx) {
+            return None;
+        }
+        let scratch = model.next.read(cx).scratch()?;
+        scratch.flow.is_none().then_some(scratch)
+    }
+
+    /// The folder it is to start in, where a computer that answers about its repository has it
+    /// (`startFolder`).
+    pub fn folder(cx: &App) -> Option<Location> {
+        let location = Self::scratch(cx)?.location.clone()?;
+        let answers = location.has_folder() && answers_about(&location.environment_id, cx);
+        answers.then_some(location)
+    }
+
+    /// Reads the repository of the folder shown as another one comes to show.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let folder = Self::folder(cx);
+        let key = folder.as_ref().map(Location::key);
+        if key == self.shown {
+            return;
+        }
+        self.shown = key;
+        if let Some(folder) = folder {
+            drop(self.read(&folder, cx));
+        }
+        cx.notify();
+    }
+
+    /// Reads the repository of the folder shown again: its branches are being listed, or the user
+    /// came back to the window.
+    pub fn read_shown(&mut self, cx: &mut Context<Self>) {
+        if let Some(folder) = Self::folder(cx) {
+            drop(self.read(&folder, cx));
+        }
+    }
+
+    /// Reads a folder's repository. One that cannot be read stays as it was.
+    fn read(&mut self, folder: &Location, cx: &mut Context<Self>) -> Reading {
+        let key = folder.key();
+        if let Some(reading) = self.readings.get(&key) {
+            return reading.clone();
+        }
+        let asked = repository::read(&folder.environment_id, &folder.path, cx);
+        let of = key.clone();
+        let reading = cx.spawn(async move |starts, cx| {
+            let read = asked.await;
+            let taken = starts.update(cx, |starts, cx| {
+                starts.readings.remove(&of);
+                if let Ok(read) = read
+                    && starts
+                        .known
+                        .get(&of)
+                        .is_none_or(|known| *known.repository != read)
+                {
+                    starts.known.insert(of.clone(), Known::new(read));
+                    cx.notify();
+                }
+                let known = starts.known.get(&of);
+                known.map(|known| known.repository.clone())
+            });
+            taken.ok().flatten()
+        });
+        let reading = reading.shared();
+        self.readings.insert(key, reading.clone());
+        reading
+    }
+
+    /// The repository the new chat shown starts in, once it is known to be one.
+    pub fn repository(&self, cx: &App) -> Option<(Location, Known)> {
+        let folder = Self::folder(cx)?;
+        let known = self.known.get(&folder.key())?;
+        known
+            .repository
+            .repository
+            .then(|| (folder.clone(), known.clone()))
+    }
+
+    /// Whether the new chat shown gets a worktree: as chosen for it, else as last chosen in its
+    /// folder (`startApart`).
+    pub fn apart(folder: &Location, cx: &App) -> bool {
+        let chosen = Self::scratch(cx).and_then(|scratch| scratch.worktree);
+        chosen.unwrap_or_else(|| {
+            let preferences = &cx.model().workspace.read(cx).settings().preferences;
+            let folders = preferences.worktree_folders.iter().flatten();
+            let key = folder.key();
+            folders.into_iter().any(|known| *known == *key)
+        })
+    }
+
+    pub fn branch(cx: &App) -> Option<SharedString> {
+        Self::scratch(cx)?.branch.clone()
+    }
+
+    fn change(change: impl FnOnce(&mut Scratch), cx: &mut App) {
+        let Some(id) = Self::scratch(cx).map(|scratch| scratch.id.clone()) else {
+            return;
+        };
+        let next = cx.model().next.clone();
+        next.update(cx, |next, cx| next.change_scratch(&id, change, cx));
+    }
+
+    pub fn choose_branch(branch: SharedString, cx: &mut App) {
+        Self::change(|scratch| scratch.branch = Some(branch), cx);
+    }
+
+    /// Chooses whether the new chat gets a worktree, which the next one in its folder then follows.
+    pub fn choose_worktree(apart: bool, cx: &mut App) {
+        let Some(folder) = Self::folder(cx) else {
+            return;
+        };
+        Self::change(|scratch| scratch.worktree = Some(apart), cx);
+        let workspace = cx.model().workspace.clone();
+        let key = folder.key();
+        workspace.update(cx, |workspace, cx| {
+            workspace.change_settings(
+                |raw| {
+                    let preferences = raw.entry("preferences").or_insert_with(|| json!({}));
+                    let Some(preferences) = preferences.as_object_mut() else {
+                        return;
+                    };
+                    let folders = list_of(preferences, "worktreeFolders");
+                    folders.retain(|known| *known != *key);
+                    if apart {
+                        folders.push(Value::from(key));
+                    }
+                },
+                cx,
+            )
+        });
+    }
+
+    /// What is being prepared for the new chat the window shows.
+    pub fn preparing(cx: &App) -> Option<Preparing> {
+        let starts = Self::known(cx)?;
+        let model = cx.model();
+        if model.nav.read(cx).chat().is_some() {
+            return None;
+        }
+        let scratch = model.next.read(cx).scratch()?;
+        let starting = starts.starting.get(&scratch.id)?;
+        Some(Preparing {
+            status: starting.status.clone(),
+            can_stop: starting.apart,
+        })
+    }
+
+    /// Turns back from the start of the new chat shown.
+    pub fn give_up(&mut self, cx: &mut Context<Self>) {
+        let scratch = cx.model().next.read(cx).scratch();
+        let scratch = scratch.map(|scratch| scratch.id.clone());
+        let starting = scratch.and_then(|scratch| self.starting.remove(&scratch));
+        if let Some(starting) = starting {
+            let _ = starting.done.send(Ok(None));
+            cx.notify();
+        }
+    }
+
+    /// Whether the start `begun` still stands: neither given up nor its new chat discarded.
+    fn wants(&self, begun: &Begun) -> bool {
+        let starting = self.starting.get(&begun.scratch);
+        starting.is_some_and(|starting| starting.id == begun.id)
+    }
+
+    pub fn prepare(&mut self, text: &str, cx: &mut Context<Self>) -> Task<Outcome> {
+        let model = cx.model().clone();
+        let next = model.next.read(cx);
+        let location = match (next.location(cx), next.chat(cx)) {
+            (Some(location), _) => location,
+            // One saved before chats had places.
+            (None, Some(_)) => Location::default(),
+            (None, None) => {
+                return Task::ready(Err("This computer has nowhere to run a chat.".into()));
+            }
+        };
+        let folder = Self::folder(cx);
+        let Some((folder, scratch)) = folder.zip(Self::scratch(cx).cloned()) else {
+            return Task::ready(Ok(Some(Prepared::in_place(location))));
+        };
+        let apart = Self::apart(&folder, cx);
+        if !apart && scratch.branch.is_none() {
+            return Task::ready(Ok(Some(Prepared::in_place(location))));
+        }
+        let begun = Begun {
+            scratch: scratch.id.clone(),
+            id: new_id(),
+            folder,
+            apart,
+            chosen: scratch.branch.clone(),
+            name: worktree_name(text),
+        };
+        let status = match (&begun.chosen, apart) {
+            (Some(branch), false) => format!("Switching to {branch}…").into(),
+            _ => SharedString::from("Making the worktree…"),
+        };
+        let (done, outcome) = oneshot::channel();
+        let starting = Starting {
+            id: begun.id.clone(),
+            status,
+            apart,
+            done,
+        };
+        self.starting.insert(scratch.id, starting);
+        cx.notify();
+        cx.spawn(async move |starts, cx| {
+            let outcome = start(&starts, &begun, cx).await;
+            let _ = starts.update(cx, |starts, cx| {
+                if starts.wants(&begun)
+                    && let Some(starting) = starts.starting.remove(&begun.scratch)
+                {
+                    let _ = starting.done.send(outcome);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        // One given up answers at once, whatever is still under way for it.
+        cx.background_spawn(async move { outcome.await.unwrap_or(Ok(None)) })
+    }
+}
+
+/// Whether the computer that has `environment` answers about the repositories there: this one does,
+/// and others say so.
+pub(super) fn answers_about(environment: &str, cx: &App) -> bool {
+    let model = cx.model();
+    match model.workspace.read(cx).host_of_environment(environment) {
+        Host::Here => true,
+        Host::Other(host) => {
+            let mut others = model.accounts.read(cx).presence().iter();
+            others.any(|other| other.environment_id == host && other.repositories)
+        }
+    }
+}
+
+/// Makes the worktree of a new chat, or puts its folder on the branch chosen. None once it was given
+/// up, here or in what it asked.
+async fn start(starts: &WeakEntity<Starts>, begun: &Begun, cx: &mut AsyncApp) -> Outcome {
+    let gone = |_| "The window has closed.".to_owned();
+    let (folder, key) = (&begun.folder, begun.folder.key());
+    let known = starts
+        .update(cx, |starts, _| {
+            let known = starts.known.get(&key).filter(|_| begun.apart);
+            known.map(|known| known.repository.clone())
+        })
+        .map_err(gone)?;
+    // The folder may have been put on another branch since it was read.
+    let repository = match known {
+        Some(known) => Some(known),
+        None => {
+            let reading = starts.update(cx, |starts, cx| starts.read(folder, cx));
+            reading.map_err(gone)?.await
+        }
+    };
+    let wanted = |cx: &mut AsyncApp| {
+        let wanted = starts.update(cx, |starts, _| starts.wants(begun));
+        wanted.unwrap_or(false)
+    };
+    if !wanted(cx) {
+        return Ok(None);
+    }
+    let in_place = || Ok(Some(Prepared::in_place(folder.clone())));
+    let Some(repository) = repository.filter(|repository| repository.repository) else {
+        return in_place();
+    };
+    let chosen = begun.chosen.as_deref();
+    let branch = chosen.and_then(|name| repository.find(name)).cloned();
+    if begun.apart {
+        return apart(starts, begun, branch.map(|branch| branch.name), cx).await;
+    }
+    let branch = branch.filter(|branch| repository.current.as_ref() != Some(&branch.name));
+    let Some(branch) = branch else {
+        return in_place();
+    };
+    // Chats replying in the folder would find it on another branch.
+    let working = starts.update(cx, |_, cx| {
+        let rows = cx.model().workspace.read(cx).rows();
+        let here = rows.filter(|row| {
+            let location = row.location.as_ref();
+            row.running().is_some() && location.is_some_and(|location| location.key() == key)
+        });
+        here.count()
+    });
+    let working = match &branch.worktree {
+        Some(_) => 0,
+        None => working.map_err(gone)?,
+    };
+    let mut switched = None;
+    if working == 0 {
+        let asked = starts.update(cx, |_, cx| {
+            repository::switch(&folder.environment_id, &folder.path, &branch.name, None, cx)
+        });
+        let answer = asked.map_err(gone)?.await;
+        if !wanted(cx) {
+            return Ok(None);
+        }
+        switched = Some(answer?);
+    }
+    let changes: Option<Changes> = match &switched {
+        Some(Switched::Changes(changes)) => Some(*changes),
+        _ => None,
+    };
+    if switched.is_none() || changes.is_some() {
+        let current = repository.current.as_ref().or(repository.commit.as_ref());
+        let current = current.cloned().unwrap_or_default();
+        let (close, closed) = oneshot::channel();
+        let asks = SwitchBranch::new(folder, &branch.name, current, working, changes, close);
+        cx.update(|cx| asks.open(cx));
+        switched = closed.await.ok().flatten();
+    }
+    let Some(switched) = switched.filter(|_| wanted(cx)) else {
+        return Ok(None);
+    };
+    let _ = starts.update(cx, |starts, cx| drop(starts.read(folder, cx)));
+    let Switched::Elsewhere { path, id } = switched else {
+        return in_place();
+    };
+    Ok(Some(Prepared {
+        id: Some(begun.id.clone()),
+        location: Location {
+            path,
+            ..folder.clone()
+        },
+        worktree: Some(Worktree {
+            id,
+            folder: folder.path.clone(),
+            branch: branch.name,
+            base: None,
+        }),
+    }))
+}
+
+/// Makes the worktree of `begun`, from `branch` or from the folder's own commit.
+async fn apart(
+    starts: &WeakEntity<Starts>,
+    begun: &Begun,
+    branch: Option<SharedString>,
+    cx: &mut AsyncApp,
+) -> Outcome {
+    let (folder, id) = (&begun.folder, &begun.id);
+    let made = cx.update(|cx| {
+        let branch = branch.as_deref();
+        repository::create(
+            &folder.environment_id,
+            &folder.path,
+            id,
+            &begun.name,
+            branch,
+            cx,
+        )
+    });
+    let made = made.await;
+    if !starts
+        .update(cx, |starts, _| starts.wants(begun))
+        .unwrap_or(false)
+    {
+        // What was made meanwhile goes.
+        if made.is_ok() {
+            let removed =
+                cx.update(|cx| repository::remove(&folder.environment_id, id, true, true, cx));
+            let _ = removed.await;
+        }
+        return Ok(None);
+    }
+    let made = made?;
+    Ok(Some(Prepared {
+        id: Some(id.clone()),
+        location: Location {
+            path: made.path,
+            ..folder.clone()
+        },
+        worktree: Some(Worktree {
+            id: Some(id.clone()),
+            folder: folder.path.clone(),
+            branch: made.branch,
+            base: made.base,
+        }),
+    }))
+}

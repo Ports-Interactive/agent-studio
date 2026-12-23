@@ -4,16 +4,17 @@ use super::page::{Phase, Place, WebPage};
 use crate::{
     look::HasLook,
     pictures::picture,
-    ui::{TextStyles, spinner},
+    ui::{TextStyles, aloud, spinner},
 };
 use gpui_kit::{
-    App, Corners, Entity, Hsla, IntoElement, ParentElement, Pixels, RenderOnce, Styled, Window,
-    canvas, div, prelude::*, px,
+    App, Corners, Entity, Hsla, IntoElement, ParentElement, Pixels, RenderOnce, Role, SharedString,
+    Styled, Window, canvas, div, prelude::*, px,
 };
 
 #[derive(IntoElement)]
 pub struct WebView {
     page: Entity<WebPage>,
+    name: Option<SharedString>,
     corners: Corners<Pixels>,
     surface: Option<Hsla>,
 }
@@ -21,12 +22,19 @@ pub struct WebView {
 pub fn web_view(page: &Entity<WebPage>) -> WebView {
     WebView {
         page: page.clone(),
+        name: None,
         corners: Corners::default(),
         surface: None,
     }
 }
 
 impl WebView {
+    /// What assistive technology hears where the keyboard enters it, as an `iframe`'s title.
+    pub fn named(mut self, name: impl Into<SharedString>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
     /// Rounds it, as `overflow: hidden` and a radius do.
     pub fn rounded(mut self, corners: impl Into<Corners<Pixels>>) -> Self {
         self.corners = corners.into();
@@ -64,6 +72,10 @@ impl RenderOnce for WebView {
         let corners = self.corners;
         let shown = self.page.clone();
         div()
+            .id(("web-page", self.page.entity_id()))
+            .when_some(self.name, |this, name| {
+                this.role(Role::Iframe).aria_label(name)
+            })
             .track_focus(&entry)
             .relative()
             .w_full()
@@ -110,9 +122,15 @@ impl RenderOnce for WebView {
                         .sized(look.text_sm, &look)
                         .text_color(look.text_muted)
                         .map(|this| match phase {
-                            Phase::Failed(reason) => this.child(reason),
-                            _ if sizes_itself => this,
-                            _ => this.child(spinner(16., look.text_faint, cx)),
+                            Phase::Failed(reason) => {
+                                let this = this.id("failed").role(Role::Alert);
+                                this.child(aloud(reason)).into_any_element()
+                            }
+                            _ if sizes_itself => this.into_any_element(),
+                            _ => {
+                                let waits = spinner(16., look.text_faint, cx);
+                                this.child(waits).into_any_element()
+                            }
                         }),
                 )
             })

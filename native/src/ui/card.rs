@@ -3,8 +3,8 @@
 use super::{TextStyles, icon, scroll_box};
 use crate::look::HasLook;
 use gpui_kit::{
-    AnyElement, App, Div, IntoElement, ParentElement, Pixels, RenderOnce, SharedString, Styled,
-    Window, div, px,
+    AnyElement, App, Div, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 #[derive(IntoElement)]
@@ -29,25 +29,39 @@ impl ParentElement for Card {
 }
 
 impl RenderOnce for Card {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let look = cx.look();
+        // A narrow window leaves what it holds more of its width.
+        let [above, beside, below] = match window.viewport_size().width.as_f32() {
+            wide if wide <= 650. => [16., 16., 16.],
+            _ => [18., 20., 20.],
+        };
         // A block, in which the space between two paragraphs is the larger of what each asks for.
         div()
+            .id(self.title.clone())
+            .role(Role::Region)
+            .aria_label(self.title.clone())
             .min_w(px(0.))
-            .px(px(20.))
-            .pt(px(18.))
-            .pb(px(20.))
+            .px(px(beside))
+            .pt(px(above))
+            .pb(px(below))
             .border_1()
             .border_color(look.border)
             .rounded(look.radius_xl)
             .bg(look.surface_1)
             .child(
                 div()
+                    .id("title")
+                    .role(Role::Heading)
+                    .aria_level(2)
+                    .aria_label(self.title.clone())
                     .flex()
                     .items_center()
                     .gap(px(9.))
                     .mb(px(6.))
-                    .sized(look.text_md, &look)
+                    .text_size(look.text_md)
+                    .leading(look.leading_tight)
+                    .letter_spacing(look.tracking_tight, &look)
                     .weight(600.)
                     .child(icon(self.icon, 18.).color(look.text_muted))
                     .child(self.title),

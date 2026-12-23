@@ -1,17 +1,21 @@
 //! The app's window (docs/MIGRATION-2.0.md, ticket 2): opened, hidden in the tray as it closes,
 //! built again on demand, and what the app does as it quits or restarts to update. `Studio` holds
 //! what stands behind it, for the app's life, whichever window shows.
+mod alerted;
 pub mod handle;
 
 use crate::{
     badge::Badge,
-    chats::Chats,
     client::Client,
+    composer,
     desktop::{Ask, Desktop},
     health::{Reason, Said},
     identity::{IDENTIFIER, PRODUCT_NAME},
     look,
-    shell::{Place, Shell},
+    model::HasModel,
+    shell::Shell,
+    sidebar,
+    start_times::mark,
     tray::Tray,
     updates::{Status, Updates},
     watchdog::Watchdog,
@@ -19,7 +23,7 @@ use crate::{
 use agent_studio_core::{App as Core, has_owned_work, owned_tokens, panics, release_owned_work};
 use agent_studio_core::{runtime, sends, thaw_held};
 use anyhow::Context as _;
-use futures::{StreamExt, channel::mpsc::UnboundedReceiver};
+use futures::{FutureExt, StreamExt, channel::mpsc::UnboundedReceiver, future};
 use gpui_kit::{
     App, AppContext as _, BorrowAppContext, Bounds, Entity, Focusable, Global, IntoElement,
     KeyBinding, KeyDownEvent, MouseDownEvent, MouseMoveEvent, ScrollEvent, Styled, Task,
@@ -30,6 +34,7 @@ use std::{
     cell::{Cell, RefCell},
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
 };
 
 actions!(window, [ReloadWindow, ZoomIn, ZoomOut, ZoomReset]);
@@ -45,9 +50,14 @@ macro_rules! with_ctrl {
     };
 }
 
+pub(crate) use with_ctrl;
+
 /// How large the window opens and how small it may be, as 1.x's (src-tauri/tauri.conf.json).
 const SIZE: (f32, f32) = (1380., 900.);
 const SMALLEST: (f32, f32) = (840., 640.);
+
+/// How long the app waits, as it ends, for what was written and changed a moment ago to be saved.
+const SAVED_WITHIN: Duration = Duration::from_secs(2);
 
 /// What stands behind the window, for the app's life.
 pub struct Studio {
@@ -59,8 +69,7 @@ pub struct Studio {
     pub updates: Updates,
     pub update_status: Entity<Status>,
     pub watchdog: Watchdog,
-    pub chats: Entity<Chats>,
-    window: Option<(WindowHandle<Root>, Entity<Shell>)>,
+    window: Option<WindowHandle<Root>>,
     /// Quit was chosen, so closing the window ends the app.
     quitting: bool,
     /// The app releases its work and then ends.
@@ -95,13 +104,12 @@ impl Studio {
     /// Keeps `parts` for the app's life, and does what other threads ask of the window from now
     /// on (`asked`).
     pub fn start(parts: Parts, mut asked: UnboundedReceiver<Ask>, cx: &mut App) {
-        let chats = Chats::new(&parts.client, cx);
         let badge = Badge::new();
         let counted = badge.clone();
-        cx.observe(&chats, move |chats, cx| {
-            counted.show(chats.read(cx).pending())
-        })
-        .detach();
+        // What waits for the user, as the sidebar counts it too.
+        let watch = sidebar::pending_watch(cx);
+        cx.observe(&watch, move |_, cx| counted.show(sidebar::pending(cx)))
+            .detach();
         cx.set_global(Self {
             core: parts.core,
             client: parts.client,
@@ -111,7 +119,6 @@ impl Studio {
             updates: parts.updates,
             update_status: parts.update_status,
             watchdog: parts.watchdog,
-            chats,
             window: None,
             quitting: false,
             ending: false,
@@ -125,10 +132,7 @@ impl Studio {
                     Ask::Show => show(cx),
                     Ask::Open(target) => {
                         show(cx);
-                        if let Some((_, shell)) = &cx.global::<Studio>().window {
-                            let shell = shell.clone();
-                            shell.update(cx, |shell, cx| shell.open(&target, cx));
-                        }
+                        alerted::follow(target, cx);
                     }
                     Ask::Reload => reload(cx),
                     Ask::Quit => quit(cx),
@@ -163,7 +167,6 @@ pub fn bind_keys(cx: &mut App) {
 /// How a window shows.
 struct Opening {
     bounds: Option<WindowBounds>,
-    place: Place,
     shown: bool,
     minimized: bool,
     focused: bool,
@@ -174,7 +177,6 @@ pub fn open(shown: bool, cx: &mut App) -> Task<anyhow::Result<()>> {
     open_as(
         Opening {
             bounds: None,
-            place: Place::default(),
             shown,
             minimized: false,
             focused: shown,
@@ -184,7 +186,6 @@ pub fn open(shown: bool, cx: &mut App) -> Task<anyhow::Result<()>> {
 }
 
 fn open_as(opening: Opening, cx: &mut App) -> Task<anyhow::Result<()>> {
-    let chats = cx.global::<Studio>().chats.clone();
     let bounds = opening.bounds.unwrap_or_else(|| {
         let display = cx.primary_display().map(|display| display.bounds().size);
         let within = |length: f32, display: Option<gpui_kit::Pixels>| {
@@ -207,18 +208,25 @@ fn open_as(opening: Opening, cx: &mut App) -> Task<anyhow::Result<()>> {
         show: opening.shown,
         window_min_size: Some(size(px(SMALLEST.0), px(SMALLEST.1))),
         app_id: Some(IDENTIFIER.into()),
+        // One that stands beside the window its user is in moves as smoothly, as a page does.
+        inactive_frame_interval: None,
         ..WindowOptions::default()
     };
     let made = Rc::new(RefCell::new(None));
     let making = made.clone();
     let window = cx.open_window(options, move |window, cx| {
-        let shell = cx.new(|cx| Shell::new(opening.place, chats, cx));
-        *making.borrow_mut() = handle::of(window).map(|native| (shell.clone(), native));
+        let shell = cx.new(|cx| Shell::new(window, cx));
+        *making.borrow_mut() = handle::of(window);
         window.focus(&shell.focus_handle(cx), cx);
         if opening.minimized {
             window.minimize_window();
         }
-        window.on_window_should_close(cx, should_close);
+        window.on_next_frame(|_, _| mark("the first frame"));
+        // It hides, or goes with the app, and never by itself.
+        window.on_window_should_close(cx, |window, cx| {
+            close(window, cx);
+            false
+        });
         window
             .observe_window_appearance(|window, cx| look::system_changed(window.appearance(), cx))
             .detach();
@@ -227,10 +235,10 @@ fn open_as(opening: Opening, cx: &mut App) -> Task<anyhow::Result<()>> {
     cx.spawn(async move |cx| {
         let window = window.await?;
         let made = made.borrow_mut().take();
-        let (shell, native) = made.context("the window has no handle")?;
+        let native = made.context("the window has no handle")?;
         cx.update(|cx| {
             let studio = cx.global_mut::<Studio>();
-            studio.window = Some((window, shell));
+            studio.window = Some(window);
             studio.frame = Frame::default();
             studio.desktop.attach(native);
             studio.badge.attach(native);
@@ -243,7 +251,7 @@ fn open_as(opening: Opening, cx: &mut App) -> Task<anyhow::Result<()>> {
 pub fn show(cx: &mut App) {
     let studio = cx.global::<Studio>();
     let native = studio.desktop.window();
-    let Some((window, _)) = studio.window.clone() else {
+    let Some(window) = studio.window else {
         // It is being built.
         return;
     };
@@ -264,19 +272,17 @@ pub fn reload(cx: &mut App) {
         return;
     }
     // None while one is being built.
-    let Some((old, shell)) = studio.window.take() else {
+    let Some(old) = studio.window.take() else {
         return;
     };
     studio.watchdog.keep_minutes(Reason::Reload);
     let native = studio.desktop.window();
-    let place = shell.read(cx).place().clone();
     let bounds = old.update(cx, |_, window, _| {
         (window.window_bounds(), window.is_window_active())
     });
     let (bounds, focused) = bounds.map_or((None, true), |(bounds, active)| (Some(bounds), active));
     let opening = Opening {
         bounds,
-        place,
         shown: native.is_none_or(handle::visible),
         minimized: native.is_some_and(handle::minimized),
         focused,
@@ -289,18 +295,18 @@ pub fn reload(cx: &mut App) {
         Err(error) => {
             eprintln!("The window could not be built again: {error:#}");
             // The old one stays, as it is.
-            cx.update(|cx| cx.global_mut::<Studio>().window = Some((old, shell)));
+            cx.update(|cx| cx.global_mut::<Studio>().window = Some(old));
         }
     })
     .detach();
 }
 
-/// Whether the window may close now, and what happens as it does.
-fn should_close(_: &mut Window, cx: &mut App) -> bool {
+/// Closes the window, as its own button does and the system asks for it.
+pub fn close(_: &mut Window, cx: &mut App) {
     let studio = cx.global_mut::<Studio>();
     // Restart to update is already stopping work; its installer ends the app.
     if studio.updates.installing() || studio.ending {
-        return false;
+        return;
     }
     // The app keeps running in the tray, with its replies, relay jobs and parked CLIs, until Quit
     // is chosen there.
@@ -311,16 +317,9 @@ fn should_close(_: &mut Window, cx: &mut App) -> bool {
         if cfg!(target_os = "macos") {
             cx.hide();
         }
-        return false;
+        return;
     }
-    end(cx)
-}
-
-/// Closes the window as its own button does.
-pub fn close(window: &mut Window, cx: &mut App) {
-    if should_close(window, cx) {
-        window.remove_window();
-    }
+    end(cx);
 }
 
 /// Ends the app as closing its window did before the tray: owned work is released and an idle app
@@ -334,28 +333,44 @@ pub fn quit(cx: &mut App) {
     end(cx);
 }
 
-/// Ends the app, at once when nothing it owns runs, or once that was released. Returns whether the
-/// window may go now.
-fn end(cx: &mut App) -> bool {
+/// Ends once the drafts and what else the window changed until now are saved.
+pub fn written_and_changed(cx: &mut App) -> impl Future<Output = ()> + Send + Unpin + use<> {
+    let changed = cx.model().workspace.read(cx).saved();
+    future::join(composer::saved(cx), changed).map(drop)
+}
+
+/// As `written_and_changed`, and what this device keeps of its interface too, for an app that ends
+/// whether or not that comes to be in time.
+fn all_saved(cx: &mut App) -> impl Future<Output = ()> + Send + use<> {
+    look::keep_waiting(cx);
+    let device = cx.model().device.clone();
+    let kept = device.update(cx, |device, _| device.saved());
+    let late = Box::pin(cx.background_executor().timer(SAVED_WITHIN));
+    future::select(future::join(written_and_changed(cx), kept), late).map(drop)
+}
+
+/// Ends the app once what was written, sent and changed a moment ago is saved: at once then where
+/// nothing it owns runs, or when that was released.
+fn end(cx: &mut App) {
+    let saved = all_saved(cx);
     let studio = cx.global_mut::<Studio>();
     studio.ending = true;
     // The window's last minutes, which tell what a window quit for freezing did.
     studio.watchdog.keep_minutes(Reason::Quit);
     // An idle app installs a downloaded update as it closes, without starting again.
     let update = studio.updates.take_for_close();
-    let core = studio.core.clone();
-    if update.is_none() && !has_owned_work(&core) {
-        leave(cx);
-        return true;
-    }
+    let (core, updates) = (studio.core.clone(), studio.updates.clone());
     // Nothing the app sends by itself begins while it quits.
     let paused = sends::pause(&core);
     for token in owned_tokens(&core) {
         token.cancel();
     }
-    let updates = studio.updates.clone();
     let work = runtime::spawn(async move {
-        release_owned_work(&core).await;
+        saved.await;
+        // A message sent right before is in its chat by now, and its reply is released with the rest.
+        if update.is_some() || has_owned_work(&core) {
+            release_owned_work(&core).await;
+        }
         if let Some(update) = update {
             let _ = panics::spawn_blocking(move || updates.install_on_close(update)).await;
         }
@@ -367,7 +382,6 @@ fn end(cx: &mut App) -> bool {
         cx.update(leave);
     })
     .detach();
-    false
 }
 
 /// Ends the app now.
@@ -378,9 +392,21 @@ fn leave(cx: &mut App) {
     cx.quit();
 }
 
-/// Installs the ready update and starts the app again, once the work it owns was released, or says
-/// why it must wait.
-pub fn restart_to_update(cx: &mut App) -> Result<(), String> {
+/// Installs the ready update and starts the app again, once what was written and changed is saved and
+/// the work it owns was released, or says why it must wait.
+pub fn restart_to_update(cx: &mut App) -> Task<Result<(), String>> {
+    let saved = written_and_changed(cx);
+    cx.spawn(async move |cx| {
+        saved.await;
+        cx.update(|cx| {
+            let unsaved = cx.model().workspace.read(cx).trouble.clone();
+            unsaved.map_or(Ok(()), |why| Err(why.to_string()))?;
+            install_update(cx)
+        })
+    })
+}
+
+fn install_update(cx: &mut App) -> Result<(), String> {
     let studio = cx.global::<Studio>();
     let package = studio.updates.take()?;
     // The window's last minutes, as for any quit.
@@ -388,7 +414,9 @@ pub fn restart_to_update(cx: &mut App) -> Result<(), String> {
     let (core, updates) = (studio.core.clone(), studio.updates.clone());
     // Nothing the app sends by itself begins meanwhile, and what is due goes if it stays.
     let paused = sends::pause(&core);
+    let saved = all_saved(cx);
     runtime::spawn(async move {
+        saved.await;
         release_owned_work(&core).await;
         let _ = panics::spawn_blocking(move || updates.install(package)).await;
         drop(paused);
@@ -400,7 +428,7 @@ pub fn restart_to_update(cx: &mut App) -> Result<(), String> {
 /// last came, and asks for another.
 pub fn say(cx: &mut App) -> Option<Said> {
     let studio = cx.try_global::<Studio>()?;
-    let (window, _) = studio.window.clone()?;
+    let window = studio.window?;
     let visible = studio.desktop.window().is_some_and(handle::shown);
     let (asked, drawn) = (studio.frame.asked, studio.frame.drawn.take());
     let mark = Rc::new(Cell::new(false));
@@ -417,6 +445,8 @@ pub fn say(cx: &mut App) -> Option<Said> {
         asked: visible,
         drawn: mark,
     };
+    let rounds = cx.model().rounds.clone();
+    rounds.update(cx, |rounds, _| rounds.sees(visible));
     Some(Said {
         visible,
         painted: (visible && asked).then_some(drawn),

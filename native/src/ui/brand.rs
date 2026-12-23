@@ -1,5 +1,5 @@
 //! The Agent A mark (BrandMark.svelte) and the wordmark beside it.
-use super::TextStyles;
+use super::{TextStyles, measured};
 use crate::look::HasLook;
 use gpui_kit::{
     App, FontWeight, IntoElement, ParentElement, Styled, Window, div, prelude::*, px, svg,
@@ -57,7 +57,7 @@ impl RenderOnce for Wordmark {
             .text_size(size)
             .line_height(look.brand.line(size, look.scale))
             .text_color(look.text)
-            .child(brand_mark(18.))
+            .child(measured("brand", brand_mark(18.)))
             .child(div().flex().child("agent").child(light))
             .one_line()
     }

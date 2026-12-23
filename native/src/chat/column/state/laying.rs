@@ -1,0 +1,514 @@
+//! A frame of the column: which rows it shows, and where each lies.
+use super::{
+    super::{super::seen_end::AT_END, glide::Glide},
+    At, Blank, Column, Frame, Goes, Group, HAIR, LEAST, Laid, Place, Spot, Step, Touch,
+};
+
+impl Column {
+    /// Begins a frame.
+    pub fn begin(&mut self, frame: Frame) {
+        self.frame += 1;
+        if self.width != frame.width {
+            self.width = frame.width;
+            self.forget_heights();
+        }
+        self.view = frame.height;
+        self.scale = frame.scale;
+        self.now = Some(frame.now);
+        self.live = frame.live;
+        if let Some(touch) = &self.touch {
+            // What was pressed is made again, whoever keeps what opened.
+            let mut messages: Vec<usize> = self.shown.iter().map(|(at, _)| at.message).collect();
+            messages.extend(touch.anchors.iter().flatten().map(|(at, _)| at.message));
+            messages.sort_unstable();
+            messages.dedup();
+            for message in messages {
+                self.groups[message].stale = true;
+            }
+        }
+    }
+
+    /// Every row has to be measured again, as after another font: what was measured is a guess.
+    pub fn forget_heights(&mut self) {
+        for group in &mut self.groups {
+            for row in &mut group.rows {
+                row.known = false;
+            }
+        }
+    }
+
+    /// What the frame needs next. It is laid out once nothing is.
+    pub fn step(&mut self) -> Step {
+        let all = if self.whole {
+            self.known_whole()
+        } else {
+            Ok(())
+        };
+        match all.and_then(|()| self.lay_out()) {
+            Ok(laid) => {
+                self.settle(laid);
+                Step::Done
+            }
+            Err(step) => step,
+        }
+    }
+
+    /// How far all of it is drawn from where it lies, so that it moves by whole pixels of the display
+    /// and none of its rows against another.
+    pub fn nudge(&self) -> f64 {
+        self.past - self.snapped(self.past)
+    }
+
+    /// The rows on screen, with where each begins from the top of the view.
+    pub fn shown(&self) -> &[Spot] {
+        &self.shown
+    }
+
+    /// The row right above those on screen, where it draws below itself into the view, with where it
+    /// ends.
+    pub fn reaches_in(&self) -> Option<Spot> {
+        let (first, y) = *self.shown.first()?;
+        let above = At {
+            row: first.row.checked_sub(1)?,
+            ..first
+        };
+        (y + f64::from(self.piece(above).reach) > 0.).then_some((above, y))
+    }
+
+    fn ready(&self, message: usize) -> Result<&Group, Step> {
+        let group = &self.groups[message];
+        if group.stale {
+            Err(Step::Make(message))
+        } else {
+            Ok(group)
+        }
+    }
+
+    fn below(&self, at: At) -> Result<Option<At>, Step> {
+        if at.row + 1 < self.ready(at.message)?.rows.len() {
+            return Ok(Some(At {
+                row: at.row + 1,
+                ..at
+            }));
+        }
+        for message in at.message + 1..self.groups.len() {
+            if !self.ready(message)?.rows.is_empty() {
+                return Ok(Some(At { message, row: 0 }));
+            }
+        }
+        Ok(None)
+    }
+
+    fn above(&self, at: At) -> Result<Option<At>, Step> {
+        if let Some(row) = at.row.checked_sub(1) {
+            return Ok(Some(At { row, ..at }));
+        }
+        self.last_before(at.message)
+    }
+
+    /// The last row before the message at `message`.
+    fn last_before(&self, message: usize) -> Result<Option<At>, Step> {
+        for message in (0..message).rev() {
+            if let Some(row) = self.ready(message)?.rows.len().checked_sub(1) {
+                return Ok(Some(At { message, row }));
+            }
+        }
+        Ok(None)
+    }
+
+    fn known_whole(&self) -> Result<(), Step> {
+        for message in 0..self.groups.len() {
+            for row in 0..self.ready(message)?.rows.len() {
+                self.known(At { message, row })?;
+            }
+        }
+        Ok(())
+    }
+
+    fn known(&self, at: At) -> Result<f64, Step> {
+        let row = &self.groups[at.message].rows[at.row];
+        if row.known {
+            Ok(row.height)
+        } else {
+            Err(Step::Measure(at))
+        }
+    }
+
+    /// The height of a row on screen, which is laid out afresh with every frame.
+    fn fresh(&self, at: At) -> Result<f64, Step> {
+        let row = &self.groups[at.message].rows[at.row];
+        if row.frame == self.frame {
+            Ok(row.height)
+        } else {
+            Err(Step::Measure(at))
+        }
+    }
+
+    /// Lays the frame out from the row at `at`, which begins `y` below the top of the view.
+    fn from(&self, mut at: At, mut y: f64, blank: Blank) -> Result<Laid, Step> {
+        self.ready(at.message)?;
+        let mut shift = 0.;
+        loop {
+            // Up to the row at the top of the view,
+            while y > HAIR {
+                match self.above(at)? {
+                    Some(above) => {
+                        at = above;
+                        y -= self.known(at)?;
+                    }
+                    None => {
+                        // or to the column's beginning, no further down than it goes.
+                        if y > self.pads[0] {
+                            shift -= y - self.pads[0];
+                            y = self.pads[0];
+                        }
+                        break;
+                    }
+                }
+            }
+            while y + self.known(at)? <= 0. {
+                let Some(below) = self.below(at)? else {
+                    break;
+                };
+                y += self.known(at)?;
+                at = below;
+            }
+            let (mut rows, mut row, mut bottom) = (Vec::new(), at, y);
+            let end = loop {
+                rows.push((row, bottom));
+                bottom += self.fresh(row)?;
+                if bottom >= self.view {
+                    let last = self.below(row)?.is_none();
+                    break last.then_some(bottom + self.pads[1]);
+                }
+                match self.below(row)? {
+                    Some(below) => row = below,
+                    None => break Some(bottom + self.pads[1]),
+                }
+            };
+            let gap = end.map_or(0., |end| self.rest(row) - end);
+            let laid = Laid {
+                rows,
+                end,
+                space: 0.,
+                following: false,
+                shift,
+                at_end: false,
+            };
+            let begins = y >= self.pads[0] - HAIR && self.above(at)?.is_none();
+            if gap <= HAIR || begins {
+                return Ok(laid);
+            }
+            let space = match blank {
+                Blank::Any => gap,
+                Blank::UpTo(space) => space.min(gap),
+            };
+            let space = if space < LEAST { 0. } else { space };
+            if gap - space <= HAIR {
+                return Ok(Laid { space, ..laid });
+            }
+            // The end stays at the bottom of the view.
+            shift += gap - space;
+            y += gap - space;
+        }
+    }
+
+    /// Lays the frame out with the end at the bottom of the view.
+    fn at_its_end(&self) -> Result<Laid, Step> {
+        let Some(last) = self.last_before(self.groups.len())? else {
+            return Ok(Laid {
+                following: true,
+                at_end: true,
+                ..Laid::default()
+            });
+        };
+        let y = -self.fresh(last)? - self.pads[1];
+        let y = match self.knows_above(last) {
+            true => self.rest(last) + y,
+            false => self.snapped(self.view + y),
+        };
+        let laid = self.from(last, y, Blank::UpTo(0.))?;
+        Ok(Laid {
+            following: true,
+            shift: 0.,
+            at_end: true,
+            ..laid
+        })
+    }
+
+    /// Where the column's end lies in a view that shows it, whose last row is at `last`: at the bottom,
+    /// up to a pixel of the display higher or lower, since a page scrolls by whole ones.
+    fn rest(&self, last: At) -> f64 {
+        if !self.knows_above(last) {
+            return self.view;
+        }
+        let own = self.groups[last.message].rows[last.row].height;
+        let whole = self.top_of(last) + own + self.pads[1];
+        whole - self.furthest(whole)
+    }
+
+    /// How far a view scrolls over `whole`: a browser takes each to the nearest pixel of the display.
+    fn furthest(&self, whole: f64) -> f64 {
+        self.snapped(whole) - self.snapped(self.view)
+    }
+
+    fn snapped(&self, length: f64) -> f64 {
+        (length * self.scale).round() / self.scale
+    }
+
+    /// Where the row lies that is `past` from the beginning.
+    fn at_distance(&self, past: f64) -> Result<Option<Spot>, Step> {
+        let mut top = self.pads[0];
+        let mut found = None;
+        for (message, group) in self.groups.iter().enumerate() {
+            if past >= top + group.height && message + 1 < self.groups.len() {
+                top += group.height;
+                continue;
+            }
+            for (row, held) in self.ready(message)?.rows.iter().enumerate() {
+                found = Some((At { message, row }, top - past));
+                if past < top + held.height {
+                    return Ok(found);
+                }
+                top += held.height;
+            }
+        }
+        Ok(found)
+    }
+
+    /// Where `place` is now, and whether all of it is there (`findPlace`).
+    fn find(&self, place: &Place) -> Result<Option<(Spot, bool)>, Step> {
+        let mut groups = self.groups.iter();
+        let Some(message) = groups.position(|group| group.id == place.message) else {
+            return Ok(None);
+        };
+        let rows = &self.ready(message)?.rows;
+        let mut keys = rows.iter().map(|row| &row.piece.key);
+        if let Some(row) = keys.position(|key| *key == place.row) {
+            return Ok(Some(((At { message, row }, place.offset), true)));
+        }
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        // Its message keeps its own place, though never wholly above the view's top third.
+        let height = self.groups[message].height;
+        let offset = place.message_offset.max((self.view / 3. - height).min(0.));
+        Ok(Some(((At { message, row: 0 }, offset), false)))
+    }
+
+    fn lay_out(&self) -> Result<Laid, Step> {
+        match &self.goes {
+            Some(Goes::End) => return self.at_its_end(),
+            Some(Goes::To(past)) => {
+                if *past >= self.furthest(self.content()) - HAIR {
+                    return self.at_its_end();
+                }
+                return match self.at_distance(*past)? {
+                    Some((at, y)) => self.from(at, y, Blank::UpTo(0.)),
+                    None => self.at_its_end(),
+                };
+            }
+            Some(Goes::Back(place)) => {
+                let Some(((at, y), _)) = self.find(place)? else {
+                    return self.at_its_end();
+                };
+                let laid = self.from(at, y, Blank::UpTo(0.))?;
+                let following = self.is_at_end(&laid);
+                return Ok(Laid { following, ..laid });
+            }
+            _ => {}
+        }
+        let Some((at, y)) = self.anchor else {
+            return self.at_its_end();
+        };
+        if let Some(Goes::By(by)) = self.goes {
+            return self.scrolled(at, y, by);
+        }
+        if let Some(touch) = &self.touch {
+            for (message, _) in touch.anchors.iter().flatten() {
+                self.ready(message.message)?;
+            }
+            for (at, _) in &self.shown {
+                self.ready(at.message)?;
+                self.fresh(*at)?;
+            }
+            if touch.seen {
+                return self.toggled(touch);
+            }
+        }
+        if let Some(glide) = &self.glide {
+            return self.glided(glide, at, y);
+        }
+        if self.following {
+            return self.followed(at, y);
+        }
+        let laid = self.from(at, y, Blank::UpTo(self.space))?;
+        // A chat that became shorter brings the reader to its end.
+        let following = laid.shift > HAIR;
+        Ok(Laid { following, ..laid })
+    }
+
+    /// Whether the end is at the bottom of the view, or in it.
+    fn is_at_end(&self, laid: &Laid) -> bool {
+        laid.end.is_some_and(|end| end - self.view < AT_END)
+    }
+
+    /// The reader scrolls by `by`, down where that is more than nothing.
+    fn scrolled(&self, at: At, y: f64, by: f64) -> Result<Laid, Step> {
+        let laid = self.from(at, y - by, Blank::UpTo(self.space))?;
+        let goes_nowhere = self.past <= HAIR;
+        if by < 0. {
+            // The first step up is a place to read at too, however near the end.
+            let following = self.following && goes_nowhere;
+            return Ok(Laid { following, ..laid });
+        }
+        if laid.space > 0. {
+            let following = self.following || laid.shift > HAIR;
+            return Ok(Laid { following, ..laid });
+        }
+        if self.is_at_end(&laid) {
+            return self.at_its_end();
+        }
+        let now = self.now.expect("a frame began");
+        if self.seen.reached(self.past + by, now) {
+            // The end they were going to, which has moved on meanwhile.
+            return self.at_its_end();
+        }
+        Ok(Laid {
+            following: false,
+            ..laid
+        })
+    }
+
+    /// Something was opened or closed: what is read stays, or what was pressed where that is gone.
+    fn toggled(&self, touch: &Touch) -> Result<Laid, Step> {
+        let anchors = touch.anchors.iter().flatten().chain(&touch.instead);
+        let anchor = anchors.copied().next().or(self.anchor);
+        let Some((at, y)) = anchor else {
+            return self.at_its_end();
+        };
+        let laid = self.from(at, y, Blank::Any)?;
+        let following = match laid.space > 0. {
+            true => self.following,
+            false => self.is_at_end(&laid),
+        };
+        Ok(Laid { following, ..laid })
+    }
+
+    /// The chat follows its end. Blank space below it is filled first, and what a running reply folds
+    /// away leaves some, instead of pulling everything down.
+    fn followed(&self, at: At, y: f64) -> Result<Laid, Step> {
+        let Some(before) = self.end.filter(|_| self.space > 0. || self.live) else {
+            return self.at_its_end();
+        };
+        let laid = self.from(at, y, Blank::Any)?;
+        let Some(end) = laid.end.filter(|end| *end <= self.view + HAIR) else {
+            return self.at_its_end();
+        };
+        let shorter = before - end;
+        let space = match shorter > HAIR {
+            true if self.live && self.brings => self.space + shorter,
+            // Something that turns out lower than it was, such as a field with its lines in it.
+            true if self.live => self.space,
+            true => 0.,
+            false => self.space,
+        };
+        if space < LEAST {
+            return self.at_its_end();
+        }
+        let laid = self.from(at, y, Blank::UpTo(space))?;
+        Ok(Laid {
+            following: true,
+            ..laid
+        })
+    }
+
+    /// A message sent from the end is on its way there.
+    fn glided(&self, glide: &Glide, at: At, y: f64) -> Result<Laid, Step> {
+        let laid = self.from(at, y, Blank::UpTo(0.))?;
+        let mut end = laid.end;
+        if end.is_none()
+            && let Some((last, top)) = laid.rows.last()
+        {
+            let (mut row, mut bottom) = (*last, top + self.known(*last)?);
+            while let Some(below) = self.below(row)? {
+                row = below;
+                bottom += self.known(row)?;
+            }
+            end = Some(bottom + self.pads[1]);
+        }
+        let left = end.unwrap_or(0.) - self.view;
+        let now = self.now.expect("a frame began");
+        let Some(by) = glide.step(left, now) else {
+            return self.at_its_end();
+        };
+        let laid = self.from(at, y - by, Blank::UpTo(0.))?;
+        Ok(Laid {
+            following: true,
+            ..laid
+        })
+    }
+
+    /// Takes the frame as it was laid out.
+    fn settle(&mut self, laid: Laid) {
+        let now = self.now.expect("a frame began");
+        let goes = self.goes.take();
+        let moved = match goes {
+            Some(Goes::By(by)) => Some(by),
+            Some(_) => None,
+            None => (self.touch.as_ref().is_none_or(|touch| !touch.seen)
+                && self.glide.is_none()
+                && !laid.following)
+                .then_some(0.),
+        };
+        if let Some(Goes::Back(place)) = goes {
+            // The rest of a place can come later, as when its chat is still being read.
+            let whole = self
+                .find(&place)
+                .ok()
+                .flatten()
+                .is_some_and(|(_, whole)| whole);
+            self.waits = (!whole && !laid.following).then_some(place);
+        }
+        let before = self.past;
+        self.past = match laid.rows.first() {
+            Some((at, y)) => self.top_of(*at) - y,
+            None => 0.,
+        };
+        if let Some(by) = moved {
+            let drift = self.past - before - (by - laid.shift);
+            if drift.abs() > HAIR {
+                self.drift += drift;
+                self.seen.moved(drift);
+            }
+        }
+        if let Some(touch) = &mut self.touch {
+            touch.left = touch.left.saturating_sub(1);
+            if touch.seen {
+                self.seen.toggled(now);
+            }
+            if touch.seen || touch.left == 0 {
+                self.touch = None;
+            }
+        }
+        match &mut self.glide {
+            Some(glide) if !laid.at_end => glide.took(now),
+            _ => self.glide = None,
+        }
+        self.anchor = laid.rows.first().copied();
+        self.end = laid.end;
+        self.space = laid.space;
+        self.following = laid.following;
+        self.brings = false;
+        self.shown = laid.rows;
+        match self.knows_below() {
+            true => self.seen.note(self.range(), now),
+            false => self.seen.unseen(),
+        }
+    }
+
+    /// How far down it scrolls.
+    pub(super) fn range(&self) -> f64 {
+        self.furthest(self.content() + self.space).max(0.)
+    }
+}

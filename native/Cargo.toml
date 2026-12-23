@@ -24,6 +24,12 @@ name = "native-checks"
 path = "pictures/window/main.rs"
 required-features = ["checks"]
 
+# Tells where a program's time goes (scripts/native-speed.mjs).
+[[bin]]
+name = "native-sampler"
+path = "pictures/sampler/main.rs"
+required-features = ["speed"]
+
 [[example]]
 name = "pictures"
 path = "pictures/native/main.rs"
@@ -33,6 +39,8 @@ required-features = ["pictures"]
 # Draws scenes to pictures and drives the window from a script, for native/pictures.
 pictures = ["gpui-kit/test-support", "gpui_platform_windows/test-support"]
 checks = []
+# What the window costs over real chats, by GPUI's own account of its frames.
+speed = ["checks", "gpui-kit/profiler"]
 
 [build-dependencies]
 serde_json = "1"
@@ -51,6 +59,19 @@ serde_json = { version = "1", features = ["raw_value"] }
 futures = "0.3"
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 tempfile = "3"
+# Times, dates and numbers in the words of the system's language, from the data browsers use.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+icu_calendar = "2"
+icu_datetime = "2"
+icu_decimal = "2"
+icu_locale_core = "2"
+# The lines text breaks into (src/ui/flow.rs, src/text), as GPUI and browsers break it.
+icu_segmenter = { version = "2", default-features = false, features = ["compiled_data"] }
+# What a worktree is called after, and what orders names, without the accents of their words.
+icu_normalizer = "2"
+fixed_decimal = { version = "0.7", features = ["ryu"] }
+sys-locale = "0.3"
+uuid = { version = "1", features = ["v4"] }
 # Pages open in the browser as 1.x opens them (Tauri's opener).
 open = "5"
 # The chime, as 1.x plays it.
@@ -61,13 +82,24 @@ raw-window-handle = "0.6"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 semver = { version = "1", features = ["serde"] }
 url = { version = "2", features = ["serde"] }
+# Text (src/text): the classes of characters and the expressions 1.x reads Markdown and code by, the
+# lines a paragraph breaks into, and the HTML a reply may hold. All of them are in the tree anyway.
+html5ever = "0.27"
+icu_properties = "2"
+regress = "0.12"
+unicode-segmentation = "1"
 minisign-verify = "0.2"
 base64 = "0.22"
 # Web content (src/web): what the pages load.
 http = "1"
 # Pictures (src/pictures.rs), in the colors their files say they are in.
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 moxcms = "0.8"
+# Photos, decoded no larger than they show (src/viewers/picture), and large ones on every core.
+zune-jpeg = "0.5.17"
+rayon = "1"
+# A reply as the line an alert shows (src/sidebar/alert_text.rs).
+regex = "1"
 
 [target.'cfg(windows)'.dependencies]
 # GPUI's own window on Windows, whose native views show web content beneath the frame.
@@ -76,9 +108,9 @@ gpui_platform_windows = "=0.3.0"
 tauri-winrt-notification = "0.7.3"
 tray-icon = { version = "0.24", default-features = false }
 winreg = "0.55"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_Storage_Xps", "Win32_System_DataExchange", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_StationsAndDesktops", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
-# COM calls, to Explorer's taskbar and WebView2 among others. GPUI uses this version.
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_DirectComposition", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Memory", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_Storage_Xps", "Win32_System_DataExchange", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_ProcessStatus", "Win32_System_StationsAndDesktops", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# COM calls, to Explorer's taskbar, the dictionaries and WebView2 among others. GPUI uses this version.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_DirectComposition", "Win32_Graphics_DirectWrite", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Memory", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # The web views' browser, by its own interfaces (src/web/webview2.rs).
 webview2-com = "0.39"
 
@@ -123,6 +155,8 @@ codegen-units = 16
 incremental = true
 lto = false
 strip = false
+# Names and lines for a profile of it (src/sampler.rs).
+debug = "line-tables-only"
 
 [profile.release]
 codegen-units = 1

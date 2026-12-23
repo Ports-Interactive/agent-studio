@@ -1,0 +1,588 @@
+//! The list of the sidebar, which draws only the lines near the screen (near.rs): its scrolling, where
+//! the keyboard is (keyboard.rs), the menu of a row, and moving a chat, a folder or a computer.
+mod keyboard;
+mod near;
+
+use super::{
+    actions,
+    board::Board,
+    flights::Shared,
+    lines::{self, Laid as Layout, Placed, Sizes, chat_key},
+    menus::{Of, RowMenu},
+    reorder::{Drag, Press, Settled},
+    state::{Mode, Scope, lists},
+    watch::watch,
+};
+use crate::{
+    look::{self, HasLook, Tokens},
+    model::{HasModel, Model},
+    motion::entering,
+    screens,
+    ui::{Held, faded, layered, ringed, scroll_box, shows_focus},
+};
+use gpui_kit::{
+    App, Context, ElementId, Entity, FocusHandle, IntoElement, KeyDownEvent, MouseDownEvent,
+    ParentElement, Pixels, Point, Render, Role, ScrollHandle, SharedString, Styled, Subscription,
+    Window, canvas, div, point, prelude::*, px,
+};
+use keyboard::Wanted;
+use near::Lines;
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
+
+/// How far the rows of a folder stand in.
+const INDENT: f32 = 16.;
+
+/// The lines as they were laid out last.
+pub struct Shown {
+    /// Which laying out of them it is.
+    pub serial: u64,
+    pub lines: Vec<Placed>,
+    pub height: f32,
+    pub scope: Scope,
+    pub board: Rc<RefCell<Board>>,
+    /// The rows with others under them, by `chat:`, `run:` or `workflow:` and their id, and whether
+    /// those are folded away.
+    folds: HashMap<SharedString, bool>,
+}
+
+impl Shown {
+    pub fn left_of(&self, placed: &Placed) -> f32 {
+        if placed.indented { INDENT } else { 0. }
+    }
+
+    fn folds(&self, kind: &str, id: &str) -> Option<bool> {
+        self.folds.get(format!("{kind}:{id}").as_str()).copied()
+    }
+
+    /// Whether something lies under the row of the chat, and whether it is folded away.
+    pub fn nested(&self, id: &str) -> Option<bool> {
+        self.folds("chat", id)
+    }
+
+    pub fn under_run(&self, id: &str) -> Option<bool> {
+        self.folds("run", id)
+    }
+
+    pub fn under_workflow(&self, id: &str) -> Option<bool> {
+        self.folds("workflow", id)
+    }
+
+    fn key(&self, at: usize) -> SharedString {
+        self.lines[at].line.key(&self.board.borrow(), self.scope)
+    }
+
+    fn find(&self, key: &str) -> Option<usize> {
+        let board = self.board.borrow();
+        let mut lines = self.lines.iter();
+        lines.position(|placed| placed.line.key(&board, self.scope) == key)
+    }
+}
+
+pub struct List {
+    pub(super) scroll: ScrollHandle,
+    stage: Shared,
+    shown: Rc<Shown>,
+    /// What the lines were laid out with, until something they are of changes: it goes through every
+    /// chat, and the pointer passing over a row changes none.
+    laid_with: Option<(Rc<Tokens>, u32)>,
+    handles: HashMap<SharedString, FocusHandle>,
+    /// The line that had the keyboard when the list was last drawn.
+    focused: Option<SharedString>,
+    /// The tab over the list, which takes the keyboard where no row is left.
+    tab: FocusHandle,
+    /// The whole list, which the keyboard comes to before its rows and scrolls.
+    panel: FocusHandle,
+    wanted: Option<Wanted>,
+    menu: Option<(RowMenu, Point<Pixels>)>,
+    press: Option<Press>,
+    drag: Option<Drag>,
+    /// Escape puts what is dragged back, wherever the keyboard is meanwhile.
+    escape: Option<Subscription>,
+    /// The last press became a drag, whose click means nothing.
+    dragged: bool,
+    drags: usize,
+}
+
+impl List {
+    pub fn new(
+        stage: &Shared,
+        tab: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // The sidebar keeps it as it was drawn until something its lines tell of changes.
+        let Model {
+            workspace,
+            background,
+            accounts,
+            nav,
+            next,
+            reservations,
+            clock,
+            ..
+        } = cx.model().clone();
+        let (known, watch) = (lists(cx), watch(cx));
+        draws_with(&known, cx);
+        draws_with(&watch, cx);
+        draws_with(&workspace, cx);
+        draws_with(&background, cx);
+        draws_with(&accounts, cx);
+        draws_with(&nav, cx);
+        draws_with(&next, cx);
+        draws_with(&reservations, cx);
+        draws_with(&clock, cx);
+        let board = known.update(cx, |lists, cx| lists.board(cx));
+        cx.observe_window_activation(window, |list, window, cx| {
+            // A drag whose release goes to another window is put back.
+            if !window.is_window_active() {
+                list.end_drag(false, cx);
+            }
+        })
+        .detach();
+        let scroll = ScrollHandle::new();
+        screens::scrolled_by(&scroll, cx);
+        Self {
+            scroll,
+            stage: stage.clone(),
+            laid_with: None,
+            shown: Rc::new(Shown {
+                serial: 0,
+                lines: Vec::new(),
+                height: 0.,
+                scope: Scope::Active,
+                board,
+                folds: HashMap::new(),
+            }),
+            handles: HashMap::new(),
+            focused: None,
+            tab: tab.clone(),
+            panel: cx.focus_handle(),
+            wanted: None,
+            menu: None,
+            press: None,
+            drag: None,
+            escape: None,
+            dragged: false,
+            drags: 0,
+        }
+    }
+
+    /// Whether the keyboard is on something of the list.
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        let mut handles = self.handles.values();
+        handles.any(|handle| handle.contains_focused(window, cx))
+    }
+
+    /// Notes whether what the list holds has more than the room there is, once it is laid out.
+    fn notes_scrolling(&self) -> impl IntoElement + use<> {
+        let (scroll, stage) = (self.scroll.clone(), self.stage.clone());
+        canvas(
+            move |_, window, _| {
+                let scrolls = scroll.max_offset().y > px(0.);
+                let before = std::mem::replace(&mut stage.borrow_mut().scrolls, scrolls);
+                if before != scrolls {
+                    window.on_next_frame(|window, _| window.refresh());
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+    }
+
+    /// Lays the lines out anew.
+    fn lay(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.laid_with = Some((cx.look(), window.scale_factor().to_bits()));
+        let lists = lists(cx);
+        let board = lists.update(cx, |lists, cx| lists.drawn(cx));
+        let sizes = Sizes::of(&cx.look(), window.scale_factor());
+        let settings = look::settings(cx);
+        let (agents, runs) = (settings.subchats == "all", settings.subchats != "off");
+        let model = cx.model().clone();
+        let now = model.clock.read(cx).now();
+        let workspace = model.workspace.read(cx);
+        let lists = lists.read(cx);
+        let layout = Layout {
+            board: &board.borrow(),
+            lists,
+            find: &|id| workspace.row(id),
+            sizes: &sizes,
+            agents,
+            runs,
+            now,
+        }
+        .lay();
+        self.shown = Rc::new(Shown {
+            serial: self.shown.serial + 1,
+            lines: layout.lines,
+            height: layout.height,
+            folds: layout.folds,
+            scope: lists.scope(),
+            board: board.clone(),
+        });
+    }
+
+    /// The place for the keyboard of the line `key`, whether or not it is drawn.
+    fn handle(&mut self, key: &SharedString, cx: &mut App) -> FocusHandle {
+        let handles = &mut self.handles;
+        let handle = handles.entry(key.clone());
+        handle.or_insert_with(|| cx.focus_handle()).clone()
+    }
+
+    /// Brings a line into view: one out of sight to the middle, one half in sight by its nearer
+    /// edge, as a browser does for what takes the keyboard.
+    fn reveal(&self, at: usize) {
+        let placed = &self.shown.lines[at];
+        let view = self.scroll.bounds().size.height.as_f32();
+        let past = -self.scroll.offset().y.as_f32();
+        let (top, bottom) = (placed.top, placed.bottom());
+        let to = if bottom <= past || top >= past + view {
+            top - (view - placed.height) / 2.
+        } else if top < past {
+            top
+        } else if bottom > past + view {
+            bottom - view
+        } else {
+            return;
+        };
+        let most = (self.shown.height - view).max(0.);
+        let to = to.clamp(0., most);
+        self.scroll
+            .set_offset(point(self.scroll.offset().x, px(-to)));
+    }
+
+    // ---- The menu of a row -------------------------------------------------------------------------
+
+    /// Opens the menu of a row at the pointer, or under the row.
+    pub fn open_menu(
+        &mut self,
+        of: Of,
+        at: Option<Point<Pixels>>,
+        focus: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = match &of {
+            Of::Chat(id) => chat_key(id),
+            Of::Started(id) => format!("started:{id}").into(),
+            Of::Draft(id) => format!("draft:{id}").into(),
+        };
+        let under = || {
+            let stage = self.stage.borrow();
+            let laid = stage.laid.as_ref()?;
+            let placed = &self.shown.lines[self.shown.find(&key)?];
+            let left = self.shown.left_of(placed) + 12.;
+            Some(laid.origin + point(px(left), px(placed.bottom())))
+        };
+        let Some(at) = at.or_else(under) else { return };
+        focus.focus(window, cx);
+        let menu = RowMenu::open(of, at, window, cx);
+        self.menu = Some((menu, self.scroll.offset()));
+        cx.notify();
+    }
+
+    pub fn close_menu(&mut self, cx: &mut Context<Self>) {
+        if self.menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    // ---- Moving an item ----------------------------------------------------------------------------
+
+    /// Whether what the reader moves stays: a search shows only part of each list.
+    fn can_move(cx: &mut Context<Self>) -> bool {
+        !lists(cx).read(cx).searches()
+    }
+
+    /// The pointer went down on what moves the line `key`.
+    pub fn press(&mut self, key: &SharedString, event: &MouseDownEvent) {
+        self.dragged = false;
+        let held = event.modifiers;
+        if held.control || held.platform || held.shift || held.alt || self.drag.is_some() {
+            return;
+        }
+        self.press = Some(Press::new(key.clone(), event.position));
+    }
+
+    /// Whether the press that just ended was a drag.
+    pub fn was_dragged(&self) -> bool {
+        self.dragged
+    }
+
+    fn pointer(&mut self, to: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(drag) = &mut self.drag {
+            drag.pointer = to.y;
+            cx.notify();
+            return;
+        }
+        let Some(press) = self.press.as_ref().filter(|press| press.lifts(to)) else {
+            return;
+        };
+        let (line, from) = (press.line.clone(), press.at());
+        self.press = None;
+        if !Self::can_move(cx) {
+            return;
+        }
+        let stage = self.stage.borrow();
+        let Some(laid) = &stage.laid else { return };
+        let start = (from.y - laid.origin.y).as_f32();
+        drop(stage);
+        let Some(at) = self.shown.find(&line) else {
+            return;
+        };
+        let items = {
+            let board = self.shown.board.borrow();
+            let group = board.group_of(self.shown.scope);
+            lines::items_of(&self.shown.lines, at, group)
+        };
+        let Some((space, items, index)) = items else {
+            return;
+        };
+        self.drags += 1;
+        self.drag = Drag::lift(space, items, index, start, to.y, self.drags);
+        if let Some(drag) = &mut self.drag {
+            let focus = self.handles.get(&line);
+            drag.focused = focus.is_some_and(|focus| focus.is_focused(window));
+            self.dragged = true;
+            let list = cx.weak_entity();
+            self.escape = Some(cx.intercept_keystrokes(move |event, _, cx| {
+                if event.keystroke.key == "escape" {
+                    let _ = list.update(cx, |list, cx| list.end_drag(false, cx));
+                    cx.stop_propagation();
+                }
+            }));
+            cx.notify();
+        }
+    }
+
+    /// Lets go of what is dragged, which settles into its place or goes back.
+    fn end_drag(&mut self, moves: bool, cx: &mut Context<Self>) {
+        self.press = None;
+        self.escape = None;
+        if let Some(drag) = &mut self.drag {
+            drag.let_go(moves, cx.background_executor().now());
+            cx.notify();
+        }
+    }
+
+    /// Alt with the up or down arrow moves the line's item one place within its list. Answers whether
+    /// it was one of those.
+    pub fn key_moves(
+        &mut self,
+        key: &SharedString,
+        event: &KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let held = event.keystroke.modifiers;
+        if !held.alt || held.control || held.platform || held.shift {
+            return false;
+        }
+        let up = match event.keystroke.key.as_str() {
+            "up" => true,
+            "down" => false,
+            _ => return false,
+        };
+        if !Self::can_move(cx) || self.drag.is_some() {
+            return true;
+        }
+        let Some(at) = self.shown.find(key) else {
+            return true;
+        };
+        let items = {
+            let board = self.shown.board.borrow();
+            let group = board.group_of(self.shown.scope);
+            lines::items_of(&self.shown.lines, at, group)
+        };
+        let Some((space, items, index)) = items else {
+            return true;
+        };
+        let to = if up {
+            index.checked_sub(1)
+        } else {
+            Some(index + 1).filter(|to| *to < items.len())
+        };
+        if let Some(to) = to {
+            let ids: Vec<SharedString> = items.iter().map(|item| item.id.clone()).collect();
+            let id = ids[index].clone();
+            self.wanted = Some(Wanted::Line {
+                key: key.clone(),
+                reveal: true,
+            });
+            cx.defer(move |cx| actions::place(space, &ids, &id, to, cx));
+            cx.notify();
+        }
+        true
+    }
+
+    /// Moves a drag on by a frame: the list scrolls near its ends, and an item let go of settles.
+    fn drag_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let look = cx.look();
+        let now = cx.background_executor().now();
+        let still = cx.reduce_motion();
+        let Some(drag) = &mut self.drag else { return };
+        let view = self.scroll.bounds();
+        let above = (drag.pointer - view.top()).as_f32();
+        let below = (view.bottom() - drag.pointer).as_f32();
+        let by = drag.scrolls(above, below, now);
+        if by != 0. {
+            let most = (self.shown.height - view.size.height.as_f32()).max(0.);
+            let past = -self.scroll.offset().y.as_f32();
+            let to = (past + by).clamp(0., most);
+            self.scroll
+                .set_offset(point(self.scroll.offset().x, px(-to)));
+        }
+        let origin = view.top() + self.scroll.offset().y;
+        drag.follow((drag.pointer - origin).as_f32());
+        let within = if still {
+            Default::default()
+        } else {
+            look.duration_fast
+        };
+        let (_, settled) = drag.place(now, within, look.ease_out);
+        if settled == Settled::Not {
+            window.request_animation_frame();
+            return;
+        }
+        let Some(drag) = self.drag.take() else { return };
+        if let Settled::At(to) = settled {
+            let ids: Vec<SharedString> = drag.items.iter().map(|item| item.id.clone()).collect();
+            let id = ids[drag.index].clone();
+            if drag.focused {
+                let key = self.shown.key(drag.items[drag.index].lines.start);
+                self.wanted = Some(Wanted::Line { key, reveal: false });
+            }
+            // It shows in its place at once, as the list did while it was held.
+            actions::place(drag.space, &ids, &id, to, cx);
+            lists(cx).update(cx, |lists, _| lists.look_again());
+            self.lay(window, cx);
+        }
+    }
+}
+
+/// Has the list drawn again as `what` changes.
+fn draws_with<T: 'static>(what: &Entity<T>, cx: &mut Context<List>) {
+    cx.observe(what, |list, _, cx| {
+        list.laid_with = None;
+        cx.notify();
+    })
+    .detach();
+}
+
+/// How often the list was drawn, which a test counts.
+#[cfg(test)]
+#[derive(Default)]
+struct Drawings(usize);
+
+#[cfg(test)]
+impl gpui_kit::Global for Drawings {}
+
+#[cfg(test)]
+pub fn drawn(cx: &mut App) -> usize {
+    cx.default_global::<Drawings>().0
+}
+
+impl Render for List {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::ui::draws("sidebar/list");
+        #[cfg(test)]
+        {
+            cx.default_global::<Drawings>().0 += 1;
+        }
+        let look = cx.look();
+        let laid = self.laid_with.as_ref().is_some_and(|(with, scale)| {
+            Rc::ptr_eq(with, &look) && *scale == window.scale_factor().to_bits()
+        });
+        if self.drag.is_none() && !laid {
+            self.lay(window, cx);
+        }
+        self.drag_on(window, cx);
+        self.settle(window, cx);
+        let focused = self
+            .handles
+            .iter()
+            .find(|(_, handle)| handle.contains_focused(window, cx))
+            .map(|(key, _)| key.clone());
+        if focused != self.focused {
+            self.focused = focused.clone();
+            if let Some(key) = &focused
+                && shows_focus(&self.handles[key], window)
+                && let Some(at) = self.shown.find(key)
+            {
+                self.reveal(at);
+            }
+            // Only the lines near the screen keep theirs.
+            let shown = &self.shown;
+            if self.handles.len() > 400 {
+                let keys: HashSet<SharedString> =
+                    (0..shown.lines.len()).map(|at| shown.key(at)).collect();
+                self.handles
+                    .retain(|key, _| keys.contains(key) || focused.as_ref() == Some(key));
+            }
+        }
+        if self
+            .menu
+            .as_ref()
+            .is_some_and(|(_, at)| *at != self.scroll.offset())
+        {
+            self.menu = None;
+        }
+        let lists = lists(cx);
+        let (mode, scope) = (lists.read(cx).mode(), lists.read(cx).scope());
+        let (name, content) = match (mode, scope) {
+            (Mode::Agent, Scope::Screens) => ("screens", screens::tree(window, cx)),
+            (mode, scope) => {
+                let lines = Lines {
+                    list: cx.entity(),
+                    shown: self.shown.clone(),
+                    stage: self.stage.clone(),
+                };
+                let name = if mode == Mode::Workflow {
+                    "workflows"
+                } else {
+                    scope.id()
+                };
+                (name, lines.into_any_element())
+            }
+        };
+        // The list a tab or a mode shows fades in as it is chosen.
+        let shows = entering(&ElementId::from(name), look.duration_fast, window, cx);
+        let entity = cx.entity();
+        let menu = self.menu.as_ref().map(|(menu, _)| menu.draw(&entity, cx));
+        let content = div().px(px(4.)).child(content);
+        let content = if mode == Mode::Agent {
+            let held = Held::new("conversation-panel", Some(&self.panel), true, window, cx);
+            let panel = content
+                .id(held.id.clone())
+                .track_focus(&self.panel.clone().tab_stop(true))
+                .role(Role::TabPanel)
+                .aria_label(scope.name());
+            ringed(panel, &held, look.radius_sm).into_any_element()
+        } else {
+            content.into_any_element()
+        };
+        // Chats fade within their scrollbar, and the workflows with theirs.
+        let (within, whole) = match mode {
+            Mode::Agent => (shows, 1.),
+            Mode::Workflow => (1., shows),
+        };
+        let content = scroll_box("conversations")
+            .track(&self.scroll)
+            .keys_from(&self.panel)
+            .size_full()
+            .child(faded(content, within));
+        let content = match self.stage.borrow().scrolls {
+            true => layered(content).into_any_element(),
+            false => content.into_any_element(),
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(faded(content, whole))
+            .child(self.notes_scrolling())
+            .children(menu)
+    }
+}

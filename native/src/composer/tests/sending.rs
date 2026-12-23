@@ -1,0 +1,663 @@
+//! Sending, queuing, steering and stopping (tests/queue.spec.ts, steering.spec.ts,
+//! composer-stop.spec.ts, codex-goals.spec.ts and persistent-mode.spec.ts).
+use super::*;
+use crate::composer;
+use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+
+/// A chat whose reply runs.
+fn running(id: &str, settings: Value) -> Value {
+    chat(id, "Runs", settings, json!({ "status": "running" }))
+}
+
+fn at(id: &str) -> Place {
+    Place::Chat(id.to_owned().into())
+}
+
+/// Presses the button that sends, the second time of two as a double click's second press is.
+fn press_send(stand: &mut Stand, clicks: usize) {
+    let at = place("send", stand.cx).expect("the button").center();
+    stand.cx.simulate_mouse_move(at, None, Modifiers::default());
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    stand.cx.simulate_event(MouseDownEvent {
+        button,
+        position: at,
+        modifiers,
+        click_count: clicks,
+        first_mouse: false,
+    });
+    stand.cx.simulate_event(MouseUpEvent {
+        button,
+        position: at,
+        modifiers,
+        click_count: clicks,
+    });
+    stand.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_new_chat_s_first_message_makes_the_chat(cx: &mut TestAppContext) {
+    let mut stand = open(workspace(vec![]), Place::NewChat, cx);
+    assert_eq!(stand.button(), ("Send message", false));
+    stand.fill("Fix the login redirect");
+    assert_eq!(stand.button(), ("Send message", true));
+    stand.press("enter");
+    let chat = chat_of(stand.place());
+    assert_eq!(stand.text(), "");
+    let sent = stand.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["conversationId"], *chat);
+    assert_eq!(stand.last_text(), "Fix the login redirect");
+    // It is named beside its reply, and it left the new chats.
+    let kept = stand.app.chat(&chat).unwrap();
+    assert_eq!(kept["title"], "A title");
+    assert_eq!(kept["titleStatus"], "generated");
+    assert_eq!(kept["location"]["path"], "C:\\Projects\\studio");
+    assert_eq!(kept["settings"]["connectionId"], CODEX);
+    assert!(stand.scratches().is_empty());
+    assert_eq!(stand.saved(), Vec::<String>::new());
+}
+
+#[gpui_kit::test]
+fn a_screen_s_page_begins_a_chat_and_sends_its_text(cx: &mut TestAppContext) {
+    let idle = chat(ONE, "Idle", codex(), json!({}));
+    let mut stand = open_page(workspace(vec![idle]), at(ONE), cx);
+    stand.fill("A draft stays");
+    stand.cx.update(|_, cx| {
+        cx.defer(|cx| {
+            composer::new_chat(Start::default(), cx);
+            composer::insert("Sum up the week", cx);
+            composer::send(cx);
+        });
+    });
+    settle(stand.cx);
+    let begun = chat_of(stand.place());
+    assert_ne!(&*begun, ONE);
+    let sent = stand.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["conversationId"], *begun);
+    assert_eq!(stand.last_text(), "Sum up the week");
+    assert_eq!(stand.text(), "");
+    stand.chat(ONE);
+    assert_eq!(stand.text(), "A draft stays");
+}
+
+#[gpui_kit::test]
+fn an_account_that_cannot_answer_takes_nothing_and_says_why(cx: &mut TestAppContext) {
+    let mut workspace = workspace(vec![]);
+    workspace["accounts"]["statuses"][CODEX]["auth"] = "login".into();
+    let mut stand = open(workspace, Place::NewChat, cx);
+    assert!(stand.shows("setup-hint"));
+    stand.fill("Hello");
+    assert_eq!(stand.button(), ("Send message", false));
+    stand.press("enter");
+    assert_eq!((stand.sent().len(), stand.text()), (0, "Hello".into()));
+}
+
+#[gpui_kit::test]
+fn messages_typed_during_a_reply_wait_for_it_in_order(cx: &mut TestAppContext) {
+    let mut stand = open(workspace(vec![running(ONE, codex())]), at(ONE), cx);
+    stand.fill("Follow-up while running");
+    assert_eq!(stand.button(), ("Queue message", true));
+    stand.click("send");
+    assert_eq!(stand.text(), "");
+    stand.fill("Second follow-up");
+    stand.press("enter");
+    let waiting = ["Follow-up while running", "Second follow-up"];
+    assert_eq!(stand.queued(), waiting);
+    assert!(stand.shows("queued"));
+    assert!(stand.sent().is_empty(), "the app sends them");
+    // The reply that ran is stopped: the app holds what waits, and it comes back by itself.
+    stand.cx.update(|_, cx| {
+        let workspace = cx.model().workspace.clone();
+        workspace.update(cx, |workspace, cx| {
+            workspace.change_settings(|raw| raw["queuedMessages"][1]["held"] = true.into(), cx);
+        });
+    });
+    settle(stand.cx);
+    assert_eq!(stand.text(), "Second follow-up");
+    assert_eq!(stand.queued(), waiting[..1]);
+}
+
+#[gpui_kit::test]
+fn a_queued_message_comes_back_ahead_of_the_draft(cx: &mut TestAppContext) {
+    let mut stand = open(workspace(vec![running(ONE, codex())]), at(ONE), cx);
+    stand.fill("Queued text");
+    stand.press("enter");
+    stand.fill("Draft in progress");
+    let queued = stand.app.settings()["queuedMessages"][0]["id"].clone();
+    let queued: SharedString = queued.as_str().unwrap().to_owned().into();
+    stand.takes_back();
+    assert_eq!(stand.text(), "Queued text\n\nDraft in progress");
+    assert!(stand.queued().is_empty());
+    assert_eq!(stand.app.asked("hold_queued")[0]["ids"], json!([queued]));
+    assert_eq!(stand.button(), ("Queue message", true));
+}
+
+#[gpui_kit::test]
+fn one_sent_before_its_hold_arrived_stays_sent(cx: &mut TestAppContext) {
+    let mut stand = open(workspace(vec![running(ONE, codex())]), at(ONE), cx);
+    stand.app.answers("hold_queued", |_| Ok(json!([])));
+    stand.fill("Queued text");
+    stand.press("enter");
+    stand.takes_back();
+    assert_eq!(stand.text(), "");
+}
+
+#[gpui_kit::test]
+fn a_message_another_reply_holds_back_waits_in_the_queue(cx: &mut TestAppContext) {
+    let idle = chat(ONE, "Idle", codex(), json!({}));
+    let mut stand = open(workspace(vec![idle]), at(ONE), cx);
+    // The app began a reply of its own that this window has not heard of.
+    stand
+        .app
+        .answers("send_message", |_| Ok(json!({ "kind": "busy" })));
+    stand.fill("And the signup flow");
+    stand.press("enter");
+    assert_eq!(stand.text(), "");
+    assert_eq!(stand.queued(), ["And the signup flow"]);
+}
+
+#[gpui_kit::test]
+fn a_steer_goes_to_the_running_reply(cx: &mut TestAppContext) {
+    let mut stand = open(workspace(vec![running(ONE, codex())]), at(ONE), cx);
+    stand.fill("Check the tests first");
+    stand.click("steer");
+    assert_eq!(stand.text(), "");
+    let steered = stand.app.asked("steer_run");
+    assert_eq!(steered[0]["runId"], format!("run-{ONE}"));
+    assert_eq!(steered[0]["connectionId"], CODEX);
+    assert_eq!(steered[0]["input"]["text"], "Check the tests first");
+    assert!(stand.sent().is_empty() && stand.queued().is_empty());
+    // A command waits for the next reply.
+    stand.fill("/some-skill");
+    stand.click("steer");
+    assert_eq!(stand.app.asked("steer_run").len(), 1);
+    assert_eq!(stand.text(), "/some-skill");
+}
+
+#[gpui_kit::test]
+fn a_steer_that_failed_keeps_its_text_and_a_late_one_the_next(cx: &mut TestAppContext) {
+    let mut stand = open(workspace(vec![running(ONE, claude())]), at(ONE), cx);
+    let failure = "Your steering was not sent. Try again.";
+    stand
+        .app
+        .answers("steer_run", move |_| Err(failure.to_owned()));
+    stand.fill("Correction");
+    stand.click("steer");
+    assert_eq!(stand.text(), "Correction");
+    assert_eq!(stand.notice().as_deref(), Some(failure));
+
+    stand.app.holds("steer_run");
+    stand.fill("New correction");
+    stand.click("steer");
+    // What the composer holds is on its way, so its button stops the reply.
+    assert_eq!(stand.button(), ("Stop response", true));
+    // Another message written meanwhile waits for the steer.
+    stand.fill("Keep this draft");
+    assert_eq!(stand.button(), ("Queue message", false));
+    stand.app.release("steer_run", Ok(Value::Null));
+    settle(stand.cx);
+    assert_eq!(stand.text(), "Keep this draft");
+    assert_eq!(stand.button(), ("Queue message", true));
+}
+
+#[gpui_kit::test]
+fn a_steer_whose_answer_was_lost_goes_again_as_the_one_it_was(cx: &mut TestAppContext) {
+    let mut stand = open(workspace(vec![running(ONE, claude())]), at(ONE), cx);
+    stand
+        .app
+        .answers("steer_run", |_| Err("The connection was lost.".into()));
+    stand.fill("Correction");
+    stand.click("steer");
+    stand.click("steer");
+    let steered = stand.app.asked("steer_run");
+    assert_eq!(steered[0]["input"]["id"], steered[1]["input"]["id"]);
+}
+
+#[gpui_kit::test]
+fn a_reply_another_computer_runs_is_told_through_it(cx: &mut TestAppContext) {
+    let away = on_laptop(ONE, json!({ "status": "running" }));
+    let answers = |app: &Staged| app.answers("ask_computer", |_| Ok(Value::Null));
+    let mut stand = open_with(with_laptop(vec![away]), at(ONE), answers, cx);
+    stand.fill("Check the tests first");
+    stand.click("steer");
+    assert_eq!(stand.text(), "");
+    let asked = stand.app.asked("ask_computer");
+    let steered = asked
+        .iter()
+        .find(|asked| asked["method"] == "steer")
+        .unwrap();
+    assert_eq!(steered["computer"], ELSEWHERE);
+    assert_eq!(steered["args"]["input"]["text"], "Check the tests first");
+    // What waits there is held in the list every computer reads, then taken out of it.
+    stand.fill("And then this");
+    stand.press("enter");
+    assert_eq!(stand.queued(), ["And then this"]);
+    assert_eq!(stand.app.settings()["queuedMessages"][0]["from"], HERE);
+    stand.takes_back();
+    assert_eq!(stand.text(), "And then this");
+    assert!(stand.queued().is_empty());
+    assert!(stand.app.asked("hold_queued").is_empty());
+}
+
+/// A chat the laptop answers, whose app knows no shared queue, with a message queued here behind that
+/// reply and one queued on a phone.
+fn behind_an_older_app(cx: &mut TestAppContext) -> Stand<'_> {
+    let mut workspace = with_laptop(vec![
+        on_laptop("away", json!({ "status": "running" })),
+        chat("open", "Here", codex(), json!({})),
+    ]);
+    workspace["accounts"]["presence"][0]["queues"] = false.into();
+    let queued = |id: &str, from: &str, at: &str| {
+        json!({ "id": id, "conversationId": "away", "text": format!("From {id}"), "from": from,
+            "at": at })
+    };
+    workspace["queuedMessages"] = json!([
+        queued("phone", "phone", "2026-12-22T09:00:01.000Z"),
+        queued("mine", HERE, "2026-12-22T09:00:02.000Z"),
+        queued("next", HERE, "2026-12-22T09:00:03.000Z"),
+    ]);
+    workspace["answers"]["relay_resume"] = "https://relay.example".into();
+    workspace["answers"]["relay_sync"] = json!({ "left": 0 });
+    // Its reply is nothing this computer runs.
+    let runs_none = |app: &Staged| app.answers("live_runs", |_| Ok(json!([])));
+    let stand = open_with(workspace, at("open"), runs_none, cx);
+    stand.cx.update(|_, cx| crate::composer::follow_queues(cx));
+    settle(stand.cx);
+    stand
+}
+
+fn texts(stand: &Stand) -> Vec<Value> {
+    let sent = stand.sent().into_iter();
+    sent.map(|ask| ask["message"]["blocks"][0]["text"].clone())
+        .collect()
+}
+
+/// The laptop's reply ends as the sync brings it.
+fn ends_away(stand: &mut Stand, status: &str) {
+    let mut synced = stand.app.chat("away").unwrap();
+    synced["messages"][1]["status"] = status.into();
+    let taken = json!({ "chats": [{ "id": "away", "file": "synced", "chat": synced }] });
+    stand.app.answers("adopt_chats", move |_| Ok(taken.clone()));
+    stand.cx.update(|_, cx| {
+        let client = cx.model().client.clone();
+        client.tell("studio-sync", &json!({ "chats": ["away"] }), cx);
+    });
+    settle(stand.cx);
+}
+
+#[gpui_kit::test]
+fn what_waits_for_an_older_computer_goes_from_here(cx: &mut TestAppContext) {
+    let mut stand = behind_an_older_app(cx);
+    assert!(stand.sent().is_empty(), "its reply runs");
+    let mut goes_behind = |chat: &str| {
+        stand.cx.update(|_, cx| {
+            let workspace = cx.model().workspace.read(cx);
+            crate::composer::sends_behind(workspace.row(chat).unwrap(), cx)
+        })
+    };
+    assert!(goes_behind("away"), "the computer stays on for it");
+    assert!(!goes_behind("open"));
+    stand.app.holds("send_message");
+    ends_away(&mut stand, "complete");
+    assert_eq!(texts(&stand), ["From mine"], "one written on this computer");
+    // Until its chat has it, it stays in the queue and goes to no one else.
+    let queue = stand.app.settings()["queuedMessages"].clone();
+    assert_eq!(queue[1]["id"], "mine");
+    assert_eq!(queue[1]["held"], true);
+    stand
+        .app
+        .release("send_message", Ok(json!({ "kind": "busy" })));
+    settle(stand.cx);
+    // Another reply was faster there, which this window hears of in a moment.
+    assert_eq!(texts(&stand).len(), 1);
+    let moment = std::time::Duration::from_secs(3);
+    stand.cx.executor().advance_clock(moment);
+    settle(stand.cx);
+    assert_eq!(texts(&stand), ["From mine", "From mine"]);
+    let reply = json!({ "id": "r", "role": "assistant", "status": "running", "runId": "r",
+        "createdAt": "2026-12-22T09:00:04.000Z", "blocks": [] });
+    stand.app.release(
+        "send_message",
+        Ok(json!({ "kind": "sent", "reply": reply })),
+    );
+    settle(stand.cx);
+    assert_eq!(texts(&stand).len(), 2);
+    let queue = stand.app.settings()["queuedMessages"].clone();
+    assert_eq!(queue.as_array().unwrap().len(), 2, "{queue}");
+    assert_eq!(queue[1]["id"], "next");
+    assert!(queue[1].get("held").is_none(), "it waits for that reply");
+}
+
+#[gpui_kit::test]
+fn what_waits_for_a_reply_an_older_computer_stopped_comes_back(cx: &mut TestAppContext) {
+    let mut stand = behind_an_older_app(cx);
+    ends_away(&mut stand, "cancelled");
+    assert!(stand.sent().is_empty());
+    let queue = stand.app.settings()["queuedMessages"].clone();
+    assert!(queue[0].get("held").is_none(), "the phone's is the phone's");
+    assert_eq!(
+        (&queue[1]["held"], &queue[2]["held"]),
+        (&json!(true), &json!(true))
+    );
+    stand.chat("away");
+    assert_eq!(stand.text(), "From mine\n\nFrom next");
+}
+
+#[gpui_kit::test]
+fn a_computer_that_is_offline_takes_no_message(cx: &mut TestAppContext) {
+    let mut workspace = with_laptop(vec![on_laptop(ONE, json!({}))]);
+    workspace["accounts"]["presence"][0]["online"] = false.into();
+    let mut stand = open(workspace, at(ONE), cx);
+    assert!(stand.shows("setup-hint"));
+    stand.fill("Anybody there?");
+    assert_eq!(stand.button(), ("Send message", false));
+}
+
+#[gpui_kit::test]
+fn the_send_button_stops_a_reply_until_there_is_something_to_send(cx: &mut TestAppContext) {
+    let mut stand = open(workspace(vec![running(ONE, codex())]), at(ONE), cx);
+    assert_eq!(stand.button(), ("Stop response", true));
+    stand.fill("Then the signup flow");
+    assert_eq!(stand.button(), ("Queue message", true));
+    // Spaces are nothing to send, and Enter alone stops nothing.
+    stand.fill("  ");
+    assert_eq!(stand.button().0, "Stop response");
+    stand.press("enter");
+    assert!(stand.app.asked("cancel_run").is_empty());
+    stand.fill("");
+    settle(stand.cx);
+
+    // A stop that fails leaves the reply running, and can be tried again.
+    let failure = "The app could not stop the response.";
+    stand
+        .app
+        .answers("cancel_run", move |_| Err(failure.to_owned()));
+    stand.click("send");
+    assert_eq!(stand.told().as_deref(), Some(failure));
+    assert_eq!(stand.button(), ("Stop response", true));
+    stand.app.holds("cancel_run");
+    stand.click("send");
+    assert_eq!(stand.button(), ("Stopping…", false));
+    // What is written meanwhile stays, to send once the reply ended.
+    stand.fill("Start with the tests");
+    assert_eq!(stand.button(), ("Stopping…", false));
+    stand.app.release("cancel_run", Ok(Value::Null));
+    stand.ends(ONE, "cancelled");
+    assert_eq!(stand.button(), ("Send message", true));
+    assert_eq!(stand.text(), "Start with the tests");
+}
+
+/// The app tells that the chat `id` was saved again, as another device or the app itself changed it.
+fn tells_of(stand: &mut Stand, id: &str) {
+    stand.cx.update(|_, cx| {
+        let told = json!({ "chats": [id], "removed": [], "meta": false });
+        let client = cx.model().client.clone();
+        client.tell("studio-sync", &told, cx);
+    });
+    settle(stand.cx);
+}
+
+#[gpui_kit::test]
+fn a_stop_is_for_the_reply_another_computer_runs_and_not_the_next(cx: &mut TestAppContext) {
+    let away = on_laptop(ONE, json!({ "status": "running" }));
+    let answers = |app: &Staged| app.answers("live_runs", |_| Ok(json!([])));
+    let mut stand = open_with(with_laptop(vec![away]), at(ONE), answers, cx);
+    stand.click("send");
+    assert_eq!(stand.button(), ("Stopping…", false));
+    let run = format!("run-{ONE}");
+    assert_eq!(stand.app.asked("cancel_asked"), [json!({ "id": run })]);
+    stand.app.records(&run, json!({ "status": "cancelled" }));
+    tells_of(&mut stand, ONE);
+    assert_eq!(stand.button().0, "Send message");
+    // The laptop answers the next message, as one queued there, and takes what is meant for it.
+    stand
+        .app
+        .records(&run, json!({ "status": "running", "runId": "next" }));
+    tells_of(&mut stand, ONE);
+    assert_eq!(stand.button(), ("Stop response", true));
+    stand.fill("And the tests");
+    assert_eq!(stand.button(), ("Queue message", true));
+    stand.fill("");
+    stand.click("send");
+    assert_eq!(
+        stand.app.asked("cancel_asked").last(),
+        Some(&json!({ "id": "next" }))
+    );
+}
+
+#[gpui_kit::test]
+fn stop_ends_a_reply_nothing_runs_any_more(cx: &mut TestAppContext) {
+    // The app that ran it was ended in the middle of it.
+    let answers = |app: &Staged| app.answers("live_runs", |_| Ok(json!([])));
+    let left = workspace(vec![running(ONE, codex())]);
+    let mut stand = open_with(left, at(ONE), answers, cx);
+    assert_eq!(stand.button(), ("Stop response", true));
+    let failure = "The relay did not answer.";
+    stand
+        .app
+        .answers("end_abandoned_reply", move |_| Err(failure.to_owned()));
+    stand.click("send");
+    assert_eq!(stand.told().as_deref(), Some(failure));
+    assert_eq!(
+        stand.button(),
+        ("Stop response", true),
+        "it can be asked again"
+    );
+    stand
+        .app
+        .answers("end_abandoned_reply", |_| Ok(json!(true)));
+    stand.click("send");
+    let run = format!("run-{ONE}");
+    let named = json!({ "conversationId": ONE, "runId": run });
+    assert_eq!(
+        stand.app.asked("end_abandoned_reply"),
+        [named.clone(), named]
+    );
+    stand.app.records(&run, json!({ "status": "cancelled" }));
+    tells_of(&mut stand, ONE);
+    assert_eq!(stand.button().0, "Send message");
+}
+
+#[gpui_kit::test]
+fn a_double_click_on_the_send_button_does_one_thing(cx: &mut TestAppContext) {
+    let idle = chat(ONE, "Idle", codex(), json!({}));
+    let mut stand = open(workspace(vec![idle]), at(ONE), cx);
+    stand.fill("Fix the login redirect");
+    press_send(&mut stand, 1);
+    // The button is Stop under the same pointer by now, and does not answer yet.
+    assert_eq!(stand.button(), ("Stop response", false));
+    press_send(&mut stand, 2);
+    settle(stand.cx);
+    assert_eq!(stand.button(), ("Stop response", true));
+    assert_eq!(stand.sent().len(), 1);
+    assert!(stand.app.asked("cancel_run").is_empty());
+    // The other way round: the arrow does not answer the second half of a click on Stop.
+    stand.fill("Then the signup flow");
+    press_send(&mut stand, 2);
+    settle(stand.cx);
+    assert!(stand.queued().is_empty());
+}
+
+#[gpui_kit::test]
+fn what_is_sent_to_a_persistent_reply_reaches_it(cx: &mut TestAppContext) {
+    let persistent = json!({ "provider": "codex", "model": "astra", "reasoning": "",
+        "instructions": "", "connectionId": CODEX, "persistent": true });
+    let mut stand = open(workspace(vec![running(ONE, persistent)]), at(ONE), cx);
+    assert!(!stand.shows("steer"), "it needs no button of its own");
+    stand.fill("Also check the parser");
+    assert_eq!(stand.button(), ("Send message", true));
+    stand.press("enter");
+    let steered = stand.app.asked("steer_run");
+    assert_eq!(steered[0]["input"]["text"], "Also check the parser");
+    assert!(stand.queued().is_empty());
+    assert_eq!(stand.text(), "");
+}
+
+#[gpui_kit::test]
+fn a_goal_is_set_from_the_composer_and_cleared_from_its_bar(cx: &mut TestAppContext) {
+    let goal = json!({ "goal": { "revision": 1, "objective": "Keep the build green",
+        "status": "paused", "tokensUsed": 1200, "timeUsedSeconds": 1 } });
+    let mut stand = open(
+        workspace(vec![chat(ONE, "Goal", codex(), goal)]),
+        at(ONE),
+        cx,
+    );
+    assert!(stand.shows("goal"));
+    stand.fill("/goal Port the parser");
+    stand.press("enter");
+    let sent = stand.sent().pop().unwrap();
+    assert_eq!(sent["goal"]["action"], "set");
+    assert_eq!(sent["goal"]["objective"], "Port the parser");
+    assert_eq!(stand.last_text(), "/goal Port the parser");
+    stand.ends(ONE, "complete");
+    stand.fill("A draft stays");
+    let id = SharedString::from(ONE);
+    stand
+        .cx
+        .update(|_, cx| composer::act_on_goal(&id, "clear", cx));
+    settle(stand.cx);
+    let sent = stand.sent().pop().unwrap();
+    assert_eq!(sent["goal"], json!({ "action": "clear" }));
+    assert_eq!(stand.text(), "A draft stays");
+}
+
+#[gpui_kit::test]
+fn a_reply_that_was_stopped_is_tried_again(cx: &mut TestAppContext) {
+    let failed = chat(
+        ONE,
+        "Failed",
+        claude(),
+        json!({ "status": "error", "error": "No" }),
+    );
+    let mut told = chat(TWO, "Steered", codex(), json!({ "status": "cancelled" }));
+    told["messages"][1]["steering"] = json!([{ "id": "s", "text": "Preserve the file",
+        "runId": format!("run-{TWO}"), "sequence": 1 }]);
+    let mut stand = open(workspace(vec![failed, told]), at(ONE), cx);
+    let retry = |stand: &mut Stand, id: &str| {
+        let id = SharedString::from(id.to_owned());
+        stand.cx.update(|_, cx| composer::retry(&id, cx));
+        settle(stand.cx);
+    };
+    // The failed attempt goes, and the same message is answered again.
+    retry(&mut stand, ONE);
+    let sent = stand.sent();
+    assert_eq!(sent[0]["conversationId"], ONE);
+    assert!(sent[0].get("message").is_none());
+    let kept = stand.app.chat(ONE).unwrap();
+    let ids: Vec<_> = kept["messages"].as_array().unwrap().iter().collect();
+    assert_eq!(ids[0]["id"], format!("{ONE}-u"));
+    assert_ne!(ids[1]["id"], format!("{ONE}-a"));
+    // One that took a steer stays, and what goes says so.
+    retry(&mut stand, TWO);
+    assert!(stand.last_text().contains("including my steering"));
+}
+
+#[gpui_kit::test]
+fn a_plan_is_implemented_in_build_mode(cx: &mut TestAppContext) {
+    let mut settings = codex();
+    settings["planMode"] = true.into();
+    let plan = json!({ "proposedPlans": [{ "id": "p", "revision": 1, "text": "Three steps",
+        "complete": true, "truncated": false }] });
+    let mut stand = open(
+        workspace(vec![chat(ONE, "Plan", settings, plan)]),
+        at(ONE),
+        cx,
+    );
+    stand.fill("A draft stays");
+    let id = SharedString::from(ONE);
+    stand.cx.update(|_, cx| composer::implement_plan(&id, cx));
+    settle(stand.cx);
+    assert_eq!(stand.last_text(), "Please implement the plan.");
+    assert_eq!(stand.sent()[0]["settings"]["planMode"], false);
+    assert_eq!(stand.text(), "A draft stays");
+}
+
+#[gpui_kit::test]
+fn the_keyboard_reaches_every_tool(cx: &mut TestAppContext) {
+    let mut stand = open(workspace(vec![]), Place::NewChat, cx);
+    stand.click("message");
+    let mut reached = Vec::new();
+    for _ in 0..7 {
+        stand.press("tab");
+        reached.extend(focused(stand.cx));
+    }
+    let tools = [
+        "mode",
+        "fast",
+        "compare",
+        "attach",
+        "templates",
+        "model",
+        "reasoning",
+    ];
+    assert_eq!(reached, tools);
+    // The button that sends is passed over while there is nothing to send.
+    for _ in 0..6 {
+        stand.press("shift-tab");
+    }
+    assert_eq!(focused(stand.cx).as_deref(), Some("mode"));
+    stand.press("tab");
+    stand.press("space");
+    let settings = stand
+        .cx
+        .update(|_, cx| cx.model().next.read(cx).settings(cx));
+    assert!(settings.fast());
+    stand.press("shift-tab");
+    stand.press("shift-tab");
+    stand.types("Back in the text");
+    assert_eq!(stand.text(), "Back in the text");
+    for _ in 0..8 {
+        stand.press("tab");
+    }
+    assert_eq!(focused(stand.cx).as_deref(), Some("send"));
+    stand.press("enter");
+    assert_eq!(stand.last_text(), "Back in the text");
+}
+
+#[gpui_kit::test]
+fn what_stands_beside_the_send_button_stays_beside_it(cx: &mut TestAppContext) {
+    let mut settings = codex();
+    settings["model"] = "a-model-whose-name-is-longer-than-most".into();
+    settings["reasoning"] = "high".into();
+    let stand = open(workspace(vec![running(ONE, settings)]), at(ONE), cx);
+    let wide = place("reasoning", stand.cx).unwrap().size.width;
+    // Side by side with the tools, then on a line of their own, where the longer name gives way.
+    let widths = [(700., false, true), (460., true, true), (320., true, false)];
+    for (width, line_of_its_own, whole) in widths {
+        let size = gpui_kit::size(px(width), px(600.));
+        stand.cx.simulate_resize(size);
+        settle(stand.cx);
+        let at = |name: &str, cx: &mut VisualTestContext| place(name, cx).unwrap();
+        let (tools, model) = (at("attach", stand.cx), at("model", stand.cx));
+        let (reasoning, send) = (at("reasoning", stand.cx), at("send", stand.cx));
+        assert_eq!(model.center().y, send.center().y, "{width}");
+        assert_eq!(reasoning.center().y, send.center().y, "{width}");
+        assert!(model.right() <= reasoning.left() && reasoning.right() <= send.left());
+        assert_eq!(send.top() > tools.bottom(), line_of_its_own, "{width}");
+        assert_eq!(reasoning.size.width, wide, "{width}");
+        assert_eq!(model.size.width >= px(200.), whole, "{width} {model:?}");
+        // The button ends the composer's row whatever the width.
+        let composer = at("composer", stand.cx);
+        assert!(
+            (composer.right() - send.right() - px(11.)).abs() < px(1.5),
+            "{width}"
+        );
+        assert!(at("steer", stand.cx).size.width >= px(32.));
+    }
+}
+
+#[gpui_kit::test]
+fn a_message_goes_with_what_is_chosen_beside_it(cx: &mut TestAppContext) {
+    let idle = chat(ONE, "Idle", codex(), json!({}));
+    let mut stand = open(workspace(vec![idle]), at(ONE), cx);
+    stand.click("fast");
+    stand.click("mode");
+    stand.press("down");
+    stand.press("enter");
+    stand.fill("Plan it");
+    stand.click("send");
+    let settings = &stand.sent()[0]["settings"];
+    assert_eq!(settings["fastMode"], true);
+    assert_eq!(settings["planMode"], true);
+}

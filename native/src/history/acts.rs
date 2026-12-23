@@ -1,0 +1,268 @@
+//! Changing what a chat holds, each time in the chat as it is saved, which the window then shows. One
+//! change of a chat is under way at a time, whoever asked for it.
+use super::{forks, rewinds, tell};
+use crate::{
+    chat,
+    client::Client,
+    composer, format,
+    model::{HasModel, Message, Place, Workspace},
+    panels, sidebar,
+};
+use futures::channel::oneshot;
+use gpui_kit::{App, AppContext as _, AsyncApp, Entity, Global, SharedString, Task};
+use serde_json::{Value, json, value::RawValue};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Doing {
+    Changes,
+    Copies,
+}
+
+/// The chats whose history changes now, and those being copied.
+#[derive(Default)]
+struct Busy(HashMap<SharedString, Doing>);
+
+impl Global for Busy {}
+
+fn doing(chat: &str, cx: &App) -> Option<Doing> {
+    cx.try_global::<Busy>()?.0.get(chat).copied()
+}
+
+pub fn is_busy(chat: &str, cx: &App) -> bool {
+    doing(chat, cx).is_some()
+}
+
+pub fn is_changing(chat: &str, cx: &App) -> bool {
+    doing(chat, cx) == Some(Doing::Changes)
+}
+
+fn begin(chat: &SharedString, doing: Doing, cx: &mut App) {
+    cx.default_global::<Busy>().0.insert(chat.clone(), doing);
+    changed(cx);
+}
+
+fn end(chat: &str, cx: &mut App) {
+    cx.default_global::<Busy>().0.remove(chat);
+    changed(cx);
+}
+
+/// What shows the chat is drawn again: it offers other things while its history changes.
+fn changed(cx: &mut App) {
+    let workspace = cx.model().workspace.clone();
+    workspace.update(cx, |_, cx| cx.notify());
+}
+
+/// Whether the chat's history stays as it is for now: a reply runs, messages wait to be sent, or it
+/// changes already.
+pub fn is_held(chat: &str, cx: &App) -> bool {
+    let workspace = cx.model().workspace.read(cx);
+    let runs = workspace.row(chat);
+    let runs = runs.is_some_and(|row| row.running().is_some());
+    let mut queued = workspace.settings().queued_messages.iter();
+    let waits = queued.any(|queued| queued.conversation_id == chat && queued.held != Some(true));
+    runs || waits || is_busy(chat, cx)
+}
+
+type Done = Task<Result<(), SharedString>>;
+
+/// Says why `done` failed, once it did.
+pub fn told(done: Done, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        if let Err(error) = done.await {
+            cx.update(|cx| tell(error, cx));
+        }
+    })
+    .detach();
+}
+
+/// The images of `message` neither this computer nor the relay has, by their ids.
+fn lost(chat: &str, message: &str, cx: &App) -> Task<HashSet<SharedString>> {
+    let model = cx.model();
+    let held = model.workspace.read(cx).held(chat);
+    let message = held
+        .as_ref()
+        .and_then(|chat| chat.read(cx).message(message));
+    let images = message.into_iter().flat_map(|message| &message.images);
+    let read = images.map(|image| {
+        let hash = json!({ "hash": image.hash });
+        (image.id.clone(), model.client.read("read_chat_image", hash))
+    });
+    let read: Vec<_> = read.collect();
+    cx.background_spawn(async move {
+        let mut lost = HashSet::new();
+        for (id, read) in read {
+            if read.await.map_or(true, |bytes| bytes.is_empty()) {
+                lost.insert(id);
+            }
+        }
+        lost
+    })
+}
+
+/// Edits the chat as it is saved, and gives what `edit` answered.
+async fn edited<T: Send + 'static>(
+    workspace: &Entity<Workspace>,
+    chat: &SharedString,
+    edit: impl FnOnce(&mut Value, &str) -> Result<T, String> + Send + 'static,
+    cx: &mut AsyncApp,
+) -> Result<T, SharedString> {
+    let (gives, given) = oneshot::channel();
+    let edit = move |saved: &mut Value| {
+        let _ = gives.send(edit(saved, &format::iso(format::now()))?);
+        Ok(())
+    };
+    let saved = workspace.update(cx, |workspace, _| workspace.edit_chat(chat, edit));
+    saved.await.map_err(SharedString::from)?;
+    let answer = given.await;
+    answer.map_err(|_| "This chat could not be changed.".into())
+}
+
+/// The chat `chat` was changed: what was beside it closes, its CLI is let go, since its session has
+/// another history, and the user goes on writing.
+fn went_back(chat: &SharedString, cx: &mut App) {
+    panels::rewound(chat, cx);
+    let model = cx.model().clone();
+    let workspace = model.workspace.read(cx);
+    let row = workspace.row(chat);
+    let connection = row.and_then(|row| row.settings.connection_id.clone());
+    if workspace.runs_here(connection.as_deref()) {
+        let asked = json!({ "conversationId": chat, "closed": false });
+        // It is asked as it is made, and one that has gone already answers with an error.
+        drop(model.client.call::<Value>("release_conversation", asked));
+    }
+    chat::show_end(chat, cx);
+    if model.nav.read(cx).chat() == Some(chat) {
+        composer::focus(cx);
+    }
+}
+
+/// Rewinds the chat to before the user's message `message`, which returns to its composer.
+pub fn rewind(chat: &SharedString, message: &SharedString, cx: &mut App) -> Done {
+    begin(chat, Doing::Changes, cx);
+    let lost = lost(chat, message, cx);
+    let workspace = cx.model().workspace.clone();
+    let (chat, message) = (chat.clone(), message.clone());
+    cx.spawn(async move |cx| {
+        let lost = lost.await;
+        let edit = move |saved: &mut Value, now: &str| rewinds::rewind(saved, &message, now);
+        let returned = edited(&workspace, &chat, edit, cx).await;
+        cx.update(|cx| {
+            end(&chat, cx);
+            let returned = returned?;
+            went_back(&chat, cx);
+            let mut message = returned.message;
+            message.images.retain(|image| !lost.contains(&image.id));
+            let (last, reply) = (returned.last.as_ref(), returned.reply.as_ref());
+            composer::give_back(&chat, last, &returned.rewind, &message, reply, cx);
+            if !lost.is_empty() {
+                let (images, them) = match lost.len() {
+                    1 => ("image", "it"),
+                    _ => ("images", "them"),
+                };
+                let count = lost.len();
+                tell(
+                    format!(
+                        "{count} {images} of the rewound message could not be read. Undo rewind restores the message with {them}."
+                    ),
+                    cx,
+                );
+            }
+            Ok(())
+        })
+    })
+}
+
+/// Puts back what the chat's rewind took out, and takes the message it returned from the composer.
+pub fn undo_rewind(chat: &SharedString, cx: &mut App) -> Done {
+    begin(chat, Doing::Changes, cx);
+    let workspace = cx.model().workspace.clone();
+    let chat = chat.clone();
+    cx.spawn(async move |cx| {
+        let undone = edited(&workspace, &chat, rewinds::undo, cx).await;
+        cx.update(|cx| {
+            end(&chat, cx);
+            let rewind = undone?;
+            went_back(&chat, cx);
+            composer::take_back(&chat, &rewind, cx);
+            Ok(())
+        })
+    })
+}
+
+/// Marks the files the reply of `run` edited as taken back, in the chat as it is saved, which the app
+/// has done already for one that runs here.
+pub fn mark_undone(chat: &SharedString, run: &SharedString, cx: &mut App) -> Done {
+    let workspace = cx.model().workspace.clone();
+    let (chat, run) = (chat.clone(), run.clone());
+    cx.spawn(async move |cx| {
+        let edit = move |saved: &mut Value, now: &str| rewinds::mark_undone(saved, &run, now);
+        edited(&workspace, &chat, edit, cx).await?;
+        workspace.update(cx, |workspace, _| workspace.read_again(&chat));
+        Ok(())
+    })
+}
+
+/// The chat `chat` as it is saved, whole.
+async fn saved(client: &Client, chat: &str) -> Result<Box<RawValue>, String> {
+    let read = client
+        .call::<Vec<Option<Box<RawValue>>>>("read_saved_chats", json!({ "ids": [chat] }))
+        .await?;
+    let read = read.into_iter().next().flatten();
+    read.ok_or_else(|| "This chat is not saved on this computer.".into())
+}
+
+/// Copies the chat up to its reply `message`, or whole. The copy opens unless the user went on
+/// elsewhere, or began writing in a new chat.
+pub fn fork(chat: &SharedString, message: Option<&SharedString>, cx: &mut App) {
+    if is_busy(chat, cx) {
+        return;
+    }
+    begin(chat, Doing::Copies, cx);
+    let model = cx.model().clone();
+    let place = model.nav.read(cx).place().clone();
+    let written = model.workspace.read(cx).saved();
+    let (chat, message) = (chat.clone(), message.cloned());
+    cx.spawn(async move |cx| {
+        let copied = async {
+            written.await;
+            let source = saved(&model.client, &chat).await?;
+            let copy = cx.background_spawn(async move {
+                let source: Value = serde_json::from_str(source.get())
+                    .map_err(|_| "This chat could not be read.")?;
+                forks::fork(&source, message.as_deref(), &format::iso(format::now()))
+            });
+            let copy = copy.await?;
+            let text = |name: &str| copy[name].as_str().unwrap_or_default().to_owned();
+            let (id, title) = (SharedString::from(text("id")), text("title"));
+            let added = model
+                .workspace
+                .update(cx, |workspace, _| workspace.add_whole(copy));
+            added.await?;
+            Ok::<_, String>((id, title))
+        }
+        .await;
+        cx.update(|cx| {
+            end(&chat, cx);
+            match copied {
+                Ok((id, title)) => {
+                    sidebar::show(&id, cx);
+                    let stays = *model.nav.read(cx).place() == place;
+                    let writes = place == Place::NewChat && !composer::is_empty(cx);
+                    if !stays || writes {
+                        return tell(format!("“{title}” created in Active."), cx);
+                    }
+                    model.nav.update(cx, |nav, cx| nav.go(Place::Chat(id), cx));
+                    composer::focus(cx);
+                }
+                Err(error) => tell(format!("Could not fork conversation: {error}"), cx),
+            }
+        });
+    })
+    .detach();
+}
+
+/// The user's own messages of the chat, for as long as it is held whole.
+pub fn yours(chat: &[Message]) -> impl DoubleEndedIterator<Item = &Message> {
+    chat.iter().filter(|message| rewinds::is_yours(message))
+}

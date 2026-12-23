@@ -1,0 +1,153 @@
+//! UsagePanel.svelte: under the composer, how full the chat's context is and how much of each limit
+//! its account used, and over the composer, once either is pressed, all that is known of them: the
+//! compactions, what the chat itself used and cost, and the account's credits.
+mod chat;
+mod compaction;
+mod details;
+mod strip;
+#[cfg(test)]
+mod tests;
+
+pub use details::details;
+
+use super::{
+    estimate::{AccountKeys, Total, totals, window_share},
+    limits::{Shows, visible_limits},
+    meter::{self, Meter, Room},
+    pace::Standing,
+    readings,
+    shown::Limit,
+    state,
+};
+use crate::{
+    format::Millis,
+    model::{
+        Chat, ChatSettings, HasModel, Message, Reading,
+        accounts::{UsageKey, UsageSnapshot},
+    },
+};
+use gpui_kit::{AnyElement, App, Entity, SharedString, Window};
+
+/// What the panel shows of the chat the window shows, or of a new one.
+struct Shown {
+    settings: ChatSettings,
+    chat: Option<Entity<Chat>>,
+    snapshot: Option<UsageSnapshot>,
+    /// Why the account's last reading failed.
+    error: Option<SharedString>,
+    /// Its first reading is under way or due.
+    checking: bool,
+    now: Millis,
+    context: Meter,
+    room: Room,
+    /// The limits its account reports, which wait as Checking… while a first reading is under way.
+    limits: Vec<Limit>,
+    /// What the chat used of each limit of every account it ran on.
+    used: Vec<Total>,
+    /// The account can be asked now.
+    ready: bool,
+    open: bool,
+}
+
+impl Shown {
+    fn now(cx: &mut App) -> Option<Self> {
+        let model = cx.model().clone();
+        if !model.workspace.read(cx).is_ready() {
+            return None;
+        }
+        let now = state::now(cx);
+        let usage = state::state(cx);
+        let settings = model.next.read(cx).settings(cx);
+        let id = model.nav.read(cx).chat().cloned();
+        let chat = id.as_ref().and_then(|id| model.workspace.read(cx).held(id));
+        let models = model.accounts.update(cx, |accounts, cx| {
+            accounts.models(settings.provider, settings.connection_id.as_ref(), cx)
+        });
+        let listed = models.iter().find(|listed| listed.id == settings.model);
+
+        let accounts = model.accounts.read(cx);
+        let key = UsageKey::of(&settings);
+        let connection = settings.connection_id.as_deref();
+        let held = accounts.usage(&key);
+        let ready = accounts.can_ask(settings.provider, connection, cx);
+        let snapshot = held.value;
+        let whole = snapshot.as_ref().is_some_and(|snapshot| !snapshot.partial);
+        let awaits = |awaits: fn(&str, &App) -> bool| connection.is_some_and(|id| awaits(id, cx));
+        let checking = held.error.is_none()
+            && !whole
+            && (held.loading || ready || awaits(readings::awaits_check));
+        let standing = Standing {
+            failed: held.error.is_some(),
+            renewing: held.error.is_none() && (held.loading || ready || awaits(readings::awaits)),
+        };
+
+        let window = meter::Window {
+            read: snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.context.as_ref()),
+            listed: listed.and_then(|listed| Some(listed.context_window? as f64)),
+            listed_by: listed.and_then(|listed| listed.context_source.as_deref()),
+        };
+        // What the lists hold of it stands for a chat that is being read.
+        let row = model.workspace.read(cx);
+        let row = id.as_ref().and_then(|id| row.row(id));
+        let tail: Vec<Message>;
+        let messages = match &chat {
+            Some(chat) if chat.read(cx).reading == Reading::Whole => &chat.read(cx).messages[..],
+            _ => {
+                tail = row.map_or(Vec::new(), |row| row.tail().cloned().collect());
+                &tail
+            }
+        };
+        let context = meter::meter(messages, &settings, window);
+        let room = meter::room(messages, &settings, &context);
+
+        let usage = usage.read(cx);
+        let uses = id.as_ref().and_then(|id| usage.estimate().by_chat.get(id));
+        let keys = AccountKeys::new(&model.workspace.read(cx).settings().fleet);
+        let account = keys
+            .of(settings.connection_id.as_ref(), settings.provider, None)
+            .key;
+        let shows = Shows {
+            provider: settings.provider,
+            model: &settings.model,
+            checking,
+            expected: None,
+        };
+        let limits = visible_limits(snapshot.as_ref(), shows).into_iter();
+        let limits = limits.map(|window| {
+            let share = window_share(uses, &account, &window);
+            let mut limit = Limit::new(window, snapshot.as_ref(), now, standing);
+            // Within what its bar shows used.
+            limit.share = limit.used().map_or(0., |used| used.min(share));
+            limit
+        });
+        Some(Self {
+            limits: limits.collect(),
+            used: totals(uses.map_or(&[][..], Vec::as_slice)),
+            error: held.error,
+            open: usage.open,
+            settings,
+            chat,
+            snapshot,
+            checking,
+            now,
+            context,
+            room,
+            ready,
+        })
+    }
+
+    /// What it shows is only what the account last reported.
+    fn is_stale(&self) -> bool {
+        let old = |limit: &Limit| limit.old;
+        self.snapshot.is_some() && (self.error.is_some() || self.limits.iter().any(old))
+    }
+}
+
+/// The context and the limits of the chat the window shows, under its composer; none until the chats
+/// are read.
+pub fn panel(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let shown = Shown::now(cx)?;
+    Some(strip::strip(&shown, window, cx))
+}

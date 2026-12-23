@@ -1,0 +1,104 @@
+//! What the window recalls of each chat it showed (src/lib/chat-recall.ts): where its reader was, and
+//! what they opened in it, so that a chat shown again looks as it was left. It lives with the app,
+//! so a window built again has it too, and goes with its chat; nothing of it is ever saved.
+use super::column::{Handle, Place};
+use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Default)]
+struct Recall {
+    place: Option<Place>,
+    /// What is open, by its piece's name.
+    open: HashSet<SharedString>,
+    /// How often what is open changed.
+    changes: u64,
+}
+
+#[derive(Default)]
+pub struct Recalls {
+    chats: HashMap<SharedString, Recall>,
+    /// The chat a window shows now, whose place moves with its reader.
+    shown: Option<(SharedString, Handle)>,
+}
+
+#[derive(Clone)]
+struct Kept(Entity<Recalls>);
+
+impl Global for Kept {}
+
+impl Recalls {
+    pub fn of(cx: &mut App) -> Entity<Self> {
+        if let Some(Kept(recalls)) = cx.try_global::<Kept>() {
+            return recalls.clone();
+        }
+        let recalls = cx.new(|_| Self::default());
+        cx.set_global(Kept(recalls.clone()));
+        recalls
+    }
+
+    /// Where the reader of `chat` was, unless that is its end.
+    pub fn place(&self, chat: &str) -> Option<Place> {
+        match &self.shown {
+            Some((shown, handle)) if shown == chat => handle.with(|column| column.place()),
+            _ => self.chats.get(chat)?.place.clone(),
+        }
+    }
+
+    /// `chat` shows in the column `handle` from now on, and the one before keeps its place.
+    pub fn show(&mut self, chat: Option<(SharedString, Handle)>) {
+        if let Some((left, handle)) = std::mem::replace(&mut self.shown, chat) {
+            let place = handle.with(|column| column.place());
+            self.chats.entry(left).or_default().place = place;
+        }
+    }
+
+    /// `chat` shows its end when it is next opened.
+    pub fn forget_place(&mut self, chat: &str) {
+        if let Some(recall) = self.chats.get_mut(chat) {
+            recall.place = None;
+        }
+    }
+
+    /// Lets go of chats that are gone.
+    pub fn forget(&mut self, chats: &[SharedString]) {
+        self.chats.retain(|chat, _| !chats.contains(chat));
+        self.shown.take_if(|(chat, _)| chats.contains(chat));
+    }
+
+    /// Whether the window shows `chat` now, whose place moves with its reader.
+    pub fn shows(&self, chat: &str) -> bool {
+        self.shown.as_ref().is_some_and(|(shown, _)| shown == chat)
+    }
+
+    /// Something of `chat` came or went though none of its messages changed.
+    pub fn changed(&mut self, chat: &SharedString, cx: &mut Context<Self>) {
+        self.chats.entry(chat.clone()).or_default().changes += 1;
+        cx.notify();
+    }
+
+    /// How often what is open in `chat` changed, or what comes and goes in it.
+    pub fn changes(&self, chat: &str) -> u64 {
+        self.chats.get(chat).map_or(0, |recall| recall.changes)
+    }
+}
+
+/// Whether the reader left what `key` names in `chat` open.
+pub fn is_open(chat: &str, key: &str, cx: &mut App) -> bool {
+    let recalls = Recalls::of(cx);
+    let recall = recalls.read(cx).chats.get(chat);
+    recall.is_some_and(|recall| recall.open.contains(key))
+}
+
+pub fn set_open(chat: &SharedString, key: &SharedString, open: bool, cx: &mut App) {
+    let recalls = Recalls::of(cx);
+    recalls.update(cx, |recalls, cx| {
+        let recall = recalls.chats.entry(chat.clone()).or_default();
+        let changed = match open {
+            true => recall.open.insert(key.clone()),
+            false => recall.open.remove(key),
+        };
+        if changed {
+            recalls.changed(chat, cx);
+        }
+    });
+}

@@ -1,7 +1,6 @@
 {
   "commits": {
-    "google/fonts": "ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9",
-    "antijingoist/opendyslexic": "1824da5c0e41dc3e13ffc7f3a636dcaf695d61b7"
+    "google/fonts": "ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9"
   },
   "files": {
     "Geist.ttf": {
@@ -105,29 +104,29 @@
       "sha256": "926041dac670e6922505e35ac1661a4e8d20f1ffeabbbcb5edb5544370702369"
     },
     "OpenDyslexic-Regular.otf": {
-      "repository": "antijingoist/opendyslexic",
-      "path": "compiled/OpenDyslexic-Regular.otf",
-      "sha256": "32f5840fb2bf844bdabafe372591ddfb9286e98117f5b21950aaf54ea856919a"
+      "package": "@fontsource/opendyslexic",
+      "path": "files/opendyslexic-latin-400-normal.woff",
+      "sha256": "7064d68141c2ca9255f97dd3a76b5ca6bec1340897c9062770dbcf70d1e630a4"
     },
     "OpenDyslexic-Italic.otf": {
-      "repository": "antijingoist/opendyslexic",
-      "path": "compiled/OpenDyslexic-Italic.otf",
-      "sha256": "dfa0185bb0d47cb76cb5d082531822d0dca03152f5b6ec6c9f6e3f8d00b71782"
+      "package": "@fontsource/opendyslexic",
+      "path": "files/opendyslexic-latin-400-italic.woff",
+      "sha256": "c33bcda495d49e240c2e1a02dae6e8451882a6b71731d4cfb4918637eb636c70"
     },
     "OpenDyslexic-Bold.otf": {
-      "repository": "antijingoist/opendyslexic",
-      "path": "compiled/OpenDyslexic-Bold.otf",
-      "sha256": "5d690ea4c87ccb0d5d5d81487826a395e9b20a6c1d606f1f262c060d2bef4f03"
+      "package": "@fontsource/opendyslexic",
+      "path": "files/opendyslexic-latin-700-normal.woff",
+      "sha256": "fdbd8838b39726aefca617143d61e4831b219e53b7c009878b30b0e459d453c5"
     },
     "OpenDyslexic-BoldItalic.otf": {
-      "repository": "antijingoist/opendyslexic",
-      "path": "compiled/OpenDyslexic-Bold-Italic.otf",
-      "sha256": "b50779f4f547917a648d38976a664cab8952563112ce03209ff568b1eb364090"
+      "package": "@fontsource/opendyslexic",
+      "path": "files/opendyslexic-latin-700-italic.woff",
+      "sha256": "e04b2939afc1fc9dd7a161916e5e432a83406d6005723552deb1c0ebded3cd7a"
     },
     "OpenDyslexic-OFL.txt": {
-      "repository": "antijingoist/opendyslexic",
-      "path": "OFL.txt",
-      "sha256": "caafcccfb70fc72458fcbda812ec8f0a06cb300cbabb87eabbb30b946124394b"
+      "package": "@fontsource/opendyslexic",
+      "path": "LICENSE",
+      "sha256": "797cb441b593b3326a69fcf83d84264301d89e8871a75b38bae1d101e922e10c"
     }
   }
 }

@@ -1,0 +1,401 @@
+//! What the user does with a chat from its row, its card or its toolbar: moving it to History,
+//! snoozing it, pinning it, going on with it after a usage limit, and giving it a place of its own.
+//! Each is asked for by the chat's id, and shows at once.
+use super::{
+    board::Board,
+    order::{self, Space},
+    pins, sessions,
+    snoozes::{self, Standing},
+    state::lists,
+};
+use crate::{
+    comparisons, composer,
+    format::{self, Millis},
+    model::{HasModel, Location, Model, Place, Start, limits},
+};
+use gpui_kit::{App, AppContext as _, SharedString};
+use serde_json::{Map, Value, json};
+use std::collections::HashMap;
+
+/// The chats that move with the chat `id`: every run of its comparison, and those their agents
+/// started.
+pub(super) fn with_theirs(id: &SharedString, cx: &mut App) -> Vec<SharedString> {
+    let lists = lists(cx);
+    let board = lists.update(cx, |lists, cx| lists.board(cx));
+    let board = board.borrow();
+    let runs: Vec<SharedString> = match board.compared.of(id) {
+        Some(comparison) => {
+            let runs = comparison.runs.iter();
+            runs.map(|run| run.conversation_id.clone()).collect()
+        }
+        None => vec![id.clone()],
+    };
+    let started: Vec<SharedString> = runs
+        .iter()
+        .flat_map(|run| board.starters.from(run))
+        .collect();
+    let workspace = cx.model().workspace.read(cx);
+    let mut all = runs;
+    all.extend(started);
+    all.retain(|id| workspace.row(id).is_some());
+    all
+}
+
+/// Whether the chat's reply runs, wherever it does.
+pub(super) fn is_running(id: &str, cx: &App) -> bool {
+    let workspace = cx.model().workspace.read(cx);
+    workspace.row(id).is_some_and(|row| row.running().is_some())
+}
+
+/// Whether the chat `id` can be moved to History or snoozed now: nothing of it runs.
+pub fn can_archive(id: &SharedString, cx: &mut App) -> bool {
+    let away = |id: &str, cx: &App| {
+        let workspace = cx.model().workspace.read(cx);
+        workspace.row(id).is_none_or(|row| row.archived)
+    };
+    !away(id, cx)
+        && with_theirs(id, cx)
+            .iter()
+            .all(|chat| away(chat, cx) || !is_running(chat, cx))
+}
+
+/// Moves the chat to History, with the chats its agent started, and closes their agents' processes.
+/// An open one gives way to the chat it was started for, else to the next one in its folder, else to
+/// a new chat there. Does nothing while a reply of theirs runs. Answers whether it moved.
+pub fn archive(id: &SharedString, cx: &mut App) -> bool {
+    if !can_archive(id, cx) {
+        return false;
+    }
+    let model = cx.model().clone();
+    let moved: Vec<SharedString> = with_theirs(id, cx)
+        .into_iter()
+        .filter(|chat| {
+            let workspace = model.workspace.read(cx);
+            workspace.row(chat).is_some_and(|row| !row.archived)
+        })
+        .collect();
+    let open = moved
+        .iter()
+        .find(|chat| model.nav.read(cx).leads_to(&Place::Chat((*chat).clone())))
+        .cloned();
+    let next = open.is_some().then(|| next_after(id, cx)).flatten();
+    let folder = listed_at(id, cx);
+    let now = format::iso(model.clock.read(cx).now());
+    model.workspace.update(cx, |workspace, cx| {
+        for chat in &moved {
+            workspace.change_chat(
+                chat,
+                |raw| {
+                    raw.insert("archived".into(), true.into());
+                    raw.insert("updatedAt".into(), now.clone().into());
+                },
+                cx,
+            );
+        }
+    });
+    for chat in &moved {
+        hold(chat, cx);
+        close(chat, cx);
+    }
+    let Some(open) = open else { return true };
+    let gone = Place::Chat(open);
+    match next {
+        Some(next) => {
+            let nav = model.nav.clone();
+            nav.update(cx, |nav, cx| nav.replace(&gone, Place::Chat(next), cx));
+        }
+        None => leave_for_new(&gone, folder, cx),
+    }
+    true
+}
+
+/// Shows a new chat in `folder` where `gone` was shown, or would be once a page is left.
+fn leave_for_new(gone: &Place, folder: Option<Location>, cx: &mut App) {
+    let nav = cx.model().nav.clone();
+    let page = nav.read(cx).place().clone();
+    let start = Start {
+        location: folder,
+        quiet: true,
+        ..Start::default()
+    };
+    composer::new_chat(start, cx);
+    nav.update(cx, |nav, cx| {
+        nav.replace(gone, Place::NewChat, cx);
+        // A page that was shown stays.
+        if page != *gone {
+            nav.go(page, cx);
+        }
+    });
+}
+
+/// Where the lists show the chat, whose folder a new one takes its place in.
+fn listed_at(id: &str, cx: &App) -> Option<Location> {
+    let workspace = cx.model().workspace.read(cx);
+    let fleet = &workspace.settings().fleet;
+    workspace
+        .row(id)?
+        .listed_at(fleet, workspace.installation())
+}
+
+/// The chat to open as `id` leaves Active: the one it was started for, else the next one listed in
+/// its folder, whatever is searched for.
+fn next_after(id: &SharedString, cx: &mut App) -> Option<SharedString> {
+    let lists = lists(cx);
+    let (board, searches) = lists.update(cx, |lists, cx| (lists.board(cx), lists.searches()));
+    let found = {
+        let board = board.borrow();
+        let host = board.under.hosts.get(id);
+        host.or_else(|| board.groups.next_active(id)).cloned()
+    };
+    found.or_else(|| {
+        let mut whole = Board::default();
+        whole.look(&SharedString::default(), cx);
+        let next = searches.then(|| whole.groups.next_active(id))?;
+        next.cloned()
+    })
+}
+
+/// Closes the process its agent keeps for the chat: putting a chat away is the user's to do.
+fn close(id: &SharedString, cx: &mut App) {
+    let model = cx.model().clone();
+    let workspace = model.workspace.read(cx);
+    let connection = workspace
+        .row(id)
+        .and_then(|row| row.settings.connection_id.clone());
+    let host = workspace.host_of(connection.as_deref());
+    let closed = model.client.at::<Value>(
+        &host,
+        "release_conversation",
+        json!({ "conversationId": id, "closed": true }),
+    );
+    cx.background_spawn(async move {
+        // One that has none, or whose computer is off, is closed already.
+        let _ = closed.await;
+    })
+    .detach();
+}
+
+/// Changes the plan of a chat's last reply, which a usage limit stopped, and has the other computers
+/// hear of it at once: the one that runs the chat may be about to send it on.
+fn change_plan(
+    id: &SharedString,
+    change: impl FnOnce(&mut Map<String, Value>) + Send + 'static,
+    cx: &mut App,
+) {
+    let workspace = cx.model().workspace.clone();
+    let changed = workspace.update(cx, |workspace, _| {
+        workspace.edit_chat(id, move |chat| {
+            let messages = chat["messages"].as_array_mut();
+            let last = messages.and_then(|messages| messages.last_mut());
+            let plan = last.and_then(|last| last.get_mut("autoContinue"));
+            if let Some(plan) = plan.and_then(Value::as_object_mut) {
+                change(plan);
+            }
+            Ok(())
+        })
+    });
+    cx.spawn(async move |cx| match changed.await {
+        Ok(()) => cx.update(composer::sync_now),
+        Err(error) => cx.update(|cx| {
+            let nav = cx.model().nav.clone();
+            nav.update(cx, |nav, cx| nav.tell(error, cx));
+        }),
+    })
+    .detach();
+}
+
+/// A chat put away while it waits to go on after a usage limit waits for its user instead: once the
+/// limit resets, it waits atop Active to be continued or dismissed.
+fn hold(id: &SharedString, cx: &mut App) {
+    let workspace = cx.model().workspace.read(cx);
+    if workspace.row(id).is_some_and(limits::goes_on) {
+        change_plan(
+            id,
+            |plan| {
+                plan.insert("held".into(), true.into());
+            },
+            cx,
+        );
+    }
+}
+
+/// Where the snooze of the chat stands, if it has one.
+pub fn snoozed(id: &str, cx: &App) -> Option<Standing> {
+    let workspace = cx.model().workspace.read(cx);
+    let settings = workspace.settings();
+    let mut snoozes = settings.snoozes.iter();
+    let snooze = snoozes.find(|snooze| snooze.conversation_id == id)?;
+    let last = workspace.row(id)?.last().map(|last| last.id.as_ref());
+    snoozes::standing(snooze, last, sessions::latest(&settings.app_sessions))
+}
+
+/// Changes the snoozes, which go by each chat's newest message.
+fn change_snoozes(
+    id: &SharedString,
+    change: impl FnOnce(&mut Map<String, Value>, &dyn Fn(&str) -> Option<Option<String>>),
+    cx: &mut App,
+) {
+    let workspace = cx.model().workspace.clone();
+    workspace.update(cx, |workspace, cx| {
+        let snoozes = &workspace.settings().snoozes;
+        let named = snoozes.iter().map(|snooze| &snooze.conversation_id);
+        let last: HashMap<String, Option<String>> = named
+            .chain([id])
+            .filter_map(|id| {
+                let row = workspace.row(id)?;
+                let last = row.last().map(|last| last.id.to_string());
+                Some((id.to_string(), last))
+            })
+            .collect();
+        workspace.change_settings(|raw| change(raw, &|id| last.get(id).cloned()), cx);
+    });
+}
+
+/// Snoozes the chat until the app starts again: one of Active moves to History as Move to history
+/// moves it, and from the next start it waits atop Active. Does nothing while its reply runs. Answers
+/// whether it left Active.
+pub fn snooze(id: &SharedString, cx: &mut App) -> bool {
+    let workspace = cx.model().workspace.clone();
+    let Some(away) = workspace.read(cx).row(id).map(|row| row.archived) else {
+        return false;
+    };
+    if is_running(id, cx) || (!away && !archive(id, cx)) {
+        return false;
+    }
+    // One snoozed where it is, in History, is put away as much as one moved there.
+    hold(id, cx);
+    let now = cx.model().clock.read(cx).now();
+    change_snoozes(id, |raw, last| snoozes::put(raw, id, now, last), cx);
+    !away
+}
+
+/// Ends the snooze of the chat, which stays where it is.
+pub fn end_snooze(id: &SharedString, cx: &mut App) {
+    change_snoozes(id, |raw, last| snoozes::end(raw, id, last), cx);
+}
+
+/// Whether the chat is pinned to the top of the tab it is in.
+pub fn pinned(id: &str, cx: &App) -> bool {
+    let settings = cx.model().workspace.read(cx).settings();
+    settings.pins.iter().any(|pin| pin.conversation_id == id)
+}
+
+/// Pins the chat to the top of the tab it is in, or unpins it. One pinned anew leads the pinned
+/// chats, wherever it was placed among them before.
+pub fn pin(id: &SharedString, cx: &mut App) {
+    let on = !pinned(id, cx);
+    let model = cx.model().clone();
+    let now = model.clock.read(cx).now();
+    model.workspace.update(cx, |workspace, cx| {
+        workspace.change_settings(
+            |raw| {
+                if on {
+                    pins::put(raw, id, now);
+                } else {
+                    pins::end(raw, id);
+                }
+                order::forget(raw, Space::Pinned, std::slice::from_ref(id));
+            },
+            cx,
+        );
+    });
+}
+
+/// Opens the chat, which the lists then show in its place: the first run of a comparison as the whole
+/// of it.
+pub(super) fn open(id: &SharedString, cx: &mut App) {
+    comparisons::show(id, cx);
+    let nav = cx.model().nav.clone();
+    nav.update(cx, |nav, cx| nav.go(Place::Chat(id.clone()), cx));
+}
+
+/// Opens the chat and leaves the lists as they are.
+pub(super) fn open_in_place(id: &SharedString, cx: &mut App) {
+    // One that shows already goes nowhere, and the next one to open would keep them instead.
+    if cx.model().nav.read(cx).chat() != Some(id) {
+        lists(cx).update(cx, |lists, _| lists.keep());
+    }
+    open(id, cx);
+}
+
+/// Opens the chat of a card atop Active where it is, in History, and changes nothing else: the card
+/// stays, marked as the open chat's, and so do the lists. What is sent there brings the chat back, so
+/// its composer takes the keyboard.
+pub(super) fn open_card(id: &SharedString, cx: &mut App) {
+    open_in_place(id, cx);
+    composer::focus(cx);
+}
+
+/// Sends a chat held for its user on, as its plan would have once its usage limit reset, and shows it
+/// in the lists (`continueHeld`). One that cannot take a message now opens instead, its composer
+/// saying why.
+pub fn go_on(id: &SharedString, cx: &mut App) {
+    let row = cx.model().workspace.read(cx).row(id);
+    if row.and_then(limits::held_until).is_none() {
+        return;
+    }
+    if !composer::can_send(id, cx) {
+        return open_card(id, cx);
+    }
+    composer::continue_after_limit(id, cx);
+    lists(cx).update(cx, |lists, cx| lists.reveal(id, cx));
+}
+
+/// Keeps the chat from going on by itself after the limit that stopped its last reply
+/// (`cancelContinue`).
+pub fn stay(id: &SharedString, cx: &mut App) {
+    let now = format::iso(cx.model().clock.read(cx).now());
+    let off = move |plan: &mut Map<String, Value>| {
+        if plan.get("off") != Some(&true.into()) {
+            plan.insert("off".into(), true.into());
+            plan.insert("changedAt".into(), now.into());
+        }
+    };
+    change_plan(id, off, cx);
+}
+
+/// Leaves a chat held for its user where it is, which goes on no more (`dismissHeld`).
+pub fn dismiss(id: &SharedString, cx: &mut App) {
+    stay(id, cx);
+    // Its card took the place of the snooze that brought it back.
+    if snoozed(id, cx) == Some(Standing::Due) {
+        end_snooze(id, cx);
+    }
+}
+
+/// Moves `id` to position `to` of a list the sidebar shows as `ids`, on every device.
+pub(super) fn place(
+    space: Space,
+    ids: &[SharedString],
+    id: &SharedString,
+    to: usize,
+    cx: &mut App,
+) {
+    let model = cx.model().clone();
+    let now: Millis = model.clock.read(cx).now();
+    model.workspace.update(cx, |workspace, cx| {
+        workspace.change_settings(
+            |raw| {
+                order::put(raw, space, ids, id, to, now);
+            },
+            cx,
+        );
+    });
+}
+
+/// Starts a chat on a computer or in a folder of the lists.
+pub(super) fn new_chat_in(computer: SharedString, location: Option<Location>, cx: &mut App) {
+    let start = Start {
+        computer: location.is_none().then_some(computer),
+        location,
+        ..Start::default()
+    };
+    composer::new_chat(start, cx);
+}
+
+/// Opens the draft `id`, which was never sent, to go on writing it.
+pub(super) fn open_draft(id: &SharedString, cx: &mut App) {
+    let Model { next, .. } = cx.model().clone();
+    next.update(cx, |next, cx| next.open(id, cx));
+    composer::focus(cx);
+}

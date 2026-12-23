@@ -691,6 +691,12 @@ export function themeLook(theme: Pick<Theme, 'colors' | 'contrast'>): ThemeLook 
     set('--pace-watch', warning.color);
     set('--quota-guide-over', warning.color);
   }
+  // What Ctrl+F finds in a chat, and the match its reader is at, under text that stays readable.
+  const found = warning.changed ? warning.color : rgb(dark ? '#f2bd6b' : '#d97706');
+  let share = 0.5;
+  while (share > 0.25 && contrast(text, mix(background, found, share)) < 4.5) share -= 0.05;
+  tokens['--find-match'] = withAlpha(found, share * 0.4);
+  tokens['--find-current'] = withAlpha(found, share);
   if (danger.changed) {
     tokens['--danger-soft'] = withAlpha(danger.color, dark ? 0.11 : 0.08);
     tokens['--danger-border'] = withAlpha(danger.color, dark ? 0.32 : 0.3);

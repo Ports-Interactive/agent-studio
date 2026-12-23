@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::{env, fs, path::Path};
 
 /// The folders of assets whose drawings an element names, as `icons/plus.svg`.
-const FOLDERS: [&str; 2] = ["icons", "marks"];
+const FOLDERS: [&str; 3] = ["icons", "marks", "prints"];
 /// The app's icon, shared with 1.x (scripts/brand-icons.mjs).
 const ICON: &str = "../src-tauri/icons/icon.ico";
 

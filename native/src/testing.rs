@@ -2,12 +2,13 @@
 //! keyboard, the pointer and the clock.
 use crate::{
     look,
+    model::HasModel,
     ui::{self, Measures},
 };
 use gpui_kit::{
     AnyElement, AppContext, Bounds, Context, Entity, IntoElement, KeyUpEvent, Keystroke, Modifiers,
-    OperatingSystem, ParentElement, Pixels, Render, Styled, TestAppContext, VisualTestContext,
-    Window, base::Root, div, px, size,
+    OperatingSystem, ParentElement, Pixels, Render, ScrollDelta, ScrollEvent, Styled,
+    TestAppContext, VisualTestContext, Window, base::Root, div, point, px, size,
 };
 use std::{collections::BTreeMap, time::Duration};
 
@@ -44,8 +45,99 @@ pub fn stage(
     (view.unwrap(), cx)
 }
 
+/// A window as large as most, that shows what is opened over it, as the shell lays it there.
+pub fn stage_over(cx: &mut TestAppContext) -> &mut VisualTestContext {
+    let (_, cx) = stage(cx, |_, cx| {
+        let nav = cx.model().nav.read(cx);
+        let over: Vec<_> = nav.over().map(|(_, view)| view.clone()).collect();
+        div().size_full().children(over).into_any_element()
+    });
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    settle(cx);
+    cx
+}
+
+/// What the window shows once nothing more comes of what was done but with time, a line for each
+/// thing drawn, whatever its number in the order they were drawn in.
+fn drawn(cx: &mut VisualTestContext) -> Vec<String> {
+    // Some things are known only once a frame laid them out, and come with the one after it.
+    const FRAMES: usize = 6;
+    cx.run_until_parked();
+    for _ in 0..FRAMES {
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+    }
+    cx.update(|window, _| {
+        let scene = window.rendered_scene();
+        let mut lines = Vec::new();
+        lines.extend(scene.shadows.iter().map(|it| format!("{it:?}")));
+        lines.extend(scene.quads.iter().map(|it| format!("{it:?}")));
+        lines.extend(scene.underlines.iter().map(|it| format!("{it:?}")));
+        let sprites = scene.monochrome_sprites.iter();
+        lines.extend(sprites.map(|it| format!("{it:?}")));
+        let sprites = scene.subpixel_sprites.iter();
+        lines.extend(sprites.map(|it| format!("{it:?}")));
+        let sprites = scene.polychrome_sprites.iter();
+        lines.extend(sprites.map(|it| format!("{it:?}")));
+        let mut lines: Vec<String> = lines
+            .iter()
+            .map(|line| match line.split_once(", ") {
+                Some((_, rest)) => rest.to_owned(),
+                None => line.clone(),
+            })
+            .collect();
+        lines.sort_unstable();
+        lines
+    })
+}
+
+/// Whether the frame that follows what a test just did, in which each part that seems not to have
+/// changed is kept as it was drawn (`ui::kept`), is the one a window drawn whole shows: one that is
+/// not kept something that is out of date.
+#[track_caller]
+fn check_what_is_kept(cx: &mut VisualTestContext) {
+    // Draws anew all that is not kept.
+    cx.update(|window, cx| {
+        if let Some(root) = window.root::<Root>().flatten() {
+            root.update(cx, |_, cx| cx.notify());
+        }
+    });
+    let sizes = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let places = cx.try_global::<Measures>();
+            let places = places.map(|places| places.0.clone()).unwrap_or_default();
+            let size = |(name, place): (_, Bounds<Pixels>)| (name, place.size);
+            places.into_iter().map(size).collect::<BTreeMap<_, _>>()
+        })
+    };
+    let (kept, before) = (drawn(cx), sizes(cx));
+    // What goes on by itself, as a chat's glide to its end does with every frame, is another by now.
+    if drawn(cx) != kept {
+        return;
+    }
+    cx.update(|window, _| window.refresh());
+    let (whole, after) = (drawn(cx), sizes(cx));
+    let beyond = |these: &[String], others: &[String]| -> Vec<String> {
+        let these = these.iter().filter(|line| !others.contains(line));
+        these.take(20).cloned().collect()
+    };
+    assert!(
+        kept == whole,
+        "a part of the window was kept that is out of date: it shows {:#?} for {:#?}, and these were of another size: {:#?}",
+        beyond(&kept, &whole),
+        beyond(&whole, &kept),
+        before
+            .iter()
+            .filter(|(name, size)| after.get(*name) != Some(size))
+            .map(|(name, size)| (name, size, after.get(name)))
+            .collect::<Vec<_>>(),
+    );
+}
+
 /// Lets everything that moves come to its end.
+#[track_caller]
 pub fn settle(cx: &mut VisualTestContext) {
+    check_what_is_kept(cx);
     for _ in 0..12 {
         cx.executor().advance_clock(Duration::from_millis(50));
         cx.run_until_parked();
@@ -66,8 +158,39 @@ pub fn place(name: &str, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
 
 pub fn click(name: &str, cx: &mut VisualTestContext) {
     let place = place(name, cx).unwrap_or_else(|| panic!("there is no {name}"));
+    let window = cx.update(|window, _| Bounds::new(point(px(0.), px(0.)), window.viewport_size()));
+    assert!(
+        window.contains(&place.center()),
+        "{name} lies out of the window, at {place:?}"
+    );
     cx.simulate_mouse_move(place.center(), None, Modifiers::default());
     cx.simulate_click(place.center(), Modifiers::default());
+    settle(cx);
+}
+
+/// Turns the wheel over `name` by so many pixels, down where that is more than nothing.
+pub fn wheel(name: &str, by: f32, cx: &mut VisualTestContext) {
+    let place = place(name, cx).unwrap_or_else(|| panic!("there is no {name}"));
+    cx.simulate_mouse_move(place.center(), None, Modifiers::default());
+    cx.simulate_event(ScrollEvent {
+        position: place.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
+        ..ScrollEvent::default()
+    });
+    settle(cx);
+}
+
+/// Turns the wheel over `name` by so many notches at once, down where that is more than nothing.
+pub fn turn(name: &str, notches: f32, cx: &mut VisualTestContext) {
+    crate::wheel::forget_movement();
+    let place = place(name, cx).unwrap_or_else(|| panic!("there is no {name}"));
+    cx.simulate_mouse_move(place.center(), None, Modifiers::default());
+    cx.simulate_event(ScrollEvent {
+        position: place.center(),
+        // Windows tells of three lines a notch, up for more than none.
+        delta: ScrollDelta::Lines(point(0., -3. * notches)),
+        ..ScrollEvent::default()
+    });
     settle(cx);
 }
 
@@ -101,4 +224,110 @@ pub fn choose_all(cx: &mut VisualTestContext) {
         },
         cx,
     );
+}
+
+/// Everything assistive technology reads in the window now, a line for each thing: its role, its
+/// name and its value, in the order they stand.
+pub fn reads(cx: &mut VisualTestContext) -> Vec<String> {
+    cx.simulate_accessibility_activation();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    told(cx)
+}
+
+/// The texts the window draws in sight that assistive technology is told nowhere: whoever does not see
+/// them does not know of them. Marks and dots between words say nothing to begin with.
+pub fn silent(cx: &mut VisualTestContext) -> Vec<String> {
+    let told = reads(cx);
+    let drawn = cx.update(|window, _| window.drawn_texts().to_vec());
+    let is_told = |text: &str| {
+        // One that is cut where its room ends is told whole.
+        let text = text.trim().trim_end_matches('…');
+        let within = |line: &String| {
+            line.match_indices(text).any(|(at, _)| {
+                let before = line[..at].chars().next_back();
+                let after = line[at + text.len()..].chars().next();
+                let joins = |beside: Option<char>, own: Option<char>| {
+                    beside.is_some_and(char::is_alphanumeric)
+                        && own.is_some_and(char::is_alphanumeric)
+                };
+                !joins(before, text.chars().next())
+                    && (text.len() > 3 || !joins(after, text.chars().next_back()))
+            })
+        };
+        !text.contains(char::is_alphanumeric) || told.iter().any(within)
+    };
+    drawn.into_iter().filter(|text| !is_told(text)).collect()
+}
+
+/// What the last frame told assistive technology, as `reads` has it, with nothing drawn again.
+pub fn told(cx: &mut VisualTestContext) -> Vec<String> {
+    let nodes = told_nodes(cx).into_iter();
+    nodes.map(|(line, _)| line).collect()
+}
+
+/// What assistive technology is told that cannot be used now, as `reads` has it.
+pub fn disabled(cx: &mut VisualTestContext) -> Vec<String> {
+    reads(cx);
+    let nodes = told_nodes(cx).into_iter();
+    let nodes = nodes.filter(|(_, node)| node["aria"]["disabled"] == true);
+    nodes.map(|(line, _)| line).collect()
+}
+
+/// The controls that take no press of assistive technology now though none is told so: each either
+/// can be used or says that it cannot. What a canvas paints is told by nodes of its own, which the
+/// keyboard alone presses.
+pub fn dead(cx: &mut VisualTestContext) -> Vec<String> {
+    const CONTROLS: [&str; 10] = [
+        "Button",
+        "CheckBox",
+        "ComboBox",
+        "Link",
+        "ListBoxOption",
+        "MenuItem",
+        "MenuItemRadio",
+        "RadioButton",
+        "Switch",
+        "Tab",
+    ];
+    let nodes = told_nodes(cx).into_iter();
+    let nodes = nodes.filter(|(_, node)| node["synthetic"] != true);
+    let nodes = nodes.filter(|(_, node)| {
+        let aria = &node["aria"];
+        let role = aria["role"].as_str().unwrap_or_default();
+        let takes = |action: &str| {
+            let mut actions = aria["on_action"].as_array().into_iter().flatten();
+            actions.any(|own| own == action)
+        };
+        let usable = ["Click", "Expand", "Collapse"].into_iter().any(takes);
+        // The chosen one of several has nothing more to do.
+        let chosen = role == "RadioButton" && aria["toggled"] == "True";
+        CONTROLS.contains(&role) && !usable && !chosen && aria["disabled"] != true
+    });
+    nodes.map(|(line, _)| line).collect()
+}
+
+/// Each thing the last frame told, as `reads` has it, with all that was told of it.
+fn told_nodes(cx: &mut VisualTestContext) -> Vec<(String, serde_json::Value)> {
+    type Nodes = serde_json::Map<String, serde_json::Value>;
+    fn walk(id: &str, nodes: &Nodes, lines: &mut Vec<(String, serde_json::Value)>) {
+        let node = &nodes[id];
+        let aria = &node["aria"];
+        let mut line = aria["role"].as_str().unwrap_or_default().to_owned();
+        for part in ["label", "value"] {
+            if let Some(text) = aria[part].as_str().filter(|text| !text.is_empty()) {
+                line = format!("{line} {text}");
+            }
+        }
+        lines.push((line, node.clone()));
+        for child in node["children"].as_array().into_iter().flatten() {
+            walk(child.as_str().unwrap_or_default(), nodes, lines);
+        }
+    }
+    let tree = cx.update(|window, _| window.debug_a11y_tree_json());
+    let tree: serde_json::Value = serde_json::from_str(&tree.expect("a tree")).unwrap();
+    let nodes = tree["nodes"].as_object().expect("its nodes");
+    let mut lines = Vec::new();
+    walk(tree["root"].as_str().expect("its root"), nodes, &mut lines);
+    lines
 }

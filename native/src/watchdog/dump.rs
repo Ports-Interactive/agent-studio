@@ -183,16 +183,41 @@ mod tests {
         );
     }
 
+    /// Tells a run of these tests that it is there to be dumped.
+    const STANDS_IN: &str = "AGENT_STUDIO_STANDS_IN";
+
+    /// Stands in for the app while its dump is saved, until its input ends.
+    #[test]
+    #[ignore = "a process for the test of a dump"]
+    fn stands_in_for_the_app() {
+        if std::env::var_os(STANDS_IN).is_some() {
+            let _ = std::io::read_to_string(std::io::stdin());
+        }
+    }
+
     #[test]
     fn dumps_a_process_of_this_program() {
         let folder = tempfile::tempdir().unwrap();
         let diagnostics = folder.path().join(FOLDER);
         std::fs::create_dir(&diagnostics).unwrap();
-        let own = [
-            std::process::id().to_string(),
-            "stamp-windowThread".to_string(),
-        ];
-        assert_eq!(write_dump(folder.path(), &own), Ok(()));
+        // Another process than this one, whose other tests a dump would stop: where one of them held
+        // what the dump needs, neither would ever go on.
+        let mut app = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact"])
+            .arg("watchdog::dump::tests::stands_in_for_the_app")
+            .env(STANDS_IN, "1")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        // It runs once it says anything.
+        let mut says = app.stdout.take().unwrap();
+        std::io::Read::read_exact(&mut says, &mut [0]).unwrap();
+        let args = [app.id().to_string(), "stamp-windowThread".to_string()];
+        let dumped = write_dump(folder.path(), &args);
+        drop(app.stdin.take());
+        let _ = app.wait();
+        assert_eq!(dumped, Ok(()));
         let dump = std::fs::read(diagnostics.join("stamp-windowThread.dmp")).unwrap();
         assert!(dump.starts_with(b"MDMP"));
         // Not one of another program.

@@ -9,6 +9,7 @@ import { teller, type FromApp, type Look, type Page, type Shown } from './app';
 import { artifactFrame, screenFrame, visualFrame } from './frame';
 import { mediaPage } from './media';
 import { modelPage } from './model';
+import { viewsPage } from './views';
 
 // The app's tokens, without its fonts: this page writes no text of its own.
 document.head.append(
@@ -18,6 +19,7 @@ document.head.append(
 );
 
 let page: Page | undefined;
+let turn = 0;
 let written: string[] = [];
 
 /** The look on the root element, as src/lib/appearance.svelte.ts writes it. */
@@ -39,7 +41,8 @@ function hear(message: FromApp) {
     page?.close();
     const shown = shows(message.look);
     const content = message.page;
-    const tell = teller(message.turn);
+    turn = message.turn;
+    const tell = teller(turn);
     switch (content.kind) {
       case 'visual':
         page = visualFrame(content, shown, tell);
@@ -53,6 +56,9 @@ function hear(message: FromApp) {
       case 'model':
         page = modelPage(content, tell);
         break;
+      case 'views':
+        page = viewsPage(content, tell);
+        break;
       default:
         page = mediaPage(content, tell);
     }
@@ -65,5 +71,9 @@ function hear(message: FromApp) {
   else page?.hear?.(message);
 }
 
+// The window closes what lies over it with Escape, whichever of the two has the keyboard.
+window.addEventListener('keydown', ({ key, defaultPrevented }) => {
+  if (key === 'Escape' && !defaultPrevented) teller(turn)({ type: 'escape' });
+});
 window.chrome?.webview?.addEventListener('message', ({ data }) => hear(data as FromApp));
 teller(0)({ type: 'ready' });

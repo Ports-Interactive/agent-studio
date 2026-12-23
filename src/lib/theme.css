@@ -101,6 +101,9 @@
   --focus-ring: rgb(196 232 140 / 0.7);
   --focus-glow: rgb(196 232 140 / 0.14);
   --selection: rgb(196 232 140 / 0.28);
+  /* What Ctrl+F finds in the native window's chat, and the match its reader is at. */
+  --find-match: rgb(242 189 107 / 0.2);
+  --find-current: rgb(242 189 107 / 0.5);
 
   /* Status */
   --success: #7ed6a2;
@@ -381,6 +384,8 @@
   --focus-ring: rgb(77 124 15 / 0.7);
   --focus-glow: rgb(132 204 22 / 0.22);
   --selection: rgb(132 204 22 / 0.28);
+  --find-match: rgb(217 119 6 / 0.2);
+  --find-current: rgb(217 119 6 / 0.5);
 
   --success: #1d8a4b;
   --success-soft: rgb(29 138 75 / 0.1);

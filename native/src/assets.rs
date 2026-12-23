@@ -1,5 +1,6 @@
 //! The drawings the window shows from its own binary: Lucide's icons, those 1.x uses
-//! (`scripts/native-icons.mjs`), under `icons/<name>.svg`, and the app's own marks under `marks/`.
+//! (`scripts/native-icons.mjs`), under `icons/<name>.svg`, the app's own marks under `marks/`, and the
+//! model lines' prints, in their own colors, under `prints/` (`scripts/native-prints.mjs`).
 use gpui_kit::{AssetSource, SharedString};
 use std::borrow::Cow;
 

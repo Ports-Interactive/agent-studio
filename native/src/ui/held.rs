@@ -1,18 +1,35 @@
 //! What a control keeps from frame to frame: how the pointer touches it, and its place for the
 //! keyboard.
-use super::{Touch, touch};
+use super::{Touch, Touching, touch};
 use gpui_kit::{App, ElementId, Entity, FocusHandle, SharedString, Window};
 use std::sync::Arc;
 
+/// How the pointer touches a control, and whether that can be used.
+pub struct HeldTouch {
+    touch: Entity<Touch>,
+    usable: bool,
+}
+
+impl Touching for HeldTouch {
+    fn touch(&self) -> &Entity<Touch> {
+        &self.touch
+    }
+
+    fn is_usable(&self) -> bool {
+        self.usable
+    }
+}
+
 pub struct Held {
     pub id: ElementId,
-    pub touch: Entity<Touch>,
+    pub touch: HeldTouch,
     pub focus: FocusHandle,
     now: Touch,
 }
 
 impl Held {
-    /// What the control `id` keeps; one that cannot be used shows neither hover nor press.
+    /// What the control `id` keeps; one that cannot be used shows neither hover nor press, and what
+    /// `touches` it says so to assistive technology.
     pub fn new(
         id: impl Into<ElementId>,
         given: Option<&FocusHandle>,
@@ -37,7 +54,10 @@ impl Held {
         };
         Self {
             id,
-            touch: touched,
+            touch: HeldTouch {
+                touch: touched,
+                usable,
+            },
             focus,
             now,
         }

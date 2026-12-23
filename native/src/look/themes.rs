@@ -503,6 +503,18 @@ fn worked_out(theme: &Theme) -> ThemeLook {
         set("--pace-watch", color.hex());
         set("--quota-guide-over", color.hex());
     }
+    // What Ctrl+F finds in a chat, and the match its reader is at, under text that stays readable.
+    let found = match warning {
+        (color, true) => color,
+        _ if dark => Rgb::new(242.0, 189.0, 107.0),
+        _ => Rgb::new(217.0, 119.0, 6.0),
+    };
+    let mut share = 0.5;
+    while share > 0.25 && contrast(text, background.mix(found, share)) < 4.5 {
+        share -= 0.05;
+    }
+    set("--find-match", found.with_alpha(share * 0.4));
+    set("--find-current", found.with_alpha(share));
     if let (color, true) = danger {
         set("--danger", color.hex());
         set("--danger-soft", color.with_alpha(either(0.11, 0.08)));

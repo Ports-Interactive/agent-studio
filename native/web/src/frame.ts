@@ -172,7 +172,7 @@ export function screenFrame(content: Screen, shown: Shown, tell: Tell): Page {
     },
     (data) => {
       const call = screenCall(data, token);
-      if (call) tell({ type: 'screen', call });
+      if (call) tell({ type: 'screen', call: { ...call, id: `${call.id}@${token}` } });
     },
     tell,
   );
@@ -191,10 +191,14 @@ export function screenFrame(content: Screen, shown: Shown, tell: Tell): Page {
     },
     hear(message) {
       if (message.type !== 'answer') return;
+      // One loaded again in the same view counts its calls anew: an answer to the page before it is
+      // none of its own.
+      const [id, of] = message.id.split('@');
+      if (of !== token) return;
       const result = message.ok
         ? { value: message.value ?? null }
         : { error: message.error ?? 'The call failed.' };
-      frame.contentWindow?.postMessage(screenReply(token, message.id, result), '*');
+      frame.contentWindow?.postMessage(screenReply(token, Number(id), result), '*');
     },
     close,
   };

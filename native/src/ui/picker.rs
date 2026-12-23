@@ -1,31 +1,53 @@
 //! ChoicePicker.svelte: a choice from a list that opens at it, in a toolbar, a form or alone as an
 //! icon, with the keyboard of a native one.
 use super::{
-    Held, Icon, Room, TextStyles, Touchable,
+    Held, Hinted, Icon, MarkShape, ModelMark, Room, TextStyles, Touchable, account_mark,
     choice_slider::choice_slider,
     faded,
     field::{editing, glowing},
-    icon, part, popover, popover_surface, ringed, scroll_box, slider_width,
+    icon, model_mark, part, popover, popover_surface, ringed, scroll_box, slider_width,
 };
 use crate::{
-    look::{HasLook, mix},
+    look::{HasLook, fonts, mix},
     motion::{EASE, fading, moving},
 };
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, FocusHandle, Focusable, Hsla, InteractiveElement,
-    IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, RenderOnce, Role, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, Window, base::input::InputState, div,
-    prelude::*, px,
+    AnyElement, App, Context, ElementId, Entity, FocusHandle, Focusable, Hsla, InteractiveElement,
+    IntoElement, KeyBinding, KeyDownEvent, MouseButton, ParentElement, Pixels, RenderOnce, Role,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, actions,
+    base::input::{InputEvent, InputState},
+    div,
+    prelude::*,
+    px,
 };
 use std::{
+    cell::Cell,
     rc::Rc,
     time::{Duration, Instant},
 };
 
+actions!(picker, [Onward, Back]);
+
+/// Where the keys of an open list are heard before the window's own.
+const OPEN: &str = "OpenPicker";
+
+/// Tab goes through an open list and what stands below it before it leaves its trigger.
+pub(super) fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("tab", Onward, Some(OPEN)),
+        KeyBinding::new("shift-tab", Back, Some(OPEN)),
+    ]);
+}
+
 /// How much of a long list is drawn at first, and at a time as it is scrolled.
 const PART: usize = 200;
+/// The room an option's mark, its check and the gaps between them take with a name of some length:
+/// what stands beside the names goes below them in a list with less.
+const NAMED: f32 = 211.;
 /// How long letters typed one after another belong to one word.
 const TYPING: Duration = Duration::from_millis(700);
+
+type Sign = Rc<dyn Fn(&App) -> AnyElement>;
 
 /// Something to choose.
 #[derive(Clone, Default)]
@@ -39,6 +61,14 @@ pub struct Choice {
     pub icon: Option<Icon>,
     /// A letter or sign in a tinted square before its name.
     pub mark: Option<(SharedString, Hsla)>,
+    /// Drawn before its name, such as how a run stands.
+    pub sign: Option<Sign>,
+    /// The mark is an account's, on its own color.
+    pub filled: bool,
+    /// A model's mark before its name.
+    pub model: Option<ModelMark>,
+    /// What it says once the pointer rests on it.
+    pub hint: Option<SharedString>,
     /// The font its name is drawn in.
     pub font: Option<SharedString>,
     /// In a slider, it lies past the scale's end.
@@ -74,6 +104,29 @@ impl Choice {
         self
     }
 
+    /// As `mark`, on a color of its own, an account's.
+    pub fn account(self, mark: impl Into<SharedString>, color: Hsla) -> Self {
+        Self {
+            filled: true,
+            ..self.mark(mark, color)
+        }
+    }
+
+    pub fn sign(mut self, sign: impl Fn(&App) -> AnyElement + 'static) -> Self {
+        self.sign = Some(Rc::new(sign));
+        self
+    }
+
+    pub fn model(mut self, mark: ModelMark) -> Self {
+        self.model = Some(mark);
+        self
+    }
+
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
     pub fn font(mut self, font: impl Into<SharedString>) -> Self {
         self.font = Some(font.into());
         self
@@ -85,8 +138,13 @@ impl Choice {
     }
 }
 
-type OnChange = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
+pub(super) type OnChange = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 type Typed = Rc<dyn Fn(&str) -> Option<Choice>>;
+type OnOpen = Rc<dyn Fn(&mut Window, &mut App)>;
+type OnToggle = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+pub(super) type Aside =
+    Rc<dyn Fn(&SharedString, &mut Window, &mut App) -> Option<(AnyElement, Pixels)>>;
+type Wide = Rc<dyn Fn(&mut App) -> Option<Pixels>>;
 
 #[derive(IntoElement)]
 pub struct Picker {
@@ -95,10 +153,14 @@ pub struct Picker {
     options: Rc<Vec<Choice>>,
     value: SharedString,
     icon: Option<Icon>,
+    mark: Option<AnyElement>,
+    hint: Option<SharedString>,
     placeholder: Option<SharedString>,
     heading: Option<SharedString>,
     empty: SharedString,
+    widest: Option<Pixels>,
     width: Option<Pixels>,
+    opened_width: Option<Wide>,
     from_end: bool,
     disabled: bool,
     field: bool,
@@ -106,8 +168,13 @@ pub struct Picker {
     searchable: bool,
     typed: Option<Typed>,
     icon_only: bool,
+    small: bool,
     accent: bool,
     footer: Option<AnyElement>,
+    aside: Option<Aside>,
+    asked: Option<Rc<Cell<bool>>>,
+    on_open: Option<OnOpen>,
+    on_toggle: Option<OnToggle>,
     on_change: Option<OnChange>,
 }
 
@@ -123,10 +190,14 @@ pub fn picker(
         options,
         value: value.into(),
         icon: None,
+        mark: None,
+        hint: None,
         placeholder: None,
         heading: None,
         empty: "No matches".into(),
+        widest: None,
         width: None,
+        opened_width: None,
         from_end: false,
         disabled: false,
         field: false,
@@ -134,8 +205,13 @@ pub fn picker(
         searchable: false,
         typed: None,
         icon_only: false,
+        small: false,
         accent: false,
         footer: None,
+        aside: None,
+        asked: None,
+        on_open: None,
+        on_toggle: None,
         on_change: None,
     }
 }
@@ -143,6 +219,24 @@ pub fn picker(
 impl Picker {
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// Stands on the trigger in an icon's place, such as the mark of the account chosen.
+    pub fn mark(mut self, mark: impl IntoElement) -> Self {
+        self.mark = Some(mark.into_any_element());
+        self
+    }
+
+    /// What the trigger says once the pointer rests on it: its label unless told.
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    /// How wide the trigger gets at most, for one whose names are longer than most.
+    pub fn at_most(mut self, width: Pixels) -> Self {
+        self.widest = Some(width);
         self
     }
 
@@ -165,6 +259,12 @@ impl Picker {
     /// The list's width when that is wider than the trigger, within the window.
     pub fn width(mut self, width: Pixels) -> Self {
         self.width = Some(width);
+        self
+    }
+
+    /// As `width`, worked out only while the list is open.
+    pub fn width_as_opened(mut self, width: impl Fn(&mut App) -> Option<Pixels> + 'static) -> Self {
+        self.opened_width = Some(Rc::new(width));
         self
     }
 
@@ -210,6 +310,12 @@ impl Picker {
         self
     }
 
+    /// The trigger is as small and as quiet as the buttons of a card's bar it stands among.
+    pub fn small(mut self) -> Self {
+        self.small = true;
+        self
+    }
+
     /// The trigger wears the accent, as a toggle that is on does.
     pub fn accent(mut self, accent: bool) -> Self {
         self.accent = accent;
@@ -219,6 +325,33 @@ impl Picker {
     /// Controls below the list, such as a checkbox that goes with the choice.
     pub fn footer(mut self, footer: impl IntoElement) -> Self {
         self.footer = Some(footer.into_any_element());
+        self
+    }
+
+    /// More about each option at its side, by its id, and how wide that is: below its name where the
+    /// list has no room for both.
+    pub fn aside(
+        mut self,
+        aside: impl Fn(&SharedString, &mut Window, &mut App) -> Option<(AnyElement, Pixels)> + 'static,
+    ) -> Self {
+        self.aside = Some(Rc::new(aside));
+        self
+    }
+
+    /// Opens once `asked` holds true, which it then no longer does: how another control opens it.
+    pub fn opens_as_asked(mut self, asked: &Rc<Cell<bool>>) -> Self {
+        self.asked = Some(asked.clone());
+        self
+    }
+
+    pub fn on_open(mut self, on_open: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_open = Some(Rc::new(on_open));
+        self
+    }
+
+    /// Hears whether it is open each time that changes, however it came to.
+    pub fn on_toggle(mut self, on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_toggle = Some(Rc::new(on_toggle));
         self
     }
 
@@ -232,9 +365,11 @@ impl Picker {
 }
 
 /// What a picker keeps while its list is open.
-struct Opened {
+pub(super) struct Opened {
     open: bool,
-    highlighted: usize,
+    /// Whether it was open as it was last told.
+    told: bool,
+    pub(super) highlighted: usize,
     word: String,
     typed_at: Option<Instant>,
     filter: Option<Entity<InputState>>,
@@ -242,6 +377,33 @@ struct Opened {
     drawn: usize,
     /// Takes focus in an open slider.
     slider: FocusHandle,
+    /// Holds the focus of what stands below the list.
+    footer: FocusHandle,
+}
+
+impl Opened {
+    pub(super) fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            open: false,
+            told: false,
+            highlighted: 0,
+            word: String::new(),
+            typed_at: None,
+            filter: None,
+            scroll: ScrollHandle::new(),
+            drawn: PART,
+            slider: cx.focus_handle(),
+            footer: cx.focus_handle(),
+        }
+    }
+
+    /// Highlights the option `at`, which comes into view.
+    pub(super) fn go(&mut self, at: usize, cx: &mut Context<Self>) {
+        self.highlighted = at;
+        self.drawn = self.drawn.max(at / PART * PART + PART);
+        self.scroll.scroll_to_item(at);
+        cx.notify();
+    }
 }
 
 /// The options a filter leaves: those named by it, the names that start with it first, and what
@@ -288,18 +450,27 @@ impl RenderOnce for Picker {
         let look = cx.look();
         let held = Held::new(self.id.clone(), None, !self.disabled, window, cx);
         let searchable = self.searchable;
-        let opened = window.use_keyed_state((held.id.clone(), "list"), cx, |window, cx| Opened {
-            open: false,
-            highlighted: 0,
-            word: String::new(),
-            typed_at: None,
-            filter: searchable.then(|| cx.new(|cx| InputState::new(window, cx))),
-            scroll: ScrollHandle::new(),
-            drawn: PART,
-            slider: cx.focus_handle(),
+        let opened = window.use_keyed_state((held.id.clone(), "list"), cx, |window, cx| {
+            let filter = searchable.then(|| cx.new(|cx| InputState::new(window, cx)));
+            if let Some(filter) = &filter {
+                // What it finds is listed anew, with the first of it highlighted.
+                cx.subscribe(filter, |opened: &mut Opened, _, event, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        opened.highlighted = 0;
+                        opened.scroll.scroll_to_item(0);
+                        cx.notify();
+                    }
+                })
+                .detach();
+            }
+            Opened {
+                filter,
+                ..Opened::new(cx)
+            }
         });
         let filter = opened.read(cx).filter.clone();
         let slider_focus = opened.read(cx).slider.clone();
+        let footer_focus = opened.read(cx).footer.clone();
         let panel_focus = match &filter {
             Some(filter) => filter.focus_handle(cx),
             None => slider_focus.clone(),
@@ -307,11 +478,16 @@ impl RenderOnce for Picker {
         // It closes once focus goes elsewhere, or it cannot be used any more.
         let within = held.focus.is_focused(window)
             || panel_focus.contains_focused(window, cx)
-            || panel_focus.is_focused(window);
+            || panel_focus.is_focused(window)
+            || footer_focus.contains_focused(window, cx);
         if opened.read(cx).open && (self.disabled || !within) {
             opened.update(cx, |opened, _| opened.open = false);
         }
         let open = opened.read(cx).open;
+        if let Some(on_toggle) = self.on_toggle.filter(|_| opened.read(cx).told != open) {
+            opened.update(cx, |opened, _| opened.told = open);
+            window.defer(cx, move |window, cx| on_toggle(open, window, cx));
+        }
         let hovered = held.hovered();
 
         let chosen = self.options.iter().find(|option| option.id == self.value);
@@ -336,7 +512,7 @@ impl RenderOnce for Picker {
             () if self.accent => (look.accent_soft, clear, look.accent_text),
             () if open => (look.active, clear, look.text),
             () if hovered => (look.hover, clear, look.text),
-            () if self.icon_only => (clear, clear, look.text_muted),
+            () if self.icon_only || self.small => (clear, clear, look.text_muted),
             () => (clear, clear, look.text_secondary),
         };
         let background = fading(&held.id, "background", background, window, cx);
@@ -373,7 +549,11 @@ impl RenderOnce for Picker {
             let (opened, options, value) = (opened.clone(), options.clone(), self.value.clone());
             let (focus, panel_focus) = (held.focus.clone(), panel_focus.clone());
             let (slider, filter) = (self.slider, filter.clone());
+            let on_open = self.on_open.clone();
             Rc::new(move |window: &mut Window, cx: &mut App| {
+                if let Some(on_open) = &on_open {
+                    on_open(window, cx);
+                }
                 let at = options.iter().position(|option| option.id == value);
                 opened.update(cx, |opened, cx| {
                     opened.open = true;
@@ -393,6 +573,14 @@ impl RenderOnce for Picker {
                 }
             })
         };
+        if let Some(asked) = &self.asked
+            && asked.replace(false)
+            && !open
+            && !self.disabled
+        {
+            let show = show.clone();
+            window.defer(cx, move |window, cx| show(window, cx));
+        }
         let close = {
             let (opened, focus) = (opened.clone(), held.focus.clone());
             Rc::new(move |window: &mut Window, cx: &mut App| {
@@ -415,12 +603,7 @@ impl RenderOnce for Picker {
         let highlight = {
             let opened = opened.clone();
             Rc::new(move |at: usize, cx: &mut App| {
-                opened.update(cx, |opened, cx| {
-                    opened.highlighted = at;
-                    opened.drawn = opened.drawn.max(at / PART * PART + PART);
-                    opened.scroll.scroll_to_item(at);
-                    cx.notify();
-                })
+                opened.update(cx, |opened, cx| opened.go(at, cx));
             })
         };
         let filtered = match &filter {
@@ -436,9 +619,14 @@ impl RenderOnce for Picker {
             let (show, close) = (show.clone(), close.clone());
             let (choose, highlight) = (choose.clone(), highlight.clone());
             let (filter, trigger) = (filter.clone(), held.focus.clone());
+            let footer = footer_focus.clone();
             move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
                 let stroke = &event.keystroke;
                 let key = stroke.key.as_str();
+                // What stands below the list has keys of its own, but for the one that closes it.
+                if key != "escape" && footer.contains_focused(window, cx) {
+                    return;
+                }
                 let (open, at) = {
                     let opened = opened.read(cx);
                     (opened.open, opened.highlighted)
@@ -447,11 +635,6 @@ impl RenderOnce for Picker {
                 let plain = !stroke.modifiers.modified() || stroke.modifiers.shift;
                 match key {
                     "escape" if open => close(window, cx),
-                    // Focus goes on from the trigger.
-                    "tab" if open => {
-                        close(window, cx);
-                        return;
-                    }
                     "enter" | "space" if at_trigger && !open => show(window, cx),
                     "enter" if open && !slider => {
                         if let Some(option) = listed.get(at) {
@@ -517,6 +700,45 @@ impl RenderOnce for Picker {
             }
         };
 
+        // Tab goes on from the list into what stands below it, and past the last of that from the
+        // trigger, the list closed.
+        let onward = {
+            let (footer, close) = (footer_focus.clone(), close.clone());
+            move |_: &Onward, window: &mut Window, cx: &mut App| {
+                if !footer.contains_focused(window, cx) && footer.is_rendered(window) {
+                    footer.focus(window, cx);
+                }
+                if footer.contains_focused(window, cx) {
+                    window.focus_next(cx);
+                }
+                if !footer.contains_focused(window, cx) {
+                    close(window, cx);
+                    cx.propagate();
+                }
+            }
+        };
+        // Shift+Tab goes back up to the list from the first of it.
+        let back = {
+            let (footer, close) = (footer_focus.clone(), close.clone());
+            let list = filter.as_ref().map(|_| panel_focus.clone());
+            let list = list.unwrap_or_else(|| held.focus.clone());
+            move |_: &Back, window: &mut Window, cx: &mut App| {
+                if !footer.contains_focused(window, cx) {
+                    close(window, cx);
+                    return cx.propagate();
+                }
+                window.focus_prev(cx);
+                if !footer.contains_focused(window, cx) {
+                    list.focus(window, cx);
+                }
+            }
+        };
+
+        let marked = self.icon.is_some() || self.mark.is_some();
+        let (radius, size, gap) = match self.small {
+            true => (look.radius_sm, look.text_xs, 4.),
+            false => (look.radius_md, look.text_base, 7.),
+        };
         let trigger = div()
             .id(held.id.clone())
             .touches(&held.touch)
@@ -527,13 +749,13 @@ impl RenderOnce for Picker {
             .aria_expanded(open)
             .flex()
             .items_center()
-            .gap(px(7.))
+            .gap(px(gap))
             .border_1()
             .border_color(border)
-            .rounded(look.radius_md)
+            .rounded(radius)
             .bg(background)
             .text_color(color)
-            .sized(look.text_base, &look)
+            .sized(size, &look)
             .whitespace_nowrap()
             .map(|this| match () {
                 () if self.field => this
@@ -548,10 +770,17 @@ impl RenderOnce for Picker {
                     .min_h(look.control_md)
                     .w(look.control_md)
                     .weight(500.),
+                () if self.small => this
+                    .justify_center()
+                    .min_h(px(22.))
+                    .max_w(look.text_px(220.))
+                    .pl(px(6.))
+                    .pr(px(4.))
+                    .weight(500.),
                 () => this
                     .justify_center()
                     .min_h(look.control_md)
-                    .max_w(look.text_px(220.))
+                    .max_w(self.widest.unwrap_or(look.text_px(220.)))
                     .pl(px(9.))
                     .pr(px(7.))
                     .weight(500.),
@@ -567,12 +796,14 @@ impl RenderOnce for Picker {
                 })
             })
             .when(self.disabled, |this| this.cursor_not_allowed())
+            .when_some(self.hint.filter(|_| !open), |this, hint| this.hint(hint))
             .children(self.icon.clone().map(|icon| icon.color(icon_color)))
+            .children(self.mark)
             .when(!self.icon_only, |this| {
                 let name = div().one_line().child(shown);
-                let name = match (&self.icon, is_placeholder) {
-                    (Some(_), _) => name.flex_1(),
-                    _ => name,
+                let name = match marked {
+                    true => name.flex_1(),
+                    false => name,
                 };
                 let name = match is_placeholder {
                     true => name.text_color(look.text_muted),
@@ -584,12 +815,13 @@ impl RenderOnce for Picker {
                 this.child(name).child(chevron)
             });
         let opacity = if self.disabled { 0.62 } else { 1. };
-        let trigger = ringed(trigger, &held, look.radius_md);
-        let trigger = glowing(&held.id, trigger, glows, look.radius_md);
+        let trigger = ringed(trigger, &held, radius);
+        let trigger = glowing(&held.id, trigger, glows, radius);
         let trigger = faded(trigger, opacity);
 
         let panel = open.then(|| {
-            let least = match (self.slider, self.width) {
+            let wide = self.opened_width.as_ref().and_then(|width| width(cx));
+            let least = match (self.slider, wide.or(self.width)) {
                 (true, _) => slider_width(options.len(), cx),
                 (_, Some(width)) => width,
                 _ => look.text_px(288.),
@@ -607,7 +839,8 @@ impl RenderOnce for Picker {
                 opened: opened.clone(),
                 filter,
                 slider: self.slider.then(|| (slider_focus, self.on_change.clone())),
-                footer: self.footer,
+                footer: self.footer.map(|footer| (footer, footer_focus)),
+                aside: self.aside,
                 choose,
                 highlight,
                 close: close.clone(),
@@ -622,6 +855,9 @@ impl RenderOnce for Picker {
             .min_w(px(0.))
             .when(self.field, |this| this.w_full())
             .capture_key_down(keys)
+            .when(open, |this| {
+                this.key_context(OPEN).on_action(onward).on_action(back)
+            })
             .child(trigger)
             .children(panel)
     }
@@ -631,30 +867,35 @@ type Choose = Rc<dyn Fn(&Choice, &mut Window, &mut App)>;
 type Highlight = Rc<dyn Fn(usize, &mut App)>;
 type Close = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// What a picker opens.
-struct List {
-    id: ElementId,
-    label: SharedString,
-    heading: SharedString,
-    options: Rc<Vec<Choice>>,
-    value: SharedString,
-    empty: SharedString,
-    opened: Entity<Opened>,
-    filter: Option<Entity<InputState>>,
-    slider: Option<(FocusHandle, Option<OnChange>)>,
-    footer: Option<AnyElement>,
-    choose: Choose,
-    highlight: Highlight,
-    close: Close,
+/// What a picker opens, and a field as its user types (suggestions.rs).
+pub(super) struct List {
+    pub(super) id: ElementId,
+    pub(super) label: SharedString,
+    pub(super) heading: SharedString,
+    pub(super) options: Rc<Vec<Choice>>,
+    pub(super) value: SharedString,
+    pub(super) empty: SharedString,
+    pub(super) opened: Entity<Opened>,
+    pub(super) filter: Option<Entity<InputState>>,
+    pub(super) slider: Option<(FocusHandle, Option<OnChange>)>,
+    pub(super) footer: Option<(AnyElement, FocusHandle)>,
+    pub(super) aside: Option<Aside>,
+    pub(super) choose: Choose,
+    pub(super) highlight: Highlight,
+    pub(super) close: Close,
 }
 
 impl List {
-    fn draw(self, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
+    pub(super) fn draw(self, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
         let look = cx.look();
         let head = match &self.filter {
             Some(filter) => {
                 let heading = self.heading.clone();
-                filter.update(cx, |filter, cx| filter.set_placeholder(heading, window, cx));
+                filter.update(cx, |filter, cx| {
+                    if *filter.presentation().placeholder() != *heading {
+                        filter.set_placeholder(heading, window, cx);
+                    }
+                });
                 div()
                     .flex()
                     .flex_none()
@@ -669,10 +910,14 @@ impl List {
                     .leading(1.45)
                     .child(icon("search", 14.).color(look.text_faint))
                     .child(
-                        editing(filter, look.text_base, cx)
+                        div()
                             .flex()
+                            .flex_1()
                             .items_center()
-                            .min_h(look.control_px(38.)),
+                            .min_w(px(0.))
+                            .min_h(look.control_px(38.))
+                            // As high as its line whether or not something is typed in it.
+                            .child(editing(filter, look.text_base, cx).h(look.text_base * 1.45)),
                     )
             }
             None => div()
@@ -703,7 +948,8 @@ impl List {
                 .on_close(move |window, cx| close(window, cx))
                 .into_any_element()
             }
-            None => self.rows(window, cx),
+            // Within the popover's border and padding, and its scrollbar's room if it has one.
+            None => self.rows(room.width - px(14.), window, cx),
         };
         let (close, trigger) = (self.close.clone(), room.trigger);
         popover_surface(part(&self.id, "surface"), room, cx)
@@ -715,8 +961,11 @@ impl List {
             })
             .child(head)
             .child(body)
-            .children(self.footer.map(|footer| {
+            .children(self.footer.map(|(footer, focus)| {
                 div()
+                    .track_focus(&focus)
+                    // A press here leaves the keyboard where it is, as one on the list does.
+                    .capture_any_mouse_down(|_, window, _| window.prevent_default())
                     .flex()
                     .flex_none()
                     .items_center()
@@ -733,7 +982,7 @@ impl List {
             .into_any_element()
     }
 
-    fn rows(&self, window: &mut Window, cx: &mut App) -> AnyElement {
+    fn rows(&self, width: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
         let look = cx.look();
         let (highlighted, drawn, scroll) = {
             let opened = self.opened.read(cx);
@@ -746,7 +995,7 @@ impl List {
             .iter()
             .take(drawn)
             .enumerate()
-            .map(|(at, option)| self.row(at, count, option, at == highlighted, window, cx))
+            .map(|(at, option)| self.row(at, count, option, at == highlighted, width, window, cx))
             .collect();
         // Scrolling draws the list again, and more of it as its end nears.
         let left = scroll.max_offset().y + scroll.offset().y;
@@ -784,12 +1033,14 @@ impl List {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments, reason = "each says one thing of the row")]
     fn row(
         &self,
         at: usize,
         count: usize,
         option: &Choice,
         highlighted: bool,
+        width: Pixels,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
@@ -814,6 +1065,9 @@ impl List {
             look.text_muted
         };
         let mark = option.mark.clone().map(|(glyph, color)| {
+            if option.filled {
+                return account_mark(glyph, color, cx).into_any_element();
+            }
             div()
                 .flex()
                 .flex_none()
@@ -825,17 +1079,29 @@ impl List {
                 .border_color(color.opacity(0.2))
                 .bg(color.opacity(0.11))
                 .text_color(mix(look.text, color, look.provider_ink_mix / 100.))
-                .font_family(crate::look::fonts::BRAND)
+                .font(look.brand.font(gpui_kit::FontWeight(500.)))
                 .text_size(px(16.))
                 .leading(1.)
                 .child(glyph)
+                .into_any_element()
         });
+        let model = option.model.clone();
+        let model = model.map(|mark| model_mark(mark, MarkShape::Pill));
+        let aside = self.aside.as_ref();
+        let aside = aside.and_then(|aside| aside(&option.id, window, cx));
+        let stacks = |room: Pixels| width < room + look.text_px(NAMED);
+        let (beside, below) = match aside {
+            Some((aside, room)) if stacks(room) => (None, Some(aside)),
+            aside => (aside.map(|(aside, _)| aside), None),
+        };
         let name = div()
             .sized(look.text_base, &look)
             .weight(500.)
             .whitespace_normal()
             .when_some(option.font.clone(), |this, font| {
-                this.font_family(font).leading(1.3)
+                fonts::ready(&font, cx.text_system());
+                let features = fonts::drawn_for_text(&font, &look.interface.features);
+                this.font_family(font).font_features(features).leading(1.3)
             })
             .child(option.name.clone());
         let detail = option.detail.clone().map(|detail| {
@@ -892,7 +1158,19 @@ impl List {
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_click(move |_, window, cx| choose(&picked, window, cx))
             .children(option.icon.clone().map(|icon| icon.color(icon_color)))
+            .children(option.sign.as_ref().map(|sign| sign(cx)))
+            .when_some(option.hint.clone(), |this, hint| this.hint(hint))
             .children(mark)
+            .children(model)
+            // With something at the options' sides, their marks have a column of their own.
+            .when(
+                self.aside.is_some()
+                    && option.icon.is_none()
+                    && option.mark.is_none()
+                    && option.sign.is_none()
+                    && option.model.is_none(),
+                |this| this.child(div()),
+            )
             .child(
                 div()
                     .flex()
@@ -901,8 +1179,10 @@ impl List {
                     .min_w(px(0.))
                     .gap(px(2.))
                     .child(name)
-                    .children(detail),
+                    .children(detail)
+                    .children(below.map(|below| div().mt(px(4.)).child(below))),
             )
+            .children(beside.map(|beside| div().flex_none().child(beside)))
             .child(
                 div()
                     .flex()
@@ -913,7 +1193,12 @@ impl List {
                     }),
             );
         let _ = highlight;
-        super::measured(super::name_of(&id), row).into_any_element()
+        let row = super::measured(super::name_of(&id), row);
+        // Among names in their fonts 1.x has each option laid out by itself.
+        match self.options.iter().any(|option| option.font.is_some()) {
+            true => super::isolated(row).into_any_element(),
+            false => row.into_any_element(),
+        }
     }
 }
 

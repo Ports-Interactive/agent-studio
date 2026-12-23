@@ -1,13 +1,13 @@
 //! `.checkbox` of styles.css: a rounded box whose check mark grows as it is set, and its label.
-use super::{Held, TextStyles, Touchable, faded, part, ringed};
+use super::{Held, TextStyles, Touchable, faded, measured, name_of, part, ringed};
 use crate::{
     look::HasLook,
     motion::{fading, moving},
 };
 use gpui_kit::{
-    App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Transformation, Window, base, div,
-    prelude::*, px, size, svg,
+    AnyElement, App, ClickEvent, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement,
+    Pixels, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Transformation, Window,
+    base, div, prelude::*, px, size, svg,
 };
 use std::rc::Rc;
 
@@ -18,7 +18,15 @@ pub struct Checkbox {
     id: ElementId,
     label: SharedString,
     checked: bool,
+    mixed: bool,
     disabled: bool,
+    text: Option<Pixels>,
+    colored: Option<Hsla>,
+    apart: Pixels,
+    bare: bool,
+    fills: bool,
+    small: bool,
+    drawn: Option<AnyElement>,
     on_change: Option<OnChange>,
 }
 
@@ -31,14 +39,71 @@ pub fn checkbox(
         id: id.into(),
         label: label.into(),
         checked,
+        mixed: false,
         disabled: false,
+        text: None,
+        colored: None,
+        apart: px(10.),
+        bare: false,
+        fills: false,
+        small: false,
+        drawn: None,
         on_change: None,
     }
 }
 
 impl Checkbox {
+    /// With a smaller label, nearer to its box, beside other controls.
+    pub fn small(mut self) -> Self {
+        self.small = true;
+        self
+    }
+
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Some of what it stands for is chosen, and some is not, as assistive technology says.
+    pub fn mixed(mut self, mixed: bool) -> Self {
+        self.mixed = mixed;
+        self
+    }
+
+    /// Its label's size, `--text-base` unless told otherwise.
+    pub fn text(mut self, size: Pixels) -> Self {
+        self.text = Some(size);
+        self
+    }
+
+    /// The color of its label, `--text` unless told otherwise.
+    pub fn colored(mut self, color: Hsla) -> Self {
+        self.colored = Some(color);
+        self
+    }
+
+    /// The room between its box and its label.
+    pub fn apart(mut self, room: Pixels) -> Self {
+        self.apart = room;
+        self
+    }
+
+    /// Shows its box alone, for a row whose words say what it chooses: its label stays what assistive
+    /// technology says.
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
+        self
+    }
+
+    /// Draws the label as `drawn`, whose name stays what assistive technology says.
+    pub fn drawn(mut self, drawn: impl IntoElement) -> Self {
+        self.drawn = Some(drawn.into_any_element());
+        self
+    }
+
+    /// Takes all the room of the row it stands in, so that a press anywhere there counts.
+    pub fn fills(mut self) -> Self {
+        self.fills = true;
         self
     }
 
@@ -91,12 +156,16 @@ impl RenderOnce for Checkbox {
         let from_label = toggle.clone();
         let drawn = base::Checkbox::new(held.id.clone())
             .checked(checked)
+            .indeterminate(self.mixed)
             .disabled(self.disabled)
             .track_focus(&held.focus)
             .accessibility_label(self.label.clone())
             .when_some(toggle, |this, toggle| {
-                this.on_change(move |state, _, window, cx| {
-                    toggle(state == base::CheckboxState::Checked, window, cx)
+                // A press on the box is one on its label too, which answers it.
+                this.on_change(move |state, event, window, cx| {
+                    if event.is_keyboard() {
+                        toggle(state == base::CheckboxState::Checked, window, cx);
+                    }
                 })
             })
             .flex()
@@ -110,14 +179,31 @@ impl RenderOnce for Checkbox {
             .bg(background)
             .when(grown > 0.0, |this| this.child(mark));
         let opacity = if self.disabled { 0.5 } else { 1.0 };
-        div()
+        let name = name_of(&label.id);
+        let whole = div()
             .id(label.id)
             .touches(&label.touch)
+            // Space alone sets a page's checkbox.
+            .capture_key_down(|event, window, _| {
+                if event.keystroke.key == "enter" {
+                    window.prevent_default();
+                }
+            })
+            .when(self.fills, |this| this.flex_1().self_stretch())
             .flex()
             .items_center()
-            .gap(px(10.))
-            .sized(look.text_base, &look)
-            .text_color(look.text)
+            .gap(match self.small {
+                true => px(8.),
+                false => self.apart,
+            })
+            .sized(
+                self.text.unwrap_or(match self.small {
+                    true => look.text_sm,
+                    false => look.text_base,
+                }),
+                &look,
+            )
+            .text_color(self.colored.unwrap_or(look.text))
             .map(|this| match self.disabled {
                 true => this.cursor_not_allowed(),
                 false => this.cursor_pointer(),
@@ -126,6 +212,10 @@ impl RenderOnce for Checkbox {
                 this.on_click(move |_: &ClickEvent, window, cx| toggle(!checked, window, cx))
             })
             .child(faded(ringed(drawn, &held, radius), opacity))
-            .child(self.label)
+            .children(match self.drawn {
+                Some(drawn) => Some(drawn),
+                None => (!self.bare).then(|| self.label.into_any_element()),
+            });
+        measured(name, whole)
     }
 }

@@ -6,8 +6,8 @@ use crate::{
     motion::{EASE, fading, moving},
 };
 use gpui_kit::{
-    App, Axis, BoxShadow, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
-    Window, base, point, prelude::*, px,
+    App, Axis, BoxShadow, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, RenderOnce, SharedString, Styled, Window, base, point, prelude::*, px,
 };
 use std::rc::Rc;
 
@@ -70,10 +70,34 @@ impl Segmented {
     }
 }
 
+type Choose = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// The first or the last radio of a group: its place for the keyboard, and what choosing it does.
+pub struct RadioEnd {
+    pub focus: FocusHandle,
+    pub choose: Choose,
+}
+
+/// Has Home and End go to the ends of `group`, as its arrows go around it (radio-keys.ts).
+pub fn radio_ends(group: base::RadioGroup, [first, last]: [RadioEnd; 2]) -> base::RadioGroup {
+    group.on_key_down(move |event: &KeyDownEvent, window, cx| {
+        let end = match event.keystroke.key.as_str() {
+            _ if event.keystroke.modifiers.modified() => return,
+            "home" => &first,
+            "end" => &last,
+            _ => return,
+        };
+        cx.stop_propagation();
+        end.focus.focus(window, cx);
+        (end.choose)(window, cx);
+    })
+}
+
 impl RenderOnce for Segmented {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let look = cx.look();
         let count = self.options.len();
+        let mut ends = Vec::new();
         let segments: Vec<_> = self
             .options
             .into_iter()
@@ -119,6 +143,17 @@ impl RenderOnce for Segmented {
                     })
                     .collect();
                 let on_change = self.on_change.clone();
+                if at == 0 || at + 1 == count {
+                    let (on_change, id) = (on_change.clone(), option.id.clone());
+                    ends.push(RadioEnd {
+                        focus: held.focus.clone(),
+                        choose: Rc::new(move |window, cx| {
+                            if let Some(on_change) = &on_change {
+                                on_change(&id, window, cx);
+                            }
+                        }),
+                    });
+                }
                 let segment = base::Radio::new(held.id.clone())
                     .checked(chosen)
                     .set_position(at + 1, count)
@@ -150,7 +185,12 @@ impl RenderOnce for Segmented {
                 ringed(segment, &held, look.radius_sm)
             })
             .collect();
-        base::RadioGroup::new(self.id)
+        let group = base::RadioGroup::new(self.id);
+        let group = match <[RadioEnd; 2]>::try_from(ends) {
+            Ok(ends) => radio_ends(group, ends),
+            Err(_) => group,
+        };
+        group
             .axis(Axis::Horizontal)
             .aria_label(self.label)
             .flex()

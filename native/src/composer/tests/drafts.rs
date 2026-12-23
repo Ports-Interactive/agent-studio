@@ -1,0 +1,310 @@
+//! What was written and not sent (tests/drafts.spec.ts): it waits in its chat, through a restart of
+//! the app and what other devices do.
+use super::*;
+use crate::composer;
+
+fn two() -> Value {
+    workspace(vec![
+        chat(ONE, "First", codex(), json!({})),
+        chat(TWO, "Second", claude(), json!({})),
+    ])
+}
+
+fn at(id: &str) -> Place {
+    Place::Chat(id.to_owned().into())
+}
+
+/// The drafts file of a device that wrote `text` in the chat `id`.
+fn written(id: &str, text: &str) -> Value {
+    json!({ "version": 1, "drafts": [{ "key": format!("chat:{id}"), "text": text,
+        "updatedAt": 1_790_000_000_000_i64 }] })
+}
+
+#[gpui_kit::test]
+fn each_chat_keeps_its_unsent_draft(cx: &mut TestAppContext) {
+    let mut stand = open(two(), at(ONE), cx);
+    stand.fill("Unsent reply for the first chat");
+    stand.chat(TWO);
+    assert_eq!(stand.text(), "");
+    stand.fill("Unsent reply for the second chat");
+    stand.chat(ONE);
+    assert_eq!(stand.text(), "Unsent reply for the first chat");
+    // A page and back leaves it, and it is no part of the workspace.
+    stand.go(Place::Settings);
+    stand.chat(ONE);
+    assert_eq!(stand.text(), "Unsent reply for the first chat");
+    let both = [
+        "Unsent reply for the first chat",
+        "Unsent reply for the second chat",
+    ];
+    assert_eq!(stand.saved(), both);
+    assert!(!stand.app.settings().to_string().contains("Unsent reply"));
+    stand.press("enter");
+    assert_eq!(stand.last_text(), both[0]);
+    assert_eq!(stand.text(), "");
+    assert_eq!(stand.saved(), both[1..]);
+    // A deleted chat takes its draft along.
+    stand.cx.update(|_, cx| {
+        let workspace = cx.model().workspace.clone();
+        workspace.update(cx, |workspace, cx| {
+            workspace.remove_chats(&[TWO.into()], cx);
+        });
+    });
+    assert_eq!(stand.saved(), Vec::<String>::new());
+}
+
+#[gpui_kit::test]
+fn a_new_chat_takes_the_keyboard_only_when_it_is_given(cx: &mut TestAppContext) {
+    let mut stand = open(workspace(vec![]), Place::NewChat, cx);
+    stand.click("fast");
+    stand.new_chat();
+    stand.types("a");
+    assert_eq!(stand.text(), "", "what had it keeps it");
+    stand.cx.update(|_, cx| composer::focus(cx));
+    settle(stand.cx);
+    stand.types("a");
+    assert_eq!(stand.text(), "a");
+}
+
+#[gpui_kit::test]
+fn a_draft_opens_with_the_caret_behind_it(cx: &mut TestAppContext) {
+    let mut stand = open(two(), at(ONE), cx);
+    stand.fill("One");
+    stand.chat(TWO);
+    stand.fill("Two");
+    stand.press("home");
+    assert_eq!(stand.caret(), 0);
+    stand.chat(ONE);
+    assert_eq!(stand.caret(), 3);
+}
+
+#[gpui_kit::test]
+fn a_draft_shows_in_the_open_chat_once_the_drafts_are_read(cx: &mut TestAppContext) {
+    let mut stand = open_with(two(), at(ONE), |app| app.holds("load_drafts"), cx);
+    assert_eq!(stand.text(), "");
+    // What was typed before them follows what was there.
+    stand.click("message");
+    stand.types("and now");
+    let file = written(ONE, "What was there");
+    stand.app.release("load_drafts", Ok(file.clone()));
+    stand.app.answers("load_drafts", move |_| Ok(file.clone()));
+    settle(stand.cx);
+    assert_eq!(stand.text(), "What was there\n\nand now");
+}
+
+#[gpui_kit::test]
+fn a_new_chat_waits_until_it_is_sent(cx: &mut TestAppContext) {
+    let mut stand = open(two(), Place::NewChat, cx);
+    assert!(stand.scratches().is_empty(), "nothing is written in it");
+    stand.fill("First idea\nwith its details");
+    let first = stand
+        .cx
+        .update(|_, cx| cx.model().next.read(cx).scratch().unwrap().id.clone());
+    stand.new_chat();
+    assert_eq!(stand.text(), "");
+    stand.fill("Second idea");
+    assert_eq!(stand.scratches(), ["First idea", "Second idea"]);
+    // Each keeps its own text.
+    let open = |stand: &mut Stand, id: SharedString| {
+        stand.cx.update(|_, cx| {
+            let next = cx.model().next.clone();
+            next.update(cx, |next, cx| next.open(&id, cx));
+        });
+        settle(stand.cx);
+    };
+    open(&mut stand, first.clone());
+    assert_eq!(stand.text(), "First idea\nwith its details");
+    // One left empty is gone.
+    stand.new_chat();
+    stand.chat(ONE);
+    assert_eq!(stand.scratches(), ["First idea", "Second idea"]);
+    let saved = stand.saved();
+    assert_eq!(saved, ["First idea\nwith its details", "Second idea"]);
+
+    // The open one that is discarded is emptied where it is; another goes.
+    open(&mut stand, first.clone());
+    stand.cx.update(|_, cx| composer::discard(&first, cx));
+    settle(stand.cx);
+    assert_eq!(stand.text(), "");
+    assert_eq!(stand.place(), Place::NewChat);
+    assert_eq!(stand.scratches(), ["Second idea"]);
+    stand.fill("Keep typing here");
+    let second = stand.cx.update(|_, cx| {
+        let mut scratches = cx.model().next.read(cx).scratches().iter();
+        let found = scratches.find(|scratch| scratch.title == "Second idea");
+        found.unwrap().id.clone()
+    });
+    stand.cx.update(|_, cx| composer::discard(&second, cx));
+    assert_eq!(stand.saved(), ["Keep typing here"]);
+    assert_eq!(stand.text(), "Keep typing here");
+}
+
+#[gpui_kit::test]
+fn a_start_goes_on_with_the_new_chat_written_last(cx: &mut TestAppContext) {
+    let scratch = |id: &str, text: &str, at: i64| {
+        json!({ "key": format!("scratch:{id}"), "text": text, "updatedAt": at,
+            "scratch": { "computerId": HERE, "location": folder(), "settings": claude(),
+                "createdAt": at } })
+    };
+    let file = json!({ "version": 1, "drafts": [
+        scratch(ONE, "Written last", 1_790_000_000_002_i64),
+        scratch(TWO, "Written before", 1_790_000_000_001_i64),
+    ] });
+    let mut workspace = workspace(vec![]);
+    workspace["answers"]["load_drafts"] = file;
+    let mut stand = open_page(workspace, Place::NewChat, cx);
+    assert_eq!(stand.text(), "Written last");
+    let settings = stand
+        .cx
+        .update(|_, cx| cx.model().next.read(cx).settings(cx));
+    assert_eq!(settings.connection_id.as_deref(), Some(CLAUDE));
+    assert_eq!(stand.scratches().len(), 2);
+}
+
+#[gpui_kit::test]
+fn new_carries_the_rest_of_its_line_into_another_chat(cx: &mut TestAppContext) {
+    let mut stand = open(two(), at(TWO), cx);
+    stand.fill("/new Third idea");
+    stand.press("enter");
+    assert_eq!(stand.place(), Place::NewChat);
+    assert_eq!(stand.text(), "Third idea");
+    assert_eq!(stand.scratches(), ["Third idea"]);
+    // It goes on from the chat it was typed in, whose draft is empty.
+    let settings = stand
+        .cx
+        .update(|_, cx| cx.model().next.read(cx).settings(cx));
+    assert_eq!(settings.connection_id.as_deref(), Some(CLAUDE));
+    stand.chat(TWO);
+    assert_eq!(stand.text(), "");
+}
+
+/// Another device deletes the chat `id`, or this one does.
+fn deletes(stand: &mut Stand, id: &str, here: bool) {
+    let id = SharedString::from(id.to_owned());
+    if here {
+        stand.cx.update(|_, cx| {
+            let workspace = cx.model().workspace.clone();
+            workspace.update(cx, |workspace, cx| workspace.remove_chats(&[id], cx));
+        });
+    } else {
+        stand.app.answers("adopt_chats", move |asked| {
+            let gone = json!({ "id": id, "file": "", "chat": null, "kept": [] });
+            assert!(asked.to_string().contains(&*id));
+            Ok(json!({ "chats": [gone] }))
+        });
+        stand.cx.update(|_, cx| {
+            let client = cx.model().client.clone();
+            let changed = json!({ "chats": [], "removed": [ONE], "meta": false });
+            client.tell("studio-sync", &changed, cx);
+        });
+    }
+    settle(stand.cx);
+}
+
+#[gpui_kit::test]
+fn what_is_written_in_a_chat_another_device_deletes_stays(cx: &mut TestAppContext) {
+    let mut stand = open(two(), at(ONE), cx);
+    stand.fill("Half a thought");
+    deletes(&mut stand, ONE, false);
+    assert_eq!(stand.place(), Place::NewChat);
+    assert_eq!(stand.text(), "Half a thought");
+    assert_eq!(stand.saved(), ["Half a thought"]);
+}
+
+#[gpui_kit::test]
+fn it_stays_as_well_where_the_chat_s_page_opens_the_new_chat(cx: &mut TestAppContext) {
+    let mut stand = open_page(two(), at(ONE), cx);
+    stand.fill("Half a thought");
+    deletes(&mut stand, ONE, false);
+    assert_eq!(stand.place(), Place::NewChat);
+    assert_eq!(stand.text(), "Half a thought");
+    assert_eq!(stand.saved(), ["Half a thought"]);
+    // Its user's own deletion takes it along.
+    stand.chat(TWO);
+    stand.fill("Another");
+    deletes(&mut stand, TWO, true);
+    assert_eq!(stand.text(), "");
+    assert_eq!(stand.saved(), ["Half a thought"]);
+}
+
+#[gpui_kit::test]
+fn what_is_written_in_a_chat_its_user_deletes_goes(cx: &mut TestAppContext) {
+    let mut stand = open(two(), at(ONE), cx);
+    stand.fill("Half a thought");
+    deletes(&mut stand, ONE, true);
+    assert_eq!(stand.place(), Place::NewChat);
+    assert_eq!(stand.text(), "");
+    assert_eq!(stand.saved(), Vec::<String>::new());
+}
+
+#[gpui_kit::test]
+fn closing_waits_for_a_draft_typed_a_moment_earlier(cx: &mut TestAppContext) {
+    let mut stand = open(two(), at(ONE), cx);
+    stand.click("message");
+    stand.types("a");
+    stand.cx.simulate_input("bc");
+    stand.cx.run_until_parked();
+    let over = Rc::new(std::cell::Cell::new(false));
+    let told = over.clone();
+    stand.cx.update(|_, cx| {
+        let saved = composer::saved(cx);
+        cx.spawn(async move |_| {
+            saved.await;
+            told.set(true);
+        })
+        .detach();
+    });
+    // The clock stands still: nothing waits for the next save.
+    stand.cx.run_until_parked();
+    assert!(over.get());
+    let last = stand.app.asked("save_drafts").pop().unwrap();
+    assert_eq!(last["drafts"]["drafts"][0]["text"], "abc");
+}
+
+#[gpui_kit::test]
+fn what_others_put_in_the_composer_joins_what_is_there(cx: &mut TestAppContext) {
+    let mut stand = open(two(), at(ONE), cx);
+    assert!(stand.cx.update(|_, cx| composer::is_empty(cx)));
+    stand.cx.update(|_, cx| composer::insert("A quote", cx));
+    settle(stand.cx);
+    assert_eq!(stand.text(), "A quote");
+    assert_eq!(stand.caret(), 7);
+    stand.cx.update(|_, cx| composer::insert("And more", cx));
+    settle(stand.cx);
+    stand
+        .cx
+        .update(|_, cx| composer::prepend("Use the skill. ", cx));
+    settle(stand.cx);
+    assert_eq!(stand.text(), "Use the skill. A quote\n\nAnd more");
+    assert!(!stand.cx.update(|_, cx| composer::is_empty(cx)));
+    // Each is a step to undo, as its user's own typing is.
+    let undo = if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    };
+    stand.press(undo);
+    assert_eq!(stand.text(), "A quote\n\nAnd more");
+    stand.types("!");
+    let (text, caret) = (stand.text(), stand.caret());
+    assert_eq!(&text[caret - 1..caret], "!", "it has the keyboard");
+}
+
+#[gpui_kit::test]
+fn the_field_grows_with_its_text_up_to_half_the_window(cx: &mut TestAppContext) {
+    let mut stand = open(two(), at(ONE), cx);
+    let height = |stand: &mut Stand| place("message", stand.cx).unwrap().size.height;
+    let rest = height(&mut stand);
+    stand.fill("One\nTwo\nThree");
+    assert_eq!(height(&mut stand), rest, "three lines fit at rest");
+    stand.fill(&"A line\n".repeat(6));
+    let grown = height(&mut stand);
+    assert!(grown > rest);
+    stand.fill(&"A line\n".repeat(80));
+    let full = height(&mut stand);
+    assert!(full > grown && full < px(350.), "{full}");
+    let whole = place("composer", stand.cx).unwrap();
+    assert!(whole.size.height <= px(352.), "{whole:?}");
+    stand.fill("");
+    assert_eq!(height(&mut stand), rest);
+}

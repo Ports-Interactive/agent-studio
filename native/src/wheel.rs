@@ -59,8 +59,8 @@ impl Taker {
     }
 }
 
-/// Lets a test's next turn begin a movement of its own.
-#[cfg(test)]
+/// Lets the next turn of a test, or of a picture, begin a movement of its own.
+#[cfg(any(test, feature = "pictures"))]
 pub fn forget_movement() {
     MOVEMENT.set(None);
 }
@@ -181,6 +181,17 @@ impl Glide {
         self.from + (self.to - self.from) * self.curve.value(self.share(now))
     }
 
+    /// What it scrolls came to be `by` further from its beginning without having moved: so does the
+    /// way it goes, but one to the beginning, which is at none, still ends there.
+    pub fn shift(&mut self, by: f64, now: Instant) {
+        let to_beginning = self.to == 0.;
+        self.from += by;
+        self.to += by;
+        if to_beginning {
+            self.go_on(0., now);
+        }
+    }
+
     /// Goes on to another end from where it is, as fast as it goes now.
     pub fn go_on(&mut self, to: f64, now: Instant) {
         if (to - self.to).abs() < 0.01 {
@@ -262,6 +273,27 @@ mod tests {
         let mut glide = Glide::new(0., 100., start);
         glide.go_on(-100., at(100));
         assert!(glide.at(at(120)) < 100. && glide.at(at(400)) == -100.);
+    }
+
+    #[test]
+    fn a_way_goes_on_as_the_numbers_it_goes_by_shift() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut glide = Glide::new(500., 400., start);
+        let before = glide.at(at(80));
+        glide.shift(35., at(80));
+        assert!((glide.at(at(80)) - before - 35.).abs() < 1e-9);
+        assert_eq!(glide.end(), 435.);
+        // The beginning is the beginning, however far it turned out to be.
+        let mut glide = Glide::new(100., 0., start);
+        let before = glide.at(at(80));
+        glide.shift(35., at(80));
+        assert!((glide.at(at(80)) - before - 35.).abs() < 1e-6);
+        assert_eq!((glide.end(), glide.at(at(600))), (0., 0.));
+        // One that goes further up than was known of goes on as far as it was to.
+        let mut glide = Glide::new(100., -200., start);
+        glide.shift(500., at(80));
+        assert_eq!((glide.end(), glide.at(at(600))), (300., 300.));
     }
 
     #[test]

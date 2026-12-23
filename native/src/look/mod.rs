@@ -17,7 +17,14 @@ pub use tokens::{Curve, Tokens, mix, parsed};
 use crate::motion::{EASE, eased};
 use appearance::{Appearance, Preference};
 use gpui_kit::{App, Global, Window, WindowAppearance};
-use std::{collections::BTreeMap, rc::Rc, time::Instant};
+use std::{
+    collections::BTreeMap,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+/// How long changes made one after another, as a drag makes them, wait to be kept together.
+const KEEP_AFTER: Duration = Duration::from_millis(250);
 
 /// The look now, and what it follows from.
 struct Shown {
@@ -32,6 +39,8 @@ struct Shown {
     crossing: Option<Crossing>,
     /// Told what this device keeps of a change (`kept`).
     keep: Option<Keep>,
+    /// Changes wait to be kept.
+    waits: bool,
 }
 
 impl Global for Shown {}
@@ -41,6 +50,8 @@ struct Crossing {
     from: Rc<Tokens>,
     to: Rc<Tokens>,
     started: Instant,
+    /// The time it was taken to last: it goes no further until time does.
+    at: Option<Instant>,
 }
 
 /// Keeps changes to this device's settings, each by its name with its new text or none.
@@ -82,7 +93,20 @@ pub fn init(kept: &BTreeMap<String, String>, keep: Option<Keep>, cx: &mut App) {
         tokens,
         crossing: None,
         keep,
+        waits: false,
     });
+    cx.on_app_quit(|cx| {
+        keep_waiting(cx);
+        async {}
+    })
+    .detach();
+}
+
+/// Keeps at once what waits for more to change, as the app ends.
+pub fn keep_waiting(cx: &mut App) {
+    if cx.try_global::<Shown>().is_some_and(|shown| shown.waits) {
+        keep_now(cx);
+    }
 }
 
 /// What Settings → Appearance holds now.
@@ -94,11 +118,18 @@ pub fn preference(cx: &App) -> Preference {
     cx.global::<Shown>().preference
 }
 
+/// The appearance that shows, the one chosen or the system's under System. Its theme may be a pale one
+/// for Dark, so what it draws with goes by `Tokens::mode` instead.
+pub fn mode(cx: &App) -> Mode {
+    let shown = cx.global::<Shown>();
+    shown.preference.mode(shown.system)
+}
+
 /// Changes what Settings → Appearance holds, and keeps it; `fade` crosses over to other colors.
 pub fn change(cx: &mut App, fade: bool, change: impl FnOnce(&mut Appearance)) {
     change(&mut cx.global_mut::<Shown>().settings);
     show(fade, cx);
-    keep(cx);
+    keep_soon(cx);
 }
 
 /// Has the system draw its own part of the windows, the frame around them, dark or light as the
@@ -121,7 +152,7 @@ pub fn prefer(preference: Preference, cx: &mut App) {
     }
     cx.global_mut::<Shown>().preference = preference;
     show(true, cx);
-    keep(cx);
+    keep_now(cx);
 }
 
 /// The system turned dark or light, which System follows.
@@ -147,6 +178,7 @@ pub fn step_zoom(up: Option<bool>, cx: &mut App) {
         && next != settings(cx).zoom
     {
         change(cx, false, |settings| settings.zoom = next);
+        keep_now(cx);
     }
 }
 
@@ -166,6 +198,7 @@ fn show(fade: bool, cx: &mut App) {
         from: shown.tokens.clone(),
         to: tokens.clone(),
         started,
+        at: None,
     });
     if !fade {
         shown.tokens = tokens;
@@ -184,12 +217,31 @@ fn kept(shown: &Shown) -> BTreeMap<String, Option<String>> {
     ])
 }
 
-fn keep(cx: &mut App) {
-    let shown = cx.global::<Shown>();
+/// Keeps the look a moment later, with what else changes meanwhile.
+fn keep_soon(cx: &mut App) {
+    if std::mem::replace(&mut cx.global_mut::<Shown>().waits, true) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(KEEP_AFTER).await;
+        cx.update(keep_waiting);
+    })
+    .detach();
+}
+
+fn keep_now(cx: &mut App) {
+    let shown = cx.global_mut::<Shown>();
+    shown.waits = false;
     if let Some(keep) = shown.keep.clone() {
         let changes = kept(shown);
         keep(changes, cx);
     }
+}
+
+/// Since when another theme takes the old one's place, while it does.
+pub fn crosses_since(cx: &App) -> Option<Instant> {
+    let shown = cx.try_global::<Shown>()?;
+    shown.crossing.as_ref().map(|crossing| crossing.started)
 }
 
 /// Takes the look a frame further while it crosses over, and gives the window its zoom: each
@@ -212,7 +264,8 @@ pub fn follow(window: &mut Window, cx: &mut App) {
         }
     }
     let now = cx.background_executor().now();
-    if let Some(crossing) = &cx.global::<Shown>().crossing {
+    let crossing = cx.global::<Shown>().crossing.as_ref();
+    if let Some(crossing) = crossing.filter(|crossing| crossing.at != Some(now)) {
         let took = now.saturating_duration_since(crossing.started);
         let share = took.as_secs_f32() / crossing.to.duration_slow.as_secs_f32();
         let arrived = share >= 1.0;
@@ -226,6 +279,10 @@ pub fn follow(window: &mut Window, cx: &mut App) {
         if arrived {
             shown.crossing = None;
         } else {
+            shown.crossing = shown.crossing.take().map(|crossing| Crossing {
+                at: Some(now),
+                ..crossing
+            });
             window.request_animation_frame();
         }
         // Views that did not change draw with the look too.

@@ -1,28 +1,38 @@
 //! What scrolls, as 1.x's boxes do: the wheel and the keyboard glide it as they glide a page in
 //! Chromium (wheel.rs), and while there is more than fits, a scrollbar stands beside it as styles.css
-//! asks for one (`scrollbar-width: thin`) and Chromium draws it on Windows.
+//! asks for one (`scrollbar-width: thin`) and Chromium draws it on Windows. The middle button scrolls
+//! it as well (pan.rs).
+pub(super) mod pan;
+
+use super::{Held, layered, ringed, typing};
 use crate::{
     look::HasLook,
     wheel::{Glide, LINE, Taker},
 };
 use gpui_kit::{
-    Along, AnyElement, App, Axis, Bounds, Context, Div, ElementId, Entity, FocusHandle, Hitbox,
-    HitboxBehavior, Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder, Pixels, Point,
-    RenderOnce, ScrollDelta, ScrollEvent, ScrollHandle, StatefulInteractiveElement,
-    StyleRefinement, Styled, Task, Window, base::ScrollbarHandle, canvas, div, fill, point,
-    prelude::*, px,
+    Along, AnyElement, App, Axis, Bounds, Context, Div, Edges, ElementId, Entity, FocusHandle,
+    Global, Hitbox, HitboxBehavior, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder, Pixels,
+    Point, RenderOnce, Role, ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement, StyleRefinement, Styled, Task, WeakEntity, Window,
+    base::{Scrollbar, ScrollbarAxis, ScrollbarHandle},
+    canvas, div, fill, point,
+    prelude::*,
+    px,
 };
-use std::{rc::Rc, time::Duration};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
-/// How much room a scrollbar takes beside what it scrolls, and how wide its thumb is within it.
-const ROOM: f32 = 10.;
+/// How wide a scrollbar is, and its thumb within it.
+const WIDTH: f32 = 10.;
 const THUMB: f32 = 6.;
 /// The room of the arrow at either end.
 const END: f32 = 12.;
 /// How far from the end an arrow lies, and how long it is.
 const ARROW: [f32; 2] = [4., 4.];
-/// The thumb is never shorter.
+/// The thumb is never shorter, in the display's own pixels.
 const SHORTEST: f32 = 17.;
 /// How far an arrow, or an arrow key, goes, and which part of what shows a page is.
 const STEP: f32 = 40.;
@@ -31,7 +41,25 @@ const PAGE: f32 = 0.875;
 const HOLDS: Duration = Duration::from_millis(250);
 const REPEATS: Duration = Duration::from_millis(50);
 
+/// How much room a scrollbar takes beside what it scrolls: whole pixels of the display.
+pub fn bar_room(window: &Window) -> Pixels {
+    window.pixel_snap(px(WIDTH))
+}
+
+/// A page of what shows `view` long: a browser takes both in whole pixels of the display.
+fn page(view: Pixels, window: &Window) -> Pixels {
+    let scale = window.scale_factor();
+    let shown = (window.pixel_snap(view) * scale).round();
+    (shown * PAGE).floor() / scale
+}
+
 type Handle = Rc<dyn ScrollbarHandle>;
+/// How much further from its beginning what is scrolled came to be since this was last asked,
+/// without having moved.
+type Drifts = Rc<dyn Fn() -> Pixels>;
+type Keys = Rc<dyn Fn(&KeyDownEvent, &mut App)>;
+/// Hears which way it is scrolled, down or not.
+type Turns = Rc<dyn Fn(bool, &mut App)>;
 
 /// A part of a scrollbar.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,10 +83,12 @@ struct Lies {
     free: Pixels,
 }
 
-/// A scrollbar as long as `bar` for `content` of which `shown` shows, `past` of it scrolled past.
-fn lies(bar: Pixels, shown: Pixels, content: Pixels, past: Pixels) -> Lies {
+/// A scrollbar as long as `bar` for `content` of which `shown` shows, `past` of it scrolled past, on
+/// a display at `scale`.
+fn lies(bar: Pixels, shown: Pixels, content: Pixels, past: Pixels, scale: f32) -> Lies {
     let track = (bar - px(END * 2.)).max(px(0.));
-    let length = (track * (shown / content)).max(px(SHORTEST)).min(track);
+    let shortest = px(SHORTEST / scale);
+    let length = (track * (shown / content)).max(shortest).min(track);
     let free = track - length;
     let share = (past / (content - shown).max(px(1.))).clamp(0., 1.);
     Lies {
@@ -80,10 +110,21 @@ impl Lies {
     }
 }
 
+/// Where something goes.
+#[derive(Clone, Copy)]
+enum Way {
+    By(Pixels),
+    /// To its beginning or its end, wherever those turn out to be.
+    Beginning,
+    End,
+}
+
 /// What a box that scrolls keeps.
 struct Scroller {
     handle: ScrollHandle,
     focus: FocusHandle,
+    /// Where the keyboard is when it is on all of what it holds, rather than on a control there.
+    within: Option<FocusHandle>,
     taker: Taker,
     glides: [Option<Glide>; 2],
     /// A frame is asked for to go on gliding.
@@ -93,7 +134,18 @@ struct Scroller {
     /// Where on the thumb it was taken, from its start.
     grip: Pixels,
     repeats: Option<Task<()>>,
+    /// Of a column that finds out as it goes how long it is.
+    drifts: Option<Drifts>,
+    turns: Option<Turns>,
+    /// What it moves, and along which axes, as last drawn.
+    moves: Option<(Handle, [bool; 2])>,
 }
+
+/// Every box that scrolls something, for what brings itself into view.
+#[derive(Default)]
+struct Scrollers(Vec<WeakEntity<Scroller>>);
+
+impl Global for Scrollers {}
 
 fn at(axis: Axis) -> usize {
     match axis {
@@ -116,9 +168,14 @@ fn overflows(handle: &Handle, axis: Axis) -> bool {
 
 impl Scroller {
     fn new(cx: &mut Context<Self>) -> Self {
+        let own = cx.weak_entity();
+        let all = &mut cx.default_global::<Scrollers>().0;
+        all.retain(|other| other.upgrade().is_some());
+        all.push(own);
         Self {
             handle: ScrollHandle::new(),
             focus: cx.focus_handle(),
+            within: None,
             taker: Taker::default(),
             glides: [None, None],
             goes: false,
@@ -126,6 +183,38 @@ impl Scroller {
             held: None,
             grip: px(0.),
             repeats: None,
+            drifts: None,
+            turns: None,
+            moves: None,
+        }
+    }
+
+    /// Its place for the keyboard, which is `given` where that says one.
+    fn stands(&mut self, given: Option<FocusHandle>) -> FocusHandle {
+        if let Some(focus) = given {
+            self.focus = focus;
+        }
+        self.focus.clone()
+    }
+
+    /// Has what glides go on from where the column says it is by now.
+    fn follow_drift(&mut self, now: Instant) {
+        let drift = self.drifts.as_ref().map_or(px(0.), |drifts| drifts());
+        if drift != px(0.)
+            && let Some(glide) = &mut self.glides[at(Axis::Vertical)]
+        {
+            glide.shift(f64::from(drift.as_f32()), now);
+        }
+    }
+
+    /// Where `handle` was scrolled to along `axis`, and the places between which it goes. What a column
+    /// knows of its beginning and end is a guess until it was there, and it goes as far as it is asked
+    /// to.
+    fn lies(&self, handle: &Handle, axis: Axis) -> (Pixels, [Pixels; 2]) {
+        let (past, most) = reach(handle, axis);
+        match self.drifts.is_some() && axis == Axis::Vertical {
+            true => (-handle.offset().along(axis), [Pixels::MIN, Pixels::MAX]),
+            false => (past, [px(0.), most]),
         }
     }
 
@@ -136,20 +225,35 @@ impl Scroller {
         cx.notify();
     }
 
-    /// Moves by `by`, gliding there unless the system asks for less motion.
+    /// Moves by `by` at once, as the middle button has it with each frame.
+    fn pan(&mut self, axis: Axis, by: Pixels, handle: &Handle, cx: &mut Context<Self>) {
+        let (past, most) = reach(handle, axis);
+        self.glides[at(axis)] = None;
+        if let Some(turns) = &self.turns {
+            turns(by > px(0.), cx);
+        }
+        self.put(axis, (past + by).clamp(px(0.), most), handle, cx);
+    }
+
+    /// Moves so far, gliding there unless the system asks for less motion.
     fn go(
         &mut self,
         axis: Axis,
-        by: Pixels,
+        way: Way,
         handle: &Handle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (past, most) = reach(handle, axis);
         let now = cx.background_executor().now();
+        self.follow_drift(now);
+        let (past, [least, most]) = self.lies(handle, axis);
         let glide = &mut self.glides[at(axis)];
         let from = glide.as_ref().map_or(past, |glide| px(glide.end() as f32));
-        let to = (from + by).clamp(px(0.), most);
+        let to = match way {
+            Way::By(by) => (from + by).clamp(least, most),
+            Way::Beginning => px(0.),
+            Way::End => reach(handle, axis).1,
+        };
         if cx.reduce_motion() {
             *glide = None;
             return self.put(axis, to, handle, cx);
@@ -174,16 +278,22 @@ impl Scroller {
             let _ = own.update(cx, |this, cx| {
                 this.goes = false;
                 let now = cx.background_executor().now();
+                this.follow_drift(now);
                 for axis in [Axis::Horizontal, Axis::Vertical] {
                     let Some(glide) = &this.glides[at(axis)] else {
                         continue;
                     };
-                    let (place, over) = (glide.at(now), glide.is_over(now));
-                    if over {
+                    let (place, over) = (px(glide.at(now) as f32), glide.is_over(now));
+                    let (to, (past, end)) = (px(glide.end() as f32), reach(&handle, axis));
+                    // Asked further than there is anything, it is there once it cannot go on.
+                    let ends = (to < px(0.) && past <= px(0.)) || (to > end && past >= end);
+                    let [least, most] = this.lies(&handle, axis).1;
+                    if over || ends {
                         this.glides[at(axis)] = None;
                     }
-                    let (_, most) = reach(&handle, axis);
-                    this.put(axis, px(place as f32).clamp(px(0.), most), &handle, cx);
+                    if !ends {
+                        this.put(axis, place.clamp(least, most), &handle, cx);
+                    }
                 }
                 if this.glides.iter().any(Option::is_some) {
                     this.glide_on(&handle, window, cx);
@@ -205,11 +315,12 @@ impl Scroller {
         if event.modifiers.control {
             return false;
         }
-        let page = handle.viewport_bounds().size;
+        let view = handle.viewport_bounds().size;
         let (by, glides) = match event.delta {
             // A system that turns whole screens has no number of lines for them.
             ScrollDelta::Lines(lines) if lines.x.abs().max(lines.y.abs()) > 1000. => {
-                let pages = lines.map(|lines| lines.signum() * f32::from(lines != 0.) * PAGE);
+                let pages = lines.map(|lines| lines.signum() * f32::from(lines != 0.));
+                let page = view.map(|side| page(side, window));
                 (point(page.width * pages.x, page.height * pages.y), true)
             }
             ScrollDelta::Lines(lines) => (lines.map(|lines| px(lines * LINE)), true),
@@ -231,14 +342,22 @@ impl Scroller {
                 continue;
             }
             if glides {
-                self.go(axis, by, handle, window, cx);
+                self.go(axis, Way::By(by), handle, window, cx);
             } else {
-                let (past, most) = reach(handle, axis);
+                let (past, [least, most]) = self.lies(handle, axis);
                 self.glides[at(axis)] = None;
-                self.put(axis, (past + by).clamp(px(0.), most), handle, cx);
+                self.put(axis, (past + by).clamp(least, most), handle, cx);
             }
         }
         true
+    }
+
+    /// Whether a key may scroll it: in a field it moves the caret, and Space presses the control
+    /// that has the keyboard.
+    fn heeds(&self, event: &KeyDownEvent, window: &Window) -> bool {
+        let mut own = std::iter::once(&self.focus).chain(&self.within);
+        !typing(window)
+            && (event.keystroke.key != "space" || own.any(|focus| focus.is_focused(window)))
     }
 
     /// A key that scrolls, as in a browser. Answers whether it is one.
@@ -252,28 +371,27 @@ impl Scroller {
     ) -> bool {
         let keys = &event.keystroke;
         let held = keys.modifiers;
-        if held.control || held.alt || held.platform {
+        if held.control || held.alt || held.platform || !self.heeds(event, window) {
             return false;
         }
-        let page = handle.viewport_bounds().size.height * PAGE;
-        let whole = handle.content_size().height;
-        let (axis, by) = match keys.key.as_str() {
-            "up" => (Axis::Vertical, px(-STEP)),
-            "down" => (Axis::Vertical, px(STEP)),
-            "left" => (Axis::Horizontal, px(-STEP)),
-            "right" => (Axis::Horizontal, px(STEP)),
-            "pageup" => (Axis::Vertical, -page),
-            "pagedown" => (Axis::Vertical, page),
-            "space" if held.shift => (Axis::Vertical, -page),
-            "space" => (Axis::Vertical, page),
-            "home" => (Axis::Vertical, -whole),
-            "end" => (Axis::Vertical, whole),
+        let page = page(handle.viewport_bounds().size.height, window);
+        let (axis, way) = match keys.key.as_str() {
+            "up" => (Axis::Vertical, Way::By(px(-STEP))),
+            "down" => (Axis::Vertical, Way::By(px(STEP))),
+            "left" => (Axis::Horizontal, Way::By(px(-STEP))),
+            "right" => (Axis::Horizontal, Way::By(px(STEP))),
+            "pageup" => (Axis::Vertical, Way::By(-page)),
+            "pagedown" => (Axis::Vertical, Way::By(page)),
+            "space" if held.shift => (Axis::Vertical, Way::By(-page)),
+            "space" => (Axis::Vertical, Way::By(page)),
+            "home" => (Axis::Vertical, Way::Beginning),
+            "end" => (Axis::Vertical, Way::End),
             _ => return false,
         };
         if !axes[at(axis)] || !overflows(handle, axis) {
             return false;
         }
-        self.go(axis, by, handle, window, cx);
+        self.go(axis, way, handle, window, cx);
         true
     }
 
@@ -286,7 +404,7 @@ impl Scroller {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let page = handle.viewport_bounds().size.along(axis) * PAGE;
+        let page = page(handle.viewport_bounds().size.along(axis), window);
         let by = match part {
             Part::Back => px(-STEP),
             Part::On => px(STEP),
@@ -294,12 +412,18 @@ impl Scroller {
             Part::After => page,
             Part::Thumb => return,
         };
-        self.go(axis, by, handle, window, cx);
+        self.go(axis, Way::By(by), handle, window, cx);
     }
 }
 
 /// The scrollbar along `axis`, over the edge of what holds it.
-fn bar(axis: Axis, kept: &Entity<Scroller>, handle: &Handle, cx: &App) -> impl IntoElement + use<> {
+fn bar(
+    axis: Axis,
+    kept: &Entity<Scroller>,
+    handle: &Handle,
+    window: &Window,
+    cx: &App,
+) -> impl Styled + IntoElement + use<> {
     let look = cx.look();
     let state = kept.read(cx);
     let answers = state.held.or(state.over).filter(|(on, _)| *on == axis);
@@ -320,7 +444,8 @@ fn bar(axis: Axis, kept: &Entity<Scroller>, handle: &Handle, cx: &App) -> impl I
             let shown = measured.viewport_bounds().size.along(axis);
             let content = measured.content_size().along(axis);
             let past = reach(&measured, axis).0;
-            let lies = lies(bounds.size.along(axis), shown, content, past);
+            let bar = bounds.size.along(axis);
+            let lies = lies(bar, shown, content, past, window.scale_factor());
             (
                 lies,
                 window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll),
@@ -333,8 +458,8 @@ fn bar(axis: Axis, kept: &Entity<Scroller>, handle: &Handle, cx: &App) -> impl I
     )
     .absolute()
     .map(|this| match axis {
-        Axis::Vertical => this.top_0().bottom_0().right_0().w(px(ROOM)),
-        Axis::Horizontal => this.left_0().right_0().bottom_0().h(px(ROOM)),
+        Axis::Vertical => this.top_0().bottom_0().right_0().w(bar_room(window)),
+        Axis::Horizontal => this.left_0().right_0().bottom_0().h(bar_room(window)),
     })
 }
 
@@ -355,7 +480,8 @@ fn draw(
     window: &mut Window,
 ) {
     let within = |along: Pixels, across: f32| place(axis, &bounds, along, px(across));
-    let beside = (ROOM - THUMB) / 2.;
+    let wide = bounds.size.along(axis.invert()).as_f32();
+    let beside = (wide - THUMB) / 2.;
     let corners = Bounds::from_corners(
         within(lies.start, beside),
         within(lies.start + lies.length, beside + THUMB),
@@ -363,7 +489,7 @@ fn draw(
     window.paint_quad(fill(corners, thumb).corner_radii(px(THUMB / 2.)));
     // A blunt triangle at either end.
     let length = bounds.size.along(axis);
-    let middle = ROOM / 2.;
+    let middle = wide / 2.;
     for (color, towards_end) in [(back, false), (on, true)] {
         let along = |down: f32| {
             let from = px(ARROW[0] + down);
@@ -476,28 +602,127 @@ fn hears(
     });
 }
 
-/// Hears the wheel over what `handle` scrolls. What is painted after it hears it before.
+/// How far a box that shows `view` along an axis scrolls on for `part` to show, by no more than it
+/// takes: what is longer than the box begins with it.
+fn nearest(part: [Pixels; 2], view: [Pixels; 2]) -> Pixels {
+    let ([start, end], [first, last]) = (part, view);
+    if start < first || end - start > last - first {
+        start - first
+    } else {
+        (end - last).max(px(0.))
+    }
+}
+
+/// Scrolls what lies at `bounds` into view, where of all that `seen` shows: in the innermost of the
+/// boxes that hold it, then in those around that.
+pub(super) fn bring_into_view(bounds: Bounds<Pixels>, seen: Bounds<Pixels>, cx: &mut App) {
+    let all = cx.default_global::<Scrollers>().0.clone();
+    let holds = |view: &Bounds<Pixels>| {
+        // The display's own pixels cut what shows a hair short of the box.
+        let view = view.dilate(px(1.));
+        view.contains(&seen.origin) && view.contains(&seen.bottom_right())
+    };
+    let around = all.iter().filter_map(|scroller| {
+        let scroller = scroller.upgrade()?;
+        let (handle, axes) = scroller.read(cx).moves.clone()?;
+        let view = handle.viewport_bounds();
+        holds(&view).then_some((scroller, handle, axes, view))
+    });
+    let around: Vec<_> = around.collect();
+    scroll_to(bounds, around, cx);
+}
+
+/// A box that scrolls something: what it moves, along which axes, and where it shows that.
+type Around = (Entity<Scroller>, Handle, [bool; 2], Bounds<Pixels>);
+
+/// Scrolls what lies at `bounds` into view in each of the boxes `around` it, the smallest first, and
+/// answers where it lies then.
+fn scroll_to(bounds: Bounds<Pixels>, mut around: Vec<Around>, cx: &mut App) -> Bounds<Pixels> {
+    let size = |view: &Bounds<Pixels>| view.size.width.as_f32() * view.size.height.as_f32();
+    around.sort_by(|(.., a), (.., b)| size(a).total_cmp(&size(b)));
+    let mut bounds = bounds;
+    for (scroller, handle, axes, view) in around {
+        for axis in [Axis::Horizontal, Axis::Vertical] {
+            let ends = |of: &Bounds<Pixels>| [of.origin.along(axis), of.bottom_right().along(axis)];
+            let by = nearest(ends(&bounds), ends(&view));
+            if !axes[at(axis)] || by == px(0.) {
+                continue;
+            }
+            let (past, most) = reach(&handle, axis);
+            let to = (past + by).clamp(px(0.), most);
+            bounds.origin = bounds.origin.apply_along(axis, |place| place - (to - past));
+            scroller.update(cx, |scroller, cx| {
+                scroller.glides[at(axis)] = None;
+                scroller.put(axis, to, &handle, cx);
+            });
+        }
+    }
+    bounds
+}
+
+/// Has the boxes within `view` that scroll what lies at `bounds` show it, where `seen` shows of all that
+/// it is part of, and answers where it lies then. What `view` itself scrolls stays where it is.
+pub fn show_within(
+    bounds: Bounds<Pixels>,
+    seen: Bounds<Pixels>,
+    view: Bounds<Pixels>,
+    cx: &mut App,
+) -> Bounds<Pixels> {
+    let all = cx.default_global::<Scrollers>().0.clone();
+    let holds = |own: Bounds<Pixels>, axes: [bool; 2]| {
+        let own = own.dilate(px(1.));
+        let is_around = |part: &Bounds<Pixels>| {
+            own.contains(&part.origin) && own.contains(&part.bottom_right())
+        };
+        // Code and tables are parts of a text, which is seen beside them too.
+        let beside = axes == [true, false]
+            && own.top() <= bounds.top()
+            && own.bottom() >= bounds.bottom()
+            && own.left() >= seen.left()
+            && own.right() <= seen.right() + px(2.);
+        !is_around(&view) && (is_around(&seen) || beside)
+    };
+    let within = all.iter().filter_map(|scroller| {
+        let scroller = scroller.upgrade()?;
+        let (handle, axes) = scroller.read(cx).moves.clone()?;
+        let own = handle.viewport_bounds();
+        (own.intersects(&view) && holds(own, axes)).then_some((scroller, handle, axes, own))
+    });
+    let within: Vec<_> = within.collect();
+    scroll_to(bounds, within, cx)
+}
+
+/// Hears the wheel over what `handle` scrolls. What is painted after it hears it before. Where
+/// `shown` says which scrollbars were drawn, they come and go with what fits.
 fn wheel(
     kept: &Entity<Scroller>,
     handle: &Handle,
     axes: [bool; 2],
-    shown: [bool; 2],
+    shown: Option<[bool; 2]>,
 ) -> impl IntoElement + use<> {
     let (measured, scrolled) = (handle.clone(), handle.clone());
     let kept = kept.clone();
     let redraws = kept.clone();
     canvas(
         move |_, window, cx| {
+            redraws.update(cx, |this, _| this.moves = Some((measured.clone(), axes)));
             // What fits is known only once it was laid out: the scrollbar comes, or goes, with the
             // next frame.
             let now = [Axis::Horizontal, Axis::Vertical]
                 .map(|axis| axes[at(axis)] && overflows(&measured, axis));
-            if now != shown {
+            if shown.is_some_and(|shown| now != shown) {
                 window.defer(cx, move |_, cx| redraws.update(cx, |_, cx| cx.notify()));
             }
             window.insert_hitbox(measured.viewport_bounds(), HitboxBehavior::Normal)
         },
         move |_, hitbox: Hitbox, window, _| {
+            let (pressed, panned, over) = (kept.clone(), scrolled.clone(), hitbox.clone());
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                let is_own = event.button == MouseButton::Middle && over.is_hovered(window);
+                if phase.bubble() && is_own {
+                    pan::press(&pressed, &panned, axes, event, window, cx);
+                }
+            });
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if !phase.bubble() || !hitbox.should_handle_scroll(window) {
                     return;
@@ -514,25 +739,38 @@ fn wheel(
     .absolute()
 }
 
-/// Scrolls one of Kit's text areas as the boxes here are scrolled.
+/// Scrolls one of Kit's text areas as the boxes here are scrolled. The corner of one that `stretches`
+/// is as high as its scrollbar is wide, and stands beneath that.
 pub(super) fn of_text(
     id: &ElementId,
+    stretches: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui_kit::base::input::EditorScrollbarRenderer {
     let key = (id.clone(), "scroller");
     let kept = window.use_keyed_state(key, cx, |_, cx| Scroller::new(cx));
-    Rc::new(move |text, _, cx| {
+    Rc::new(move |text, window, cx| {
         let handle: Handle = Rc::new(text);
         let shown = [false, overflows(&handle, Axis::Vertical)];
-        let bar = shown[1].then(|| bar(Axis::Vertical, &kept, &handle, cx));
+        let beneath = if stretches { bar_room(window) } else { px(0.) };
+        let bar = shown[1].then(|| bar(Axis::Vertical, &kept, &handle, window, cx));
         div()
             .relative()
             .size_full()
-            .child(wheel(&kept, &handle, [false, true], shown))
-            .children(bar)
+            .child(wheel(&kept, &handle, [false, true], Some(shown)))
+            .children(bar.map(|bar| bar.bottom(beneath)))
             .into_any_element()
     })
+}
+
+/// What is said of a box Tab comes to, and where its ring stands.
+struct Stop {
+    role: Role,
+    name: SharedString,
+    text: Option<SharedString>,
+    /// How far out of the box, or inside it below zero.
+    offset: Pixels,
+    radius: Pixels,
 }
 
 /// A box whose content scrolls within it. What it is styled with is the box's own; the content's
@@ -542,7 +780,14 @@ pub struct ScrollBox {
     id: ElementId,
     outer: Div,
     handle: Option<ScrollHandle>,
+    focus: Option<FocusHandle>,
+    within: Option<FocusHandle>,
+    stop: Option<Stop>,
     axes: [bool; 2],
+    column: Option<(Pixels, Edges<Pixels>)>,
+    gutter: bool,
+    overflows: Option<bool>,
+    shows_through: bool,
     children: Vec<AnyElement>,
 }
 
@@ -552,12 +797,25 @@ pub fn scroll_box(id: impl Into<ElementId>) -> ScrollBox {
         id: id.into(),
         outer: div(),
         handle: None,
+        focus: None,
+        within: None,
+        stop: None,
         axes: [false, true],
+        column: None,
+        gutter: false,
+        overflows: None,
+        shows_through: false,
         children: Vec::new(),
     }
 }
 
 impl ScrollBox {
+    /// What is behind it shows through it, which puts it on a layer of its own while it scrolls.
+    pub fn shows_through(mut self) -> Self {
+        self.shows_through = true;
+        self
+    }
+
     /// Scrolls sideways instead, over what it holds side by side: `flex_none` keeps each as wide as
     /// it is.
     pub fn sideways(mut self) -> Self {
@@ -565,9 +823,76 @@ impl ScrollBox {
         self
     }
 
+    /// Scrolls down and sideways, over one thing that takes its own width and height.
+    pub fn both_ways(mut self) -> Self {
+        self.axes = [true, true];
+        self
+    }
+
+    /// Lays what it holds under one another, `gap` apart and as far from its edges as `pads` has it.
+    /// What may shrink there gives way before the box scrolls, such as a part with a box of its own.
+    pub fn column(mut self, gap: Pixels, pads: Edges<Pixels>) -> Self {
+        self.column = Some((gap, pads));
+        self
+    }
+
+    /// Keeps the scrollbar's room while everything fits too (`scrollbar-gutter: stable`).
+    pub fn gutter(mut self) -> Self {
+        self.gutter = true;
+        self
+    }
+
+    /// Whether there is more than fits, where that is known before it is laid out: its scrollbar is
+    /// there from the first frame on.
+    pub fn overflowing(mut self, overflows: bool) -> Self {
+        self.overflows = Some(overflows);
+        self
+    }
+
     /// Scrolls by `handle`, which others read and move too.
     pub fn track(mut self, handle: &ScrollHandle) -> Self {
         self.handle = Some(handle.clone());
+        self
+    }
+
+    /// Has the keyboard as `focus`, for whoever gives it that.
+    pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
+
+    /// Space scrolls it from `focus` too, which stands for all of what it holds: on a control there it
+    /// is a press.
+    pub fn keys_from(mut self, focus: &FocusHandle) -> Self {
+        self.within = Some(focus.clone());
+        self
+    }
+
+    /// Tab comes to it, as to a box of a page with `tabindex="0"`, so that the keys scroll it without a
+    /// pointer. Assistive technology finds it by `name`, with `text` where what it holds is not told by
+    /// itself.
+    pub fn stop(
+        mut self,
+        role: Role,
+        name: impl Into<SharedString>,
+        text: Option<SharedString>,
+    ) -> Self {
+        self.stop = Some(Stop {
+            role,
+            name: name.into(),
+            text,
+            offset: px(2.),
+            radius: px(0.),
+        });
+        self
+    }
+
+    /// Where the ring of one Tab comes to stands, rather than two pixels out: `offset` from its edge,
+    /// inside it below zero, and as round as `radius`.
+    pub fn ring(mut self, offset: Pixels, radius: Pixels) -> Self {
+        if let Some(stop) = &mut self.stop {
+            (stop.offset, stop.radius) = (offset, radius);
+        }
         self
     }
 }
@@ -588,26 +913,59 @@ impl RenderOnce for ScrollBox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = (self.id.clone(), "scroller");
         let kept = window.use_keyed_state(key, cx, |_, cx| Scroller::new(cx));
-        let own = kept.read(cx);
-        let tracked = self.handle.unwrap_or_else(|| own.handle.clone());
-        let focus = own.focus.clone();
+        let (own, focus) = kept.update(cx, |this, _| {
+            this.within = self.within;
+            (this.handle.clone(), this.stands(self.focus))
+        });
+        let tracked = self.handle.unwrap_or(own);
         let handle: Handle = Rc::new(tracked.clone());
         let axes = self.axes;
+        let known = self.overflows;
         let shown = [Axis::Horizontal, Axis::Vertical]
-            .map(|axis| axes[at(axis)] && overflows(&handle, axis));
+            .map(|axis| axes[at(axis)] && known.unwrap_or_else(|| overflows(&handle, axis)));
+        let renews = known.is_none().then_some(shown);
+        let room = bar_room(window);
         let bars = [Axis::Horizontal, Axis::Vertical]
             .into_iter()
             .filter(|axis| shown[at(*axis)])
-            .map(|axis| bar(axis, &kept, &handle, cx).into_any_element())
+            .map(|axis| {
+                let bar = bar(axis, &kept, &handle, window, cx);
+                if !(shown[0] && shown[1]) {
+                    return bar.into_any_element();
+                }
+                // Where both show, neither lies over the other's end.
+                let along = div().absolute().top_0().left_0();
+                let along = match axis {
+                    Axis::Horizontal => along.bottom_0().right(room),
+                    Axis::Vertical => along.right_0().bottom(room),
+                };
+                along.child(bar).into_any_element()
+            })
             .collect::<Vec<_>>();
         let (keyed, pressed) = (kept.clone(), handle.clone());
-        self.outer
+        // What the keyboard goes to comes into view, as in a page.
+        let follows = match axes {
+            [true, false] => ScrollbarAxis::Horizontal,
+            _ => ScrollbarAxis::Vertical,
+        };
+        let stands = div().id(self.id.clone());
+        let (stands, focus, ring) = match self.stop {
+            Some(stop) => {
+                let focus = focus.tab_stop(true);
+                let held = Held::new(self.id, Some(&focus), true, window, cx);
+                let stands = heard(stands, stop.role, stop.name)
+                    .when_some(stop.text, |this, text| this.aria_value(text));
+                (stands, focus, Some((held, stop.offset, stop.radius)))
+            }
+            None => (stands, focus, None),
+        };
+        let whole = self
+            .outer
             .relative()
             .flex()
             .flex_col()
             .child(
-                div()
-                    .id(self.id)
+                Scrollbar::bind_scroll_parent(stands, handle.clone(), follows)
                     .track_focus(&focus)
                     .on_key_down(move |event, window, cx| {
                         let taken = keyed
@@ -621,14 +979,42 @@ impl RenderOnce for ScrollBox {
                     .min_h(px(0.))
                     .overflow_hidden()
                     .track_scroll(&tracked)
-                    .when(shown[1], |this| this.pr(px(ROOM)))
-                    .when(shown[0], |this| this.pb(px(ROOM)))
+                    .when(shown[1] || self.gutter, |this| this.pr(room))
+                    // Nothing shows through beneath the scrollbar.
+                    .when(shown[0], |this| this.mb(room))
                     .when(axes[0], |this| this.flex())
-                    .child(wheel(&kept, &handle, axes, shown))
+                    // As high as what it holds, which stretching would keep to what shows.
+                    .when(axes[0] && axes[1], |this| this.items_start())
+                    .when_some(self.column, |this, (gap, pads)| {
+                        let bar = if shown[1] || self.gutter {
+                            room
+                        } else {
+                            px(0.)
+                        };
+                        let this = this.flex().flex_col().gap(gap);
+                        let this = this.pt(pads.top).pr(pads.right + bar);
+                        this.pb(pads.bottom).pl(pads.left)
+                    })
+                    .child(wheel(&kept, &handle, axes, renews))
                     .children(self.children),
             )
-            .children(bars)
+            .children(bars);
+        let whole = match ring {
+            Some((held, offset, radius)) => ringed(whole, &held, radius)
+                .offset(offset)
+                .into_any_element(),
+            None => whole.into_any_element(),
+        };
+        match self.shows_through && (shown[0] || shown[1]) {
+            true => layered(whole).into_any_element(),
+            false => whole,
+        }
     }
+}
+
+/// `stands` as what assistive technology finds by `name`.
+fn heard(stands: Stateful<Div>, role: Role, name: SharedString) -> Stateful<Div> {
+    stands.role(role).aria_label(name)
 }
 
 /// One of GPUI's own lists, which draws only the rows in view, scrolled as the boxes here are.
@@ -637,6 +1023,7 @@ pub struct ScrollList {
     id: ElementId,
     outer: Div,
     handle: Handle,
+    gutter: bool,
     list: AnyElement,
 }
 
@@ -650,7 +1037,16 @@ pub fn scroll_list(
         id: id.into(),
         outer: div(),
         handle: Rc::new(handle.clone()),
+        gutter: false,
         list: list.into_any_element(),
+    }
+}
+
+impl ScrollList {
+    /// Keeps the scrollbar's room while everything fits too (`scrollbar-gutter: stable`).
+    pub fn gutter(mut self) -> Self {
+        self.gutter = true;
+        self
     }
 }
 
@@ -666,7 +1062,7 @@ impl RenderOnce for ScrollList {
         let kept = window.use_keyed_state(key, cx, |_, cx| Scroller::new(cx));
         let axes = [false, true];
         let shown = [false, overflows(&self.handle, Axis::Vertical)];
-        let bar = shown[1].then(|| bar(Axis::Vertical, &kept, &self.handle, cx));
+        let bar = shown[1].then(|| bar(Axis::Vertical, &kept, &self.handle, window, cx));
         self.outer
             .relative()
             .flex()
@@ -676,11 +1072,242 @@ impl RenderOnce for ScrollList {
                     .flex_auto()
                     .w_full()
                     .min_h(px(0.))
-                    .when(shown[1], |this| this.pr(px(ROOM)))
+                    .when(shown[1] || self.gutter, |this| this.pr(bar_room(window)))
                     .child(self.list),
             )
             // Heard before the list hears the wheel, which would jump.
-            .child(wheel(&kept, &self.handle, axes, shown))
+            .child(wheel(&kept, &self.handle, axes, Some(shown)))
+            .children(bar)
+    }
+}
+
+/// What draws only the part of something large that is in view, as a table's grid does, scrolled both
+/// ways as the boxes here are.
+#[derive(IntoElement)]
+pub struct ScrollArea {
+    id: ElementId,
+    outer: Div,
+    handle: Handle,
+    axes: [bool; 2],
+    within: Option<FocusHandle>,
+    content: AnyElement,
+}
+
+/// `content`, which fills what this is styled as and draws what `handle` scrolled to.
+pub fn scroll_area(
+    id: impl Into<ElementId>,
+    handle: &(impl ScrollbarHandle + Clone),
+    content: impl IntoElement,
+) -> ScrollArea {
+    ScrollArea {
+        id: id.into(),
+        outer: div(),
+        handle: Rc::new(handle.clone()),
+        axes: [true, true],
+        within: None,
+        content: content.into_any_element(),
+    }
+}
+
+impl ScrollArea {
+    /// Scrolls sideways alone: a turn of the wheel goes on to what holds it.
+    pub fn sideways(mut self) -> Self {
+        self.axes = [true, false];
+        self
+    }
+
+    /// The keys scroll it while the content has the keyboard as `focus`.
+    pub fn keys_from(mut self, focus: &FocusHandle) -> Self {
+        self.within = Some(focus.clone());
+        self
+    }
+}
+
+impl Styled for ScrollArea {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.outer.style()
+    }
+}
+
+impl RenderOnce for ScrollArea {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = (self.id.clone(), "scroller");
+        let kept = window.use_keyed_state(key, cx, |_, cx| Scroller::new(cx));
+        let hears = self.within.is_some();
+        kept.update(cx, |this, _| this.within = self.within);
+        let (handle, axes) = (self.handle, self.axes);
+        let shown = [Axis::Horizontal, Axis::Vertical]
+            .map(|axis| axes[at(axis)] && overflows(&handle, axis));
+        let room = bar_room(window);
+        let bars = [Axis::Horizontal, Axis::Vertical]
+            .into_iter()
+            .filter(|axis| shown[at(*axis)])
+            .map(|axis| {
+                // Where both show, neither lies over the other's end.
+                let bar = bar(axis, &kept, &handle, window, cx);
+                let both = shown[0] && shown[1];
+                let along = div().absolute().top_0().left_0();
+                let along = match (axis, both) {
+                    (Axis::Horizontal, true) => along.bottom_0().right(room),
+                    (Axis::Vertical, true) => along.right_0().bottom(room),
+                    _ => along.right_0().bottom_0(),
+                };
+                along.child(bar).into_any_element()
+            })
+            .collect::<Vec<_>>();
+        let (keyed, pressed) = (kept.clone(), handle.clone());
+        self.outer
+            .relative()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id(self.id)
+                    .when(hears, |this| {
+                        this.on_key_down(move |event, window, cx| {
+                            let taken = keyed
+                                .update(cx, |this, cx| this.key(event, axes, &pressed, window, cx));
+                            if taken {
+                                cx.stop_propagation();
+                            }
+                        })
+                    })
+                    .flex_auto()
+                    .w_full()
+                    .min_h(px(0.))
+                    .when(shown[1], |this| this.pr(room))
+                    .when(shown[0], |this| this.pb(room))
+                    .child(self.content),
+            )
+            .child(wheel(&kept, &handle, axes, Some(shown)))
+            .children(bars)
+    }
+}
+
+/// A column that lays itself out and finds out as it goes how long it is, such as a chat's messages
+/// (chat/column), scrolled as the boxes here are. Room for its scrollbar is always there
+/// (`scrollbar-gutter: stable`), so what it holds never gets narrower.
+#[derive(IntoElement)]
+pub struct ScrollColumn {
+    id: ElementId,
+    outer: Div,
+    handle: Handle,
+    drifts: Drifts,
+    hears: Option<AnyElement>,
+    keys: Option<Keys>,
+    turns: Option<Turns>,
+    focus: Option<FocusHandle>,
+    heard: Option<(Role, SharedString)>,
+    column: AnyElement,
+}
+
+/// `column`, which `handle` scrolls and which fills what this is styled as. `drifts` answers how
+/// much further from its beginning it came to be since it was last asked, without having moved: what
+/// glides goes on from there.
+pub fn scroll_column(
+    id: impl Into<ElementId>,
+    handle: &(impl ScrollbarHandle + Clone),
+    drifts: impl Fn() -> Pixels + 'static,
+    column: impl IntoElement,
+) -> ScrollColumn {
+    ScrollColumn {
+        id: id.into(),
+        outer: div(),
+        handle: Rc::new(handle.clone()),
+        drifts: Rc::new(drifts),
+        hears: None,
+        keys: None,
+        turns: None,
+        focus: None,
+        heard: None,
+        column: column.into_any_element(),
+    }
+}
+
+impl ScrollColumn {
+    /// Lies beneath what the column holds and over what scrolls it, to hear the wheel after the one
+    /// and before the other.
+    pub fn hears(mut self, hears: impl IntoElement) -> Self {
+        self.hears = Some(hears.into_any_element());
+        self
+    }
+
+    /// Hears each key that may scroll it, before it does.
+    pub fn keys(mut self, keys: impl Fn(&KeyDownEvent, &mut App) + 'static) -> Self {
+        self.keys = Some(Rc::new(keys));
+        self
+    }
+
+    /// Hears whether it goes down, as the middle button scrolls it.
+    pub fn turns(mut self, turns: impl Fn(bool, &mut App) + 'static) -> Self {
+        self.turns = Some(Rc::new(turns));
+        self
+    }
+
+    /// Has the keyboard as `focus`, for whoever gives it that.
+    pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
+
+    /// Assistive technology finds it by `name`, for one Tab comes to.
+    pub fn heard(mut self, role: Role, name: SharedString) -> Self {
+        self.heard = Some((role, name));
+        self
+    }
+}
+
+impl Styled for ScrollColumn {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.outer.style()
+    }
+}
+
+impl RenderOnce for ScrollColumn {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = (self.id.clone(), "scroller");
+        let kept = window.use_keyed_state(key, cx, |_, cx| Scroller::new(cx));
+        let focus = kept.update(cx, |this, _| {
+            this.drifts = Some(self.drifts);
+            this.turns = self.turns;
+            this.stands(self.focus)
+        });
+        let hears = self.keys;
+        let axes = [false, true];
+        let shown = [false, overflows(&self.handle, Axis::Vertical)];
+        let bar = shown[1].then(|| bar(Axis::Vertical, &kept, &self.handle, window, cx));
+        let (keyed, pressed) = (kept.clone(), self.handle.clone());
+        self.outer
+            .relative()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id(self.id)
+                    .when_some(self.heard, |this, (role, name)| heard(this, role, name))
+                    .track_focus(&focus)
+                    .on_key_down(move |event, window, cx| {
+                        if let Some(hears) = &hears
+                            && keyed.read(cx).heeds(event, window)
+                        {
+                            hears(event, cx);
+                        }
+                        let taken = keyed
+                            .update(cx, |this, cx| this.key(event, axes, &pressed, window, cx));
+                        if taken {
+                            cx.stop_propagation();
+                        }
+                    })
+                    .flex()
+                    .flex_col()
+                    .flex_auto()
+                    .w_full()
+                    .min_h(px(0.))
+                    .pr(bar_room(window))
+                    .child(wheel(&kept, &self.handle, axes, Some(shown)))
+                    .children(self.hears)
+                    .child(self.column),
+            )
             .children(bar)
     }
 }
@@ -692,7 +1319,7 @@ mod tests {
     #[test]
     fn a_thumb_lies_as_the_content_does() {
         // 672 pixels in 180, as native/pictures measures it in 1.x.
-        let lies = |past: f32| lies(px(180.), px(180.), px(672.), px(past));
+        let lies = |past: f32| lies(px(180.), px(180.), px(672.), px(past), 1.);
         let top = lies(0.);
         assert_eq!(top.start, px(12.));
         assert!((top.length.as_f32() - 41.79).abs() < 0.01, "{top:?}");
@@ -704,7 +1331,8 @@ mod tests {
         assert_eq!(end.part(px(100.), px(180.)), Part::Before);
         assert_eq!(end.part(px(170.), px(180.)), Part::On);
         // However long the content, there is something to take hold of.
-        let long = super::lies(px(180.), px(180.), px(1e6), px(0.));
-        assert_eq!(long.length, px(17.));
+        let long = |scale: f32| super::lies(px(180.), px(180.), px(1e6), px(0.), scale);
+        assert_eq!(long(1.).length, px(17.));
+        assert_eq!(long(2.).length, px(8.5));
     }
 }

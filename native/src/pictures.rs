@@ -4,9 +4,7 @@
 use gpui_kit::{
     App, Bounds, Corners, IntoElement, Pixels, RenderImage, Styled, Window, canvas, point, px,
 };
-use image::{
-    DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader, RgbaImage, imageops::crop_imm,
-};
+use image::{DynamicImage, Frame, ImageDecoder, ImageReader, RgbaImage, imageops::crop_imm};
 use moxcms::{ColorProfile, Layout, TransformOptions};
 use std::{io::Cursor, sync::Arc};
 
@@ -91,11 +89,20 @@ pub fn picture(picture: &Arc<Picture>, corners: Corners<Pixels>) -> impl IntoEle
     .size_full()
 }
 
-fn in_srgb(file: &[u8]) -> Option<RgbaImage> {
-    let reader = ImageReader::with_format(Cursor::new(file), ImageFormat::Png);
+/// The pixels of an image file of any size, upright.
+pub fn in_srgb(file: &[u8]) -> Option<RgbaImage> {
+    let reader = ImageReader::new(Cursor::new(file));
+    let mut reader = reader.with_guessed_format().ok()?;
+    reader.no_limits();
     let mut decoder = reader.into_decoder().ok()?;
     let profile = decoder.icc_profile().ok().flatten();
-    let pixels = DynamicImage::from_decoder(decoder).ok()?.into_rgba8();
+    // How the camera was held.
+    let turned = decoder.orientation().ok();
+    let mut image = DynamicImage::from_decoder(decoder).ok()?;
+    if let Some(turned) = turned {
+        image.apply_orientation(turned);
+    }
+    let pixels = image.into_rgba8();
     // One nobody can read says nothing.
     let converted = profile.and_then(|profile| {
         let from = ColorProfile::new_from_slice(&profile).ok()?;

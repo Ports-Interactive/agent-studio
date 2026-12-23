@@ -94,7 +94,7 @@ impl WebViews {
     /// The folder of the app's own pages, apart from every site's.
     fn folder(&self) -> PathBuf {
         let data = self.client.as_ref();
-        let data = data.and_then(|client| client.core().path().app_local_data_dir().ok());
+        let data = data.and_then(|client| client.core()?.path().app_local_data_dir().ok());
         data.unwrap_or_else(|| std::env::temp_dir().join("agent-studio-pictures"))
             .join("web-views")
     }
@@ -136,7 +136,7 @@ impl Browser for WebViews {
                 anyhow::ensure!(files::built(), "This build holds no web content.");
                 (self.folder(), Target::App)
             }
-            Source::Site(site) => (site.profile.clone(), Target::Site(site.url.clone())),
+            Source::Site(site) => (site.profile.clone(), Target::Site(site.clone())),
         };
         let thread = self.thread()?;
         let id = self.opened.get() + 1;
@@ -169,6 +169,7 @@ impl Browser for WebViews {
             touched: Cell::new(false),
         });
         let making = Making {
+            id,
             window: native,
             target,
             folder,
@@ -289,6 +290,10 @@ impl Live for Page {
                 false => COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT,
             });
         });
+    }
+
+    fn load_again(&self) {
+        self.front.ask(Host::load_again);
     }
 }
 

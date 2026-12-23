@@ -2,6 +2,14 @@
 // controls of (AudioView.svelte), which this only plays.
 import type { Media, Page, Tell } from './app';
 
+/** Why it cannot play (src/lib/audio-player.svelte.ts). */
+function failure(error: MediaError | null): string | undefined {
+  if (!error || error.code === MediaError.MEDIA_ERR_ABORTED) return undefined;
+  return error.code === MediaError.MEDIA_ERR_NETWORK
+    ? 'This file could not be read.'
+    : 'This file cannot be played here.';
+}
+
 export function mediaPage({ kind, name, url, time }: Media, tell: Tell): Page {
   const media = document.createElement(kind);
   media.preload = 'metadata';
@@ -31,7 +39,7 @@ export function mediaPage({ kind, name, url, time }: Media, tell: Tell): Page {
   });
   media.addEventListener('loadeddata', () => tell({ type: 'shown' }));
   media.addEventListener('error', () => {
-    error = `This ${kind} could not be played.`;
+    error = failure(media.error);
     say();
     tell({ type: 'shown' });
   });

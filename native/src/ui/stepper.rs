@@ -10,7 +10,7 @@ use gpui_kit::{
     App, ElementId, Entity, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
     ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled,
     Subscription, TextAlign, Window, base,
-    base::input::{InputEvent, InputState},
+    base::input::{InputAccessibility, InputEvent, InputState},
     prelude::*,
 };
 use std::rc::Rc;
@@ -164,6 +164,9 @@ impl RenderOnce for Stepper {
             }
         });
         let input = typing.read(cx).input.clone();
+        let named = InputAccessibility::new(Some(Role::SpinButton));
+        let named = named.with_label(Some(self.label.clone()));
+        input.update(cx, |input, _| input.set_accessibility(named));
         typing.update(cx, |typing, _| typing.apply = apply);
         // Another number shows at once, whatever was typed before it.
         if typing.read(cx).shown != shown {
@@ -234,12 +237,8 @@ impl RenderOnce for Stepper {
         };
         let (whole, glow) = field_box(&self.id, focused, false, window, cx);
         let whole = whole
-            .role(Role::SpinButton)
+            .role(Role::Group)
             .aria_label(self.label)
-            .aria_value(shown)
-            .aria_numeric_value(value)
-            .aria_min_numeric_value(least)
-            .aria_max_numeric_value(most)
             .capture_key_down(move |event: &KeyDownEvent, window, cx| {
                 match event.keystroke.key.as_str() {
                     "up" => up(window, cx),

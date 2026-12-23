@@ -2,7 +2,8 @@
 //! beside it, the system's, and the ones installed on this computer. A chosen font is kept as its
 //! family name as 1.x knows it, empty for the app's own, or one of the system keywords.
 use gpui_kit::{
-    App, Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, Pixels, SharedString, px,
+    App, Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, Pixels, SharedString,
+    TextSystem, px,
 };
 use std::{
     borrow::Cow,
@@ -45,9 +46,11 @@ impl Role {
     }
 }
 
-/// A font the app brings, under the name 1.x keeps it by, with the family its files name.
+/// A font the app brings, under the name 1.x keeps it by, with what its picker calls it and the family
+/// its files name.
 pub struct Bundled {
     pub kept: &'static str,
+    pub name: &'static str,
     pub family: &'static str,
     pub mono: bool,
     files: &'static [&'static [u8]],
@@ -59,14 +62,25 @@ macro_rules! files {
     };
 }
 
+/// The features the font `family` needs beside those `asked` of it. The files 1.x's page has of
+/// Source Serif are drawn for text of 14 pixels at any size, and the whole font here for one of 20.
+pub fn drawn_for_text(family: &str, asked: &FontFeatures) -> FontFeatures {
+    match family {
+        "Source Serif 4" => asked.with_optical_size(14.),
+        _ => asked.clone(),
+    }
+}
+
 const GEIST: Bundled = Bundled {
     kept: "Geist Variable",
+    name: "Geist",
     family: "Geist",
     mono: false,
     files: files!["Geist.ttf", "Geist-Italic.ttf"],
 };
 const GEIST_MONO: Bundled = Bundled {
     kept: "Geist Mono Variable",
+    name: "Geist Mono",
     family: "Geist Mono",
     mono: true,
     files: files!["GeistMono.ttf", "GeistMono-Italic.ttf"],
@@ -76,12 +90,14 @@ const GEIST_MONO: Bundled = Bundled {
 pub const BUNDLED: [Bundled; 6] = [
     Bundled {
         kept: "Inter Variable",
+        name: "Inter",
         family: "Inter",
         mono: false,
         files: files!["Inter.ttf", "Inter-Italic.ttf"],
     },
     Bundled {
         kept: "Atkinson Hyperlegible Next Variable",
+        name: "Atkinson Hyperlegible",
         family: "Atkinson Hyperlegible Next",
         mono: false,
         files: files![
@@ -91,6 +107,7 @@ pub const BUNDLED: [Bundled; 6] = [
     },
     Bundled {
         kept: "OpenDyslexic",
+        name: "OpenDyslexic",
         family: "OpenDyslexic",
         mono: false,
         files: files![
@@ -102,18 +119,21 @@ pub const BUNDLED: [Bundled; 6] = [
     },
     Bundled {
         kept: "Source Serif 4 Variable",
+        name: "Source Serif",
         family: "Source Serif 4",
         mono: false,
         files: files!["SourceSerif4.ttf", "SourceSerif4-Italic.ttf"],
     },
     Bundled {
         kept: "JetBrains Mono Variable",
+        name: "JetBrains Mono",
         family: "JetBrains Mono",
         mono: true,
         files: files!["JetBrainsMono.ttf", "JetBrainsMono-Italic.ttf"],
     },
     Bundled {
         kept: "Fira Code Variable",
+        name: "Fira Code",
         family: "Fira Code",
         mono: true,
         files: files!["FiraCode.ttf"],
@@ -125,25 +145,57 @@ pub const BRAND: &str = GEIST.family;
 
 /// Loads the app's own fonts, which everything starts with.
 pub fn load_own(cx: &App) {
-    load(&GEIST, cx);
-    load(&GEIST_MONO, cx);
+    load(&GEIST, cx.text_system());
+    load(&GEIST_MONO, cx.text_system());
 }
 
 /// Loads a bundled font's files, once: the text system keeps them.
-fn load(font: &Bundled, cx: &App) {
+fn load(font: &Bundled, text: &TextSystem) {
     static LOADED: LazyLock<Mutex<HashSet<&'static str>>> = LazyLock::new(Mutex::default);
     let mut loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
     if !loaded.insert(font.kept) {
         return;
     }
     let files = font.files.iter().map(|file| Cow::Borrowed(*file)).collect();
-    if let Err(error) = cx.text_system().add_fonts(files) {
+    if let Err(error) = text.add_fonts(files) {
         eprintln!("{} could not be loaded: {error:#}", font.family);
     }
 }
 
+/// Loads the font whose family is `family` if the app brings it, for what is drawn in a font that was
+/// not chosen, such as its name in a picker.
+pub fn ready(family: &str, text: &TextSystem) {
+    if let Some(font) = BUNDLED.iter().find(|font| font.family == family) {
+        load(font, text);
+    }
+}
+
+/// Reads `font` as the first text in it would, which takes a while where its file was not read since
+/// the computer started: off the window's thread, before a list draws names in many fonts.
+pub fn warm(font: &Font, text: &TextSystem) {
+    ready(&font.family, text);
+    let id = text.resolve_font(font);
+    text.layout_width(id, px(16.), 'a');
+}
+
+/// Whether this computer has the font `family`. One that is there stays there; one that is not may be
+/// installed at any time, so it is looked for each time.
+fn installed(family: &str, cx: &App) -> bool {
+    static FOUND: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+    let mut found = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
+    if found.contains(family) {
+        return true;
+    }
+    let mut names = cx.text_system().all_font_names().into_iter();
+    let has = names.any(|name| name.eq_ignore_ascii_case(family));
+    if has {
+        found.insert(family.to_owned());
+    }
+    has
+}
+
 /// The families that stand in for a system keyword, the first this computer has.
-fn system(kept: &str, code: bool) -> Option<&'static [&'static str]> {
+pub fn system(kept: &str, code: bool) -> Option<&'static [&'static str]> {
     match (kept, code) {
         ("system", false) => Some(&[".SystemUIFont"]),
         ("serif", false) => Some(&[
@@ -166,6 +218,13 @@ fn system(kept: &str, code: bool) -> Option<&'static [&'static str]> {
         ]),
         _ => None,
     }
+}
+
+/// Whether text in `font` is code: it is the app's own font for it, or takes what it lacks from that.
+pub fn is_code(font: &Font) -> bool {
+    let own = GEIST_MONO.family;
+    let lends = |fallbacks: &FontFallbacks| fallbacks.fallback_list().iter().any(|it| it == own);
+    font.family == own || font.fallbacks.as_ref().is_some_and(lends)
 }
 
 /// How a kind of text is set: its font, whose letters it lacks come from others.
@@ -192,11 +251,11 @@ impl Face {
     pub fn new(kept: &str, role: Role, ligatures: bool, cx: &App) -> Self {
         let code = role == Role::Code;
         let own = if code { &GEIST_MONO } else { &GEIST };
-        load(own, cx);
+        load(own, cx.text_system());
         let family: SharedString = if kept.is_empty() {
             own.family.into()
         } else if let Some(font) = BUNDLED.iter().find(|font| font.kept == kept) {
-            load(font, cx);
+            load(font, cx.text_system());
             font.family.into()
         } else if let Some(families) = system(kept, code) {
             let installed: HashSet<String> =
@@ -204,14 +263,18 @@ impl Face {
             let has = |family: &&&str| family.starts_with('.') || installed.contains(**family);
             let family = families.iter().find(has).unwrap_or(&own.family);
             (*family).into()
-        } else {
+        } else if installed(kept, cx) {
             SharedString::from(kept.to_string())
+        } else {
+            // Chosen on another device, or typed by hand.
+            own.family.into()
         };
         let features = if code && !ligatures {
             kerned(&[("calt", 0), ("liga", 0), ("clig", 0)])
         } else {
             kerned(&[])
         };
+        let features = drawn_for_text(&family, &features);
         // What the app's own font lacks, such as Chinese, comes from the system's.
         let fallbacks = if family == own.family {
             Vec::new()
@@ -231,6 +294,16 @@ impl Face {
         face.ascent = text.ascent(font, em) / em;
         face.descent = text.descent(font, em).abs() / em;
         face
+    }
+
+    /// The font of the wordmark and the agents' glyphs. The signs among those that Geist lacks are
+    /// drawn as text, where the system would take the emoji of them.
+    pub fn brand(cx: &App) -> Self {
+        let own = Self::new("", Role::Interface, true, cx);
+        Self {
+            fallbacks: FontFallbacks::from_fonts(vec!["Segoe UI Symbol".into()]),
+            ..own
+        }
     }
 
     /// How high a line of `size` is when nothing says otherwise, CSS's `normal`: what the font
@@ -263,8 +336,13 @@ impl Face {
         ))
     }
 
-    /// Its features with letters set `em` further apart, or closer below zero.
+    /// Its features with letters set `em` further apart, or closer below zero. No two are drawn as one
+    /// then, as in a browser, which leaves them their kerning.
     pub fn spaced(&self, em: f32) -> FontFeatures {
-        self.features.with_letter_spacing(em)
+        let apart = match em == 0. {
+            true => self.features.clone(),
+            false => self.with(&[("liga", 0), ("clig", 0)]),
+        };
+        apart.with_letter_spacing(em)
     }
 }

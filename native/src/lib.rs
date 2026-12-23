@@ -1,29 +1,54 @@
 //! Agent Studio's native window (docs/MIGRATION-2.0.md): GPUI draws it over the app's core, which
 //! does everything the app does (src-tauri/core).
+pub mod administration;
 pub mod alerts;
 pub mod assets;
 pub mod autostart;
 pub mod badge;
-pub mod chats;
+pub mod chat;
 pub mod client;
+pub mod comparisons;
+pub mod composer;
+pub mod connections;
+pub mod context;
 pub mod desktop;
+#[cfg(test)]
+mod drawn_tests;
+pub mod format;
 pub mod health;
+pub mod history;
 pub mod identity;
 pub mod instance;
 pub mod look;
+pub mod model;
 pub mod motion;
+pub mod panels;
 pub mod pictures;
+pub mod questions;
+pub mod reservations;
+pub mod resources;
+pub mod screens;
 pub mod settings;
 pub mod shell;
+#[cfg(test)]
+mod shell_tests;
+pub mod sidebar;
 mod start;
+mod start_times;
 #[cfg(test)]
 mod testing;
+pub mod text;
 pub mod tray;
 pub mod ui;
 pub mod updates;
+pub mod usage;
+pub mod viewers;
 pub mod watchdog;
 pub mod web;
 pub mod wheel;
 pub mod window;
+pub mod work;
+pub mod workflows;
+pub mod worktrees;
 
 pub use start::run;

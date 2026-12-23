@@ -31,9 +31,13 @@ impl Badge {
 
     /// The window whose taskbar button carries the count. A new window's button shows none yet, so
     /// the count it had is set again.
+    /// Called on the window's thread.
     pub fn attach(&self, window: isize) {
         #[cfg(windows)]
-        self.overlay.attach(window);
+        {
+            taskbar::follow(&self.overlay, window);
+            self.overlay.attach(window);
+        }
         #[cfg(not(windows))]
         let _ = window;
     }
@@ -67,6 +71,9 @@ struct State {
     wanted: u32,
     /// The window and the count its button shows, unless a call failed.
     shown: Option<(isize, u32)>,
+    /// How many buttons the taskbar made: one that is set while another takes its place says nothing
+    /// of what that one shows.
+    buttons: u64,
     /// A thread is setting the overlay and looks again when its call returns.
     busy: bool,
 }
@@ -90,6 +97,17 @@ impl Overlay {
 
     fn show(self: &Arc<Self>, count: u32) {
         self.set(|state| state.wanted = count);
+    }
+
+    /// The taskbar made a button for `window`, which shows no count yet.
+    #[cfg(windows)]
+    fn button_made(self: &Arc<Self>, window: isize) {
+        self.set(|state| {
+            if state.window == window {
+                state.shown = None;
+                state.buttons += 1;
+            }
+        });
     }
 
     fn set(self: &Arc<Self>, change: impl FnOnce(&mut State)) {
@@ -117,18 +135,24 @@ impl Overlay {
         loop {
             let next = {
                 let mut state = self.lock();
-                let due = state.due().filter(|due| failed != Some(*due));
+                let due = state.due().map(|due| (due, state.buttons));
+                let due = due.filter(|due| failed != Some(*due));
                 if due.is_none() {
                     state.busy = false;
                 }
                 due
             };
-            let Some((window, count)) = next else { return };
-            // One that failed is set again when a count or a window is set next.
-            if (self.apply)(window, count) {
-                self.lock().shown = Some((window, count));
-            } else {
-                failed = Some((window, count));
+            let Some(((window, count), button)) = next else {
+                return;
+            };
+            // One that failed is set again when a count, a window or a button is new.
+            if !(self.apply)(window, count) {
+                failed = next;
+                continue;
+            }
+            let mut state = self.lock();
+            if state.buttons == button {
+                state.shown = Some((window, count));
             }
         }
     }
@@ -150,20 +174,77 @@ impl State {
 
 #[cfg(windows)]
 mod taskbar {
+    use super::Overlay;
+    use std::{
+        mem::ManuallyDrop,
+        sync::{Arc, LazyLock},
+    };
     use windows::{
         Win32::{
-            Foundation::HWND,
+            Foundation::{HWND, LPARAM, LRESULT, WPARAM},
             System::Com::{
                 CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
                 CoUninitialize,
             },
             UI::{
-                Shell::{ITaskbarList3, TaskbarList},
-                WindowsAndMessaging::{CreateIcon, DestroyIcon, HICON},
+                Shell::{
+                    DefSubclassProc, ITaskbarList3, RemoveWindowSubclass, SetWindowSubclass,
+                    TaskbarList,
+                },
+                WindowsAndMessaging::{
+                    ChangeWindowMessageFilterEx, CreateIcon, DestroyIcon, HICON, MSGFLT_ALLOW,
+                    RegisterWindowMessageW, WM_NCDESTROY,
+                },
             },
         },
-        core::PCWSTR,
+        core::{PCWSTR, w},
     };
+
+    /// What Explorer sends a window once its button is there: as the window first shows, comes back
+    /// from the tray, which takes the button away, and as Explorer itself started again.
+    pub static BUTTON_MADE: LazyLock<u32> = LazyLock::new(|| {
+        // SAFETY: registers a message by its name.
+        unsafe { RegisterWindowMessageW(w!("TaskbarButtonCreated")) }
+    });
+    /// Names what `follow` adds to a window.
+    const FOLLOWS: usize = 0x6261_6467;
+
+    /// Has `overlay` told of each button the taskbar makes for `window`, for as long as that lasts.
+    pub fn follow(overlay: &Arc<Overlay>, window: isize) {
+        let window = HWND(window as _);
+        let held = Arc::into_raw(Arc::clone(overlay));
+        // SAFETY: called on the window's thread. The window holds the overlay until it is destroyed
+        // (`heard`), or it is let go of here.
+        unsafe {
+            // Explorer would not reach an app run as administrator.
+            let _ = ChangeWindowMessageFilterEx(window, *BUTTON_MADE, MSGFLT_ALLOW, None);
+            if !SetWindowSubclass(window, Some(heard), FOLLOWS, held as usize).as_bool() {
+                drop(Arc::from_raw(held));
+            }
+        }
+    }
+
+    unsafe extern "system" fn heard(
+        window: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        _: usize,
+        held: usize,
+    ) -> LRESULT {
+        // SAFETY: `held` is the overlay `follow` gave the window, let go of once, with its last
+        // message.
+        unsafe {
+            let overlay = ManuallyDrop::new(Arc::from_raw(held as *const Overlay));
+            if message == *BUTTON_MADE {
+                overlay.button_made(window.0 as isize);
+            } else if message == WM_NCDESTROY {
+                let _ = RemoveWindowSubclass(window, Some(heard), FOLLOWS);
+                drop(ManuallyDrop::into_inner(overlay));
+            }
+            DefSubclassProc(window, message, wparam, lparam)
+        }
+    }
 
     /// COM for the overlay's own thread, left when the thread ends.
     pub struct Apartment(bool);
@@ -345,6 +426,63 @@ mod tests {
         until(|| overlay.lock().shown == Some((2, 0)) && !overlay.lock().busy);
         overlay.attach(3);
         assert_eq!(set().len(), 4);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_button_the_taskbar_makes_again_shows_the_count() {
+        use windows::{
+            Win32::UI::WindowsAndMessaging::{
+                CreateWindowExW, DestroyWindow, HWND_MESSAGE, SendMessageW, WINDOW_EX_STYLE,
+                WINDOW_STYLE,
+            },
+            core::w,
+        };
+        static SET: Mutex<Vec<(isize, u32)>> = Mutex::new(Vec::new());
+        fn apply(window: isize, count: u32) -> bool {
+            SET.lock().unwrap().push((window, count));
+            true
+        }
+        let set = || SET.lock().unwrap().len();
+        let rests = |overlay: &Arc<Overlay>| until(|| !overlay.lock().busy);
+        // SAFETY: a window that only takes messages, made, asked and destroyed on this thread.
+        let window = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                None,
+                WINDOW_STYLE(0),
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                None,
+                None,
+            )
+        };
+        let window = window.unwrap();
+        let made = || unsafe { SendMessageW(window, *taskbar::BUTTON_MADE, None, None) };
+        let badge = Badge {
+            overlay: Overlay::with(apply),
+        };
+        badge.attach(window.0 as isize);
+        badge.show(3);
+        rests(&badge.overlay);
+        badge.show(3);
+        assert_eq!(set(), 1);
+        // The window came back from the tray, or Explorer started again.
+        made();
+        rests(&badge.overlay);
+        assert_eq!(*SET.lock().unwrap(), [(window.0 as isize, 3); 2]);
+        // A button with nothing to show stays as it was made.
+        badge.show(0);
+        rests(&badge.overlay);
+        made();
+        assert_eq!(set(), 3);
+        unsafe { DestroyWindow(window) }.unwrap();
+        until(|| Arc::strong_count(&badge.overlay) == 1);
     }
 
     #[test]

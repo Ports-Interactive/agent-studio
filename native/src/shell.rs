@@ -1,241 +1,165 @@
-//! What the window holds: the sidebar with the user's chats, and beside it the window's title over
-//! the card of what is open. The sidebar's own rows, groups and marks, and the chat itself, come
-//! with docs/MIGRATION-2.0.md's part 2; until then the list names the chats and the card is bare.
+//! What the window holds: the sidebar, and beside it the window's title over the card of what is
+//! shown, a chat or a page. Each is a screen of its own area (native/SCREENS.md); the shell only says
+//! where they go, by `Nav`, and lays over them what any of them opens.
 use crate::{
-    chats::{Chats, State},
-    look::{self, HasLook},
-    settings::Settings,
-    ui::{
-        Button, Drags, MACOS_BUTTONS, TabStyle, TextStyles, Touchable, Wordmark, error_banner,
-        icon, measured, scroll_list, spinner, tabs, title_bar, touch,
-    },
-    updates::Phase,
-    window::{self, Studio},
+    chat::ChatPage,
+    connections, look,
+    look::HasLook,
+    model::{HasModel, Phase as Opened, Place},
+    motion::entering,
+    screens, settings,
+    sidebar::{self, Sidebar},
+    ui::{Button, TextStyles, error_banner, faded, icon, layered, notice, spinner, title_bar},
+    usage, window as app_window, workflows,
 };
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable,
-    IntoElement, ParentElement, Render, Role, SharedString, Styled, UniformListScrollHandle,
-    Window, div, prelude::*, px, uniform_list,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
+    IntoElement, KeyDownEvent, ParentElement, Render, SharedString, Styled, Window, div,
+    prelude::*, px,
 };
 
-/// How wide the sidebar is until the user resizes it, `--sidebar-width`'s own default.
-const SIDEBAR: f32 = 236.;
-
-/// What the window shows, which outlives a window that is built again.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub enum Place {
-    #[default]
-    Nothing,
-    Chat(SharedString),
-    Settings,
-}
-
 pub struct Shell {
-    place: Place,
-    /// Where the button that opened the settings leads back to.
-    back: Place,
-    history: bool,
-    chats: Entity<Chats>,
-    settings: Option<Entity<Settings>>,
-    scroll: UniformListScrollHandle,
+    sidebar: Entity<Sidebar>,
+    chat: Entity<ChatPage>,
+    /// The page shown in the chat's place, made as it is gone to.
+    page: Option<(Place, AnyView)>,
     focus: FocusHandle,
 }
 
 impl Shell {
-    pub fn new(place: Place, chats: Entity<Chats>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&chats, |_, _, cx| cx.notify()).detach();
-        if let Some(studio) = cx.try_global::<Studio>() {
-            let status = studio.update_status.clone();
-            cx.observe(&status, |_, _, cx| cx.notify()).detach();
-        }
-        let mut shell = Self {
-            place: Place::Nothing,
-            back: Place::Nothing,
-            history: false,
-            chats,
-            settings: None,
-            scroll: UniformListScrollHandle::new(),
+    #[cfg(test)]
+    pub fn chat(&self) -> &Entity<ChatPage> {
+        &self.chat
+    }
+
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        usage::start(cx);
+        cx.observe_window_activation(window, |_, window, cx| {
+            let rounds = cx.model().rounds.clone();
+            let active = window.is_window_active();
+            rounds.update(cx, |rounds, cx| rounds.activated(active, cx));
+            if active {
+                // Its user may have turned the system's animations off or on meanwhile.
+                gpui_kit::base::apply_system_reduce_motion(cx);
+            }
+        })
+        .detach();
+        cx.on_focus_lost(window, |shell, window, cx| shell.keep_keyboard(window, cx))
+            .detach();
+        Self {
+            sidebar: cx.new(|cx| Sidebar::new(window, cx)),
+            chat: cx.new(|cx| ChatPage::new(window, cx)),
+            page: None,
             focus: cx.focus_handle(),
-        };
-        shell.show(place, cx);
-        shell
-    }
-
-    pub fn place(&self) -> &Place {
-        &self.place
-    }
-
-    pub fn show(&mut self, place: Place, cx: &mut Context<Self>) {
-        if place == Place::Settings {
-            if self.settings.is_none() {
-                self.settings = Some(cx.new(Settings::new));
-            }
-            if self.place != Place::Settings {
-                self.back = self.place.clone();
-            }
-        } else {
-            self.settings = None;
-        }
-        self.place = place;
-        cx.notify();
-    }
-
-    /// Shows what an alert named: a chat's id, or `workflow:<id>`, which has no screen yet.
-    pub fn open(&mut self, target: &str, cx: &mut Context<Self>) {
-        if !target.starts_with("workflow:") {
-            self.show(Place::Chat(target.to_owned().into()), cx);
         }
     }
 
-    fn title(&self, cx: &App) -> SharedString {
-        match &self.place {
-            Place::Nothing => "Conversation".into(),
-            Place::Settings => "Settings".into(),
-            Place::Chat(id) => {
-                let chats = self.chats.read(cx);
-                let row = chats.row(id);
-                row.map(|row| row.title.clone()).unwrap_or_default()
-            }
-        }
-    }
-
-    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = cx.look();
-        let chats = self.chats.read(cx);
-        let count = |history| chats.listed(history).count();
-        let scopes = vec![
-            ("active".into(), format!("Active {}", count(false)).into()),
-            ("history".into(), format!("History {}", count(true)).into()),
-        ];
-        let scope = if self.history { "history" } else { "active" };
-        let choose = cx.processor(|shell: &mut Self, id: SharedString, _, cx| {
-            shell.history = id == "history";
-            cx.notify();
+    /// What had the keyboard is gone. What takes its place takes that within a frame, as a menu gives
+    /// it back; where nothing does, what was around it has it, as in a page: Tab goes on from there,
+    /// and the window's keys are still heard.
+    fn keep_keyboard(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let around = window.focus_lost_restore_target(cx);
+        let own = self.focus.clone();
+        window.on_next_frame(move |window, _| {
+            window.on_next_frame(move |window, cx| {
+                // Whoever has it stands in the window, whose own context is around everything.
+                let is_lost = |window: &Window| window.context_stack().is_empty();
+                for next in around.iter().chain([&own]) {
+                    if is_lost(window) {
+                        next.focus(window, cx);
+                    }
+                }
+            });
         });
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(SIDEBAR))
-            .min_h(px(0.))
-            .px(px(10.))
-            .bg(look.bg_sidebar)
-            .child(
-                div()
-                    .id("brand")
-                    .drags_window()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .h(px(52.))
-                    .pl(px(8. + MACOS_BUTTONS))
-                    .pr(px(8.))
-                    .child(measured("brand", Wordmark)),
-            )
-            .child(
-                div().my(px(8.)).child(
-                    tabs("scopes", "Conversations", scopes, scope)
-                        .style(TabStyle::Tray)
-                        .fill()
-                        .on_change(move |id, window, cx| choose(id.clone(), window, cx)),
-                ),
-            )
-            .child(self.list(cx))
-            .child(self.tools(cx))
     }
 
-    fn list(&self, cx: &mut Context<Self>) -> AnyElement {
-        let look = cx.look();
-        let chats = self.chats.read(cx);
-        if let Some(error) = chats.error.clone() {
-            return div()
-                .flex_1()
-                .child(error_banner(error, None, cx))
-                .into_any_element();
+    /// The page of `place`, which stays as it is while the window shows it.
+    fn page(&mut self, place: &Place, window: &mut Window, cx: &mut Context<Self>) -> AnyView {
+        if let Some((shown, page)) = &self.page
+            && shown == place
+        {
+            return page.clone();
         }
-        if !chats.loaded {
-            return div()
-                .flex()
-                .flex_1()
-                .justify_center()
-                .pt(px(24.))
-                .child(spinner(16., look.text_faint, cx))
-                .into_any_element();
-        }
-        let ids: Vec<SharedString> = chats
-            .listed(self.history)
-            .map(|row| row.id.clone())
-            .collect();
-        let shell = cx.entity();
-        let list = uniform_list("chats", ids.len(), move |range, window, cx| {
-            let rows = ids[range].iter();
-            rows.map(|id| row(&shell, id, window, cx)).collect()
-        })
-        .track_scroll(&self.scroll)
-        .size_full()
-        .px(px(4.))
-        .pb(px(8.));
-        scroll_list("chats", &self.scroll, list)
-            .flex_1()
-            .min_h(px(0.))
-            .mx(px(-4.))
-            .into_any_element()
+        let page = match place {
+            // Not kept: a chat may become a workflow's while it shows.
+            Place::NewChat | Place::Chat(_) | Place::Workflow(_) => {
+                let around = workflows::around(&self.chat, place, window, cx);
+                return around.unwrap_or_else(|| self.chat.clone().into());
+            }
+            Place::Connections => connections::page(window, cx),
+            Place::Settings => settings::page(window, cx),
+            Place::Costs => usage::cost_report(window, cx),
+            Place::Screen { environment, id } => {
+                screens::page(environment.clone(), id.clone(), window, cx)
+            }
+        };
+        self.page = Some((place.clone(), page.clone()));
+        page
     }
 
-    /// The buttons at the sidebar's foot, under a ready update's own.
-    fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = cx.look();
-        let in_settings = self.place == Place::Settings;
-        let settings = Button::icon("settings", icon("settings", 17.), "Settings")
-            .pressed(in_settings)
-            .side(look.control_px(34.))
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                let next = if in_settings {
-                    shell.back.clone()
-                } else {
-                    Place::Settings
-                };
-                shell.show(next, cx);
+    fn title(place: &Place, cx: &App) -> SharedString {
+        let workspace = cx.model().workspace.read(cx);
+        match place {
+            Place::NewChat => {
+                workflows::title_around(None, cx).unwrap_or_else(|| "New conversation".into())
+            }
+            Place::Chat(id) => workflows::title_around(Some(id), cx)
+                .or_else(|| workspace.row(id).map(|row| row.title.clone()))
+                .unwrap_or_default(),
+            Place::Connections => "Connections".into(),
+            Place::Settings => "Settings".into(),
+            Place::Costs => "Cost report".into(),
+            Place::Workflow(id) => workflows::name(id, cx),
+            Place::Screen { id, .. } => screens::title(id, cx),
+        }
+    }
+
+    /// What the window has to say above what it shows.
+    fn banners(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let model = cx.model().clone();
+        let workspace = model.workspace.read(cx);
+        let mut banners = Vec::new();
+        if let Opened::Failed(error) = workspace.phase() {
+            let again = Button::new("open-again", "Try again").on_click(cx.listener({
+                let workspace = model.workspace.clone();
+                move |_, _, _, cx| workspace.update(cx, |workspace, cx| workspace.open(cx))
             }));
-        div()
-            .flex()
-            .flex_none()
-            .flex_wrap()
-            .items_center()
-            .gap(px(2.))
-            .pt(px(8.))
-            .pb(px(10.))
-            .border_t_1()
-            .border_color(look.border)
-            .children(self.ready_update(cx))
-            .child(settings)
+            let said = format!("Could not load your workspace. {error}");
+            banners.push(error_banner(said, Some(again), cx).into_any_element());
+        }
+        if let Some(trouble) = workspace.trouble.clone() {
+            banners.push(error_banner(trouble, None, cx).into_any_element());
+        }
+        if let Some(told) = model.nav.read(cx).notice().cloned() {
+            let nav = model.nav.clone();
+            let dismiss = Button::icon("dismiss-notice", icon("x", 16.), "Dismiss notification")
+                .side(cx.look().control_sm)
+                .on_click(move |_, _, cx| nav.update(cx, |nav, cx| nav.dismiss(cx)));
+            banners.push(notice(told, Some(dismiss.into_any_element()), cx).into_any_element());
+        }
+        banners
     }
 
-    fn ready_update(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let studio = cx.try_global::<Studio>()?;
-        let phase = studio.update_status.read(cx).phase;
-        let running = studio.updates.replies_running();
-        let installing = phase == Phase::Installing;
-        (phase == Phase::Ready || installing).then(|| {
-            let label = if installing {
-                "Restarting…"
-            } else {
-                "Restart to update"
-            };
-            div().w_full().mb(px(4.)).child(
-                Button::new("sidebar-update", label)
-                    .leading(icon("refresh-cw", 14.))
-                    .disabled(installing || running)
-                    .on_click(|_, _, cx| {
-                        let _ = window::restart_to_update(cx);
-                    }),
-            )
-        })
-    }
-
-    fn card(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The card of a page (`.page-card`). The chat brings its own, beside its side panel, and so
+    /// does a workflow, beside its graph.
+    fn card(&self, place: &Place, page: AnyView, window: &mut Window, cx: &mut App) -> AnyElement {
         let look = cx.look();
-        div()
+        // The two stand in one workspace, which fades in as the window comes to it. From one to the
+        // other, and to another of each, they open in place.
+        if matches!(place, Place::NewChat | Place::Chat(_) | Place::Workflow(_)) {
+            let shown = entering(&"workspace".into(), look.duration, window, cx);
+            return faded(page, shown).reaching(px(24.)).into_any_element();
+        }
+        // A screen stands on the window's own ground, its page in a frame.
+        if matches!(place, Place::Screen { .. }) {
+            let id = SharedString::from(format!("{place:?}"));
+            let shown = entering(&id.into(), look.duration, window, cx);
+            let page = div().flex().flex_col().flex_1().min_h(px(0.)).child(page);
+            return faded(page, shown).into_any_element();
+        }
+        let id = SharedString::from(format!("{place:?}"));
+        let shown = entering(&id.into(), look.duration, window, cx);
+        let card = div()
             .flex()
             .flex_col()
             .flex_1()
@@ -248,63 +172,15 @@ impl Shell {
             .bg(look.bg)
             .shadow(look.shadow_md.clone())
             .overflow_hidden()
-            .children(self.settings.clone())
+            .child(page);
+        // A page puts what scrolls in it on a layer by itself, and the sidebar's list all that comes
+        // after it.
+        let card = match sidebar::scrolls(cx) {
+            true => layered(card).into_any_element(),
+            false => card.into_any_element(),
+        };
+        faded(card, shown).into_any_element()
     }
-}
-
-/// A chat of the list.
-fn row(shell: &Entity<Shell>, id: &SharedString, window: &mut Window, cx: &mut App) -> AnyElement {
-    let look = cx.look();
-    let (current, chats) = {
-        let shell = shell.read(cx);
-        (shell.place == Place::Chat(id.clone()), shell.chats.clone())
-    };
-    let Some(row) = chats.read(cx).row(id).cloned() else {
-        return div().into_any_element();
-    };
-    let element = ElementId::from(id.clone());
-    let touch = touch(&element, window, cx);
-    let hovered = touch.read(cx).hovered;
-    let color = if current || hovered {
-        look.text
-    } else {
-        look.text_secondary
-    };
-    let mark = match row.state {
-        State::Idle => None,
-        State::Running => Some(spinner(12., look.text_muted, cx)),
-        State::Waiting => {
-            let mark = icon("message-circle-question-mark", 14.);
-            Some(mark.color(look.accent_text).into_any_element())
-        }
-    };
-    let open = shell.clone();
-    let id = id.clone();
-    div()
-        .id(element)
-        .role(Role::Button)
-        .aria_label(row.title.clone())
-        .touches(&touch)
-        .relative()
-        .w_full()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .h(px(30.).max(look.line(look.text_base) + px(10.)))
-        .px(px(10.))
-        .rounded(look.radius_sm)
-        .sized(look.text_base, &look)
-        .weight(if current { 500. } else { 400. })
-        .text_color(color)
-        .when(current, |row| row.bg(look.selected))
-        .when(hovered && !current, |row| row.bg(look.hover))
-        .child(div().flex_1().one_line().child(row.title.clone()))
-        .children(mark)
-        .on_click(move |_, _, cx| {
-            let id = id.clone();
-            open.update(cx, |shell, cx| shell.show(Place::Chat(id), cx));
-        })
-        .into_any_element()
 }
 
 impl Focusable for Shell {
@@ -315,25 +191,50 @@ impl Focusable for Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::ui::draws("shell");
         look::follow(window, cx);
         let look = cx.look();
-        let title = self.title(cx);
+        let nav = cx.model().nav.clone();
+        let place = nav.read(cx).place().clone();
+        let over: Vec<AnyView> = nav.read(cx).over().map(|(_, view)| view.clone()).collect();
+        let opening = *cx.model().workspace.read(cx).phase() == Opened::Opening;
+        let shown = if opening {
+            div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .child(spinner(18., look.text_faint, cx))
+                .into_any_element()
+        } else {
+            let page = self.page(&place, window, cx);
+            self.card(&place, page, window, cx)
+        };
         div()
             .size_full()
+            .relative()
             .flex()
             .bg(look.bg_sidebar)
             .interface_text(&look)
             .track_focus(&self.focus)
-            .child(self.sidebar(cx))
+            .on_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
+                if shell.focus.is_focused(window) && cx.model().nav.read(cx).chat().is_some() {
+                    let chat = shell.chat.clone();
+                    chat.update(cx, |chat, cx| chat.take_key(&event.keystroke, window, cx));
+                }
+            }))
+            .child(self.sidebar.clone())
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_w(px(0.))
-                    .child(title_bar(title))
-                    .child(self.card(cx)),
+                    .child(title_bar(Self::title(&place, cx)))
+                    .children(self.banners(cx))
+                    .child(shown),
             )
-            .child(window::counts_input())
+            .children(over)
+            .child(app_window::counts_input())
     }
 }

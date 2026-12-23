@@ -2,9 +2,11 @@
 //! nothing yet.
 use super::{
     browser::{Live, Opening, Told},
+    journal,
     pool::Pool,
 };
 use crate::{
+    chat::{Find, FindNext, FindPrevious},
     look::{self, HasLook, appearance},
     pictures::Picture,
     window::{ReloadWindow, ZoomIn, ZoomOut, ZoomReset},
@@ -17,6 +19,8 @@ use gpui_kit::{
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
+    ffi::OsStr,
+    fmt::Display,
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -50,13 +54,24 @@ pub enum Content {
         values: Value,
         shell: String,
     },
-    /// A 3D model. In a chat the wheel zooms it only while it has the keyboard.
+    /// A 3D model. In a chat the wheel zooms it only while the reader works with its card
+    /// (`WebPage::change`).
     Model {
         name: String,
         format: String,
         url: String,
         lighting: String,
         chat: bool,
+        #[serde(flatten)]
+        left: Left,
+    },
+    /// Pictures of a 3D model from around it, `side` pixels each way, which it tells and never shows
+    /// (unseen.rs).
+    Views {
+        format: String,
+        url: String,
+        count: usize,
+        side: u32,
     },
     /// A video in the browser's own player, from `time` on.
     Video {
@@ -72,6 +87,21 @@ pub enum Content {
     },
 }
 
+/// Where the reader left a 3D model, for one that opens again to go on from there.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Left {
+    /// `CameraView` in src/lib/model-scene.ts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camera: Option<Value>,
+    /// Which of its animations, and whether it plays: as the system asks until someone says.
+    pub clip: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub playing: Option<bool>,
+    /// How far that animation had run, in seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<f64>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Named {
     pub id: String,
@@ -84,6 +114,19 @@ pub struct Site {
     pub url: String,
     /// The folder that keeps the profile, with the sign-in in it.
     pub profile: PathBuf,
+}
+
+impl Site {
+    /// Whose session its profile keeps.
+    pub fn account(&self) -> &str {
+        let folder = self.profile.file_name();
+        folder.and_then(OsStr::to_str).unwrap_or_default()
+    }
+
+    /// What its address calls it.
+    pub fn name(&self) -> &str {
+        self.url.rsplit('/').next().unwrap_or_default()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -108,7 +151,8 @@ pub enum PageEvent {
     Scrolled(Vec<Value>),
     /// A call of a screen's, answered with `WebPage::answer`.
     Screen(Value),
-    /// How a model's or a player's page stands.
+    /// How a model's or a player's page stands, where the reader moved a model's camera, or that
+    /// Escape was pressed in either.
     Status(Value),
     /// A turn of the wheel the page left, in the window's pixels.
     WheelLeft { x: Pixels, y: Pixels },
@@ -153,7 +197,11 @@ pub struct WebPage {
     pictured: bool,
     /// How high a visual is, once its page has told.
     height: Option<f32>,
-    laid_out: bool,
+    /// How many elements lay it out: two in the frame it goes from one place to another, where it
+    /// goes on showing.
+    places: usize,
+    /// The window those are in.
+    laid_in: Option<AnyWindowHandle>,
     on_screen: bool,
     /// When it last came on screen or left it.
     seen: Instant,
@@ -177,7 +225,9 @@ impl EventEmitter<PageEvent> for WebPage {}
 impl WebPage {
     pub fn new(source: Source, cx: &mut App) -> Entity<Self> {
         let seen = cx.background_executor().now();
-        let entry = cx.focus_handle().tab_stop(true);
+        // The window has the controls of a sound: its page shows nothing.
+        let shows = !matches!(source, Source::App(Content::Audio { .. }));
+        let entry = cx.focus_handle().tab_stop(shows);
         let page = cx.new(|cx| {
             cx.on_release(|page: &mut Self, cx| page.let_go(cx))
                 .detach();
@@ -192,7 +242,8 @@ impl WebPage {
                 covered: false,
                 pictured: false,
                 height: None,
-                laid_out: false,
+                places: 0,
+                laid_in: None,
                 on_screen: false,
                 seen,
                 touched: false,
@@ -220,6 +271,13 @@ impl WebPage {
     /// How high a visual is, in the window's pixels.
     pub fn height(&self) -> Pixels {
         px(self.height.unwrap_or(HEIGHT))
+    }
+
+    /// Writes down what a site's page did, for whoever looks for why it stayed empty.
+    fn note(&self, what: impl Display) {
+        if let Source::Site(site) = &self.source {
+            journal::note(site, what);
+        }
     }
 
     /// Whether a live view stands behind it.
@@ -284,6 +342,41 @@ impl WebPage {
         }
     }
 
+    /// Changes how a model shows, and has it start so once it opens again: `lighting`, `clip`,
+    /// `playing`, `camera` or `engaged`, as native/web/src/app.ts names them.
+    pub fn change(&mut self, message: &Value) {
+        if let Source::App(Content::Model {
+            lighting,
+            chat,
+            left,
+            ..
+        }) = &mut self.source
+        {
+            match message["type"].as_str().unwrap_or_default() {
+                "lighting" => {
+                    lighting.clear();
+                    lighting.push_str(message["lighting"].as_str().unwrap_or_default());
+                }
+                "clip" => {
+                    left.clip = message["clip"].as_u64().unwrap_or_default() as usize;
+                    left.time = None;
+                }
+                "playing" => left.playing = message["playing"].as_bool(),
+                "camera" => left.camera = Some(message["camera"].clone()),
+                "engaged" => *chat = message["engaged"] != true,
+                _ => {}
+            }
+        }
+        self.send(message);
+    }
+
+    /// Has a screen's page find `values` as those it keeps, where it opens again by itself.
+    pub fn keep_values(&mut self, kept: Value) {
+        if let Source::App(Content::Screen { values, .. }) = &mut self.source {
+            *values = kept;
+        }
+    }
+
     /// Answers a call of its screen's.
     pub fn answer(&self, id: &Value, result: Result<Value, String>) {
         let mut answer = json!({ "type": "answer", "id": id, "ok": result.is_ok() });
@@ -294,8 +387,14 @@ impl WebPage {
         self.send(&answer);
     }
 
-    /// Loads it again from the start.
+    /// Loads it again from the start. A site's page stays until it has come again, as in a browser.
     pub fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.source, Source::Site(_))
+            && self.phase == Phase::Shown
+            && let Some(live) = &self.live
+        {
+            return live.load_again();
+        }
         self.close(cx);
         self.let_go_of_still(cx);
         self.phase = Phase::Closed;
@@ -305,16 +404,31 @@ impl WebPage {
         cx.notify();
     }
 
-    /// An element lays it out, or none does any more.
-    pub(super) fn lay_out(&mut self, laid_out: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.laid_out = laid_out;
-        if laid_out {
-            self.draw_still(cx);
-        } else {
-            self.place(false, window, cx);
-            if let Some(picture) = self.still.as_mut().and_then(|still| still.picture.take()) {
-                picture.let_go(cx);
-            }
+    /// An element of `window` lays it out.
+    fn come(&mut self, window: AnyWindowHandle, cx: &mut Context<Self>) {
+        if self
+            .laid_in
+            .replace(window)
+            .is_some_and(|last| last != window)
+        {
+            // The window that showed it is gone, with what of it was there, and told nothing of it.
+            self.places = 0;
+            self.on_screen = false;
+            self.settling = None;
+            self.close(cx);
+        }
+        self.places += 1;
+    }
+
+    /// An element that laid it out went.
+    fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.places -= 1;
+        if self.places > 0 {
+            return;
+        }
+        self.place(false, window, cx);
+        if let Some(picture) = self.still.as_mut().and_then(|still| still.picture.take()) {
+            picture.let_go(cx);
         }
     }
 
@@ -324,6 +438,10 @@ impl WebPage {
             return;
         }
         self.on_screen = on_screen;
+        self.note(match on_screen {
+            true => "on screen",
+            false => "out of sight",
+        });
         self.seen = cx.background_executor().now();
         if on_screen {
             if let Some(live) = &self.live {
@@ -349,6 +467,10 @@ impl WebPage {
     /// Lets a live view nobody sees rest, once its picture was taken, which stands for it until it
     /// shows again.
     fn rest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A model says where it is, to go on from there should another page take its view.
+        if matches!(self.source, Source::App(Content::Model { .. })) {
+            self.send(&json!({ "type": "leaves" }));
+        }
         self.take_still(window, cx, |page, _, _| {
             if !page.on_screen
                 && !page.playing
@@ -360,6 +482,9 @@ impl WebPage {
     }
 
     fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if Pool::is_idle(cx) {
+            return;
+        }
         let (told, mut heard) = mpsc::unbounded();
         self.scale = window.scale_factor();
         let opening = Opening {
@@ -388,6 +513,9 @@ impl WebPage {
                 view.reserve_action::<ZoomIn>();
                 view.reserve_action::<ZoomOut>();
                 view.reserve_action::<ZoomReset>();
+                view.reserve_action::<Find>();
+                view.reserve_action::<FindNext>();
+                view.reserve_action::<FindPrevious>();
                 self.view = Some(view);
                 self.live = Some(live);
                 self.window = Some(window.window_handle());
@@ -421,7 +549,7 @@ impl WebPage {
     }
 
     /// Lets the live view go. What it last showed stays, as a still.
-    pub(super) fn close(&mut self, cx: &mut Context<Self>) {
+    pub fn close(&mut self, cx: &mut Context<Self>) {
         self.let_go(cx);
         self.covered = false;
         self.touched = false;
@@ -433,9 +561,11 @@ impl WebPage {
     }
 
     fn fail(&mut self, reason: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let reason = reason.into();
+        self.note(format_args!("the panel says {reason:?}"));
         self.live = None;
         self.close(cx);
-        self.phase = Phase::Failed(reason.into());
+        self.phase = Phase::Failed(reason);
         Pool::balance(cx);
     }
 
@@ -513,7 +643,19 @@ impl WebPage {
                 }
                 cx.emit(PageEvent::Status(said.clone()));
             }
-            "model" => cx.emit(PageEvent::Status(said.clone())),
+            "camera" => {
+                if let Source::App(Content::Model { left, .. }) = &mut self.source {
+                    left.camera = Some(said["camera"].clone());
+                }
+                cx.emit(PageEvent::Status(said.clone()));
+            }
+            "left" => {
+                if let Source::App(Content::Model { left, .. }) = &mut self.source {
+                    left.camera = Some(said["camera"].clone());
+                    left.time = said["time"].as_f64();
+                }
+            }
+            "model" | "escape" => cx.emit(PageEvent::Status(said.clone())),
             _ => {}
         }
     }
@@ -565,6 +707,7 @@ impl WebPage {
     pub(super) fn look_behind(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.is_blurred(window) {
             if std::mem::take(&mut self.covered) {
+                self.note("no longer covered");
                 self.let_go_of_still(cx);
                 cx.notify();
             }
@@ -575,6 +718,9 @@ impl WebPage {
         }
         self.take_still(window, cx, |page, window, cx| {
             page.covered = page.live.is_some() && page.is_blurred(window);
+            if page.covered {
+                page.note("covered: its picture stands for it");
+            }
             if !page.covered && page.on_screen {
                 page.let_go_of_still(cx);
             }
@@ -657,7 +803,7 @@ impl WebPage {
                 .await;
             let _ = page.update(cx, |page, cx| {
                 if let Some(still) = &mut page.still
-                    && page.laid_out
+                    && page.places > 0
                     && Arc::ptr_eq(&still.file, &file)
                 {
                     still.picture = picture;
@@ -700,12 +846,14 @@ impl Place {
         let entry = page.read(cx).entry().clone();
         let entered = page.downgrade();
         let left = page.downgrade();
+        let here = window.window_handle();
+        page.update(cx, |page, cx| page.come(here, cx));
         let laid_out = page.clone();
-        window.defer(cx, move |window, cx| {
-            laid_out.update(cx, |page, cx| page.lay_out(true, window, cx));
+        window.defer(cx, move |_, cx| {
+            laid_out.update(cx, |page, cx| page.draw_still(cx));
         });
         cx.on_release_in(window, move |_, window, cx| {
-            let _ = left.update(cx, |page, cx| page.lay_out(false, window, cx));
+            let _ = left.update(cx, |page, cx| page.leave(window, cx));
         })
         .detach();
         let moved = page.downgrade();
@@ -725,7 +873,7 @@ impl Place {
 }
 
 /// The look its own page works out what it shows from (native/web/src/app.ts).
-fn look_of(surface: Hsla, cx: &App) -> Value {
+pub(super) fn look_of(surface: Hsla, cx: &App) -> Value {
     let color = Rgba::from(surface);
     let [r, g, b] = [color.r, color.g, color.b].map(|value| (value * 255.).round());
     json!({

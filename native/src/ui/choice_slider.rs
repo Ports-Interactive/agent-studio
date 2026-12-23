@@ -22,6 +22,8 @@ const SPACING: f32 = 48.;
 /// What the popover's padding and border, the slider's own sides and the thumb take.
 const FRAME: f32 = 54. + THUMB;
 const TRACK: f32 = 28.;
+/// How far below it the names begin.
+const NAMES: f32 = 2.;
 /// How long a drag rests on a choice apart before it is chosen.
 const REST: Duration = Duration::from_millis(500);
 
@@ -128,6 +130,17 @@ fn name_places(widths: &[f32], track: f32, scale: f32) -> (Vec<(f32, usize)>, us
         .map(|(at, left)| (left, at % lines))
         .collect();
     (places, lines)
+}
+
+/// The name at `x` and `y` of the names' lines, each `high`, which stand as `name_places` has it.
+fn name_at(widths: &[f32], (x, y): (f32, f32), track: f32, high: f32, scale: f32) -> Option<usize> {
+    let (places, _) = name_places(widths, track, scale);
+    let stand = widths.iter().zip(places);
+    let mut stand = stand.map(|(width, (left, line))| {
+        let top = line as f32 * high;
+        (left..left + width).contains(&x) && (top..top + high).contains(&y)
+    });
+    stand.position(|is_there| is_there)
 }
 
 fn named(name: &SharedString, color: Hsla, look: &Tokens, window: &Window) -> ShapedLine {
@@ -317,6 +330,7 @@ impl RenderOnce for ChoiceSlider {
             .w_full()
             .h(px(TRACK))
         };
+        let standing = widths.clone();
         let labels = canvas(
             |_, _, _| {},
             move |bounds, _, window, cx| {
@@ -328,7 +342,7 @@ impl RenderOnce for ChoiceSlider {
             },
         )
         .w_full()
-        .mt(px(2.))
+        .mt(px(NAMES))
         .h(name_height * lines as f32);
 
         let follows = {
@@ -401,9 +415,13 @@ impl RenderOnce for ChoiceSlider {
                 focus.focus(window, cx);
                 drag.update(cx, |drag, _| drag.pressed = Some(event.position.x));
                 let area = *area.borrow();
-                let x = (event.position.x - area.left()).as_f32();
-                let along = along(x, area.size.width.as_f32());
-                choose((along * stops as f32).round() as usize, window, cx);
+                let (x, wide) = (event.position.x - area.left(), area.size.width.as_f32());
+                let below = event.position.y - area.bottom() - px(NAMES);
+                let at = (x.as_f32(), below.as_f32());
+                // The outer names reach further than halfway to the next stop.
+                let named = name_at(&standing, at, wide, name_height.as_f32(), scale);
+                let nearest = || (along(at.0, wide) * stops as f32).round() as usize;
+                choose(named.unwrap_or_else(nearest), window, cx);
             }
         };
         let keys = {

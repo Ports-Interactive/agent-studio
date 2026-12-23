@@ -139,8 +139,13 @@ export type ModelViewer = {
   reset(): void;
   /** Where the camera is, or was when the scene was last kept; unknown before it is built. */
   view(): CameraView | undefined;
-  /** Takes another scene's view now, or when this stage builds its scene. */
-  setView(view: CameraView): void;
+  /**
+   * Takes another scene's view now, or when this stage builds its scene, whose animation then begins
+   * at `time` where that is told.
+   */
+  setView(view: CameraView, time?: number): void;
+  /** Where the camera and the animation are, or were when the scene was last kept. */
+  state(): SceneState | undefined;
   retry(): void;
   /** A suspended stage keeps no scene, as the inline one while the expanded view is open. */
   suspend(suspended: boolean): void;
@@ -331,10 +336,11 @@ export function createModelViewer(
     reset: () => scene?.reset(),
     view: () =>
       scene?.view() ?? (saved ? { position: saved.position, target: saved.target } : undefined),
-    setView(view) {
+    state: () => scene?.state() ?? saved,
+    setView(view, time) {
       if (scene) return scene.setView(view);
       // Kept with the animation time it had, for a scene built from it later.
-      saved = { ...view, time: saved?.time ?? 0 };
+      saved = { ...view, time: time ?? saved?.time ?? 0 };
       waiting = view;
     },
     retry() {

@@ -1,6 +1,6 @@
 //! ConversationContextMenu.svelte: actions that open at the pointer or a button, and Esc, a press
 //! elsewhere or a choice closes.
-use super::{Held, TextStyles, Touchable, faded, icon, measure, name_of, part};
+use super::{Held, Hinted, TextStyles, Touchable, faded, icon, layered, measure, name_of, part};
 use crate::{
     look::HasLook,
     motion::{entering, fading},
@@ -23,6 +23,8 @@ pub struct Item {
     pub icon: &'static str,
     pub danger: bool,
     pub disabled: bool,
+    /// Said on hover: what choosing it does, or why it cannot be chosen.
+    pub hint: Option<SharedString>,
     act: Act,
 }
 
@@ -39,6 +41,7 @@ impl Item {
             icon,
             danger: false,
             disabled: false,
+            hint: None,
             act: Rc::new(act),
         }
     }
@@ -51,6 +54,11 @@ impl Item {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
         self
     }
 }
@@ -119,8 +127,19 @@ pub fn menu(
     }
 }
 
+/// Where a pointer at `at` opens a menu: a page is told of whole pixels alone.
+pub fn pointed(at: Point<Pixels>) -> Point<Pixels> {
+    at.map(|at| at.floor())
+}
+
+/// Whether a menu was asked for from the keyboard.
+pub fn asks_menu(event: &KeyDownEvent) -> bool {
+    let key = &event.keystroke;
+    key.key == "menu" || (key.key == "f10" && key.modifiers.shift)
+}
+
 /// The item a key moves to from `at`, past those that cannot be used.
-fn stepped(key: &str, at: Option<usize>, usable: &[bool]) -> Option<usize> {
+pub fn stepped(key: &str, at: Option<usize>, usable: &[bool]) -> Option<usize> {
     let count = usable.len();
     let around = |from: usize, step: usize| {
         (0..count)
@@ -189,6 +208,7 @@ impl RenderOnce for MenuView {
                     .touches(&held.touch)
                     .role(Role::MenuItem)
                     .aria_label(item.name.clone())
+                    .when_some(item.hint.clone(), |row, hint| row.hint(hint))
                     .relative()
                     .flex()
                     .items_center()
@@ -201,6 +221,8 @@ impl RenderOnce for MenuView {
                     .bg(background)
                     .text_color(color)
                     .sized(look.text_base, &look)
+                    // As `.danger` has every button that destroys something.
+                    .when(item.danger, |row| row.leading(1.3))
                     .whitespace_nowrap()
                     .child(icon(item.icon, 15.).color(glyph))
                     .child(item.name.clone())
@@ -267,16 +289,18 @@ impl RenderOnce for MenuView {
             .text_color(look.text)
             .children(rows);
         let shown = entering(&self.id, look.duration_fast, window, cx);
-        at_point(
+        placed_at(
             self.id,
             at,
-            faded(panel, shown).reaching(px(120.)).into_any_element(),
+            faded(layered(panel), shown)
+                .reaching(px(120.))
+                .into_any_element(),
         )
     }
 }
 
 /// `panel` over everything with its corner at `at`, kept 8px within the window.
-fn at_point(id: ElementId, at: Point<Pixels>, panel: AnyElement) -> impl IntoElement {
+pub fn placed_at(id: ElementId, at: Point<Pixels>, panel: AnyElement) -> impl IntoElement {
     let mut panel = Some(panel);
     canvas(
         move |_, window, cx| {

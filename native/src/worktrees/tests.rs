@@ -1,0 +1,605 @@
+//! What a user does with branches and worktrees, over an app a test plays: the checks of 1.x's
+//! tests/worktrees.spec.ts that are the window's own.
+use super::*;
+use crate::{
+    model::{HasModel, Mention, Model, Place, Start, staged::Staged},
+    testing::{click, focused, keys, place, settle, stage},
+    ui::Button,
+};
+use gpui_kit::{
+    AnyView, Modifiers, ParentElement, TestAppContext, VisualTestContext, div, point,
+    prelude::FluentBuilder, px,
+};
+use serde_json::{Value, json};
+use std::{cell::RefCell, rc::Rc};
+
+const STUDIO: &str = r"C:\Projects\studio";
+
+fn repository() -> Value {
+    json!({
+        "repository": true, "current": "main", "default": "main",
+        "branches": [
+            { "name": "feature/search", "remote": "origin" },
+            { "name": "develop" },
+            { "name": "fix-login", "worktree": r"C:\Projects\studio-login" },
+            { "name": "main" },
+        ],
+    })
+}
+
+/// A chat in `path`, with the worktree of the id given.
+fn chat(id: &str, path: &str, worktree: Option<&str>, running: bool) -> Value {
+    let status = if running { "running" } else { "complete" };
+    let mut chat = json!({
+        "id": id, "title": format!("Chat {id}"),
+        "location": { "computerId": "pc", "environmentId": "win", "path": path },
+        "settings": { "provider": "claude", "model": "opus", "reasoning": "", "instructions": "",
+            "connectionId": "c1" },
+        "messages": [
+            { "id": format!("{id}-1"), "role": "user", "blocks": [], "status": "complete" },
+            { "id": format!("{id}-2"), "role": "assistant", "blocks": [], "status": status,
+                "runId": format!("{id}-run"),
+                "usage": { "contextInput": 250000, "cache": { "at": "", "ttl": 3600 } } },
+        ],
+    });
+    if let Some(worktree) = worktree {
+        chat["worktree"] = json!({ "id": worktree, "folder": STUDIO,
+            "branch": format!("agent-studio/{worktree}"), "base": "main" });
+    }
+    chat
+}
+
+/// A window that holds the composer's tool, what it prepares and what lies over it, with a control
+/// after them.
+struct Opened<'a> {
+    staged: Staged,
+    cx: &'a mut VisualTestContext,
+}
+
+fn open(chats: Vec<Value>, cx: &mut TestAppContext) -> Opened<'_> {
+    let status = json!({ "installed": true, "auth": "ready" });
+    let workspace = json!({
+        "installation": { "id": "win", "computerId": "pc", "name": "Desktop", "platform": "windows" },
+        "fleet": {
+            "computers": [{ "id": "pc", "name": "Desktop" }],
+            "environments": [
+                { "id": "win", "computerId": "pc", "name": "Windows", "platform": "windows" },
+            ],
+            "accounts": [
+                { "id": "a1", "name": "Personal", "provider": "claude", "purpose": "personal" },
+            ],
+            "connections": [
+                { "id": "c1", "environmentId": "win", "accountId": "a1", "profile": "existing" },
+            ],
+        },
+        "preferences": {
+            "lastProvider": "claude",
+            "recentLocations": [{ "computerId": "pc", "environmentId": "win", "path": STUDIO }],
+        },
+        "conversations": chats,
+        "accounts": { "statuses": { "c1": status } },
+    });
+    let staged = cx.update(|cx| {
+        let staged = Model::stage(workspace, 0, cx);
+        staged.answers("release_conversation", |_| Ok(Value::Null));
+        cx.model()
+            .next
+            .clone()
+            .update(cx, |next, cx| next.start(Start::default(), cx));
+        staged
+    });
+    answers(&staged, json!({}));
+    let (_, cx) = stage(cx, |window, cx| {
+        let over: Vec<AnyView> = {
+            let over = cx.model().nav.read(cx).over();
+            over.map(|(_, view)| view.clone()).collect()
+        };
+        div()
+            .pt(px(400.))
+            .children(tool(window, cx))
+            .children(notice(window, cx))
+            .child(Button::new("after", "After"))
+            .when(!over.is_empty(), |this| this.children(over))
+            .into_any_element()
+    });
+    Opened { staged, cx }
+}
+
+/// Answers requests about repositories as usual, but for those \`given\` names, whose answer is an
+/// error where it is text.
+fn answers(staged: &Staged, given: Value) {
+    staged.answers("manage_repository", move |asked| {
+        let request = &asked["request"];
+        let op = request["op"].as_str().unwrap_or_default();
+        let changes = request["changes"].as_str().unwrap_or_default();
+        let known = [format!("{op} {changes}"), op.to_owned()];
+        if let Some(given) = known.iter().find_map(|name| given.get(name.trim())) {
+            return match given.as_str() {
+                Some(error) => Err(error.to_owned()),
+                None => Ok(given.clone()),
+            };
+        }
+        Ok(match op {
+            "branches" => repository(),
+            "create" => {
+                let name = request["name"].as_str().unwrap();
+                json!({ "path": format!(r"C:\data\{name}-1a2b3c"),
+                    "branch": format!("agent-studio/{name}-1a2b3c"), "base": request["branch"] })
+            }
+            "switch" => json!({ "result": "done" }),
+            "inspect" => json!({ "files": 0, "commits": 0, "kept": false }),
+            _ => Value::Null,
+        })
+    });
+}
+
+type Told = Rc<RefCell<Option<Result<Option<Prepared>, String>>>>;
+
+impl Opened<'_> {
+    /// What was asked about repositories so far with this `op`.
+    fn calls(&self, op: &str) -> Vec<Value> {
+        let asked = self.staged.asked("manage_repository").into_iter();
+        let requests = asked.map(|asked| asked["request"].clone());
+        requests.filter(|request| request["op"] == op).collect()
+    }
+
+    /// Asks for the start of the new chat, as its message `text` is sent.
+    fn prepares(&mut self, text: &str) -> Told {
+        let told = Told::default();
+        let tell = told.clone();
+        self.cx.update(|_, cx| {
+            let prepared = prepare(text, cx);
+            cx.spawn(async move |_| *tell.borrow_mut() = Some(prepared.await))
+                .detach();
+        });
+        settle(self.cx);
+        told
+    }
+
+    fn scratch(&mut self) -> crate::model::Scratch {
+        let scratch = self
+            .cx
+            .update(|_, cx| cx.model().next.read(cx).scratch().cloned());
+        scratch.expect("a new chat is written")
+    }
+
+    fn shows(&mut self, name: &str) -> bool {
+        place(name, self.cx).is_some()
+    }
+
+    fn click(&mut self, name: &str) {
+        click(name, self.cx);
+    }
+
+    /// Presses the far end of the row Worktree stands in, below the branches.
+    fn click_worktree(&mut self) {
+        let list = place("branch/popover", self.cx).expect("the branches are open");
+        let at = list.bottom_right() - point(px(30.), px(20.));
+        self.cx.simulate_mouse_move(at, None, Modifiers::default());
+        self.cx.simulate_click(at, Modifiers::default());
+        settle(self.cx);
+    }
+
+    fn keys(&mut self, pressed: &str) {
+        keys(pressed, self.cx);
+    }
+
+    fn changes(&mut self, change: impl FnOnce(&mut crate::model::Scratch)) {
+        let id = self.scratch().id;
+        self.cx.update(|_, cx| {
+            let next = cx.model().next.clone();
+            next.update(cx, |next, cx| next.change_scratch(&id, change, cx));
+        });
+        settle(self.cx);
+    }
+
+    fn notice(&mut self) -> Option<String> {
+        let told = self
+            .cx
+            .update(|_, cx| cx.model().nav.read(cx).notice().cloned());
+        told.map(|told| told.to_string())
+    }
+}
+
+/// What a start answered: where, or none for one given up.
+#[track_caller]
+fn answered(told: &Told) -> Result<Option<Prepared>, String> {
+    told.borrow_mut().take().expect("it answered")
+}
+
+#[gpui_kit::test]
+fn a_new_chat_starts_in_a_worktree_made_from_the_branch_chosen(cx: &mut TestAppContext) {
+    let mut app = open(vec![], cx);
+    // Sent as it is, it starts in its folder and asks nothing of its repository.
+    let plain = answered(&app.prepares("Hello")).unwrap().unwrap();
+    assert_eq!((&plain.id, &*plain.location.path), (&None, STUDIO));
+    assert_eq!(plain.worktree, None);
+
+    // Worktree sits below the branches, and leaves them open.
+    app.click("branch");
+    app.click_worktree();
+    assert!(app.shows("branch/popover"));
+    assert_eq!(app.scratch().worktree, Some(true));
+    app.click("branch/options/develop");
+    assert!(!app.shows("branch/popover"));
+    assert_eq!(app.scratch().branch.as_deref(), Some("develop"));
+    assert!(app.calls("create").is_empty() && app.calls("switch").is_empty());
+
+    let start = answered(&app.prepares("Fix the login page, please!"));
+    let start = start.unwrap().unwrap();
+    let made = app.calls("create");
+    let id = start.id.clone().unwrap();
+    assert_eq!(
+        made,
+        [
+            json!({ "op": "create", "id": id, "path": STUDIO, "branch": "develop",
+            "name": "fix-the-login-page-please" })
+        ]
+    );
+    let path = r"C:\data\fix-the-login-page-please-1a2b3c";
+    assert_eq!(start.location.path, path);
+    let worktree = start.worktree.unwrap();
+    assert_eq!(worktree.id, Some(id));
+    assert_eq!(
+        (&*worktree.folder, &*worktree.base.unwrap()),
+        (STUDIO, "develop")
+    );
+    assert_eq!(
+        worktree.branch,
+        "agent-studio/fix-the-login-page-please-1a2b3c"
+    );
+
+    // The next new chat in that folder starts from its own branch again, in a worktree as last
+    // chosen there.
+    app.cx.update(|_, cx| {
+        let next = cx.model().next.clone();
+        next.update(cx, |next, cx| next.start(Start::default(), cx));
+    });
+    settle(app.cx);
+    assert_eq!(app.scratch().worktree, None);
+    let start = answered(&app.prepares("Again")).unwrap().unwrap();
+    assert!(start.worktree.is_some());
+    assert_eq!(app.calls("create")[1].get("branch"), None);
+    // Another folder has choices of its own.
+    app.cx.update(|_, cx| {
+        let folders = cx.model().workspace.read(cx);
+        let folders = folders.settings().preferences.worktree_folders.clone();
+        assert_eq!(folders.unwrap(), [r"pc/win/win/C:\Projects\studio"]);
+    });
+}
+
+#[gpui_kit::test]
+fn a_folder_is_put_on_another_branch_with_its_changes_stashed_or_not(cx: &mut TestAppContext) {
+    let mut app = open(vec![], cx);
+    let in_the_way = json!({ "result": "changes", "files": 2, "additions": 14, "deletions": 3 });
+    answers(
+        &app.staged,
+        json!({ "switch": in_the_way, "switch stash": { "result": "done" } }),
+    );
+    app.click("branch");
+    app.click("branch/options/develop");
+    let told = app.prepares("Look around");
+    assert!(app.shows("switch-branch") && told.borrow().is_none());
+    // Giving up starts nothing.
+    app.click("cancel");
+    assert!(!app.shows("switch-branch"));
+    assert_eq!(answered(&told), Ok(None));
+    assert_eq!(app.scratch().branch.as_deref(), Some("develop"));
+
+    // Discarding is confirmed once more.
+    let told = app.prepares("Look around");
+    app.click("discards");
+    assert!(app.shows("discard") && !app.shows("stash"));
+    app.click("back");
+    app.click("stash");
+    assert!(!app.shows("switch-branch"));
+    let start = answered(&told).unwrap().unwrap();
+    assert_eq!((&*start.location.path, start.worktree), (STUDIO, None));
+    let handled: Vec<Value> = app
+        .calls("switch")
+        .iter()
+        .map(|call| call["changes"].clone())
+        .collect();
+    assert_eq!(handled, [Value::Null, Value::Null, json!("stash")]);
+}
+
+#[gpui_kit::test]
+fn chats_replying_in_the_folder_are_named_before_its_branch_changes(cx: &mut TestAppContext) {
+    let mut app = open(vec![chat("busy", STUDIO, None, true)], cx);
+    app.changes(|scratch| scratch.branch = Some("develop".into()));
+    let told = app.prepares("Work there");
+    assert!(app.shows("switch") && app.calls("switch").is_empty());
+    // What the folder holds is learned as it is switched.
+    let in_the_way = json!({ "result": "changes", "files": 1, "additions": 1, "deletions": 0 });
+    let refused = "Git: cannot lock the index";
+    answers(
+        &app.staged,
+        json!({ "switch": in_the_way, "switch commit": refused }),
+    );
+    app.click("switch");
+    app.click("commit");
+    assert!(app.shows("commit") && told.borrow().is_none());
+    answers(&app.staged, json!({}));
+    app.click("commit");
+    assert_eq!(answered(&told).unwrap().unwrap().location.path, STUDIO);
+}
+
+#[gpui_kit::test]
+fn a_branch_another_worktree_has_is_worked_on_there(cx: &mut TestAppContext) {
+    let mut app = open(vec![chat("busy", STUDIO, None, true)], cx);
+    let there = r"C:\Projects\studio-login";
+    answers(
+        &app.staged,
+        json!({ "switch": { "result": "elsewhere", "path": there } }),
+    );
+    app.changes(|scratch| scratch.branch = Some("fix-login".into()));
+    // The folder stays as it is, so who replies there is not asked about.
+    let start = answered(&app.prepares("Go on with it")).unwrap().unwrap();
+    assert_eq!(start.location.path, there);
+    let worktree = start.worktree.unwrap();
+    // It is the user's own, which deleting the chat leaves alone.
+    assert_eq!((worktree.id, worktree.base), (None, None));
+    assert_eq!(
+        (&*worktree.folder, &*worktree.branch),
+        (STUDIO, "fix-login")
+    );
+}
+
+#[gpui_kit::test]
+fn a_start_that_fails_says_why_and_one_given_up_leaves_nothing(cx: &mut TestAppContext) {
+    let mut app = open(vec![], cx);
+    app.changes(|scratch| scratch.worktree = Some(true));
+    answers(
+        &app.staged,
+        json!({ "create": "Git: no space left on device" }),
+    );
+    let told = app.prepares("Fix the parser");
+    assert_eq!(answered(&told), Err("Git: no space left on device".into()));
+
+    // While it is made the message waits, and Cancel takes it back at once.
+    answers(&app.staged, json!({}));
+    app.staged.holds("manage_repository");
+    let told = app.prepares("Fix the parser");
+    let preparing = app.cx.update(|_, cx| preparing(cx)).unwrap();
+    assert_eq!(&*preparing.status, "Making the worktree…");
+    assert!(preparing.can_stop);
+    app.click("branch");
+    assert!(!app.shows("branch/popover"), "its branch no longer changes");
+    app.click("stop-start");
+    assert_eq!(answered(&told), Ok(None));
+    assert_eq!(app.cx.update(|_, cx| super::preparing(cx)), None);
+    assert!(app.calls("remove").is_empty());
+    app.staged.lets_go("manage_repository");
+    settle(app.cx);
+    // What was made meanwhile goes.
+    let given_up = app.calls("create")[1]["id"].clone();
+    assert_eq!(
+        app.calls("remove"),
+        [json!({ "op": "remove", "id": given_up, "discard": true, "forget": true })]
+    );
+}
+
+#[gpui_kit::test]
+fn a_new_chat_discarded_while_it_is_prepared_starts_nothing(cx: &mut TestAppContext) {
+    let mut app = open(vec![], cx);
+    app.changes(|scratch| {
+        scratch.worktree = Some(true);
+        scratch.filled = true;
+    });
+    app.staged.holds("manage_repository");
+    let told = app.prepares("Second chat");
+    let id = app.scratch().id;
+    // Its user goes to another new chat meanwhile, where nothing is being prepared.
+    app.cx.update(|_, cx| {
+        let next = cx.model().next.clone();
+        next.update(cx, |next, cx| next.start(Start::default(), cx));
+    });
+    settle(app.cx);
+    assert!(app.cx.update(|_, cx| preparing(cx)).is_none() && told.borrow().is_none());
+    app.cx.update(|_, cx| {
+        let next = cx.model().next.clone();
+        next.update(cx, |next, cx| next.drop_scratch(&id, cx));
+    });
+    settle(app.cx);
+    assert_eq!(answered(&told), Ok(None));
+    app.staged.lets_go("manage_repository");
+    settle(app.cx);
+    assert_eq!(app.calls("remove").len(), 1);
+}
+
+#[gpui_kit::test]
+fn only_a_new_chat_in_a_git_repository_has_them(cx: &mut TestAppContext) {
+    let mut app = open(
+        vec![chat("apart", r"C:\data\fix-1a2b3c", Some("w1"), false)],
+        cx,
+    );
+    assert!(app.shows("branch"));
+    // The folder stopped being one, which coming back to the window shows.
+    answers(
+        &app.staged,
+        json!({ "branches": { "repository": false, "branches": [] } }),
+    );
+    app.cx.deactivate_window();
+    app.cx.update(|window, _| window.activate_window());
+    settle(app.cx);
+    assert!(!app.shows("branch"));
+    answers(&app.staged, json!({}));
+    app.cx.deactivate_window();
+    app.cx.update(|window, _| window.activate_window());
+    settle(app.cx);
+    assert!(app.shows("branch"));
+    // A chat that works in a worktree shows that, and one in no folder nothing.
+    app.cx.update(|_, cx| {
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, cx| nav.go(Place::Chat("apart".into()), cx));
+    });
+    settle(app.cx);
+    assert!(app.shows("worktree") && !app.shows("branch"));
+    app.cx.update(|_, cx| {
+        let next = cx.model().next.clone();
+        next.update(cx, |next, cx| {
+            next.start(
+                Start {
+                    computer: Some("pc".into()),
+                    ..Start::default()
+                },
+                cx,
+            )
+        });
+    });
+    settle(app.cx);
+    assert!(!app.shows("worktree") && !app.shows("branch"));
+}
+
+#[gpui_kit::test]
+fn the_keys_go_through_the_branches_into_worktree_and_on(cx: &mut TestAppContext) {
+    let mut app = open(vec![], cx);
+    app.keys("tab");
+    assert_eq!(focused(app.cx).as_deref(), Some("branch"));
+    app.keys("enter tab");
+    assert_eq!(focused(app.cx).as_deref(), Some("worktree/box"));
+    // Enter leaves it alone, as in a page: only Space sets it.
+    app.keys("enter");
+    assert_eq!(app.scratch().worktree, None);
+    app.keys("space");
+    assert_eq!(app.scratch().worktree, Some(true));
+    assert!(app.shows("branch/popover"));
+    // Back in the field, what is typed finds branches.
+    app.keys("shift-tab");
+    app.cx.simulate_input("dev");
+    settle(app.cx);
+    assert!(app.shows("branch/options/develop") && !app.shows("branch/options/main"));
+    app.keys("tab escape");
+    assert!(!app.shows("branch/popover"));
+    assert_eq!(focused(app.cx).as_deref(), Some("branch"));
+    // Tab from Worktree goes on past the button.
+    app.keys("down tab tab");
+    assert!(!app.shows("branch/popover"));
+    assert_eq!(focused(app.cx).as_deref(), Some("after"));
+}
+
+#[gpui_kit::test]
+fn a_press_on_worktree_leaves_the_field_the_keyboard(cx: &mut TestAppContext) {
+    let mut app = open(vec![], cx);
+    app.click("branch");
+    app.click("worktree/box");
+    app.cx.simulate_input("sea");
+    settle(app.cx);
+    assert!(app.shows("branch/options/feature/search"));
+    assert!(!app.shows("branch/options/main"));
+    app.keys("enter");
+    assert_eq!(app.scratch().branch.as_deref(), Some("feature/search"));
+}
+
+#[gpui_kit::test]
+fn a_worktree_is_removed_while_its_chat_stays(cx: &mut TestAppContext) {
+    let path = r"C:\data\fix-1a2b3c";
+    let chats = vec![
+        chat("mine", path, Some("w1"), false),
+        chat("fork", path, Some("w1"), false),
+        chat("busy", r"C:\data\other-1a2b3c", Some("w2"), true),
+        chat("plain", STUDIO, None, false),
+    ];
+    let mut app = open(chats, cx);
+    let can = app
+        .cx
+        .update(|_, cx| ["mine", "busy", "plain"].map(|chat| removable(chat, cx)));
+    assert_eq!(can, [Some(true), Some(false), None]);
+    let held = json!({ "files": 1, "commits": 2, "kept": true });
+    answers(
+        &app.staged,
+        json!({ "inspect": held, "remove": "Something still uses it." }),
+    );
+    app.cx.update(|_, cx| ask_to_remove(&"mine".into(), cx));
+    settle(app.cx);
+    app.click("remove");
+    assert!(app.shows("remove-worktree"), "it says why it could not");
+    // The CLIs of every chat there were let go of first.
+    let released = app.staged.asked("release_conversation");
+    assert_eq!(released.len(), 2);
+    answers(&app.staged, json!({ "inspect": held }));
+    app.click("remove");
+    assert!(!app.shows("remove-worktree"));
+    let removed = app.calls("remove").pop();
+    assert_eq!(
+        removed,
+        Some(json!({ "op": "remove", "id": "w1", "discard": true, "forget": false }))
+    );
+    // Nothing compacts the idle chats now, which would make the worktree again.
+    let usage = |id: &str| app.staged.chat(id).unwrap()["messages"][1]["usage"].clone();
+    assert_eq!(usage("mine"), json!({ "contextInput": 250000 }));
+    assert_eq!(usage("fork"), json!({ "contextInput": 250000 }));
+    assert!(usage("busy")["cache"].is_object());
+}
+
+#[gpui_kit::test]
+fn the_worktree_of_deleted_chats_goes_with_the_last_of_them(cx: &mut TestAppContext) {
+    let path = r"C:\data\fix-1a2b3c";
+    let chats = vec![
+        chat("mine", path, Some("w1"), false),
+        chat("fork", path, Some("w1"), false),
+        chat("other", r"C:\data\other-1a2b3c", Some("w2"), false),
+        chat("elsewhere", r"C:\data\third-1a2b3c", Some("w3"), false),
+    ];
+    let mut app = open(chats, cx);
+    let remove = |app: &mut Opened, chat: &'static str| {
+        app.cx.update(|_, cx| {
+            let workspace = cx.model().workspace.clone();
+            workspace.update(cx, |workspace, cx| {
+                workspace.remove_chats(&[chat.into()], cx)
+            });
+        });
+        settle(app.cx);
+    };
+    // It stays while another chat works in it, which the question does not name it for.
+    let asked = app.cx.update(|_, cx| held_by("mine", &[], cx).is_some());
+    assert!(!asked);
+    let both = app
+        .cx
+        .update(|_, cx| held_by("mine", &["fork".into()], cx).is_some());
+    assert!(both, "deleted together they take it along");
+    let seen = Held {
+        files: 3,
+        commits: 0,
+        kept: true,
+    };
+    app.cx
+        .update(|_, cx| deleting(&"mine".into(), Some(seen), cx));
+    remove(&mut app, "mine");
+    assert!(app.calls("remove").is_empty());
+    app.cx
+        .update(|_, cx| deleting(&"fork".into(), Some(seen), cx));
+    remove(&mut app, "fork");
+    assert_eq!(
+        app.calls("remove"),
+        [json!({ "op": "remove", "id": "w1", "discard": true, "forget": true })]
+    );
+    // One that came to hold work is kept, and said to be.
+    let refused = "It holds work that is not committed.";
+    answers(&app.staged, json!({ "remove": refused }));
+    app.cx.update(|_, cx| deleting(&"other".into(), None, cx));
+    remove(&mut app, "other");
+    assert_eq!(app.calls("remove")[1]["discard"], false);
+    let told = format!("The worktree of “Chat other” was kept: {refused}");
+    assert_eq!(app.notice(), Some(told));
+    // Nobody was asked about one deleted on another device: it goes only empty, without a word.
+    app.cx.update(|_, cx| {
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, cx| nav.dismiss(cx));
+    });
+    remove(&mut app, "elsewhere");
+    assert_eq!(app.calls("remove")[2]["discard"], false);
+    assert_eq!(app.notice(), None);
+}
+
+#[test]
+fn a_mention_s_file_is_the_worktree_s() {
+    let mention = Mention {
+        kind: "file".into(),
+        name: "other.ts".into(),
+        path: format!(r"{STUDIO}\src\other.ts").into(),
+        token: "@src/other.ts".into(),
+    };
+    let moved = moved_mentions(&[mention], STUDIO, r"C:\data\read-1a2b3c");
+    assert_eq!(moved[0].path, r"C:\data\read-1a2b3c\src\other.ts");
+}

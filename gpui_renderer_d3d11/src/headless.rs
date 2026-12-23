@@ -334,9 +334,11 @@ mod profiler {
 mod tests {
     use super::*;
     use gpui::{
-        BorderStyle, Bounds, ContentMask, Corners, Edges, Hsla, PlatformHeadlessRenderer, Point,
-        Quad,
+        AtlasKey, AtlasTile, BorderStyle, Bounds, ContentMask, Corners, Edges, Hsla,
+        MonochromeSprite, PlatformHeadlessRenderer, Point, Quad, RenderSvgParams, ScaledPixels,
+        SpriteAnimationId, TransformationMatrix,
     };
+    use std::borrow::Cow;
 
     fn device_size(width: i32, height: i32) -> Size<DevicePixels> {
         Size {
@@ -399,6 +401,54 @@ mod tests {
         assert_pixel(&image, 24, 16, RED);
         assert_pixel(&image, 40, 16, BLUE);
         assert_pixel(&image, 56, 16, BLUE);
+        Ok(())
+    }
+
+    /// As an icon of odd size is once it is turned: sampled from between its texels, and at its
+    /// edge from between them and those of the one beside it.
+    #[test]
+    fn a_sprite_shows_nothing_of_what_lies_beside_it_in_the_atlas() -> Result<()> {
+        let mut renderer = D3D11HeadlessRenderer::new()?;
+        let atlas = renderer.sprite_atlas();
+        let size = device_size(16, 16);
+        let tile = |name: String, ink: u8| -> Result<AtlasTile> {
+            let key = AtlasKey::Svg(RenderSvgParams {
+                path: name.into(),
+                size,
+                room: None,
+            });
+            let tile = atlas.get_or_insert_with(key, &mut || {
+                Ok(Some((size, Cow::Owned(vec![ink; 16 * 16]))))
+            })?;
+            Ok(tile.expect("there is room for it"))
+        };
+        for at in 0..4 {
+            tile(format!("before {at}"), 255)?;
+        }
+        let plain = tile("plain".into(), 0)?;
+        for at in 0..4 {
+            tile(format!("after {at}"), 255)?;
+        }
+
+        let white = gpui::white();
+        let mut scene = Scene::default();
+        scene.insert_primitive(MonochromeSprite {
+            order: 0,
+            animation: SpriteAnimationId::STILL_ICON,
+            tile: plain,
+            bounds: solid_quad(4.0, 4.0, 8.0, 8.0, white).bounds,
+            content_mask: solid_quad(0.0, 0.0, 16.0, 16.0, white).content_mask,
+            color: white,
+            transformation: TransformationMatrix::unit().translate(Point {
+                x: ScaledPixels::from(0.5),
+                y: ScaledPixels::from(0.5),
+            }),
+        });
+        scene.finish();
+        let image = renderer.render_scene_to_image(&scene, size)?;
+        for (x, y, pixel) in image.enumerate_pixels() {
+            assert_eq!(pixel.0, BLACK, "at {x}, {y}");
+        }
         Ok(())
     }
 

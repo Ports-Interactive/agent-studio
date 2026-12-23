@@ -288,6 +288,16 @@ float2 to_tile_position(float2 unit_vertex, AtlasTile tile) {
     return (float2(tile.bounds.origin) + unit_vertex * float2(tile.bounds.size)) / atlas_size;
 }
 
+// The middles of a tile's first and last texels. Past them a sample is mixed with the tile beside it,
+// which the edge of a sprite that is turned or scaled would show.
+float4 to_tile_middles(AtlasTile tile) {
+    float2 atlas_size;
+    t_sprite.GetDimensions(atlas_size.x, atlas_size.y);
+    float2 first = float2(tile.bounds.origin) + 0.5;
+    float2 last = float2(tile.bounds.origin) + float2(tile.bounds.size) - 0.5;
+    return float4(first, last) / atlas_size.xyxy;
+}
+
 // Selects corner radius based on quadrant.
 float pick_corner_radius(float2 center_to_point, Corners corner_radii) {
     if (center_to_point.x < 0.) {
@@ -1300,6 +1310,7 @@ struct MonochromeSpriteFragmentInput {
     // How bright the text is, which says how heavy it gets: a channel at a time, and in all.
     nointerpolation float4 ink: TEXCOORD0;
     nointerpolation uint is_text: TEXCOORD1;
+    nointerpolation float4 tile_middles: TEXCOORD2;
     float4 clip_distance: SV_ClipDistance;
 };
 
@@ -1355,12 +1366,14 @@ MonochromeSpriteFragmentInput monochrome_sprite_vertex(uint vertex_id: SV_Vertex
     output.ink = float4(text_brightness_steps(color.rgb), text_brightness(color.rgb));
     // Icons, which name an animation or none to come, are drawn as covered.
     output.is_text = sprite.animation == 0xffffffffu;
+    output.tile_middles = to_tile_middles(sprite.tile);
     output.clip_distance = clip_distance;
     return output;
 }
 
 float4 monochrome_sprite_fragment(MonochromeSpriteFragmentInput input): SV_Target {
-    float coverage = t_sprite.Sample(s_sprite, input.tile_position).r;
+    float2 texel = clamp(input.tile_position, input.tile_middles.xy, input.tile_middles.zw);
+    float coverage = t_sprite.Sample(s_sprite, texel).r;
     if (input.is_text) {
         coverage = text_coverage(coverage.xxx, input.ink.www).x;
     }
@@ -1372,7 +1385,8 @@ MonochromeSpriteFragmentInput subpixel_sprite_vertex(uint vertex_id: SV_VertexID
 }
 
 SubpixelSpriteFragmentOutput subpixel_sprite_fragment(MonochromeSpriteFragmentInput input) {
-    float3 sample = t_sprite.Sample(s_sprite, input.tile_position).rgb;
+    float2 texel = clamp(input.tile_position, input.tile_middles.xy, input.tile_middles.zw);
+    float3 sample = t_sprite.Sample(s_sprite, texel).rgb;
     if (is_bgr) {
         sample = sample.bgr;
     }

@@ -34,7 +34,7 @@ export function pack({ config = {}, bundles, sign = true, env = {} } = {}) {
   const building = { ...process.env, ...env, CARGO_TARGET_DIR: target };
   // What the web views show, which the binary holds.
   execFileSync(process.execPath, [join(root, 'scripts/native-web.mjs')], { stdio: 'inherit' });
-  execFileSync('cargo', ['build', '--release', '--bin', 'agent-studio'], {
+  execFileSync('cargo', ['build', '--release', '--locked', '--bin', 'agent-studio'], {
     cwd: native,
     stdio: 'inherit',
     env: { ...building, TAURI_CONFIG: change },

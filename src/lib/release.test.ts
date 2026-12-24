@@ -22,6 +22,7 @@ import {
   releasePlan,
   setVersion,
   stageAssets,
+  systems,
   validVersion,
   verifySignature,
 } from '../../scripts/release.ts';
@@ -278,6 +279,37 @@ describe('updater signatures', () => {
     cpSync(join(input, 'windows'), join(input, 'windows-copy'), { recursive: true });
     expect(stage).toThrow(/Expected one nsis package, found 2/);
   });
+
+  it('stages the Windows packages alone for a version of 2.0', () => {
+    const [input, output] = [directory(), directory()];
+    const { key, signData } = signer();
+    for (const name of ['Agent Studio_2.0.0_x64-setup.exe', 'Agent Studio_2.0.0_x64_en-US.msi']) {
+      const data = Buffer.from(`package ${name}`);
+      writeFileSync(join(input, name), data);
+      writeFileSync(
+        join(input, `${name}.sig`),
+        signData(data, `timestamp:1\tfile:${name}\tversion:2.0.0`),
+      );
+    }
+    const options = {
+      ...{ input, output, version: '2.0.0', publicKey: key, notes: 'A native window' },
+      repo: 'Ports-Interactive/agent-studio',
+    };
+    expect(() => stageAssets(options)).toThrow(/Expected one appimage package, found 0/);
+    const manifest = stageAssets({ ...options, systems: 'windows' });
+    expect(Object.keys(manifest.platforms).sort()).toEqual([
+      'windows-x86_64',
+      'windows-x86_64-msi',
+      'windows-x86_64-nsis',
+    ]);
+    expect(readdirSync(output).sort()).toEqual([
+      'Agent-Studio_2.0.0_x64-setup.exe',
+      'Agent-Studio_2.0.0_x64-setup.exe.sig',
+      'Agent-Studio_2.0.0_x64_en-US.msi',
+      'Agent-Studio_2.0.0_x64_en-US.msi.sig',
+      'latest.json',
+    ]);
+  });
 });
 
 describe('beta and stable releases', () => {
@@ -356,6 +388,58 @@ describe('beta and stable releases', () => {
       action: 'none',
       reason: expect.stringContaining('not newer than the stable 1.5.6'),
     });
+  });
+
+  it('publishes betas of 2.0 for Windows beside stable releases of 1.x', () => {
+    const both = [release('v1.5.10'), release('v2.0.0', true), release('beta-channel', true)];
+    const next = { version: '2.0.1', releases: both, systems: 'windows' as const };
+    expect(releasePlan({ ...next, branch: 'beta' })).toEqual({
+      action: 'publish',
+      channel: 'beta',
+    });
+    // 1.x goes on for everyone else, and the Beta channel stays with 2.0.
+    const patch = [...both, release('v1.5.11')];
+    expect(releasePlan({ branch: 'main', version: '1.5.11', releases: both })).toEqual({
+      action: 'publish',
+      channel: 'stable',
+      since: '1.5.10',
+    });
+    expect(newestRelease(patch)).toBe('2.0.0');
+    expect(newestStable(patch)).toBe('1.5.11');
+    expect(releasePlan({ branch: 'beta', version: '1.5.12', releases: patch })).toMatchObject({
+      action: 'none',
+      reason: expect.stringContaining('not newer than 2.0.0'),
+    });
+    // A version without packages for every system never becomes the stable release, which the Macs,
+    // the Linux copies and the VPS install too: neither built for it nor as the beta it is.
+    for (const facts of [next, { ...next, version: '2.0.0', sameFiles: true }])
+      expect(releasePlan({ ...facts, branch: 'main' })).toMatchObject({
+        action: 'none',
+        reason: expect.stringContaining('packages for Windows alone'),
+      });
+  });
+
+  it('builds a branch by hand without publishing it', () => {
+    const facts = { version: '1.6.2', releases, manual: true };
+    expect(releasePlan({ ...facts, branch: '2.0' })).toEqual({ action: 'try' });
+    // By hand on a branch that publishes, it is what the push was.
+    expect(releasePlan({ ...facts, branch: 'beta' })).toEqual({
+      action: 'publish',
+      channel: 'beta',
+    });
+  });
+
+  // What the workflow builds is what a release has to hold.
+  it('has the workflow build what this tree releases', () => {
+    const workflow = readFileSync('.github/workflows/desktop-build.yml', 'utf8');
+    expect(systems).toBe('windows');
+    expect(workflow.match(/runs-on: .*/g)).toEqual([
+      'runs-on: ubuntu-latest',
+      'runs-on: windows-latest',
+      'runs-on: ubuntu-latest',
+    ]);
+    expect(workflow).toContain('node scripts/native-package.mjs --bundles nsis,msi');
+    expect(workflow).not.toContain('tauri -- build');
   });
 
   it('publishes nothing over a draft or from another branch', () => {

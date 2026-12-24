@@ -2,14 +2,17 @@
 // ticket 2), with an isolated QA identity. It installs a 1.x release of "Agent Studio Update QA"
 // that scripts/updates-native-smoke.mjs built, gives it chats, and publishes signed builds of the
 // native app to its feed: 1.x downloads 2.0 and restarts into it, the native window opens on the
-// same chats, updates itself by Restart to update, and installs the next one as it closes idle.
+// same chats, updates itself by Restart to update, and installs the next one as it closes idle. Then
+// the 1.x release is installed over it, as one who goes back does, and opens on the chats again.
 // The native window is read and pressed as a screen reader does, through UI Automation.
 //
 // The QA app has its own identifier, product name, executable name and key, so its installers can
 // never close or replace the regular Agent Studio.
 //
-//   node scripts/updates-native-smoke.mjs     Once, for the 1.x packages and the QA key.
-//   node scripts/native-updates-smoke.mjs     [--build] only builds the native packages.
+//   npm run build && node scripts/updates-native-smoke.mjs --build 0.2.0
+//                                             Once, for the 1.x package and the QA key.
+//   node scripts/native-updates-smoke.mjs     [--build] only builds the native packages. Without it
+//                                             the check's windows open on your screen.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -42,7 +45,9 @@ const setup = (version) => join(packages, `${binary}_${version}_x64-setup.exe`);
 function build() {
   const key = join(earlier, 'keys/update-qa.key');
   if (!existsSync(key) || !existsSync(first))
-    throw new Error('Run scripts/updates-native-smoke.mjs first: it makes the 1.x packages.');
+    throw new Error(
+      'Run npm run build and scripts/updates-native-smoke.mjs --build 0.2.0 first: they make the 1.x package.',
+    );
   mkdirSync(packages, { recursive: true });
   for (const version of versions) {
     if (existsSync(setup(version)) && existsSync(`${setup(version)}.sig`)) continue;
@@ -244,6 +249,24 @@ async function main() {
     await sleep(3000);
     assert.equal(running().length, 0, 'the app started again after an idle close');
     pass('an idle close installed the next update without starting the app again');
+
+    // The way back: 1.x's installer over 2.0.
+    manifests.stable = undefined;
+    execFileSync(first, ['/S', '/NS']);
+    await until('1.x over 2.0', () => installed() === '0.2.0');
+    spawn(executable, { detached: true, stdio: 'ignore' }).unref();
+    const again = await until('The 1.x window again', async () => {
+      const page = await nativePage(9541);
+      if (await page.evaluate(() => !!document.querySelector('#conversation-tab-history')))
+        return page;
+      page.close();
+    });
+    await again.click('#conversation-tab-history');
+    await until('The chats in 1.x again', () =>
+      again.evaluate((title) => document.body.innerText.includes(title), chats[0].title),
+    );
+    again.close();
+    pass('1.x installed over 2.0 opened on the same chats');
   } finally {
     window.close();
     server.close();

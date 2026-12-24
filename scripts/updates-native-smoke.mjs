@@ -9,7 +9,8 @@
 // close or replace the regular Agent Studio. See docs/UPDATES.md.
 //
 //   npm run build
-//   node scripts/updates-native-smoke.mjs
+//   node scripts/updates-native-smoke.mjs                     The check: its windows open on your screen.
+//   node scripts/updates-native-smoke.mjs --build [version …] Only builds those releases, or all.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -33,6 +34,8 @@ const debugPort = 9541;
 const installDir = join(process.env.LOCALAPPDATA, product);
 const executable = join(installDir, `${binary}.exe`);
 const packages = join(qa, 'packages');
+const target = resolve(process.env.CARGO_TARGET_DIR ?? join(root, 'src-tauri/target'));
+const versions = ['0.2.0', '0.2.1', '0.2.2'];
 const tauri = join(root, 'node_modules/@tauri-apps/cli/tauri.js');
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const result = { startedAt: new Date().toISOString(), checks: [] };
@@ -139,7 +142,7 @@ function unpackaged(file, args) {
 // rebuild them after changing the app.
 function build(version, key, password, pubkey) {
   const name = `${binary}_${version}_x64-setup.exe`;
-  const target = join(packages, name);
+  const kept = join(packages, name);
   const base = JSON.parse(readFileSync(join(root, 'src-tauri/tauri.conf.json'), 'utf8'));
   const settings = JSON.stringify({
     productName: product,
@@ -165,9 +168,9 @@ function build(version, key, password, pubkey) {
       },
     },
   });
-  const used = `${target}.json`;
+  const used = `${kept}.json`;
   if (
-    [target, `${target}.sig`, used].every((file) => existsSync(file)) &&
+    [kept, `${kept}.sig`, used].every((file) => existsSync(file)) &&
     readFileSync(used, 'utf8') === settings
   )
     return name;
@@ -190,14 +193,10 @@ function build(version, key, password, pubkey) {
     },
   ).status;
   assert.equal(status, 0, `The ${version} QA build failed.`);
-  const built = join(
-    root,
-    'src-tauri/target/release/bundle/nsis',
-    `${product}_${version}_x64-setup.exe`,
-  );
+  const built = join(target, 'release/bundle/nsis', `${product}_${version}_x64-setup.exe`);
   mkdirSync(packages, { recursive: true });
-  copyFileSync(built, target);
-  copyFileSync(`${built}.sig`, `${target}.sig`);
+  copyFileSync(built, kept);
+  copyFileSync(`${built}.sig`, `${kept}.sig`);
   writeFileSync(used, settings);
   return name;
 }
@@ -283,8 +282,14 @@ const chosenChannel = (page) =>
 const settingsSay = (page, pattern, message) =>
   until(async () => pattern.test(await settingsText(page)), message, 60_000);
 
-assert.equal(qaProcesses().length, 0, 'Close the running Update QA app before this check.');
-assert.equal(installedVersion(), undefined, 'Uninstall the previous Update QA app first.');
+/** The releases to build alone, or none for the whole check. */
+const only = process.argv.includes('--build')
+  ? process.argv.slice(process.argv.indexOf('--build') + 1)
+  : undefined;
+if (!only) {
+  assert.equal(qaProcesses().length, 0, 'Close the running Update QA app before this check.');
+  assert.equal(installedVersion(), undefined, 'Uninstall the previous Update QA app first.');
+}
 mkdirSync(qa, { recursive: true });
 writeFileSync(runner, runnerScript);
 const keyDir = join(qa, 'keys');
@@ -302,7 +307,10 @@ if (!existsSync(key)) {
 const pubkey = readFileSync(`${key}.pub`, 'utf8').trim();
 const password = readFileSync(passwordFile, 'utf8');
 const names = Object.fromEntries(
-  ['0.2.0', '0.2.1', '0.2.2'].map((version) => [version, build(version, key, password, pubkey)]),
+  (only?.length ? only : versions).map((version) => [
+    version,
+    build(version, key, password, pubkey),
+  ]),
 );
 for (const [version, name] of Object.entries(names)) {
   const signed = verifySignature(
@@ -313,6 +321,7 @@ for (const [version, name] of Object.entries(names)) {
   assert.equal(signed.version, version);
 }
 pass('bundler signatures carry their version and pass the release verifier');
+if (only) process.exit(0);
 
 const manifests = {};
 const server = createServer((request, response) => {

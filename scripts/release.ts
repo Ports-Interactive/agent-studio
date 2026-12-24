@@ -11,9 +11,10 @@
 //   node scripts/release.ts assets --input <dir> --output <dir> --repo <owner/name> [--notes <file>]
 //                                                   Verify built packages and stage release assets
 //                                                   with the updater's latest.json.
-//   node scripts/release.ts plan --repo <owner/name> --branch <main|beta>
+//   node scripts/release.ts plan --repo <owner/name> --branch <main|beta> [--manual]
 //                                                   Decide what a push publishes: a beta, a stable
-//                                                   release or a promoted beta (uses gh).
+//                                                   release or a promoted beta (uses gh). Run by
+//                                                   hand on another branch, nothing is published.
 //   node scripts/release.ts promote --manifest <file> --repo <owner/name> --notes <file>
 //                                                   Give a beta's latest.json its stable notes.
 //   node scripts/release.ts newest --repo <owner/name>
@@ -200,6 +201,15 @@ export function verifySignature(
 export const serverAsset = (version: string) => `Agent-Studio-Server_${version}_amd64`;
 
 type Kind = 'nsis' | 'msi' | 'appimage' | 'deb' | 'dmg' | 'app' | 'server';
+/** Which systems a release has packages for. */
+export type Systems = 'all' | 'windows';
+/**
+ * Which systems the releases of this tree have packages for: the workflow builds these, and a
+ * release holds nothing else. 2.0's native window was only used on Windows so far, so its releases
+ * are betas for Windows, none of which becomes the stable release (docs/UPDATES.md, Betas of 2.0).
+ */
+export const systems: Systems = 'windows';
+const onWindows = new Set<Kind>(['nsis', 'msi']);
 // Built package names and the updater manifest keys each one serves. A package with targets, or
 // marked signed, is published with its signature for its version.
 const kinds: {
@@ -283,7 +293,8 @@ function checkRepo(repo: string): void {
 
 /**
  * Finds each platform package under `input`, verifies updater signatures and their signed
- * version, and copies the release assets and latest.json into `output`.
+ * version, and copies the release assets and latest.json into `output`. `systems` says which
+ * packages have to be there: all of them, unless it names fewer.
  */
 export function stageAssets(options: {
   input: string;
@@ -293,8 +304,9 @@ export function stageAssets(options: {
   publicKey: string;
   notes: string;
   date?: Date;
+  systems?: Systems;
 }): Manifest {
-  const { input, output, repo, version, publicKey } = options;
+  const { input, output, repo, version, publicKey, systems = 'all' } = options;
   checkRepo(repo);
   if (!validVersion(version)) throw new Error(`Invalid version ${version}.`);
   const found = files(input);
@@ -305,7 +317,8 @@ export function stageAssets(options: {
     platforms: {},
   };
   const staged: [string, string][] = [];
-  for (const { kind, pattern, asset, targets, signed: required } of kinds) {
+  const expected = kinds.filter(({ kind }) => systems === 'all' || onWindows.has(kind));
+  for (const { kind, pattern, asset, targets, signed: required } of expected) {
     const matches = found.filter((path) => pattern.test(basename(path)));
     if (matches.length !== 1)
       throw new Error(`Expected one ${kind} package, found ${matches.length}.`);
@@ -364,6 +377,7 @@ export type PublishedRelease = { tag: string; prerelease: boolean; draft: boolea
 export type ReleasePlan =
   | { action: 'publish'; channel: 'beta' | 'stable'; since?: string }
   | { action: 'promote'; since: string }
+  | { action: 'try' }
   | { action: 'none'; reason: string };
 
 function highest(releases: PublishedRelease[]): string | undefined {
@@ -397,21 +411,32 @@ const bump = 'Bump the version with npm run release:version -- patch to publish 
  * pre-release, which only the Beta channel installs. Main publishes a new stable release or,
  * when `version` is already a beta and `sameFiles` says this commit holds its files, makes that
  * beta the stable release as it is, without building again. Versions only go up: a beta must be
- * newer than every release, and a stable release newer than the last stable one.
+ * newer than every release, and a stable release newer than the last stable one. A version whose
+ * `systems` are not all is never the stable release, which updates every copy and the VPS. Run by
+ * hand (`manual`) on another branch, its packages are built and checked, and nothing is published.
  */
 export function releasePlan(facts: {
   branch: string;
   version: string;
   releases: PublishedRelease[];
   sameFiles?: boolean;
+  systems?: Systems;
+  manual?: boolean;
 }): ReleasePlan {
-  const { branch, version, releases } = facts;
+  const { branch, version, releases, systems = 'all' } = facts;
   const tag = `v${version}`;
   const existing = releases.find((release) => release.tag === tag);
   const stable = newestStable(releases);
   const since = stable && compareVersions(stable, version) < 0 ? stable : undefined;
   if (branch !== 'beta' && branch !== 'main')
-    return { action: 'none', reason: 'Only main and beta publish releases.' };
+    return facts.manual
+      ? { action: 'try' }
+      : { action: 'none', reason: 'Only main and beta publish releases.' };
+  if (branch === 'main' && systems !== 'all')
+    return {
+      action: 'none',
+      reason: `${version} has packages for Windows alone, so it can only be a beta: a stable release updates every copy and the VPS. Push it to beta.`,
+    };
   if (existing?.draft)
     return { action: 'none', reason: `${tag} is a draft on GitHub. Publish or delete it first.` };
   if (branch === 'beta') {
@@ -527,7 +552,11 @@ async function main(argv: string[]) {
   if (command === 'plan') {
     const { values } = parseArgs({
       args: rest,
-      options: { repo: { type: 'string' }, branch: { type: 'string' } },
+      options: {
+        repo: { type: 'string' },
+        branch: { type: 'string' },
+        manual: { type: 'boolean', default: false },
+      },
     });
     if (!values.repo || !values.branch) throw new Error('Pass --repo and --branch.');
     const version = currentVersion(root);
@@ -547,12 +576,13 @@ async function main(argv: string[]) {
       !!existing?.prerelease &&
       !existing.draft &&
       betaFiles() === run(root, 'git', 'rev-parse', 'HEAD^{tree}');
-    const plan = releasePlan({ branch: values.branch, version, releases, sameFiles });
+    const { branch, manual } = values;
+    const plan = releasePlan({ branch, version, releases, sameFiles, systems, manual });
     const outputs = {
       action: plan.action,
       version,
       channel: plan.action === 'publish' ? plan.channel : plan.action === 'promote' ? 'stable' : '',
-      since: plan.action === 'none' ? '' : (plan.since ?? ''),
+      since: 'since' in plan ? (plan.since ?? '') : '',
     };
     if (process.env.GITHUB_OUTPUT)
       appendFileSync(
@@ -562,6 +592,8 @@ async function main(argv: string[]) {
           .join(''),
       );
     if (plan.action === 'none') return console.log(`::warning::${plan.reason}`);
+    if (plan.action === 'try')
+      return console.log(`Build and check the packages of ${version}. Nothing is published.`);
     return console.log(
       plan.action === 'promote'
         ? `Make the ${version} beta the stable release.`
@@ -614,6 +646,7 @@ async function main(argv: string[]) {
       version: currentVersion(root),
       publicKey: config.plugins.updater.pubkey,
       notes: values.notes ? readFileSync(values.notes, 'utf8') : '',
+      systems,
     });
     return console.log(`Staged ${Object.keys(manifest.platforms).length} updater targets.`);
   }

@@ -112,8 +112,9 @@ release; edit it before committing, because it becomes the release notes and the
 changelog in Settings → About. See [automatic updates](UPDATES.md) for betas, the
 signing key, local `--no-sign` builds, and the release format.
 
-The production VPS then installs each stable release by itself, never a beta,
-usually within fifteen minutes, and replaces its public Windows download. It
+The production VPS then installs the release by itself, usually within fifteen
+minutes, and replaces its public Windows download: since 2026-12-24 it follows
+the betas too ([its channel](DEPLOYMENT.md#the-channel-a-server-follows)). It
 authenticates the release by its signed installer, builds and tests it in a
 sandbox, and rolls back on a failed health check while preserving private
 workspaces, pairing keys, and browser sessions. See

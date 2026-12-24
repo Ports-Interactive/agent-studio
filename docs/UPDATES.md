@@ -165,7 +165,9 @@ with the old key that contains the new public key, and switch the secret afterwa
 
 A beta is a release that only copies on the Beta channel install, to try a version before
 everyone gets it. Each beta is a release with a version of its own, published as a GitHub
-pre-release, which GitHub's latest release, and so the Stable channel and the VPS, never is.
+pre-release, which GitHub's latest release, and so the Stable channel, never is. A server that
+runs the relay has [a channel of its own](DEPLOYMENT.md#the-channel-a-server-follows), and the
+production VPS follows the betas, so its Viewer is always the newest version's.
 Versions stay plain `x.y.z`, so betas ship with the MSI too, and a beta becomes the stable release
 as it is: the same packages and signatures that beta copies already run. Stable then skips the
 betas between, from 1.5.6 to 1.6.10 for instance.
@@ -205,12 +207,16 @@ and the `scripts/release.ts` of the commit it pushes, so each branch has its own
   goes to `main` as before, and publishes a stable 1.x.
 - **The Beta channel is 2.0's** from its first beta on. 1.x's versions are lower, so none of them
   can be a beta any more, and the beta feed stays with the newest 2.0 whatever 1.x publishes.
-- **Windows alone.** A beta of 2.0 holds the NSIS and MSI installers and nothing for a Mac, for
-  Linux or for the VPS (`systems` in 2.0's `scripts/release.ts`). A Mac or a Linux copy on Beta
-  goes on with 1.x's stable releases, from the first 1.x after 1.5.10 on.
-- **Never stable by accident.** A stable release updates every copy and the VPS, so 2.0's plan
-  publishes nothing on a push to `main` while its releases are for Windows alone. Its workflow
-  first has to build the macOS and Linux packages and the server again, and `systems` to say `all`.
+- **Windows and the VPS.** A beta of 2.0 holds the NSIS and MSI installers, those after 2.0.1 also
+  the server the VPS runs, and nothing for a Mac or a Linux desktop (`systems` in 2.0's
+  `scripts/release.ts`). A Mac or a Linux copy on Beta goes on with 1.x's stable releases, from the
+  first 1.x after 1.5.10 on.
+- **On a phone.** The VPS [follows the betas](DEPLOYMENT.md#the-channel-a-server-follows), so the
+  Viewer it serves is the one of 2.0's newest beta. It stays the Svelte page it was, and has of 2.0
+  what `2.0` changes in `src` and `relay`.
+- **Never stable by accident.** A stable release updates every copy, so 2.0's plan publishes nothing
+  on a push to `main` while its releases leave systems out. Its workflow first has to build the
+  macOS and Linux packages again, and `systems` to say `all`.
 - **Who tries one** chooses **Beta** in **Settings → App updates**, on a copy that ran 1.5.10 or a
   later 1.x once: that one moves what WebView2 held of this device's settings (the theme, sizes,
   the width of panels) into app data, where 2.0 finds them. Chats, accounts and settings stay where
@@ -254,10 +260,11 @@ and the `scripts/release.ts` of the commit it pushes, so each branch has its own
    stable release. The release notes, on GitHub and in the app's update details, are plain text
    from `CHANGELOG.md` ([betas](#betas)). `gh` keeps a new release a draft until every asset is
    uploaded.
-6. The production VPS installs each stable release by itself, replaces its public Windows
-   download and runs the release's server as its host; it never installs a beta. It deploys only
-   releases whose NSIS installer carries this key's signature for their version, and runs only a
-   server signed for it too. See [automatic VPS updates](DEPLOYMENT.md#automatic-updates).
+6. The production VPS installs the release by itself, a beta as well as a stable one
+   ([its channel](DEPLOYMENT.md#the-channel-a-server-follows)), replaces its public Windows
+   download and runs the release's server as its host. It deploys only releases whose NSIS
+   installer carries this key's signature for their version, and runs only a server signed for it
+   too. See [automatic VPS updates](DEPLOYMENT.md#automatic-updates).
 
 A push whose version is already published publishes nothing and shows a warning; published
 releases are never replaced. Running the workflow manually on `main` or `beta` retries a failed

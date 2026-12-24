@@ -20,7 +20,9 @@
 // is held; and an updater that hangs is ended by its watchdog, as is one whose own code runs
 // while the build step it waits for does nothing, with that step; a build step that works is
 // waited for, a command an earlier updater left running is stopped before the next begins, and a
-// check that cannot tell systemd of its start begins nothing. The first release is built from
+// check that cannot tell systemd of its start begins nothing. A beta is installed only once the
+// updater follows them, stays when it no longer does, and gives way to the latest stable release,
+// older than it, when the updater is told to go back. The first release is built from
 // source; the others are that build with another relay/start.ts, or a build that only waits or
 // only works. Each release also runs as
 // the server's host (agent-studio-qa-host.service): a stand-in server that only stays up, or,
@@ -262,6 +264,7 @@ async function remote(upload) {
     '9.1.3': 'f3',
     '9.1.4': 'a4',
     '9.1.5': 'b5',
+    '9.2.0': 'c6',
     '8.0.0': 'e4',
   };
   // Something a relay can write that outlives a restored data folder.
@@ -270,6 +273,8 @@ async function remote(upload) {
   for (const version of Object.keys(commit)) commit[version] = commit[version].repeat(20);
   const releases = new Map();
   let latest;
+  // Versions published as betas: pre-releases, which GitHub's latest release never is.
+  const betas = new Set();
   const requests = [];
 
   try {
@@ -574,6 +579,7 @@ await import('./relay-start.ts');
       ['9.1.3', good, qaKey, fakeServer(true)],
       ['9.1.4', stuckBuild, qaKey, fakeServer(true)],
       ['9.1.5', busyBuild, qaKey, fakeServer(true)],
+      ['9.2.0', good, qaKey, fakeServer(true)],
       ['8.0.0', good, qaKey, fakeServer(true)],
     ]) {
       const installer = randomBytes(512 * 1024);
@@ -594,7 +600,7 @@ await import('./relay-start.ts');
       return JSON.stringify({
         tag_name: `v${version}`,
         draft: false,
-        prerelease: false,
+        prerelease: betas.has(version),
         assets: [
           {
             name,
@@ -632,6 +638,10 @@ await import('./relay-start.ts');
       let match;
       if (path === '/repos/qa/agent-studio/releases/latest')
         return latest ? send(200, releaseOf(latest)) : send(404, '{"message":"Not Found"}');
+      if (path === '/repos/qa/agent-studio/releases') {
+        const listed = [...(latest ? [latest] : []), ...betas];
+        return send(200, `[${listed.map(releaseOf).join(',')}]`);
+      }
       if ((match = /^\/repos\/qa\/agent-studio\/releases\/tags\/v([\d.]+)$/.exec(path)))
         return releases.has(match[1]) ? send(200, releaseOf(match[1])) : send(404, '{}');
       if ((match = /^\/assets\/Agent-Studio-Server_([\d.]+)_amd64(\.sig)?$/.exec(path))) {
@@ -688,7 +698,7 @@ await import('./relay-start.ts');
     let launched = 0;
     const launch = (...args) => {
       const name = `${qa.service}-update-${++launched}`;
-      // retry and trust are run from a shell, which is not a unit that reports its start.
+      // The other commands are run from a shell, which is not a unit that reports its start.
       const settings =
         args[0] === 'check'
           ? [...unitSettings, ...unitChanges.properties]
@@ -744,7 +754,7 @@ await import('./relay-start.ts');
       const messages = output
         .split('\n')
         .filter((line) =>
-          /^(Found|Building|Staged|Waiting|Trying|Activat|Published|Not installing|Ignoring|Could not|Trusting|v\d|[0-9a-f]{40} |No |The |Extracting|Installing|Created|Starting|An updater|A trial|A check|A deployment|This check|Nothing|Stopped|systemd )/.test(
+          /^(Found|Building|Staged|Waiting|Trying|Activat|Published|Not installing|Ignoring|Could not|Trusting|v\d|[0-9a-f]{40} |No |The |Extracting|Installing|Created|Starting|An updater|A trial|A check|A deployment|This check|Nothing|Stopped|From the next|systemd )/.test(
             line,
           ),
         );
@@ -1892,6 +1902,70 @@ WantedBy=multi-user.target
     );
     expect(selected() === commit['9.1.3'], 'downgraded');
     passed('never downgrades');
+
+    // 21. A beta, newer than the latest stable release. Only an updater that follows the betas
+    // installs it, with its host and its installer. Following the stable releases again changes
+    // nothing of what runs, until it is told to go back: then the older release is tried on a
+    // copy of the data, backed up for and activated like any other.
+    latest = '9.1.3';
+    betas.add('9.2.0');
+    prepare('9.2.0', 'plain');
+    run = await update('check');
+    expect(
+      run.status === 0 && selected() === commit['9.1.3'] && !run.output.includes('v9.2.0'),
+      `a beta was looked at by an updater that does not follow them:\n${run.output.slice(-4000)}`,
+    );
+    run = await update('channel', 'beta');
+    expect(run.status === 0 && state().channel === 'beta', `channel beta: ${run.output}`);
+    run = await update('check');
+    expect(run.status === 0, `the beta was not installed:\n${run.output.slice(-6000)}`);
+    for (const text of [
+      `Found v9.2.0, a beta, at ${commit['9.2.0']}.`,
+      'v9.2.0 read the copy and listened after',
+      'Activated v9.2.0',
+      'Published the v9.2.0 Windows installer',
+      'The host runs v9.2.0.',
+    ])
+      expect(run.output.includes(text), `missing "${text}":\n${run.output.slice(-6000)}`);
+    const offered = () =>
+      sha256(readFileSync(join(qa.root, 'downloads', 'agent-studio-windows-x64-setup.exe')));
+    expect(
+      selected() === commit['9.2.0'] &&
+        hostVersion() === '9.2.0' &&
+        offered() === sha256(releases.get('9.2.0').installer) &&
+        (await answers()),
+      'the beta does not serve',
+    );
+    passed('installs a beta once it follows them, and not before');
+    run = await update('channel', 'stable');
+    expect(
+      run.status === 0 && run.output.includes('v9.2.0 stays until a newer one'),
+      `channel stable: ${run.output}`,
+    );
+    const stayed = relayPid();
+    run = await update('check');
+    expect(
+      run.status === 0 && selected() === commit['9.2.0'] && relayPid() === stayed,
+      `the beta did not stay:\n${run.output.slice(-4000)}`,
+    );
+    run = await update('channel', 'stable', '--back');
+    expect(run.status === 0 && state().back === true, `channel stable --back: ${run.output}`);
+    run = await update('check');
+    for (const text of ['v9.1.3 read the copy and listened after', 'Activated v9.1.3'])
+      expect(run.output.includes(text), `missing "${text}":\n${run.output.slice(-6000)}`);
+    expect(
+      run.status === 0 &&
+        selected() === commit['9.1.3'] &&
+        hostVersion() === '9.1.3' &&
+        offered() === sha256(releases.get('9.1.3').installer) &&
+        state().back === undefined &&
+        readFileSync(join(qa.data, 'qa-marker.txt'), 'utf8') === 'original data' &&
+        (await answers()),
+      `did not go back to the latest stable release:\n${run.output.slice(-4000)}`,
+    );
+    run = await update('channel', 'nightly');
+    expect(run.status === 1 && run.output.includes('Usage:'), `channel nightly: ${run.output}`);
+    passed('keeps a beta when it stops following them, and goes back when told to');
 
     const productionAfter = production();
     const changed = Object.keys(productionBefore).filter(

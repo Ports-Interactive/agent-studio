@@ -7,7 +7,7 @@
 #
 # The relay service, its data, pairing configuration, releases and downloads stay unchanged. The
 # updater sets up the server's host with the next release it activates (AGENT_STUDIO_HOST_*
-# below). See docs/DEPLOYMENT.md.
+# below), and installs betas too with AGENT_STUDIO_CHANNEL=beta. See docs/DEPLOYMENT.md.
 set -euo pipefail
 source="$1"
 config="$2"
@@ -18,6 +18,11 @@ test -x "$node"
 test -f "$source/release.ts"
 test -f "$source/vps/update.ts"
 test -f "$source/vps/state-file.ts"
+channel="${AGENT_STUDIO_CHANNEL:-}"
+if [[ ! "$channel" =~ ^(stable|beta)?$ ]]; then
+  echo 'AGENT_STUDIO_CHANNEL is stable or beta.' >&2
+  exit 1
+fi
 
 # A check that is running holds this lock: its files and its state are not replaced under it.
 # The installation waits for it to end, and no check starts while it goes on.
@@ -71,6 +76,10 @@ systemd-analyze verify /etc/systemd/system/agent-studio-update.service \
 # Seed the key installed desktop apps trust; later releases rotate it the same way. This script
 # holds the lock that update.ts would otherwise take itself.
 AGENT_STUDIO_UPDATE_LOCK=held "$node" "$updater/vps/update.ts" trust "$config"
+# Left out, the channel stays as it was: Stable, unless Beta was chosen.
+if [ -n "$channel" ]; then
+  AGENT_STUDIO_UPDATE_LOCK=held "$node" "$updater/vps/update.ts" channel "$channel"
+fi
 systemctl daemon-reload
 systemctl enable --now agent-studio-update.timer
 systemctl list-timers agent-studio-update.timer --no-pager

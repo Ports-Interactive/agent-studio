@@ -30,8 +30,10 @@ test compares them), and [reinstall the VPS updater](DEPLOYMENT.md#automatic-upd
   once and drops an update the other channel had found or downloaded, so **Restart to update**
   never installs it. Updates never go back: a copy that leaves Beta keeps its version, saying
   **Stays on x.y.z until a newer stable release**, until Stable passes it. A build whose feed is
-  not laid out like GitHub Releases has no beta feed and follows Stable. Copies up to 1.4.8 have
-  no channel and follow Stable.
+  not laid out like GitHub Releases has no beta feed and follows Stable. A copy on Beta follows
+  Stable as well while the newest release has no package for its system, as a beta for Windows
+  alone has none for a Mac; up to 1.5.10 it only says that there is no update for this computer
+  yet. Copies up to 1.4.8 have no channel and follow Stable.
 - **Checking and downloading.** The first check runs 30 seconds after startup, then every six
   hours, or an hour after a failed check. **Settings → App updates** shows the current version and
   status and has **Check for updates**. A newer release downloads in the background and waits in
@@ -192,6 +194,32 @@ betas between, from 1.5.6 to 1.6.10 for instance.
   publishes, since another run may have published the version while the packages were built.
   Releases and the beta feed change one run at a time, whichever branch it is for.
 
+## Betas of 2.0
+
+2.0 draws the desktop window natively (`docs/MIGRATION-2.0.md` on the branch `2.0`) and comes out as
+betas while 1.x stays the stable release (asked for on 2026-12-23: "Could we technically launch 2.0
+on a beta branch, while still launching stable release on the 1.x app?"). A push runs the workflow
+and the `scripts/release.ts` of the commit it pushes, so each branch has its own.
+
+- **Branches.** `git push origin 2.0:beta` publishes the version of `2.0` as a beta. `development`
+  goes to `main` as before, and publishes a stable 1.x.
+- **The Beta channel is 2.0's** from its first beta on. 1.x's versions are lower, so none of them
+  can be a beta any more, and the beta feed stays with the newest 2.0 whatever 1.x publishes.
+- **Windows alone.** A beta of 2.0 holds the NSIS and MSI installers and nothing for a Mac, for
+  Linux or for the VPS (`systems` in 2.0's `scripts/release.ts`). A Mac or a Linux copy on Beta
+  goes on with 1.x's stable releases, from the first 1.x after 1.5.10 on.
+- **Never stable by accident.** A stable release updates every copy and the VPS, so 2.0's plan
+  publishes nothing on a push to `main` while its releases are for Windows alone. Its workflow
+  first has to build the macOS and Linux packages and the server again, and `systems` to say `all`.
+- **Who tries one** chooses **Beta** in **Settings → App updates**, on a copy that ran 1.5.10 or a
+  later 1.x once: that one moves what WebView2 held of this device's settings (the theme, sizes,
+  the width of panels) into app data, where 2.0 finds them. Chats, accounts and settings stay where
+  they are.
+- **The way back** is the installer of the newest 1.x, run over 2.0: it opens on the same chats.
+  Choosing Stable alone keeps 2.0 until a newer stable release.
+- **A trial.** **Run workflow** on the branch `2.0` builds what a beta would hold on GitHub and checks
+  its signatures, and publishes and keeps nothing.
+
 ## Publishing a release
 
 1. On `development`, bump the version: `npm run release:version -- patch` (or `minor`, `major`,
@@ -211,7 +239,8 @@ betas between, from 1.5.6 to 1.6.10 for instance.
 3. Run the full local pipeline and commit. The workflow runs no tests, and pushes to
    `development` run only the checks their change can affect, so this is the only time
    everything is checked before the release is published.
-4. To try the version as a beta first, push it to `beta` (`git push origin development:beta`).
+4. To try the version as a beta first, push it to `beta` (`git push origin development:beta`),
+   which only 2.0 can do once it has a beta out ([betas of 2.0](#betas-of-20)).
    The [Desktop builds workflow](../.github/workflows/desktop-build.yml) builds and signs every
    platform, then the **Publish release** job checks signatures and versions and creates the
    pre-release `v<version>` with the installers, their `.sig` files, and `latest.json`, and

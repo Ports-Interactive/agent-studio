@@ -437,10 +437,14 @@ TasksMax=infinity
       const parent = join(work, `variant-${name}`);
       mkdirSync(parent);
       sh('cp', ['-a', source, join(parent, 'agent-studio')]);
-      const config = join(parent, 'agent-studio', 'src-tauri', 'tauri.conf.json');
-      const parsed = JSON.parse(readFileSync(config, 'utf8'));
-      parsed.plugins.updater.pubkey = qaKey.key;
-      writeFileSync(config, JSON.stringify(parsed, null, 2));
+      // 2.0's native window has a configuration of its own, whose tests want the key to be the same.
+      for (const folder of ['src-tauri', 'native']) {
+        const config = join(parent, 'agent-studio', folder, 'tauri.conf.json');
+        if (!existsSync(config)) continue;
+        const parsed = JSON.parse(readFileSync(config, 'utf8'));
+        parsed.plugins.updater.pubkey = qaKey.key;
+        writeFileSync(config, JSON.stringify(parsed, null, 2));
+      }
       change?.(join(parent, 'agent-studio'));
       const archive = join(work, `${name}.tar.gz`);
       sh('tar', ['-czf', archive, '-C', parent, 'agent-studio']);

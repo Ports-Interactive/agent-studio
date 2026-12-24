@@ -213,7 +213,9 @@ and the `scripts/release.ts` of the commit it pushes, so each branch has its own
   first 1.x after 1.5.10 on.
 - **On a phone.** The VPS [follows the betas](DEPLOYMENT.md#the-channel-a-server-follows), so the
   Viewer it serves is the one of 2.0's newest beta. It stays the Svelte page it was, and has of 2.0
-  what `2.0` changes in `src` and `relay`.
+  what `2.0` changes in `src` and `relay`. A stable 1.x no longer reaches the VPS, whose version is
+  higher: what `development` changes there comes to the phone with the next beta, once `2.0` has
+  merged it.
 - **Never stable by accident.** A stable release updates every copy, so 2.0's plan publishes nothing
   on a push to `main` while its releases leave systems out. Its workflow first has to build the
   macOS and Linux packages again, and `systems` to say `all`.
@@ -260,9 +262,9 @@ and the `scripts/release.ts` of the commit it pushes, so each branch has its own
    stable release. The release notes, on GitHub and in the app's update details, are plain text
    from `CHANGELOG.md` ([betas](#betas)). `gh` keeps a new release a draft until every asset is
    uploaded.
-6. The production VPS installs the release by itself, a beta as well as a stable one
-   ([its channel](DEPLOYMENT.md#the-channel-a-server-follows)), replaces its public Windows
-   download and runs the release's server as its host. It deploys only releases whose NSIS
+6. The production VPS installs the release by itself when it is newer than the one it runs, a
+   beta as well as a stable one ([its channel](DEPLOYMENT.md#the-channel-a-server-follows)),
+   replaces its public Windows download and runs the release's server as its host. It deploys only releases whose NSIS
    installer carries this key's signature for their version, and runs only a server signed for it
    too. See [automatic VPS updates](DEPLOYMENT.md#automatic-updates).
 

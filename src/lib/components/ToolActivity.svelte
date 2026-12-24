@@ -48,7 +48,12 @@
   import type { Message } from '$lib/domain';
   import { relativeFilePath, type FileChanges } from '$lib/file-changes';
   import { growing } from '$lib/growing-text.svelte';
-  import { renderMarkdown, type ArtifactCards } from '$lib/markdown';
+  import {
+    renderMarkdown,
+    type ArtifactCards,
+    type PlacedPart,
+    type ReplyPart,
+  } from '$lib/markdown';
   import { toolVisual } from '$lib/tool-presentation';
   import { openLink } from '$lib/transport';
   import { recall } from '$lib/chat-recall';
@@ -81,6 +86,7 @@
     scope,
     hold,
     holdCall,
+    shown: shows,
   }: {
     tools: ToolActivity[];
     replyStatus: Message['status'];
@@ -127,6 +133,12 @@
      */
     hold?: Snippet;
     holdCall?: string;
+    /**
+     * What the agent showed the user in this work (src/lib/shown-places.ts), and how one of it is
+     * drawn: the parts of each comment that places something, by its id, and what stands below
+     * calls, by the stand's.
+     */
+    shown?: { parts: ReadonlyMap<string, ReplyPart[]>; part: Snippet<[PlacedPart]> };
   } = $props();
   let linkError = $state('');
   const labels = {
@@ -149,6 +161,11 @@
     owner ? undefined : replyStatus === 'running' ? 'writing' : 'cards',
   );
   const groups = $derived(groupActivityEntries(entries));
+  /** A comment, divided where it shows something. */
+  const commentParts = (id: string, text: string): ReplyPart[] =>
+    shows?.parts.get(id) ?? [
+      { key: 'text:start', type: 'text', html: renderMarkdown(text, artifactCards) },
+    ];
   // While the reply runs, each call shows what it is doing in a row of its own until it folds
   // into its group's summary.
   const live = $derived(replyStatus === 'running' && !settled);
@@ -640,6 +657,13 @@
   </div>
 {/snippet}
 
+<!-- What the agent showed the user, below its calls or where a comment places it. -->
+{#snippet shownPart(part: ReplyPart)}
+  {#if shows && (part.type === 'visual' || part.type === 'files')}<div class="shown-entry">
+      {@render shows.part(part)}
+    </div>{/if}
+{/snippet}
+
 {#snippet timeline()}
   <div class="activity-timeline">
     {#each groups as group (group.key)}
@@ -681,12 +705,18 @@
               >{/if}
           </p>
         </div>
+      {:else if group.kind === 'shown'}
+        {#each shows?.parts.get(group.id) ?? [] as part (part.key)}{@render shownPart(part)}{/each}
       {:else}
         {@const entry = group.entry}
         {#if entry.progress}
-          {@const html = renderMarkdown(entry.text, artifactCards)}
-          <!-- Sanitized markdown; nested links provide keyboard interaction. -->
-          {@render growing(html, 'prose progress-message', progressLink)}
+          {#each commentParts(entry.progress.id, entry.text) as part (part.key)}
+            {#if part.type === 'text'}
+              {@const html = part.html}
+              <!-- Sanitized markdown; nested links provide keyboard interaction. -->
+              {@render growing(html, 'prose progress-message', progressLink)}
+            {:else}{@render shownPart(part)}{/if}
+          {/each}
         {:else}<p class="timeline-note">{entry.text}</p>{/if}
       {/if}
     {/each}
@@ -845,6 +875,7 @@
   .live-activity .reasoning-entry,
   .live-activity .compaction-entry,
   .live-activity .activity-timeline > :global(.progress-message),
+  .live-activity .shown-entry,
   .live-activity .timeline-note {
     animation: live-in var(--duration-slow) var(--ease-out);
   }
@@ -1085,6 +1116,11 @@
   }
   .activity-timeline > :global(.progress-message > :last-child) {
     margin-bottom: 0;
+  }
+  /* Files and visuals keep the room below them that they have in an answer. */
+  .shown-entry {
+    min-width: 0;
+    margin: 4px 0 -8px;
   }
   /* Reasoning reads as quieter prose beside a brain mark, aligned with tool group labels. */
   .reasoning-entry {

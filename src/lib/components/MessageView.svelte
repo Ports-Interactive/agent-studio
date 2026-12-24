@@ -30,10 +30,21 @@
   } from '$lib/domain';
   import { heldForAnswer } from '$lib/questions';
   import { restsNow } from '$lib/persistent-mode';
-  import { untrack } from 'svelte';
+  import { getAllContexts, mount, onDestroy, untrack } from 'svelte';
+  import { commentOf } from '$lib/activity';
   import { recall } from '$lib/chat-recall';
   import { draftRequest, shownQuestionDrafts, type QuestionDraft } from '$lib/question-drafts';
-  import { replyContent, sentContent, highlightCode, type ReplyContent } from '$lib/markdown';
+  import {
+    filesKey,
+    highlightCode,
+    replyContent,
+    sentContent,
+    visualKey,
+    workContent,
+    type PlacedPart,
+    type ReplyContent,
+    type ReplyPart,
+  } from '$lib/markdown';
   import { openLink } from '$lib/transport';
   import {
     replyModelMismatch,
@@ -58,9 +69,10 @@
   import ImageAttachments from './ImageAttachments.svelte';
   import type { BackgroundRun } from '$lib/background-work';
   import { replyTools, runningSubagents, type RunningSubagent } from '$lib/subagents';
-  import VisualizationView from './VisualizationView.svelte';
-  import SentFilesView from './SentFilesView.svelte';
+  import ShownCard from './ShownCard.svelte';
   import { messageFiles } from '$lib/sent-files';
+  import { ShownHosts } from '$lib/shown-hosts';
+  import { keysInWork, workPlaces, type WorkPlaces } from '$lib/shown-places';
   import type { PcActive, PcHold } from '$lib/pc-reservations';
   import PcActiveCard from './PcActiveCard.svelte';
   import PcHoldCard from './PcHoldCard.svelte';
@@ -221,6 +233,12 @@
         : ''),
   );
   const tools = $derived(replyTools(message));
+  const visuals = $derived(message.visualizations ?? []);
+  const files = $derived(messageFiles(message));
+  // Where the reply shows what its agent sent the user on the way (src/lib/shown-places.ts), taken
+  // as text so that only a change of it, and not each event of the reply, draws anything anew.
+  const placesNow = $derived(JSON.stringify(workPlaces(message, text, !!limit)));
+  const places = $derived<WorkPlaces>(JSON.parse(placesNow));
   // Its branch on its way on a merge train, whose arrival pc_wait waits for too.
   const riding = $derived(
     message.status === 'running' ? underWay?.find((item) => item.kind === 'train') : undefined,
@@ -249,13 +267,15 @@
   const arriving = $derived(!hold && !!waitCall && !!riding);
   // A /compact reply is its compaction; any other reply's are entries of its work.
   const parts = $derived.by(() => {
+    const { report, stands } = places;
     const parts = replyParts(
       blocks,
       tools,
       text,
       message.compact ? undefined : message.compactions,
       steers,
-      message.interim,
+      report ? [...(message.interim ?? []), { id: report }] : message.interim,
+      stands,
     );
     // A reply that ended with nothing after its last message to the user ends with that message.
     const last = parts.at(-1)!;
@@ -366,11 +386,36 @@
       if (sent)
         contents.set(
           sent.id,
-          sentContent(sent.text, message.visualizations, messageFiles(message), message.artifacts, [
-            ...contents.values(),
-          ]),
+          sentContent(
+            sent.text,
+            visuals,
+            files,
+            message.artifacts,
+            [...contents.values()],
+            places.messages.find(([id]) => id === sent.id)?.[1],
+          ),
         );
     return contents;
+  });
+  // What stands in the reply's work: each comment that places something, divided there, and what
+  // calls showed below them, by the id of each. One that did not change stays the one it was.
+  const divided = new Map<string, { of: string; parts: ReplyPart[] }>();
+  const workParts = $derived.by(() => {
+    const mode = message.status === 'running' ? 'writing' : 'cards';
+    const parts = new Map<string, ReplyPart[]>();
+    const divide = (id: string, keys: string[], comment = '') => {
+      const own = visuals.filter((visual) => keys.includes(visualKey(visual)));
+      const sent = files.filter((group) => keys.includes(filesKey(group)));
+      const revisions = [...own, ...sent].map((item) => `${item.id}@${item.revision}`);
+      const of = [mode, ...keys, ...revisions, comment].join('\n');
+      let known = divided.get(id);
+      if (known?.of !== of)
+        divided.set(id, (known = { of, parts: workContent(comment, keys, own, sent, mode) }));
+      parts.set(id, known.parts);
+    };
+    for (const [id, keys] of places.comments) divide(id, keys, commentOf(message, id));
+    for (const { id, keys } of places.stands) divide(id, keys);
+    return parts;
   });
   // A structured reply's text is its JSON, shown whole above; its visuals and files follow it.
   // The answer shows its artifacts as cards in place of their code, and one it is still writing
@@ -378,13 +423,54 @@
   const content = $derived(
     replyContent(
       structured ? '' : text,
-      message.visualizations,
-      messageFiles(message),
+      visuals,
+      files,
       message.status === 'running',
       message.artifacts,
-      [...sentContents.values()],
+      [...sentContents.values(), { placed: keysInWork(places) }],
     ),
   );
+  // Each visual and group of files the reply shows, at whichever place.
+  const shownParts = $derived.by(() => {
+    const parts = [...sentContents.values(), content].map((content) => content.parts);
+    const placed = [...workParts.values(), ...parts].flat();
+    return new Map(
+      placed
+        .filter((part): part is PlacedPart => part.type === 'visual' || part.type === 'files')
+        .map((part) => [part.key, part]),
+    );
+  });
+  // A reply that ran while it was on screen keeps each of them drawn as it moves from place to
+  // place (src/lib/shown-hosts.ts); one that had ended stays where it is.
+  let ran = false;
+  const moving = $derived((ran ||= message.status === 'running'));
+  const contexts = getAllContexts();
+  const hosts = new ShownHosts((key, target) => {
+    let last = shownParts.get(key)!;
+    return mount(ShownCard, {
+      target,
+      context: contexts,
+      props: {
+        get part() {
+          return (last = shownParts.get(key) ?? last);
+        },
+        get messageId() {
+          return message.id;
+        },
+        get connectionId() {
+          return author.connectionId;
+        },
+        get openArtifact() {
+          return openArtifact;
+        },
+      },
+    });
+  });
+  // Read by a reply that ran alone: a message of the user's has no answer to divide.
+  $effect(() => {
+    if (moving) hosts.keep(shownParts);
+  });
+  onDestroy(() => hosts.keep());
   // The artifacts neither the answer nor a message before it shows: html and svg blocks it shows
   // as code, and those of the reply's earlier comments, which a short closing status can follow.
   const artifacts = $derived.by(() => {
@@ -461,11 +547,22 @@
     />{/if}
 {/snippet}
 
+<!-- A visual or files at one of their places in the reply. -->
+{#snippet shownPart(part: PlacedPart)}
+  {#if moving}{@render hosts.place(part.key)}
+  {:else}<ShownCard
+      {part}
+      messageId={message.id}
+      connectionId={author.connectionId}
+      {openArtifact}
+    />{/if}
+{/snippet}
+
 <!-- What the agent wrote to the user, with the visuals, pages and files at their places in it. -->
 {#snippet prose(content: ReplyContent)}
   {#each content.parts as part (part.key)}
-    {#if part.type === 'visual'}
-      <VisualizationView visual={part.visual} messageId={message.id} {openArtifact} />
+    {#if part.type === 'visual' || part.type === 'files'}
+      {@render shownPart(part)}
     {:else if part.type === 'artifact'}
       <!-- A page the reply showed with its show_artifact tool, as a card like a fence's. -->
       {@const artifact = recordArtifact(message.id, part.artifact)}
@@ -479,8 +576,6 @@
           onclick={() => openArtifact(artifact, 'panel')}
         ></button>
       </div>
-    {:else if part.type === 'files'}
-      <SentFilesView groups={part.groups} connectionId={author.connectionId} />
     {:else}
       <!-- Links are handled at this boundary; sanitized output is restricted to presentation tags. -->
       <!-- Nested anchors provide keyboard behavior; their click events bubble here. -->
@@ -816,7 +911,7 @@
       <!-- A part without work shows only as the steer that began it, unless the reply ends there. -->
       {#if last || part.entries.length || part.message}
         <!-- A message reads with the time it was sent, the rest with the time it began. -->
-        {@const began = part.message
+        {@const began = part.message?.at
           ? within(part.message.at)
           : part.key
             ? within(part.since)
@@ -851,6 +946,7 @@
             scope={`${message.id}/${part.key}`}
             hold={waitCall ? (hold ? holdCard : arriving ? workCard : undefined) : undefined}
             holdCall={waitCall}
+            shown={{ parts: workParts, part: shownPart }}
           />
           {#if part.message}{@const content = sentContents.get(part.message.id)}{#if content}<div
                 class="sent-message"

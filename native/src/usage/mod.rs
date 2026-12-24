@@ -67,7 +67,7 @@ pub fn start(cx: &mut App) {
 }
 
 /// A bar of a limit so far used, for pictures of any reading.
-#[cfg(feature = "pictures")]
+#[cfg(any(feature = "pictures", feature = "checks"))]
 pub fn pictured_bar(used: f64, guide: Option<f64>, chat: f64, cx: &App) -> AnyElement {
     use crate::look::HasLook as _;
     let shares = meter_bar::Shares {
@@ -80,7 +80,7 @@ pub fn pictured_bar(used: f64, guide: Option<f64>, chat: f64, cx: &App) -> AnyEl
 }
 
 /// A bar of a time of which so much of a hundred went to the model, for pictures of any time.
-#[cfg(feature = "pictures")]
+#[cfg(any(feature = "pictures", feature = "checks"))]
 pub fn pictured_makeup(model: f64, scale: f64, tall: bool) -> AnyElement {
     use time::{kinds::Family, makeup::makeup_bar};
     let parts = [(Family::Model, model), (Family::Work, 100. - model)];

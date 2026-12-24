@@ -30,7 +30,7 @@ pub enum Meters {
 }
 
 /// The meters over `usage` as bars and as slim ones, for pictures of any reading.
-#[cfg(feature = "pictures")]
+#[cfg(any(feature = "pictures", feature = "checks"))]
 pub fn pictured(usage: std::rc::Rc<crate::model::resources::Usage>) -> [AnyElement; 2] {
     [Style::Bars, Style::Compact].map(|style| {
         let usage = usage.clone();

@@ -5,6 +5,28 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [automatic updates](docs/UPDATES.md#publishing-a-release).
 
+## 2.0.0 - 2026-12-24
+
+The first beta of 2.0, for Windows alone: the app draws its own window, where 1.x shows a web page
+in one. Chats, accounts and settings stay as they are. To go back, run the installer of the newest
+1.x, which opens on the same chats.
+
+### Added
+
+- Start with Windows, in Settings → Background, off unless chosen
+- A digit chooses the option of its number in a question that waits
+- Text dragged from another program can be dropped anywhere over a chat
+
+### Changed
+
+- The app itself draws the sidebar, chats, composer, side panels, viewers, Connections, Settings,
+  reports and workflows, which look and work as they did. A browser view is left only for web
+  content, such as artifacts, visuals, screens, 3D models and videos
+- Scrolling, typing and opening chats stay smooth while replies are written
+- From the second start on, chats show as soon as the window does, however many there are
+- Ctrl+F looks through the open chat alone
+- Emoji have flat colors, and a video's full screen fills its card only
+
 ## 1.5.11 - 2026-12-24
 
 ### Changed

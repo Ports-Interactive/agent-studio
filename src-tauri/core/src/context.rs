@@ -843,7 +843,8 @@ fn merge_mcps(scan: &mut Scan, report: &Value) {
         scan.snapshot.truncated = true;
     }
     if let Some(servers) = report["mcpConfig"].as_object() {
-        for (name, config) in servers {
+        // Codex lists them in another order each time.
+        for (name, config) in crate::canonical::by_name(servers) {
             scan.mcp(
                 name,
                 "CLI",

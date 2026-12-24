@@ -149,7 +149,10 @@ impl SharedContext {
         names.sort();
         names.dedup();
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        let canonical: std::collections::BTreeMap<_, _> = self.mcp_servers.iter().collect();
+        // As every build writes it: a chat's binding keeps the digest.
+        let canonical: std::collections::BTreeMap<_, _> = (self.mcp_servers.iter())
+            .map(|(name, server)| (name, crate::canonical::Sorted(server)))
+            .collect();
         serde_json::to_string(&canonical)
             .unwrap_or_default()
             .hash(&mut hasher);
@@ -195,10 +198,11 @@ fn claude_mcp_servers(
     )
     .map_err(|_| "Shared MCP configuration is malformed")?;
     let key = claude_project_key(folder, distribution);
+    // A folder can be there under two spellings, of which the first by name counts.
     let local = config["projects"]
         .as_object()
         .into_iter()
-        .flat_map(|projects| projects.iter())
+        .flat_map(crate::canonical::by_name)
         .find(|(path, _)| claude_project_key(path, distribution) == key)
         .map(|(_, project)| &project["mcpServers"]);
     for scope in [Some(&config["mcpServers"]), local].into_iter().flatten() {
@@ -455,6 +459,25 @@ mod tests {
         shared.mcp_servers.remove("unreal");
         shared.describe_mcp();
         assert_ne!(digest, shared.mcp_digest);
+        // A definition written in another order is the same one, whatever order a build keeps.
+        let digest = |server: &str| {
+            let mut shared = SharedContext::default();
+            (shared.mcp_servers).insert("unreal".into(), serde_json::from_str(server).unwrap());
+            shared.describe_mcp();
+            shared.mcp_digest
+        };
+        assert_eq!(
+            digest(r#"{"env":{"B":"2","A":"1"},"command":"unreal-mcp"}"#),
+            digest(r#"{"command":"unreal-mcp","env":{"A":"1","B":"2"}}"#)
+        );
+        // Of a folder's two spellings, the first by name counts, wherever the file has it.
+        std::fs::write(
+            &config,
+            r#"{"projects":{"d:/p":{"mcpServers":{"late":{}}},"D:/p":{"mcpServers":{"early":{}}}}}"#,
+        )
+        .unwrap();
+        let spelled = claude_mcp_servers(&config, "D:\\p", None).unwrap();
+        assert_eq!(spelled.keys().collect::<Vec<_>>(), ["early"]);
         // Every server and long names, past the 64 servers, 24,000 characters and 100-character
         // names earlier releases took.
         let servers: serde_json::Map<_, _> = (0..70)

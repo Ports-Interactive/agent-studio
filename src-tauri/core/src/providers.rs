@@ -1410,10 +1410,12 @@ impl RunRequest {
         let native = self.base_native_context();
         let shared = self.shared_context.guidance();
         if shared.is_empty() {
-            if self
-                .native_session
-                .as_ref()
-                .is_some_and(|s| s.shared_context_changed)
+            // A linked profile has no guidance either, and still shares: only its MCP servers changed.
+            if self.shared_context.source.is_empty()
+                && self
+                    .native_session
+                    .as_ref()
+                    .is_some_and(|s| s.shared_context_changed)
             {
                 Some(format!("{}\nAccount context sharing is now disabled. Earlier shared source instructions are historical and no longer apply. Use the selected account's own context and current project and conversation instructions.", native.unwrap_or_default()))
             } else {

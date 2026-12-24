@@ -50,7 +50,7 @@ fn read(root: &Path, conversation: &str) -> Result<Option<Record>, String> {
 fn fits(record: &Record, provider: &str, location: Option<&ChatLocation>) -> Result<bool, String> {
     Ok(match record.version {
         1 => record.scope == crate::providers::sessions::scope(provider, location)?,
-        2 => record.scope == crate::providers::sessions::location_scope(provider, location)?,
+        2 => crate::providers::sessions::location_scope(provider, location)?.matches(&record.scope),
         _ => false,
     })
 }
@@ -109,13 +109,14 @@ pub fn prepare(root: &Path, request: &RunRequest) -> Result<Option<uuid::Uuid>, 
     let provider = request.agent.provider.as_str();
     let current = Record {
         version: 2,
-        scope: crate::providers::sessions::location_scope(provider, None)?,
+        scope: crate::providers::sessions::location_scope(provider, None)?.text,
         directory: Directory::Dedicated,
     };
     let directory = match read(root, conversation)? {
         Some(record) if fits(&record, provider, None)? => {
-            if record.version == 1 {
-                // Re-bind to the location alone so later account switches keep this folder.
+            if record.scope != current.scope {
+                // Re-bind to the location alone so later account switches keep this folder, in the
+                // words every release reads.
                 write(
                     &bindings,
                     id,
@@ -320,6 +321,25 @@ mod tests {
             assert!(lookup(root.path(), &conversation, "codex", None).is_err());
         })
         .await;
+    }
+    #[test]
+    fn a_folder_2_0_0_bound_stays_the_chat_s_and_is_bound_as_every_release_reads_it() {
+        let root = tempfile::tempdir().unwrap();
+        let r = request();
+        let conversation = r.conversation_id.clone().unwrap();
+        let id = prepare(root.path(), &r).unwrap();
+        let path = binding(root.path(), &r);
+        let bound = std::fs::read_to_string(&path).unwrap();
+        let place = crate::providers::sessions::location_scope("codex", None).unwrap();
+        let by_2_0_0 = bound.replace(&place.text, &place.as_2_0_0_saved_it());
+        assert_ne!(by_2_0_0, bound);
+        std::fs::write(&path, by_2_0_0).unwrap();
+        assert_eq!(
+            lookup(root.path(), &conversation, "codex", None).unwrap(),
+            Some(Directory::Dedicated)
+        );
+        assert_eq!(prepare(root.path(), &r).unwrap(), id);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), bound);
     }
     #[tokio::test]
     async fn legacy_account_scoped_bindings_follow_a_verified_account_switch() {

@@ -326,7 +326,9 @@ async fn inventory(pending: &mut Pending) -> Result<(), String> {
     } else {
         let config = request(pending, "config/read", json!({"includeLayers":false})).await?;
         if let Some(configured) = config["config"]["mcp_servers"].as_object() {
-            for (name, settings) in configured.iter().filter(|(name, _)| valid_name(name)) {
+            // Codex lists them in another order each time.
+            let configured = crate::canonical::by_name(configured).into_iter();
+            for (name, settings) in configured.filter(|(name, _)| valid_name(name)) {
                 servers.push(ServerView {
                     name: name.clone(),
                     status: if settings["enabled"] == false {

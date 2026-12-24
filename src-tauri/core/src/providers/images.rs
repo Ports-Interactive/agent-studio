@@ -194,8 +194,10 @@ mod tests {
         // Its request still fingerprints without bytes, as the store names them.
         let saved = serde_json::to_value(&stored.messages[0].images[0]).unwrap();
         assert_eq!(
-            saved.as_object().unwrap().keys().collect::<Vec<_>>(),
-            ["bytes", "hash", "id", "mediaType", "name"]
+            (saved.as_object().unwrap().keys())
+                .map(String::as_str)
+                .collect::<std::collections::BTreeSet<_>>(),
+            ["bytes", "hash", "id", "mediaType", "name"].into()
         );
     }
 }

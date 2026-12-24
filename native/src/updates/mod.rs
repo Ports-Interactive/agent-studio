@@ -408,20 +408,30 @@ impl Updates {
         let (Some((channel, generation)), Ok(bundle)) = (begun, self.0.feed.bundle) else {
             return self.status();
         };
-        let found = newest(&self.0.feed.endpoints(channel)).await;
-        let checked_at = Some(agent_studio_core::diagnostics::now_ms());
         let current = &self.0.feed.current;
+        let package = |release: &Release| {
+            let package = release.package(&release::system(), bundle.name());
+            package.cloned()
+        };
+        let mut found = newest(&self.0.feed.endpoints(channel)).await;
+        // A beta may have no package for this system, as one made for Windows alone has none for a
+        // Mac: its copy goes on with Stable, which it would otherwise miss for as long.
+        if channel == Channel::Beta
+            && let Ok(release) = &found
+            && release.version > *current
+            && package(release).is_none()
+        {
+            found = newest(&self.0.feed.endpoints(Channel::Stable)).await;
+        }
+        let checked_at = Some(agent_studio_core::diagnostics::now_ms());
         match found {
-            Ok(release) if release.version > *current => {
-                match release.package(&release::system(), bundle.name()) {
-                    Some(package) => {
-                        let package = package.clone();
-                        self.download(release, package, checked_at, generation)
-                            .await;
-                    }
-                    None => self.fail(generation, Failure::NoPackage.of_check()),
+            Ok(release) if release.version > *current => match package(&release) {
+                Some(package) => {
+                    self.download(release, package, checked_at, generation)
+                        .await;
                 }
-            }
+                None => self.fail(generation, Failure::NoPackage.of_check()),
+            },
             Ok(release) => self.set_for(generation, |inner| {
                 inner.status = Status {
                     phase: Phase::Current,

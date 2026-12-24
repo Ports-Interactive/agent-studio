@@ -174,9 +174,9 @@ export function stage(home, more = {}) {
   };
 }
 
-/** The app's window, read and used as a person with a screen reader does. */
-export function windowOf(desktop, app) {
-  const all = async () => (await desktop.windows(app)).filter(({ title }) => title === product);
+/** The app's window of this `title`, read and used as a person with a screen reader does. */
+export function windowOf(desktop, app, title = product) {
+  const all = async () => (await desktop.windows(app)).filter((window) => window.title === title);
   const shown = async () => (await all()).find(({ visible }) => visible);
   /** The parts with this role and name, each a pattern or the whole of it, in reading order. */
   const parts = async (role, name) => {

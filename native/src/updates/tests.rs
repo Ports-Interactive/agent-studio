@@ -177,6 +177,36 @@ async fn what_cannot_be_reached_or_read_fails_with_its_reason() {
     );
 }
 
+/// A beta made for another system is none for this copy, which goes on with the stable releases.
+#[tokio::test]
+async fn a_beta_without_a_package_for_this_system_leaves_its_copy_with_stable() {
+    let folder = tempfile::tempdir().unwrap();
+    let check = async |stable: &'static str| {
+        let with_beta = move |root: &Url| {
+            let mut files = releases(stable, None)(root);
+            let elsewhere = br#"{"version":"3.0.0","platforms":{}}"#;
+            files.insert(format!("{BETA_FEED}latest.json"), elsewhere.to_vec());
+            files
+        };
+        let (root, _) = serve(with_beta).await;
+        write(
+            folder.path(),
+            Settings {
+                channel: Channel::Beta,
+            },
+        )
+        .unwrap();
+        updates(&root, folder.path()).check().await
+    };
+    let status = check("2.0.1").await;
+    assert_eq!(
+        (status.phase, status.channel),
+        (Phase::Ready, Channel::Beta)
+    );
+    assert_eq!(status.version, Some("2.0.1".parse().unwrap()));
+    assert_eq!(check("2.0.0").await.phase, Phase::Current);
+}
+
 #[test]
 fn only_installed_release_packages_update_themselves() {
     for bundle in [Bundle::Nsis, Bundle::Msi, Bundle::App] {

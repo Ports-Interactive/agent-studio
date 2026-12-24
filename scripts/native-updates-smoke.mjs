@@ -4,25 +4,25 @@
 // native app to its feed: 1.x downloads 2.0 and restarts into it, the native window opens on the
 // same chats, updates itself by Restart to update, and installs the next one as it closes idle. Then
 // the 1.x release is installed over it, as one who goes back does, and opens on the chats again.
-// The native window is read and pressed as a screen reader does, through UI Automation.
+// The native window is read and pressed as a screen reader does. All of it goes on on a Windows
+// desktop nobody sees (hidden-desktop.mjs), the installers and what they start again too.
 //
 // The QA app has its own identifier, product name, executable name and key, so its installers can
 // never close or replace the regular Agent Studio.
 //
 //   npm run build && node scripts/updates-native-smoke.mjs --build 0.2.0
 //                                             Once, for the 1.x package and the QA key.
-//   node scripts/native-updates-smoke.mjs     [--build] only builds the native packages. Without it
-//                                             the check's windows open on your screen.
+//   node scripts/native-updates-smoke.mjs     [--build] only builds the native packages.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { join, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
+import { dirname, join, resolve } from 'node:path';
+import { hiddenDesktop } from './hidden-desktop.mjs';
 import { pack } from './native-package.mjs';
 import { nativePage } from './native-page.mjs';
-import { seedChats } from './native-app.mjs';
+import { seedChats, windowOf } from './native-app.mjs';
 
 if (process.platform !== 'win32') throw new Error('This check installs a Windows NSIS package.');
 const root = resolve(import.meta.dirname, '..');
@@ -114,43 +114,6 @@ async function until(what, check, timeout = 90_000) {
   }
 }
 
-/** The native window as assistive technology has it. */
-function reader() {
-  const helper = spawn(
-    'powershell.exe',
-    [
-      '-NoProfile',
-      '-NonInteractive',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-File',
-      join(root, 'scripts/ui-automation.ps1'),
-    ],
-    { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true },
-  );
-  const answers = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
-  const ask = async (action, request = {}) => {
-    helper.stdin.write(`${JSON.stringify({ action, ...request })}\n`);
-    const { value, done } = await answers.next();
-    if (done) throw new Error('The reader ended.');
-    const { result, error } = JSON.parse(value);
-    if (error) throw new Error(`${action}: ${error}`);
-    return result;
-  };
-  return {
-    /** The names of the elements in a process's window, of one kind when given. */
-    names: (process, kind) => ask('names', { process, kind }),
-    /** Presses a control once it is there. */
-    press: async (process, name) => {
-      const there = async () => (await ask('names', { process })).includes(name);
-      await until(name, there);
-      await ask('press', { process, name });
-    },
-    picture: (process, path) => ask('picture', { process, path }),
-    close: () => helper.stdin.end(),
-  };
-}
-
 const manifests = {};
 function publish(version) {
   const entry = {
@@ -181,8 +144,27 @@ async function main() {
     } else response.writeHead(404).end();
   });
   await new Promise((done) => server.listen(port, '127.0.0.1', done));
-  const window = reader();
+  // Its folders are the real ones, where the installers look, and it hears of no agent this runs in.
+  const env = Object.entries(process.env).filter(
+    ([name]) => !/^(CLAUDE|ANTHROPIC|CODEX)/i.test(name),
+  );
+  const desktop = hiddenDesktop(Object.fromEntries(env));
   mkdirSync(qa, { recursive: true });
+  const start = () => desktop.start(executable, dirname(executable));
+  /** The app that came after `before`, by its window: an app that starts again is another process. */
+  const next = (what, before) =>
+    until(what, async () => {
+      for (const app of running().filter((id) => !before.includes(id))) {
+        const window = windowOf(desktop, app, product);
+        if (await window.shown()) return { ...window, app };
+      }
+    });
+  /** The chats, all of which a start of the app moves to History. */
+  const lists = async (window, chats) => {
+    await window.click('TabItem', `History ${chats.length}`);
+    await window.find('Button', new RegExp(`^${chats[0].title}`));
+  };
+  const ready = (window) => window.find('Button', 'Restart to update', 90_000);
   try {
     // 1.x, on chats of its own.
     rmSync(data, { recursive: true, force: true });
@@ -190,13 +172,12 @@ async function main() {
     execFileSync(first, ['/S', '/NS']);
     await until('The 1.x install', () => installed() === '0.2.0');
     publish('0.3.0');
-    spawn(executable, { detached: true, stdio: 'ignore' }).unref();
+    const old = await start();
     const page = await until('The 1.x window', async () => {
       const page = await nativePage(9541);
       if (await page.evaluate(() => !!document.querySelector('.sidebar-tools'))) return page;
       page.close();
     });
-    const [before] = running();
     pass('installed a 1.x release over seeded chats');
 
     // The first background check runs 30 seconds after startup.
@@ -209,42 +190,29 @@ async function main() {
     await page.click('.sidebar-tools .update-button');
     page.close();
     await until('The 2.0 install', () => installed() === '0.3.0');
-    const native = await until('The 2.0 window', () => running().find((id) => id !== before));
-    // A start of the app moves every chat to History.
-    const history = `History ${chats.length}`;
-    const lists = async (process) => {
-      await window.press(process, history);
-      await until('The chats in 2.0', async () =>
-        (await window.names(process)).includes(chats[0].title),
-      );
-    };
-    await lists(native);
-    await window.picture(native, join(qa, 'opened.png'));
+    const native = await next('The 2.0 window', [old]);
+    await lists(native, chats);
+    await native.picture(join(qa, 'opened.png'));
     pass('1.x downloaded 2.0, restarted into it, and 2.0 opened on the same chats');
 
     publish('0.3.1');
-    await until('2.0’s own update', async () =>
-      (await window.names(native, 'button')).includes('Restart to update'),
-    );
-    await window.picture(native, join(qa, 'ready.png'));
-    await window.press(native, 'Restart to update');
+    await native.press(await ready(native));
     await until('The 0.3.1 install', () => installed() === '0.3.1');
-    const next = await until('The updated 2.0 window', () => running().find((id) => id !== native));
-    await lists(next);
+    const updated = await next('The updated 2.0 window', [old, native.app]);
+    await lists(updated, chats);
     pass('2.0 updated itself by Restart to update and opened on the chats again');
 
     // Told not to stay in the tray, an idle window installs the update as it closes.
     publish('0.3.2');
-    await until('The next update', async () =>
-      (await window.names(next, 'button')).includes('Restart to update'),
-    );
-    await window.press(next, 'Settings');
-    await window.press(next, 'Keep running in the system tray when the window closes');
+    await ready(updated);
+    await updated.picture(join(qa, 'ready.png'));
+    await updated.click('Button', 'Settings');
+    await updated.press(await updated.reach('CheckBox', /^Keep running in the system tray/));
     await until('The choice kept', () => {
       const file = join(data, 'tray.json');
       return existsSync(file) && readFileSync(file, 'utf8').includes('false');
     });
-    powershell(`(Get-Process -Id ${next}).CloseMainWindow() | Out-Null`);
+    await updated.click('Button', 'Close window');
     await until('The 0.3.2 install', () => installed() === '0.3.2');
     await sleep(3000);
     assert.equal(running().length, 0, 'the app started again after an idle close');
@@ -254,7 +222,7 @@ async function main() {
     manifests.stable = undefined;
     execFileSync(first, ['/S', '/NS']);
     await until('1.x over 2.0', () => installed() === '0.2.0');
-    spawn(executable, { detached: true, stdio: 'ignore' }).unref();
+    await start();
     const again = await until('The 1.x window again', async () => {
       const page = await nativePage(9541);
       if (await page.evaluate(() => !!document.querySelector('#conversation-tab-history')))
@@ -267,16 +235,28 @@ async function main() {
     );
     again.close();
     pass('1.x installed over 2.0 opened on the same chats');
+  } catch (error) {
+    for (const app of running()) {
+      const windows = await desktop.windows(app).catch(() => []);
+      console.log(
+        `process ${app}:`,
+        windows.map(({ title, visible }) => [title, visible]),
+      );
+    }
+    throw error;
   } finally {
-    window.close();
     server.close();
     for (const id of running()) process.kill(id);
+    desktop.close();
     const uninstall = join(process.env.LOCALAPPDATA, product, 'uninstall.exe');
     if (existsSync(uninstall)) {
       execFileSync(uninstall, ['/S']);
       await until('The uninstall', () => installed() === undefined).catch(console.error);
     }
-    rmSync(data, { recursive: true, force: true });
+    await until('The end of its data', () => {
+      rmSync(data, { recursive: true, force: true });
+      return true;
+    }).catch(console.error);
   }
 }
 await main();

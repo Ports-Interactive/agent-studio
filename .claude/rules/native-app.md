@@ -2,7 +2,7 @@
 paths:
   - "native/**"
   - "scripts/{gpui-fork,native-*,hidden-desktop}.mjs"
-  - "scripts/{hidden-desktop,ui-automation}.ps1"
+  - "scripts/hidden-desktop.ps1"
   - "src/lib/native-*.test.ts"
   - "docs/MIGRATION-2.0.md"
 ---

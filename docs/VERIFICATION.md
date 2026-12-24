@@ -1,5 +1,17 @@
 # Verification — 2026-09-08
 
+## A VPS that follows the betas — 2026-12-24
+
+The user asked why the Viewer and the VPS have no betas, and then: "I would like to start using the 2.0 on my mobile (viewer), the relay/server is used only by me anyways". Asked whether to publish the next beta with it, they answered "Not yet".
+
+- Change: the VPS's updater has a channel, Stable or Beta (`update.ts channel`; docs/DEPLOYMENT.md, The channel a server follows), and a way back to the latest stable release. On `2.0`, the release workflow builds and signs the server the VPS runs again, beside the Windows installers.
+- 2.0.1's tree on Linux, as the updater builds it (WSL, Node 24.20.0, no network but loopback): the build, and 1,736 unit tests.
+- Unit tests: 14 new ones in `vps-update.test.ts`. The updater was broken in eleven ways, one at a time, and a test noticed each.
+- 2.0's server for Linux (WSL, Rust 1.98, 5 min 28 s): 21 MB, links libc, libm and libgcc_s, needs GLIBC 2.39 at most (the VPS has 2.41) and answers `--server-check`. On GitHub, the workflow run by hand on `2.0` built it, signed it with the app's key and verified it in 7.4 minutes, publishing nothing (run 51660997609).
+- VPS: `scripts/vps/smoke.mjs` from 2.0's tree, with that server. All 33 of its checks pass, the two new ones among them: a beta is installed only once the updater follows them, stays when it no longer does, and gives way to the older stable release at `--back`. They ran as two halves at once, the second under other names and ports, in 17 and 21 minutes, both of which left production as it was. A first run showed that the check signs its releases with a key that 2.0 names twice, a second that the beta has to be staged before the build it is copied from is pruned; both are mended in the check itself.
+- Production: the updater installed from `2.0` (8d57f856), key and host settings unchanged, a channel there is not refused before anything changed. It found 2.0.1 as a beta at 20:23:50 UTC, had it built and tested after 2 min 18 s, and at the user's "Switch now" skipped the wait for the 6 replies then running. Its relay read a copy of the 2.8 GB in 31 s; every device was cut off for 39 s, from 20:29:08; chats were saved again a minute later. The public address serves 2.0.1's build, whose sign-in opens in WebKit at an iPhone's size without an error. The host stays on 1.5.11, since 2.0.1 has no server for Linux.
+- Not exercised: a signed-in phone on 2.0.1, a beta with its server on production, and going back on production.
+
 ## Comments and reasoning that showed blank — 2026-12-24
 
 The user wrote, with a picture of a running reply whose reasoning showed as brain marks alone and whose groups of calls had empty room between them: "I noticed this happened once on the 2.0, but I couldn't reproduce, can you try find a reason for it to happen and fix if possible".

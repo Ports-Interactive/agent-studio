@@ -14,11 +14,11 @@ use crate::{
     Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
     GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
     KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex,
-    Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent,
+    Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseDownEvent, MouseEvent, MouseMoveEvent,
     MouseUpEvent, MovingPart, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
     PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Priority,
     PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage, RenderImageParams,
-    RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X,
+    RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SceneMove,
     SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation,
     SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
     SystemWindowTabController, TabStopMap, Task, TextInputConfiguration, TextInputStateChange,
@@ -373,6 +373,20 @@ thread_local! {
 /// How often a frame is drawn at most before it shows: once more for what its layout tells, once for
 /// what depends on that, and once to spare, so that what changes with every drawing still shows.
 const PASSES: usize = 4;
+
+/// How many frames after what scrolls came to rest the views moved with it are drawn anew.
+const RESTS: usize = 3;
+
+/// How far around it a view that slides is drawn, which is as far as anything of it lies.
+const BEYOND: Pixels = px(65536.);
+
+/// How a view that slides is moved: how far, and where it shows from then on.
+#[derive(Clone, Debug)]
+pub(crate) struct Slide {
+    pub(crate) by: Point<Pixels>,
+    pub(crate) clip: ContentMask<Pixels>,
+    scene: SceneMove,
+}
 
 /// Whether a window draw is currently in progress on this thread.
 ///
@@ -879,6 +893,8 @@ pub struct Hitbox {
     pub bounds: Bounds<Pixels>,
     /// The content mask when the hitbox was inserted.
     pub content_mask: ContentMask<Pixels>,
+    /// What of that is its view's own, which moves with it where that slides.
+    own_mask: Option<ContentMask<Pixels>>,
     /// Flags that specify hitbox behavior.
     pub behavior: HitboxBehavior,
 }
@@ -902,6 +918,14 @@ impl Hitbox {
     /// container.
     pub fn is_hovered(&self, window: &Window) -> bool {
         self.id.is_hovered(window)
+    }
+
+    /// Where the hitbox lies in the frame that shows: elsewhere than `bounds` once the view it is in
+    /// moved as it was drawn ([`crate::ViewElement::slides`]).
+    pub fn current_bounds(&self, window: &Window) -> Bounds<Pixels> {
+        let mut hitboxes = window.rendered_frame.hitboxes.iter();
+        let own = hitboxes.find(|hitbox| hitbox.id == self.id);
+        own.map_or(self.bounds, |own| own.bounds)
     }
 
     /// Checks whether this hitbox would be hovered at `position`, regardless of the current input
@@ -1653,6 +1677,14 @@ pub struct Window {
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
+    /// Where the view that slides and is drawn now shows, of all it draws.
+    slide_clip: Option<ContentMask<Pixels>>,
+    /// The views that slid since they were drawn, with those of them in sight, how many frames none
+    /// did, and whether one is waited for.
+    slid: FxHashSet<EntityId>,
+    slid_in_sight: Vec<EntityId>,
+    slid_rests: usize,
+    slid_waits: bool,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
     /// window, so that only actual changes are forwarded (reconfiguring a live
@@ -2911,6 +2943,11 @@ impl Window {
             rendered_entity_stack: Vec::new(),
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
+            slide_clip: None,
+            slid: FxHashSet::default(),
+            slid_in_sight: Vec::new(),
+            slid_rests: 0,
+            slid_waits: false,
             element_opacity: 1.0,
             requested_autoscroll: None,
             last_text_input_configuration: None,
@@ -4515,6 +4552,8 @@ impl Window {
         self.invalidate_entities();
         self.frame_number += 1;
         cx.entities.clear_accessed();
+        self.slid.clear();
+        self.slid_in_sight.clear();
         debug_assert!(self.rendered_entity_stack.is_empty());
         self.invalidator.set_dirty(false);
         self.requested_autoscroll = None;
@@ -5069,7 +5108,7 @@ impl Window {
                             .iter()
                             .copied(),
                     );
-                    self.reuse_prepaint(prepaint_range);
+                    self.reuse_prepaint(prepaint_range, None);
                 }
                 let prepaint_end = self.prepaint_index();
                 self.next_frame.deferred_draws[deferred_draw_ix].prepaint_range =
@@ -5115,7 +5154,7 @@ impl Window {
                 });
                 deferred_draw.accessed_entities.extend(accessed_entities);
             } else {
-                self.reuse_paint(deferred_draw.paint_range.clone());
+                self.reuse_paint(deferred_draw.paint_range.clone(), None);
             }
             let paint_end = self.paint_index();
             deferred_draw.paint_range = paint_start..paint_end;
@@ -5142,12 +5181,125 @@ impl Window {
         }
     }
 
-    pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
-        self.next_frame.hitboxes.extend(
-            self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
-                .iter()
-                .cloned(),
-        );
+    /// Draws what `draw` does of the view at `bounds` whole, whatever clips it now, so that it can be
+    /// moved as it was drawn (`Slide`): what shows of it is told apart.
+    pub(crate) fn sliding<R>(
+        &mut self,
+        slides: bool,
+        bounds: Bounds<Pixels>,
+        draw: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if !slides {
+            return draw(self);
+        }
+        let clip = self.content_mask();
+        let scene_clip = self.snapped_content_mask().bounds;
+        let own = ContentMask {
+            bounds: bounds.dilate(BEYOND),
+        };
+        let masks = mem::replace(&mut self.content_mask_stack, vec![own]);
+        self.slide_clip = Some(clip);
+        self.next_frame.scene.clip = Some(scene_clip);
+        let drawn = draw(self);
+        self.next_frame.scene.clip = None;
+        self.slide_clip = None;
+        self.content_mask_stack = masks;
+        drawn
+    }
+
+    /// Whether what is drawn now is of a view that slides, within which none does by itself.
+    pub(crate) fn is_sliding(&self) -> bool {
+        self.slide_clip.is_some()
+    }
+
+    /// How a view goes from `from` to `to` as it was drawn, if it can: by whole pixels of the
+    /// display, where every edge and letter comes out as it was. What is told to assistive technology
+    /// and what lies over the window by itself would stay behind.
+    pub(crate) fn slide(
+        &self,
+        from: Point<Pixels>,
+        to: Point<Pixels>,
+        range: &Range<PrepaintStateIndex>,
+    ) -> Option<Slide> {
+        let by = to - from;
+        let scaled = by.map(|by| by.0 * self.scale_factor);
+        let whole = scaled.map(f32::round);
+        let is_whole = |axis: fn(&Point<f32>) -> f32| (axis(&scaled) - axis(&whole)).abs() < 0.01;
+        let can = is_whole(|at| at.x)
+            && is_whole(|at| at.y)
+            && !self.a11y.is_active()
+            && range.start.deferred_draws_index == range.end.deferred_draws_index;
+        can.then(|| Slide {
+            by,
+            clip: self.content_mask(),
+            scene: SceneMove {
+                by: whole.map(ScaledPixels),
+                clip: self.snapped_content_mask().bounds,
+            },
+        })
+    }
+
+    /// Notes that a view shows as it was drawn elsewhere: whatever in it knows where it is, as what
+    /// answers a press there, is out of date until it is drawn anew. That is once nothing slides any
+    /// more, a view in sight with each frame, or as a press or a key comes.
+    pub(crate) fn note_slid(&mut self, view: EntityId, slides_now: bool, in_sight: bool) {
+        if slides_now {
+            self.slid_rests = 0;
+        }
+        self.slid.insert(view);
+        if in_sight {
+            self.slid_in_sight.push(view);
+            self.wait_for_rest();
+        }
+    }
+
+    fn wait_for_rest(&mut self) {
+        if mem::replace(&mut self.slid_waits, true) {
+            return;
+        }
+        self.on_next_frame(|window, cx| {
+            window.slid_waits = false;
+            let Some(view) = window.slid_in_sight.first().copied() else {
+                return;
+            };
+            window.slid_rests += 1;
+            if window.slid_rests < RESTS {
+                return window.wait_for_rest();
+            }
+            cx.notify(view);
+        });
+    }
+
+    /// Draws the views anew that slid, before something asks where they are.
+    fn draw_slid(&mut self, cx: &mut App) {
+        if self.slid.is_empty() {
+            return;
+        }
+        for view in mem::take(&mut self.slid) {
+            self.mark_view_dirty(view);
+        }
+        self.draw(cx).clear(cx);
+    }
+
+    /// Takes over what was prepainted within `range` of the frame before, moved where it slid.
+    pub(crate) fn reuse_prepaint(
+        &mut self,
+        range: Range<PrepaintStateIndex>,
+        slide: Option<&Slide>,
+    ) {
+        let hitboxes =
+            &self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index];
+        self.next_frame.hitboxes.extend(hitboxes.iter().map(|hitbox| {
+            let mut hitbox = hitbox.clone();
+            if let Some(slide) = slide {
+                hitbox.bounds.origin += slide.by;
+                if let Some(own) = &mut hitbox.own_mask {
+                    own.bounds.origin += slide.by;
+                    hitbox.content_mask = own.intersect(&slide.clip);
+                }
+            }
+            hitbox
+        }));
         self.next_frame.tooltip_requests.extend(
             self.rendered_frame.tooltip_requests
                 [range.start.tooltips_index..range.end.tooltips_index]
@@ -5264,14 +5416,17 @@ impl Window {
         }
     }
 
-    pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
+    /// Takes over what was painted within `range` of the frame before, moved where it slid.
+    pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>, slide: Option<&Slide>) {
         // Cached elements still exist in the frame even when their paint methods don't run.
         #[cfg(any(test, feature = "test-support"))]
         for (selector, bounds) in &self.rendered_frame.debug_bounds_records
             [range.start.debug_bounds_index..range.end.debug_bounds_index]
         {
+            let mut bounds = *bounds;
+            bounds.origin += slide.map(|slide| slide.by).unwrap_or_default();
             self.next_frame
-                .record_debug_bounds(selector.clone(), *bounds);
+                .record_debug_bounds(selector.clone(), bounds);
         }
         self.next_frame.cursor_styles.extend(
             self.rendered_frame.cursor_styles
@@ -5304,9 +5459,10 @@ impl Window {
 
         self.text_system
             .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
-        self.next_frame.scene.replay(
+        self.next_frame.scene.replay_moved(
             range.start.scene_index..range.end.scene_index,
             &self.rendered_frame.scene,
+            slide.map(|slide| slide.scene),
         );
         self.next_frame.painted_images.extend_from_slice(
             &self.rendered_frame.painted_images
@@ -5517,6 +5673,20 @@ impl Window {
     pub(crate) fn element_opacity(&self) -> f32 {
         self.invalidator.debug_assert_paint_or_prepaint();
         self.element_opacity
+    }
+
+    /// What of the current content mask shows: a view that slides is drawn whole, beyond what clips it
+    /// ([`crate::ViewElement::slides`]), which is what this is where none of the mask is in it now.
+    /// It should only be called during element drawing.
+    pub fn sight(&self) -> Bounds<Pixels> {
+        let own = self.content_mask();
+        let Some(clip) = self.slide_clip else {
+            return own.bounds;
+        };
+        match own.intersect(&clip).bounds {
+            none if none.is_empty() => clip.bounds,
+            shown => shown,
+        }
     }
 
     /// Obtain the current content mask. This method should only be called during element drawing.
@@ -6768,13 +6938,19 @@ impl Window {
     pub fn insert_hitbox(&mut self, bounds: Bounds<Pixels>, behavior: HitboxBehavior) -> Hitbox {
         self.invalidator.debug_assert_prepaint();
 
-        let content_mask = self.content_mask();
+        let mut content_mask = self.content_mask();
+        let own_mask = self.slide_clip.map(|clip| {
+            let own = content_mask;
+            content_mask = own.intersect(&clip);
+            own
+        });
         let id = self.next_hitbox_id;
         self.next_hitbox_id = self.next_hitbox_id.next();
         let hitbox = Hitbox {
             id,
             bounds,
             content_mask,
+            own_mask,
             behavior,
         };
         self.next_frame.hitboxes.push(hitbox.clone());
@@ -7472,6 +7648,9 @@ impl Window {
     }
 
     fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
+        if event.is::<MouseDownEvent>() {
+            self.draw_slid(cx);
+        }
         self.mouse_hit_test = self.rendered_frame.hit_test(self.mouse_position());
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -7552,6 +7731,9 @@ impl Window {
     }
 
     fn dispatch_key_event(&mut self, event: &dyn Any, cx: &mut App) {
+        if event.is::<KeyDownEvent>() {
+            self.draw_slid(cx);
+        }
         if self.invalidator.is_dirty() {
             self.draw(cx).clear(cx);
         }

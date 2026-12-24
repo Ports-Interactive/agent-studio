@@ -1,5 +1,16 @@
 # Verification — 2026-09-08
 
+## 2.0.0, the first beta of 2.0 — 2026-12-24
+
+The user asked: "Publish the 2.0", after 1.5.11 had gone out as the stable release that comes before it. `ae9c07bf` was pushed to `beta`.
+
+- Checks on that commit, on Windows 11 at 150% on a 240 Hz 4K display:
+  - The native crate: 1,518 tests, 24 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; 1,442 pictures beside 1.x's page, none with a part out of place and 77 different on purpose.
+  - Real windows on a desktop nobody sees: `native-window-smoke` and `native-reply-smoke` (a real Claude) over the release build, as it ships, and with `native-composer-smoke`, `native-drafts-smoke` and `native-web-smoke frame colors pages chat files photo` over the development build.
+  - `src-tauri`: 1,335 tests of the core, the server and 1.x's window, Clippy, `cargo fmt --check`. The page: `npm run check`, 1,736 unit tests, the build, and 843 of 846 browser tests. The other three (`app-sync.spec.ts:283` and `:379`, `appearance.spec.ts:81` in WebKit) timed out while the native app was built beside them, and passed 18 of 18 again.
+- Published at 13:23 UTC, 31 minutes after the push (run 51589022614): `v2.0.0` is a pre-release at that commit with the NSIS and the MSI installer, both signed for 2.0.0 by the app's key. The Beta feed announces it, for Windows alone. The latest release and the Stable feed with its 8 targets are still those of 1.5.11, which the VPS and every copy on Stable go by.
+- Not exercised: an installed copy that updates from the real feed; the MSI of 2.0 over an installed 1.x MSI.
+
 ## 2.0 as a beta beside 1.x — 2026-12-24
 
 The user asked: "Could we technically launch 2.0 on a beta branch, while still launching stable release on the 1.x app? Or will the automatic update not even work between 2.0 and 1.0?", and answered "Yes for both" to running the update check and to setting up the workflow. Nothing was published.

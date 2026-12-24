@@ -222,7 +222,7 @@ copy of the user's data, so 2.0 can be tried without leaving 1.x.
 Status: the first preview was tried on 2026-12-23, and what was felt in it is mended
 ([VERIFICATION.md](VERIFICATION.md)). Betas can follow it (asked for the same day): a push of this
 branch to `beta` publishes its version for Windows to copies on the Beta channel, while 1.x stays the
-stable release ([UPDATES.md](UPDATES.md#betas-of-20)). The first, 2.0.0, was asked for on 2026-12-24
+stable release ([UPDATES.md](UPDATES.md#betas-of-20)). The first, 2.0.0, went out on 2026-12-24
 ("Publish the 2.0").
 
 ### 18. 2.0

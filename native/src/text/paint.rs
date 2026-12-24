@@ -172,6 +172,13 @@ impl Painter<'_> {
         let from = Unit::new(self.sight.start - corner.y);
         let shown = lines.lines_between(from, Unit::new(self.sight.end - corner.y));
         for line in &lines.lines[shown] {
+            #[cfg(test)]
+            self.noted(
+                &lines.shaped.text.text[line.text.clone()],
+                line,
+                corner,
+                window,
+            );
             for chip in &lines.chips[line.chips.clone()] {
                 self.chip(lines, line, chip, corner, window);
             }
@@ -202,6 +209,17 @@ impl Painter<'_> {
                 }
             }
         }
+    }
+
+    /// Tells the tests the line of text drawn, as GPUI's own elements tell theirs.
+    #[cfg(test)]
+    fn noted(&self, text: &str, line: &Line, corner: Point<f32>, window: &mut Window) {
+        let top = corner.y + line.top.pixels();
+        let bounds = Bounds::from_corners(
+            self.at(corner.x, top),
+            self.at(corner.x + line.width.pixels(), top + line.height.pixels()),
+        );
+        window.note_drawn_text(text.trim_end(), bounds);
     }
 
     /// What is marked of a line of text.
@@ -448,6 +466,12 @@ impl Painter<'_> {
             let line = lines.line(number, paints, &*shaper);
             let top = corner.y + (frame.line * number as i32).pixels();
             let own = lines.range(number);
+            #[cfg(test)]
+            {
+                let from = self.at(corner.x, top);
+                let to = self.at(corner.x + line.width, top + frame.line.pixels());
+                window.note_drawn_text(&lines.text[own.clone()], Bounds::from_corners(from, to));
+            }
             let within = |chosen: &Range<usize>| {
                 let from = chosen.start.max(own.start);
                 let to = chosen.end.min(own.end + 1);

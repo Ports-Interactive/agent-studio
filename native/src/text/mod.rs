@@ -186,7 +186,7 @@ struct Reading {
     parts: Rc<[Rc<Part>]>,
     notes: Told,
     /// Reads a text too long for a frame, of which the last version shows until then.
-    reads: Option<(SharedString, Task<()>)>,
+    reads: Option<(SharedString, Artifacts, Task<()>)>,
 }
 
 impl Reading {
@@ -197,25 +197,31 @@ impl Reading {
             return;
         }
         if let Some(document) = Document::now(source, artifacts, cx) {
-            kept.update(cx, |kept, _| {
-                kept.parts = document.parts.clone().into();
-                (kept.document, kept.reads) = (Some(document), None);
-            });
+            kept.update(cx, |kept, _| kept.take(document));
             return;
         }
         let reads = kept.read(cx).reads.as_ref();
-        if reads.is_some_and(|(read, _)| read == source) {
+        if reads.is_some_and(|(read, of, _)| read == source && *of == artifacts) {
             return;
         }
         let read = Document::soon(source.clone(), artifacts, cx);
         let source = source.clone();
         kept.update(cx, |kept, cx| {
             let read = cx.spawn(async move |this, cx| {
-                read.await;
-                let _ = this.update(cx, |_, cx| cx.notify());
+                // Shown from here: among the texts that stay read others may have taken its place.
+                let document = read.await;
+                let _ = this.update(cx, |kept, cx| {
+                    kept.take(document);
+                    cx.notify();
+                });
             });
-            kept.reads = Some((source, read));
+            kept.reads = Some((source, artifacts, read));
         });
+    }
+
+    fn take(&mut self, document: Rc<Document>) {
+        self.parts = document.parts.clone().into();
+        (self.document, self.reads) = (Some(document), None);
     }
 }
 

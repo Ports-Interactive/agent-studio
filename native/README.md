@@ -78,7 +78,8 @@ highlight.js colors it: both are ports, which `src/lib/native-text.test.ts` reco
 
 `selectable(id, text)` is plain text to choose from, and `text::source` code by itself. Whatever
 draws text of its own tells it to `text::choice`, and shapes it in the runs of `text::lettered`,
-which takes arrows, signs and other scripts from the fonts a browser takes them from. A
+which takes arrows, signs and other scripts from the fonts a browser takes them from. In tests it
+notes what it draws (`Window::note_drawn_text`), or a text that is blank or out of date passes them. A
 `text::region` is what one choice may go across, in the order of its `text::piece`s.
 
 Ctrl+F finds words in the chat (`chat/find`), as a browser does whatever their case and accents. A row

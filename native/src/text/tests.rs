@@ -15,7 +15,10 @@ use gpui_kit::{
     Pixels, Point, SharedString, Styled, TestAppContext, VisualTestContext, div, point, px,
 };
 use serde_json::{Value, json};
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 /// How wide a letter is in a window of a test, for its size, and how large an answer's are.
 const WIDE: f32 = 0.6;
@@ -44,6 +47,26 @@ fn a_text_left_to_itself_takes_as_much_room_as_it_needs(cx: &mut TestAppContext)
     let long = place("long", cx).unwrap();
     assert_eq!(long.size.width, px(400.));
     assert!(long.size.height > short.size.height * 2.);
+}
+
+/// A comment too long to be read within a frame, whose reply ends while it is read as one still being
+/// written: it stayed blank.
+#[gpui_kit::test]
+fn a_long_text_shows_though_its_reply_ends_while_it_is_read(cx: &mut TestAppContext) {
+    let runs = Rc::new(Cell::new(true));
+    let text = SharedString::from("A line of it.\n\n".repeat(4_000));
+    let shown = runs.clone();
+    let (_, cx) = stage(cx, move |_, _| {
+        let artifacts = match shown.replace(false) {
+            true => Artifacts::Writing,
+            false => Artifacts::Cards,
+        };
+        let text = markdown("long", text.clone()).artifacts(artifacts);
+        div().child(text).into_any_element()
+    });
+    assert!(!runs.get());
+    settle(cx);
+    assert!(place("long/0", cx).is_some(), "it shows nothing");
 }
 
 /// A window that shows one text, 600 pixels wide.

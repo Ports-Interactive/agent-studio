@@ -12,6 +12,8 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,10 +22,13 @@ import {
   BackupError,
   allowedUrl,
   authenticate,
+  channelAsked,
   check,
   busPath,
+  createSystem,
   emptyState,
   fileDigest,
+  follow,
   healthy,
   heartbeat,
   hostUnit,
@@ -34,6 +39,7 @@ import {
   lockArguments,
   makeBackup,
   manifestOf,
+  newestOf,
   packBackup,
   parseRelease,
   parseService,
@@ -55,6 +61,7 @@ import {
   verifyBackup,
   writeJournal,
   type Archiver,
+  type Channel,
   type Recovered,
   type State,
   type System,
@@ -181,6 +188,10 @@ function fake() {
   const env = {
     state: { ...emptyState(), trustedKey: trusted.key } as State,
     latest: undefined as unknown,
+    /** Every release, betas included, as GitHub lists them. */
+    listed: [] as unknown[],
+    /** What the files of the release that is selected say its version is. */
+    version: undefined as string | undefined,
     commits: {} as Record<string, string>,
     files: {} as Record<string, Buffer>,
     saved: new Map<string, Buffer>(),
@@ -236,7 +247,7 @@ function fake() {
       env.state = structuredClone(state);
       env.recovered = undefined;
     },
-    latestRelease: async () => env.latest,
+    latestRelease: async (channel) => (channel === 'beta' ? newestOf(env.listed) : env.latest),
     commitOf: async (tag) => env.commits[tag],
     download: async (asset) => {
       calls.push(`download ${asset.name}`);
@@ -260,6 +271,7 @@ function fake() {
     releaseKey: (commit) => env.releaseKeys[commit],
     updaterChanged: () => false,
     currentRelease: () => env.current,
+    currentVersion: () => env.version,
     newServer: () => env.current === undefined && !env.foreign,
     deselect: () => {
       calls.push('deselect');
@@ -488,18 +500,24 @@ function fake() {
     options: {
       key?: ReturnType<typeof signer>;
       signedVersion?: string;
+      /** A pre-release, which GitHub's latest release never is. */
+      beta?: boolean;
       /** Publishes the Linux server too, signed by `linuxKey` for `linuxVersion`. */
       linux?: boolean;
       linuxKey?: ReturnType<typeof signer>;
       linuxVersion?: string;
     } = {},
   ) => {
-    const release = githubRelease(version, installer, options.linux);
+    const release = {
+      ...githubRelease(version, installer, options.linux),
+      prerelease: !!options.beta,
+    };
     const signature = (options.key ?? trusted).signData(
       installer,
       options.signedVersion ?? version,
     );
-    env.latest = release;
+    if (!options.beta) env.latest = release;
+    env.listed.unshift(release);
     env.byTag[release.tag_name] = release;
     env.commits[release.tag_name] = commit;
     env.files[release.assets[0].browser_download_url] = installer;
@@ -540,6 +558,13 @@ function fake() {
     leaveTrial: (commit: string) => {
       tried.release = commit;
       tried.since = clock;
+    },
+    /** Chooses which releases are installed, as the `channel` command does. */
+    follow: (channel: Channel, back?: boolean) => {
+      const state = system.readState();
+      const said = follow(system, state, channel, back);
+      system.writeState(state);
+      return said;
     },
     /** Kills the updater before or after its nth call of a system method. */
     kill: (method: keyof System, when: 'before' | 'after', nth = 1) => {
@@ -586,6 +611,40 @@ describe('release discovery', () => {
     );
     expect(allowedUrl('http://127.0.0.1:4398/x')).toBe(true);
     expect(allowedUrl('file:///etc/passwd')).toBe(false);
+  });
+
+  it('reads a beta only where one may be', () => {
+    const beta = { ...githubRelease('2.0.1'), prerelease: true };
+    expect(() => parseRelease(beta)).toThrow(/prerelease/);
+    expect(parseRelease(beta, true)).toMatchObject({ tag: 'v2.0.1', beta: true });
+    expect(parseRelease(githubRelease('2.0.1'), true)).not.toHaveProperty('beta');
+    expect(() => parseRelease({ ...beta, draft: true }, true)).toThrow(/draft/);
+  });
+
+  it('finds the newest version GitHub lists, beta or stable', () => {
+    const release = (tag: unknown, prerelease = false, draft = false) => ({
+      tag_name: tag,
+      prerelease,
+      draft,
+    });
+    const listed = [
+      // Published after the beta, and older than it.
+      release('v1.5.12'),
+      release('v2.0.10', true),
+      release('v2.0.9', true),
+      release('v1.5.11'),
+      // The app's beta feed, a release still being written and what is no release of the app.
+      release('beta-channel', true),
+      release('v2.0.11', true, true),
+      release('v3'),
+      release(undefined),
+      null,
+    ];
+    expect(newestOf(listed)).toBe(listed[1]);
+    expect(newestOf([...listed, release('v2.0.12')])).toMatchObject({ tag_name: 'v2.0.12' });
+    expect(newestOf([release('beta-channel', true)])).toBeUndefined();
+    expect(newestOf([])).toBeUndefined();
+    expect(newestOf({ message: 'Not Found' })).toBeUndefined();
   });
 
   it('reads the releases installed apps update from', () => {
@@ -1651,6 +1710,231 @@ describe('automatic updates', () => {
   });
 });
 
+describe('the channel a server follows', () => {
+  const E = 'e'.repeat(40);
+  /** A server that installed 1.5.11, chose Beta and installed 2.0.0. */
+  async function onBeta() {
+    const f = fake();
+    f.publish('1.5.11', B);
+    await f.run();
+    f.publish('2.0.0', C, { beta: true });
+    f.follow('beta');
+    await f.run();
+    expect(f.env.state.release).toMatchObject({ tag: 'v2.0.0', beta: true, phase: 'active' });
+    expect(f.env.current).toBe(C);
+    return f;
+  }
+
+  it('installs betas only once Beta is chosen, and then the newest release of all', async () => {
+    const f = fake();
+    f.publish('1.5.11', B);
+    f.publish('2.0.0', C, { beta: true });
+    await f.run();
+    await f.run();
+    expect(f.env.state.release).toMatchObject({ tag: 'v1.5.11', phase: 'active' });
+    expect(f.env.state).not.toHaveProperty('channel');
+    expect(f.follow('beta')).toMatch(/betas are installed/);
+    await f.run();
+    expect(f.env.state).toMatchObject({ channel: 'beta', release: { tag: 'v2.0.0', beta: true } });
+    expect(f.env.current).toBe(C);
+    expect(f.logs).toContain(`Found v2.0.0, a beta, at ${C}.`);
+    // Like any release: tried on a copy of the data, and backed up before the switch.
+    expect(f.calls).toContain(`trial ${C}`);
+    expect(f.calls).toContain(`backup ${C}`);
+    // A stable release after it that is older is no news, and one that is newer is.
+    const logged = f.logs.length;
+    f.publish('1.5.12', D);
+    await f.run();
+    expect(f.logs).toHaveLength(logged);
+    expect(f.env.current).toBe(C);
+    f.publish('2.1.0', E);
+    await f.run();
+    expect(f.env.state.release).toMatchObject({ tag: 'v2.1.0', phase: 'active' });
+    expect(f.env.state.release).not.toHaveProperty('beta');
+  });
+
+  it('asks GitHub for its latest release, or for the newest ones on Beta', async () => {
+    const beta = { ...githubRelease('2.0.1'), prerelease: true };
+    const stable = githubRelease('1.5.11');
+    const asked: (string | undefined)[] = [];
+    const github = createServer((request, response) => {
+      asked.push(request.url);
+      const latest = request.url?.endsWith('/releases/latest');
+      response.end(JSON.stringify(latest ? stable : [stable, beta]));
+    });
+    await new Promise<void>((done) => github.listen(0, '127.0.0.1', done));
+    try {
+      const { port } = github.address() as AddressInfo;
+      const system = createSystem({ ...config, api: `http://127.0.0.1:${port}` });
+      expect(await system.latestRelease('stable')).toMatchObject({ tag_name: 'v1.5.11' });
+      expect(await system.latestRelease('beta')).toMatchObject({ tag_name: 'v2.0.1' });
+      const repo = '/repos/Ports-Interactive/agent-studio';
+      expect(asked).toEqual([`${repo}/releases/latest`, `${repo}/releases?per_page=30`]);
+    } finally {
+      await new Promise((done) => github.close(done));
+    }
+    // GitHub's latest release is never a beta. One it answered with all the same is not installed.
+    const f = fake();
+    f.env.latest = beta;
+    await f.run();
+    expect(f.logs).toEqual(['Ignoring release v2.0.1: The release is a draft or prerelease.']);
+    expect(f.calls).toEqual([]);
+  });
+
+  it('reads the version that runs from the files of the release that is selected', () => {
+    const root = mkdtempSync(join(tmpdir(), 'agent-studio-current-'));
+    temporary.push(root);
+    const system = createSystem({ ...config, root });
+    expect(system.currentVersion()).toBeUndefined();
+    mkdirSync(join(root, 'current'));
+    writeFileSync(join(root, 'current', 'package.json'), '{ "version": "2.0.1" }');
+    expect(system.currentVersion()).toBe('2.0.1');
+    writeFileSync(join(root, 'current', 'package.json'), '{ "version": "next" }');
+    expect(system.currentVersion()).toBeUndefined();
+  });
+
+  it('refuses a beta that the release pipeline did not sign', async () => {
+    const f = fake();
+    f.follow('beta');
+    f.publish('2.0.0', C, { beta: true, key: signer() });
+    await expect(f.run()).rejects.toThrow(/not trusted/);
+    expect(f.env.state.release).toMatchObject({ tag: 'v2.0.0', phase: 'failed' });
+    expect(f.calls.some((call) => call.startsWith('build'))).toBe(false);
+    expect(f.env.current).toBe(A);
+  });
+
+  it('keeps the beta that runs when Stable is chosen, until a stable release passes it', async () => {
+    const f = await onBeta();
+    expect(f.follow('stable')).toMatch(/v2\.0\.0 stays until a newer one/);
+    expect(f.env.state).not.toHaveProperty('channel');
+    f.publish('2.0.1', E, { beta: true });
+    f.publish('1.5.12', D);
+    await f.run();
+    await f.run();
+    expect(f.env.current).toBe(C);
+    expect(f.logs.filter((line) => line.startsWith('Not installing'))).toEqual([
+      'Not installing v1.5.12: v2.0.0 is newer, and releases never downgrade.',
+    ]);
+    f.publish('2.0.2', D);
+    await f.run();
+    expect(f.env.state.release).toMatchObject({ tag: 'v2.0.2', phase: 'active' });
+    expect(f.env.current).toBe(D);
+  });
+
+  it('goes back to the latest stable release when told to, as it installs any', async () => {
+    const f = await onBeta();
+    f.calls.length = 0;
+    expect(f.follow('stable', true)).toMatch(/goes back to the latest one/);
+    await f.run();
+    expect(f.env.state.release).toMatchObject({ tag: 'v1.5.11', phase: 'active', previous: C });
+    expect(f.env.current).toBe(B);
+    expect(f.calls).toContain(`trial ${B}`);
+    expect(f.calls).toContain(`backup ${B}`);
+    // Told once, it is done once.
+    expect(f.env.state).not.toHaveProperty('back');
+    f.calls.length = 0;
+    await f.run();
+    expect(f.calls).toEqual([]);
+    // On the latest stable release already, there is nothing to go back to.
+    f.follow('stable', true);
+    await f.run();
+    expect(f.calls).toEqual([]);
+    expect(f.env.state).not.toHaveProperty('back');
+  });
+
+  it('runs on when the stable release cannot read what the beta saved', async () => {
+    const f = await onBeta();
+    f.env.relay = (release, trial) => (release === B && trial ? { crash: true } : {});
+    f.follow('stable', true);
+    await expect(f.run()).rejects.toThrow(/v1\.5\.11 was not activated: on a copy .* runs on/);
+    expect(f.env.current).toBe(C);
+    expect(f.serves()).toBe(C);
+    // It is not tried again by itself.
+    f.calls.length = 0;
+    await f.run();
+    expect(f.calls).toEqual([]);
+  });
+
+  it('goes back once GitHub can be asked, and says once that a release is malformed', async () => {
+    const f = await onBeta();
+    f.follow('stable', true);
+    const latest = f.system.latestRelease;
+    f.system.latestRelease = async () => {
+      throw new Error('GitHub answered HTTP 503 for releases.');
+    };
+    await expect(f.run()).rejects.toThrow(/503/);
+    expect(f.env.state).toMatchObject({ back: true });
+    f.system.latestRelease = latest;
+    f.env.latest = { ...githubRelease('1.5.12'), assets: [] };
+    await f.run();
+    await f.run();
+    expect(f.logs.filter((line) => line.startsWith('Ignoring release v1.5.12'))).toHaveLength(1);
+    expect(f.env.current).toBe(C);
+  });
+
+  it('drops a beta that does not run yet when Stable is chosen', async () => {
+    const f = fake();
+    f.publish('1.5.11', B);
+    await f.run();
+    f.env.running = 1;
+    f.follow('beta');
+    f.publish('2.0.0', C, { beta: true });
+    await f.run();
+    expect(f.env.state.release).toMatchObject({ tag: 'v2.0.0', phase: 'staged' });
+    f.follow('stable');
+    expect(f.calls).toContain(`discard ${C}`);
+    f.env.running = 0;
+    f.env.version = '1.5.11';
+    await f.run();
+    expect(f.env.state.release).toMatchObject({ tag: 'v1.5.11', phase: 'active' });
+    expect(f.env.current).toBe(B);
+    expect(f.calls).not.toContain(`trial ${C}`);
+  });
+
+  it('finishes a beta whose activation had begun when Stable was chosen', async () => {
+    const f = fake();
+    f.publish('1.5.11', B);
+    await f.run();
+    f.follow('beta');
+    f.publish('2.0.0', C, { beta: true });
+    f.kill('select', 'after');
+    await expect(f.run()).rejects.toThrow(/killed/);
+    f.revive();
+    expect(f.env.state.release).toMatchObject({ activation: { step: 'candidate' } });
+    f.follow('stable');
+    await f.run();
+    expect(f.env.state.release).toMatchObject({ tag: 'v2.0.0', phase: 'active' });
+    expect(f.serves()).toBe(C);
+  });
+
+  it('never goes back by itself when nothing says any more which release it installed', async () => {
+    const f = await onBeta();
+    // The state was lost and the updater installed again: it follows Stable, and tracks nothing.
+    f.env.state = { ...emptyState(), trustedKey: trusted.key };
+    f.env.version = '2.0.0';
+    f.publish('1.5.12', D);
+    await f.run();
+    await f.run();
+    expect(f.env.current).toBe(C);
+    expect(f.logs.filter((line) => line.startsWith('Not installing'))).toEqual([
+      'Not installing v1.5.12: v2.0.0 is newer, and releases never downgrade.',
+    ]);
+    f.publish('2.0.2', E);
+    await f.run();
+    expect(f.env.state.release).toMatchObject({ tag: 'v2.0.2', phase: 'active' });
+  });
+
+  it('is said and chosen by the command', () => {
+    expect(channelAsked([])).toEqual({});
+    expect(channelAsked(['beta'])).toEqual({ channel: 'beta' });
+    expect(channelAsked(['stable'])).toEqual({ channel: 'stable' });
+    expect(channelAsked(['stable', '--back'])).toEqual({ channel: 'stable', back: true });
+    // There is nothing to go back to on Beta, which goes forward.
+    for (const words of [['beta', '--back'], ['nightly'], ['stable', 'beta'], ['--back']])
+      expect(channelAsked(words)).toBeUndefined();
+  });
+});
+
 describe('the trial of a release', () => {
   // What `busctl --json=short get-property` prints for each property of the relay's service.
   const properties = {
@@ -1968,6 +2252,12 @@ describe('server host', () => {
     await g.run({ host });
     expect(g.env.state.host).toMatchObject({ phase: 'unsupported' });
     expect(g.calls).toContain('release v0.9.0');
+    // So does a beta.
+    const h = fake();
+    h.follow('beta');
+    h.publish('0.9.0', D, { beta: true });
+    await h.run({ host });
+    expect(h.env.state.host).toMatchObject({ tag: 'v0.9.0', phase: 'unsupported' });
   });
 
   it('goes back to the host that ran before when a new one does not stay up', async () => {
@@ -3070,7 +3360,7 @@ describe('the updater’s own unit', () => {
 
   it('holds the deployment lock for everything that changes the state', () => {
     const lock = '/opt/agent-studio/.deploy.lock';
-    // A check skips its run while the lock is held; retry and trust wait for it.
+    // A check skips its run while the lock is held; retry, channel and trust wait for it.
     expect(lockArguments(lock, false, ['node', 'update.ts', 'check'])).toEqual([
       '--nonblock',
       '--conflict-exit-code',
@@ -3094,6 +3384,15 @@ describe('the updater’s own unit', () => {
     expect(install).toContain(
       'AGENT_STUDIO_UPDATE_LOCK=held "$node" "$updater/vps/update.ts" trust "$config"',
     );
+    // A channel it is given is refused before anything changes, and followed from the first check.
+    const chosen =
+      'AGENT_STUDIO_UPDATE_LOCK=held "$node" "$updater/vps/update.ts" channel "$channel"';
+    expect(install.indexOf('AGENT_STUDIO_CHANNEL is stable or beta')).toBeLessThan(
+      install.indexOf('flock 9'),
+    );
+    expect(install).toContain(chosen);
+    expect(install.indexOf(chosen)).toBeLessThan(install.indexOf('systemctl enable --now'));
+    expect(file('scripts/vps/setup.sh')).toContain('AGENT_STUDIO_CHANNEL="$channel"');
   });
 });
 

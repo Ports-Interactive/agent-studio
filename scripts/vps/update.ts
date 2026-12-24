@@ -4,10 +4,17 @@
 //
 //   node update.ts [check]                            Install the latest GitHub release once.
 //   node update.ts retry                              Try a failed release again.
+//   node update.ts channel [stable | beta] [--back]   Say or choose which releases are installed.
 //   node update.ts trust <tauri.conf.json> [--replace] Store the trusted updater key.
 //
 // Each of them holds the deployment lock (<root>/.deploy.lock) while it runs: a check skips its
-// run while something else holds it, and retry and trust wait for it.
+// run while something else holds it, and the others wait for it.
+//
+// Stable, unless chosen otherwise, installs GitHub's latest release, which is never a beta. Beta
+// (requested 2026-12-24: "I would like to start using the 2.0 on my mobile (viewer), the
+// relay/server is used only by me anyways") installs the newest release, beta or stable, as the
+// app's Beta channel does. A server that leaves Beta keeps its release until a stable one passes
+// it, or goes back to the latest stable one at once with --back.
 //
 // A release is installed only when its Windows installer carries a valid updater signature for
 // its own version from the trusted key, so only the signing release pipeline can deploy. The
@@ -60,7 +67,13 @@ import {
   writeSync,
 } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { compareVersions, serverAsset, validVersion, verifySignature } from '../release.ts';
+import {
+  compareVersions,
+  newestRelease,
+  serverAsset,
+  validVersion,
+  verifySignature,
+} from '../release.ts';
 import { scanState } from './state-file.ts';
 
 export type Config = {
@@ -167,10 +180,15 @@ export function allowedUrl(value: string): boolean {
   }
 }
 
+/** Which releases are installed: the stable ones alone, or the newest, betas included. */
+export type Channel = 'stable' | 'beta';
+
 export type Asset = { name: string; url: string; size: number; sha256?: string };
 export type Release = {
   tag: string;
   version: string;
+  /** A pre-release on GitHub, which only the Beta channel installs. */
+  beta?: true;
   installer: Asset;
   signature: Asset;
   /** The server built without a webview and its signature, which a server runs as its host. */
@@ -184,8 +202,11 @@ export const installerName = (version: string) => `Agent-Studio_${version}_x64-s
 /** The host's program in each version's folder: the server, with no window and no webview. */
 export const serverProgram = 'agent-studio-server';
 
-/** Reads GitHub's latest-release response, requiring the signed Windows installer. */
-export function parseRelease(value: unknown): Release {
+/**
+ * Reads GitHub's response for a release, requiring the signed Windows installer. A beta is
+ * refused unless `betas` says that it may be one.
+ */
+export function parseRelease(value: unknown, betas = false): Release {
   const release = (value ?? {}) as {
     tag_name?: unknown;
     draft?: unknown;
@@ -195,7 +216,8 @@ export function parseRelease(value: unknown): Release {
   const tag = typeof release.tag_name === 'string' ? release.tag_name : '';
   const version = tag.startsWith('v') ? tag.slice(1) : '';
   if (!validVersion(version)) throw new Error('The release tag is not v<x.y.z>.');
-  if (release.draft !== false || release.prerelease !== false)
+  const beta = release.prerelease !== false;
+  if (release.draft !== false || (beta && !betas))
     throw new Error('The release is a draft or prerelease.');
   const assets = Array.isArray(release.assets) ? release.assets : [];
   const find = (name: string): Asset => {
@@ -216,7 +238,31 @@ export function parseRelease(value: unknown): Release {
   const server = assets.some((item) => item?.name === linux)
     ? { server: find(linux), serverSignature: find(`${linux}.sig`) }
     : {};
-  return { tag, version, installer: find(name), signature: find(`${name}.sig`), ...server };
+  return {
+    tag,
+    version,
+    ...(beta ? { beta } : {}),
+    installer: find(name),
+    signature: find(`${name}.sig`),
+    ...server,
+  };
+}
+
+/** The newest release of those GitHub lists, beta or stable; a draft is not out yet. */
+export function newestOf(listed: unknown): unknown {
+  const releases = (Array.isArray(listed) ? listed : []) as {
+    tag_name?: unknown;
+    draft?: unknown;
+    prerelease?: unknown;
+  }[];
+  const version = newestRelease(
+    releases.map((release) => ({
+      tag: String(release?.tag_name ?? ''),
+      draft: release?.draft !== false,
+      prerelease: release?.prerelease !== false,
+    })),
+  );
+  return releases.find((release) => version && release?.tag_name === `v${version}`);
 }
 
 /** A release that does not come from the signing pipeline; retrying cannot fix it. */
@@ -307,6 +353,8 @@ export function runningReplies(data: string): number {
 export type Tracked = {
   tag: string;
   version: string;
+  /** It was a beta when it was found. */
+  beta?: true;
   commit: string;
   installer: Asset;
   signature: Asset;
@@ -405,6 +453,10 @@ export type HostRelease = {
 export type State = {
   version: 1;
   trustedKey?: string;
+  /** The Beta channel; Stable leaves it out. */
+  channel?: 'beta';
+  /** The next check goes back to the latest stable release, older than the one that runs. */
+  back?: true;
   release?: Tracked;
   host?: HostRelease;
   /** The SHA-256 of the relay key the host's key file was last given. */
@@ -438,8 +490,8 @@ export type System = {
   recovered(): Recovered | undefined;
   /** Writes the state so that it survives a power loss, keeping the generation before it. */
   writeState(state: State): void;
-  /** GitHub's latest-release response, or undefined when nothing is published. */
-  latestRelease(): Promise<unknown>;
+  /** GitHub's response for a channel's newest release, or undefined when it has none. */
+  latestRelease(channel: Channel): Promise<unknown>;
   commitOf(tag: string): Promise<string>;
   download(asset: Asset): Promise<Buffer>;
   savedInstaller(commit: string): Buffer | undefined;
@@ -453,6 +505,8 @@ export type System = {
   updaterChanged(commit: string): boolean;
   /** The release directory name the current link selects. */
   currentRelease(): string | undefined;
+  /** The version of the release the current link selects, as its files say. */
+  currentVersion(): string | undefined;
   /** Whether nothing is at the current link's path yet: a new server, set up by setup.sh. */
   newServer(): boolean;
   /** Removes the current link again, after a new server's first release did not start. */
@@ -773,7 +827,7 @@ async function stageHost(
       // Releases tracked before the updater knew the server carry no record of it.
       let { server, serverSignature } = release;
       if (!server || !serverSignature)
-        ({ server, serverSignature } = parseRelease(await system.releaseByTag(release.tag)));
+        ({ server, serverSignature } = parseRelease(await system.releaseByTag(release.tag), true));
       if (!server || !serverSignature)
         return unsupported(`${release.tag} has no ${serverProgram} for Linux.`);
       const data = await system.download(server);
@@ -969,24 +1023,35 @@ export function relayKeyIn(environment: string): string | undefined {
 }
 
 async function track(system: System, state: State, save: () => void) {
-  const value = await system.latestRelease();
+  const channel = state.channel ?? 'stable';
+  const value = await system.latestRelease(channel);
   if (value === undefined) return;
   const tag = String((value as { tag_name?: unknown }).tag_name ?? '').slice(0, 100);
-  if (tag === state.release?.tag || tag === state.ignored) return;
+  const tracked = state.release;
+  const back = state.back;
+  if (tag === tracked?.tag || (tag === state.ignored && !back)) {
+    if (!back) return;
+    // It is the latest stable release already.
+    delete state.back;
+    return save();
+  }
   let latest: Release;
   try {
-    latest = parseRelease(value);
+    latest = parseRelease(value, channel === 'beta');
   } catch (error) {
     state.ignored = tag;
+    delete state.back;
     save();
     system.log(`Ignoring release ${tag}: ${message(error)}`);
     return;
   }
-  const tracked = state.release;
-  if (tracked && compareVersions(latest.version, tracked.version) < 0) {
+  // Without a record, as after its state was lost, the files of the release that is selected say
+  // what runs: on a server that had followed the betas, the latest stable one can be older.
+  const newest = tracked?.version ?? system.currentVersion();
+  if (newest && !back && compareVersions(latest.version, newest) < 0) {
     state.ignored = tag;
     save();
-    system.log(`Not installing ${tag}: ${tracked.tag} is newer, and releases never downgrade.`);
+    system.log(`Not installing ${tag}: v${newest} is newer, and releases never downgrade.`);
     return;
   }
   const commit = await system.commitOf(latest.tag);
@@ -996,6 +1061,7 @@ async function track(system: System, state: State, save: () => void) {
   state.release = {
     tag: latest.tag,
     version: latest.version,
+    ...(latest.beta ? { beta: latest.beta } : {}),
     commit,
     installer: latest.installer,
     signature: latest.signature,
@@ -1007,8 +1073,9 @@ async function track(system: System, state: State, save: () => void) {
     seen: system.now().toISOString(),
   };
   delete state.ignored;
+  delete state.back;
   save();
-  system.log(`Found ${latest.tag} at ${commit}.`);
+  system.log(`Found ${latest.tag}${latest.beta ? ', a beta,' : ''} at ${commit}.`);
 }
 
 async function authenticated(system: System, release: Tracked, key: string) {
@@ -1640,6 +1707,50 @@ export function retry(state: State): string {
   }
   delete state.ignored;
   return 'Nothing failed; the latest release will be checked again.';
+}
+
+/** What the channel command asks for: with no channel, to say which is followed. */
+export function channelAsked(words: string[]): { channel?: Channel; back?: boolean } | undefined {
+  const asked = words.join(' ');
+  if (!asked) return {};
+  if (asked === 'stable' || asked === 'beta') return { channel: asked };
+  return asked === 'stable --back' ? { channel: 'stable', back: true } : undefined;
+}
+
+/**
+ * Chooses which releases are installed from the next check on, as the app's channels do: a beta
+ * that does not run yet goes when Stable is chosen, and one that runs stays until a stable release
+ * passes it. With `back` the next check installs the latest stable release although it is older,
+ * the way it installs any: tried on a copy of the data first, and undone when it does not serve.
+ */
+export function follow(
+  system: Pick<System, 'discard'>,
+  state: State,
+  channel: Channel,
+  back = false,
+): string {
+  delete state.channel;
+  delete state.back;
+  // Set aside on the other channel, or older than what runs when that was looked at.
+  delete state.ignored;
+  if (channel === 'beta') {
+    state.channel = 'beta';
+    return 'From the next check on, betas are installed as well as stable releases.';
+  }
+  const release = state.release;
+  // One whose activation an updater began is finished by the next check, whatever is followed.
+  if (release?.beta && release.phase !== 'active' && !release.activation) {
+    system.discard(release.commit);
+    delete state.release;
+  }
+  const only = 'From the next check on, only stable releases are installed.';
+  if (back) {
+    state.back = true;
+    return `${only} It goes back to the latest one, though that is older than what runs.`;
+  }
+  return state.release?.beta
+    ? `${only} ${state.release.tag} stays until a newer one; channel stable --back goes back at once.`
+    : only;
 }
 
 const stamp = () => stampOf(new Date());
@@ -2878,14 +2989,17 @@ export function createSystem(config: Config): System {
       writeJournal(stateFile, state);
       recovered = undefined;
     },
-    async latestRelease() {
-      const response = await fetch(`${config.api}/repos/${config.repo}/releases/latest`, {
+    async latestRelease(channel) {
+      // GitHub's latest release is never a beta, so Beta looks through the newest ones.
+      const path = channel === 'beta' ? 'releases?per_page=30' : 'releases/latest';
+      const response = await fetch(`${config.api}/repos/${config.repo}/${path}`, {
         headers: { ...api, 'User-Agent': 'agent-studio-updater' },
         signal: AbortSignal.timeout(60_000),
       });
       if (response.status === 404) return undefined;
       if (!response.ok) throw new Error(`GitHub answered HTTP ${response.status} for releases.`);
-      return response.json();
+      const found: unknown = await response.json();
+      return channel === 'beta' ? newestOf(found) : found;
     },
     async commitOf(tag) {
       const url = `${config.api}/repos/${config.repo}/commits/${encodeURIComponent(tag)}`;
@@ -2980,6 +3094,14 @@ export function createSystem(config: Config): System {
       try {
         const target = realpathSync(current);
         return dirname(target) === realpathSync(releases) ? basename(target) : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    currentVersion() {
+      try {
+        const version = JSON.parse(readFileSync(join(current, 'package.json'), 'utf8'))?.version;
+        return typeof version === 'string' && validVersion(version) ? version : undefined;
       } catch {
         return undefined;
       }
@@ -3510,8 +3632,8 @@ const beatEnvironment = 'AGENT_STUDIO_UPDATE_BEAT';
 
 /**
  * Runs a command of this updater while holding the deployment lock, which everything that
- * changes the state or a deployment holds: a check, retry, trust, install.sh and a deployment by
- * hand. A check skips its run while the lock is held; retry and trust wait for it.
+ * changes the state or a deployment holds: a check, retry, channel, trust, install.sh and a
+ * deployment by hand. A check skips its run while the lock is held; the others wait for it.
  *
  * As a service (agent-studio-update.service, Type=notify with a watchdog) the check has no
  * deadline: this process tells systemd that it started, and begins nothing when systemd did not
@@ -3595,8 +3717,14 @@ async function locked(config: Config, argv: string[]): Promise<number> {
 async function main(argv: string[]) {
   const config = readConfig();
   const [command = 'check', ...rest] = argv;
-  const usage = 'Usage: node update.ts [check | retry | trust <tauri.conf.json> [--replace]]';
-  if (!['check', 'retry', 'trust'].includes(command) || (command === 'trust' && !rest[0]))
+  const usage =
+    'Usage: node update.ts [check | retry | channel [stable [--back] | beta] | trust <tauri.conf.json> [--replace]]';
+  const asked = command === 'channel' ? channelAsked(rest) : undefined;
+  if (
+    !['check', 'retry', 'channel', 'trust'].includes(command) ||
+    (command === 'trust' && !rest[0]) ||
+    (command === 'channel' && !asked)
+  )
     throw new Error(usage);
   if (process.env[lockEnvironment] !== 'held') {
     process.exitCode = await locked(config, argv);
@@ -3622,6 +3750,12 @@ async function main(argv: string[]) {
   const state = system.readState();
   if (command === 'retry') {
     const result = retry(state);
+    system.writeState(state);
+    return system.log(result);
+  }
+  if (asked) {
+    if (!asked.channel) return system.log(state.channel ?? 'stable');
+    const result = follow(system, state, asked.channel, asked.back);
     system.writeState(state);
     return system.log(result);
   }

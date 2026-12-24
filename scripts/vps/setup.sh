@@ -6,7 +6,7 @@
 # root:
 #
 #   bash scripts/vps/setup.sh [--domain <name>] [--host-user <user>] [--no-sudo] [--name <name>]
-#                             [--no-host]
+#                             [--no-host] [--channel <stable|beta>]
 #
 #   --domain     The HTTPS address; its DNS must point here, with ports 80 and 443 open. Without
 #                it, studio.<public IPv4 address>.sslip.io, which needs no DNS record.
@@ -14,6 +14,7 @@
 #   --no-sudo    That user does not get passwordless sudo, which production's has.
 #   --name       The host's computer name the first time it starts (VPS).
 #   --no-host    Set up the relay alone.
+#   --channel    beta installs the betas as well (stable, or as it was set up).
 #
 # The updater then installs the latest release, built and tested from source after checking its
 # signature, and the host, and keeps both current. Running this again keeps what is already set
@@ -25,9 +26,10 @@ host=on
 host_user=claude
 sudo_rule=on
 name=VPS
+channel=''
 while [ $# -gt 0 ]; do
   case "$1" in
-    --domain | --host-user | --name)
+    --domain | --host-user | --name | --channel)
       if [ $# -lt 2 ] || [ -z "$2" ]; then
         echo "$1 needs a value." >&2
         exit 2
@@ -36,6 +38,7 @@ while [ $# -gt 0 ]; do
         --domain) domain="${2,,}" ;;
         --host-user) host_user="$2" ;;
         --name) name="$2" ;;
+        --channel) channel="$2" ;;
       esac
       shift 2
       ;;
@@ -59,6 +62,10 @@ if [[ ! "$host_user" =~ ^[a-z_][a-z0-9_-]*$ ]] || [ "$host_user" = root ]; then
 fi
 if [[ ! "$name" =~ ^[A-Za-z0-9][A-Za-z0-9\ ._-]*$ ]]; then
   echo 'The name may hold letters, digits, spaces, dots, dashes and underscores.' >&2
+  exit 2
+fi
+if [[ ! "$channel" =~ ^(stable|beta)?$ ]]; then
+  echo '--channel is stable or beta.' >&2
   exit 2
 fi
 if [ "$(id -u)" != 0 ]; then
@@ -234,7 +241,8 @@ say 'Installing the updater'
 # Its timer may start the first run as soon as it is enabled.
 since="@$(date +%s)"
 AGENT_STUDIO_HOST="$host" AGENT_STUDIO_HOST_USER="$host_user" AGENT_STUDIO_HOST_SUDO="$sudo_rule" \
-  AGENT_STUDIO_HOST_NAME="$name" bash "$here/install.sh" "$scripts" "$config" >/dev/null
+  AGENT_STUDIO_HOST_NAME="$name" AGENT_STUDIO_CHANNEL="$channel" \
+  bash "$here/install.sh" "$scripts" "$config" >/dev/null
 
 state() {
   "$node" -e '

@@ -811,8 +811,9 @@ fn prepaint_view(
             return Some(element);
         }
 
-        // One within another that slides moves with it.
-        let slides = slides && !window.is_sliding();
+        // One within another that slides moves with it. None does while assistive technology is told
+        // where everything is, and so none is drawn beyond what shows of it.
+        let slides = slides && !window.is_sliding() && !window.a11y.is_active();
         window.with_element_state::<ViewElementState, _>(
             global_id.unwrap(),
             |element_state, window| {

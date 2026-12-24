@@ -176,6 +176,14 @@ impl NativeView {
         })
     }
 
+    /// Whether the window's last frame has the view in it, so tests can tell whether it went before
+    /// what shows without it was drawn.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn is_painted(&self, window: &Window) -> bool {
+        let mut views = window.rendered_frame.scene.native_views.iter();
+        self.0.window == window.handle && views.any(|view| view.id == self.0.id)
+    }
+
     /// Makes key bindings for `A` apply before the view sees the key.
     ///
     /// The view otherwise sees every key first and can keep any of them, so

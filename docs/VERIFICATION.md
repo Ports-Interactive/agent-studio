@@ -1,5 +1,16 @@
 # Verification — 2026-09-08
 
+## 2.0.1, the second beta of 2.0 — 2026-12-24
+
+The user said "Yes" to publishing the fix below as a beta. `2f5c56f0` was pushed to `beta`.
+
+- Checks on that commit, on Windows 11 at 150% on a 240 Hz 4K display:
+  - The native crate: 1,519 tests, 23 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; 1,442 pictures beside 1.x's page, none with a part out of place and 77 different on purpose.
+  - Real windows on a desktop nobody sees: `native-window-smoke` and `native-reply-smoke` (a real Claude, which goes on with a chat 2.0.0 refused) over the release build, as it ships, and `native-composer-smoke`, `native-drafts-smoke` and `native-web-smoke frame colors pages chat files photo` over the development build.
+  - `src-tauri`: 1,341 tests of the core, the server and 1.x's window, Clippy, `cargo fmt --check`, and the core's 1,271 again as the window has it. The page: `npm run check`, 1,736 unit tests, the build, and 844 of 846 browser tests. The other two (`performance.spec.ts:537`, 30 ms against 25, and `model-viewer.spec.ts:568` in WebKit) failed beside the picture check, and passed 18 of 18 again on a quiet computer.
+- Published at 15:49 UTC, 28 minutes after the push (run 51613644836): `v2.0.1` is a pre-release at that commit with the NSIS and the MSI installer, both signed for 2.0.1 by the app's key. The Beta feed announces it, for Windows alone. The latest release and the Stable feed with its 8 targets are still those of 1.5.11.
+- The user's own copy had updated itself from 1.5.11 to 2.0.0 over the real feed at 10:40, the first to do so. Not exercised: one that goes from 2.0.0 to 2.0.1; the MSI of 2.0 over an installed 1.x MSI.
+
 ## Chats of 1.x go on in 2.0 — 2026-12-24
 
 The user's copy updated itself from 1.5.11 to 2.0.0 at 10:40, and every chat begun before then failed its next message: "This conversation's native session belongs to a different account, computer, or folder."

@@ -1,5 +1,17 @@
 # Verification — 2026-09-08
 
+## Data fixes of the core that 2.0 brought to light — 2026-12-23
+
+Reviewers who read everything that writes a user's data for the native window of 2.0 (branch `2.0`) found faults of the core 1.x runs on as well. The user was asked whether to bring the fixes here and answered: "Yes, but first, can you run it so I can test it?" They came once a preview of 2.0 was tried.
+
+- A change saved while the relay's sync had one of its own was merged with that, and a save that failed then (a full disk, a file held by another program) lost it: the next change went by a copy that had it already. It counts as saved only once it is (`relay_sync/window.rs`, `chats.rs`).
+- A chat whose rewind is still open keeps what the rewind took out, and a window holds that without the work of its replies. A change of its fields, such as a start that moves it to History, saved it so where the window did not name what it had left out. The core fills it from its own copy, whoever asks (`light::whole_rewind`).
+- A window that read the settings twice and could only take the first reading, since it had changed them itself meanwhile, told the app just that it had taken settings. Its change then undid what another device or the app had changed in between: a queued message was gone, or one that was sent came back. Each reading has a number, which the window names (`adoptedMeta`).
+- Retry over a chat that lacks the message it should answer, since that could not be saved, gave the agent its own last answer. It is refused with "This chat has no message to answer."
+- What an agent tells while its reply goes on (`messageKeys`) made no alert on this computer: the app refused its name.
+- Tests: each came with one that failed without it, but for the last, whose rule is held by `notifications.rs`' own. A test of the queue that a busy computer could fail waits for its first message now.
+- Checks, on this branch: `cargo fmt --all --check`, Clippy with warnings denied on every target, 1,325 tests of the core, the server and the window's crate (97 opt-in ignored); `npm run check`, 1,723 unit tests; `app-sync.spec.ts` in Edge. Not exercised: the installed app.
+
 ## What was felt in the preview of 2.0's native window — 2026-12-23
 
 The user tried a preview beside 1.x and wrote: "Something I noticed is that the extra space to prevent layout shift wasn't migrated to here, equally on this case if I expand the read snippet it shifts the layout down instead of keeping in place, can you fix that? I also noticed the tooltips are a little broken (too compacted). When I swap between screens it seems like the layout shifts/flashes until it show the final version. I have a feeling that the lines that are too near from the start/end are almost squared rather than rounded (but it can be only an impression). Finally I noticed that the "play" of a video seems to have a delay of 1 second. Finally again it may only be an impression, but I have a feeling that scroll the page on the connections page of the 1.0 is smoother than scrolling it on the 2.0". None of it was an impression.

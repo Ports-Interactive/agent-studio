@@ -753,39 +753,60 @@ fn windows_is_asked_once_to_share_the_files_of_an_account(cx: &mut TestAppContex
     assert!(!page.has("allow-sharing"));
 }
 
+/// The computer with a server beside it, which has `features` and the replies `running`.
+fn far(online: bool, features: Value, running: &[&str]) -> Value {
+    desktop(json!({
+        "fleet": {
+            "computers": [{ "id": "pc", "name": "Desktop" }, { "id": "vps", "name": "VPS" }],
+            "environments": [
+                environment("win", "pc", "Windows", "windows"),
+                environment("lin", "vps", "Linux", "linux"),
+            ],
+            "connections": [
+                connection("c1", "win", "a1", "existing"),
+                connection("c3", "win", "a3", "existing"),
+                connection("c4", "win", "a4", "existing"),
+                connection("r1", "lin", "a1", "existing"),
+                connection("r2", "lin", "a2", "isolated"),
+            ],
+        },
+        "accounts": { "presence": [{
+            "environmentId": "lin", "online": online, "features": features,
+            "running": running,
+            "connections": [
+                { "connectionId": "r1", "installed": true, "auth": "ready" },
+                { "connectionId": "r2", "installed": true, "auth": "login" },
+            ],
+        }] },
+        "answers": {
+            "relay_resume": "https://relay.example.com",
+            "relay_sync": { "left": 0, "notice": "" },
+        },
+    }))
+}
+
+/// What a computer says of itself follows it while the page shows, though nothing else there is new.
+#[gpui_kit::test]
+fn another_computer_works_while_replies_run_there(cx: &mut TestAppContext) {
+    let mut page = open(far(true, json!([]), &[]), cx);
+    for (running, says) in [(&["run"][..], "Working"), (&[], "Online")] {
+        let peers = far(true, json!([]), running)["accounts"]["presence"].take();
+        let heard = json!({ "peers": peers, "work": [] });
+        page.staged
+            .answers("relay_devices", move |_| Ok(heard.clone()));
+        page.cx.executor().advance_clock(Duration::from_secs(4));
+        page.cx.run_until_parked();
+        // Which holds what is kept to what it would be drawn as now.
+        settle(page.cx);
+        let vps = page.part("", "VPS computer");
+        assert!(vps.iter().any(|line| line == says), "{vps:?}");
+    }
+}
+
 #[gpui_kit::test]
 fn another_computer_keeps_its_accounts_apart(cx: &mut TestAppContext) {
-    let far = |online: bool, features: Value| {
-        desktop(json!({
-            "fleet": {
-                "computers": [{ "id": "pc", "name": "Desktop" }, { "id": "vps", "name": "VPS" }],
-                "environments": [
-                    environment("win", "pc", "Windows", "windows"),
-                    environment("lin", "vps", "Linux", "linux"),
-                ],
-                "connections": [
-                    connection("c1", "win", "a1", "existing"),
-                    connection("c3", "win", "a3", "existing"),
-                    connection("c4", "win", "a4", "existing"),
-                    connection("r1", "lin", "a1", "existing"),
-                    connection("r2", "lin", "a2", "isolated"),
-                ],
-            },
-            "accounts": { "presence": [{
-                "environmentId": "lin", "online": online, "features": features,
-                "connections": [
-                    { "connectionId": "r1", "installed": true, "auth": "ready" },
-                    { "connectionId": "r2", "installed": true, "auth": "login" },
-                ],
-            }] },
-            "answers": {
-                "relay_resume": "https://relay.example.com",
-                "relay_sync": { "left": 0, "notice": "" },
-            },
-        }))
-    };
     {
-        let mut page = open(far(false, json!([])), cx);
+        let mut page = open(far(false, json!([]), &[]), cx);
         let vps = page.part("", "VPS computer");
         assert!(vps.iter().any(|line| line == "Offline"));
         assert!(!page.has("vps/add") && !page.has("r1/sign-in"));
@@ -793,7 +814,7 @@ fn another_computer_keeps_its_accounts_apart(cx: &mut TestAppContext) {
         assert_eq!(page.accounts("VPS", "Claude"), ["Personal", "Second"]);
     }
     // A server no one sits at takes sign-ins and accounts from here.
-    let mut page = open(far(true, json!(["signIn", "server"])), cx);
+    let mut page = open(far(true, json!(["signIn", "server"]), &[]), cx);
     page.is_read("Sign-in needed");
     assert!(page.has("r2/sign-in"));
     page.click("vps/add");

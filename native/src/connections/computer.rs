@@ -39,7 +39,9 @@ impl ConnectionsPage {
             let draw = move |page: &Self, frame: &Frame, cx: &Context<Self>| {
                 page.computer_head(frame, &view, at, cx)
             };
-            self.part(place, width, (), draw, window, cx)
+            // Whether replies run there is no news of an account (`Accounts::number_of`).
+            let stands = Standing::of(cx).state(&computer.view);
+            self.part(place, width, stands, draw, window, cx)
         };
         let agents = (!view.environments.is_empty()).then(|| {
             let agents = computer.agents.iter();

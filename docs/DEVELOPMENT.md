@@ -7,7 +7,9 @@ otherwise merge tested changes from `development` into `main` when publishing a
 release. Keep `main` as the stable/default branch, and merge release fixes back
 into `development` before starting the next change. Do not force-push any of
 these branches. The setup change is published to both branches
-so the workflow is available immediately.
+so the workflow is available immediately. From the first beta of 2.0 on, the
+branch `2.0` alone goes to `beta`, and `development` to `main`
+([betas of 2.0](UPDATES.md#betas-of-20)).
 
 The [Desktop builds workflow](../.github/workflows/desktop-build.yml) only
 packages releases: a push to `main` or `beta`, or a manual run on either,

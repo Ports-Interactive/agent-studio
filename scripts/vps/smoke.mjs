@@ -1440,6 +1440,7 @@ WantedBy=multi-user.target
       ['9.1.1', 'liveBroken'],
       ['9.1.2', 'dyingLate'],
       ['9.1.3', 'slow'],
+      ['9.2.0', 'plain'],
     ])
       prepare(version, relay);
     const answers = async () => (await status(`http://127.0.0.1:${qa.port}/v1/state`)) === 401;
@@ -1913,7 +1914,6 @@ WantedBy=multi-user.target
     // copy of the data, backed up for and activated like any other.
     latest = '9.1.3';
     betas.add('9.2.0');
-    prepare('9.2.0', 'plain');
     run = await update('check');
     expect(
       run.status === 0 && selected() === commit['9.1.3'] && !run.output.includes('v9.2.0'),

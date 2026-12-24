@@ -1,5 +1,14 @@
 # Verification — 2026-09-08
 
+## Chats of 1.x go on in 2.0 — 2026-12-24
+
+The user's copy updated itself from 1.5.11 to 2.0.0 at 10:40, and every chat begun before then failed its next message: "This conversation's native session belongs to a different account, computer, or folder."
+
+- Cause: a chat's binding holds fingerprints of who and where it is, taken of the text `serde_json` writes. GPUI's crates turn on its `preserve_order` for the whole program, so 2.0.0 hashed the same fields in another order. The identities worked out without the core, in both orders, are exactly those 1.5.11 and 2.0.0 had saved for the same folder and account. Of the core's 1,265 tests only one, which listed an object's keys, fails with the feature, so none had shown it.
+- Over the user's own data, read in place and with the bindings copied: of 2,219 chats whose account is still connected, 2.0.0 took 1, the one it began itself, and the fix takes all, with 104 of 104 Standalone folders and 528 of 528 file Undos, of which 2.0.0 took none. The shared context of 102 of the 103 newest linked chats reads as 1.x saved it, so none is told that it changed; the other is 2.0.0's own.
+- Each of those chats' next message, composed and prepared as a reply does it, showed a second refusal behind the first: 5 chats held a message whose reply had never started, the user's two of that morning among them, and refused every later one for it. They now go on with what they missed. One chat still refuses, whose history an older release saved without a reply it had taken over (2026-12-10).
+- Tests: the encodings by value, a binding of 2.0.0 continued by its account, by another one and by a fork, and refused in another folder; Standalone folders and Undo of 2.0.0; missed messages with an interruption between; the digest of shared MCP servers and the lists Codex reports in no order. The whole core suite passes in both configurations.
+
 ## Data fixes of the core that 2.0 brought to light — 2026-12-23
 
 Reviewers who read everything that writes a user's data for the native window of 2.0 (branch `2.0`) found faults of the core 1.x runs on as well. The user was asked whether to bring the fixes here and answered: "Yes, but first, can you run it so I can test it?" They came once a preview of 2.0 was tried.

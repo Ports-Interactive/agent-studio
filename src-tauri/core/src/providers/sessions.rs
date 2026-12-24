@@ -185,6 +185,9 @@ pub struct Session {
     pub reservations_rule_changed: bool,
     pub shared_context_changed: bool,
     pub unconfirmed_message: Option<usize>,
+    /// The messages of the chat that its session never received, which this reply's context
+    /// carries: those whose replies could not start, and what answered them elsewhere.
+    pub missed: Vec<usize>,
     transfer_from: Option<Record>,
     transfer_file: Option<Arc<tempfile::TempPath>>,
     pub transfer_path: Option<String>,
@@ -647,6 +650,7 @@ impl Session {
         // The history is what the session received, as a retried message's is.
         let mut repeats = false;
         let mut files_undone = false;
+        let mut missed = Vec::new();
         if import.is_some() {
             // Its first reply forks the imported session, unless a rewind since the import
             // replaced the history that session holds.
@@ -683,28 +687,31 @@ impl Session {
                 });
             // Ordinary follow-ups add the previous final answer (or answered
             // question context after interruption), followed by one human input. A message
-            // another chat sent came to the session itself, before the reply it began.
-            let unseen = continues
-                && history.len() > previous.history.len()
-                && (previous.history.len()..request.messages.len() - 1).any(|index| {
-                    let m = &request.messages[index];
-                    m.role != "assistant"
-                        && !m
-                            .text
-                            .starts_with("\n\nUser question responses (earlier context):\n")
-                        && !m.text.starts_with(
-                            "\n\nUser steering accepted during this reply (earlier context):\n",
-                        )
-                        && !m.text.starts_with(PEER_MESSAGE)
-                        && !m.text.starts_with(REPORT_MESSAGE)
-                        && !previous.peer_messages.contains(&history[index])
-                });
+            // another chat sent came to the session itself, before the reply it began. The reply
+            // to any other one never started here, and what answered it elsewhere goes with it.
+            if continues {
+                // What a reply leaves of a turn its session took part in, beside its answer.
+                let own_turns = [
+                    "\n\nUser question responses (earlier context):\n",
+                    "\n\nUser steering accepted during this reply (earlier context):\n",
+                    PEER_MESSAGE,
+                    REPORT_MESSAGE,
+                ];
+                let earlier = &request.messages[..request.messages.len().saturating_sub(1)];
+                let mut unseen = false;
+                for (index, m) in earlier.iter().enumerate().skip(previous.history.len()) {
+                    if m.role != "assistant" {
+                        unseen = !own_turns.iter().any(|own| m.text.starts_with(own))
+                            && !previous.peer_messages.contains(&history[index]);
+                    }
+                    if unseen {
+                        missed.push(index);
+                    }
+                }
+            }
             if request.history_revision == previous.history_revision {
                 if !continues {
                     return Err("This conversation's history differs from its native session. Start a new conversation to keep the histories separate.".into());
-                }
-                if unseen {
-                    return Err("This conversation has messages the native session has not received. Start a new conversation to include the saved history.".into());
                 }
             } else {
                 // Rewind and file Undo advance the history revision. Unless the retained
@@ -715,7 +722,7 @@ impl Session {
                 // apart, also once that send failed to start.
                 let rewound =
                     request.rewound || previous.rewound_at == Some(request.history_revision);
-                history_rewritten = !continues || unseen || (repeats && rewound);
+                history_rewritten = !continues || !missed.is_empty() || (repeats && rewound);
                 if repeats && request.rewound {
                     let mut marked = previous.clone();
                     marked.rewound_at = Some(request.history_revision);
@@ -728,6 +735,14 @@ impl Session {
         }
         if request.compact && (previous.is_none() || switched_account) {
             return Err("Send a message with this account first to establish its native session before compacting.".into());
+        }
+        if request.compact && !missed.is_empty() {
+            return Err(
+                "Send a message before compacting. The last one has not reached the agent.".into(),
+            );
+        }
+        if history_rewritten {
+            missed.clear();
         }
         // Retrying the same request under another account still continues the earlier
         // attempt's work instead of treating it as a new independent task.
@@ -831,6 +846,7 @@ impl Session {
                 .as_ref()
                 .filter(|p| !p.received)
                 .map(|p| p.history.len() - 1),
+            missed,
             record: Record {
                 history_revision: request.history_revision,
                 version: 2,
@@ -1250,6 +1266,11 @@ impl Session {
         let mut record = self.record.clone();
         record.id = id.into();
         record.received = received;
+        // Until the session answers, what it had missed may not have reached it either.
+        if let Some(first) = (self.missed.first()).filter(|_| self.resumed && !received) {
+            record.history.truncate(*first);
+            record.received = self.unconfirmed_message.is_none();
+        }
         record.turns.extend(turn);
         write_record(&self.path, &record)
     }
@@ -2443,12 +2464,14 @@ mod tests {
         drop(session);
         // Also once an app or relay of an earlier release keeps it as an ordinary message.
         r.messages[2] = message("user", text);
-        assert!(Session::prepare(root.path(), &r).is_err_and(|e| e.contains("has not received")));
+        let unrecorded = Session::prepare(root.path(), &r).unwrap().unwrap();
+        assert_eq!(unrecorded.missed, [2, 3]);
+        drop(unrecorded);
         let run = uuid::Uuid::new_v4().to_string();
         note_own_turn(root.path(), &conversation, text, Some(&run)).unwrap();
         note_own_turn(root.path(), &conversation, text, Some(&run)).unwrap();
         let session = Session::prepare(root.path(), &r).unwrap().unwrap();
-        assert!(session.resumed && !session.history_rewritten);
+        assert!(session.resumed && !session.history_rewritten && session.missed.is_empty());
         // The reply's run stays named for later forks, once a reply bound the session again.
         session.bind(&id, true).unwrap();
         drop(session);
@@ -2501,11 +2524,13 @@ mod tests {
             message("assistant", "Thanks, noted."),
             message("user", "Next"),
         ]);
-        let unrecorded = Session::prepare(root.path(), &r);
-        assert!(unrecorded.is_err_and(|e| e.contains("has not received")));
+        let unrecorded = Session::prepare(root.path(), &r).unwrap().unwrap();
+        assert_eq!(unrecorded.missed, [2, 3]);
+        drop(unrecorded);
         note_own_turn(root.path(), &conversation, "Your build is done.", None).unwrap();
         let session = Session::prepare(root.path(), &r).unwrap().unwrap();
         assert!(session.resumed && !session.history_rewritten && !session.retry);
+        assert!(session.missed.is_empty());
         assert_eq!(session.id(), id);
         // What the session received is in the history it binds from then on.
         session.bind(&id, true).unwrap();
@@ -3453,21 +3478,61 @@ mod tests {
         assert!(r.native_image_message(0));
     }
     #[test]
-    fn rejects_changed_history_and_unseen_user_messages() {
+    fn rejects_changed_history() {
         let root = tempfile::tempdir().unwrap();
         let mut r = request();
         let session = Session::prepare(root.path(), &r).unwrap().unwrap();
         session.bind(session.id(), true).unwrap();
         drop(session);
-        let original = r.messages[0].text.clone();
         r.messages[0].text = "Edited history".into();
         assert!(Session::prepare(root.path(), &r).is_err());
-        r.messages[0].text = original;
+    }
+    /// A reply that could not start leaves its message in the chat, as each one 2.0.0 refused did
+    /// (2026-12-24). Every later message was refused for it, for good.
+    #[test]
+    fn messages_whose_replies_never_started_reach_the_session_with_the_next_one() {
+        let root = tempfile::tempdir().unwrap();
+        let mut r = request();
+        let session = Session::prepare(root.path(), &r).unwrap().unwrap();
+        let id = session.id().to_string();
+        session.bind(&id, true).unwrap();
+        drop(session);
         r.messages.extend([
-            message("user", "Unseen remote turn"),
+            message("assistant", "First answer"),
+            message("user", "Missed question"),
+            message("assistant", "Answered elsewhere"),
             message("user", "Next"),
         ]);
-        assert!(Session::prepare(root.path(), &r).is_err());
+        // A compaction carries no context, so it would leave them out.
+        let mut compact = r.clone();
+        compact.compact = true;
+        compact.messages.last_mut().unwrap().text = "/compact".into();
+        let refused = Session::prepare(root.path(), &compact);
+        assert!(refused.is_err_and(|e| e.contains("before compacting")));
+        // Interrupted before the session answered, they may not have reached it still.
+        let session = Session::prepare(root.path(), &r).unwrap().unwrap();
+        session.bind(&id, false).unwrap();
+        drop(session);
+        let session = Session::prepare(root.path(), &r).unwrap().unwrap();
+        assert!(session.resumed && !session.retry && session.id() == id);
+        assert_eq!(session.missed, [2, 3]);
+        session.bind(&id, true).unwrap();
+        r.native_session = Some(session);
+        let context = r.native_context().unwrap();
+        assert!(context.contains("Missed question") && context.contains("Answered elsewhere"));
+        assert!(!context.contains("First answer") && !context.contains("Private request"));
+        assert!(!context.contains("Next"));
+        assert_eq!(r.native_user_text(), "Next");
+        // Its images are read and sent, as those of no other earlier message are.
+        assert!(r.native_image_message(2) && !r.native_image_message(0));
+        r.native_session = None;
+        r.messages.extend([
+            message("assistant", "Second answer"),
+            message("user", "More"),
+        ]);
+        r.native_session = Session::prepare(root.path(), &r).unwrap();
+        assert!(r.native_session.as_ref().unwrap().missed.is_empty());
+        assert_eq!(r.native_context(), None);
     }
     #[test]
     fn isolated_conversations_and_changed_provider_do_not_share_sessions() {

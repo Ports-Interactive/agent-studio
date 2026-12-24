@@ -175,7 +175,7 @@ the texts a window draws that are told nowhere: hold an area to having none in e
 **Speed.** What a frame costs is held by checks that count and need no quiet computer.
 `src/drawn_tests.rs` names the parts of the window each action draws anew: one more fails it. In every
 test, each `settle` compares the window as it stands, kept parts and all, with the same window drawn
-whole, so a part that missed what it shows fails where it is used. `compare.mjs` fails a shot whose
+whole, its words too, so a part that missed what it shows fails where it is used. `compare.mjs` fails a shot whose
 marks, drawn alone, leave other pixels than the whole window drawn again. `src/shell_tests/swaps.rs`
 notes every frame from one place to the next: the first that shows a place is what it comes to, and is
 drawn at most twice. A page that scrolls is made of parts that slide (`ui::sliding`), moved as they

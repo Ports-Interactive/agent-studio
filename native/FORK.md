@@ -61,13 +61,13 @@ new GPUI stays a rebase.
 | A covered window draws nothing | The vsync thread looks whether other windows cover it, which Windows tells nobody, and asks it for no frame until it is uncovered | Windows |
 | `aria_live` | Assistive technology tells what changed in an element wherever the user is, as the count of chats that wait | All |
 | Alerts are live | What comes in a `Role::Alert` is read out by itself, as ARIA has it: to AccessKit a role alone says nothing of that. A status is only where it asks for it (`aria_live`), since one that scrolls into view again is no news | All |
-| `Window::drawn_texts` | Tests hold what a frame drew beside what it told assistive technology | All |
+| `Window::drawn_texts` | Tests hold what a frame drew, by words and places and of kept views too, beside what it told assistive technology and what it would be drawn as now; `NativeView::is_painted` says whether a frame has a view | All |
 | What cannot be used says so | `aria_disabled` on an element, and `Window::with_a11y_disabled` around those that have no such state of their own, as Kit's text fields: assistive technology took them for usable | All |
 | Text and a page's pictures are dropped | `ExternalText` and `ExternalImages` beside the files another program drags, the pictures read as they are dropped, and a pointer that shows whether what lies under it takes what is dragged: a drop target answers a move as a page's does, by `prevent_default`. What is dragged is taken after a key as well, which kept every target from it | All; Windows tells of them |
 | Marks that move are drawn alone | What the scene's animations move in is drawn and presented alone while nothing else changes; `Window::moving_part_differs` compares it with all of it drawn | Windows |
 | A frame is drawn until it stands | What a drawing tells of itself (its width, that it overflows) has the frame drawn again, at most four times, before it shows: it took a frame each until then, as a flash. `observe_passes` and `record_debug_bounds` have tests see each | All |
 | `ViewElement::stands` | A view of `cached_while` stays as it was drawn last, whatever changed, as what was there before stands until what follows can be seen | All |
-| `ViewElement::slides` | A kept view whose place alone changed, by whole device pixels, is moved as it was drawn: it is painted beyond what clips it, and what shows of it is told apart. `Window::sight` says what shows. It is drawn anew where it came to rest, before a press or a key, and always while assistive technology listens | All |
+| `ViewElement::slides` | A kept view whose place alone changed, by whole device pixels, is moved as it was drawn: it is painted beyond what clips it, and what shows of it is told apart. `Window::sight` says what shows. It is drawn anew where it came to rest and before a press or a key, and does not slide while assistive technology listens. `Hitbox::current_bounds` says where what answers the pointer is meanwhile | All |
 
 The two changes "from GPUI after 0.3.0" are GPUI's own, taken ahead of its next release: they fall
 away in a rebase onto it.

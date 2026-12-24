@@ -271,6 +271,23 @@ fn updater(app: &AppHandle, channel: Channel, ahead: Arc<Mutex<bool>>) -> Result
     builder.build()
 }
 
+/// The newer release a channel has for this copy, if any.
+async fn newest(
+    app: &AppHandle,
+    channel: Channel,
+    ahead: &Arc<Mutex<bool>>,
+) -> Result<Option<Update>, Error> {
+    updater(app, channel, ahead.clone())?.check().await
+}
+
+/// Whether a channel's newest release has no package for this system, as a beta made for Windows
+/// alone has none for a Mac. Its copy goes on with Stable then, which it would otherwise miss for as
+/// long as such betas are the newest.
+fn goes_by_stable(channel: Channel, error: &Error) -> bool {
+    channel == Channel::Beta
+        && matches!(error, Error::TargetNotFound(_) | Error::TargetsNotFound(_))
+}
+
 fn settings_path(app: &AppHandle) -> Result<PathBuf, &'static str> {
     Ok(app
         .path()
@@ -404,9 +421,9 @@ async fn check_now(app: &AppHandle) -> Status {
     };
     let _ = app.emit(EVENT, snapshot(app));
     let ahead = Arc::new(Mutex::new(false));
-    let found = match updater(app, channel, ahead.clone()) {
-        Ok(updater) => updater.check().await,
-        Err(error) => Err(error),
+    let found = match newest(app, channel, &ahead).await {
+        Err(error) if goes_by_stable(channel, &error) => newest(app, Channel::Stable, &ahead).await,
+        found => found,
     };
     let checked_at = Some(now());
     match found {
@@ -719,6 +736,20 @@ mod tests {
             check_error(&Error::InsecureTransportProtocol),
             "Could not check for updates."
         );
+    }
+
+    #[test]
+    fn a_beta_without_a_package_for_this_system_leaves_its_copy_with_stable() {
+        let targets = || Error::TargetsNotFound(vec!["darwin-aarch64-app".into()]);
+        assert!(goes_by_stable(Channel::Beta, &targets()));
+        assert!(goes_by_stable(
+            Channel::Beta,
+            &Error::TargetNotFound("darwin-aarch64".into())
+        ));
+        // Stable has nowhere else to look, and what failed otherwise is tried again later.
+        assert!(!goes_by_stable(Channel::Stable, &targets()));
+        let network = Error::Network("offline".into());
+        assert!(!goes_by_stable(Channel::Beta, &network));
     }
 
     #[test]

@@ -18,7 +18,8 @@ use crate::{
     usage, workflows,
 };
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement, Pixels, Render, SharedString, StyleRefinement, Styled, Task,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement, Pixels, Render, SharedString, StyleRefinement, Styled, Task,
     Window, div, px,
 };
 use std::time::Duration;
@@ -297,7 +298,9 @@ impl Render for Shown {
                 .flex_col()
                 .flex_1()
                 .min_h(px(0.))
-                .child(within.stands(stands));
+                .child(within.stands(stands))
+                // What it would do is done to the next place.
+                .children(stands.then(|| div().absolute().inset_0().occlude()));
             self.card(&place, within, window, cx)
         };
         let whole = div()

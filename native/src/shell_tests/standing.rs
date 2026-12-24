@@ -147,6 +147,48 @@ fn a_page_beside_the_chat_shows_until_the_next_place_does(cx: &mut TestAppContex
     tour.ends();
 }
 
+/// The composer is the next chat's already, whose reply a press on what still shows would stop.
+#[gpui_kit::test]
+fn what_stands_answers_no_press(cx: &mut TestAppContext) {
+    let runs = |id: &str| {
+        replied(
+            id,
+            json!({ "status": "running", "blocks": [], "durationMs": null }),
+        )
+    };
+    let mut chats = plain();
+    chats.extend([runs("first"), runs("second")]);
+    // The window holds a chat whole whose reply it follows: that of the second is nobody's.
+    let live = json!([{ "runId": "first-run", "conversationId": "first" }]);
+    let more = json!({ "answers": { "live_runs": live } });
+    let (staged, cx) = open(chats_of(chats, more), at("first"), cx);
+    let stop = place("send", cx).expect("Stop shows").center();
+    let stopped = || {
+        let asked = ["cancel_run", "end_abandoned_reply"].map(|name| staged.asked(name));
+        asked.concat()
+    };
+    staged.holds("adopt_chats");
+    cx.update(|_, cx| go(at("second"), cx));
+    frame(cx);
+    cx.simulate_mouse_move(stop, None, Modifiers::default());
+    cx.simulate_click(stop, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(stopped(), Vec::<Value>::new());
+    // Once it shows, the same press stops its reply.
+    staged.goes_on("adopt_chats");
+    frames(cx);
+    cx.simulate_click(stop, Modifiers::default());
+    cx.run_until_parked();
+    let runs: Vec<Value> = stopped()
+        .iter()
+        .map(|asked| asked["runId"].clone())
+        .collect();
+    assert!(
+        !runs.is_empty() && runs.iter().all(|run| run == "second-run"),
+        "{runs:?}"
+    );
+}
+
 #[gpui_kit::test]
 fn a_place_that_stands_fades_in_to_its_end(cx: &mut TestAppContext) {
     let (staged, cx) = open(chats_of(plain(), json!({})), at("one"), cx);

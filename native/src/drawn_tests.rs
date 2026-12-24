@@ -9,7 +9,10 @@ use crate::{
     settings::Played,
     shell::Shell,
     testing::{place, settle, shapes, stage},
-    ui::{self, Button, Measures, drawn, icon, kept, measured, scroll_box, sliding, spinner},
+    ui::{
+        self, Button, Measures, drawn, icon, kept, measured, scroll_box, sliding,
+        spinner,
+    },
 };
 use gpui_kit::{
     App, AppContext as _, IntoElement as _, Modifiers, ParentElement as _, PathBuilder,
@@ -171,6 +174,27 @@ fn scrolling_a_page_draws_none_of_its_parts(cx: &mut TestAppContext) {
             assert!(parts.is_empty(), "{page:?} by {by}: {drew:?}");
         }
     }
+}
+
+/// Assistive technology is told where everything is, so nothing slides while it listens, and nothing
+/// is drawn beyond what shows either.
+#[gpui_kit::test]
+fn what_is_read_aloud_is_drawn_where_it_shows(cx: &mut TestAppContext) {
+    let full = concat!(env!("CARGO_MANIFEST_DIR"), "/pictures/workspaces/full.json");
+    let full = std::fs::read_to_string(full)
+        .unwrap()
+        .replace("$version", VERSION);
+    let (_, cx) = over(serde_json::from_str(&full).unwrap(), Place::Connections, cx);
+    // How much the frame draws, in sight or not.
+    let draws = |cx: &mut VisualTestContext| {
+        scrolled(40., cx);
+        cx.update(|window, _| window.rendered_scene().len())
+    };
+    let whole = draws(cx);
+    cx.simulate_accessibility_activation();
+    settle(cx);
+    let in_sight = draws(cx);
+    assert!(in_sight * 3 < whole * 2, "{in_sight} of {whole}");
 }
 
 /// What an account's usage says draws that account anew, and none of the others beside it.

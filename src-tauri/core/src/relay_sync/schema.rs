@@ -601,6 +601,12 @@ mod tests {
         let taken = message(&said).unwrap();
         assert_eq!(taken["blocks"], json!([{"type": "markdown", "text": "Hi"}]));
         assert!(taken.get("laterField").is_none());
+        // A field left out stays out, whatever one the window cannot read is taken for.
+        let mut written = said.clone();
+        written["senders"] = json!([{"chatId": CHAT, "name": "Fix the login"}]);
+        assert_eq!(message(&written).unwrap()["senders"], written["senders"]);
+        written["senders"][0]["result"] = "limited".into();
+        assert_eq!(message(&written).unwrap()["senders"], written["senders"]);
         let mut undated = said.clone();
         undated.as_object_mut().unwrap().remove("createdAt");
         assert!(message(&undated).is_none());

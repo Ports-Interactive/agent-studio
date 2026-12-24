@@ -13,6 +13,7 @@ use crate::{
         json::{text, truthy},
         schema,
     },
+    started_chats::from_starter,
 };
 use serde_json::{json, value::RawValue, Map, Value};
 
@@ -451,13 +452,8 @@ impl Standing {
                 .find(|message| {
                     text(message, "sentBy") != Some("limit") && !truthy(message.get("idleCompact"))
                 })
-                .and_then(|message| message.get("senders")?.as_array().cloned())
-                .is_some_and(|senders| {
-                    senders.iter().any(|sender| {
-                        text(sender, "chatId") == text(&by, "chatId")
-                            && text(sender, "result").is_none()
-                    })
-                })
+                .zip(text(&by, "chatId"))
+                .is_some_and(|(message, starter)| from_starter(&message, starter))
         });
         Some(Self {
             archived: truthy(field("archived").as_ref()),

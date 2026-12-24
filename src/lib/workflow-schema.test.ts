@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 import { z } from 'zod';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { inputs as chatInputs } from './chat-tools';
+import { filledIn, leaveOut } from './schema-export';
 import { inputs as dynamicInputs } from './workflow-mission';
 import { configSchemas, definitionSchema, eventSchema, runSchema } from './workflow-model';
 import { POST_PROMPT, REVIEWS_SCRIPT, REVIEW_PROMPT } from './workflow-presets';
@@ -29,11 +30,15 @@ import { memorySchema } from './workflow-watch';
 const file = 'src-tauri/core/src/workflows/workflow.schema.json';
 const texts = 'src-tauri/core/src/workflows/workflow.texts.json';
 
+/** What the app would fill in where the window leaves it out. */
+const filled: string[] = [];
 function exported(schema: z.ZodType) {
   const { $schema, ...written } = z.toJSONSchema(schema, {
     unrepresentable: 'throw',
     io: 'input',
     override: (ctx) => {
+      leaveOut(ctx);
+      filled.push(...filledIn(ctx));
       // JavaScript's digits and words are ASCII, where Rust's are Unicode's.
       if (typeof ctx.jsonSchema.pattern === 'string')
         ctx.jsonSchema.pattern = ctx.jsonSchema.pattern
@@ -63,6 +68,7 @@ test('the app reads workflows by the schemas the window reads them with', () => 
     1,
   )}\n`;
   same(file, generated);
+  expect(filled).toEqual([]);
 });
 
 test("the app tells a workflow's chats what the window tells them", () => {

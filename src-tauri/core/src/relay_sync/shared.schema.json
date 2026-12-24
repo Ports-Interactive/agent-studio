@@ -2861,7 +2861,6 @@
           "type": "string"
          },
          "result": {
-          "default": "complete",
           "type": "string",
           "enum": [
            "complete",
@@ -5552,7 +5551,6 @@
             "type": "string"
            },
            "result": {
-            "default": "complete",
             "type": "string",
             "enum": [
              "complete",

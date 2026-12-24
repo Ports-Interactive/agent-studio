@@ -84,8 +84,13 @@ fn starter_of(chat: &Value) -> Option<&str> {
 fn apart(chat: &Value) -> bool {
     started_by(chat).is_some_and(|by| by["apart"] == true)
 }
-fn senders(message: &Value) -> &[Value] {
+/// Whether the agent of the chat `starter`, which started this one, wrote a message of it
+/// (`fromStarter`). Versions 1.5.10 to 2.0.1 saved such a message with a result, as one that brings
+/// what a started chat came to has. It has none: a chat never started the one that started it.
+pub(crate) fn from_starter(message: &Value, starter: &str) -> bool {
     list(message, "senders")
+        .iter()
+        .any(|sender| text(sender, "chatId") == Some(starter))
 }
 
 /// Whether a reply of a started chat works for the chat that started it: it answers a message that
@@ -107,9 +112,7 @@ fn works_for_starter(messages: &[Value], starter: &str, reply: Option<&str>) -> 
         {
             continue;
         }
-        return senders(message).iter().any(|sender| {
-            text(sender, "chatId") == Some(starter) && sender.get("result").is_none()
-        });
+        return from_starter(message, starter);
     }
     false
 }
@@ -178,11 +181,7 @@ fn written(chat: &Value) -> String {
     let starter = starter_of(chat);
     let asked = messages.iter().rposition(|message| {
         text(message, "role") == Some("user")
-            && senders(message).iter().any(|sender| {
-                starter.is_some()
-                    && text(sender, "chatId") == starter
-                    && sender.get("result").is_none()
-            })
+            && starter.is_some_and(|starter| from_starter(message, starter))
     });
     let last = messages
         .iter()
@@ -1600,6 +1599,71 @@ pub(crate) fn new_chat(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sends::tests::{answered, chat, said, Theater, ACCOUNT, CHAT};
+
+    /// A tool call of a reply of the chat CHAT, as its CLI makes it.
+    fn call(tool: &str, input: Value) -> Call {
+        Call {
+            id: uuid::Uuid::new_v4().to_string(),
+            run_id: uuid::Uuid::new_v4().to_string(),
+            conversation_id: CHAT.into(),
+            connection_id: Some(ACCOUNT.into()),
+            tool: tool.into(),
+            input,
+            mission: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_starter_goes_on_with_what_the_chat_it_started_brought() {
+        let mut theater = Theater::open();
+        let mut starter = chat(
+            CHAT,
+            &[said("Have it reviewed"), answered("It is on its way.")],
+        );
+        let computer = theater.index()["fleet"]["computers"][0]["id"].clone();
+        starter["location"] = json!({
+            "computerId": computer, "environmentId": theater.computer, "path": "",
+        });
+        theater.save(&[starter], |_| {});
+        let sends = theater.app.state::<crate::sends::Sends>();
+        sends.accounts.seen(ACCOUNT, true, "ready");
+        crate::workflows::window_started(&theater.app);
+        crate::workflows::keep_running(&theater.app);
+        let asked = json!({"title": "Review of the diff", "message": "Review it."});
+        let (app, call) = (theater.app.clone(), call("chat_start", asked));
+        let answered = crate::panics::spawn_blocking_tokio(move || {
+            let studio = supervisor::host(&app);
+            let starter = studio.whole(CHAT).unwrap();
+            start(&app, &studio, &call, &starter).map(|answered| answered.text)
+        });
+        let answered = answered.await.unwrap().unwrap();
+        assert!(answered.starts_with("Started the chat \"Review of the diff\""));
+        let review = theater.next().await;
+        assert_eq!(review.texts().last(), Some(&"Review it."));
+        let id = review.request.conversation_id.clone().unwrap();
+        // Its first message is saved as the starter's own words, which bring no result.
+        let senders = theater.messages(&id)[0]["senders"].clone();
+        assert_eq!(senders, json!([{"chatId": CHAT, "name": "A chat"}]));
+        // The app follows it for the starter, whose own reply ended.
+        theater
+            .until("followed", |theater| {
+                let chats = theater.app.state::<StartedChats>();
+                chats.unheard().contains_key(&id)
+            })
+            .await;
+        review.says("Two bugs.");
+        review.completes();
+        let woken = theater.next().await;
+        assert_eq!(woken.request.conversation_id.as_deref(), Some(CHAT));
+        let text = woken.texts().last().unwrap().to_string();
+        assert!(
+            text.contains("has finished. Its reply:\n\nTwo bugs."),
+            "{text}"
+        );
+        let brought = json!([{"chatId": id, "name": "Review of the diff", "result": "complete"}]);
+        assert_eq!(theater.messages(CHAT)[2]["senders"], brought);
+    }
 
     fn message(role: &str, extra: Value) -> Value {
         let mut message = json!({"id": uuid::Uuid::new_v4().to_string(), "role": role, "blocks": [{"type": "markdown", "text": "x"}]});
@@ -1623,6 +1687,14 @@ mod tests {
         apart["startedBy"]["apart"] = true.into();
         assert_eq!(run_for_starter(&apart), None);
         assert_eq!(standing(list(&chat, "messages")), "working");
+        // Versions 1.5.10 to 2.0.1 saved a result with the starter's own words.
+        let mut saved = chat.clone();
+        saved["messages"][0]["senders"][0]["result"] = "complete".into();
+        assert_eq!(run_for_starter(&saved).as_deref(), Some("r"));
+        // What a chat it started brought it is not the starter's.
+        let mut brought = saved;
+        brought["messages"][0]["senders"][0]["chatId"] = "other".into();
+        assert_eq!(run_for_starter(&brought), None);
     }
 
     #[test]
@@ -1631,10 +1703,10 @@ mod tests {
         let first = json!({"id": "1", "role": "assistant", "status": "complete", "blocks": [{"type": "markdown", "text": "Done."}]});
         let user = json!({"id": "2", "role": "user", "blocks": [{"type": "markdown", "text": "Also this"}]});
         let second = json!({"id": "3", "role": "assistant", "status": "complete", "blocks": [{"type": "markdown", "text": "Both done."}]});
-        let chat = json!({"id": "c", "title": "Art", "startedBy": {"chatId": "s"}, "messages": [asked, first, user, second]});
-        assert_eq!(
-            result_text(&chat, None),
-            "The chat \"Art\" (id c), which you started, has finished. Its reply:\n\nDone.\n\nThe user then wrote there:\n\nAlso this\n\nIts reply:\n\nBoth done."
-        );
+        let mut chat = json!({"id": "c", "title": "Art", "startedBy": {"chatId": "s"}, "messages": [asked, first, user, second]});
+        let whole = "The chat \"Art\" (id c), which you started, has finished. Its reply:\n\nDone.\n\nThe user then wrote there:\n\nAlso this\n\nIts reply:\n\nBoth done.";
+        assert_eq!(result_text(&chat, None), whole);
+        chat["messages"][0]["senders"][0]["result"] = "complete".into();
+        assert_eq!(result_text(&chat, None), whole);
     }
 }

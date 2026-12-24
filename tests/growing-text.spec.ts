@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { mockDesktop } from './desktop-helper';
 
 /**
- * A text still being written draws each version over the last (src/lib/growing-text.ts), so its
+ * A text still being written draws each version over the last (src/lib/growing-text.svelte.ts), so its
  * reader keeps what they do in it: a long line they scroll along, text they select, a control
  * they press.
  */
@@ -206,4 +206,52 @@ test('every version of a text being written looks as if drawn at once @webkit', 
     'https://example.org/late',
   );
   expect(await page.evaluate(() => (window as any).pwned)).toBeUndefined();
+});
+
+// On 2026-12-22 a chat opened while its reply ran, and every comment and all of its reasoning stood
+// blank until it was opened again: something else had failed in the same update, after which Svelte
+// runs none of the effects that were still to run, and the texts were drawn by one.
+test('a chat shows its texts though something else in it fails as it opens @webkit', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message.split('\n')[0]));
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await page.getByLabel('Image files').setInputFiles({
+    name: 'screen.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    ),
+  });
+  await page.getByLabel('Message', { exact: true }).fill('Look at this');
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await page.waitForFunction(() => typeof (window as any).emitCapability === 'function');
+  const says = (event: unknown) =>
+    page.evaluate((event) => (window as any).emitCapability(event), event);
+  const comment = (id: string, revision: number, text: string) =>
+    says({ kind: 'progress', id, revision, text });
+  await comment('first', 1, 'I look at the **picture**.');
+  await says({ kind: 'reasoning', id: 'r:0', revision: 1, text: 'It is small.', truncated: false });
+  await comment('last', 1, 'Now');
+  const texts = page.locator('.progress-message, .reasoning-text');
+  await expect(texts).toHaveText(['I look at the picture.', 'It is small.', 'Now']);
+
+  await page.keyboard.press('Control+n');
+  await expect(texts).toHaveCount(0);
+  // The picture of the message above the reply fails as it is drawn, once.
+  await page.evaluate(() => {
+    HTMLImageElement.prototype.addEventListener = () => {
+      delete (HTMLImageElement.prototype as any).addEventListener;
+      throw new Error('The picture failed.');
+    };
+  });
+  await page.locator('.conversation-item').first().click();
+  await expect(texts).toHaveText(['I look at the picture.', 'It is small.', 'Now']);
+  expect(errors).toEqual(['The picture failed.']);
+  // The one being written goes on.
+  await comment('last', 2, 'Now I draw it.');
+  await expect(texts.last()).toHaveText('Now I draw it.');
 });

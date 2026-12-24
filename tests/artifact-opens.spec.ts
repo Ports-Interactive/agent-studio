@@ -249,6 +249,72 @@ test('an artifact opens beside its own chat while the reader is elsewhere @webki
   await finish(page, run, 'Both work.');
 });
 
+// Going from a chat with a claude.ai artifact beside it to another left the window following the first
+// chat's panel: the other's cards opened nothing, Close left its artifact there, and the chat opened
+// after that showed its running reply's comments and reasoning blank (2026-12-22).
+test('going between chats with claude.ai artifacts keeps the panel and the texts of each', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await open(page);
+  const texts = page.locator('.progress-message, .reasoning-text');
+  const panel = claudeViewer(page);
+  const chats = [
+    { title: 'Publish the quarterly report', artifact: report, says: 'The figures come first.' },
+    { title: 'Write the release notes', artifact: notes, says: 'Every change gets a line.' },
+    { title: 'Watch the build', says: 'It builds the **window** now.' },
+  ];
+  for (const { title, artifact, says } of chats) {
+    await newChat(page);
+    const run = await ask(page, title);
+    await emit(
+      page,
+      run,
+      { kind: 'progress', id: `comment-${title}`, revision: 1, text: says },
+      { kind: 'reasoning', id: 'thought:0', revision: 1, text: 'One by one.', truncated: false },
+      ...(artifact ? [publish(artifact, 1)] : []),
+    );
+    if (artifact) await expect(named(panel, artifact.title)).toBeVisible();
+  }
+  const shows = async (title: string, says: string, artifact?: Published) => {
+    await choose(page, title);
+    await expect(texts).toHaveText([says, 'One by one.']);
+    if (artifact) await expect(named(panel, artifact.title)).toBeVisible();
+    else await expect(panel).toHaveCount(0);
+  };
+  const [first, second, third] = chats;
+  const card = (title: string) =>
+    page.getByRole('button', { name: `${title} claude.ai`, exact: true }).click();
+
+  // From one with its artifact beside it to another with its own, which closes and opens again.
+  await shows(first.title, first.says, report);
+  await shows(second.title, second.says, notes);
+  await close(panel);
+  await expect(panel).toHaveCount(0);
+  await card(notes.title);
+  await expect(named(panel, notes.title)).toBeVisible();
+  await close(panel);
+  await expect(panel).toHaveCount(0);
+  // To one that closed its own, whose card opens it.
+  await shows(first.title, first.says, report);
+  await shows(second.title, second.says);
+  await card(notes.title);
+  await expect(named(panel, notes.title)).toBeVisible();
+  // One closed before its reader goes on to a chat without any.
+  await shows(first.title, first.says, report);
+  await close(panel);
+  await shows(third.title, 'It builds the window now.');
+  expect(errors).toEqual([]);
+  // Each pane heard that its own artifact went.
+  const ends = await page.evaluate(() =>
+    (window as any).pageRequests
+      .filter((request: any) => !request.bounds && ['gone', 'closed'].includes(request.why))
+      .map((request: any) => `${request.url.slice(-1)} ${request.why}`),
+  );
+  expect(ends.slice(-6)).toEqual(['1 gone', '2 closed', '2 closed', '1 gone', '2 gone', '1 closed']);
+});
+
 test('an artifact the reader reads in the modal stays, and the next waits behind it', async ({
   page,
 }) => {

@@ -7,7 +7,7 @@ mod stepping;
 use super::*;
 use crate::{
     model::{Model as Held, staged::Staged},
-    testing::{focused, keys, place, settle, stage},
+    testing::{focused, keys, place, settle, shows_at_once, stage},
     ui::Measures,
     web::{Told, tests::Browsing},
 };
@@ -103,6 +103,7 @@ fn begin(
         let staged = Held::stage(workspace, 1_800_000_000_000, cx);
         staged.answers("read_tool_output_image", |_| Ok(picture(400, 200)));
         answers(&staged);
+        shows_at_once(cx);
         (staged, Browsing::stand_in(cx))
     });
     cx.run_until_parked();

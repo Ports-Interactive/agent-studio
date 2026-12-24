@@ -6,7 +6,7 @@ use super::shown::{self, Shown};
 use crate::{
     chat::Of,
     client::Host,
-    model::{FileKind, HasModel, SentFile, SentFiles},
+    model::{Came, FileKind, HasModel, SentFile, SentFiles},
 };
 use base64::Engine as _;
 use gpui_kit::{App, ElementId, Entity, Global, SharedString};
@@ -158,7 +158,7 @@ struct Shelf {
 
 impl Global for Shelf {}
 
-/// How long after the window went to another chat what the last one showed is let go of. Those drawn
+/// How long after the window shows another chat what the last one showed is let go of. Those drawn
 /// again meanwhile stay, as beside one another in a comparison of replies.
 const LEAVES: Duration = Duration::from_millis(60);
 
@@ -207,20 +207,29 @@ pub fn all<T: 'static>(cx: &App) -> Vec<Entity<T>> {
     held.into_iter().flatten().collect()
 }
 
-/// Lets go of what a chat showed once the window shows another.
+/// Lets go of what a chat showed once the window shows another, which is later than it goes there: its
+/// last frame stands until then, with the pages in it.
 fn follow(cx: &mut App) {
     let nav = cx.model().nav.clone();
     let mut last = nav.read(cx).chat().cloned();
     cx.observe(&nav, move |nav, cx| {
         let now = nav.read(cx).chat().cloned();
-        if now == last {
-            return;
+        if now != last {
+            last = now;
+            cx.global_mut::<Shelf>().drawn.clear();
         }
-        last.clone_from(&now);
-        cx.global_mut::<Shelf>().drawn.clear();
+    })
+    .detach();
+    cx.subscribe(&nav, |nav, _: &Came, cx| {
         cx.spawn(async move |cx| {
             cx.background_executor().timer(LEAVES).await;
             cx.update(|cx| {
+                let shown = nav.read(cx);
+                if shown.on_screen() != shown.place() {
+                    // It goes on to another by now, and what shows meanwhile stays.
+                    return;
+                }
+                let now = shown.chat().cloned();
                 let shelf = cx.global::<Shelf>();
                 let (kinds, drawn) = (shelf.kinds.clone(), shelf.drawn.clone());
                 let stays = |chat: &str| {

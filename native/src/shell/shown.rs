@@ -136,6 +136,8 @@ impl Shown {
             if let Some(page) = page {
                 self.page = Some((place.clone(), page));
             }
+            let nav = cx.model().nav.clone();
+            nav.update(cx, |nav, cx| nav.came(cx));
         }
         self.stands()
     }

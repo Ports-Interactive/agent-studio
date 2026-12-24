@@ -54,6 +54,99 @@ fn waits_for(id: &str, tour: &mut Tour, staged: &Staged) {
     });
 }
 
+/// The chat that stands holds its files itself, and the shelf that outlives it lets go of them once
+/// another shows (`viewers/shelf.rs`).
+#[gpui_kit::test]
+fn a_file_shows_until_the_next_place_does(cx: &mut TestAppContext) {
+    let files = json!({ "laterSentFiles": [{ "id": "shown", "revision": 1, "runId": "drawn-run",
+        "toolId": "call", "files": [
+            { "index": 0, "name": "harbour.mp4", "mediaType": "video/mp4", "bytes": 2048,
+                "width": 640, "height": 200 },
+            { "index": 0, "name": "harbour.glb", "mediaType": "model/gltf-binary", "bytes": 2048 },
+        ] }] });
+    let mut chats = plain();
+    chats.push(replied("drawn", files));
+    let (staged, cx) = open(chats_of(chats, json!({})), at("one"), cx);
+    let mut tour = Tour::new(cx);
+    passes_by(&["drawn"], tour.cx);
+    tour.browsing.load(tour.cx);
+    assert_eq!(tour.browsing.shown().len(), 2);
+    waits_for("two", &mut tour, &staged);
+    // It went with its chat then.
+    assert!(
+        tour.browsing.shown().is_empty(),
+        "{:?}",
+        tour.browsing.shown()
+    );
+    tour.ends();
+}
+
+/// A screen is a page of the window's own, which holds what it shows.
+#[gpui_kit::test]
+fn a_screen_shows_until_the_next_place_does(cx: &mut TestAppContext) {
+    let screens = workspace("screens");
+    let of = |id: &Value, part: &str| id[part].as_str().unwrap().to_owned();
+    let screen = &screens["answers"]["manage_screen"];
+    let screen = Place::Screen {
+        environment: of(screen, "environmentId").into(),
+        id: of(screen, "id").into(),
+    };
+    let chat = of(&screens["conversations"][0], "id");
+    let (staged, cx) = open(screens, Place::NewChat, cx);
+    let mut tour = Tour::new(cx);
+    // As the app does before it has a window.
+    tour.cx.update(|window, cx| {
+        crate::screens::begin(cx);
+        window.refresh();
+    });
+    settle(tour.cx);
+    tour.cx.update(|_, cx| go(screen, cx));
+    settle(tour.cx);
+    tour.browsing.load(tour.cx);
+    assert_eq!(tour.browsing.shown().len(), 1);
+    waits_for(&chat, &mut tour, &staged);
+    tour.faults.retain(|fault| fault.contains("went blank"));
+    tour.ends();
+}
+
+#[gpui_kit::test]
+fn a_page_beside_the_chat_shows_until_the_next_place_does(cx: &mut TestAppContext) {
+    let page = |id: &str| {
+        json!({ "id": id, "revision": 1, "title": id,
+            "url": format!("https://claude.ai/code/artifact/{id}") })
+    };
+    let ids = [
+        "00000000-0000-4000-8000-000000000001",
+        "00000000-0000-4000-8000-000000000002",
+    ];
+    let mut chats = plain();
+    for (chat, id) in ["report", "notes"].iter().zip(ids) {
+        chats.push(replied(chat, json!({ "publishedArtifacts": [page(id)] })));
+    }
+    let (staged, cx) = open(chats_of(chats, json!({})), at("one"), cx);
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1500.), gpui_kit::px(900.)));
+    let mut tour = Tour::new(cx);
+    for (chat, id) in [("notes", ids[1]), ("report", ids[0])] {
+        passes_by(&PLAIN, tour.cx);
+        passes_by(&[chat], tour.cx);
+        let what = Beside::Page {
+            message: format!("{chat}-said").into(),
+            page: serde_json::from_value(page(id)).unwrap(),
+        };
+        tour.cx
+            .update(|_, cx| panels::open(&chat.to_owned().into(), what, cx));
+        settle(tour.cx);
+        tour.browsing.load(tour.cx);
+    }
+    // Of one account's pages the one that shows is loaded.
+    let address = |id: &str| format!("https://claude.ai/code/artifact/{id}");
+    assert_eq!(tour.browsing.shown(), [address(ids[0])]);
+    waits_for("notes", &mut tour, &staged);
+    assert_eq!(tour.browsing.shown(), [address(ids[1])]);
+    tour.faults.retain(|fault| fault.contains("went blank"));
+    tour.ends();
+}
+
 #[gpui_kit::test]
 fn a_place_that_stands_fades_in_to_its_end(cx: &mut TestAppContext) {
     let (staged, cx) = open(chats_of(plain(), json!({})), at("one"), cx);

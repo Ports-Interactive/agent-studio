@@ -11,7 +11,7 @@ use super::{
     subagent::Conversation,
 };
 use crate::{
-    model::{Chat, HasModel, Message, PublishedArtifact, Told, Workspace},
+    model::{Came, Chat, HasModel, Message, PublishedArtifact, Told, Workspace},
     viewers,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, Pixels, SharedString, px};
@@ -83,6 +83,8 @@ impl SidePanels {
                 own.go(chat, cx);
             })
             .detach();
+            cx.subscribe(&model.nav, |own, _, _: &Came, cx| own.leave_others(cx))
+                .detach();
             Self {
                 chats: HashMap::new(),
                 opens: ReplyOpens::default(),
@@ -209,24 +211,30 @@ impl SidePanels {
         self.chats.entry(chat.clone()).or_default()
     }
 
-    /// The window shows `chat` now: what lies over it closes with the chat it was opened in, and
-    /// the panels of the others wait for theirs.
+    /// The window goes to `chat`, whose panels it shows from its first frame on.
     fn go(&mut self, chat: Option<SharedString>, cx: &mut Context<Self>) {
         if self.on_screen == chat {
             return;
         }
+        self.on_screen = chat.clone();
+        if let Some(chat) = chat {
+            self.follow(&chat, cx);
+        }
+        cx.notify();
+    }
+
+    /// The chat it went to can be seen, and the one before it no longer: what lies over a chat closes
+    /// with the one it was opened in, and the panels of the others wait for theirs.
+    fn leave_others(&mut self, cx: &mut Context<Self>) {
         for (id, sides) in &mut self.chats {
-            if Some(id) != chat.as_ref() {
+            if Some(id) != self.on_screen.as_ref() {
                 sides.leave();
             }
         }
         self.chats.retain(|_, sides| !sides.is_empty());
-        self.on_screen = chat.clone();
-        if let Some(chat) = chat {
-            self.follow(&chat, cx);
+        if let Some(chat) = self.on_screen.clone() {
             self.keep_one_page(&chat, cx);
         }
-        cx.notify();
     }
 
     fn follow_changes(&mut self, _: Entity<Workspace>, told: &Told, cx: &mut Context<Self>) {

@@ -7,7 +7,7 @@ use super::*;
 use crate::{
     chat::Of,
     model::{HasModel, Letter, Model, Place, Sent, staged::Staged, user_message},
-    testing::{click, focused, keys, place, reads, settle, stage},
+    testing::{click, focused, keys, place, reads, settle, shows_at_once, stage},
     ui::{Button, others_open},
     web::{Told, tests::Browsing},
 };
@@ -68,6 +68,7 @@ fn open(messages: Value, cx: &mut TestAppContext) -> Window_<'_> {
     let staged = cx.update(|cx| Model::stage(workspace, 1_797_951_600_000, cx));
     let browsing = cx.update(|cx| {
         let browsing = Browsing::stand_in(cx);
+        shows_at_once(cx);
         let nav = cx.model().nav.clone();
         nav.update(cx, |nav, cx| nav.go(Place::Chat("first".into()), cx));
         begin(cx);

@@ -1,6 +1,6 @@
 //! Where the window is: the chat or page it shows, and what lies over it. Any screen goes elsewhere
 //! through it, so none needs to know which other shows what.
-use gpui_kit::{AnyView, App, AppContext as _, Context, Entity, SharedString};
+use gpui_kit::{AnyView, App, AppContext as _, Context, Entity, EventEmitter, SharedString};
 
 /// What the window's main part shows.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -27,9 +27,17 @@ struct Over {
     view: AnyView,
 }
 
+/// What the window shows is another place: the one it last went to can be seen, and what was there
+/// before is gone from the screen.
+pub struct Came;
+
+impl EventEmitter<Came> for Nav {}
+
 #[derive(Default)]
 pub struct Nav {
     place: Place,
+    /// What can be seen: until what the place shows was read, the one before it (`shell/shown.rs`).
+    on_screen: Place,
     /// Where a page's own button leads back to.
     back: Place,
     over: Vec<Over>,
@@ -48,6 +56,7 @@ pub struct Awaited(u64);
 impl Nav {
     pub fn new(place: Place, cx: &mut App) -> Entity<Self> {
         cx.new(|_| Self {
+            on_screen: place.clone(),
             place,
             ..Self::default()
         })
@@ -55,6 +64,20 @@ impl Nav {
 
     pub fn place(&self) -> &Place {
         &self.place
+    }
+
+    /// What can be seen of the window: the place, or the one before it that stands until then. What a
+    /// place on screen shows is let go of by `Came`, and not as the window goes elsewhere.
+    pub fn on_screen(&self) -> &Place {
+        &self.on_screen
+    }
+
+    /// The place the window last went to can be seen.
+    pub fn came(&mut self, cx: &mut Context<Self>) {
+        if self.on_screen != self.place {
+            self.on_screen = self.place.clone();
+            cx.emit(Came);
+        }
     }
 
     /// Whether the window shows a chat, saved or new, rather than a page.

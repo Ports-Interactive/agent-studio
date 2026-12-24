@@ -6,7 +6,7 @@ use crate::{
     ui::{self, Measures},
 };
 use gpui_kit::{
-    AnyElement, AppContext, Bounds, Context, Entity, IntoElement, KeyUpEvent, Keystroke,
+    AnyElement, App, AppContext, Bounds, Context, Entity, IntoElement, KeyUpEvent, Keystroke,
     Modifiers, OperatingSystem, ParentElement, Pixels, Render, ScrollDelta, ScrollEvent, Styled,
     TestAppContext, VisualTestContext, Window, base::Root, div, point, px, size,
 };
@@ -43,6 +43,13 @@ pub fn stage(
     cx.update(|window, _| window.activate_window());
     settle(cx);
     (view.unwrap(), cx)
+}
+
+/// Has a window without the shell, which says when a place can be seen, show each as it goes there.
+pub fn shows_at_once(cx: &mut App) {
+    let nav = cx.model().nav.clone();
+    cx.observe(&nav, |nav, cx| nav.update(cx, |nav, cx| nav.came(cx)))
+        .detach();
 }
 
 /// A window as large as most, that shows what is opened over it, as the shell lays it there.

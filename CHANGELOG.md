@@ -5,6 +5,26 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [automatic updates](docs/UPDATES.md#publishing-a-release).
 
+## 1.5.11 - 2026-12-24
+
+### Changed
+
+- On the Beta channel, a Mac or Linux copy goes on with the stable releases while the newest beta is
+  for Windows alone
+
+### Fixed
+
+- A change made while chats sync is no longer lost when it cannot be saved at once, as on a full
+  disk
+- With several devices, a queued message no longer goes missing, and one already sent no longer
+  comes back to the queue
+- Undo rewind brings back the Work history of the replies as well when the chat changed in between,
+  such as by moving it to History
+- Retry says so when the message it should answer could not be saved, instead of having the agent
+  answer its own last reply
+- A Codex agent in Persistent mode alerts you on the computer, not only on your phone, when it tells
+  you something while it works on
+
 ## 1.5.10 - 2026-12-21
 
 ### Added

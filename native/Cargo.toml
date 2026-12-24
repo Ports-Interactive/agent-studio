@@ -1,6 +1,6 @@
 [package]
 name = "agent-studio-native"
-version = "1.5.10"
+version = "1.5.11"
 description = "Agent Studio's native window"
 authors = ["Vinicius Portela <vinicius.portela.stm@gmail.com>"]
 edition = "2024"

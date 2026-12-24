@@ -145,7 +145,10 @@ publish/release"):
   serves the Viewer from the build (`grep -l webDirectory tests/*.ts`).
 - Rust changed: `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`
   and the changed modules' tests, such as
-  `cargo test --manifest-path src-tauri/Cargo.toml reservations::`.
+  `cargo test --manifest-path src-tauri/Cargo.toml reservations::`. A change to
+  the core runs them a second time with
+  `-p agent-studio-core --features serde_json/preserve_order`, as 2.0's window
+  builds it: there JSON objects keep their keys as they come.
 - Documentation alone: only the tests that read the changed files, by the same
   grep, such as `src/lib/changelog.test.ts` for `CHANGELOG.md`.
 - Dependencies, build, test or TypeScript configuration, or a change whose

@@ -1189,34 +1189,36 @@ impl RunRequest {
             && (self.uses_codex_server() || self.uses_claude_visualizer())
     }
     pub fn prompt(&self) -> String {
-        // Image bytes are separate visual inputs, never text tokens or shell paths.
         let messages: Vec<_> = self
             .messages
             .iter()
-            .map(|message| {
-                let mut value = serde_json::json!({"role":message.role,"text":message.text});
-                if !message.visualizations.is_empty() && self.tools_enabled() {
-                    value["visualizations"] = serde_json::json!(message.visualizations);
-                }
-                // A page shown earlier, whole, so a new session can change it.
-                if !message.artifacts.is_empty() && self.tools_enabled() {
-                    value["artifacts"] = serde_json::json!(message.artifacts);
-                }
-                if !message.interim.is_empty() {
-                    value["assistant_messages_while_working"] = serde_json::json!(message.interim);
-                }
-                if !message.images.is_empty() {
-                    value["images"] = serde_json::json!(message
-                        .images
-                        .iter()
-                        .map(|image| &image.name)
-                        .collect::<Vec<_>>());
-                }
-                value
-            })
+            .map(|message| self.earlier_message(message))
             .collect();
         let context = serde_json::json!({ "agent_instructions": self.agent.instructions, "conversation": messages });
         format!("{}\n{context}", self.guidance())
+    }
+    /// A message as the agent reads it among the earlier ones of its chat.
+    fn earlier_message(&self, message: &ChatMessage) -> serde_json::Value {
+        let mut value = serde_json::json!({"role":message.role,"text":message.text});
+        if !message.visualizations.is_empty() && self.tools_enabled() {
+            value["visualizations"] = serde_json::json!(message.visualizations);
+        }
+        // A page shown earlier, whole, so a new session can change it.
+        if !message.artifacts.is_empty() && self.tools_enabled() {
+            value["artifacts"] = serde_json::json!(message.artifacts);
+        }
+        if !message.interim.is_empty() {
+            value["assistant_messages_while_working"] = serde_json::json!(message.interim);
+        }
+        // Image bytes are separate visual inputs, never text tokens or shell paths.
+        if !message.images.is_empty() {
+            value["images"] = serde_json::json!(message
+                .images
+                .iter()
+                .map(|image| &image.name)
+                .collect::<Vec<_>>());
+        }
+        value
     }
     pub fn guidance(&self) -> String {
         // A Gemini chat reads what it can do as system text (`gemini_system_prompt`).
@@ -1410,10 +1412,12 @@ impl RunRequest {
         let native = self.base_native_context();
         let shared = self.shared_context.guidance();
         if shared.is_empty() {
-            if self
-                .native_session
-                .as_ref()
-                .is_some_and(|s| s.shared_context_changed)
+            // A linked profile has no guidance either, and still shares: only its MCP servers changed.
+            if self.shared_context.source.is_empty()
+                && self
+                    .native_session
+                    .as_ref()
+                    .is_some_and(|s| s.shared_context_changed)
             {
                 Some(format!("{}\nAccount context sharing is now disabled. Earlier shared source instructions are historical and no longer apply. Use the selected account's own context and current project and conversation instructions.", native.unwrap_or_default()))
             } else {
@@ -1452,6 +1456,12 @@ impl RunRequest {
             if let Some(index) = session.unconfirmed_message.filter(|_| !session.retry) {
                 context.push(format!("Delivery of this earlier user message was interrupted before acknowledgment. Treat it as earlier context only; do not repeat side effects without inspecting existing results. Answer the NEXT user message: {}", serde_json::to_string(&self.messages[index].text).unwrap()));
             }
+            if !session.missed.is_empty() {
+                let missed: Vec<_> = (session.missed.iter())
+                    .map(|index| self.earlier_message(&self.messages[*index]))
+                    .collect();
+                context.push(format!("You may not have received these earlier messages of this conversation. Treat them as earlier context only; do not repeat side effects without inspecting existing results. Answer the NEXT user message: {}", serde_json::json!(missed)));
+            }
             if context.is_empty() {
                 None
             } else {
@@ -1463,6 +1473,7 @@ impl RunRequest {
         self.native_session.as_ref().is_none_or(|s| {
             !s.resumed
                 || s.unconfirmed_message == Some(index)
+                || s.missed.contains(&index)
                 || (!s.retry && index + 1 == self.messages.len())
         })
     }

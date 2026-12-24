@@ -358,7 +358,8 @@ pub async fn capture(
         scope: crate::providers::sessions::location_scope(
             &request.agent.provider,
             request.location.as_ref(),
-        )?,
+        )?
+        .text,
         root,
         files,
         state: "ready".into(),
@@ -396,7 +397,7 @@ pub fn apply(
     data: &Path,
     conversation: &str,
     run: &str,
-    scope: &str,
+    scope: &crate::providers::sessions::Fingerprint,
     commit: bool,
 ) -> Result<Preview, String> {
     uuid::Uuid::parse_str(conversation).map_err(|_| "Invalid conversation id")?;
@@ -404,7 +405,7 @@ pub fn apply(
     let path = data.join("undo").join(format!("{run}.json"));
     let bytes = read(&path)?.ok_or("No complete Undo checkpoint is available on this computer for that response. Older responses, private files, shell edits, and incomplete diffs cannot be undone here.")?;
     let mut record: Record = serde_json::from_str(&bytes).map_err(|_| "Invalid Undo checkpoint")?;
-    if record.conversation != conversation || record.run != run || record.scope != scope {
+    if record.conversation != conversation || record.run != run || !scope.matches(&record.scope) {
         return Err("Undo checkpoint belongs to a different conversation or computer".into());
     }
     if record.files.is_empty() {
@@ -469,6 +470,10 @@ pub fn apply(
 mod tests {
     use super::*;
     use crate::protocol::file_changes::{Edit, Hunk};
+    use crate::providers::sessions::Fingerprint;
+    fn place(name: &str) -> Fingerprint {
+        Fingerprint::of(&[("path", name.into()), ("computer", "here".into())]).unwrap()
+    }
     fn patch(path: &str, before: &str, after: &str) -> FilePatch {
         FilePatch {
             path: path.into(),
@@ -505,7 +510,7 @@ mod tests {
             &Record {
                 conversation: conversation.into(),
                 run: run.into(),
-                scope: "scope".into(),
+                scope: place("project").text,
                 root: project,
                 files,
                 state: "ready".into(),
@@ -529,32 +534,34 @@ mod tests {
                 patch("b.txt", "before", "after"),
             ],
         );
-        let preview = apply(dir.path(), &conversation, &run, "scope", false).unwrap();
+        let preview = apply(dir.path(), &conversation, &run, &place("project"), false).unwrap();
         assert_eq!(preview.files.len(), 2);
         assert_eq!(
             std::fs::read_to_string(project.join("a.txt")).unwrap(),
             "after\n"
         );
         std::fs::write(project.join("b.txt"), "user edit\n").unwrap();
-        assert!(apply(dir.path(), &conversation, &run, "scope", true)
-            .unwrap_err()
-            .contains("changed"));
+        assert!(
+            apply(dir.path(), &conversation, &run, &place("project"), true)
+                .unwrap_err()
+                .contains("changed")
+        );
         assert_eq!(
             std::fs::read_to_string(project.join("a.txt")).unwrap(),
             "after\n"
         );
         std::fs::write(project.join("b.txt"), "after\n").unwrap();
-        assert!(apply(dir.path(), &conversation, &run, "other", true).is_err());
+        assert!(apply(dir.path(), &conversation, &run, &place("other"), true).is_err());
         assert!(apply(
             dir.path(),
             &uuid::Uuid::new_v4().to_string(),
             &run,
-            "scope",
+            &place("project"),
             true
         )
         .is_err());
         assert!(
-            apply(dir.path(), &conversation, &run, "scope", true)
+            apply(dir.path(), &conversation, &run, &place("project"), true)
                 .unwrap()
                 .undone
         );
@@ -564,7 +571,7 @@ mod tests {
         );
         std::fs::write(project.join("a.txt"), "later user work").unwrap();
         assert!(
-            apply(dir.path(), &conversation, &run, "scope", true)
+            apply(dir.path(), &conversation, &run, &place("project"), true)
                 .unwrap()
                 .undone
         );
@@ -618,7 +625,7 @@ mod tests {
                 patch("renamed.txt", "middle", "final"),
             ],
         );
-        apply(dir.path(), &conversation, &run, "scope", true).unwrap();
+        apply(dir.path(), &conversation, &run, &place("project"), true).unwrap();
         assert!(!project.join("new.txt").exists());
         assert!(!project.join("renamed.txt").exists());
         assert_eq!(
@@ -667,7 +674,7 @@ mod tests {
             patches.push(patch(&format!("f{index}.txt"), "before", "after"));
         }
         record(dir.path(), &conversation, &run, patches);
-        let preview = apply(dir.path(), &conversation, &run, "scope", true).unwrap();
+        let preview = apply(dir.path(), &conversation, &run, &place("project"), true).unwrap();
         assert_eq!(preview.files.len(), 41);
         assert_eq!(
             std::fs::read_to_string(project.join("large.txt")).unwrap(),
@@ -696,7 +703,7 @@ mod tests {
         save(&path, &r).unwrap();
         std::fs::write(project.join("a.txt"), "before\n").unwrap();
         assert!(
-            apply(dir.path(), &conversation, &run, "scope", true)
+            apply(dir.path(), &conversation, &run, &place("project"), true)
                 .unwrap()
                 .undone
         );

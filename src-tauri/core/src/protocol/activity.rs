@@ -1142,7 +1142,8 @@ impl ToolDecoder {
                 .filter_map(|id| id.as_str().map(String::from))
                 .collect();
             if let Some(states) = item["agents_states"].as_object() {
-                for id in states.keys() {
+                // In the order they were started, which their ids hold: Codex lists them in none.
+                for id in crate::canonical::by_name(states).into_keys() {
                     if !ids.contains(id) {
                         ids.push(id.clone());
                     }
@@ -2549,6 +2550,11 @@ mod tests {
         assert_eq!(group.agents[0].result.as_deref(), Some("A checked"));
         assert_eq!(group.agents[1].status, "error");
         assert_eq!(group.status, "error");
+        // Agents known by their states alone come in the order of their ids, whatever Codex's.
+        let mut d = ToolDecoder::default();
+        let events = d.decode("codex", &serde_json::from_str(r#"{"type":"item.completed","item":{"id":"wait","type":"collab_tool_call","tool":"wait","receiver_thread_ids":[],"status":"completed","agents_states":{"b":{"status":"completed","message":"B"},"a":{"status":"completed","message":"A"}}}}"#).unwrap());
+        let results = events[0].agents.iter().map(|agent| agent.result.as_deref());
+        assert_eq!(results.collect::<Vec<_>>(), [Some("A"), Some("B")]);
     }
     #[test]
     fn claude_child_tools_background_tasks_and_notifications_keep_identity() {

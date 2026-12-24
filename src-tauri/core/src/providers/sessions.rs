@@ -1,9 +1,12 @@
 //! Host-local bindings to CLI-owned transcripts. Never accept a transcript ID or
 //! path from a renderer/relay, and never put native transcripts in workspace sync.
 use super::RunRequest;
+use crate::canonical::Sorted;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::{
+    collections::BTreeMap,
     fs::File,
     io::Write,
     path::{Path, PathBuf},
@@ -182,6 +185,9 @@ pub struct Session {
     pub reservations_rule_changed: bool,
     pub shared_context_changed: bool,
     pub unconfirmed_message: Option<usize>,
+    /// The messages of the chat that its session never received, which this reply's context
+    /// carries: those whose replies could not start, and what answered them elsewhere.
+    pub missed: Vec<usize>,
     transfer_from: Option<Record>,
     transfer_file: Option<Arc<tempfile::TempPath>>,
     pub transfer_path: Option<String>,
@@ -195,10 +201,54 @@ pub struct Session {
     pub transcript_missing: bool,
 }
 
+/// Who a conversation runs as and where, as its bindings record it.
 struct Identity {
-    scope: String,
-    account: String,
-    location: String,
+    /// Both parts together. Version 1 bindings hold only this one.
+    scope: Fingerprint,
+    account: Fingerprint,
+    /// What must not change for a conversation: provider, execution environment, app installation
+    /// namespace, and folder. Accounts are excluded on purpose.
+    location: Fingerprint,
+}
+
+/// The fingerprint of an identity's fields. Its encoding must stay as it is: the bindings of every
+/// release compare against it.
+pub struct Fingerprint {
+    /// What is saved.
+    pub text: String,
+    /// What 2.0.0 saved for the same fields, which it wrote in another order (`canonical`).
+    beta: String,
+}
+impl Fingerprint {
+    /// Of these fields, given in the order 2.0.0 wrote them.
+    pub(crate) fn of(fields: &[(&'static str, Value)]) -> Result<Self, String> {
+        let sorted: BTreeMap<_, _> = fields.iter().map(|(k, v)| (k, Sorted(v))).collect();
+        Ok(Self {
+            text: fingerprint(&sorted)?,
+            beta: fingerprint(&AsGiven(fields))?,
+        })
+    }
+    /// Whether a saved fingerprint is of these fields.
+    pub fn matches(&self, saved: &str) -> bool {
+        saved == self.text || saved == self.beta
+    }
+    #[cfg(test)]
+    pub(crate) fn as_2_0_0_saved_it(&self) -> String {
+        self.beta.clone()
+    }
+    /// Turns what 2.0.0 saved for these fields into what every other release does.
+    fn settle(&self, saved: &mut String) {
+        if *saved == self.beta {
+            saved.clone_from(&self.text);
+        }
+    }
+}
+
+struct AsGiven<'a>(&'a [(&'static str, Value)]);
+impl Serialize for AsGiven<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(self.0.iter().map(|(name, value)| (name, value)))
+    }
 }
 
 fn fingerprint(value: &impl Serialize) -> Result<String, String> {
@@ -244,48 +294,73 @@ fn inherited_profile(provider: &str) -> Option<String> {
     .map(|p| p.to_string_lossy().into_owned())
 }
 
-/// The combined scope. Its encoding must stay stable: version 1 bindings compare against it.
-pub(crate) fn scope(
-    provider: &str,
-    location: Option<&crate::folders::ChatLocation>,
-) -> Result<String, String> {
-    let profile = crate::profiles::current();
-    fingerprint(&serde_json::json!({
-        "provider": provider, "connection": profile.id,
-        "profile": profile.root, "isolated": profile.isolated,
-        "distribution": profile.distribution, "folderDistribution": profile.folder_distribution,
-        "namespace": profile.namespace, "location": location,
-        "inheritedProfile": inherited_profile(provider),
-    }))
-}
-
-/// The part of the scope that must not change for a conversation: provider, execution
-/// environment, app installation namespace, and folder. Accounts are excluded on purpose.
-pub fn location_scope(
-    provider: &str,
-    location: Option<&crate::folders::ChatLocation>,
-) -> Result<String, String> {
-    let profile = crate::profiles::current();
-    fingerprint(&serde_json::json!({
-        "provider": provider, "distribution": profile.distribution,
-        "folderDistribution": profile.folder_distribution,
-        "namespace": profile.namespace, "location": location,
-    }))
+impl Identity {
+    fn of(
+        profile: &crate::profiles::Profile,
+        inherited: Option<String>,
+        provider: &str,
+        location: Option<&crate::folders::ChatLocation>,
+    ) -> Result<Self, String> {
+        // In the order 2.0.0 wrote them.
+        let fields = [
+            ("provider", json!(provider)),
+            ("connection", json!(profile.id)),
+            ("profile", json!(profile.root)),
+            ("isolated", json!(profile.isolated)),
+            ("distribution", json!(profile.distribution)),
+            ("folderDistribution", json!(profile.folder_distribution)),
+            ("namespace", json!(profile.namespace)),
+            ("location", json!(location)),
+            ("inheritedProfile", json!(inherited)),
+        ];
+        let scope = Fingerprint::of(&fields)?;
+        let (account, location): (Vec<_>, Vec<_>) = fields.into_iter().partition(|(name, _)| {
+            matches!(
+                *name,
+                "connection" | "profile" | "isolated" | "inheritedProfile"
+            )
+        });
+        Ok(Self {
+            scope,
+            account: Fingerprint::of(&account)?,
+            location: Fingerprint::of(&location)?,
+        })
+    }
+    /// Reads a binding 2.0.0 wrote for this identity, or for another account of its place, as every
+    /// other release would have written it. The chat's next reply saves it so.
+    fn settle(&self, record: &mut Record) {
+        self.scope.settle(&mut record.scope);
+        self.account.settle(&mut record.account);
+        self.location.settle(&mut record.location);
+    }
 }
 
 fn identity(
     provider: &str,
     location: Option<&crate::folders::ChatLocation>,
 ) -> Result<Identity, String> {
-    let profile = crate::profiles::current();
-    Ok(Identity {
-        scope: scope(provider, location)?,
-        account: fingerprint(&serde_json::json!({
-            "connection": profile.id, "profile": profile.root, "isolated": profile.isolated,
-            "inheritedProfile": inherited_profile(provider),
-        }))?,
-        location: location_scope(provider, location)?,
-    })
+    Identity::of(
+        &crate::profiles::current(),
+        inherited_profile(provider),
+        provider,
+        location,
+    )
+}
+
+/// The combined scope.
+pub(crate) fn scope(
+    provider: &str,
+    location: Option<&crate::folders::ChatLocation>,
+) -> Result<String, String> {
+    Ok(identity(provider, location)?.scope.text)
+}
+
+/// The part of the scope that must not change for a conversation (`Identity::location`).
+pub fn location_scope(
+    provider: &str,
+    location: Option<&crate::folders::ChatLocation>,
+) -> Result<Fingerprint, String> {
+    Ok(identity(provider, location)?.location)
 }
 
 fn valid(record: &Record) -> bool {
@@ -330,9 +405,11 @@ fn fork_sources(directory: &Path, request: &RunRequest, identity: &Identity) -> 
         .filter_map(|id| {
             let id = uuid::Uuid::parse_str(id).ok()?;
             let bytes = std::fs::read(directory.join(format!("{id}.json"))).ok()?;
-            let record: Record = serde_json::from_slice(&bytes).ok()?;
-            (valid(&record) && (record.scope == identity.scope || other_account(&record, identity)))
-                .then_some(record)
+            let mut record: Record = serde_json::from_slice(&bytes).ok()?;
+            identity.settle(&mut record);
+            (valid(&record)
+                && (record.scope == identity.scope.text || other_account(&record, identity)))
+            .then_some(record)
         })
         .collect()
 }
@@ -388,9 +465,9 @@ fn source_variants(profile: crate::profiles::Profile) -> Vec<crate::profiles::Pr
 
 fn other_account(record: &Record, identity: &Identity) -> bool {
     record.version >= 2
-        && record.scope != identity.scope
-        && record.location == identity.location
-        && record.account != identity.account
+        && record.scope != identity.scope.text
+        && record.location == identity.location.text
+        && record.account != identity.account.text
 }
 
 /// Records a file Undo for the conversation's native session, whose next reply is told of it. A
@@ -474,16 +551,17 @@ pub fn bound_id(
     (&file)
         .read_to_end(&mut bytes)
         .map_err(|_| "Cannot read the native session binding")?;
-    let record: Record =
+    let mut record: Record =
         serde_json::from_slice(&bytes).map_err(|_| "The native session binding is unreadable")?;
     let identity = identity(provider, location)?;
+    identity.settle(&mut record);
     if !valid(&record) {
         return Err("The native session binding is unreadable".into());
     }
     if other_account(&record, &identity) {
         return Err("This conversation's native session belongs to its previously selected account. Send a message to start a session for the selected account.".into());
     }
-    if record.scope != identity.scope {
+    if record.scope != identity.scope.text {
         return Err(
             "The native session does not match this conversation's account, computer, and folder"
                 .into(),
@@ -541,6 +619,9 @@ impl Session {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(_) => return Err("Cannot read native session binding".into()),
         };
+        if let Some(previous) = previous.as_mut() {
+            identity.settle(previous);
+        }
         // A binding written before the image store fingerprinted each image with its bytes
         // inline. A history that continues it once its images read as they were then is the same
         // history, and the binding records references from this reply on.
@@ -569,6 +650,7 @@ impl Session {
         // The history is what the session received, as a retried message's is.
         let mut repeats = false;
         let mut files_undone = false;
+        let mut missed = Vec::new();
         if import.is_some() {
             // Its first reply forks the imported session, unless a rewind since the import
             // replaced the history that session holds.
@@ -582,7 +664,7 @@ impl Session {
             if !valid(previous) {
                 return Err("Native session binding is invalid. It was preserved; start a new conversation.".into());
             }
-            if previous.scope != identity.scope {
+            if previous.scope != identity.scope.text {
                 // A version 2 binding proves only the account changed. Version 1 bindings
                 // cannot tell an account switch from a moved chat, so they require the
                 // renderer's explicit account-switch request instead of guessing.
@@ -605,28 +687,31 @@ impl Session {
                 });
             // Ordinary follow-ups add the previous final answer (or answered
             // question context after interruption), followed by one human input. A message
-            // another chat sent came to the session itself, before the reply it began.
-            let unseen = continues
-                && history.len() > previous.history.len()
-                && (previous.history.len()..request.messages.len() - 1).any(|index| {
-                    let m = &request.messages[index];
-                    m.role != "assistant"
-                        && !m
-                            .text
-                            .starts_with("\n\nUser question responses (earlier context):\n")
-                        && !m.text.starts_with(
-                            "\n\nUser steering accepted during this reply (earlier context):\n",
-                        )
-                        && !m.text.starts_with(PEER_MESSAGE)
-                        && !m.text.starts_with(REPORT_MESSAGE)
-                        && !previous.peer_messages.contains(&history[index])
-                });
+            // another chat sent came to the session itself, before the reply it began. The reply
+            // to any other one never started here, and what answered it elsewhere goes with it.
+            if continues {
+                // What a reply leaves of a turn its session took part in, beside its answer.
+                let own_turns = [
+                    "\n\nUser question responses (earlier context):\n",
+                    "\n\nUser steering accepted during this reply (earlier context):\n",
+                    PEER_MESSAGE,
+                    REPORT_MESSAGE,
+                ];
+                let earlier = &request.messages[..request.messages.len().saturating_sub(1)];
+                let mut unseen = false;
+                for (index, m) in earlier.iter().enumerate().skip(previous.history.len()) {
+                    if m.role != "assistant" {
+                        unseen = !own_turns.iter().any(|own| m.text.starts_with(own))
+                            && !previous.peer_messages.contains(&history[index]);
+                    }
+                    if unseen {
+                        missed.push(index);
+                    }
+                }
+            }
             if request.history_revision == previous.history_revision {
                 if !continues {
                     return Err("This conversation's history differs from its native session. Start a new conversation to keep the histories separate.".into());
-                }
-                if unseen {
-                    return Err("This conversation has messages the native session has not received. Start a new conversation to include the saved history.".into());
                 }
             } else {
                 // Rewind and file Undo advance the history revision. Unless the retained
@@ -637,7 +722,7 @@ impl Session {
                 // apart, also once that send failed to start.
                 let rewound =
                     request.rewound || previous.rewound_at == Some(request.history_revision);
-                history_rewritten = !continues || unseen || (repeats && rewound);
+                history_rewritten = !continues || !missed.is_empty() || (repeats && rewound);
                 if repeats && request.rewound {
                     let mut marked = previous.clone();
                     marked.rewound_at = Some(request.history_revision);
@@ -650,6 +735,14 @@ impl Session {
         }
         if request.compact && (previous.is_none() || switched_account) {
             return Err("Send a message with this account first to establish its native session before compacting.".into());
+        }
+        if request.compact && !missed.is_empty() {
+            return Err(
+                "Send a message before compacting. The last one has not reached the agent.".into(),
+            );
+        }
+        if history_rewritten {
+            missed.clear();
         }
         // Retrying the same request under another account still continues the earlier
         // attempt's work instead of treating it as a new independent task.
@@ -753,12 +846,13 @@ impl Session {
                 .as_ref()
                 .filter(|p| !p.received)
                 .map(|p| p.history.len() - 1),
+            missed,
             record: Record {
                 history_revision: request.history_revision,
                 version: 2,
-                scope: identity.scope,
-                account: identity.account,
-                location: identity.location,
+                scope: identity.scope.text,
+                account: identity.account.text,
+                location: identity.location.text,
                 id: previous
                     .map(|p| p.id)
                     .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
@@ -1172,6 +1266,11 @@ impl Session {
         let mut record = self.record.clone();
         record.id = id.into();
         record.received = received;
+        // Until the session answers, what it had missed may not have reached it either.
+        if let Some(first) = (self.missed.first()).filter(|_| self.resumed && !received) {
+            record.history.truncate(*first);
+            record.received = self.unconfirmed_message.is_none();
+        }
         record.turns.extend(turn);
         write_record(&self.path, &record)
     }
@@ -1207,7 +1306,7 @@ async fn source_profile(
         profile.folder_distribution = selected.folder_distribution.clone();
         for variant in source_variants(profile) {
             let matches = crate::profiles::scope(variant.clone(), async {
-                identity(provider, request.location.as_ref()).is_ok_and(|i| i.scope == scope)
+                identity(provider, request.location.as_ref()).is_ok_and(|i| i.scope.matches(scope))
             })
             .await;
             if matches {
@@ -1815,6 +1914,24 @@ mod tests {
         assert_eq!(saved(r.native_session.as_ref().unwrap()).id, returned);
     }
 
+    #[test]
+    fn a_linked_account_whose_servers_changed_is_not_told_that_it_shares_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let mut r = request();
+        r.shared_context.source = "computer".into();
+        r.shared_context.native = true;
+        let session = Session::prepare(root.path(), &r).unwrap().unwrap();
+        session.bind(session.id(), true).unwrap();
+        drop(session);
+        r.messages
+            .extend([message("assistant", "READY"), message("user", "Continue")]);
+        r.shared_context.mcp_digest = 7;
+        r.native_session = Session::prepare(root.path(), &r).unwrap();
+        assert!(r.native_session.as_ref().unwrap().shared_context_changed);
+        let context = r.native_context().unwrap_or_default();
+        assert!(!context.contains("sharing is now disabled"), "{context}");
+    }
+
     #[tokio::test]
     async fn a_terminal_login_made_separate_is_detected_as_an_account_switch_with_its_old_source() {
         let root = tempfile::tempdir().unwrap();
@@ -1841,7 +1958,7 @@ mod tests {
         assert_eq!(variants[1].id, separate.id);
         let previous = saved(&switched).scope;
         let reproduced = crate::profiles::scope(variants[1].clone(), async {
-            identity(&r.agent.provider, None).unwrap().scope
+            identity(&r.agent.provider, None).unwrap().scope.text
         })
         .await;
         assert_eq!(reproduced, previous);
@@ -2347,12 +2464,14 @@ mod tests {
         drop(session);
         // Also once an app or relay of an earlier release keeps it as an ordinary message.
         r.messages[2] = message("user", text);
-        assert!(Session::prepare(root.path(), &r).is_err_and(|e| e.contains("has not received")));
+        let unrecorded = Session::prepare(root.path(), &r).unwrap().unwrap();
+        assert_eq!(unrecorded.missed, [2, 3]);
+        drop(unrecorded);
         let run = uuid::Uuid::new_v4().to_string();
         note_own_turn(root.path(), &conversation, text, Some(&run)).unwrap();
         note_own_turn(root.path(), &conversation, text, Some(&run)).unwrap();
         let session = Session::prepare(root.path(), &r).unwrap().unwrap();
-        assert!(session.resumed && !session.history_rewritten);
+        assert!(session.resumed && !session.history_rewritten && session.missed.is_empty());
         // The reply's run stays named for later forks, once a reply bound the session again.
         session.bind(&id, true).unwrap();
         drop(session);
@@ -2405,11 +2524,13 @@ mod tests {
             message("assistant", "Thanks, noted."),
             message("user", "Next"),
         ]);
-        let unrecorded = Session::prepare(root.path(), &r);
-        assert!(unrecorded.is_err_and(|e| e.contains("has not received")));
+        let unrecorded = Session::prepare(root.path(), &r).unwrap().unwrap();
+        assert_eq!(unrecorded.missed, [2, 3]);
+        drop(unrecorded);
         note_own_turn(root.path(), &conversation, "Your build is done.", None).unwrap();
         let session = Session::prepare(root.path(), &r).unwrap().unwrap();
         assert!(session.resumed && !session.history_rewritten && !session.retry);
+        assert!(session.missed.is_empty());
         assert_eq!(session.id(), id);
         // What the session received is in the history it binds from then on.
         session.bind(&id, true).unwrap();
@@ -3357,21 +3478,61 @@ mod tests {
         assert!(r.native_image_message(0));
     }
     #[test]
-    fn rejects_changed_history_and_unseen_user_messages() {
+    fn rejects_changed_history() {
         let root = tempfile::tempdir().unwrap();
         let mut r = request();
         let session = Session::prepare(root.path(), &r).unwrap().unwrap();
         session.bind(session.id(), true).unwrap();
         drop(session);
-        let original = r.messages[0].text.clone();
         r.messages[0].text = "Edited history".into();
         assert!(Session::prepare(root.path(), &r).is_err());
-        r.messages[0].text = original;
+    }
+    /// A reply that could not start leaves its message in the chat, as each one 2.0.0 refused did
+    /// (2026-12-24). Every later message was refused for it, for good.
+    #[test]
+    fn messages_whose_replies_never_started_reach_the_session_with_the_next_one() {
+        let root = tempfile::tempdir().unwrap();
+        let mut r = request();
+        let session = Session::prepare(root.path(), &r).unwrap().unwrap();
+        let id = session.id().to_string();
+        session.bind(&id, true).unwrap();
+        drop(session);
         r.messages.extend([
-            message("user", "Unseen remote turn"),
+            message("assistant", "First answer"),
+            message("user", "Missed question"),
+            message("assistant", "Answered elsewhere"),
             message("user", "Next"),
         ]);
-        assert!(Session::prepare(root.path(), &r).is_err());
+        // A compaction carries no context, so it would leave them out.
+        let mut compact = r.clone();
+        compact.compact = true;
+        compact.messages.last_mut().unwrap().text = "/compact".into();
+        let refused = Session::prepare(root.path(), &compact);
+        assert!(refused.is_err_and(|e| e.contains("before compacting")));
+        // Interrupted before the session answered, they may not have reached it still.
+        let session = Session::prepare(root.path(), &r).unwrap().unwrap();
+        session.bind(&id, false).unwrap();
+        drop(session);
+        let session = Session::prepare(root.path(), &r).unwrap().unwrap();
+        assert!(session.resumed && !session.retry && session.id() == id);
+        assert_eq!(session.missed, [2, 3]);
+        session.bind(&id, true).unwrap();
+        r.native_session = Some(session);
+        let context = r.native_context().unwrap();
+        assert!(context.contains("Missed question") && context.contains("Answered elsewhere"));
+        assert!(!context.contains("First answer") && !context.contains("Private request"));
+        assert!(!context.contains("Next"));
+        assert_eq!(r.native_user_text(), "Next");
+        // Its images are read and sent, as those of no other earlier message are.
+        assert!(r.native_image_message(2) && !r.native_image_message(0));
+        r.native_session = None;
+        r.messages.extend([
+            message("assistant", "Second answer"),
+            message("user", "More"),
+        ]);
+        r.native_session = Session::prepare(root.path(), &r).unwrap();
+        assert!(r.native_session.as_ref().unwrap().missed.is_empty());
+        assert_eq!(r.native_context(), None);
     }
     #[test]
     fn isolated_conversations_and_changed_provider_do_not_share_sessions() {
@@ -3405,6 +3566,112 @@ mod tests {
         assert!(Session::prepare(root.path(), &r).is_err());
         r.conversation_id = None;
         assert!(Session::prepare(root.path(), &r).unwrap().is_none());
+    }
+    /// The identity of every chat's binding, which each release compares with those before it saved.
+    #[test]
+    fn identities_read_as_every_release_saved_them() {
+        let profile = crate::profiles::Profile {
+            id: "11111111-1111-4111-8111-111111111111".into(),
+            provider: "claude".into(),
+            root: Some(PathBuf::from("C:/studio/profiles/claude/one")),
+            isolated: true,
+            folder_distribution: Some("Ubuntu".into()),
+            namespace: "com.example.studio".into(),
+            ..Default::default()
+        };
+        let location = json!({"path":"C:/work/app","environmentId":"33333333-3333-4333-8333-333333333333","computerId":"22222222-2222-4222-8222-222222222222"});
+        let location = serde_json::from_value(location).unwrap();
+        let identity = Identity::of(&profile, None, "claude", Some(&location)).unwrap();
+        // Worked out by hand: the fields sorted by name, then in the order 2.0.0 wrote them.
+        for (print, saved, by_2_0_0) in [
+            (
+                identity.scope,
+                "887accc6-649b-55c8-b482-254a681962cd",
+                "2b770c76-3d13-5dcd-9308-5c355dbbabd9",
+            ),
+            (
+                identity.account,
+                "df68e708-7bc5-59a7-9877-f4a6c40ba2bf",
+                "f82b232f-79fe-5de9-9fe8-1ffd0b9f4318",
+            ),
+            (
+                identity.location,
+                "20c03f66-b6f6-5ea7-aae8-7adcbbbd7b05",
+                "f0108db6-3ee1-5bc1-b6a0-8855027070b7",
+            ),
+        ] {
+            assert_eq!(
+                (print.text.as_str(), print.beta.as_str()),
+                (saved, by_2_0_0)
+            );
+            assert!(print.matches(saved) && print.matches(by_2_0_0) && !print.matches("other"));
+        }
+    }
+    /// 2.0.0 took every chat of 1.x for one of another place (reported 2026-12-24), as 1.x and any
+    /// later release would take those it answered itself.
+    #[tokio::test]
+    async fn a_chat_2_0_0_answered_goes_on_in_its_session_under_any_account_of_its_place() {
+        let root = tempfile::tempdir().unwrap();
+        let app = crate::App::headless(root.path());
+        let here = crate::profiles::installation(&app).unwrap().id;
+        let [account, first, second] = std::array::from_fn(|_| uuid::Uuid::new_v4().to_string());
+        let connection = |id: &str| json!({"id":id,"environmentId":here,"accountId":account,"profile":"isolated","sharedContext":"none"});
+        let fleet = json!({"accounts":[{"id":account,"provider":"claude"}],"connections":[connection(&first),connection(&second)]});
+        let workspace = json!({"conversations":[],"fleet":fleet}).to_string();
+        std::fs::write(root.path().join("workspace.json"), workspace).unwrap();
+        let profile = |id: &str| crate::profiles::resolve(&app, "claude", Some(id)).unwrap();
+        let mut r = request();
+        let conversation = r.conversation_id.clone().unwrap();
+        let answered = after(&r.run_id, &[]);
+        let (bound, scope) = crate::profiles::scope(profile(&first), async {
+            let session = Session::prepare(root.path(), &r).unwrap().unwrap();
+            session.bind(session.id(), true).unwrap();
+            let identity = identity("claude", None).unwrap();
+            let mut record = saved(&session);
+            record.scope = identity.scope.as_2_0_0_saved_it();
+            record.account = identity.account.as_2_0_0_saved_it();
+            record.location = identity.location.as_2_0_0_saved_it();
+            write_record(&session.path, &record).unwrap();
+            (record.id, record.scope)
+        })
+        .await;
+        r.messages
+            .extend([message("assistant", "READY"), message("user", "Continue")]);
+        // Another account takes it on, from the profile of the one that answered it.
+        crate::profiles::scope(profile(&second), async {
+            let switched = Session::prepare(root.path(), &r).unwrap().unwrap();
+            assert!(switched.switched_account && !switched.resumed);
+            let source = source_profile(&app, &r, &scope).await.unwrap();
+            assert_eq!(source, profile(&first).root);
+            let error = bound_id(root.path(), &conversation, "claude", None).unwrap_err();
+            assert!(error.contains("previously selected account"), "{error}");
+        })
+        .await;
+        crate::profiles::scope(profile(&first), async {
+            // A folder it never ran in is still another chat's.
+            let mut moved = r.clone();
+            moved.location = Some(serde_json::from_value(json!({"computerId":uuid::Uuid::new_v4(),"environmentId":uuid::Uuid::new_v4(),"path":"C:/other"})).unwrap());
+            assert!(Session::prepare(root.path(), &moved).is_err());
+            // A fork of it goes on from its session.
+            let mut fork = r.clone();
+            fork.conversation_id = Some(uuid::Uuid::new_v4().to_string());
+            fork.forked_from = vec![conversation.clone()];
+            fork.last_reply = Some(answered);
+            let forked = Session::prepare(root.path(), &fork).unwrap().unwrap();
+            assert_eq!(forked.cut.unwrap().sources[0].id, bound);
+            // It goes on itself, and is saved as the other releases read it.
+            let found = bound_id(root.path(), &conversation, "claude", None).unwrap();
+            assert_eq!(found.as_deref(), Some(bound.as_str()));
+            let resumed = Session::prepare(root.path(), &r).unwrap().unwrap();
+            assert!(resumed.resumed && !resumed.switched_account);
+            assert_eq!(resumed.id(), bound);
+            resumed.bind(&bound, true).unwrap();
+            let (record, identity) = (saved(&resumed), identity("claude", None).unwrap());
+            assert_eq!(record.scope, identity.scope.text);
+            assert_eq!(record.account, identity.account.text);
+            assert_eq!(record.location, identity.location.text);
+        })
+        .await;
     }
     #[tokio::test]
     async fn environment_and_folder_changes_cannot_resume_or_switch_each_other() {

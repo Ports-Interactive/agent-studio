@@ -198,7 +198,9 @@ pub fn parse_codex(v: &Value) -> Vec<LimitWindow> {
         .filter(|v| v.as_object().is_some_and(|m| !m.is_empty()))
         .unwrap_or(&fallback);
     let mut windows = vec![];
-    for (key, bucket) in buckets.as_object().into_iter().flatten() {
+    // Codex lists them in another order each time.
+    let buckets = buckets.as_object().into_iter();
+    for (key, bucket) in buckets.flat_map(crate::canonical::by_name) {
         for slot in ["primary", "secondary"] {
             let w = &bucket[slot];
             if !w.is_object() {
@@ -490,6 +492,14 @@ mod tests {
         assert_eq!(result[1].used_percent, Some(0.));
         assert_eq!(result[1].label, "5-hour");
         assert!(result[1].model.is_some());
+        // Codex lists the buckets in another order each time, which moves none of them.
+        let window = r#"{"primary":{"windowDurationMins":300,"usedPercent":1}}"#;
+        let limits = format!(r#"{{"rateLimitsByLimitId":{{"other":{window},"codex":{window}}}}}"#);
+        let result = parse_codex(&serde_json::from_str(&limits).unwrap());
+        assert_eq!(
+            result.iter().map(|w| w.bucket.as_str()).collect::<Vec<_>>(),
+            ["codex", "other"]
+        );
     }
     #[test]
     fn limit_windows_are_named_by_their_length() {

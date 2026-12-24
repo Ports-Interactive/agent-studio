@@ -6,6 +6,7 @@ pub mod api;
 pub mod app;
 pub mod artifacts;
 pub mod background_work;
+pub mod canonical;
 pub mod chat_files;
 pub mod chat_images;
 pub mod chats;

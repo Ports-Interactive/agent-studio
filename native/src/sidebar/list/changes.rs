@@ -1,0 +1,1586 @@
+//! What became of the lines of the list as it changed, and so which of them stay where its reader has
+//! them (.claude/rules/sidebar.md). What leaves or goes elsewhere by itself leaves its room; what they
+//! take from its place themself closes up there. Where the lines lie then is places.rs's to work out.
+use super::{
+    super::lines::{Line, Placed},
+    places::{Flow, HAIR, Kept, Lies, Seen, Stays, View, has_room, in_order, in_sight},
+};
+use std::{cmp::Reverse, collections::HashMap};
+
+/// How the list lay before it changed, and where its reader was in it.
+#[derive(Clone, Copy)]
+pub struct Had<'a> {
+    pub flow: Flow<'a>,
+    pub tops: &'a [f32],
+    pub past: f32,
+    /// They were at its beginning, where what comes atop it shows.
+    pub begins: bool,
+    /// The line they were at, and how far below the top of the view that was: none where the pointer is
+    /// over blank room.
+    pub reader: Option<(Option<usize>, f32)>,
+}
+
+impl Had<'_> {
+    /// Whether that was on the line, where it is seen by now.
+    fn is_at(&self, seen: &Seen) -> bool {
+        let height = self.flow.lines[seen.line].height;
+        self.reader
+            .is_some_and(|(_, at)| (0. ..height).contains(&(at - seen.y)))
+    }
+}
+
+/// How the list lies by what stays in it.
+struct Laid {
+    lies: Lies,
+    stays: Stays,
+    /// The line that stays for its reader.
+    sure: Option<Seen>,
+    /// How much of the view may be blank for that.
+    most_blank: f32,
+    by_itself: bool,
+}
+
+/// How the lines of a list are others than they were.
+pub struct Changed {
+    /// Where each of those there were is now.
+    pub now: Vec<Option<usize>>,
+    /// Those that left or went elsewhere for what their reader did to them.
+    pub done: Vec<usize>,
+    /// What each lay under.
+    over: Vec<Option<usize>>,
+    /// The line that went elsewhere and took each along, itself or what it lies under.
+    with: Vec<Option<usize>>,
+    /// The headings that are above others now for those having lost their latest chat alone.
+    quiet: Vec<bool>,
+    /// Those that are gone from their places for what their reader did.
+    taken: Vec<bool>,
+    /// Those they folded or unfolded.
+    folded: Vec<bool>,
+}
+
+/// What each of the lines lies under: a folder under its heading, a chat under its folder, and what
+/// works for a chat under its row.
+fn over(lines: &[Placed]) -> Vec<Option<usize>> {
+    let (mut heading, mut folder, mut row) = (None, None, None);
+    let lines = lines.iter().enumerate();
+    let over = lines.map(|(at, placed)| match &placed.line {
+        Line::Title(_) | Line::Section(_) => {
+            (heading, folder) = (Some(at), None);
+            None
+        }
+        Line::Folder(..) => {
+            folder = Some(at);
+            heading
+        }
+        line if line.is_under() => row,
+        _ => {
+            row = Some(at);
+            folder.or(heading)
+        }
+    });
+    over.collect()
+}
+
+/// Whether the line is a heading, of a folder or what is around those.
+fn names_others(line: &Line) -> bool {
+    matches!(line, Line::Title(_) | Line::Section(_) | Line::Folder(..))
+}
+
+/// The headings that are above others now for those having lost their latest chat, the first under them:
+/// a folder and a computer stand by that, so without it they fall, and nothing else has them do so.
+fn quiet(
+    was: &[Option<usize>],
+    is: &[Option<usize>],
+    now: &[Option<usize>],
+    before: &[Placed],
+) -> Vec<bool> {
+    let mut latest: Vec<Option<usize>> = vec![None; was.len()];
+    let mut is_heading = vec![false; was.len()];
+    for at in (0..was.len()).rev() {
+        let line = &before[at].line;
+        is_heading[at] = names_others(line);
+        if let Some(over) = was[at].filter(|_| !line.is_under()) {
+            latest[over] = if is_heading[at] { latest[at] } else { Some(at) }.or(latest[over]);
+        }
+    }
+    let has_latest = |heading: usize| {
+        let Some(own) = latest[heading].map(|latest| now[latest]) else {
+            return true;
+        };
+        let mut over = own;
+        while over.is_some() && over != now[heading] {
+            over = over.and_then(|over| is[over]);
+        }
+        over.is_some()
+    };
+    // The furthest down of those that were above, and have their latest still.
+    let mut furthest: HashMap<Option<usize>, usize> = HashMap::new();
+    let quiet = (0..was.len()).map(|at| {
+        let line = now[at].filter(|_| is_heading[at])?;
+        let furthest = furthest.entry(was[at]).or_default();
+        let (is_above, has_latest) = (line < *furthest, has_latest(at));
+        if has_latest {
+            *furthest = line.max(*furthest);
+        }
+        Some(has_latest && !is_above)
+    });
+    quiet.map(|quiet| quiet.unwrap_or_default()).collect()
+}
+
+impl Changed {
+    /// `now` tells where each of the lines there were `before` is among those `after`, `is_acted_on` and
+    /// `is_folded` what their reader did to them.
+    pub fn new(
+        before: &[Placed],
+        after: &[Placed],
+        now: Vec<Option<usize>>,
+        is_acted_on: impl Fn(usize) -> bool,
+        is_folded: impl Fn(usize) -> bool,
+    ) -> Self {
+        let (was, is) = (over(before), over(after));
+        // Which of those under the same as before are in their order still. Each counts as one there,
+        // however much lies under it: a folder goes above another as its chat does above another chat.
+        let mut among: HashMap<Option<usize>, Vec<usize>> = HashMap::new();
+        for (at, line) in now.iter().enumerate() {
+            let under = was[at].map_or(Some(None), |over| now[over].map(Some));
+            if line.is_some_and(|line| under == Some(is[line])) {
+                among.entry(was[at]).or_default().push(at);
+            }
+        }
+        let mut stays = vec![false; now.len()];
+        for lines in among.into_values() {
+            let places: Vec<usize> = lines.iter().filter_map(|at| now[*at]).collect();
+            for (at, own) in lines.into_iter().zip(in_order(&places)) {
+                stays[at] = own;
+            }
+        }
+        let mut with: Vec<Option<usize>> = Vec::with_capacity(now.len());
+        for at in 0..now.len() {
+            with.push(match stays[at] {
+                true => was[at].and_then(|over| with[over]),
+                false => Some(at),
+            });
+        }
+        let quiet = quiet(&was, &is, &now, before);
+        let folded: Vec<bool> = (0..now.len()).map(is_folded).collect();
+        let done = (0..now.len()).filter(|at| !stays[*at] && is_acted_on(*at));
+        let done: Vec<usize> = done.collect();
+        let mut taken = vec![false; now.len()];
+        for at in &done {
+            taken[*at] = true;
+        }
+        for at in 0..now.len() {
+            let Some(over) = was[at] else { continue };
+            taken[at] |= taken[over] || (folded[over] && now[at].is_none());
+        }
+        // A heading leaves with the last of what it names.
+        for at in (0..now.len()).rev() {
+            if let Some(over) = was[at].filter(|over| taken[at] && now[*over].is_none()) {
+                taken[over] = true;
+            }
+        }
+        Self {
+            now,
+            done,
+            over: was,
+            with,
+            quiet,
+            taken,
+            folded,
+        }
+    }
+
+    /// How the list lies now that it is `flow`, and whether what moves does by itself: what its reader
+    /// did something to is there at once.
+    pub fn lies(&self, had: &Had, flow: Flow, view: View) -> (Lies, bool) {
+        let laid = self.settled(had, flow, view);
+        let lies = match flow.blank(&laid.lies, view) > laid.most_blank {
+            true => flow.alone(laid.stays, view),
+            false => laid.lies,
+        };
+        (lies, laid.by_itself)
+    }
+
+    /// As `lies`, however much of the view that leaves blank. The list goes along with the line its
+    /// reader is at only while that leaves one to look at.
+    fn settled(&self, had: &Had, flow: Flow, view: View) -> Laid {
+        let laid = self.laid(had, flow, view, true);
+        let along = laid.sure.and_then(|sure| self.with[sure.line]);
+        let is_blank = flow.blank(&laid.lies, view) > laid.most_blank;
+        match laid.by_itself && along.is_some() && is_blank {
+            true => self.laid(had, flow, view, false),
+            false => laid,
+        }
+    }
+
+    /// As `settled`, where the list may go along with that line or not.
+    fn laid(&self, had: &Had, flow: Flow, view: View, goes_along: bool) -> Laid {
+        let shows = |seen: &Seen| {
+            let bottom = seen.y + had.flow.lines[seen.line].height;
+            bottom > HAIR && seen.y < view.height - HAIR
+        };
+        let seen = in_sight(had.flow, had.tops, had.past, view);
+        let acts = |seen: &Seen| self.taken[seen.line] || self.folded[seen.line];
+        let by_itself = !seen.iter().any(|seen| shows(seen) && acts(seen));
+        // What the list goes along with, where most of what shows went elsewhere together.
+        let most = self.most(seen.iter().filter(|seen| shows(seen)));
+        let begins = had.begins && had.past <= HAIR;
+        // What stays for sure: the line its reader is at, or the one they folded, or what comes under
+        // the pointer as the row it was on is put away. One that went elsewhere only stays where most of
+        // what shows went with it, or others only fell below its folder: it takes no others along.
+        let (seen, sure) = if by_itself {
+            let goes = |with: usize| goes_along && (most == Some(with) || self.quiet[with]);
+            let at = self.reader(had, &seen, |line| self.with[line].is_none_or(goes));
+            (seen, at)
+        } else {
+            let seen = self.closed(&seen, had.flow, flow, shows);
+            let folded = |seen: &&Seen| shows(seen) && self.folded[seen.line];
+            let mut folded = seen.iter().filter(folded);
+            let folded = folded.find(|seen| self.now[seen.line].is_some());
+            let is_put_away = |line: usize| self.taken[line] && self.now[line].is_none();
+            let was_on = had.reader.and_then(|(on, _)| on);
+            let next = was_on.filter(|on| is_put_away(*on));
+            let next = next.and_then(|_| self.reader(had, &seen, |line| self.stands(line, had)));
+            let sure = folded.copied().or(next.filter(|next| had.is_at(next)));
+            (seen, sure)
+        };
+        let along = match sure {
+            Some(sure) => self.with[sure.line],
+            None if begins || !by_itself => None,
+            None => most,
+        };
+        let kept = self.kept(&seen, along, sure, had);
+        let first = kept
+            .iter()
+            .find(|(seen, _)| shows(seen) && self.with[seen.line] == along);
+        let place = |seen: Seen| {
+            let line = self.now[seen.line];
+            line.map_or(Stays::Beginning, |line| Stays::Line(line, seen.y))
+        };
+        let stays = match (sure, first) {
+            (Some(sure), _) => place(sure),
+            (None, _) if begins => Stays::Beginning,
+            (None, Some((first, _))) => place(*first),
+            (None, None) => self.near(&seen, had),
+        };
+        let kept: Vec<Kept> = kept.into_iter().map(|(_, kept)| kept).collect();
+        // More room than lines looks like no list at all, but around the line its reader is at, and as
+        // they take one after another away: the next they press is under the pointer, or none is.
+        let is_at = sure.is_some_and(|sure| had.is_at(&sure)) && along.is_none();
+        Laid {
+            lies: flow.place(stays, &kept, view),
+            stays,
+            sure,
+            most_blank: match is_at || (!by_itself && had.reader.is_some()) {
+                true => view.height - HAIR,
+                false => view.height / 2.,
+            },
+            by_itself,
+        }
+    }
+
+    /// Whether the line is where it was among its neighbours, which may have gone elsewhere with it: not
+    /// so where it went by itself, or its own row did.
+    fn stands(&self, line: usize, had: &Had) -> bool {
+        let is_under = had.flow.lines[line].line.is_under();
+        let row = self.over[line].filter(|_| is_under).unwrap_or(line);
+        let went = |with: usize| (with == line || with == row) && !self.quiet[with];
+        !self.with[line].is_some_and(went)
+    }
+
+    /// The line its reader is at, or the nearest to there where that left, of those that `stand`. None
+    /// where theirs is there still and does not.
+    fn reader(&self, had: &Had, seen: &[Seen], stand: impl Fn(usize) -> bool) -> Option<Seen> {
+        let (on, at) = had.reader?;
+        let is_there = |seen: &&Seen| self.now[seen.line].is_some() && stand(seen.line);
+        let mut stand = seen.iter().filter(is_there).copied();
+        if let Some(on) = on.filter(|on| self.now[*on].is_some()) {
+            return stand.find(|seen| seen.line == on);
+        }
+        let away = |seen: &Seen| {
+            let end = seen.y + had.flow.lines[seen.line].height;
+            (seen.y - at).max(at - end).max(0.)
+        };
+        // What is as near below as above is what would come to where it left.
+        let stand = stand.rev();
+        stand.min_by(|a, b| away(a).total_cmp(&away(b)))
+    }
+
+    /// `seen` as they close up after what their reader took, in the list as it is `now`: the next of them
+    /// is where the first taken was, or right after what was folded, but no nearer to the line above it
+    /// than the two alone. There is more between two folders than between two of their rows.
+    fn closed(
+        &self,
+        seen: &[Seen],
+        flow: Flow,
+        now: Flow,
+        shows: impl Fn(&Seen) -> bool,
+    ) -> Vec<Seen> {
+        let (mut up, mut from, mut last) = (0., None, None::<Seen>);
+        // The last that stays above, by its place now.
+        let mut above = None::<Seen>;
+        let closed = seen.iter().map(|own| {
+            let line = own.line;
+            if !self.taken[line] {
+                let place = self.now[line].filter(|_| self.with[line].is_none());
+                if let Some(from) = from.take() {
+                    let above = above.zip(place).filter(|(above, line)| above.line < *line);
+                    let least = above.map_or(f32::MIN, |(above, line)| {
+                        above.y + now.lines[line].top - now.lines[above.line].top
+                    });
+                    up = own.y - least.max(from);
+                }
+                let y = own.y - up;
+                above = place.map(|line| Seen { line, y }).or(above);
+            } else if from.is_none() && shows(own) {
+                let folded = last.filter(|last| self.folded[last.line]);
+                let after = |last: Seen| last.y + flow.lines[line].top - flow.lines[last.line].top;
+                from = Some(folded.map_or(own.y, after) - up);
+            }
+            last = Some(*own);
+            Seen {
+                y: own.y - up,
+                ..*own
+            }
+        });
+        closed.collect()
+    }
+
+    /// What most of `seen` went along with, unless as many went nowhere.
+    fn most<'a>(&self, seen: impl Iterator<Item = &'a Seen>) -> Option<usize> {
+        let mut lines: HashMap<Option<usize>, usize> = HashMap::new();
+        for seen in seen.filter(|seen| self.now[seen.line].is_some()) {
+            *lines.entry(self.with[seen.line]).or_default() += 1;
+        }
+        let stay = lines.remove(&None).unwrap_or(0);
+        let most = lines
+            .into_iter()
+            .max_by_key(|(with, lines)| (*lines, Reverse(*with)));
+        most.filter(|(_, lines)| *lines > stay)
+            .and_then(|(with, _)| with)
+    }
+
+    /// Those of `seen` that stay where they are if they can, by the places they have now: what went
+    /// nowhere, and what went `along`. What lies under a row goes along with it, or with the first of
+    /// that which shows, but for the line that is `sure` to stay and for what already lies apart.
+    fn kept(
+        &self,
+        seen: &[Seen],
+        along: Option<usize>,
+        sure: Option<Seen>,
+        had: &Had,
+    ) -> Vec<(Seen, Kept)> {
+        let mut kept: Vec<(Seen, Kept)> = Vec::new();
+        let mut row = None;
+        for own in seen {
+            let (Some(line), with) = (self.now[own.line], self.with[own.line]) else {
+                continue;
+            };
+            if self.taken[own.line] || (with.is_some() && with != along) {
+                continue;
+            }
+            let is_under = had.flow.lines[own.line].line.is_under();
+            let of = if is_under {
+                self.over[own.line]
+            } else {
+                Some(own.line)
+            };
+            let is_apart = is_under && has_room(had.flow, had.tops, own.line);
+            let is_sure = sure.is_some_and(|sure| sure.line == own.line);
+            match kept
+                .last_mut()
+                .filter(|_| of == row && !is_apart && !is_sure)
+            {
+                Some((_, row)) => row.lines += 1,
+                None => kept.push((*own, Seen { line, ..*own }.into())),
+            }
+            row = of;
+        }
+        kept
+    }
+
+    /// The nearest line to what was in sight that stays, where none of that does: one above it where it
+    /// was, or one from below in the place of the first.
+    fn near(&self, seen: &[Seen], had: &Had) -> Stays {
+        let first = seen.first().copied().unwrap_or(Seen { line: 0, y: 0. });
+        let find = |line: usize| self.now[line].filter(|_| self.with[line].is_none());
+        let above = (0..first.line).rev();
+        let above = above.map(|line| (line, had.tops[line] - had.past));
+        let below = (first.line..self.now.len()).map(|line| (line, first.y));
+        let near = above.chain(below);
+        let mut near = near.filter_map(|(line, y)| Some(Stays::Line(find(line)?, y)));
+        near.next().unwrap_or(Stays::Beginning)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        super::places::tests::{Chance, VIEW, lines, spaced},
+        *,
+    };
+
+    /// How far apart the lines of a list are: `lines` or `spaced`.
+    type Lay = fn(&[&str]) -> (Vec<Placed>, f32);
+
+    /// A list as its reader has it.
+    #[derive(Clone, Debug)]
+    struct List {
+        names: Vec<String>,
+        lines: Vec<Placed>,
+        height: f32,
+        lies: Lies,
+        begins: bool,
+        view: View,
+        lay: Lay,
+    }
+
+    /// What changes the list, and where its reader is.
+    #[derive(Clone, Debug, Default)]
+    struct Does {
+        /// The line they are at.
+        at: Option<String>,
+        /// How far below the top of the view the pointer is, where that is at none or not in its middle.
+        over: Option<f32>,
+        acts: Vec<String>,
+        folds: Vec<String>,
+    }
+
+    impl Does {
+        fn at(name: &str) -> Self {
+            Self {
+                at: Some(name.into()),
+                ..Self::default()
+            }
+        }
+
+        fn acts(name: &str) -> Self {
+            Self {
+                acts: vec![name.into()],
+                ..Self::default()
+            }
+        }
+
+        fn folds(name: &str) -> Self {
+            Self {
+                folds: vec![name.into()],
+                ..Self::default()
+            }
+        }
+    }
+
+    impl List {
+        fn new(names: &[&str], past: f32) -> Self {
+            Self::laid(names, past, lines)
+        }
+
+        fn laid(names: &[&str], past: f32, lay: Lay) -> Self {
+            let (lines, height) = lay(names);
+            let flow = Flow {
+                lines: &lines,
+                height,
+            };
+            let lies = flow.place(Stays::Line(0, 4. - past), &[], VIEW);
+            assert_eq!(lies.past, past);
+            Self {
+                names: names.iter().map(|name| (*name).to_owned()).collect(),
+                lines,
+                height,
+                lies,
+                begins: past == 0.,
+                view: VIEW,
+                lay,
+            }
+        }
+
+        fn flow(&self) -> Flow<'_> {
+            Flow {
+                lines: &self.lines,
+                height: self.height,
+            }
+        }
+
+        fn line(&self, of: &str) -> Option<usize> {
+            self.names.iter().position(|name| name == of)
+        }
+
+        fn seen(&self) -> Vec<Seen> {
+            in_sight(self.flow(), &self.lies.tops, self.lies.past, self.view)
+        }
+
+        fn y(&self, of: &str) -> f32 {
+            self.lies.tops[self.line(of).unwrap()] - self.lies.past
+        }
+
+        fn changed(&self, to: &[Placed], names: &[&str], does: &Does) -> Changed {
+            let place = |name: &String| names.iter().position(|own| own == name);
+            let now = self.names.iter().map(place).collect();
+            let is = |of: &[String], line: usize| of.contains(&self.names[line]);
+            let acts = |line: usize| is(&does.acts, line);
+            Changed::new(&self.lines, to, now, acts, |line| is(&does.folds, line))
+        }
+
+        /// The list holds `names` from now on.
+        fn goes(&self, names: &[&str], does: Does) -> Self {
+            self.goes_so(names, does).0
+        }
+
+        /// As `goes`, with what stayed for its reader, and whether all of its room closed, as that was
+        /// too much.
+        fn goes_so(&self, names: &[&str], does: Does) -> (Self, Option<Seen>, bool) {
+            let (lines, height) = (self.lay)(names);
+            let flow = Flow {
+                lines: &lines,
+                height,
+            };
+            let changed = self.changed(&lines, names, &does);
+            let on = does.at.as_deref().map(|at| self.line(at).unwrap());
+            let middle = |on: usize| self.lies.tops[on] - self.lies.past + 13.;
+            let at = does.over.or(on.map(middle));
+            let reader = at.map(|at| (on, at));
+            let had = Had {
+                flow: self.flow(),
+                tops: &self.lies.tops,
+                past: self.lies.past,
+                begins: self.begins,
+                reader,
+            };
+            let laid = changed.settled(&had, flow, self.view);
+            let is_alone = flow.blank(&laid.lies, self.view) > laid.most_blank;
+            let (lies, _) = changed.lies(&had, flow, self.view);
+            let to = Self {
+                names: names.iter().map(|name| (*name).to_owned()).collect(),
+                lines,
+                height,
+                begins: self.begins || lies.past <= 0.,
+                lies,
+                view: self.view,
+                lay: self.lay,
+            };
+            (to, laid.sure, is_alone)
+        }
+
+        fn now(&self, names: &[&str]) -> Self {
+            self.goes(names, Does::default())
+        }
+
+        /// Its reader scrolls it, as far as it goes.
+        fn scrolled(&self, past: f32) -> Self {
+            let past = past.clamp(0., (self.lies.height - self.view.height).max(0.));
+            let past = (past * self.view.scale).round() / self.view.scale;
+            let seen = in_sight(self.flow(), &self.lies.tops, past, self.view);
+            let lies = self.flow().scrolled(&self.lies.tops, past, self.view);
+            let to = Self {
+                lies: lies.unwrap(),
+                begins: past <= HAIR,
+                ..self.clone()
+            };
+            // At its beginning it has no part of a pixel before it, as it may have had scrolled.
+            let hair = match past == 0. {
+                true => 1. / self.view.scale,
+                false => 0.06,
+            };
+            for seen in seen {
+                let y = to.lies.tops[seen.line] - to.lies.past;
+                assert!((y - seen.y).abs() < hair, "{seen:?} went to {y} at {past}");
+            }
+            to
+        }
+
+        /// Its reader goes elsewhere, for which the room left in it closes.
+        fn left(&self) -> Self {
+            let stays = self.flow().closes(&self.seen(), self.begins, self.view);
+            Self {
+                lies: self.flow().closed(stays, self.view),
+                begins: stays == Stays::Beginning,
+                ..self.clone()
+            }
+        }
+
+        fn is_out(&self, seen: &Seen) -> bool {
+            let bottom = seen.y + self.lines[seen.line].height;
+            bottom <= HAIR || seen.y >= self.view.height - HAIR
+        }
+
+        /// Whether each row both show is where it was, but for those named.
+        #[track_caller]
+        fn stands(&self, before: &Self, but: &[&str]) {
+            let mut same = 0;
+            for seen in before.seen() {
+                let name = before.names[seen.line].as_str();
+                let is_under = before.lines[seen.line].line.is_under();
+                if is_under || but.contains(&name) || self.line(name).is_none() {
+                    continue;
+                }
+                let y = self.y(name);
+                assert!((y - seen.y).abs() < 0.01, "{name}: {} to {y}", seen.y);
+                same += 1;
+            }
+            assert!(same > 0);
+            assert!(self.lies.tops.is_sorted());
+        }
+    }
+
+    /// `count` rows, c1 and on.
+    fn rows(count: usize) -> Vec<String> {
+        (1..=count).map(|at| format!("c{at}")).collect()
+    }
+
+    fn names(all: &[String]) -> Vec<&str> {
+        all.iter().map(String::as_str).collect()
+    }
+
+    /// `all` with `row` first.
+    fn atop<'a>(row: &'a str, all: &[&'a str]) -> Vec<&'a str> {
+        let others = all.iter().copied().filter(|name| *name != row);
+        std::iter::once(row).chain(others).collect()
+    }
+
+    #[test]
+    fn what_leaves_leaves_its_room_which_the_next_takes() {
+        let list = List::new(&["a", "a.1", "a.2", "b", "c", "d"], 0.);
+        let one = list.now(&["a", "a.2", "b", "c", "d"]);
+        one.stands(&list, &[]);
+        assert_eq!(one.y("a.2"), list.y("a.1"), "it closes up under its row");
+        assert!(one.lies.has_room);
+        let none = one.now(&["a", "b", "c", "d"]);
+        none.stands(&list, &[]);
+        let more = none.now(&["a", "a.3", "a.4", "b", "c", "d"]);
+        more.stands(&list, &[]);
+        assert!(!more.lies.has_room);
+        assert_eq!(more.lies.height, list.lies.height);
+        let too_many = more.now(&["a", "a.3", "a.4", "a.5", "b", "c", "d"]);
+        assert_eq!(too_many.y("a"), list.y("a"));
+        assert_eq!(too_many.y("b"), list.y("b") + 27.);
+        // A row between others leaves its room too, and what follows takes what of it is needed.
+        let left = list.now(&["a", "a.1", "a.2", "b", "d"]);
+        left.stands(&list, &[]);
+        let came = left.now(&["a", "a.1", "a.2", "a.3", "b", "d"]);
+        assert_eq!(came.y("b"), list.y("b") + 27.);
+        assert_eq!(came.y("d"), list.y("d"), "the room took it all");
+    }
+
+    #[test]
+    fn a_line_that_stays_has_the_others_give_way_from_it() {
+        let list = List::new(&["a", "b", "c", "d"], 0.);
+        let more = list.goes(&["a", "a.1", "b", "c", "d"], Does::at("c"));
+        more.stands(&list, &["a"]);
+        assert_eq!(more.y("a"), list.y("a") - 27.);
+        assert_eq!(more.lies.past, 27.);
+        // The list is no longer for that, though its view has to be kept from its beginning.
+        assert_eq!(more.lies.length, more.height);
+        assert_eq!(more.lies.height, 27. + VIEW.height);
+        // Room above what stays takes what comes as well, however far up.
+        let list = List::new(&["a", "b", "c", "d", "e"], 0.);
+        let left = list.now(&["a", "c", "d", "e"]);
+        let came = left.goes(&["a", "c", "c.1", "d", "e"], Does::at("d"));
+        came.stands(&list, &["c"]);
+        assert_eq!(came.y("c"), list.y("c") - 27., "no further than it has to");
+        // One under a row stays by itself, and its row with those above it goes up.
+        let list = List::new(&["a", "a.1", "a.2", "b"], 0.);
+        let one = list.goes(&["a", "a.2", "b"], Does::at("a.2"));
+        assert_eq!(one.y("a.2"), list.y("a.2"));
+        one.stands(&list, &[]);
+        let next = one.now(&["a", "a.2", "a.3", "b"]);
+        assert_eq!(next.y("a.2"), list.y("a.2"), "and later too");
+        let more = list.goes(&["a", "a.1", "a.3", "a.2", "b"], Does::at("a.2"));
+        assert_eq!(more.y("a.2"), list.y("a.2"));
+        assert_eq!(more.y("a"), list.y("a") - 27.);
+        assert_eq!(more.y("a.1"), list.y("a.1") - 27.);
+    }
+
+    #[test]
+    fn a_scrolled_list_stays_whatever_comes_or_goes_above() {
+        let all = rows(24);
+        let list = List::new(&names(&all), 200.);
+        let mut fewer = names(&all);
+        fewer.drain(1..4);
+        let after = list.now(&fewer);
+        after.stands(&list, &[]);
+        assert!(!after.lies.has_room);
+        assert_eq!(after.lies.past, 200. - 3. * 31.);
+        assert_eq!(after.lies.height, after.height);
+        let mut more = names(&all);
+        more.splice(1..1, ["c1.1", "c1.2", "c1.3"]);
+        let after = list.now(&more);
+        after.stands(&list, &[]);
+        assert_eq!(after.lies.past, 200. + 3. * 27.);
+        // More left above than the list was scrolled by: what is too much shows blank at its top.
+        let fewer = names(&all)[7..].to_vec();
+        let after = list.now(&fewer);
+        after.stands(&list, &[]);
+        assert_eq!(after.lies.past, 0.);
+        assert!(after.lies.has_room);
+    }
+
+    #[test]
+    fn its_end_stays_as_it_gets_shorter() {
+        let all = rows(24);
+        let (_, height) = lines(&names(&all));
+        let list = List::new(&names(&all), height - VIEW.height);
+        let after = list.now(&names(&all[..22]));
+        after.stands(&list, &[]);
+        assert_eq!(after.lies.past, list.lies.past);
+        assert_eq!(after.lies.height, list.lies.height, "blank room is beneath");
+        assert_eq!(after.lies.length, after.height);
+        // Scrolled up by ten, there are ten less of it.
+        let up = after.scrolled(after.lies.past - 10.);
+        assert_eq!(up.lies.height, after.lies.height - 10.);
+        assert_eq!(up.lies.past, after.lies.past - 10.);
+    }
+
+    #[test]
+    fn room_out_of_sight_closes_and_what_shows_of_it_stays() {
+        let all = rows(24);
+        let list = List::new(&names(&all), 0.);
+        let mut fewer = names(&all);
+        fewer.drain(2..4);
+        let left = list.now(&fewer);
+        left.stands(&list, &[]);
+        let y = list.y("c5");
+        // The room is 62 high, from beneath c2 on.
+        let part = left.scrolled(100.);
+        assert_eq!(part.y("c5"), y - 100.);
+        assert!(part.lies.has_room, "part of it shows");
+        assert_eq!(part.lies.past, 100.);
+        let hair = left.scrolled(y - 1.);
+        assert_eq!(hair.y("c5"), 1.);
+        assert!(hair.lies.has_room, "and a last pixel of it");
+        let gone = left.scrolled(y);
+        assert_eq!(gone.y("c5"), 0.);
+        assert!(!gone.lies.has_room);
+        assert_eq!(gone.lies.past, y - 62.);
+    }
+
+    #[test]
+    fn a_row_used_again_moves_none_it_passes_where_there_is_room() {
+        let list = List::new(&["a", "a.1", "a.2", "a.3", "b", "c", "d", "e", "f"], 0.);
+        let left = list.now(&["a", "b", "c", "d", "e", "f"]);
+        left.stands(&list, &[]);
+        let used = left.now(&["e", "a", "b", "c", "d", "f"]);
+        used.stands(&list, &["a", "e"]);
+        assert_eq!([used.y("e"), used.y("a")], [4., 35.]);
+        // With none, only those it passes give way, into the place it left.
+        let list = List::new(&["a", "b", "c", "d", "e"], 0.);
+        let used = list.now(&["d", "a", "b", "c", "e"]);
+        assert!(!used.lies.has_room);
+        assert_eq!([used.y("d"), used.y("a"), used.y("e")], [4., 35., 128.]);
+        // The line its reader is at stays, and those above it, up from where the other left.
+        let used = list.goes(&["d", "a", "b", "c", "e"], Does::at("b"));
+        used.stands(&list, &["d"]);
+        assert_eq!(used.y("d"), -27.);
+        // In a scrolled list as well, however many that passes.
+        let all = rows(40);
+        let list = List::new(&names(&all), 250.);
+        let used = list.now(&atop("c13", &names(&all)));
+        used.stands(&list, &["c13"]);
+        assert_eq!(used.lies.past, 281.);
+        assert!(used.lies.has_room);
+    }
+
+    #[test]
+    fn what_its_reader_is_at_goes_nowhere_with_what_passes_it() {
+        // One with more under it than there are rows it passes.
+        let list = List::new(&["a", "b", "c", "c.1", "c.2", "c.3", "d"], 0.);
+        let used = list.goes(&["c", "c.1", "c.2", "c.3", "a", "b", "d"], Does::at("b"));
+        used.stands(&list, &["c"]);
+        // What they are at goes by itself: the others stay, also where it passed none that shows.
+        let all = rows(40);
+        let list = List::new(&names(&all), 225.);
+        assert_eq!(list.names[list.seen()[0].line], "c8");
+        let used = list.goes(&atop("c8", &names(&all)), Does::at("c8"));
+        used.stands(&list, &["c8"]);
+        // Where it left nothing comes to be under them.
+        let left = names(&all)[10..].to_vec();
+        let at = Does {
+            over: Some(18.),
+            ..Does::default()
+        };
+        let used = List::new(&left, 0.).goes(&left[1..], at.clone());
+        assert_eq!(used.y("c12"), 35.);
+        let again = used.goes(&atop("c14", &left[1..]), at);
+        assert_eq!(again.y("c12"), 35., "nor later");
+    }
+
+    #[test]
+    fn folders_that_change_places_leave_the_rest_where_it_is() {
+        let of = |folder: &str, count: usize| {
+            let rows = (1..=count).map(|at| format!("{}{at}", folder.to_lowercase()));
+            std::iter::once(folder.to_owned())
+                .chain(rows)
+                .collect::<Vec<_>>()
+        };
+        let (a, b, c) = (of("A", 3), of("B", 6), of("C", 30));
+        let (first, then) = ([&a[..], &b, &c].concat(), [&b[..], &a, &c].concat());
+        // From the beginning the one that went up is atop, larger or not, with no room left.
+        let list = List::new(&names(&first), 0.);
+        let up = list.now(&names(&then));
+        assert_eq!([up.y("B"), up.y("A")], [4., 4. + 7. * 31.]);
+        assert!(!up.lies.has_room);
+        // A row in it stays under the pointer, with all of it.
+        let up = list.goes(&names(&then), Does::at("b3"));
+        assert_eq!(up.y("b3"), list.y("b3"));
+        assert_eq!([up.y("B"), up.y("b6")], [list.y("B"), list.y("b6")]);
+        // Scrolled, the list goes with what most of what shows does: here with the folder, whose rows
+        // stay, and with the rest where few of it show.
+        let up = list.scrolled(130.);
+        let went = up.now(&names(&then));
+        assert_eq!(went.y("b3"), up.y("b3"));
+        assert!(!went.lies.has_room);
+        let down = list.scrolled(280.);
+        let went = down.now(&names(&then));
+        for row in ["C", "c1", "c5"] {
+            assert_eq!(went.y(row), down.y(row));
+        }
+    }
+
+    #[test]
+    fn a_row_its_reader_puts_away_gives_its_place_to_the_next() {
+        // Beneath room that was left, which stays.
+        let list = List::new(&["a", "a.1", "a.2", "a.3", "b", "c", "d"], 0.);
+        let left = list.now(&["a", "b", "c", "d"]);
+        let put = left.goes(&["a", "c", "d"], Does::acts("b"));
+        assert_eq!(put.y("a"), list.y("a"));
+        assert_eq!([put.y("c"), put.y("d")], [list.y("b"), list.y("c")]);
+        // And above room, which goes, as the next would not be there else.
+        let left = list.now(&["a", "a.1", "a.2", "a.3", "b", "d"]);
+        let put = left.goes(&["a", "a.1", "a.2", "a.3", "d"], Does::acts("b"));
+        assert_eq!(put.y("d"), list.y("b"));
+        // One under a row has the others under it come up, and what follows.
+        let put = list.goes(&["a", "a.1", "a.3", "b", "c", "d"], Does::acts("a.2"));
+        assert_eq!(put.y("a.3"), list.y("a.2"));
+        assert_eq!(put.y("b"), list.y("b") - 27.);
+        // Its folder may go below another for it, which comes above then: what is next is still there for
+        // the pointer, which pressed the row, and for one elsewhere the list is at its beginning.
+        let list = List::new(&["B", "x", "b", "c", "A", "a", "C", "d"], 0.);
+        let to = ["A", "a", "B", "b", "c", "C", "d"];
+        let does = Does {
+            at: Some("x".into()),
+            ..Does::acts("x")
+        };
+        let put = list.goes(&to, does);
+        assert_eq!([put.y("B"), put.y("b")], [list.y("B"), list.y("x")]);
+        assert_eq!([put.y("c"), put.y("C")], [list.y("b"), list.y("a")]);
+        let put = list.goes(&to, Does::acts("x"));
+        assert_eq!([put.y("A"), put.y("B"), put.y("C")], [4., 66., 159.]);
+        // With the last row of a folder its heading goes.
+        let list = List::new(&["A", "a", "B", "b", "C", "c"], 0.);
+        let put = list.goes(&["A", "a", "C", "c"], Does::acts("b"));
+        assert_eq!([put.y("a"), put.y("C")], [list.y("a"), list.y("B")]);
+        assert!(!put.lies.has_room);
+    }
+
+    #[test]
+    fn the_last_row_of_a_group_leaves_all_above_it_where_it_is() {
+        // What follows is further from the row above it than another row of its group was.
+        let names = [
+            "@p", "A", "a", "a.1", "a.2", "b", "B", "c", "d", "@l", "C", "e",
+        ];
+        let list = List::laid(&names, 0., spaced);
+        for (gone, next) in [("a.2", "b"), ("b", "B"), ("d", "@l")] {
+            let left: Vec<&str> = names.into_iter().filter(|name| *name != gone).collect();
+            let does = Does {
+                at: Some(gone.into()),
+                ..Does::acts(gone)
+            };
+            for does in [does, Does::acts(gone)] {
+                let put = list.goes(&left, does);
+                let (to, own) = (list.line(gone).unwrap(), put.line(next).unwrap());
+                for name in &names[..to] {
+                    assert_eq!(put.y(name), list.y(name), "{name} as {gone} went");
+                }
+                let alone = put.lines[own].top - put.lines[own - 1].top;
+                assert_eq!(put.y(next), put.y(names[to - 1]) + alone);
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_put_away_holds_only_what_comes_under_the_pointer() {
+        // The one chat of its folder, whose computer goes below the other for it.
+        let work = ["w1", "w2", "w3", "w4", "w5"];
+        let from = [&["@p", "S", "x", "T", "@l", "W"][..], &work].concat();
+        let list = List::laid(&from, 0., spaced);
+        let to = [&["@l", "W"][..], &work, &["@p", "T"]].concat();
+        let put = |down: f32| {
+            let does = Does {
+                at: Some("x".into()),
+                over: Some(list.y("x") + down),
+                ..Does::acts("x")
+            };
+            list.goes(&to, does)
+        };
+        // Beneath the folder that is next, and above the computer after that.
+        let none = put(1.);
+        assert_eq!([none.lies.past, none.y("@l")], [0., 4.]);
+        assert!(!none.lies.has_room);
+        // Nor where there is more to look at after the folder that is next.
+        let more = rows(12);
+        let more = names(&more);
+        let from = [&["@p", "S", "x", "T", "U"][..], &more, &["@l", "W", "w1"]].concat();
+        let long = List::laid(&from, 0., spaced);
+        let does = Does {
+            at: Some("x".into()),
+            over: Some(long.y("x") + 0.5),
+            ..Does::acts("x")
+        };
+        let first = [&["@l", "W", "w1", "@p", "T", "U"][..], &more].concat();
+        let none = long.goes(&first, does);
+        assert_eq!([none.lies.past, none.y("@l")], [0., 4.]);
+        // On that computer's heading, below which its chats are.
+        let next = put(15.);
+        let own = next.y("@l")..next.y("@l") + 28.;
+        assert!(own.contains(&(list.y("x") + 15.)), "{own:?}");
+        // Another device put it away: what is next to it stays while that leaves a list to look at.
+        let left = list.goes(&to, Does::at("x"));
+        assert!(left.flow().blank(&left.lies, VIEW) <= VIEW.height / 2.);
+    }
+
+    #[test]
+    fn a_folder_that_goes_takes_no_list_along_that_shows_more_of_others() {
+        let many = rows(20);
+        let many = names(&many);
+        let from = [&["A"][..], &many, &["B", "x", "y", "C", "z"]].concat();
+        let to = [&["B", "y", "x", "A"][..], &many, &["C", "z"]].concat();
+        // The pointer is on the folder, or on a row of it, near the end of what shows.
+        let list = List::laid(&from, 0., spaced);
+        let list = list.scrolled(
+            list.line("C")
+                .map(|line| list.lines[line].top - 270.)
+                .unwrap(),
+        );
+        for at in ["B", "x"] {
+            let used = list.goes(&to, Does::at(at));
+            for still in ["c14", "c20", "C"] {
+                assert_eq!(
+                    used.y(still),
+                    list.y(still),
+                    "{still} with {at} under the pointer"
+                );
+            }
+            assert!(used.y("B") < 0., "it is atop");
+        }
+        // At the list's beginning too, where most of what shows would be blank for it.
+        let few = [&["A"][..], &many[..7], &["B", "x", "y"]].concat();
+        let used = [&["B", "y", "x", "A"][..], &many[..7]].concat();
+        let list = List::laid(&few, 0., spaced).goes(&used, Does::at("B"));
+        assert_eq!([list.y("B"), list.lies.past], [4., 0.]);
+        assert!(!list.lies.has_room);
+    }
+
+    #[test]
+    fn a_scrolled_list_stays_with_what_most_of_it_did() {
+        let many = rows(20);
+        let many = names(&many);
+        let scrolled = |from: &[&str], top: &str, y: f32| {
+            let list = List::laid(from, 0., spaced);
+            list.scrolled(list.lines[list.line(top).unwrap()].top - y)
+        };
+        let is_still = |after: &List, list: &List, names: &[&str]| {
+            for name in names {
+                let (was, is) = (list.y(name), after.y(name));
+                assert!((was - is).abs() < 0.01, "{name} went from {was} to {is}");
+            }
+        };
+        // A chat of the folder that fills it is used, for which all of that goes above another: what is
+        // under the pointer stays, and so does the rest, but for what the chat passed above that.
+        let from = [&["A", "a", "b", "B"][..], &many, &["C", "c"]].concat();
+        let mut to = [&["B", "c15"][..], &many, &["A", "a", "b", "C", "c"]].concat();
+        to.remove(to.iter().rposition(|name| *name == "c15").unwrap());
+        let list = scrolled(&from, "B", 0.);
+        let used = list.goes(&to, Does::at("c3"));
+        is_still(&used, &list, &["c1", "c2", "c3", "c4", "c8"]);
+        // Another device puts the latest away of the folder above the one the pointer is on, which that
+        // falls below, or of the one it is on, which falls below two.
+        let first = many[..10].to_vec();
+        let from = [
+            &["Z"][..],
+            &first,
+            &["S", "s", "t", "T", "u", "v", "W", "w", "x"],
+        ]
+        .concat();
+        let list = scrolled(&from, "S", 90.);
+        let to = [
+            &["Z"][..],
+            &first,
+            &["T", "u", "v", "S", "t", "W", "w", "x"],
+        ]
+        .concat();
+        for at in ["T", "u"] {
+            is_still(&list.goes(&to, Does::at(at)), &list, &["T", "u", "v"]);
+        }
+        let to = [
+            &["Z"][..],
+            &first,
+            &["T", "u", "v", "W", "w", "x", "S", "t"],
+        ]
+        .concat();
+        let left = list.goes(&to, Does::at("t"));
+        is_still(&left, &list, &["c9", "c10", "T", "u", "v", "W"]);
+        // Where that is all there is above, the list does not go along with it into blank room.
+        let from = [
+            &["S"][..],
+            &many[..12],
+            &["T", "t", "W", "w", "x", "y", "z"],
+        ]
+        .concat();
+        let list = scrolled(&from, "T", 250.);
+        let to = [
+            &["T", "t", "S"][..],
+            &many[1..12],
+            &["W", "w", "x", "y", "z"],
+        ]
+        .concat();
+        let left = list.goes(&to, Does::at("T"));
+        is_still(&left, &list, &["c6", "c9", "c12"]);
+    }
+
+    #[test]
+    fn one_put_away_after_another_brings_nothing_down() {
+        // At the end of the list, always at the same place.
+        let all = rows(40);
+        let mut left = names(&all);
+        let mut list = List::laid(&left, 0., spaced);
+        list = list.scrolled(list.height);
+        let own = list.seen().into_iter().find(|seen| seen.y > 60.).unwrap();
+        let first = own.line;
+        while left.len() > first {
+            let name = left[first];
+            assert_eq!(list.y(name), own.y);
+            left.remove(first);
+            let does = Does {
+                at: Some(name.into()),
+                ..Does::acts(name)
+            };
+            let put = list.goes(&left, does);
+            for above in &left[first - 2..first] {
+                assert_eq!(put.y(above), list.y(above), "{above} as {name} went");
+            }
+            list = put;
+        }
+        // Once they left there is a list to look at again.
+        assert!(list.flow().blank(&list.lies, VIEW) > 200.);
+        let away = list.left();
+        assert_eq!(away.lies.past, away.height - VIEW.height);
+    }
+
+    #[test]
+    fn a_heading_its_reader_is_at_stays_as_folders_change_places() {
+        let names = ["A", "a", "b", "B", "c", "d", "C", "e"];
+        let list = List::laid(&names, 0., spaced);
+        let to = ["B", "c", "d", "A", "b", "C", "e"];
+        // The other lost its latest chat, and fell below it.
+        let left = list.goes(&to, Does::at("B"));
+        for still in ["B", "c", "d"] {
+            assert_eq!(left.y(still), list.y(still), "{still}");
+        }
+        // One of its own chats was used: it went above the other, which is all that moves for it.
+        let used = list.goes(&["B", "d", "c", "A", "a", "b", "C", "e"], Does::at("B"));
+        assert_eq!(
+            [used.y("B"), used.y("C"), used.y("e")],
+            [4., list.y("C"), list.y("e")]
+        );
+    }
+
+    #[test]
+    fn a_row_its_reader_pins_takes_no_other_along() {
+        let all = rows(40);
+        let pinned = |list: &List, row: &str| {
+            let to = atop(row, &names(&all));
+            list.goes(&to, Does::acts(row))
+        };
+        // The first in sight, out of sight from there: the next is in its place.
+        let list = List::new(&names(&all), 225.);
+        assert_eq!(list.names[list.seen()[0].line], "c8");
+        let put = pinned(&list, "c8");
+        assert_eq!(put.y("c9"), list.y("c8"));
+        assert_eq!(put.y("c12"), list.y("c11"));
+        // One further down, with those above it where they are.
+        let put = pinned(&list, "c12");
+        assert_eq!(put.y("c9"), list.y("c9"));
+        assert_eq!(put.y("c13"), list.y("c12"));
+        // One with more under it than there are rows above it.
+        let mut with = names(&all);
+        with.splice(10..10, ["c10.1", "c10.2", "c10.3"]);
+        let list = List::new(&with, 260.);
+        assert_eq!(list.names[list.seen()[0].line], "c9");
+        let mut to = vec!["c10", "c10.1", "c10.2", "c10.3"];
+        to.extend(names(&all).into_iter().filter(|name| *name != "c10"));
+        let put = list.goes(&to, Does::acts("c10"));
+        assert_eq!(put.y("c9"), list.y("c9"));
+        assert_eq!(put.y("c11"), list.y("c10"));
+        // At the beginning those it passes go down, and room there is takes it.
+        let list = List::new(&["a", "a.1", "a.2", "b", "c", "d", "e"], 0.);
+        let left = list.now(&["a", "b", "c", "d", "e"]);
+        let put = left.goes(&["d", "a", "b", "c", "e"], Does::acts("d"));
+        assert_eq!([put.y("d"), put.y("a")], [4., 35.]);
+        assert_eq!([put.y("b"), put.y("c")], [list.y("b"), list.y("c")]);
+        assert_eq!(put.y("e"), list.y("d"));
+    }
+
+    #[test]
+    fn what_its_reader_folds_stays_as_the_rest_closes_up_to_it() {
+        let list = List::new(&["A", "a", "b", "c", "d", "B", "e", "f"], 0.);
+        let left = list.now(&["A", "a", "c", "B", "e", "f"]);
+        left.stands(&list, &[]);
+        let folded = left.goes(&["A", "B", "e", "f"], Does::folds("A"));
+        assert_eq!([folded.y("A"), folded.y("B")], [4., 35.]);
+        assert!(!folded.lies.has_room);
+        let unfolded = folded.goes(&["A", "a", "c", "B", "e", "f"], Does::folds("A"));
+        assert_eq!([unfolded.y("A"), unfolded.y("B")], [4., 97.]);
+        // Whatever comes above it meanwhile.
+        let more = list.goes(&["A", "z", "a", "b", "c", "d", "B"], Does::folds("B"));
+        assert_eq!(more.y("B"), list.y("B"));
+        // Scrolled, it stays too, though what it pushes is more than what is above it.
+        let all = rows(30);
+        let rest = names(&all);
+        let with = [&["A", "B", "b"][..], &rest].concat();
+        let list = List::new(&with, 10.);
+        let open = [&["A", "a", "B", "b"][..], &rest].concat();
+        let unfolded = list.goes(&open, Does::folds("A"));
+        assert_eq!(unfolded.y("A"), list.y("A"));
+        assert_eq!(unfolded.y("c1"), list.y("c1") + 31.);
+    }
+
+    #[test]
+    fn a_list_never_shows_more_room_than_lines() {
+        // All that shows leaves: what is above comes down to there, else what is below comes up.
+        let mut all = vec!["a"];
+        let run: Vec<String> = (1..=12).map(|at| format!("a.{at}")).collect();
+        let rest = rows(20);
+        let before = [&["a"][..], &names(&run), &names(&rest)].concat();
+        all.extend(names(&rest));
+        let shows = |list: &List| list.seen().len() > 7 && !list.lies.has_room;
+        assert!(shows(&List::new(&before, 0.).now(&all)));
+        assert!(shows(&List::new(&before, 40.).now(&all)));
+        let first = [&names(&run)[..], &names(&rest)].concat();
+        assert!(shows(&List::new(&first, 0.).now(&names(&rest))));
+        assert!(shows(&List::new(&first, 10.).now(&names(&rest))));
+        // Scrolled, the next comes where the first was, whatever else came above it meanwhile.
+        let all = rows(40);
+        let list = List::new(&names(&all), 283.);
+        assert_eq!(list.names[list.seen()[0].line], "c10");
+        let mut fewer = names(&all);
+        fewer.splice(9..25, []);
+        fewer.splice(2..2, ["c2.1", "c2.2"]);
+        let after = list.now(&fewer);
+        assert_eq!(after.y("c26"), list.y("c10"));
+        // And at its end what is above comes down.
+        let all = rows(30);
+        let list = List::new(&names(&all), 30. * 31. + 11. - VIEW.height);
+        let after = list.now(&names(&all[..22]));
+        assert_eq!(after.lies.past, 22. * 31. + 11. - VIEW.height);
+        assert!(!after.lies.has_end);
+        // The one its reader folds stays all the same.
+        let before = [&["A"][..], &names(&all)].concat();
+        let list = List::new(&before, 0.).goes(&["A"], Does::folds("A"));
+        assert_eq!(list.y("A"), 4.);
+    }
+
+    // ---- Whatever happens to it --------------------------------------------------------------------
+
+    /// A row and what lies under it.
+    type Row = (String, Vec<String>);
+
+    #[derive(Clone, Debug)]
+    struct Folder {
+        name: String,
+        computer: usize,
+        is_folded: bool,
+        rows: Vec<Row>,
+    }
+
+    /// The folders of a sidebar in their order, that of each computer's latest being theirs, and the
+    /// computers folded away.
+    #[derive(Clone, Debug, Default)]
+    struct Many {
+        folders: Vec<Folder>,
+        folded: Vec<usize>,
+        named: usize,
+    }
+
+    impl Many {
+        /// A list of so many rows, some with others under them.
+        fn new(rows: usize, chance: &mut Chance) -> Self {
+            let mut many = Self::default();
+            for _ in 0..rows {
+                many.comes(chance);
+                if chance.below(4) == 0 {
+                    let row = &mut many.folders[0].rows[0];
+                    let under = (1..=1 + chance.below(3)).map(|at| format!("{}.0{at}", row.0));
+                    row.1.extend(under);
+                }
+            }
+            many
+        }
+
+        /// A row of a new folder, or atop one there is, which goes atop the others.
+        fn comes(&mut self, chance: &mut Chance) {
+            let row = (self.name("c"), Vec::new());
+            let is_new =
+                self.folders.is_empty() || (self.folders.len() < 7 && chance.below(3) == 0);
+            let mut folder = match is_new {
+                true => Folder {
+                    name: self.name("F"),
+                    computer: chance.below(3),
+                    is_folded: false,
+                    rows: Vec::new(),
+                },
+                false => self.folders.remove(chance.below(self.folders.len())),
+            };
+            folder.rows.insert(0, row);
+            self.folders.insert(0, folder);
+        }
+
+        fn name(&mut self, kind: &str) -> String {
+            self.named += 1;
+            format!("{kind}{}", self.named)
+        }
+
+        fn names(&self) -> Vec<String> {
+            let mut computers: Vec<usize> = Vec::new();
+            for folder in &self.folders {
+                if !computers.contains(&folder.computer) {
+                    computers.push(folder.computer);
+                }
+            }
+            let mut names = Vec::new();
+            for computer in computers {
+                names.push(format!("@{computer}"));
+                let own = self.folders.iter().filter(|own| own.computer == computer);
+                for folder in own.filter(|_| !self.folded.contains(&computer)) {
+                    names.push(folder.name.clone());
+                    let rows = folder.rows.iter().filter(|_| !folder.is_folded);
+                    names.extend(
+                        rows.flat_map(|(row, under)| std::iter::once(row).chain(under).cloned()),
+                    );
+                }
+            }
+            names
+        }
+
+        /// A place among the rows.
+        fn row(&self, chance: &mut Chance) -> Option<(usize, usize)> {
+            let folder = chance.below(self.folders.len());
+            let rows = self.folders.get(folder)?.rows.len();
+            Some((folder, chance.below(rows)))
+        }
+
+        fn take(&mut self, (folder, row): (usize, usize)) -> Row {
+            let row = self.folders[folder].rows.remove(row);
+            if self.folders[folder].rows.is_empty() {
+                self.folders.remove(folder);
+            }
+            row
+        }
+
+        /// One thing that happens, and what its reader did for it.
+        fn step(&mut self, chance: &mut Chance) -> Does {
+            let mut does = Does::default();
+            // As many come as leave.
+            let kind = chance.below(13);
+            let Some(at) = self.row(chance).filter(|_| kind > 1) else {
+                self.comes(chance);
+                return does;
+            };
+            let named = self.folders[at.0].rows[at.1].0.clone();
+            match kind {
+                // It is used again, or is first of its folder for what its user did.
+                2..5 => {
+                    let mut folder = self.folders.remove(at.0);
+                    let row = folder.rows.remove(at.1);
+                    folder.rows.insert(0, row);
+                    let to = if kind == 2 { at.0 } else { 0 };
+                    self.folders.insert(to, folder);
+                    does.acts.extend((kind == 2).then_some(named));
+                }
+                // One works for it, or is done.
+                5 | 6 => {
+                    let name = self.name(&format!("{named}."));
+                    self.folders[at.0].rows[at.1].1.push(name);
+                }
+                7 | 8 => {
+                    let under = &mut self.folders[at.0].rows[at.1].1;
+                    if !under.is_empty() {
+                        let gone = under.remove(chance.below(under.len()));
+                        does.acts.extend((chance.below(4) == 0).then_some(gone));
+                    }
+                }
+                // It leaves, for which its folder may go below the next.
+                9 | 10 => {
+                    let folders = self.folders.len();
+                    self.take(at);
+                    let is_there = self.folders.len() == folders;
+                    if is_there && at.0 + 1 < folders && chance.below(3) == 0 {
+                        self.folders.swap(at.0, at.0 + 1);
+                    }
+                    does.acts.extend((kind == 9).then_some(named));
+                }
+                // It goes to another folder.
+                11 => {
+                    let computer = self.folders[at.0].computer;
+                    let row = self.take(at);
+                    if self.folders.is_empty() {
+                        self.folders.push(Folder {
+                            name: "F0".into(),
+                            computer,
+                            is_folded: false,
+                            rows: vec![row],
+                        });
+                    } else {
+                        let folder = chance.below(self.folders.len());
+                        let rows = &mut self.folders[folder].rows;
+                        rows.insert(chance.below(rows.len() + 1), row);
+                    }
+                }
+                _ if chance.below(4) == 0 => {
+                    let computer = self.folders[at.0].computer;
+                    let folded = self.folded.iter().position(|own| *own == computer);
+                    match folded {
+                        Some(at) => _ = self.folded.remove(at),
+                        None => self.folded.push(computer),
+                    }
+                    does.folds.push(format!("@{computer}"));
+                }
+                _ => {
+                    let folder = &mut self.folders[at.0];
+                    folder.is_folded = !folder.is_folded;
+                    does.folds.push(folder.name.clone());
+                }
+            }
+            does
+        }
+    }
+
+    #[test]
+    fn whatever_happens_the_list_holds() {
+        let times = happens(0x2545_f491_4f6c_dd1d, 600);
+        // What seldom happens shows nothing.
+        let kinds = [
+            "at", "beside", "left", "alone", "other", "taken", "put away", "folded",
+        ];
+        let few = kinds
+            .iter()
+            .filter(|kind| times.get(**kind).is_none_or(|times| *times < 50));
+        assert_eq!(few.count(), 0, "{times:?}");
+    }
+
+    #[test]
+    #[ignore = "takes a minute"]
+    fn whatever_happens_the_list_holds_for_long() {
+        std::thread::scope(|all| {
+            for part in 0..8 {
+                all.spawn(move || {
+                    for seed in 1..=25 {
+                        happens((part * 25 + seed) * 0x9e37_79b9_7f4a_7c15, 300);
+                    }
+                });
+            }
+        });
+    }
+
+    /// Has things happen to so many lists, and answers how often what did.
+    fn happens(seed: u64, lists: usize) -> HashMap<&'static str, usize> {
+        let mut chance = Chance(seed);
+        let mut times: HashMap<&str, usize> = HashMap::new();
+        for round in 0..lists {
+            let count = 2 + chance.below(60);
+            let mut many = Many::new(count, &mut chance);
+            let mut list = List::laid(&names(&many.names()), 0., spaced);
+            list.view.scale = [1., 1.25, 1.5][round % 3];
+            list = list.scrolled(0.);
+            for _ in 0..40 {
+                // Its reader scrolls, or goes elsewhere.
+                match chance.below(6) {
+                    0 | 1 => {
+                        list = list.scrolled(chance.below(list.lies.height as usize) as f32);
+                    }
+                    2 => {
+                        list = list.left();
+                        assert!(!list.lies.has_room, "{list:?}");
+                    }
+                    _ => {}
+                }
+                let mut next = many.clone();
+                let mut does = next.step(&mut chance);
+                // What they do to a row they mostly do with the pointer on it.
+                let acts = does.acts.first().filter(|_| chance.below(3) > 0);
+                let acts = acts.filter(|acts| {
+                    let own = list.seen().into_iter().filter(|seen| !list.is_out(seen));
+                    let mut own = own.map(|seen| &list.names[seen.line]);
+                    own.any(|name| name == *acts)
+                });
+                let acts = acts.cloned();
+                if next.names().is_empty() {
+                    continue;
+                }
+                if acts.is_some() {
+                    does.at = acts;
+                } else if chance.below(3) == 0 {
+                    let over = chance.below(300) as f32 + 0.5;
+                    let mut seen = list.seen().into_iter();
+                    let on = seen.find(|seen| {
+                        let down = over - seen.y;
+                        (0. ..list.lines[seen.line].height).contains(&down)
+                    });
+                    does.at = on.map(|on| list.names[on.line].clone());
+                    let ends = list.lines.last().unwrap().height + list.lies.tops.last().unwrap();
+                    let is_beneath = over > ends - list.lies.past;
+                    does.over = (does.at.is_none() && !is_beneath).then_some(over);
+                }
+                let to = next.names();
+                let (after, sure, is_alone) = list.goes_so(&names(&to), does.clone());
+                let kind = check(&list, &after, &does, sure, is_alone);
+                *times.entry(kind).or_default() += 1;
+                (many, list) = (next, after);
+            }
+        }
+        times
+    }
+
+    /// Whether `after` is as it should be, by what happened `before`: answers what that was. `sure` is
+    /// what stayed for its reader, and all room may have closed for being too much.
+    fn check(
+        before: &List,
+        after: &List,
+        does: &Does,
+        sure: Option<Seen>,
+        is_alone: bool,
+    ) -> &'static str {
+        let what = || {
+            let shows = |list: &List| {
+                let seen = list.seen().into_iter();
+                let seen = seen.map(|seen| format!("{} {}", list.names[seen.line], seen.y));
+                let seen = seen.collect::<Vec<_>>().join(", ");
+                format!("{} of {}: {seen}", list.lies.past, list.lies.height)
+            };
+            let begins = before.begins;
+            format!("{does:?}, {begins}\n{}\n{}", shows(before), shows(after))
+        };
+        let (flow, lies, view) = (after.flow(), &after.lies, before.view);
+        let least = |line: usize| flow.lines[line].top - flow.lines[line - 1].top - 2. * HAIR;
+        let tops = &lies.tops;
+        let fits = (1..tops.len()).all(|line| tops[line] - tops[line - 1] >= least(line));
+        assert!(fits, "lines lie over one another: {}", what());
+        let height = (lies.height * view.scale).round() / view.scale;
+        let reach = (height - view.height).max(0.);
+        assert!(lies.past <= reach + 0.01, "it is past its end: {}", what());
+        let blank = flow.blank(lies, view);
+        assert!(blank < view.height, "it is bare: {}", what());
+        if is_alone {
+            assert!(!lies.has_room && !lies.has_end, "room is left: {}", what());
+            return "alone";
+        }
+        let changed = before.changed(&after.lines, &names(&after.names), does);
+        let seen = before.seen();
+        let shows = |seen: &&Seen| !before.is_out(seen);
+        let y = |line: usize| tops[line] - lies.past;
+        let is_still = |seen: &Seen| {
+            let now = changed.now[seen.line];
+            now.is_none_or(|now| (y(now) - seen.y).abs() < 0.12)
+        };
+        let begins = before.begins && before.lies.past <= HAIR;
+        let goes = |line: usize| changed.with[line].is_some();
+        let went = |line: usize| changed.now[line].is_some() && goes(line);
+        let some_went = (0..before.names.len()).any(went);
+        // The lines that went nowhere, whether others passed them or not.
+        let is_quiet = |seen: &&Seen| changed.now[seen.line].is_some() && !goes(seen.line);
+        let quiet: Vec<&Seen> = seen.iter().filter(shows).filter(is_quiet).collect();
+        let is_under = |seen: &Seen| before.lines[seen.line].line.is_under();
+        let rows = quiet.iter().copied().filter(|seen| !is_under(seen));
+        let rows: Vec<&Seen> = rows.collect();
+        let acts = |seen: &&&Seen| changed.taken[seen.line] || changed.folded[seen.line];
+        if let Some(act) = seen.iter().filter(shows).find(|seen| acts(&seen)) {
+            if changed.folded[act.line] {
+                let above = quiet.iter().filter(|seen| seen.line <= act.line);
+                let still = above.copied().all(is_still);
+                assert!(still, "it folded elsewhere: {}", what());
+                return "folded";
+            }
+            if !does.folds.is_empty() {
+                // By a heading that does not show.
+                return "other";
+            }
+            // One put away has all above it stay, and the next in its place, or as near to that as it is
+            // to the line above it alone. For the pointer that was on it that is so too where its
+            // folder went below another.
+            let is_at = does.at.as_ref() == Some(&before.names[act.line]);
+            let is_away = changed.now[act.line].is_none();
+            let mut above = None;
+            for own in quiet.iter().filter(|_| is_away) {
+                let now = changed.now[own.line].unwrap();
+                if own.line < act.line {
+                    assert!(is_still(own) || some_went, "it moved above: {}", what());
+                    above = Some(now);
+                    continue;
+                }
+                let alone = |above: usize| y(above) + flow.lines[now].top - flow.lines[above].top;
+                let to = above.map_or(act.y, |above| act.y.max(alone(above)));
+                // The pointer is where the middle of the one put away was.
+                let comes = (to..to + flow.lines[now].height).contains(&(act.y + 13.));
+                // What was next may have gone elsewhere, and left its room as well.
+                let is_next = !(act.line..own.line).any(went);
+                if is_next && !is_under(own) && (!some_went || (is_at && comes)) {
+                    let away = (y(now) - to).abs();
+                    assert!(away < 0.12, "the next is {away} from {to}: {}", what());
+                }
+                break;
+            }
+            return if is_at && is_away {
+                "put away"
+            } else {
+                "taken"
+            };
+        }
+        // What is under the pointer stays, unless it went elsewhere, and else what is beside it.
+        let is_held = sure.as_ref().is_none_or(is_still);
+        assert!(is_held, "{sure:?} moved: {}", what());
+        if let Some(at) = &does.at {
+            let on = before.line(at).unwrap();
+            let is_there = changed.now[on].is_some();
+            let is_sure = sure.is_some_and(|sure| sure.line == on);
+            assert!(
+                is_sure || goes(on) || !is_there,
+                "{at} was let go: {}",
+                what()
+            );
+            return "at";
+        }
+        if does.over.is_some() {
+            let is_sure = sure.is_some() || quiet.is_empty();
+            assert!(is_sure, "nothing is held: {}", what());
+            return "beside";
+        }
+        if begins {
+            assert_eq!(lies.past, 0., "it left its beginning: {}", what());
+        }
+        // As few move as can: none for what only left, and no more than where nothing is held.
+        let moved = rows.iter().filter(|seen| !is_still(seen)).count();
+        let came = after.names.iter().any(|name| !before.names.contains(name));
+        if !came && !some_went {
+            assert_eq!(moved, 0, "it moved as some left: {}", what());
+            return "left";
+        }
+        let first = quiet.first();
+        let first = first.map(|seen| Stays::Line(changed.now[seen.line].unwrap(), seen.y));
+        let stays = if begins {
+            Some(Stays::Beginning)
+        } else {
+            first
+        };
+        let along = changed.most(seen.iter().filter(shows));
+        if let Some(stays) = stays.filter(|_| begins || along.is_none()) {
+            let plain = flow.place(stays, &[], view);
+            let moved = |lies: &Lies| {
+                let ways = quiet.iter().map(|seen| {
+                    let now = changed.now[seen.line].unwrap();
+                    (lies.tops[now] - lies.past - seen.y).abs()
+                });
+                ways.filter(|way| *way > 0.12).count()
+            };
+            let (moved, most) = (moved(lies), moved(&plain));
+            assert!(moved <= most, "{moved} of {most}: {}", what());
+        }
+        "other"
+    }
+}

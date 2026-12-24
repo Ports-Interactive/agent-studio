@@ -689,9 +689,7 @@ const buttons = {
  * image of the gallery a call sent. */
 const works = ({ tool }) => tool?.agents.some(({ status }) => status === 'running');
 const runs = long.messages.find(({ status, blocks }) => status === 'running' && blocks.some(works));
-const [first] = runs.blocks
-  .find(works)
-  .tool.agents.filter(({ status }) => status === 'running');
+const [first] = runs.blocks.find(works).tool.agents.filter(({ status }) => status === 'running');
 const agent = `agent:${id(WHOLE)}:${runs.id}:${first.id}`;
 const side = `${long.messages.find(({ artifacts }) => artifacts).id}/artifact/notes/side`;
 const sent = long.messages.find(({ sentFiles }) => sentFiles).id;

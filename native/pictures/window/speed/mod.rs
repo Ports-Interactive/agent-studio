@@ -26,7 +26,7 @@ use agent_studio_native::{
 };
 use anyhow::{Context as _, Result, anyhow, ensure};
 use gpui_kit::{App, AppContext as _, AsyncApp, QuitMode, SharedString, Window, set_trace_enabled};
-use says::{calls, words};
+use says::{calls, sub_agents, words};
 use serde_json::{Value, json};
 use std::{cell::Cell, fs::OpenOptions, io::Write, path::PathBuf, rc::Rc, time::Instant};
 use watching::{Watching, gpu, holds, in_use, milliseconds, told};
@@ -62,6 +62,7 @@ const PARTS: &[&str] = &[
     "wheel-largest",
     "text",
     "calls",
+    "sub-chats",
     "type",
     "point-sidebar",
     "point-chat",
@@ -275,6 +276,7 @@ impl Real {
             "wheel-largest" => one(self.wheel(part, &self.largest, cx).await?),
             "text" => one(self.reply(part, words, cx).await?),
             "calls" => one(self.reply(part, calls, cx).await?),
+            "sub-chats" => one(self.reply(part, sub_agents, cx).await?),
             "type" => one(self.types(part, cx).await?),
             "point-sidebar" => one(self.points(part, [130., 260.], [130., 1200.], cx).await?),
             "point-chat" => one(self.points(part, [1100., 160.], [1300., 1150.], cx).await?),

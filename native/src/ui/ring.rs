@@ -63,6 +63,12 @@ struct Came(Option<FocusHandle>);
 
 impl Global for Came {}
 
+/// `focus` takes the keyboard next without coming into view for it: its reader has the pointer on what
+/// shows, which stays under it.
+pub fn stays_out_of_view(focus: &FocusHandle, cx: &mut App) {
+    cx.set_global(Came(Some(focus.clone())));
+}
+
 impl Ringed {
     /// What takes the keyboard out of sight comes into view, once, as in a browser: whatever a press
     /// of assistive technology finds afterwards is there. GPUI Kit does so for its own buttons alone,

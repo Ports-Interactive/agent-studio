@@ -126,7 +126,7 @@ pub use report::{
     report_width,
 };
 pub(crate) use ring::outline_length;
-pub use ring::{Ringed, ringed, shows_focus};
+pub use ring::{Ringed, ringed, shows_focus, stays_out_of_view};
 pub use rows::{Rows, rows};
 pub use scroll::{
     ScrollArea, ScrollBox, ScrollColumn, ScrollList, bar_room, scroll_area, scroll_box,

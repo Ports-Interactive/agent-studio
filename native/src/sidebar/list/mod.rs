@@ -1,20 +1,24 @@
-//! The list of the sidebar, which draws only the lines near the screen (near.rs): its scrolling, where
-//! the keyboard is (keyboard.rs), the menu of a row, and moving a chat, a folder or a computer.
+//! The list of the sidebar, which draws only the lines near the screen (near.rs) and keeps them where
+//! its reader has them (keeping.rs): its scrolling, where the keyboard is (keyboard.rs), the menu of a
+//! row, and moving a chat, a folder or a computer.
+mod changes;
+mod keeping;
 mod keyboard;
 mod near;
+mod places;
 
 use super::{
     actions,
     board::Board,
     flights::Shared,
-    lines::{self, Laid as Layout, Placed, Sizes, chat_key},
+    lines::{self, Placed, chat_key},
     menus::{Of, RowMenu},
     reorder::{Drag, Press, Settled},
     state::{Mode, Scope, lists},
     watch::watch,
 };
 use crate::{
-    look::{self, HasLook, Tokens},
+    look::{HasLook, Tokens},
     model::{HasModel, Model},
     motion::entering,
     screens,
@@ -25,8 +29,10 @@ use gpui_kit::{
     ParentElement, Pixels, Point, Render, Role, ScrollHandle, SharedString, Styled, Subscription,
     Window, canvas, div, point, prelude::*, px,
 };
+use keeping::Keeping;
 use keyboard::Wanted;
 use near::Lines;
+use places::Flow;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -37,19 +43,37 @@ use std::{
 const INDENT: f32 = 16.;
 
 /// The lines as they were laid out last.
+#[derive(Clone)]
 pub struct Shown {
     /// Which laying out of them it is.
     pub serial: u64,
-    pub lines: Vec<Placed>,
+    /// Where each lies, with the blank room there is among them, and how high they are with it.
+    pub lines: Rc<Vec<Placed>>,
     pub height: f32,
     pub scope: Scope,
     pub board: Rc<RefCell<Board>>,
+    /// The same right after one another.
+    flow: Rc<Vec<Placed>>,
+    flow_height: f32,
+    /// What each is known by.
+    keys: Rc<Vec<SharedString>>,
     /// The rows with others under them, by `chat:`, `run:` or `workflow:` and their id, and whether
     /// those are folded away.
-    folds: HashMap<SharedString, bool>,
+    folds: Rc<HashMap<SharedString, bool>>,
 }
 
 impl Shown {
+    fn flow(&self) -> Flow<'_> {
+        Flow {
+            lines: &self.flow,
+            height: self.flow_height,
+        }
+    }
+
+    fn tops(&self) -> Vec<f32> {
+        self.lines.iter().map(|placed| placed.top).collect()
+    }
+
     pub fn left_of(&self, placed: &Placed) -> f32 {
         if placed.indented { INDENT } else { 0. }
     }
@@ -72,13 +96,11 @@ impl Shown {
     }
 
     fn key(&self, at: usize) -> SharedString {
-        self.lines[at].line.key(&self.board.borrow(), self.scope)
+        self.keys[at].clone()
     }
 
     fn find(&self, key: &str) -> Option<usize> {
-        let board = self.board.borrow();
-        let mut lines = self.lines.iter();
-        lines.position(|placed| placed.line.key(&board, self.scope) == key)
+        self.keys.iter().position(|own| own == key)
     }
 }
 
@@ -97,7 +119,9 @@ pub struct List {
     /// The whole list, which the keyboard comes to before its rows and scrolls.
     panel: FocusHandle,
     wanted: Option<Wanted>,
-    menu: Option<(RowMenu, Point<Pixels>)>,
+    /// The menu of a row, by its key, and how far the list was scrolled as it opened.
+    menu: Option<(RowMenu, SharedString, Point<Pixels>)>,
+    keeps: Keeping,
     press: Option<Press>,
     drag: Option<Drag>,
     /// Escape puts what is dragged back, wherever the keyboard is meanwhile.
@@ -135,14 +159,21 @@ impl List {
         draws_with(&next, cx);
         draws_with(&reservations, cx);
         draws_with(&clock, cx);
+        cx.observe(&nav, |list, nav, cx| {
+            let place = nav.read(cx).place().clone();
+            list.comes_to(&place, cx);
+        })
+        .detach();
         let board = known.update(cx, |lists, cx| lists.board(cx));
         cx.observe_window_activation(window, |list, window, cx| {
             // A drag whose release goes to another window is put back.
             if !window.is_window_active() {
                 list.end_drag(false, cx);
             }
+            list.goes_elsewhere(cx);
         })
         .detach();
+        let keeps = Keeping::new(nav.read(cx).place().clone());
         let scroll = ScrollHandle::new();
         screens::scrolled_by(&scroll, cx);
         Self {
@@ -151,11 +182,14 @@ impl List {
             laid_with: None,
             shown: Rc::new(Shown {
                 serial: 0,
-                lines: Vec::new(),
+                lines: Rc::default(),
                 height: 0.,
                 scope: Scope::Active,
                 board,
-                folds: HashMap::new(),
+                flow: Rc::default(),
+                flow_height: 0.,
+                keys: Rc::default(),
+                folds: Rc::default(),
             }),
             handles: HashMap::new(),
             focused: None,
@@ -163,6 +197,7 @@ impl List {
             panel: cx.focus_handle(),
             wanted: None,
             menu: None,
+            keeps,
             press: None,
             drag: None,
             escape: None,
@@ -177,12 +212,24 @@ impl List {
         handles.any(|handle| handle.contains_focused(window, cx))
     }
 
-    /// Notes whether what the list holds has more than the room there is, once it is laid out.
-    fn notes_scrolling(&self) -> impl IntoElement + use<> {
+    /// Notes whether what the list holds has more than the room there is, once it is laid out:
+    /// `lines` of it are known to have more, where it shows any.
+    fn notes_scrolling(
+        &self,
+        lines: Option<bool>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let (scroll, stage) = (self.scroll.clone(), self.stage.clone());
+        let (holds, list) = (self.keeps.holds_in(), cx.weak_entity());
         canvas(
-            move |_, window, _| {
-                let scrolls = scroll.max_offset().y > px(0.);
+            move |_, window, cx| {
+                // How high its view is was known only from the frame before.
+                if !holds(scroll.bounds().size.height, window) {
+                    window.defer(cx, move |_, cx| {
+                        let _ = list.update(cx, |_, cx| cx.notify());
+                    });
+                }
+                let scrolls = lines.unwrap_or_else(|| scroll.max_offset().y > px(0.));
                 let before = std::mem::replace(&mut stage.borrow_mut().scrolls, scrolls);
                 if before != scrolls {
                     window.on_next_frame(|window, _| window.refresh());
@@ -191,42 +238,6 @@ impl List {
             |_, _, _, _| {},
         )
         .absolute()
-    }
-
-    /// Lays the lines out anew.
-    fn lay(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.laid_with = Some((cx.look(), window.scale_factor().to_bits()));
-        let lists = lists(cx);
-        let board = lists.update(cx, |lists, cx| lists.drawn(cx));
-        let sizes = Sizes::of(&cx.look(), window.scale_factor());
-        let settings = look::settings(cx);
-        let (agents, runs) = (settings.subchats == "all", settings.subchats != "off");
-        let model = cx.model().clone();
-        let now = model.clock.read(cx).now();
-        let watch = watch(cx).read(cx);
-        let workspace = model.workspace.read(cx);
-        let lists = lists.read(cx);
-        let layout = Layout {
-            board: &board.borrow(),
-            lists,
-            find: &|id| workspace.row(id),
-            sizes: &sizes,
-            agents,
-            runs,
-            open: model.nav.read(cx).chat().map(|open| open.as_ref()),
-            kept: watch.monitored(),
-            unread: &|row| watch.answered_unseen(row, now),
-            now,
-        }
-        .lay();
-        self.shown = Rc::new(Shown {
-            serial: self.shown.serial + 1,
-            lines: layout.lines,
-            height: layout.height,
-            folds: layout.folds,
-            scope: lists.scope(),
-            board: board.clone(),
-        });
     }
 
     /// The place for the keyboard of the line `key`, whether or not it is drawn.
@@ -284,7 +295,7 @@ impl List {
         let Some(at) = at.or_else(under) else { return };
         focus.focus(window, cx);
         let menu = RowMenu::open(of, at, window, cx);
-        self.menu = Some((menu, self.scroll.offset()));
+        self.menu = Some((menu, key, self.scroll.offset()));
         cx.notify();
     }
 
@@ -327,16 +338,16 @@ impl List {
         };
         let (line, from) = (press.line.clone(), press.at());
         self.press = None;
-        if !Self::can_move(cx) {
+        if !Self::can_move(cx) || self.stage.borrow().laid.is_none() {
             return;
         }
-        let stage = self.stage.borrow();
-        let Some(laid) = &stage.laid else { return };
-        let start = (from.y - laid.origin.y).as_f32();
-        drop(stage);
         let Some(at) = self.shown.find(&line) else {
             return;
         };
+        // Blank room among the items would be taken for theirs.
+        self.close_around(at, window);
+        let origin = self.scroll.bounds().top() + window.pixel_snap(self.scroll.offset().y);
+        let start = (from.y - origin).as_f32();
         let items = {
             let board = self.shown.board.borrow();
             let group = board.group_of(self.shown.scope);
@@ -415,6 +426,7 @@ impl List {
                 key: key.clone(),
                 reveal: true,
             });
+            self.keeps.order_by_hand();
             cx.defer(move |cx| actions::place(space, &ids, &id, to, cx));
             cx.notify();
         }
@@ -445,7 +457,7 @@ impl List {
         } else {
             look.duration_fast
         };
-        let (_, settled) = drag.place(now, within, look.ease_out);
+        let (offset, settled) = drag.place(now, within, look.ease_out);
         if settled == Settled::Not {
             window.request_animation_frame();
             return;
@@ -454,14 +466,17 @@ impl List {
         if let Settled::At(to) = settled {
             let ids: Vec<SharedString> = drag.items.iter().map(|item| item.id.clone()).collect();
             let id = ids[drag.index].clone();
+            let item = &drag.items[drag.index];
+            let key = self.shown.key(item.lines.start);
             if drag.focused {
-                let key = self.shown.key(drag.items[drag.index].lines.start);
+                let key = key.clone();
                 self.wanted = Some(Wanted::Line { key, reveal: false });
             }
             // It shows in its place at once, as the list did while it was held.
             actions::place(drag.space, &ids, &id, to, cx);
             lists(cx).update(cx, |lists, _| lists.look_again());
-            self.lay(window, cx);
+            let past = window.pixel_snap(self.scroll.offset().y).as_f32();
+            self.lay(Some((key, item.top + offset + past)), window, cx);
         }
     }
 }
@@ -499,8 +514,8 @@ impl Render for List {
         let laid = self.laid_with.as_ref().is_some_and(|(with, scale)| {
             Rc::ptr_eq(with, &look) && *scale == window.scale_factor().to_bits()
         });
-        if self.drag.is_none() && !laid {
-            self.lay(window, cx);
+        if self.drag.is_none() {
+            self.keep(laid, window, cx);
         }
         self.drag_on(window, cx);
         self.settle(window, cx);
@@ -511,6 +526,9 @@ impl Render for List {
             .map(|(key, _)| key.clone());
         if focused != self.focused {
             self.focused = focused.clone();
+            if let Some(key) = &focused {
+                self.comes_with_keyboard(key);
+            }
             if let Some(key) = &focused
                 && shows_focus(&self.handles[key], window)
                 && let Some(at) = self.shown.find(key)
@@ -526,11 +544,8 @@ impl Render for List {
                     .retain(|key, _| keys.contains(key) || focused.as_ref() == Some(key));
             }
         }
-        if self
-            .menu
-            .as_ref()
-            .is_some_and(|(_, at)| *at != self.scroll.offset())
-        {
+        let scrolled = self.scroll.offset();
+        if (self.menu.as_ref()).is_some_and(|(_, _, opened)| *opened != scrolled) {
             self.menu = None;
         }
         let lists = lists(cx);
@@ -554,7 +569,11 @@ impl Render for List {
         // The list a tab or a mode shows fades in as it is chosen.
         let shows = entering(&ElementId::from(name), look.duration_fast, window, cx);
         let entity = cx.entity();
-        let menu = self.menu.as_ref().map(|(menu, _)| menu.draw(&entity, cx));
+        let menu = self.menu.as_ref();
+        let menu = menu.map(|(menu, ..)| menu.draw(&entity, cx));
+        // The screens are no lines of it, and their box finds out by itself what fits.
+        let is_lines = (mode, scope) != (Mode::Agent, Scope::Screens);
+        let overflows = self.keeps.scrolls().filter(|_| is_lines);
         let content = div().px(px(4.)).child(content);
         let content = if mode == Mode::Agent {
             let held = Held::new("conversation-panel", Some(&self.panel), true, window, cx);
@@ -574,6 +593,8 @@ impl Render for List {
         };
         let content = scroll_box("conversations")
             .track(&self.scroll)
+            .drifts(self.keeps.drifts())
+            .when_some(overflows, |list, overflows| list.overflowing(overflows))
             .keys_from(&self.panel)
             .size_full()
             .child(faded(content, within));
@@ -586,7 +607,8 @@ impl Render for List {
             .flex()
             .flex_col()
             .child(faded(content, whole))
-            .child(self.notes_scrolling())
+            .child(self.hears_pointer(cx))
+            .child(self.notes_scrolling(overflows, cx))
             .children(menu)
     }
 }

@@ -9,7 +9,16 @@ use crate::{
     workflows,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Global, SharedString};
-use std::{cell::RefCell, collections::HashSet, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+/// How long what the user does to a chat may take to show, as a deletion that is saved first: what
+/// becomes of its line later is not for that.
+const ACTS: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -77,6 +86,12 @@ pub struct Lists {
     shown_away: bool,
     /// The next chat opens with the lists left as they are.
     keeps: bool,
+    /// What the user did something to, by its chat's or its draft's id, and when, until it left its place
+    /// for that: the list closes up after it, where what leaves by itself leaves its room
+    /// (list/keeping.rs).
+    acted_on: HashMap<SharedString, Instant>,
+    /// What they folded or unfolded since the list was last laid out, by the key it is folded by.
+    folds: HashSet<SharedString>,
     board: Rc<RefCell<Board>>,
     /// The board was looked at since anything it is of changed: for which day, and whether the chats
     /// agents started lie under theirs. It is of every chat, and most frames draw another part of
@@ -208,6 +223,7 @@ impl Lists {
             self.folded.remove(key)
         };
         if changed {
+            self.folds.insert(key.clone());
             cx.notify();
         }
     }
@@ -223,7 +239,35 @@ impl Lists {
         } else {
             self.under.remove(key);
         }
+        self.folds.insert(key.clone());
         cx.notify();
+    }
+
+    /// What was folded or unfolded since this was last asked.
+    pub fn take_folds(&mut self) -> HashSet<SharedString> {
+        std::mem::take(&mut self.folds)
+    }
+
+    /// The user does something to these chats or drafts at `now`, for which they leave their places.
+    fn acts_on(&mut self, ids: &[SharedString], now: Instant) {
+        self.acted_on.retain(|_, at| now - *at < ACTS);
+        let acts = ids.iter().map(|id| (id.clone(), now));
+        self.acted_on.extend(acts);
+    }
+
+    /// Whether they did a moment ago to what the line `key` is of, which is still in its place.
+    pub fn is_acted_on(&self, key: &str, now: Instant) -> bool {
+        let acted = key
+            .split_once(':')
+            .and_then(|(_, id)| self.acted_on.get(id));
+        acted.is_some_and(|at| now - *at < ACTS)
+    }
+
+    /// What they did to what the line `key` is of shows.
+    pub fn act_shows(&mut self, key: &str) {
+        if let Some((_, id)) = key.split_once(':') {
+            self.acted_on.remove(id);
+        }
     }
 
     /// The next chat to open leaves the lists as they are, as one opened from a card atop Active or
@@ -416,6 +460,12 @@ pub fn switch_mode(mode: Mode, cx: &mut App) {
     }
     // A place of the other mode may have been left by going to a page meanwhile.
     lists.update(cx, |lists, cx| lists.follow(cx));
+}
+
+/// The user does something to these chats or drafts, for which they leave their places in the lists.
+pub(super) fn acts_on(ids: &[SharedString], cx: &mut App) {
+    let now = cx.background_executor().now();
+    lists(cx).update(cx, |lists, _| lists.acts_on(ids, now));
 }
 
 /// Whether the window shows the chat, also as the comparison whose row it is.

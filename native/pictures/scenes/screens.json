@@ -129,7 +129,18 @@
     ]
    ]
   },
-  "whole": true
+  "whole": true,
+  "differs": [
+   {
+    "why": "a ring that begins between two pixels of the display is drawn on one of them, where 1.x blurs it over both",
+    "shots": [
+     "naming"
+    ],
+    "tones": [
+     "computer:00000000-0000-4000-8000-000000000101/new"
+    ]
+   }
+  ]
  },
  "screens-naming": {
   "app": "screens",
@@ -205,7 +216,18 @@
     ]
    ]
   },
-  "whole": true
+  "whole": true,
+  "differs": [
+   {
+    "why": "a ring that begins between two pixels of the display is drawn on one of them, where 1.x blurs it over both",
+    "shots": [
+     "rename"
+    ],
+    "tones": [
+     "group:00000000-0000-4000-8000-000000000605"
+    ]
+   }
+  ]
  },
  "screens-drag": {
   "app": "screens",

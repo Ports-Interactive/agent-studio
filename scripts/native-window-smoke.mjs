@@ -1,8 +1,8 @@
 // Native check of the 2.0 window (docs/MIGRATION-2.0.md, ticket 2): a build of native/ with a QA
 // identity runs on a Windows desktop of its own and in a home of its own (native-app.mjs). It opens
-// on seeded chats, shows one, opens and closes a call near the end of another, hides in the tray as
-// its window closes, comes back for a second launch, builds its window again, and ends once told not
-// to stay in the tray.
+// on seeded chats, folds a group at the end of their list, shows one, opens and closes a call near the
+// end of another, hides in the tray as its window closes, comes back for a second launch, builds its
+// window again, and ends once told not to stay in the tray.
 //
 //   node scripts/native-window-smoke.mjs [--keep]   Builds first; --keep leaves the home and pictures.
 import assert from 'node:assert/strict';
@@ -81,6 +81,31 @@ try {
   const row = await window.find('Button', new RegExp(`^${first.title}`));
   await picture('opened');
   pass(`the window opens on the chats, ${opened.width} by ${opened.height} pixels`);
+
+  // At the end of their list a group folds where it is, over blank space, and unfolds there.
+  const middle = [row.x + row.width / 2, opened.y + opened.height / 2].map(Math.round);
+  await desktop.wheel(...middle, -60);
+  await sleep(1000);
+  const listed = async () => {
+    const parts = await window.parts('Button', /./);
+    const own = parts.filter(
+      ({ x, y, width }) => width && x < row.x + row.width && y > row.y - 200,
+    );
+    return own.map(({ name, y }) => ({ name, y }));
+  };
+  const all = await listed();
+  const groups = await window.parts('Button', 'Standalone');
+  const group = groups.filter(({ x, width }) => width && x < row.x + row.width).at(-1);
+  const above = (rows) => rows.filter(({ name, y }) => y <= group.y && /^[FPSW]/.test(name));
+  assert(above(all).length > 5, `only ${above(all).length} rows are above the last group`);
+  await window.press(group);
+  assert.deepEqual(above(await listed()), above(all), 'something above moved as it folded');
+  await picture('group-folded');
+  await window.press(group);
+  assert.deepEqual(await listed(), all, 'something moved as it unfolded');
+  await desktop.wheel(...middle, 60);
+  await sleep(1000);
+  pass(`a group folds where it is at the end of the list, ${above(all).length} rows above it`);
 
   await window.press(row);
   await picture('chat');

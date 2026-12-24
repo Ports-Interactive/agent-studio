@@ -11,7 +11,7 @@ use crate::{
         rows::{self, Drawing},
         state::{folder_key, lists, section_key},
     },
-    ui::{Held, Pass, kept, measured},
+    ui::{Held, Pass, faded, kept, measured},
 };
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, CursorStyle, Element, ElementId, Entity,
@@ -209,7 +209,11 @@ impl Element for Lines {
         let now = cx.background_executor().now();
         let top = (view.top() - bounds.top()).as_f32();
         let bottom = (view.bottom() - bounds.top()).as_f32();
-        let near = self.near(top, bottom, cx);
+        // Lines on their way to where they lie are elsewhere until they are there.
+        let sliding = self.list.read(cx).keeps.slides().cloned();
+        let aside = sliding.as_ref();
+        let aside = aside.map_or(0., |sliding| sliding.furthest(now, &look));
+        let near = self.near(top - aside, bottom + aside, cx);
         // Where the lines of a list being ordered stand meanwhile.
         let (held, offset, slides) = {
             let still = cx.reduce_motion();
@@ -328,8 +332,17 @@ impl Element for Lines {
             let is_held = held.as_ref().is_some_and(|item| item.lines.contains(&at));
             let by = if is_held {
                 offset
+            } else if let Some(sliding) = &sliding {
+                sliding.by(at, now, &look)
             } else {
                 slide(at, cx).unwrap_or(0.)
+            };
+            let shows = sliding
+                .as_ref()
+                .map_or(1., |sliding| sliding.shows(at, now, &look));
+            let line = match shows < 1. {
+                true => faded(line, shows).into_any_element(),
+                false => line,
             };
             let spot = (left, placed.top, placed.height);
             let line = place(line, spot, by, window, cx);

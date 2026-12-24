@@ -561,6 +561,11 @@ pre {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Counts come and go as chats and workflows do. They are higher than the label, and would make the tabs so,
+   moving everything beneath them. */
+.mode-switch :is(.pending-chat-count, .nav-count) {
+  margin-block: calc(-2px * var(--text-scale));
+}
 .mode-switch [aria-selected='true'] {
   color: var(--text);
   border-bottom-color: var(--accent-strong);

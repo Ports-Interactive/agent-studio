@@ -387,7 +387,13 @@ const workspace = {
     manage_repository: { files: 3, commits: 1, kept: false },
   },
 };
-write('sidebar.json', workspace);
+// The replies the app says run, which a scene can have report something.
+const live = conversations.flatMap(({ id: conversationId, messages }) =>
+  messages
+    .filter(({ status, runId }) => status === 'running' && runId)
+    .map(({ runId }) => ({ runId, conversationId, job: false, ended: false, seq: 0 })),
+);
+write('sidebar.json', { ...workspace, answers: { ...workspace.answers, live_runs: live } });
 
 // A workspace without a chat, and one with workflows, their chats and chats not sent yet.
 const { answers, ...plain } = workspace;
@@ -670,6 +676,15 @@ const headings = {
   [`section:active/${PC}`]: '.computer-group-toggle[title="Desktop"]',
   [`section:active/${VPS}`]: '.computer-group-toggle[title="Studio server"]',
 };
+/** Has the chat that builds the installer tell that these sub-agents of it work, and no others. */
+const subAgents = (revision, ...names) => {
+  const agents = names.map((name) => ({ id: name, name, status: 'running', startMs: ms('14:59') }));
+  const tool = { id: 'claude:agents', revision, category: 'agent', name: 'Agents', agents };
+  const { runId } = conversations.find((chat) => chat.id === id(6)).messages.at(-1);
+  return ['says', runId, [{ kind: 'tool', tool: { ...tool, status: 'running' } }]];
+};
+const three = subAgents(2, 'Read the bundler', 'Sign the package', 'Try it in a clean folder');
+const one = subAgents(3, 'Sign the package');
 const scenes = {
   // The meters as Settings may have them: slim among the buttons, in a row of their own, and as a
   // button.
@@ -827,7 +842,11 @@ const scenes = {
     // What moves half a pixel is drawn at a whole one, which the page does not tell of its places.
     measures: { ...list, ...rowsOf(1, 2, 3, 5, 7, 8, 10, 13, 16) },
     differs: [
-      { why: 'what a drag moves lies on whole pixels of the display', at: [32, 624, 16, 176] },
+      {
+        why: 'what a drag moves lies on whole pixels of the display',
+        at: [32, 608, 16, 192],
+        tones: [3, 8].map((at) => `chat:${id(at)}`),
+      },
     ],
     shots: {
       chat: [
@@ -880,6 +899,28 @@ const scenes = {
         ['click', 'search'],
         ['key', 'Tab', 4],
       ],
+    },
+  }),
+  // Sub-agents come and go under a chat at work and the rest of the list stays: the room of those that
+  // ended, what comes while the pointer is on a row beneath, and what has to move on its way.
+  'sidebar-keeps': scene({
+    alone: true,
+    look: {},
+    size: [260, 900],
+    measures: { ...list, ...near },
+    shots: {
+      three: [['away'], three],
+      room: [['away'], three, one],
+      pointed: [['hover', `chat:${id(8)}`], three],
+      ...Object.fromEntries(
+        [20, 60, 100].map((after) => [`comes-${after}ms`, [['away'], three, ['wait', after]]]),
+      ),
+      ...Object.fromEntries(
+        [320, 360, 400].map((after) => [
+          `closes-${after}ms`,
+          [['away'], three, one, ['hover', `chat:${id(5)}`], ['away'], ['wait', after]],
+        ]),
+      ),
     },
   }),
   // Every state a row has, in a window high enough for all of Active.

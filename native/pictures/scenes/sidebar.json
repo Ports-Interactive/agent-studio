@@ -633,9 +633,13 @@
     "why": "what a drag moves lies on whole pixels of the display",
     "at": [
      32,
-     624,
+     608,
      16,
-     176
+     192
+    ],
+    "tones": [
+     "chat:00000000-0000-4000-8000-000000000003",
+     "chat:00000000-0000-4000-8000-000000000008"
     ]
    }
   ],
@@ -963,6 +967,547 @@
     ],
     [
      "away"
+    ]
+   ]
+  }
+ },
+ "sidebar-keeps": {
+  "app": "sidebar",
+  "place": "00000000-0000-4000-8000-000000000001",
+  "look": {},
+  "whole": true,
+  "alone": true,
+  "size": [
+   260,
+   900
+  ],
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "chat:00000000-0000-4000-8000-000000000001": "[data-conversation=\"00000000-0000-4000-8000-000000000001\"]",
+   "chat:00000000-0000-4000-8000-000000000002": "[data-conversation=\"00000000-0000-4000-8000-000000000002\"]",
+   "chat:00000000-0000-4000-8000-000000000003": "[data-conversation=\"00000000-0000-4000-8000-000000000003\"]",
+   "chat:00000000-0000-4000-8000-000000000004": "[data-conversation=\"00000000-0000-4000-8000-000000000004\"]",
+   "chat:00000000-0000-4000-8000-000000000005": "[data-conversation=\"00000000-0000-4000-8000-000000000005\"]",
+   "chat:00000000-0000-4000-8000-000000000006": "[data-conversation=\"00000000-0000-4000-8000-000000000006\"]",
+   "chat:00000000-0000-4000-8000-000000000007": "[data-conversation=\"00000000-0000-4000-8000-000000000007\"]",
+   "chat:00000000-0000-4000-8000-000000000008": "[data-conversation=\"00000000-0000-4000-8000-000000000008\"]",
+   "chat:00000000-0000-4000-8000-000000000016": "[data-conversation=\"00000000-0000-4000-8000-000000000016\"]",
+   "chat:00000000-0000-4000-8000-000000000017": "[data-conversation=\"00000000-0000-4000-8000-000000000017\"]"
+  },
+  "shots": {
+   "three": [
+    [
+     "away"
+    ],
+    [
+     "says",
+     "00000000-0000-4000-8000-000000005018",
+     [
+      {
+       "kind": "tool",
+       "tool": {
+        "id": "claude:agents",
+        "revision": 2,
+        "category": "agent",
+        "name": "Agents",
+        "agents": [
+         {
+          "id": "Read the bundler",
+          "name": "Read the bundler",
+          "status": "running",
+          "startMs": 1797951540000
+         },
+         {
+          "id": "Sign the package",
+          "name": "Sign the package",
+          "status": "running",
+          "startMs": 1797951540000
+         },
+         {
+          "id": "Try it in a clean folder",
+          "name": "Try it in a clean folder",
+          "status": "running",
+          "startMs": 1797951540000
+         }
+        ],
+        "status": "running"
+       }
+      }
+     ]
+    ]
+   ],
+   "room": [
+    [
+     "away"
+    ],
+    [
+     "says",
+     "00000000-0000-4000-8000-000000005018",
+     [
+      {
+       "kind": "tool",
+       "tool": {
+        "id": "claude:agents",
+        "revision": 2,
+        "category": "agent",
+        "name": "Agents",
+        "agents": [
+         {
+          "id": "Read the bundler",
+          "name": "Read the bundler",
+          "status": "running",
+          "startMs": 1797951540000
+         },
+         {
+          "id": "Sign the package",
+          "name": "Sign the package",
+          "status": "running",
+          "startMs": 1797951540000
+         },
+         {
+          "id": "Try it in a clean folder",
+          "name": "Try it in a clean folder",
+          "status": "running",
+          "startMs": 1797951540000
+         }
+        ],
+        "status": "running"
+       }
+      }
+     ]
+    ],
+    [
+     "says",
+     "00000000-0000-4000-8000-000000005018",
+     [
+      {
+       "kind": "tool",
+       "tool": {
+        "id": "claude:agents",
+        "revision": 3,
+        "category": "agent",
+        "name": "Agents",
+        "agents": [
+         {
+          "id": "Sign the package",
+          "name": "Sign the package",
+          "status": "running",
+          "startMs": 1797951540000
+         }
+        ],
+        "status": "running"
+       }
+      }
+     ]
+    ]
+   ],
+   "pointed": [
+    [
+     "hover",
+     "chat:00000000-0000-4000-8000-000000000008"
+    ],
+    [
+     "says",
+     "00000000-0000-4000-8000-000000005018",
+     [
+      {
+       "kind": "tool",
+       "tool": {
+        "id": "claude:agents",
+        "revision": 2,
+        "category": "agent",
+        "name": "Agents",
+        "agents": [
+         {
+          "id": "Read the bundler",
+          "name": "Read the bundler",
+          "status": "running",
+          "startMs": 1797951540000
+         },
+         {
+          "id": "Sign the package",
+          "name": "Sign the package",
+          "status": "running",
+          "startMs": 1797951540000
+         },
+         {
+          "id": "Try it in a clean folder",
+          "name": "Try it in a clean folder",
+          "status": "running",
+          "startMs": 1797951540000
+         }
+        ],
+        "status": "running"
+       }
+      }
+     ]
+    ]
+   ],
+   "comes-20ms": [
+    [
+     "away"
+    ],
+    [
+     "says",
+     "00000000-0000-4000-8000-000000005018",
+     [
+      {
+       "kind": "tool",
+       "tool": {
+        "id": "claude:agents",
+        "revision": 2,
+        "category": "agent",
+        "name": "Agents",
+        "agents": [
+         {
+          "id": "Read the bundler",
+          "name": "Read the bundler",
+          "status": "running",
+          "startMs": 1797951540000
+         },
+         {
+          "id": "Sign the package",
+          "name": "Sign the package",
+          "status": "running",
+          "startMs": 1797951540000
+         },
+         {
+          "id": "Try it in a clean folder",
+          "name": "Try it in a clean folder",
+          "status": "running",
+          "startMs": 1797951540000
+         }
+        ],
+        "status": "running"
+       }
+      }
+     ]
+    ],
+    [
+     "wait",
+     20
+    ]
+   ],
+   "comes-60ms": [
+    [
+     "away"
+    ],
+    [
+     "says",
+     "00000000-0000-4000-8000-000000005018",
+     [
+      {
+       "kind": "tool",
+       "tool": {
+        "id": "claude:agents",
+        "revision": 2,
+        "category": "agent",
+        "name": "Agents",
+        "agents": [
+         {
+          "id": "Read the bundler",
+          "name": "Read the bundler",
+          "status": "running",
+          "startMs": 1797951540000
+         },
+         {
+          "id": "Sign the package",
+          "name": "Sign the package",
+          "status": "running",
+          "startMs": 1797951540000
+         },
+         {
+          "id": "Try it in a clean folder",
+          "name": "Try it in a clean folder",
+          "status": "running",
+          "startMs": 1797951540000
+         }
+        ],
+        "status": "running"
+       }
+      }
+     ]
+    ],
+    [
+     "wait",
+     60
+    ]
+   ],
+   "comes-100ms": [
+    [
+     "away"
+    ],
+    [
+     "says",
+     "00000000-0000-4000-8000-000000005018",
+     [
+      {
+       "kind": "tool",
+       "tool": {
+        "id": "claude:agents",
+        "revision": 2,
+        "category": "agent",
+        "name": "Agents",
+        "agents": [
+         {
+          "id": "Read the bundler",
+          "name": "Read the bundler",
+          "status": "running",
+          "startMs": 1797951540000
+         },
+         {
+          "id": "Sign the package",
+          "name": "Sign the package",
+          "status": "running",
+          "startMs": 1797951540000
+         },
+         {
+          "id": "Try it in a clean folder",
+          "name": "Try it in a clean folder",
+          "status": "running",
+          "startMs": 1797951540000
+         }
+        ],
+        "status": "running"
+       }
+      }
+     ]
+    ],
+    [
+     "wait",
+     100
+    ]
+   ],
+   "closes-320ms": [
+    [
+     "away"
+    ],
+    [
+     "says",
+     "00000000-0000-4000-8000-000000005018",
+     [
+      {
+       "kind": "tool",
+       "tool": {
+        "id": "claude:agents",
+        "revision": 2,
+        "category": "agent",
+        "name": "Agents",
+        "agents": [
+         {
+          "id": "Read the bundler",
+          "name": "Read the bundler",
+          "status": "running",
+          "startMs": 1797951540000
+         },
+         {
+          "id": "Sign the package",
+          "name": "Sign the package",
+          "status": "running",
+          "startMs": 1797951540000
+         },
+         {
+          "id": "Try it in a clean folder",
+          "name": "Try it in a clean folder",
+          "status": "running",
+          "startMs": 1797951540000
+         }
+        ],
+        "status": "running"
+       }
+      }
+     ]
+    ],
+    [
+     "says",
+     "00000000-0000-4000-8000-000000005018",
+     [
+      {
+       "kind": "tool",
+       "tool": {
+        "id": "claude:agents",
+        "revision": 3,
+        "category": "agent",
+        "name": "Agents",
+        "agents": [
+         {
+          "id": "Sign the package",
+          "name": "Sign the package",
+          "status": "running",
+          "startMs": 1797951540000
+         }
+        ],
+        "status": "running"
+       }
+      }
+     ]
+    ],
+    [
+     "hover",
+     "chat:00000000-0000-4000-8000-000000000005"
+    ],
+    [
+     "away"
+    ],
+    [
+     "wait",
+     320
+    ]
+   ],
+   "closes-360ms": [
+    [
+     "away"
+    ],
+    [
+     "says",
+     "00000000-0000-4000-8000-000000005018",
+     [
+      {
+       "kind": "tool",
+       "tool": {
+        "id": "claude:agents",
+        "revision": 2,
+        "category": "agent",
+        "name": "Agents",
+        "agents": [
+         {
+          "id": "Read the bundler",
+          "name": "Read the bundler",
+          "status": "running",
+          "startMs": 1797951540000
+         },
+         {
+          "id": "Sign the package",
+          "name": "Sign the package",
+          "status": "running",
+          "startMs": 1797951540000
+         },
+         {
+          "id": "Try it in a clean folder",
+          "name": "Try it in a clean folder",
+          "status": "running",
+          "startMs": 1797951540000
+         }
+        ],
+        "status": "running"
+       }
+      }
+     ]
+    ],
+    [
+     "says",
+     "00000000-0000-4000-8000-000000005018",
+     [
+      {
+       "kind": "tool",
+       "tool": {
+        "id": "claude:agents",
+        "revision": 3,
+        "category": "agent",
+        "name": "Agents",
+        "agents": [
+         {
+          "id": "Sign the package",
+          "name": "Sign the package",
+          "status": "running",
+          "startMs": 1797951540000
+         }
+        ],
+        "status": "running"
+       }
+      }
+     ]
+    ],
+    [
+     "hover",
+     "chat:00000000-0000-4000-8000-000000000005"
+    ],
+    [
+     "away"
+    ],
+    [
+     "wait",
+     360
+    ]
+   ],
+   "closes-400ms": [
+    [
+     "away"
+    ],
+    [
+     "says",
+     "00000000-0000-4000-8000-000000005018",
+     [
+      {
+       "kind": "tool",
+       "tool": {
+        "id": "claude:agents",
+        "revision": 2,
+        "category": "agent",
+        "name": "Agents",
+        "agents": [
+         {
+          "id": "Read the bundler",
+          "name": "Read the bundler",
+          "status": "running",
+          "startMs": 1797951540000
+         },
+         {
+          "id": "Sign the package",
+          "name": "Sign the package",
+          "status": "running",
+          "startMs": 1797951540000
+         },
+         {
+          "id": "Try it in a clean folder",
+          "name": "Try it in a clean folder",
+          "status": "running",
+          "startMs": 1797951540000
+         }
+        ],
+        "status": "running"
+       }
+      }
+     ]
+    ],
+    [
+     "says",
+     "00000000-0000-4000-8000-000000005018",
+     [
+      {
+       "kind": "tool",
+       "tool": {
+        "id": "claude:agents",
+        "revision": 3,
+        "category": "agent",
+        "name": "Agents",
+        "agents": [
+         {
+          "id": "Sign the package",
+          "name": "Sign the package",
+          "status": "running",
+          "startMs": 1797951540000
+         }
+        ],
+        "status": "running"
+       }
+      }
+     ]
+    ],
+    [
+     "hover",
+     "chat:00000000-0000-4000-8000-000000000005"
+    ],
+    [
+     "away"
+    ],
+    [
+     "wait",
+     400
     ]
    ]
   }

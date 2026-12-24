@@ -25,8 +25,9 @@ named colors, so every surface follows the selected theme.
   and a reply footer panel. In the composer, the send button's glyph fades in as the button turns
   into Stop and back, and Steer as a reply starts. A page, sidebar tab or mode fades its view in
   when chosen, and a new chat's welcome rises 6px; sidebar rows never animate on their own, since
-  they are reused in place as chats reorder, so what they show of agents at work moves apart from
-  them: a message one chat sends another is drawn as a wire in a layer above the list
+  they are reused in place as chats reorder (2.0's window knows each by its chat: what has to give way
+  there slides over `--duration`, and what came fades in), so what they show of agents at work moves
+  apart from them: a message one chat sends another is drawn as a wire in a layer above the list
   (`MessageFlights.svelte`), and a live mark loops only while its state lasts, as a compaction's, a
   monitor's, a waiting hourglass's, a measuring gauge's and a build's hammer do
   (`src/lib/sidebar-motion.ts`). Both

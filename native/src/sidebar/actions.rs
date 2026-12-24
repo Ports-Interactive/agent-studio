@@ -6,7 +6,7 @@ use super::{
     order::{self, Space},
     pins, sessions,
     snoozes::{self, Standing},
-    state::lists,
+    state::{acts_on, lists},
 };
 use crate::{
     comparisons, composer,
@@ -81,6 +81,7 @@ pub fn archive(id: &SharedString, cx: &mut App) -> bool {
     let next = open.is_some().then(|| next_after(id, cx)).flatten();
     let folder = listed_at(id, cx);
     let now = format::iso(model.clock.read(cx).now());
+    acts_on(&moved, cx);
     model.workspace.update(cx, |workspace, cx| {
         for chat in &moved {
             workspace.change_chat(
@@ -264,6 +265,7 @@ pub fn snooze(id: &SharedString, cx: &mut App) -> bool {
     }
     // One snoozed where it is, in History, is put away as much as one moved there.
     hold(id, cx);
+    acts_on(std::slice::from_ref(id), cx);
     let now = cx.model().clock.read(cx).now();
     change_snoozes(id, |raw, last| snoozes::put(raw, id, now, last), cx);
     !away
@@ -271,6 +273,7 @@ pub fn snooze(id: &SharedString, cx: &mut App) -> bool {
 
 /// Ends the snooze of the chat, which stays where it is.
 pub fn end_snooze(id: &SharedString, cx: &mut App) {
+    acts_on(std::slice::from_ref(id), cx);
     change_snoozes(id, |raw, last| snoozes::end(raw, id, last), cx);
 }
 
@@ -283,6 +286,7 @@ pub fn pinned(id: &str, cx: &App) -> bool {
 /// Pins the chat to the top of the tab it is in, or unpins it. One pinned anew leads the pinned
 /// chats, wherever it was placed among them before.
 pub fn pin(id: &SharedString, cx: &mut App) {
+    acts_on(std::slice::from_ref(id), cx);
     let on = !pinned(id, cx);
     let model = cx.model().clone();
     let now = model.clock.read(cx).now();
@@ -337,6 +341,7 @@ pub fn go_on(id: &SharedString, cx: &mut App) {
     if !composer::can_send(id, cx) {
         return open_card(id, cx);
     }
+    acts_on(std::slice::from_ref(id), cx);
     composer::continue_after_limit(id, cx);
     lists(cx).update(cx, |lists, cx| lists.reveal(id, cx));
 }
@@ -356,6 +361,7 @@ pub fn stay(id: &SharedString, cx: &mut App) {
 
 /// Leaves a chat held for its user where it is, which goes on no more (`dismissHeld`).
 pub fn dismiss(id: &SharedString, cx: &mut App) {
+    acts_on(std::slice::from_ref(id), cx);
     stay(id, cx);
     // Its card took the place of the snooze that brought it back.
     if snoozed(id, cx) == Some(Standing::Due) {

@@ -4,6 +4,7 @@
 use super::{
     actions::{is_running, with_theirs},
     order::{self, Space},
+    state::acts_on,
 };
 use crate::{
     comparisons, composer,
@@ -154,6 +155,7 @@ impl Deletion {
         match self.what.clone() {
             What::Draft(id) => {
                 cx.defer(move |cx| {
+                    acts_on(std::slice::from_ref(&id), cx);
                     composer::discard(&id, cx);
                     Self::close(cx);
                     composer::focus(cx);
@@ -308,6 +310,7 @@ async fn remove(id: &SharedString, seen: Option<Held>, cx: &mut AsyncApp) -> Res
     }
     let deleted = cx.update(|cx| {
         worktrees::deleting(id, seen, cx);
+        acts_on(std::slice::from_ref(id), cx);
         let workspace = cx.model().workspace.read(cx);
         let gone = id.clone();
         workspace.delete_chats(std::slice::from_ref(id), move |raw| forget(raw, &gone))

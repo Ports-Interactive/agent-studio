@@ -13,6 +13,21 @@ pub fn words(at: usize) -> Vec<Value> {
     vec![json!({ "kind": "text", "text": &long[..end.unwrap_or(long.len())] })]
 }
 
+/// What a reply says of its sub-agents in its report `at`: every fourth one has another number of them at
+/// work, for which the sidebar makes room or leaves some.
+pub fn sub_agents(at: usize) -> Vec<Value> {
+    const AT_WORK: [usize; 5] = [1, 4, 2, 6, 0];
+    let agents = (0..6).map(|agent| {
+        let works = agent < AT_WORK[at / 4 % AT_WORK.len()];
+        json!({ "id": format!("agent-{agent}"), "name": format!("Read module {agent}"),
+            "status": if works { "running" } else { "complete" }, "startMs": 1 })
+    });
+    vec![json!({ "kind": "tool", "tool": {
+        "id": "claude:agents", "revision": at + 1, "category": "agent", "status": "running",
+        "name": "Agents", "agents": agents.collect::<Vec<_>>(),
+    } })]
+}
+
 /// What a reply that works says in its report `at`: each call begins with one and ends two later.
 pub fn calls(at: usize) -> Vec<Value> {
     let call = |number: usize, status: &str| {

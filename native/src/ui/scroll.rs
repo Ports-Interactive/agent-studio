@@ -135,8 +135,9 @@ struct Scroller {
     /// Where on the thumb it was taken, from its start.
     grip: Pixels,
     repeats: Option<Task<()>>,
-    /// Of a column that finds out as it goes how long it is.
     drifts: Option<Drifts>,
+    /// It is a column that finds out as it goes how long it is.
+    guesses: bool,
     turns: Option<Turns>,
     /// What it moves, and along which axes, as last drawn.
     moves: Option<(Handle, [bool; 2])>,
@@ -192,6 +193,7 @@ impl Scroller {
             grip: px(0.),
             repeats: None,
             drifts: None,
+            guesses: false,
             turns: None,
             moves: None,
         }
@@ -205,7 +207,7 @@ impl Scroller {
         self.focus.clone()
     }
 
-    /// Has what glides go on from where the column says it is by now.
+    /// Has what glides go on from where what it scrolls says it is by now.
     fn follow_drift(&mut self, now: Instant) {
         let drift = self.drifts.as_ref().map_or(px(0.), |drifts| drifts());
         if drift != px(0.)
@@ -220,7 +222,7 @@ impl Scroller {
     /// to.
     fn lies(&self, handle: &Handle, axis: Axis) -> (Pixels, [Pixels; 2]) {
         let (past, most) = reach(handle, axis);
-        match self.drifts.is_some() && axis == Axis::Vertical {
+        match self.guesses && axis == Axis::Vertical {
             true => (-handle.offset().along(axis), [Pixels::MIN, Pixels::MAX]),
             false => (past, [px(0.), most]),
         }
@@ -611,10 +613,12 @@ fn hears(
 }
 
 /// How far a box that shows `view` along an axis scrolls on for `part` to show, by no more than it
-/// takes: what is longer than the box begins with it.
+/// takes: what is longer than the box begins with it, unless that is all the box shows already.
 fn nearest(part: [Pixels; 2], view: [Pixels; 2]) -> Pixels {
     let ([start, end], [first, last]) = (part, view);
-    if start < first || end - start > last - first {
+    if start < first + px(1.) && end > last - px(1.) {
+        px(0.)
+    } else if start < first || end - start > last - first {
         start - first
     } else {
         (end - last).max(px(0.))
@@ -795,6 +799,7 @@ pub struct ScrollBox {
     column: Option<(Pixels, Edges<Pixels>)>,
     gutter: bool,
     overflows: Option<bool>,
+    drifts: Option<Drifts>,
     shows_through: bool,
     children: Vec<AnyElement>,
 }
@@ -812,6 +817,7 @@ pub fn scroll_box(id: impl Into<ElementId>) -> ScrollBox {
         column: None,
         gutter: false,
         overflows: None,
+        drifts: None,
         shows_through: false,
         children: Vec::new(),
     }
@@ -854,6 +860,13 @@ impl ScrollBox {
     /// there from the first frame on.
     pub fn overflowing(mut self, overflows: bool) -> Self {
         self.overflows = Some(overflows);
+        self
+    }
+
+    /// `drifts` answers how much further from its beginning what it holds came to be since it was last
+    /// asked, without having moved, as when more comes above what shows: what glides goes on from there.
+    pub fn drifts(mut self, drifts: impl Fn() -> Pixels + 'static) -> Self {
+        self.drifts = Some(Rc::new(drifts));
         self
     }
 
@@ -923,6 +936,7 @@ impl RenderOnce for ScrollBox {
         let kept = window.use_keyed_state(key, cx, |_, cx| Scroller::new(cx));
         let (own, focus) = kept.update(cx, |this, _| {
             this.within = self.within;
+            this.drifts = self.drifts;
             (this.handle.clone(), this.stands(self.focus))
         });
         let tracked = self.handle.unwrap_or(own);
@@ -1290,6 +1304,7 @@ impl RenderOnce for ScrollColumn {
         let kept = window.use_keyed_state(key, cx, |_, cx| Scroller::new(cx));
         let focus = kept.update(cx, |this, _| {
             this.drifts = Some(self.drifts);
+            this.guesses = true;
             this.turns = self.turns;
             this.stands(self.focus)
         });

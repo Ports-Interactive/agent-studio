@@ -178,6 +178,9 @@ impl Top {
                 .flex_none()
                 .items_center()
                 .justify_center()
+                // It comes and goes with chats and workflows. Higher than the label, it would make the
+                // tabs so, and move everything beneath them.
+                .my(-look.text_px(2.))
                 .rounded_full()
                 .sized(look.text_2xs, &look)
                 .weight(600.)

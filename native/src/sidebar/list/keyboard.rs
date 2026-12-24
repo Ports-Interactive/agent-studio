@@ -1,15 +1,22 @@
 //! Where the keyboard goes in the list as the row or the card it was on leaves, or moves elsewhere.
 use super::{List, Shown};
-use crate::sidebar::lines::{Line, chat_key};
+use crate::{
+    sidebar::{
+        lines::{Line, chat_key},
+        state::acts_on,
+    },
+    ui::stays_out_of_view,
+};
 use gpui_kit::{App, Context, SharedString, Window};
+use std::rc::Rc;
 
 /// Where the keyboard goes once the lines are laid out again.
 pub(super) enum Wanted {
-    /// The row that took the place of one that left, by its place among them; the open chat's row
-    /// where the one that left was open.
+    /// The row that took the place of one that left, which is the next one of the list as it was; the
+    /// open chat's row where the one that left was open.
     Row {
-        at: usize,
         key: SharedString,
+        before: Rc<Shown>,
     },
     /// A card that took the place of the one of `chat`.
     Card {
@@ -50,13 +57,17 @@ impl List {
         let Some(wanted) = self.wanted.take() else {
             return;
         };
+        let shows = self.shows_keyboard(window);
         let (at, reveal) = match wanted {
             Wanted::Line { key, reveal } => (self.shown.find(&key), reveal),
-            Wanted::Row { at, key } => {
-                let still = self.shown.find(&key);
-                let rows = self.shown.rows();
-                let next = rows.get(at).or_else(|| rows.get(at.checked_sub(1)?));
-                (still.or(next.copied()), true)
+            Wanted::Row { key, before } => {
+                let rows = before.rows();
+                let own = rows.iter().position(|at| before.key(*at) == key);
+                let (above, below) = rows.split_at(own.unwrap_or(0));
+                // From itself on, then up from it.
+                let mut rows = below.iter().chain(above.iter().rev());
+                let next = rows.find_map(|at| self.shown.find(&before.key(*at)));
+                (next, shows)
             }
             Wanted::Card { chat, at, reset } => {
                 // It opened its chat instead, whose composer took the keyboard.
@@ -75,7 +86,7 @@ impl List {
                 }
                 let next = cards.get(at).or_else(|| cards.get(at.checked_sub(1)?));
                 let first = self.shown.rows().first().copied();
-                (next.copied().or(first), true)
+                (next.copied().or(first), shows)
             }
         };
         let handle = match at {
@@ -91,7 +102,12 @@ impl List {
             }
             None => self.tab.clone(),
         };
-        window.defer(cx, move |window, cx| handle.focus(window, cx));
+        window.defer(cx, move |window, cx| {
+            if !reveal {
+                stays_out_of_view(&handle, cx);
+            }
+            handle.focus(window, cx);
+        });
     }
 
     /// Does `act` to the chat or draft `id`, which may leave the list: the keyboard goes on to what is
@@ -106,15 +122,18 @@ impl List {
             Line::Chat { id: own, .. } | Line::Draft(own) => own == id,
             _ => false,
         };
-        let rows = self.shown.rows();
-        let at = rows.iter().position(|at| own(&self.shown.lines[*at].line));
-        if let Some(at) = at {
-            let key = self.shown.key(rows[at]);
-            self.wanted = Some(Wanted::Row { at, key });
+        if let Some(at) = self.shown.lines.iter().position(|placed| own(&placed.line)) {
+            self.wanted = Some(Wanted::Row {
+                key: self.shown.key(at),
+                before: self.shown.clone(),
+            });
         }
         let id = id.clone();
         // Acting reads and changes what this list is made of.
-        cx.defer(move |cx| act(&id, cx));
+        cx.defer(move |cx| {
+            acts_on(std::slice::from_ref(&id), cx);
+            act(&id, cx);
+        });
         cx.notify();
     }
 
@@ -152,9 +171,16 @@ impl List {
     pub fn follow(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.wanted = Some(Wanted::Line {
             key: chat_key(id),
-            reveal: window.last_input_was_keyboard(),
+            reveal: self.shows_keyboard(window),
         });
         cx.notify();
+    }
+
+    /// Whether what takes the keyboard comes into view for it. Who pressed with the pointer sees the
+    /// list as it is under that, and assistive technology presses without having moved it there.
+    fn shows_keyboard(&self, window: &Window) -> bool {
+        let by_hand = window.is_a11y_active() && !self.is_pointed(window);
+        window.last_input_was_keyboard() || by_hand
     }
 }
 

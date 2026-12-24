@@ -229,7 +229,7 @@ impl RenderOnce for TimelineView {
         let (kept, own, colors) = (picked.clone(), report.clone(), look.clone());
         let ms = report.ms;
         let ribbon = canvas(
-            move |bounds, _, cx| kept.update(cx, |picked, _| picked.place = bounds),
+            move |bounds, window, cx| kept.update(cx, |picked, _| picked.lies(bounds, window)),
             move |bounds, _, window, _| {
                 let slices = own.timeline.as_ref().map(|timeline| &timeline.slices);
                 paint(
@@ -252,11 +252,14 @@ impl RenderOnce for TimelineView {
         );
         let points = {
             let report = report.clone();
-            move |picked: &Entity<Picked<Moment>>, position: Point<Pixels>, cx: &mut App| {
+            move |picked: &Entity<Picked<Moment>>,
+                  position: Point<Pixels>,
+                  window: &Window,
+                  cx: &mut App| {
                 let Some(timeline) = &report.timeline else {
                     return;
                 };
-                let place = picked.read(cx).place;
+                let place = picked.read(cx).place(window);
                 let at = moment_at(position.x, place, &timeline.slices, report.ms);
                 pick(picked, at, cx);
             }
@@ -269,9 +272,9 @@ impl RenderOnce for TimelineView {
             .aria_label("What the reply waited on, in order")
             .relative()
             .h(HIGH)
-            .on_mouse_move(move |event, _, cx| moves(&moved, event.position, cx))
-            .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                presses(&pressed, event.position, cx);
+            .on_mouse_move(move |event, window, cx| moves(&moved, event.position, window, cx))
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                presses(&pressed, event.position, window, cx);
             })
             .child(leaves(&picked))
             .child(ribbon.absolute().inset_0());

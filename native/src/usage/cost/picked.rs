@@ -1,14 +1,14 @@
 //! What the pointer or the keyboard is on in one of the report's charts: a column, or an hour. It
 //! stays with the keyboard until that goes elsewhere, and with the pointer until it leaves the chart.
 use gpui_kit::{
-    App, Bounds, DispatchPhase, ElementId, Entity, HitboxBehavior, IntoElement, MouseMoveEvent,
-    Pixels, Styled, Window, canvas,
+    App, Bounds, DispatchPhase, ElementId, Entity, Hitbox, HitboxBehavior, IntoElement,
+    MouseMoveEvent, Pixels, Styled, Window, canvas,
 };
 
 pub struct Picked<T> {
     pub at: Option<T>,
-    /// Where what can be picked lies, as it was last drawn.
-    pub place: Bounds<Pixels>,
+    /// What can be picked, which moves with the page as it scrolls (`ui::sliding`).
+    place: Option<Hitbox>,
     focused: bool,
     /// The pointer is over the chart.
     over: bool,
@@ -18,7 +18,7 @@ impl<T> Default for Picked<T> {
     fn default() -> Self {
         Self {
             at: None,
-            place: Bounds::default(),
+            place: None,
             focused: false,
             over: false,
         }
@@ -36,6 +36,17 @@ impl<T: Copy + PartialEq + 'static> Picked<T> {
             picked.focused = focused;
         });
         picked
+    }
+
+    /// What can be picked lies at `bounds`, as its element is laid out.
+    pub fn lies(&mut self, bounds: Bounds<Pixels>, window: &mut Window) {
+        self.place = Some(window.insert_hitbox(bounds, HitboxBehavior::Normal));
+    }
+
+    /// Where that is now.
+    pub fn place(&self, window: &Window) -> Bounds<Pixels> {
+        let place = self.place.as_ref();
+        place.map_or(Bounds::default(), |place| place.current_bounds(window))
     }
 }
 

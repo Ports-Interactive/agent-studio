@@ -10,7 +10,7 @@ use crate::{
     shell::Shell,
     testing::{place, settle, shapes, stage},
     ui::{
-        self, Button, Measures, drawn, icon, kept, measured, scroll_box, sliding,
+        self, Button, Measures, TITLE_BAR, drawn, icon, kept, measured, scroll_box, sliding,
         spinner,
     },
 };
@@ -195,6 +195,81 @@ fn what_is_read_aloud_is_drawn_where_it_shows(cx: &mut TestAppContext) {
     settle(cx);
     let in_sight = draws(cx);
     assert!(in_sight * 3 < whole * 2, "{in_sight} of {whole}");
+}
+
+/// The pointer picks what lies under it in a chart that moved with its page, and what tells of that
+/// stays within what scrolls.
+#[gpui_kit::test]
+fn a_chart_that_slid_is_picked_where_it_lies(cx: &mut TestAppContext) {
+    let full = concat!(env!("CARGO_MANIFEST_DIR"), "/pictures/workspaces/full.json");
+    let full = std::fs::read_to_string(full)
+        .unwrap()
+        .replace("$version", VERSION);
+    let (_, cx) = over(serde_json::from_str(&full).unwrap(), Place::Costs, cx);
+    frames(cx);
+    let hours = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.debug_bounds().get("week").copied())
+            .expect("the hours of the week show")
+    };
+    // Turns the page until the hours lie so far from its top, without its coming to rest.
+    let shifts = |to: f32, cx: &mut VisualTestContext| {
+        let by = hours(cx).top().as_f32() - to;
+        cx.simulate_event(ScrollEvent {
+            position: point(px(256.), px(280.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
+            ..ScrollEvent::default()
+        });
+        cx.run_until_parked();
+    };
+    // Points at the same hour wherever the page is, and answers what is told of it.
+    let told = |cx: &mut VisualTestContext| {
+        let hours = hours(cx);
+        let at = hours.origin + point(hours.size.width * 0.5, px(4.));
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, _| {
+            let texts = window.drawn_texts().into_iter();
+            texts
+                .map(|(text, _)| text)
+                .find(|text| text.starts_with("Monday, "))
+        })
+    };
+    // A short window, which can bring them to its top.
+    cx.simulate_resize(size(px(1380.), px(300.)));
+    settle(cx);
+    frames(cx);
+    shifts(200., cx);
+    frames(cx);
+    let first = told(cx);
+    assert!(first.is_some());
+    cx.simulate_mouse_move(point(px(256.), px(280.)), None, Modifiers::default());
+    frames(cx);
+    shifts(150., cx);
+    assert_eq!(told(cx), first, "the page moved, and the hour with it");
+    // It goes on under the pointer, until the hour lies over the window's title.
+    let card = cx.update(|window, _| window.debug_bounds()["shown Costs"].top() + px(TITLE_BAR));
+    shifts(20., cx);
+    cx.update(|window, _| {
+        let tip = window.debug_bounds()["tip"];
+        let week = window.debug_bounds()["week"];
+        assert!(
+            tip.top() < card,
+            "the tip begins over the title: {tip:?} {card:?} {week:?}"
+        );
+        let top = card.as_f32() * window.scale_factor();
+        let quads = window.rendered_scene().quads.iter();
+        let over = quads.filter(|quad| {
+            let shows = quad.bounds.intersect(&quad.content_mask.bounds);
+            let within = quad.bounds.origin.y.as_f32()
+                >= tip.top().as_f32() * window.scale_factor() - 1.
+                && quad.bounds.origin.x.as_f32()
+                    >= tip.left().as_f32() * window.scale_factor() - 1.
+                && quad.bounds.right()
+                    <= tip.right().scale(window.scale_factor()) + gpui_kit::ScaledPixels::from(1.);
+            within && !shows.is_empty() && shows.origin.y.as_f32() < top - 1.
+        });
+        assert_eq!(over.count(), 0, "and is cut where the page is");
+    });
 }
 
 /// What an account's usage says draws that account anew, and none of the others beside it.

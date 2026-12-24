@@ -276,7 +276,7 @@ impl RenderOnce for HeatMap {
 
         let (kept, drawn, colors) = (picked.clone(), heat.clone(), look.clone());
         let hours = canvas(
-            move |bounds, _, cx| kept.update(cx, |picked, _| picked.place = bounds),
+            move |bounds, window, cx| kept.update(cx, |picked, _| picked.lies(bounds, window)),
             move |bounds, _, window, _| {
                 let mut chosen = None;
                 for (day, hours) in drawn.cells.iter().enumerate() {
@@ -303,8 +303,11 @@ impl RenderOnce for HeatMap {
         );
         let hours = hours.absolute().top_0().bottom_0().left(gutter).w(width);
 
-        let points = move |picked: &Entity<Picked<Hour>>, position: Point<Pixels>, cx: &mut App| {
-            let from = picked.read(cx).place.origin;
+        let points = move |picked: &Entity<Picked<Hour>>,
+                           position: Point<Pixels>,
+                           window: &Window,
+                           cx: &mut App| {
+            let from = picked.read(cx).place(window).origin;
             if let Some(at) = grid.at(position - from) {
                 pick(picked, Some(at), cx);
             }
@@ -324,9 +327,9 @@ impl RenderOnce for HeatMap {
             .mt(px(4.))
             .h(grid.deep())
             .rounded(look.radius_sm)
-            .on_mouse_move(move |event, _, cx| points(&moved, event.position, cx))
-            .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                points(&pressed, event.position, cx);
+            .on_mouse_move(move |event, window, cx| points(&moved, event.position, window, cx))
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                points(&pressed, event.position, window, cx);
             })
             .on_key_down(move |event: &KeyDownEvent, _, cx| {
                 let key = event.keystroke.key.as_str();

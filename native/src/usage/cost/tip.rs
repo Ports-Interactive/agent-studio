@@ -8,7 +8,7 @@ use crate::{
     usage::figures::{Figures, middling, widest},
 };
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
+    AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId,
     InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Point, SharedString, Style,
     Styled, Window, div, point, px, size,
 };
@@ -182,8 +182,9 @@ impl Element for Over {
         // It ends with the chart, so it never lies further down than the page goes.
         let down = depth.map_or(at.y, |depth| at.y.min(depth - laid_out.height));
         let origin = chart.origin + point(beside(at.x, laid_out.width, room), down);
-        let mask = window.content_mask();
-        window.defer_draw(drawn, origin, LAYER, Some(mask));
+        // What it lies in may be drawn whole, beyond what scrolls (`ui::sliding`).
+        let bounds = window.sight();
+        window.defer_draw(drawn, origin, LAYER, Some(ContentMask { bounds }));
     }
 
     fn paint(

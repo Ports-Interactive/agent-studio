@@ -446,11 +446,11 @@ impl RenderOnce for Columns {
 
         let kept = picked.clone();
         let plot = canvas(
-            move |bounds, _, cx| {
+            move |bounds, window, cx| {
                 let mut plot = bounds;
                 plot.origin.y += head;
                 plot.size.height -= head;
-                kept.update(cx, |picked, _| picked.place = plot);
+                kept.update(cx, |picked, _| picked.lies(plot, window));
                 plot
             },
             move |_, plot, window, _| drawn.paint(plot, window),
@@ -471,11 +471,13 @@ impl RenderOnce for Columns {
             .mr(end)
             .children(names);
 
-        let points =
-            move |picked: &Entity<Picked<usize>>, position: Point<Pixels>, cx: &mut App| {
-                let at = column_at(position.x, picked.read(cx).place, count);
-                pick(picked, at, cx);
-            };
+        let points = move |picked: &Entity<Picked<usize>>,
+                           position: Point<Pixels>,
+                           window: &Window,
+                           cx: &mut App| {
+            let at = column_at(position.x, picked.read(cx).place(window), count);
+            pick(picked, at, cx);
+        };
         let (moved, pressed, keyed) = (picked.clone(), picked.clone(), picked.clone());
         let chart = div()
             .id(id)
@@ -489,9 +491,9 @@ impl RenderOnce for Columns {
             .aria_value(told)
             .relative()
             .rounded(look.radius_sm)
-            .on_mouse_move(move |event, _, cx| points(&moved, event.position, cx))
-            .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                points(&pressed, event.position, cx);
+            .on_mouse_move(move |event, window, cx| points(&moved, event.position, window, cx))
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                points(&pressed, event.position, window, cx);
             })
             .on_key_down(move |event: &KeyDownEvent, _, cx| {
                 let key = event.keystroke.key.as_str();

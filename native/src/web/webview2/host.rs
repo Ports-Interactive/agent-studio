@@ -471,9 +471,6 @@ impl Host {
             webview.Navigate(&HSTRING::from(address))?;
         }
         self.note_place("made, ");
-        if let Some(reason) = self.focus.take() {
-            self.move_focus(reason);
-        }
         Ok(())
     }
 
@@ -975,6 +972,14 @@ impl Host {
         }
         // SAFETY: a plain number.
         self.with(|made| unsafe { made.controller.MoveFocus(reason) });
+    }
+
+    /// Takes the keyboard it was given before it existed. The page says so, once it is sure that nothing
+    /// else in the window was given it since.
+    pub fn take_keyboard(&self) {
+        if let Some(reason) = self.focus.take() {
+            self.move_focus(reason);
+        }
     }
 
     pub fn picture(&self, taken: Taken) {

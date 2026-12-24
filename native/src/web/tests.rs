@@ -402,7 +402,17 @@ fn a_view_waits_for_the_page_that_opens_next(cx: &mut TestAppContext) {
     cx.executor().advance_clock(Duration::from_secs(200));
     settle(cx);
     assert_eq!(waits(&browsing), 1);
+    // One that is soon seen again finds it there, and one nobody sees for long gives it back.
     cx.update(|_, cx| wait_in(None, cx));
+    cx.executor().advance_clock(Duration::from_secs(50));
+    settle(cx);
+    assert_eq!(waits(&browsing), 1);
+    cx.update(|window, cx| wait_in(Some(window.window_handle()), cx));
+    cx.executor().advance_clock(Duration::from_secs(50));
+    settle(cx);
+    assert_eq!(waits(&browsing), 1);
+    cx.update(|_, cx| wait_in(None, cx));
+    cx.executor().advance_clock(Duration::from_secs(61));
     settle(cx);
     assert_eq!(waits(&browsing), 0);
 }
@@ -485,12 +495,12 @@ fn a_press_on_what_stands_for_a_page_is_the_pages(cx: &mut TestAppContext) {
         cx.simulate_click(origin + point(px(30.), px(down)), Modifiers::default());
         cx.run_until_parked();
     };
+    // The visual below the video shows nothing to press yet.
+    press(250., cx);
     // Whoever presses a video that still comes asks it to play.
     press(150., cx);
     let first = browsing.of("A video");
     assert_eq!(first.pressed.get(), None, "it is not there yet");
-    // The visual below it showed nothing to press.
-    press(250., cx);
     browsing.load(cx);
     assert_eq!(first.pressed.take(), Some(point(px(30.), px(150.))));
     let below = browsing.of("visual 1");
@@ -528,6 +538,180 @@ fn a_press_on_what_stands_for_a_page_is_the_pages(cx: &mut TestAppContext) {
     cx.executor().advance_clock(Duration::from_secs(6));
     browsing.load(cx);
     assert_eq!(browsing.of("visual 1").pressed.get(), None);
+}
+
+/// A video that still comes, above visuals, and its reader's press on it.
+struct Pressed<'a> {
+    browsing: Browsing,
+    chat: Rc<RefCell<Chat>>,
+    view: Entity<Stage>,
+    cx: &'a mut VisualTestContext,
+}
+
+impl Pressed<'_> {
+    fn page(&self) -> Entity<WebPage> {
+        self.chat.borrow().pages[0].clone()
+    }
+
+    /// Whether the page of the video has the keyboard.
+    fn has_keyboard(&mut self) -> bool {
+        let page = self.page();
+        self.cx
+            .update(|window, cx| page.read(cx).has_focus(window, cx))
+    }
+
+    /// The video is there: whether it was pressed, and whether it was told to play.
+    fn comes(&mut self) -> (bool, bool) {
+        let video = self.browsing.of("A video");
+        video.load(self.cx);
+        settle(self.cx);
+        (
+            video.pressed.take().is_some(),
+            !video.heard("playing").is_empty(),
+        )
+    }
+}
+
+fn pressed(cx: &mut TestAppContext) -> Pressed<'_> {
+    let content = |at: usize| match at {
+        0 => Content::Video {
+            name: "A video".into(),
+            url: "http://studio-file.localhost/run/0/tool".into(),
+            time: 0.,
+        },
+        at => visual(at),
+    };
+    let (browsing, chat, view, cx) = chat(20, content, cx);
+    let origin = chat.borrow().pages[0].read_with(cx, |page, _| page.lies.get().origin);
+    cx.simulate_click(origin + point(px(30.), px(60.)), Modifiers::default());
+    settle_briefly(cx);
+    Pressed {
+        browsing,
+        chat,
+        view,
+        cx,
+    }
+}
+
+#[gpui_kit::test]
+fn the_keyboard_goes_with_a_press_and_not_once_the_page_comes(cx: &mut TestAppContext) {
+    let mut video = pressed(cx);
+    assert!(video.has_keyboard(), "as a press on a page moves it");
+    // A look elsewhere and a turn of the wheel leave the press what it is.
+    video
+        .cx
+        .simulate_mouse_move(point(px(5.), px(5.)), None, Modifiers::default());
+    let (chat, view) = (video.chat.clone(), video.view.clone());
+    change(&chat, &view, video.cx, |chat| {
+        chat.scroll.set_offset(point(px(0.), px(-40.)));
+    });
+    assert_eq!(video.comes(), (true, false));
+    assert!(video.has_keyboard());
+}
+
+#[gpui_kit::test]
+fn a_press_elsewhere_keeps_the_keyboard_and_the_video_plays(cx: &mut TestAppContext) {
+    let mut video = pressed(cx);
+    crate::testing::click("before", video.cx);
+    assert!(!video.has_keyboard());
+    // A press on its page would bring the keyboard along.
+    assert_eq!(video.comes(), (false, true));
+    assert!(!video.has_keyboard());
+}
+
+#[gpui_kit::test]
+fn a_press_where_nothing_takes_the_keyboard_counts_as_well(cx: &mut TestAppContext) {
+    let mut video = pressed(cx);
+    let nowhere = point(px(400.), px(690.));
+    video.cx.simulate_click(nowhere, Modifiers::default());
+    assert_eq!(video.comes(), (false, true));
+}
+
+#[gpui_kit::test]
+fn a_key_that_leads_on_keeps_the_keyboard_and_the_video_plays(cx: &mut TestAppContext) {
+    let mut video = pressed(cx);
+    keys("tab", video.cx);
+    let next = video.chat.borrow().pages[1].clone();
+    let led =
+        |cx: &mut VisualTestContext| cx.update(|window, cx| next.read(cx).has_focus(window, cx));
+    assert!(led(video.cx), "Tab goes on to the page below");
+    assert_eq!(video.comes(), (false, true));
+    assert!(led(video.cx));
+}
+
+#[gpui_kit::test]
+fn what_takes_the_keyboard_by_itself_keeps_it(cx: &mut TestAppContext) {
+    let mut video = pressed(cx);
+    let elsewhere = video.cx.update(|window, cx| {
+        let elsewhere = cx.focus_handle();
+        elsewhere.focus(window, cx);
+        elsewhere
+    });
+    assert_eq!(video.comes(), (false, true));
+    let kept = video.cx.update(|window, _| elsewhere.is_focused(window));
+    assert!(kept || !video.has_keyboard());
+}
+
+#[gpui_kit::test]
+fn a_dialog_over_it_ends_the_press(cx: &mut TestAppContext) {
+    let mut video = pressed(cx);
+    let (chat, view) = (video.chat.clone(), video.view.clone());
+    change(&chat, &view, video.cx, |chat| chat.dialog = true);
+    assert_eq!(video.comes(), (false, false));
+    assert!(!video.has_keyboard(), "the dialog keeps it");
+    // Nor does it play as the dialog closes, long after.
+    change(&chat, &view, video.cx, |chat| chat.dialog = false);
+    assert_eq!(video.comes(), (false, false));
+}
+
+#[gpui_kit::test]
+fn another_place_ends_the_press(cx: &mut TestAppContext) {
+    let mut video = pressed(cx);
+    let (chat, view) = (video.chat.clone(), video.view.clone());
+    let page = video.page();
+    change(&chat, &view, video.cx, |chat| {
+        chat.pages.remove(0);
+    });
+    let shown = video.browsing.of("A video");
+    shown.load(video.cx);
+    change(&chat, &view, video.cx, |chat| chat.pages.insert(0, page));
+    assert_eq!(video.comes(), (false, false));
+}
+
+#[gpui_kit::test]
+fn a_window_that_hides_in_the_tray_ends_the_press(cx: &mut TestAppContext) {
+    let mut video = pressed(cx);
+    video.cx.update(|_, cx| wait_in(None, cx));
+    assert_eq!(video.comes(), (false, false));
+}
+
+#[gpui_kit::test]
+fn a_page_left_for_something_else_is_not_pressed_late(cx: &mut TestAppContext) {
+    let (browsing, chat, view, cx) = chat(20, visual, cx);
+    browsing.load(cx);
+    for at in [3, 6, 9, 12] {
+        scroll_to(at, &chat, &view, cx);
+        browsing.load(cx);
+    }
+    let press_still = |cx: &mut VisualTestContext| {
+        chat.borrow().scroll.set_offset(point(px(0.), px(0.)));
+        view.update(cx, |_, cx| cx.notify());
+        settle_briefly(cx);
+        let page = chat.borrow().pages[0].clone();
+        assert_eq!(phase(&page, cx), Phase::Closed, "it has only its picture");
+        let origin = page.read_with(cx, |page, _| page.lies.get().origin);
+        cx.simulate_click(origin + point(px(30.), px(60.)), Modifiers::default());
+        settle_briefly(cx);
+        page
+    };
+    let page = press_still(cx);
+    crate::testing::click("before", cx);
+    let shown = browsing.of("visual 0");
+    shown.load(cx);
+    assert_eq!(shown.pressed.take(), None, "it does nothing by itself");
+    assert_eq!(phase(&page, cx), Phase::Shown);
+    let in_page = cx.update(|window, cx| page.read(cx).has_focus(window, cx));
+    assert!(!in_page);
 }
 
 #[gpui_kit::test]

@@ -13,9 +13,9 @@ use crate::{
 };
 use futures::{StreamExt, channel::mpsc};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, Hsla, NativeView, Pixels, Point, Rgba, SharedString, Size, Subscription, Task,
-    Window, px,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Entity, EventEmitter,
+    FocusHandle, Focusable, Hsla, NativeView, Pixels, Point, Rgba, SharedString, Size,
+    Subscription, Task, WeakEntity, Window, px,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -213,9 +213,8 @@ pub struct WebPage {
     pub(super) lies: Cell<Bounds<Pixels>>,
     /// When it last came on screen or left it, or its reader came near it.
     seen: Instant,
-    /// Where from its corner the reader pressed what stands for it, and when: the press goes on to the
-    /// page once that is there.
-    pressed: Option<(Point<Pixels>, Instant)>,
+    /// The reader's press on what stands for it, which goes on to the page once that is there.
+    pressed: Option<Pressed>,
     /// The reader worked in it, so that it has a state to lose.
     touched: bool,
     /// It plays a video or a sound, which goes on out of sight.
@@ -229,6 +228,15 @@ pub struct WebPage {
     scale: f32,
     settling: Option<Task<()>>,
     hearing: Option<Task<()>>,
+}
+
+/// A press on what stands for a page.
+struct Pressed {
+    /// Where, from the page's corner.
+    at: Point<Pixels>,
+    when: Instant,
+    /// The reader pressed something else since.
+    left: bool,
 }
 
 impl EventEmitter<PageEvent> for WebPage {}
@@ -515,10 +523,56 @@ impl WebPage {
     /// The reader pressed what stands for it, `at` from its corner. The press is the page's, once that
     /// is there, which it hurries.
     pub(super) fn press(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        self.pressed = Some((at, cx.background_executor().now()));
+        self.pressed = Some(Pressed {
+            at,
+            when: cx.background_executor().now(),
+            left: false,
+        });
         if self.live.is_none() && self.on_screen {
             self.settling = None;
             self.open(window, cx);
+        }
+        // The keyboard goes with the press, as in a browser, and never after it: once the page is there
+        // its reader may have it elsewhere.
+        self.focus(window, cx);
+        cx.notify();
+    }
+
+    /// A press waits for its page.
+    pub(super) fn is_pressed(&self) -> bool {
+        self.pressed.is_some()
+    }
+
+    /// The reader pressed something else in the window.
+    pub(super) fn press_elsewhere(&mut self) {
+        if let Some(pressed) = &mut self.pressed {
+            pressed.left = true;
+        }
+    }
+
+    /// Nothing comes of a press any more.
+    pub(super) fn forget_press(&mut self) {
+        self.pressed = None;
+    }
+
+    /// Does what was pressed, now that the page is there. A reader who went on to something else, by
+    /// another press or with the keyboard, keeps that: pressing the page would bring the keyboard back to
+    /// it. A video they asked for plays all the same, and any other page is left alone. What a dialog
+    /// covers by now takes no press at all.
+    fn take_press(&mut self, window: &Window, cx: &App) {
+        let now = cx.background_executor().now();
+        let Some(Pressed { at, when, left }) = self.pressed.take() else {
+            return;
+        };
+        if now.saturating_duration_since(when) >= PRESSED || self.is_blurred(window) {
+            return;
+        }
+        if !left && self.has_focus(window, cx) {
+            if let Some(live) = &self.live {
+                live.press(at);
+            }
+        } else if matches!(self.source, Source::App(Content::Video { .. })) {
+            self.send(&json!({ "type": "playing", "playing": true }));
         }
     }
 
@@ -589,12 +643,14 @@ impl WebPage {
                 self.live = Some(live);
                 self.window = Some(window.window_handle());
                 self.phase = Phase::Opening;
-                self.hearing = Some(cx.spawn_in(window, async move |page, cx| {
+                let here = window.window_handle();
+                self.hearing = Some(cx.spawn(async move |page, cx| {
                     while let Some(told) = heard.next().await {
-                        let heard = page.update_in(cx, |page, window, cx| {
-                            page.hear(told, window, cx);
-                        });
-                        if heard.is_err() {
+                        let hears =
+                            |page: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                                page.hear(told, window, cx);
+                            };
+                        if Self::update_at(&page, here, cx, hears).is_err() {
                             break;
                         }
                     }
@@ -604,6 +660,19 @@ impl WebPage {
         }
         Pool::balance(cx);
         cx.notify();
+    }
+
+    /// Changes `page`, whose view is in `window`. GPUI knows the window of what it drew alone, and a page
+    /// may be ready before it was ever drawn.
+    fn update_at(
+        page: &WeakEntity<Self>,
+        window: AnyWindowHandle,
+        cx: &mut AsyncApp,
+        change: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>),
+    ) -> anyhow::Result<()> {
+        window.update(cx, |_, window, cx| {
+            page.update(cx, |page, cx| change(page, window, cx))
+        })?
     }
 
     /// Hands the live view on to the next page that opens.
@@ -641,7 +710,10 @@ impl WebPage {
 
     fn hear(&mut self, told: Told, window: &mut Window, cx: &mut Context<Self>) {
         match told {
-            Told::Ready => self.show_content(cx),
+            Told::Ready => {
+                self.keep_keyboard(window, cx);
+                self.show_content(cx);
+            }
             Told::Shown => {
                 self.phase = Phase::Shown;
                 if !self.covered {
@@ -652,14 +724,8 @@ impl WebPage {
                     // It got ready beside the view, or left it as it opened.
                     self.rest(window, cx);
                 }
-                let now = cx.background_executor().now();
-                if let Some((at, then)) = self.pressed.take()
-                    && now.saturating_duration_since(then) < PRESSED
-                    && let Some(live) = self.live.clone()
-                {
-                    self.focus(window, cx);
-                    live.press(at);
-                }
+                self.keep_keyboard(window, cx);
+                self.take_press(window, cx);
                 cx.notify();
             }
             Told::Failed(reason) => self.fail(reason, cx),
@@ -843,7 +909,8 @@ impl WebPage {
         self.pictured = true;
         let sizes_itself = self.source.sizes_itself();
         let rows = sizes_itself.then(|| (self.height().as_f32() * self.scale).round() as u32);
-        cx.spawn_in(window, async move |page, cx| {
+        let here = window.window_handle();
+        cx.spawn(async move |page, cx| {
             let file = taken.await.ok().flatten().map(Arc::new);
             // The view can serve another page from here on.
             let _ = page.update(cx, |page, cx| {
@@ -864,7 +931,7 @@ impl WebPage {
                 }
                 None => None,
             };
-            let _ = page.update_in(cx, |page, window, cx| {
+            let _ = Self::update_at(&page, here, cx, |page, window, cx| {
                 if let Some(still) = still {
                     page.let_go_of_still(cx);
                     page.still = Some(still);
@@ -904,6 +971,14 @@ impl WebPage {
     pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
         let view = self.view.as_ref();
         view.is_some_and(|view| view.focus_handle(cx).is_focused(window))
+    }
+
+    /// Gives the keyboard to a view that was not made yet as the window moved it there, unless its reader
+    /// has it elsewhere by now.
+    fn keep_keyboard(&self, window: &Window, cx: &App) {
+        if let Some(live) = self.live.as_ref().filter(|_| self.has_focus(window, cx)) {
+            live.take_keyboard();
+        }
     }
 
     /// Moves the keyboard into it.

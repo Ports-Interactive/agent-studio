@@ -58,7 +58,7 @@ pub fn init(client: Option<Client>, cx: &mut App) {
 }
 
 /// A page that opens from now on finds a view of `window` waiting for it, and the browser with that:
-/// it takes a second to start. None does while the window is seen by nobody.
+/// it takes a second to start. None does for long once the window is seen by nobody.
 pub fn wait_in(window: Option<AnyWindowHandle>, cx: &mut App) {
     Pool::wait_in(window, cx);
 }

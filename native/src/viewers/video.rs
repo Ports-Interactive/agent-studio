@@ -122,8 +122,23 @@ impl Video {
             }
         })
         .detach();
-        cx.observe(&page, |_, _, cx| cx.notify()).detach();
+        cx.observe(&page, |video, _, cx| {
+            video.play_wanted(cx);
+            cx.notify();
+        })
+        .detach();
         self.page = Some(page);
+    }
+
+    /// Plays what the reader asked for before it was there, unless they are out of its sight by now: it
+    /// then does as they come back.
+    fn play_wanted(&mut self, cx: &mut Context<Self>) {
+        let page = self.page.as_ref().map(|page| page.read(cx));
+        let shows = page.is_some_and(|page| page.is_on_screen() && *page.phase() == Phase::Shown);
+        if self.wanted && shows {
+            self.wanted = false;
+            self.send(json!({ "type": "playing", "playing": true }), cx);
+        }
     }
 
     fn hear(&mut self, said: &Value, cx: &mut Context<Self>) {
@@ -137,9 +152,7 @@ impl Video {
         self.playing = said["playing"] == true;
         let error = said["error"].as_str();
         self.error = error.map(|error| error.to_owned().into());
-        if std::mem::take(&mut self.wanted) {
-            self.send(json!({ "type": "playing", "playing": true }), cx);
-        }
+        self.play_wanted(cx);
         cx.notify();
     }
 

@@ -186,6 +186,30 @@ fn a_video_of_another_computer_is_read_once_the_reader_asks_for_it(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn a_video_that_comes_out_of_sight_waits_for_its_reader(cx: &mut TestAppContext) {
+    let (staged, browsing, cx) = show(far("clip.mov", "video/quicktime"), cx);
+    staged.answers("ask_computer", |_| {
+        Ok(json!({ "mediaType": "video/quicktime", "data": "AAAA", "bytes": 3 }))
+    });
+    // The same file, in a chat its reader scrolled on in: it gets ready beside the view.
+    let video = cx.update(|_, cx| {
+        let shown = shelf::all::<video::Video>(cx).pop().unwrap();
+        let kept = shown.read(cx).kept.clone();
+        cx.new(|_| video::Video::new(kept))
+    });
+    video.update(cx, |video, cx| video.play(cx));
+    settle(cx);
+    cx.update(|window, cx| {
+        assert!(video.update(cx, |video, cx| video.get_ready(window, cx)));
+    });
+    let page = browsing.of("clip.mov");
+    page.load(cx);
+    let stands = json!({ "type": "media", "time": 0, "length": 9, "playing": false });
+    page.say(Told::Said(stands), cx);
+    assert!(page.heard("playing").is_empty(), "nobody sees it");
+}
+
+#[gpui_kit::test]
 fn a_model_that_cannot_come_whole_is_turned_through_its_pictures(cx: &mut TestAppContext) {
     let views = |staged: &Staged| {
         staged.answers("ask_computer", |asked| match asked["method"].as_str() {

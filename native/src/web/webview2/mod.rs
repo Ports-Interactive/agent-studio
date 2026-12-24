@@ -326,6 +326,10 @@ impl Live for Page {
         });
     }
 
+    fn take_keyboard(&self) {
+        self.front.ask(Host::take_keyboard);
+    }
+
     fn load_again(&self) {
         self.front.ask(Host::load_again);
     }

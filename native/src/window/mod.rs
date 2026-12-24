@@ -449,6 +449,9 @@ pub fn say(cx: &mut App) -> Option<Said> {
         asked: visible,
         drawn: mark,
     };
+    if visible != asked {
+        web::wait_in(visible.then(|| window.into()), cx);
+    }
     let rounds = cx.model().rounds.clone();
     rounds.update(cx, |rounds, _| rounds.sees(visible));
     Some(Said {

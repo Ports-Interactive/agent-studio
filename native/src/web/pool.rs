@@ -118,16 +118,22 @@ impl Pool {
         (!first.read(cx).touched()).then(|| first.clone())
     }
 
-    /// A view waits in `window` for whatever page opens next, from when that has settled and for as
-    /// long as somebody sees it.
+    /// A view waits in `window` for whatever page opens next, from when that has settled and until
+    /// nobody has seen it for a while: with nothing else in the browser that ends too, and gives its
+    /// memory back. What was pressed in a window that is gone from sight does nothing any more.
     pub(super) fn wait_in(window: Option<AnyWindowHandle>, cx: &mut App) {
-        let pool = cx.global_mut::<Self>();
-        pool.window = window;
-        if window.is_none() {
-            pool.readies = None;
-            pool.spare.clear();
+        cx.global_mut::<Self>().window = window;
+        if window.is_some() {
+            return Self::ready_soon(cx);
         }
-        Self::ready_soon(cx);
+        for page in Self::pages(cx) {
+            page.update(cx, |page, _| page.forget_press());
+        }
+        let leaves = cx.spawn(async move |cx| {
+            cx.background_executor().timer(WAITS).await;
+            cx.update(|cx| cx.global_mut::<Self>().spare.clear());
+        });
+        cx.global_mut::<Self>().readies = Some(leaves);
     }
 
     fn ready_soon(cx: &mut App) {

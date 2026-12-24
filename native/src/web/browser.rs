@@ -73,6 +73,8 @@ pub trait Live {
     fn picture(&self, taken: Taken);
     /// Moves the keyboard into it as Tab does, to its first element or its last.
     fn enter(&self, back: bool);
+    /// Takes the keyboard, which it was given before it was there to take it.
+    fn take_keyboard(&self) {}
     /// Goes to its site's page again, as a browser's Reload does.
     fn load_again(&self) {}
 }

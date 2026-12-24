@@ -72,6 +72,7 @@ impl RenderOnce for WebView {
         let takes_presses = page.takes_presses();
         let corners = self.corners;
         let (shown, pressed) = (self.page.clone(), self.page.clone());
+        let waits = self.page.clone();
         div()
             .id(("web-page", self.page.entity_id()))
             .when_some(self.name, |this, name| {
@@ -97,7 +98,17 @@ impl RenderOnce for WebView {
                             });
                         }
                     },
-                    |_, _, _, _| {},
+                    move |_, _, window, cx| {
+                        if !waits.read(cx).is_pressed() {
+                            return;
+                        }
+                        window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+                            // One on the page itself comes after this, and counts anew.
+                            if phase.capture() {
+                                waits.update(cx, |page, _| page.press_elsewhere());
+                            }
+                        });
+                    },
                 )
                 .absolute()
                 .inset_0(),

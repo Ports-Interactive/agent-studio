@@ -5,6 +5,21 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [automatic updates](docs/UPDATES.md#publishing-a-release).
 
+## 2.0.1 - 2026-12-24
+
+The second beta of 2.0, for Windows alone.
+
+### Fixed
+
+- Chats begun in 1.x go on where they were. 2.0.0 refused every message in them, saying that the
+  chat belongs to a different account, computer or folder, and workflows that go on with an earlier
+  chat failed the same way. Undo edits works again on their replies as well
+- A message that failed before the agent got it reaches the agent with your next one. Until now every
+  later message in that chat was refused
+- Codex's MCP servers keep their places in Model context, instead of changing them at each reading
+- An agent is no longer told that its account stopped sharing this computer's instructions when only
+  an MCP server changed
+
 ## 2.0.0 - 2026-12-24
 
 The first beta of 2.0, for Windows alone: the app draws its own window, where 1.x shows a web page

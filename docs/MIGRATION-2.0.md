@@ -230,9 +230,10 @@ stable release ([UPDATES.md](UPDATES.md#betas-of-20)). The first, 2.0.0, went ou
 Once every screen has passed and the user has worked in previews for a while: the full pipeline,
 then 2.0 replaces 1.x through the updater. 1.x stays downloadable and can still read the data.
 
-Before it: the macOS and Linux packages, whose window nobody has run, and the server for the VPS come
-back into this branch's workflow, and `systems` in `scripts/release.ts` says `all`. Until then a push of
-2.0 to `main` publishes nothing.
+Before it: the macOS and Linux packages, whose window nobody has run, come back into this branch's
+workflow, and `systems` in `scripts/release.ts` says `all`. Until then a push of 2.0 to `main`
+publishes nothing. The server the VPS runs is back since 2026-12-24, when the VPS began to follow the
+betas ([its channel](DEPLOYMENT.md#the-channel-a-server-follows)), so that the phone's Viewer is 2.0's.
 
 ## Later
 

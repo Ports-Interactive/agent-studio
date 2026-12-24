@@ -2,11 +2,12 @@ name: Desktop builds
 
 # Hosted runs only package and publish releases and run no tests; the local pipeline documented
 # in docs/DEVELOPMENT.md verifies every push. A push to beta publishes its version as a beta, a
-# pre-release that only copies on the Beta channel install. This is the workflow of 2.0, whose
-# native window (native/) has releases for Windows alone so far: they are betas, and a push of them
-# to main publishes nothing (scripts/release.ts, `systems`). 1.x's stable releases come from its own
-# workflow, which main holds. Run by hand on another branch, it builds what a beta would and checks
-# the signatures, and publishes and keeps nothing. See docs/UPDATES.md.
+# pre-release that only copies on the Beta channel install, and the VPS, which follows it. This is
+# the workflow of 2.0, whose native window (native/) has releases for Windows alone so far, beside
+# the server the VPS runs: they are betas, and a push of them to main publishes nothing
+# (scripts/release.ts, `systems`). 1.x's stable releases come from its own workflow, which main
+# holds. Run by hand on another branch, it builds what a beta would and checks the signatures, and
+# publishes and keeps nothing. See docs/UPDATES.md.
 on:
   push:
     branches: [main, beta]
@@ -78,7 +79,7 @@ jobs:
         run: node scripts/native-package.mjs --bundles nsis,msi
       - name: Verify signatures
         shell: bash
-        run: node scripts/release.ts assets --input native/target/release/bundle --output checked --repo "$GITHUB_REPOSITORY"
+        run: node scripts/release.ts assets --only nsis,msi --input native/target/release/bundle --output checked --repo "$GITHUB_REPOSITORY"
       - name: Upload installers
         if: needs.plan.outputs.action == 'publish'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -93,12 +94,55 @@ jobs:
           retention-days: 30
           compression-level: 0
 
+  server:
+    name: Build the VPS's server
+    # The server built without a webview (src-tauri/server), which the VPS runs as its host. It
+    # builds the relay and the Viewer itself, from this commit. See docs/DEPLOYMENT.md.
+    needs: [plan]
+    if: needs.plan.outputs.action == 'publish' || needs.plan.outputs.action == 'try'
+    timeout-minutes: 90
+    # An older glibc than any server the updater supports runs on.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+        with:
+          workspaces: src-tauri -> target
+          cache-on-failure: true
+      - run: npm ci
+      - name: Build and sign the server
+        env:
+          # Signed for its version, as the packages are: the VPS accepts nothing else.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          cargo build --manifest-path src-tauri/Cargo.toml --release --locked -p agent-studio-server
+          install -D src-tauri/target/release/agent-studio-server server/agent-studio-server
+          npm run tauri -- signer sign --app-version "$(node scripts/release.ts version)" server/agent-studio-server
+      - name: Verify the signature
+        run: node scripts/release.ts assets --only server --input server --output checked --repo "$GITHUB_REPOSITORY"
+      - name: Upload the server
+        if: needs.plan.outputs.action == 'publish'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: agent-studio-x86_64-unknown-linux-gnu-${{ github.sha }}
+          path: |
+            server/agent-studio-server
+            server/agent-studio-server.sig
+          if-no-files-found: error
+          retention-days: 30
+
   release:
     name: Publish release
-    # Publish only after the build succeeds. The production VPS installs each stable release by
-    # itself, and never a beta; see docs/DEPLOYMENT.md.
-    needs: [plan, build]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.action != 'try' && needs.build.result != 'failure' }}
+    # Publish only after both builds succeed. The production VPS then installs it by itself; see
+    # docs/DEPLOYMENT.md.
+    needs: [plan, build, server]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.action != 'try' && needs.build.result != 'failure' && needs.server.result != 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

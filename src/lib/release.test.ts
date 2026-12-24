@@ -283,7 +283,8 @@ describe('updater signatures', () => {
   it('stages the Windows packages alone for a version of 2.0', () => {
     const [input, output] = [directory(), directory()];
     const { key, signData } = signer();
-    for (const name of ['Agent Studio_2.0.0_x64-setup.exe', 'Agent Studio_2.0.0_x64_en-US.msi']) {
+    const installers = ['Agent Studio_2.0.0_x64-setup.exe', 'Agent Studio_2.0.0_x64_en-US.msi'];
+    for (const name of [...installers, 'agent-studio-server']) {
       const data = Buffer.from(`package ${name}`);
       writeFileSync(join(input, name), data);
       writeFileSync(
@@ -302,13 +303,26 @@ describe('updater signatures', () => {
       'windows-x86_64-msi',
       'windows-x86_64-nsis',
     ]);
-    expect(readdirSync(output).sort()).toEqual([
+    const windows = [
       'Agent-Studio_2.0.0_x64-setup.exe',
       'Agent-Studio_2.0.0_x64-setup.exe.sig',
       'Agent-Studio_2.0.0_x64_en-US.msi',
       'Agent-Studio_2.0.0_x64_en-US.msi.sig',
       'latest.json',
-    ]);
+    ];
+    const vps = ['Agent-Studio-Server_2.0.0_amd64', 'Agent-Studio-Server_2.0.0_amd64.sig'];
+    expect(readdirSync(output).sort()).toEqual([...vps, ...windows]);
+
+    // A job checks what it built, and a release needs all of it.
+    rmSync(output, { recursive: true });
+    rmSync(join(input, 'agent-studio-server'));
+    const beta = { ...options, systems: 'windows' as const };
+    stageAssets({ ...beta, only: ['nsis', 'msi'] });
+    expect(readdirSync(output).sort()).toEqual(windows);
+    expect(() => stageAssets(beta)).toThrow(/Expected one server package, found 0/);
+    expect(() => stageAssets({ ...beta, only: ['server'] })).toThrow(/Expected one server package/);
+    for (const only of [['deb'], ['nsis', 'windows'], []])
+      expect(() => stageAssets({ ...beta, only })).toThrow(/holds nsis, msi, server, not/);
   });
 });
 
@@ -410,12 +424,12 @@ describe('beta and stable releases', () => {
       action: 'none',
       reason: expect.stringContaining('not newer than 2.0.0'),
     });
-    // A version without packages for every system never becomes the stable release, which the Macs,
-    // the Linux copies and the VPS install too: neither built for it nor as the beta it is.
+    // A version without packages for every desktop never becomes the stable release, which the Macs
+    // and the Linux copies install too: neither built for it nor as the beta it is.
     for (const facts of [next, { ...next, version: '2.0.0', sameFiles: true }])
       expect(releasePlan({ ...facts, branch: 'main' })).toMatchObject({
         action: 'none',
-        reason: expect.stringContaining('packages for Windows alone'),
+        reason: expect.stringContaining('no packages for macOS and Linux desktops'),
       });
   });
 
@@ -436,10 +450,14 @@ describe('beta and stable releases', () => {
     expect(workflow.match(/runs-on: .*/g)).toEqual([
       'runs-on: ubuntu-latest',
       'runs-on: windows-latest',
+      'runs-on: ubuntu-22.04',
       'runs-on: ubuntu-latest',
     ]);
     expect(workflow).toContain('node scripts/native-package.mjs --bundles nsis,msi');
     expect(workflow).not.toContain('tauri -- build');
+    // The server the VPS runs, without which its host would stay on the release before.
+    expect(workflow).toContain('--release --locked -p agent-studio-server');
+    expect(workflow).toContain('needs: [plan, build, server]');
   });
 
   it('publishes nothing over a draft or from another branch', () => {

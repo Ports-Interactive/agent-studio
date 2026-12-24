@@ -9,8 +9,10 @@
 //                                                   from CHANGELOG.md, and every version's after
 //                                                   <x.y.z>, the stable release before it.
 //   node scripts/release.ts assets --input <dir> --output <dir> --repo <owner/name> [--notes <file>]
+//                                  [--only <kind,…>]
 //                                                   Verify built packages and stage release assets
-//                                                   with the updater's latest.json.
+//                                                   with the updater's latest.json: all of them, or
+//                                                   those one job built.
 //   node scripts/release.ts plan --repo <owner/name> --branch <main|beta> [--manual]
 //                                                   Decide what a push publishes: a beta, a stable
 //                                                   release or a promoted beta (uses gh). Run by
@@ -201,15 +203,15 @@ export function verifySignature(
 export const serverAsset = (version: string) => `Agent-Studio-Server_${version}_amd64`;
 
 type Kind = 'nsis' | 'msi' | 'appimage' | 'deb' | 'dmg' | 'app' | 'server';
-/** Which systems a release has packages for. */
+/** Which desktops a release has packages for. Each has the server the VPS runs. */
 export type Systems = 'all' | 'windows';
 /**
- * Which systems the releases of this tree have packages for: the workflow builds these, and a
+ * Which desktops the releases of this tree have packages for: the workflow builds these, and a
  * release holds nothing else. 2.0's native window was only used on Windows so far, so its releases
  * are betas for Windows, none of which becomes the stable release (docs/UPDATES.md, Betas of 2.0).
  */
 export const systems: Systems = 'windows';
-const onWindows = new Set<Kind>(['nsis', 'msi']);
+const forWindows = new Set<Kind>(['nsis', 'msi', 'server']);
 // Built package names and the updater manifest keys each one serves. A package with targets, or
 // marked signed, is published with its signature for its version.
 const kinds: {
@@ -294,7 +296,8 @@ function checkRepo(repo: string): void {
 /**
  * Finds each platform package under `input`, verifies updater signatures and their signed
  * version, and copies the release assets and latest.json into `output`. `systems` says which
- * packages have to be there: all of them, unless it names fewer.
+ * packages have to be there: all of them, unless it names fewer. A job that built some of them
+ * checks its own with `only`.
  */
 export function stageAssets(options: {
   input: string;
@@ -305,8 +308,9 @@ export function stageAssets(options: {
   notes: string;
   date?: Date;
   systems?: Systems;
+  only?: string[];
 }): Manifest {
-  const { input, output, repo, version, publicKey, systems = 'all' } = options;
+  const { input, output, repo, version, publicKey, systems = 'all', only } = options;
   checkRepo(repo);
   if (!validVersion(version)) throw new Error(`Invalid version ${version}.`);
   const found = files(input);
@@ -317,7 +321,10 @@ export function stageAssets(options: {
     platforms: {},
   };
   const staged: [string, string][] = [];
-  const expected = kinds.filter(({ kind }) => systems === 'all' || onWindows.has(kind));
+  const held = kinds.filter(({ kind }) => systems === 'all' || forWindows.has(kind));
+  const expected = only ? held.filter(({ kind }) => only.includes(kind)) : held;
+  if (only && (!only.length || expected.length !== only.length))
+    throw new Error(`A release holds ${held.map(({ kind }) => kind).join(', ')}, not ${only}.`);
   for (const { kind, pattern, asset, targets, signed: required } of expected) {
     const matches = found.filter((path) => pattern.test(basename(path)));
     if (matches.length !== 1)
@@ -412,8 +419,8 @@ const bump = 'Bump the version with npm run release:version -- patch to publish 
  * when `version` is already a beta and `sameFiles` says this commit holds its files, makes that
  * beta the stable release as it is, without building again. Versions only go up: a beta must be
  * newer than every release, and a stable release newer than the last stable one. A version whose
- * `systems` are not all is never the stable release, which updates every copy and the VPS. Run by
- * hand (`manual`) on another branch, its packages are built and checked, and nothing is published.
+ * `systems` are not all is never the stable release, which updates every copy. Run by hand
+ * (`manual`) on another branch, its packages are built and checked, and nothing is published.
  */
 export function releasePlan(facts: {
   branch: string;
@@ -435,7 +442,7 @@ export function releasePlan(facts: {
   if (branch === 'main' && systems !== 'all')
     return {
       action: 'none',
-      reason: `${version} has packages for Windows alone, so it can only be a beta: a stable release updates every copy and the VPS. Push it to beta.`,
+      reason: `${version} has no packages for macOS and Linux desktops, so it can only be a beta: a stable release updates every copy. Push it to beta.`,
     };
   if (existing?.draft)
     return { action: 'none', reason: `${tag} is a draft on GitHub. Publish or delete it first.` };
@@ -634,6 +641,7 @@ async function main(argv: string[]) {
         output: { type: 'string' },
         repo: { type: 'string' },
         notes: { type: 'string' },
+        only: { type: 'string' },
       },
     });
     if (!values.input || !values.output || !values.repo)
@@ -647,6 +655,7 @@ async function main(argv: string[]) {
       publicKey: config.plugins.updater.pubkey,
       notes: values.notes ? readFileSync(values.notes, 'utf8') : '',
       systems,
+      only: values.only?.split(','),
     });
     return console.log(`Staged ${Object.keys(manifest.platforms).length} updater targets.`);
   }

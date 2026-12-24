@@ -104,6 +104,22 @@ export function freshHome(folder) {
   return { home, data };
 }
 
+/**
+ * Removes the home of a check whose apps were ended, unless it is to be kept. The browser of an app
+ * holds its files a moment longer than the app is there, and what cannot be removed by then the next
+ * check begins by removing.
+ */
+export async function leaveHome(home) {
+  if (process.argv.includes('--keep')) return;
+  for (let turn = 0; turn < 40; turn++)
+    try {
+      return rmSync(home, { recursive: true, force: true });
+    } catch {
+      await sleep(250);
+    }
+  console.log(`note - something still holds ${home}`);
+}
+
 /** What the app may see of this computer: its own home, and no CLI, login or chat of the user's. */
 export function environment(home, more) {
   const env = {};

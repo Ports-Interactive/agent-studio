@@ -6,12 +6,13 @@
 //
 //   node scripts/native-window-smoke.mjs [--keep]   Builds first; --keep leaves the home and pictures.
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   build,
   freshHome,
   keepResult,
+  leaveHome,
   pass,
   running,
   seedChats,
@@ -160,10 +161,5 @@ try {
   pass('without the tray, closing the window ends the app');
 } finally {
   close();
-  if (!process.argv.includes('--keep'))
-    try {
-      rmSync(home, { recursive: true, force: true });
-    } catch {
-      // What still ends holds it a while. The next check begins by removing it.
-    }
+  await leaveHome(home);
 }

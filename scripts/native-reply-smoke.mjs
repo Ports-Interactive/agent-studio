@@ -10,13 +10,14 @@
 // is the check's own.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, rmSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
   build,
   emptyWorkspace,
   freshHome,
+  leaveHome,
   pass,
   stage,
   until,
@@ -134,5 +135,5 @@ try {
   pass('the window shows both answers');
 } finally {
   close();
-  if (!process.argv.includes('--keep')) rmSync(home, { recursive: true, force: true });
+  await leaveHome(home);
 }

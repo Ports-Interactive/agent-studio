@@ -8,14 +8,25 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { chromium } from '@playwright/test';
 
 if (process.platform !== 'win32') throw new Error('This check needs Windows.');
 process.env.NATIVE_QA ??= 'composer';
-const { build, freshHome, identifier, pass, running, seedChats, sleep, stage, until, windowOf } =
-  await import('./native-app.mjs');
+const {
+  build,
+  freshHome,
+  identifier,
+  leaveHome,
+  pass,
+  running,
+  seedChats,
+  sleep,
+  stage,
+  until,
+  windowOf,
+} = await import('./native-app.mjs');
 const { createRelay } = await import('../relay/server.ts');
 const { writePng } = await import('../native/pictures/png.mjs');
 const qa = resolve(import.meta.dirname, '../artifacts/native-drafts-qa');
@@ -277,8 +288,6 @@ try {
   relay.closeAllConnections();
   relay.close();
   if (target) pairing(target);
-  await sleep(500);
-  if (!process.argv.includes('--keep'))
-    rmSync(home, { recursive: true, force: true, maxRetries: 25, retryDelay: 200 });
+  await leaveHome(home);
 }
 process.exit(0);

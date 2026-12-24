@@ -7,12 +7,12 @@
 //   node scripts/native-composer-smoke.mjs [--built] [--keep]   Builds first; --keep leaves the home.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 if (process.platform !== 'win32') throw new Error('This check needs Windows.');
 process.env.NATIVE_QA ??= 'composer';
-const { build, freshHome, pass, running, seedChats, sleep, stage, until, windowOf } =
+const { build, freshHome, leaveHome, pass, running, seedChats, sleep, stage, until, windowOf } =
   await import('./native-app.mjs');
 const { writePng } = await import('../native/pictures/png.mjs');
 const qa = resolve(import.meta.dirname, '../artifacts/native-composer-qa');
@@ -145,8 +145,6 @@ try {
   throw error;
 } finally {
   close();
-  await sleep(500);
-  if (!process.argv.includes('--keep'))
-    rmSync(home, { recursive: true, force: true, maxRetries: 25, retryDelay: 200 });
+  await leaveHome(home);
 }
 process.exit(0);

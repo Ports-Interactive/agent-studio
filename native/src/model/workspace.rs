@@ -604,6 +604,18 @@ impl Workspace {
         self.expected = self.hold(id, cx);
     }
 
+    /// The chat a press is to open.
+    #[cfg(test)]
+    pub fn expected<'a>(&'a self, cx: &'a App) -> Option<&'a SharedString> {
+        self.expected.as_ref().map(|chat| &chat.read(cx).id)
+    }
+
+    /// Lets go of a chat a press was to open, but for `id`: what the window goes to after the press.
+    pub fn expects_only(&mut self, id: Option<&str>, cx: &App) {
+        let is = |chat: &Entity<Chat>| Some(chat.read(cx).id.as_ref()) == id;
+        self.expected.take_if(|chat| !is(chat));
+    }
+
     /// Keeps `chat` whole for a while after it was shown.
     pub fn shown(&mut self, chat: &Entity<Chat>, cx: &App) {
         self.expected = None;

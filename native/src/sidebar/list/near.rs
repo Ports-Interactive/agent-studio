@@ -2,6 +2,7 @@
 use super::{List, Shown, keyboard::card_focus};
 use crate::{
     look::HasLook,
+    model::HasModel,
     motion::moving,
     sidebar::{
         flights::{Laid, Shared},
@@ -368,9 +369,22 @@ impl Element for Lines {
         let list = self.list.clone();
         window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
             let held = list.read(cx);
-            if phase.capture() && (held.press.is_some() || held.drag.is_some()) {
+            if !phase.capture() {
+                return;
+            }
+            if held.press.is_some() || held.drag.is_some() {
                 list.update(cx, |list, cx| list.end_drag(true, cx));
             }
+            // A chat is read as its row is pressed. By now the press opened it, or never will.
+            cx.defer(|cx| {
+                let (nav, workspace) = (cx.model().nav.clone(), cx.model().workspace.clone());
+                let goes = nav.read(cx);
+                let goes = goes.chat().filter(|_| goes.on_screen() != goes.place());
+                let goes = goes.cloned();
+                workspace.update(cx, |workspace, cx| {
+                    workspace.expects_only(goes.as_deref(), cx);
+                });
+            });
         });
     }
 }

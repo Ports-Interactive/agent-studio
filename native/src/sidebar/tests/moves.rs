@@ -56,6 +56,30 @@ fn a_chat_is_dragged_to_its_place_and_keeps_it(cx: &mut TestAppContext) {
     assert_eq!(shown(cx).as_deref(), Some("third"));
 }
 
+/// A chat is read as its row is pressed, and let go of where the press opens nothing.
+#[gpui_kit::test]
+fn a_press_that_opens_nothing_keeps_no_chat(cx: &mut TestAppContext) {
+    let (_, cx) = three(cx);
+    let expected = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| cx.model().workspace.read(cx).expected(cx).cloned())
+    };
+    move_to("chat:third", "chat:first", true, cx);
+    assert_eq!(expected(cx), None, "its row was moved");
+    let at = place("chat:second", cx).unwrap().center();
+    let button = MouseButton::Left;
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.simulate_mouse_down(at, button, Modifiers::control());
+    cx.run_until_parked();
+    assert_eq!(expected(cx).as_deref(), Some("second"));
+    let beside = at + point(px(500.), px(0.));
+    cx.simulate_mouse_move(beside, button, Modifiers::control());
+    let_go(beside, cx);
+    assert_eq!(expected(cx), None, "it was let go beside it");
+    click("chat:second", cx);
+    assert_eq!(shown(cx).as_deref(), Some("second"));
+    assert_eq!(expected(cx), None);
+}
+
 #[gpui_kit::test]
 fn what_is_dragged_shows_where_it_would_land(cx: &mut TestAppContext) {
     let (_, cx) = three(cx);

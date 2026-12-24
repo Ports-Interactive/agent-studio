@@ -139,8 +139,8 @@ jobs:
 
   release:
     name: Publish release
-    # Publish only after every platform build succeeds. The production VPS installs each stable
-    # release by itself, and never a beta; see docs/DEPLOYMENT.md.
+    # Publish only after every platform build succeeds. The production VPS then installs it by
+    # itself; see docs/DEPLOYMENT.md.
     needs: [plan, build]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build.result != 'failure' }}
     runs-on: ubuntu-latest

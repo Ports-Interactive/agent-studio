@@ -411,7 +411,7 @@
       "about": "section[aria-labelledby=\"about-heading\"]",
       "rest": ".show-releases[aria-expanded=\"false\"]",
       "release-$version": ".releases > li:first-child summary",
-      "release-1.4.3": ".releases > li:nth-child(17) summary"
+      "release-1.4.3": ".releases > li:nth-last-child(35) summary"
     },
     "shots": {
       "older": [

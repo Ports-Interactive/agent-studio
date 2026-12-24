@@ -868,7 +868,7 @@
   "app": "settings",
   "size": [
    840,
-   5440
+   4800
   ],
   "whole": true,
   "samples": true,
@@ -904,7 +904,7 @@
   "place": "settings",
   "window": [
    840,
-   5440
+   4800
   ],
   "waits": ".releases"
  },

@@ -7,8 +7,9 @@ use crate::{
     model::{HasModel, Place},
     panels::{self, Beside},
     testing::{click, settle},
+    web::tests::Browsing,
 };
-use gpui_kit::{Bounds, Pixels, TestAppContext, VisualTestContext, Window};
+use gpui_kit::{Bounds, Global, Pixels, TestAppContext, VisualTestContext, Window};
 use serde_json::Value;
 use std::{
     cell::RefCell,
@@ -27,7 +28,7 @@ struct Drawn {
     pass: usize,
     /// Where each part with a name lies.
     parts: BTreeMap<String, Bounds<Pixels>>,
-    /// The letters and marks beside the sidebar, and where they lie, whatever their color.
+    /// The words, letters and marks beside the sidebar, and where they lie, whatever their color.
     marks: BTreeMap<String, usize>,
 }
 
@@ -50,6 +51,14 @@ impl Drawn {
             if bounds.origin.x.as_f32() >= left {
                 let mark = format!("{:?} at {:?} in {:?}", tile.tile_id, bounds, mask.bounds);
                 *marks.entry(mark).or_default() += 1;
+            }
+        }
+        // The tests' own text system draws no letter.
+        for (text, bounds) in window.drawn_texts() {
+            // An account is asked again as its page shows, which says so.
+            let is_news = text == "Updating…" || text.starts_with("Checked ");
+            if !is_news && bounds.origin.x.as_f32() * window.scale_factor() >= left {
+                *marks.entry(format!("{text:?} at {bounds:?}")).or_default() += 1;
             }
         }
         Self { pass, parts, marks }
@@ -76,14 +85,34 @@ fn film(cx: &mut VisualTestContext) -> Film {
     film
 }
 
-/// Lets the window draw what asks for it, for a quarter of a second of its own time.
-fn frames(cx: &mut VisualTestContext) {
-    for _ in 0..60 {
-        cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_millis(4));
-        cx.update(|window, cx| window.simulate_next_frame(cx));
-    }
+/// Lets the window draw what asks for it, for a frame of its own time.
+pub(super) fn frame(cx: &mut VisualTestContext) {
     cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(4));
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let Some(pages) = cx.try_global::<Pages>() else {
+            return;
+        };
+        let blank = pages.browsing.blank(window);
+        cx.global_mut::<Pages>().blank.extend(blank);
+    });
+}
+
+/// The web pages of the window, and those of which it showed an empty box between two of its frames.
+struct Pages {
+    browsing: Browsing,
+    blank: BTreeSet<String>,
+}
+
+impl Global for Pages {}
+
+/// As many as show a quarter of a second.
+pub(super) fn frames(cx: &mut VisualTestContext) {
+    for _ in 0..60 {
+        frame(cx);
+    }
 }
 
 fn told(place: Option<&Bounds<Pixels>>) -> String {
@@ -149,33 +178,53 @@ fn faults(film: &Film) -> Vec<String> {
     let (lost, new) = (beyond(first, last), beyond(last, first));
     let rises = last.parts.keys().any(|name| name.starts_with(RISES));
     if !rises && lost + new > 0 {
-        faults.push(format!("{lost} letters and marks went, and {new} came"));
+        let names = |a: &Drawn, b: &Drawn| -> Vec<String> {
+            let only = a.marks.keys().filter(|mark| !b.marks.contains_key(*mark));
+            only.take(4).cloned().collect()
+        };
+        faults.push(format!(
+            "{lost} letters and marks went, and {new} came: {:?} for {:?}",
+            names(last, first),
+            names(first, last)
+        ));
     }
     faults
 }
 
 /// The window, and what was wrong as it went somewhere.
-struct Tour<'a> {
+pub(super) struct Tour<'a> {
     film: Film,
-    cx: &'a mut VisualTestContext,
-    faults: Vec<String>,
+    pub browsing: Browsing,
+    pub cx: &'a mut VisualTestContext,
+    pub faults: Vec<String>,
 }
 
 impl<'a> Tour<'a> {
-    fn new(cx: &'a mut VisualTestContext) -> Self {
+    pub fn new(cx: &'a mut VisualTestContext) -> Self {
+        let browsing = cx.update(|_, cx| Browsing::stand_in(cx));
+        let pages = Pages {
+            browsing: browsing.clone(),
+            blank: BTreeSet::new(),
+        };
+        cx.update(|_, cx| cx.set_global(pages));
         Self {
             film: film(cx),
+            browsing,
             cx,
             faults: Vec::new(),
         }
     }
 
     /// Does something, and holds what the window shows of it to its first frame.
-    fn does(&mut self, what: &str, act: impl FnOnce(&mut VisualTestContext)) {
+    pub fn does(&mut self, what: &str, act: impl FnOnce(&mut VisualTestContext)) {
         self.film.borrow_mut().clear();
         act(self.cx);
         frames(self.cx);
-        let faults = faults(&self.film);
+        let mut faults = faults(&self.film);
+        let blank = self
+            .cx
+            .update(|_, cx| std::mem::take(&mut cx.global_mut::<Pages>().blank));
+        faults.extend(blank.into_iter().map(|page| format!("{page} went blank")));
         if !faults.is_empty() {
             let count = faults.len();
             let some: Vec<String> = faults.into_iter().take(8).collect();
@@ -184,7 +233,7 @@ impl<'a> Tour<'a> {
         }
     }
 
-    fn goes(&mut self, place: &Place) {
+    pub fn goes(&mut self, place: &Place) {
         let what = format!("{place:?}");
         self.does(&what, |cx| {
             cx.update(|_, cx| go(place.clone(), cx));
@@ -192,7 +241,7 @@ impl<'a> Tour<'a> {
     }
 
     #[track_caller]
-    fn ends(self) {
+    pub fn ends(self) {
         let faults = self.faults;
         assert!(faults.is_empty(), "{}", faults.join("\n"));
     }

@@ -8,23 +8,17 @@ pub use self::shown::page_width;
 #[cfg(test)]
 use crate::chat::ChatPage;
 use crate::{
-    look,
-    look::HasLook,
-    model::{HasModel, Phase as Opened},
-    sidebar::Sidebar,
-    ui::TextStyles,
-    usage, window as app_window,
+    look, look::HasLook, model::HasModel, sidebar::Sidebar, ui::TextStyles, usage,
+    window as app_window,
 };
 use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement,
-    KeyDownEvent, ParentElement, Render, StyleRefinement, Styled, Window, div, prelude::*, px,
+    KeyDownEvent, ParentElement, Render, Styled, Window, div, prelude::*, px,
 };
 
 pub struct Shell {
     sidebar: Entity<Sidebar>,
     shown: Entity<Shown>,
-    /// How often what it shows was drawn anew.
-    drawn: u64,
     focus: FocusHandle,
 }
 
@@ -51,7 +45,6 @@ impl Shell {
         Self {
             sidebar: cx.new(|cx| Sidebar::new(window, cx)),
             shown: cx.new(|cx| Shown::new(window, cx)),
-            drawn: 0,
             focus: cx.focus_handle(),
         }
     }
@@ -97,17 +90,8 @@ impl Render for Shell {
         look::follow(window, cx);
         let look = cx.look();
         let nav = cx.model().nav.clone();
-        let place = nav.read(cx).place().clone();
         let over: Vec<AnyView> = nav.read(cx).over().map(|(_, view)| view.clone()).collect();
-        let opening = *cx.model().workspace.read(cx).phase() == Opened::Opening;
-        let stands = !opening
-            && self
-                .shown
-                .update(cx, |shown, cx| shown.follow(&place, window, cx));
-        // The parts of it are kept by themselves (`ui::kept`).
-        self.drawn += u64::from(!stands);
-        let beside = StyleRefinement::default().flex_1().min_w(px(0.)).h_full();
-        let shown = self.shown.clone().cached_while(beside, self.drawn);
+        let shown = div().flex_1().min_w(px(0.)).h_full();
         div()
             .size_full()
             .relative()
@@ -122,7 +106,7 @@ impl Render for Shell {
                 }
             }))
             .child(self.sidebar.clone())
-            .child(shown.stands(stands))
+            .child(shown.child(self.shown.clone()))
             .children(over)
             .child(app_window::counts_input())
     }

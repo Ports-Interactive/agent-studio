@@ -19,6 +19,7 @@ use gpui_kit::{
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
+    collections::BTreeSet,
     ptr::NonNull,
     time::Duration,
 };
@@ -207,6 +208,16 @@ impl Browsing {
         let opened = self.0.borrow();
         let serving = opened.iter().filter(|view| view.serves());
         serving.map(|view| view.shows()).collect()
+    }
+    /// What the views showed that the window still has in its last frame though no page has them any
+    /// more, or which are out of sight: a box with nothing in it.
+    pub(crate) fn blank(&self, window: &Window) -> BTreeSet<String> {
+        let opened = self.0.borrow();
+        let gone = opened
+            .iter()
+            .filter(|view| !view.serves() || !view.visible.get());
+        let blank = gone.filter(|view| view.view.is_painted(window));
+        blank.map(|view| view.shows()).collect()
     }
     /// How many views opened.
     pub(crate) fn count(&self) -> usize {

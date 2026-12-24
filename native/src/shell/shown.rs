@@ -2,7 +2,8 @@
 //! way to the next only once that can be seen as it will be: a chat that is still read and a page whose
 //! first answers are on their way have what was there before stand until they came, as a browser leaves
 //! a page until the next one has something to paint. Nobody sees a place empty, or its parts come one
-//! after another.
+//! after another. What stands is the last frame of its card, which nothing draws again: all else in the
+//! window goes by the next place already, so a press there would be that one's.
 use crate::{
     chat::ChatPage,
     connections,
@@ -17,8 +18,8 @@ use crate::{
     usage, workflows,
 };
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement, Pixels,
-    Render, SharedString, Styled, Task, Window, div, px,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement, Pixels, Render, SharedString, StyleRefinement, Styled, Task,
+    Window, div, px,
 };
 use std::time::Duration;
 
@@ -35,16 +36,32 @@ pub fn page_width(window: &Window, cx: &App) -> Pixels {
 
 pub struct Shown {
     chat: Entity<ChatPage>,
-    /// The page shown in the chat's place, made as it is gone to.
+    /// The page shown last in the chat's place, which stays as it was left while a chat shows.
     page: Option<(Place, AnyView)>,
-    /// What shows, none before the first place did.
+    /// What shows, none before the first place did, and what it is called.
     place: Option<Place>,
+    title: SharedString,
+    /// What its card holds, and how often that was drawn anew.
+    within: Entity<Within>,
+    drawn: u64,
     goes: Option<Goes>,
+}
+
+/// What a card holds: a view of its own, which can stand while the card goes on fading in.
+struct Within(Option<AnyView>);
+
+impl Render for Within {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let within = div().flex().flex_col().size_full();
+        within.children(self.0.clone())
+    }
 }
 
 /// A place that is gone to and does not show yet.
 struct Goes {
     place: Place,
+    /// Its page, made as it is gone to, so that it asks for what it shows.
+    page: Option<AnyView>,
     /// The chat it shows, held while it is read.
     chat: Option<Entity<Chat>>,
     /// It took too long.
@@ -58,6 +75,9 @@ impl Shown {
             chat: cx.new(|cx| ChatPage::new(window, cx)),
             page: None,
             place: None,
+            title: SharedString::default(),
+            within: cx.new(|_| Within(None)),
+            drawn: 0,
             goes: None,
         }
     }
@@ -73,14 +93,13 @@ impl Shown {
 
     /// Sees to it that `place` shows as soon as it can, and answers whether what was there stands
     /// until then.
-    pub fn follow(&mut self, place: &Place, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn follow(&mut self, place: &Place, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.place.as_ref() == Some(place) {
             self.goes = None;
             return false;
         }
         if self.goes.as_ref().is_none_or(|goes| goes.place != *place) {
-            // It asks for what it shows as it is made.
-            self.page(place, window, cx);
+            let page = self.page(place, window, cx);
             let chat = match place {
                 Place::Chat(id) => {
                     let workspace = cx.model().workspace.clone();
@@ -99,6 +118,7 @@ impl Shown {
             });
             self.goes = Some(Goes {
                 place: place.clone(),
+                page,
                 chat,
                 late: false,
                 _late: late,
@@ -111,32 +131,43 @@ impl Shown {
         });
         if came || self.place.is_none() {
             self.place = Some(place.clone());
-            self.goes = None;
+            // The page that stood goes with its place, and what that showed.
+            let page = self.goes.take().and_then(|goes| goes.page);
+            if let Some(page) = page {
+                self.page = Some((place.clone(), page));
+            }
         }
         self.stands()
     }
 
-    /// The page of `place`, which stays as it is while the window shows it.
-    fn page(&mut self, place: &Place, window: &mut Window, cx: &mut Context<Self>) -> AnyView {
+    /// The page of `place`, unless that shows a chat: the one shown last where that was its.
+    fn page(&self, place: &Place, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyView> {
         if let Some((shown, page)) = &self.page
             && shown == place
         {
-            return page.clone();
+            return Some(page.clone());
         }
-        let page = match place {
-            // Not kept: a chat may become a workflow's while it shows.
-            Place::NewChat | Place::Chat(_) | Place::Workflow(_) => {
-                return self.chat.clone().into();
-            }
+        Some(match place {
+            Place::NewChat | Place::Chat(_) | Place::Workflow(_) => return None,
             Place::Connections => connections::page(window, cx),
             Place::Settings => settings::page(window, cx),
             Place::Costs => usage::cost_report(window, cx),
             Place::Screen { environment, id } => {
                 screens::page(environment.clone(), id.clone(), window, cx)
             }
-        };
-        self.page = Some((place.clone(), page.clone()));
-        page
+        })
+    }
+
+    /// What the card of the place that shows holds.
+    fn within(&self, place: &Place, window: &mut Window, cx: &mut Context<Self>) -> AnyView {
+        if let Some((shown, page)) = &self.page
+            && shown == place
+        {
+            return page.clone();
+        }
+        // Asked each time: a chat may become a workflow's while it shows.
+        let around = workflows::around(&self.chat, place, window, cx);
+        around.unwrap_or_else(|| self.chat.clone().into())
     }
 
     fn title(place: &Place, cx: &App) -> SharedString {
@@ -184,7 +215,13 @@ impl Shown {
 
     /// The card of a page (`.page-card`). The chat brings its own, beside its side panel, and so
     /// does a workflow, beside its graph.
-    fn card(&self, place: &Place, page: AnyView, window: &mut Window, cx: &mut App) -> AnyElement {
+    fn card(
+        &self,
+        place: &Place,
+        page: impl IntoElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
         let look = cx.look();
         // The two stand in one workspace, which fades in as the window comes to it. From one to the
         // other, and to another of each, they open in place.
@@ -196,7 +233,6 @@ impl Shown {
         if matches!(place, Place::Screen { .. }) {
             let id = SharedString::from(format!("{place:?}"));
             let shown = entering(&id.into(), look.duration, window, cx);
-            let page = div().flex().flex_col().flex_1().min_h(px(0.)).child(page);
             return faded(page, shown).into_any_element();
         }
         let id = SharedString::from(format!("{place:?}"));
@@ -230,6 +266,12 @@ impl Render for Shown {
         let look = cx.look();
         let place = cx.model().nav.read(cx).place().clone();
         let opening = *cx.model().workspace.read(cx).phase() == Opened::Opening;
+        let stands = !opening && self.follow(&place, window, cx);
+        // The one that stands, or the place gone to.
+        let place = self.place.clone().filter(|_| stands).unwrap_or(place);
+        if !stands {
+            self.title = Self::title(&place, cx);
+        }
         let shown = if opening {
             div()
                 .flex()
@@ -239,15 +281,28 @@ impl Render for Shown {
                 .child(spinner(18., look.text_faint, cx))
                 .into_any_element()
         } else {
-            let page = self.page(&place, window, cx);
-            let page = workflows::around(&self.chat, &place, window, cx).unwrap_or(page);
-            self.card(&place, page, window, cx)
+            if !stands {
+                let within = self.within(&place, window, cx);
+                self.within.update(cx, |own, _| own.0 = Some(within));
+                // The parts of it are kept by themselves (`ui::kept`).
+                self.drawn += 1;
+            }
+            let fills = StyleRefinement::default().flex_1().min_h(px(0.));
+            let within = self.within.clone().cached_while(fills, self.drawn);
+            let within = div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.))
+                .child(within.stands(stands));
+            self.card(&place, within, window, cx)
         };
         let whole = div()
             .flex()
             .flex_col()
             .size_full()
-            .child(title_bar(Self::title(&place, cx)))
+            .child(title_bar(self.title.clone()))
             .children(self.banners(cx))
             .child(shown);
         measured(format!("shown {place:?}"), whole)

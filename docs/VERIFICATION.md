@@ -1,5 +1,25 @@
 # Verification — 2026-09-08
 
+## Comments and reasoning that showed blank — 2026-12-24
+
+The user wrote, with a picture of a running reply whose reasoning showed as brain marks alone and whose groups of calls had empty room between them: "I noticed this happened once on the 2.0, but I couldn't reproduce, can you try find a reason for it to happen and fix if possible".
+
+- The picture is of 1.x. Its last call ended at 40m 3.1s of a reply begun at 02:11:04 UTC on 2026-12-23, half a day before 2.0 first ran for the user, and its letters are gray, as this page's are on that display, where 2.0's have colored edges. All of the reply's texts are saved whole, as are the 146,107 comments and 63,892 reasoning blocks of all saved chats.
+- What blanked them: `growing` drew them from an attachment. Svelte runs attachments and effects one after another once the page is drawn, and none after one that failed, so whatever fails in the update that opens a chat leaves all of its running reply's texts empty until it is opened again.
+- What failed: `ClaudePageViewer`, the panel of a claude.ai artifact, whose clean-up read its `view`. Svelte 5.57.0 works a derived out again as it was when a clean-up reads it, and leaves it listening to that:
+  - Going from a chat with such a panel to another left the window listening to the first one's: cards in the other opened nothing, and Close took the artifact away but not its panel.
+  - The chat opened after that Close took the panel along, whose clean-up then read an artifact that was gone. That error cut the update short.
+  - `diagnostics/claude-pages.log` of that evening has the same: one chat's panel to another's at 02:42:14, closed at 02:48:21, and a panel that never says it went, as the 1,305 others that closed do. The picture is of 02:51:07.
+- Found by walking at random through the page in Edge, over a copy of the user's chats with their replies going on: 1,050 plain changes of chat showed nothing, and 2,000 steps around the panels gave 4 errors and 11 looks at blank texts. The same 2,000 with the change gave none.
+- Change: the panel notes what it shows while it stands, for its end to name. `growing` draws with the page (`$effect.pre`), so that nothing that fails elsewhere leaves a text blank.
+- Whether any other clean-up does this: Svelte was made to report each one that changes what a living derived listens to, over all 731 browser tests in Edge (50 of them again with more time, on a computer at 100%). All 24 reports came from this panel, so nothing else changed.
+- Svelte 5.63.0 no longer has the first fault, but still stops at an effect that failed. 1.x stays on 5.57.0.
+- Tests, each of which fails with its own part undone alone: `going between chats with claude.ai artifacts keeps the panel and the texts of each` in `tests/artifact-opens.spec.ts`, and `a chat shows its texts though something else in it fails as it opens` in `tests/growing-text.spec.ts`, in Edge and WebKit.
+- Checks: `npm run check`; 116 unit tests, those that read the changed files or the whole source among them; the 22 browser specs that show such texts or panels, in Edge and WebKit, 255 of 257 at 100% CPU. `artifact-opens.spec.ts:631` in WebKit had run out of time and passed three times of three alone. `performance.spec.ts:537` stayed over its 25 ms, as the old code did beside it (29.9 ms against 28.6 with the change), until other work on the computer ended, and then passed three times of three. Not exercised: the installed app.
+- 2.0 draws its texts otherwise and has neither fault, but had a rare way of its own to a blank text. One of more than 48 KB is read off the window's thread, as some comments are (the longest saved has 143,568 characters). Where the reply ended while its comment was read as one still being written, nobody read it again as the finished reply shows it, and it stayed blank. A text is read for the way it shows now, and what was read goes to whoever asked for it, not through the texts that stay read (`Reading` in `native/src/text/mod.rs`).
+- The native tests compare the words of a window, kept parts and all, with the same window drawn whole. Markdown paints its own letters and told nobody of them, so a blank or stale comment passed. It notes each line it draws now, and no test had hidden one.
+- Checks of 2.0's part: 1,520 native tests, one of them new and failing without the change; `cargo fmt --check`; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; 116 pictures of the 22 scenes that show Markdown beside 1.x's page, none with a part out of place; `native-window-smoke` in a real window on a desktop nobody sees. With the page's change merged: `npm run check`, 51 unit tests, 31 browser tests of these texts and panels in Edge and WebKit, and 52 of the pictures again.
+
 ## 2.0.1, the second beta of 2.0 — 2026-12-24
 
 The user said "Yes" to publishing the fix below as a beta. `2f5c56f0` was pushed to `beta`.

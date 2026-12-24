@@ -53,6 +53,13 @@
   // otherwise. Only changes are sent.
   const id = crypto.randomUUID();
   const dark = $derived(appearance.resolved === 'dark');
+  // What the pane shows, for its end to name. By then the view of the chat shown next has taken this
+  // one's place, or none: reading it there failed, which cut short the drawing of that chat, or left
+  // the window following the view of the chat that was left (2026-12-22, docs/VERIFICATION.md).
+  let last: { account: string; url: string; load: string; dark: boolean };
+  $effect.pre(() => {
+    last = { account: view.account, url: view.page.url, load: view.load, dark };
+  });
   let sent: { place?: Place; load: string; url: string; dark: boolean } | undefined;
   let frame = 0;
   function place() {
@@ -161,14 +168,8 @@
       cancelAnimationFrame(frame);
       frame = 0;
       mounted = false;
-      void showClaudePage({
-        view: id,
-        account: view.account,
-        url: view.page.url,
-        load: view.load,
-        dark,
-        why: dismissed ? 'closed' : 'gone',
-      }).catch(() => {});
+      const why = dismissed ? 'closed' : 'gone';
+      void showClaudePage({ view: id, ...last, why }).catch(() => {});
       if (dismissed && focused?.isConnected) focused.focus();
     };
   });

@@ -78,7 +78,7 @@ pub fn open_large(chat: &SharedString, what: Beside, cx: &mut App) {
 }
 
 /// Closes the sub-agent open beside the chat `chat`, as its × does.
-#[cfg(feature = "checks")]
+#[cfg(any(test, feature = "checks"))]
 pub fn close(chat: &SharedString, cx: &mut App) {
     let sides = SidePanels::of(cx);
     sides.update(cx, |sides, cx| sides.close_subagent(chat, cx));

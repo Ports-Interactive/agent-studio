@@ -1,24 +1,29 @@
 // Opt-in check of the 2.0 window with a real agent (docs/MIGRATION-2.0.md, part 2): in a QA build on a
 // Windows desktop nobody sees (native-app.mjs), a new chat is written and sent, its reply runs a
 // command and answers, a message queued behind it goes by itself, and the window shows all of it, as
-// the app saved it. A window built again meanwhile shows the reply go on.
+// the app saved it. A window built again meanwhile shows the reply go on. Then the app starts again on
+// that chat as 2.0.0 left the ones of 1.x it refused, and the next message goes on in its session.
 //
 //   node scripts/native-reply-smoke.mjs [--built] [--keep]
 //
-// It runs two real Claude replies (Haiku: a shell command, then a word each) with the CLI's own
+// It runs three real Claude replies (Haiku: a shell command, then a word or two) with the CLI's own
 // login, which CLAUDE_CONFIG_DIR names where it is set, as app-sends-native-smoke.mjs does. All else
 // is the check's own.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
   build,
   emptyWorkspace,
   freshHome,
+  identifier,
   leaveHome,
+  namedId,
   pass,
+  running,
   stage,
   until,
   windowOf,
@@ -65,14 +70,16 @@ const said = (message) =>
 const first =
   'Run the shell command `ping -n 9 127.0.0.1` once, which takes about eight seconds, then answer with exactly the word Marimba.';
 const second = 'Which word did I ask you to answer with? Answer with that word alone, in capitals.';
+const config = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
 const { desktop, start, close } = stage(home, {
   PATH: [join(process.env.SystemRoot, 'System32'), process.env.SystemRoot, dirname(claude)].join(
     ';',
   ),
-  CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'),
+  CLAUDE_CONFIG_DIR: config,
 });
 try {
-  const window = windowOf(desktop, await start());
+  const app = await start();
+  const window = windowOf(desktop, app);
   const picture = (name) => window.picture(join(qa, 'pictures', `${name}.png`));
   const shows = (what, text, timeout) =>
     until(what, async () => (await window.parts(/./, text)).some(({ width }) => width), timeout);
@@ -133,6 +140,62 @@ try {
   );
   await picture('answered');
   pass('the window shows both answers');
+
+  // The chat as 2.0.0 left those of 1.x (reported 2026-12-24): the session it had, and a message
+  // whose reply never began, for which the next one would be refused as well.
+  process.kill(app);
+  await until('The end of the app', () => !running(app));
+  const list = JSON.parse(readFileSync(join(data, 'workspace.json'), 'utf8'));
+  const chat = JSON.parse(readFileSync(join(data, 'chats', list.chats[0].file), 'utf8'));
+  const session = join(data, 'native-sessions', `${chat.id}.json`);
+  const bound = JSON.parse(readFileSync(session, 'utf8'));
+  // Who the chat runs as and where, in the order 2.0.0 wrote it. Every other release sorts it.
+  const provider = { provider: 'claude' };
+  const account = { connection: chat.settings.connectionId, profile: null, isolated: false };
+  const inherited = { inheritedProfile: config };
+  const place = {
+    ...{ distribution: null, folderDistribution: null },
+    ...{ namespace: identifier, location: null },
+  };
+  const identity = {
+    scope: { ...provider, ...account, ...place, ...inherited },
+    account: { ...account, ...inherited },
+    location: { ...provider, ...place },
+  };
+  const print = (fields) => namedId('6ba7b812-9dad-11d1-80b4-00c04fd430c8', JSON.stringify(fields));
+  const asSaved = (fields) => print(Object.fromEntries(Object.entries(fields).sort()));
+  for (const [part, fields] of Object.entries(identity)) {
+    assert.equal(bound[part], asSaved(fields), `its ${part} is saved as 1.x saves it`);
+    bound[part] = print(fields);
+  }
+  writeFileSync(session, JSON.stringify(bound));
+  const [createdAt, { settings, modelName }] = [new Date().toISOString(), messages[3]];
+  const missed = [{ type: 'markdown', text: 'Remember the word Zanzibar as well.' }];
+  chat.messages.push(
+    { id: randomUUID(), role: 'user', blocks: missed, status: 'complete', createdAt },
+    {
+      ...{ id: randomUUID(), role: 'assistant', runId: randomUUID(), settings, modelName },
+      ...{ blocks: [], status: 'error', error: 'It belongs to a different account.', createdAt },
+    },
+  );
+  writeWorkspace(data, [chat], list.rest);
+
+  const next = windowOf(desktop, await start());
+  await until('The window', next.shown);
+  await next.activate();
+  await next.openChat(chat.title.replace(/[^\w ]/g, '\\$&'));
+  await next.press(await next.find('Edit', 'Message'));
+  await next.type('Which two words did I give you in this chat? Answer with those words alone.');
+  await next.click('Button', 'Send message');
+  await until('The next reply', () => /complete|error/.test(saved().messages[7]?.status), 120_000);
+  const reply = saved().messages[7];
+  assert.equal(reply.status, 'complete', reply.error);
+  for (const word of [/marimba/i, /zanzibar/i]) assert.match(said(reply), word);
+  await next.picture(join(qa, 'pictures', 'continued.png'));
+  const now = JSON.parse(readFileSync(session, 'utf8'));
+  assert.equal(now.id, bound.id, 'it went on in its own session');
+  for (const [part, fields] of Object.entries(identity)) assert.equal(now[part], asSaved(fields));
+  pass('a chat 2.0.0 refused goes on in its session, which hears of the message it missed');
 } finally {
   close();
   await leaveHome(home);

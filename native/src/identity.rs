@@ -19,3 +19,28 @@ pub fn config() -> Config {
         product_name: Some(PRODUCT_NAME.into()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use agent_studio_core::{profiles, providers::sessions};
+
+    /// The core saves who and where a chat is as fingerprints of JSON, by which 1.x and 2.0 take
+    /// each other's chats for their own. This window's libraries change how JSON is written
+    /// (src-tauri/core/src/canonical.rs), and 2.0.0 took none of 1.x's: it is held here too, where
+    /// the core is built as the window has it.
+    #[test]
+    fn a_chat_of_1_x_is_the_same_chat_here() {
+        let location = r#"{"computerId":"22222222-2222-4222-8222-222222222222","environmentId":"33333333-3333-4333-8333-333333333333","path":"C:/work/app"}"#;
+        let location = serde_json::from_str(location).unwrap();
+        let profile = profiles::Profile {
+            folder_distribution: Some("Ubuntu".into()),
+            namespace: "com.example.studio".into(),
+            ..Default::default()
+        };
+        let place = futures::executor::block_on(profiles::scope(profile, async {
+            sessions::location_scope("claude", Some(&location))
+        }))
+        .unwrap();
+        assert_eq!(place.text, "20c03f66-b6f6-5ea7-aae8-7adcbbbd7b05");
+    }
+}

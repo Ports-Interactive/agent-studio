@@ -57,18 +57,22 @@ export function writeWorkspace(data, conversations, rest = emptyWorkspace) {
   off('desktop-notifications.json', { enabled: false, sound: false });
 }
 
-/** Keeps what the call `tool` of the reply `run` returned, as the app has it (tool_output.rs). */
-export function keepResult(data, { run, tool, conversation, stdout }) {
-  const folder = join(data, 'tool-output', run);
-  // Its folder is named by a name-based UUID of the call's id.
+/** The name-based UUID of `name` in the namespace `space`, as the app makes them. */
+export function namedId(space, name) {
   const named = createHash('sha1')
-    .update(Buffer.from('6d1f1c8e52a44f0e9a4b7c1e2d3f4a5b', 'hex'))
-    .update(tool)
+    .update(Buffer.from(space.replaceAll('-', ''), 'hex'))
+    .update(name)
     .digest()
     .subarray(0, 16);
   named[6] = (named[6] & 0x0f) | 0x50;
   named[8] = (named[8] & 0x3f) | 0x80;
-  const key = named.toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+  return named.toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+}
+
+/** Keeps what the call `tool` of the reply `run` returned, as the app has it (tool_output.rs). */
+export function keepResult(data, { run, tool, conversation, stdout }) {
+  const folder = join(data, 'tool-output', run);
+  const key = namedId('6d1f1c8e-52a4-4f0e-9a4b-7c1e2d3f4a5b', tool);
   mkdirSync(join(folder, key), { recursive: true });
   writeFileSync(join(folder, key, 'stdout.txt'), stdout);
   writeFileSync(join(folder, key, 'meta.json'), JSON.stringify({ version: 2, toolId: tool }));

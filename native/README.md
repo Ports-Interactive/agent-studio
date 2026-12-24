@@ -122,6 +122,8 @@ cargo test --lib
 node pictures/compare.mjs [scene …] [--all]       # every control beside 1.x's
 REAL_CHATS=<copy of the app's data> cargo test --lib every_chat_opens -- --ignored --nocapture
 cd ..
+# The core's own tests, built as the window has it: GPUI's crates change how JSON is written.
+cargo test --manifest-path src-tauri/Cargo.toml -p agent-studio-core --features serde_json/preserve_order
 REAL_CHATS=<copy of the app's data> node scripts/native-speed.mjs [part …]   # frames, thread, memory
 node scripts/native-speed.mjs --pages <workspace, or an app's data> [part …] # the pages, and swaps
 REAL_CHATS=<copy of the app's data> node scripts/native-start.mjs            # the app's start
@@ -129,7 +131,7 @@ node scripts/native-web-smoke.mjs [check …]       # frame colors pages chat fi
 node scripts/native-window-smoke.mjs              # the app: chats, tray, second launch, Ctrl+R
 node scripts/native-composer-smoke.mjs            # writing with real keys, kept through the app's end
 node scripts/native-drafts-smoke.mjs              # drafts shared with 1.x's page over the relay (npm run build first)
-node scripts/native-reply-smoke.mjs               # a new chat and two replies of a real Claude (Haiku)
+node scripts/native-reply-smoke.mjs               # a real Claude (Haiku): a new chat, and one 2.0.0 refused goes on
 node scripts/native-updates-smoke.mjs             # 1.x updates to 2.0, 2.0 to the next, and 1.x over it again
 node scripts/native-macos-check.mjs clippy -- -D warnings   # what only a Mac builds
 npx vitest run src/lib/native-*.test.ts            # what 1.x answers, which the tests here compare

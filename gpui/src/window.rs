@@ -1119,7 +1119,7 @@ pub(crate) struct Frame {
     #[cfg(any(test, feature = "test-support"))]
     debug_bounds_records: Vec<(String, Bounds<Pixels>)>,
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) drawn_texts: Vec<String>,
+    drawn_texts: Vec<DrawnText>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -1192,11 +1192,23 @@ impl TakenOver<PaintIndex> {
     }
 }
 
+/// A text a frame drew, and where.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone)]
+struct DrawnText {
+    text: String,
+    bounds: Bounds<Pixels>,
+    /// What clips it, and what clips the view that slides which it is in.
+    masks: [Option<Bounds<Pixels>>; 2],
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct PaintIndex {
     scene_index: usize,
     #[cfg(any(test, feature = "test-support"))]
     debug_bounds_index: usize,
+    #[cfg(any(test, feature = "test-support"))]
+    drawn_texts_index: usize,
     mouse_listeners_index: usize,
     input_handlers_index: usize,
     cursor_styles_index: usize,
@@ -1214,6 +1226,9 @@ impl PaintIndex {
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds_index: self.debug_bounds_index - from.debug_bounds_index
                 + to.debug_bounds_index,
+            #[cfg(any(test, feature = "test-support"))]
+            drawn_texts_index: self.drawn_texts_index - from.drawn_texts_index
+                + to.drawn_texts_index,
             mouse_listeners_index: self.mouse_listeners_index - from.mouse_listeners_index
                 + to.mouse_listeners_index,
             input_handlers_index: self.input_handlers_index - from.input_handlers_index
@@ -3867,12 +3882,30 @@ impl Window {
         &self.rendered_frame.debug_bounds
     }
 
-    /// Every text the most recently rendered frame drew in sight, in their order, so tests can compare
-    /// what is seen with what assistive technology is told. A view that was kept as it was drawn
-    /// before is not among them: refresh the window first.
+    /// Every text the most recently rendered frame drew in sight and where, in their order, those of
+    /// views that were kept as they were drawn before among them: tests compare what is seen with what
+    /// assistive technology is told, and what was kept with what it would be drawn as now.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn drawn_texts(&self) -> &[String] {
-        &self.rendered_frame.drawn_texts
+    pub fn drawn_texts(&self) -> Vec<(String, Bounds<Pixels>)> {
+        let texts = self.rendered_frame.drawn_texts.iter();
+        let seen = texts.filter(|text| {
+            let mut masks = text.masks.iter().flatten();
+            masks.all(|mask| text.bounds.intersects(mask))
+        });
+        seen.map(|text| (text.text.clone(), text.bounds)).collect()
+    }
+
+    /// Notes for [`Self::drawn_texts`] that `text` is drawn at `bounds`, where that is not done by
+    /// GPUI's own elements. It should only be called while an element paints.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn note_drawn_text(&mut self, text: impl Into<String>, bounds: Bounds<Pixels>) {
+        let clip = self.slide_clip.as_ref().map(|clip| clip.bounds);
+        let masks = [Some(self.content_mask().bounds), clip];
+        self.next_frame.drawn_texts.push(DrawnText {
+            text: text.into(),
+            bounds,
+            masks,
+        });
     }
 
     /// Returns the quads in the most recently rendered frame's scene, so tests can assert on
@@ -5406,6 +5439,8 @@ impl Window {
             scene_index: self.next_frame.scene.len(),
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds_index: self.next_frame.debug_bounds_records.len(),
+            #[cfg(any(test, feature = "test-support"))]
+            drawn_texts_index: self.next_frame.drawn_texts.len(),
             mouse_listeners_index: self.next_frame.mouse_listeners.len(),
             input_handlers_index: self.next_frame.input_handlers.len(),
             cursor_styles_index: self.next_frame.cursor_styles.len(),
@@ -5427,6 +5462,20 @@ impl Window {
             bounds.origin += slide.map(|slide| slide.by).unwrap_or_default();
             self.next_frame
                 .record_debug_bounds(selector.clone(), bounds);
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        for text in &self.rendered_frame.drawn_texts
+            [range.start.drawn_texts_index..range.end.drawn_texts_index]
+        {
+            let mut text = text.clone();
+            if let Some(slide) = slide {
+                text.bounds.origin += slide.by;
+                if let [Some(own), clip] = &mut text.masks {
+                    own.origin += slide.by;
+                    *clip = Some(slide.clip.bounds);
+                }
+            }
+            self.next_frame.drawn_texts.push(text);
         }
         self.next_frame.cursor_styles.extend(
             self.rendered_frame.cursor_styles

@@ -189,7 +189,15 @@ export function windowOf(desktop, app) {
       const { x, y, width, height } = await shown();
       const [top, bottom] = [y + height * 0.1, y + height * 0.9];
       const middle = part.y + part.height / 2;
-      if (turn === 60 || (middle > top && middle < bottom)) return part;
+      if (turn === 60 || (middle > top && middle < bottom)) {
+        // Where it lies once the page, which glides, has come to rest.
+        for (let last = part; ;) {
+          await sleep(150);
+          const now = await find(role, name);
+          if (now.y === last.y) return now;
+          last = now;
+        }
+      }
       await desktop.wheel(
         Math.round(x + width * 0.6),
         Math.round(y + height / 2),

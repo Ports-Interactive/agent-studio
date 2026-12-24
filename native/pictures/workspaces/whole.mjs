@@ -687,7 +687,12 @@ const buttons = {
 };
 /** The first of the sub-agents at work, the button that has the artifact's page beside the chat, and an
  * image of the gallery a call sent. */
-const agent = `agent:${id(WHOLE)}:0`;
+const works = ({ tool }) => tool?.agents.some(({ status }) => status === 'running');
+const runs = long.messages.find(({ status, blocks }) => status === 'running' && blocks.some(works));
+const [first] = runs.blocks
+  .find(works)
+  .tool.agents.filter(({ status }) => status === 'running');
+const agent = `agent:${id(WHOLE)}:${runs.id}:${first.id}`;
 const side = `${long.messages.find(({ artifacts }) => artifacts).id}/artifact/notes/side`;
 const sent = long.messages.find(({ sentFiles }) => sentFiles).id;
 const tile = `${sent}/${shownRun}/gallery/0/0/row 1/tile 0/open`;
@@ -739,6 +744,21 @@ writeScenes('whole', {
     shots: {
       subagent: [['click', agent], ['away']],
       artifact: [['click', side], ['away']],
+    },
+  }),
+  // All its agent started, in the list of the toolbar.
+  'whole-sub-chats': talk(WHOLE, {
+    measures: {
+      ...{ ...around, toolbar: '.chat-toolbar' },
+      'sub-chats': '.toolbar-actions .picker-trigger',
+      'sub-chats/popover': '.toolbar-actions .picker-popover',
+      'group:Chats': '.option-group:first-child',
+      [`sub-chats/options/chat:${id(10)}`]: '.option-group:first-child + .picker-option',
+      'group:Sub-agents': '.option-group:not(:first-child)',
+    },
+    shots: {
+      rest: [['click', 'sub-chats'], ['away']],
+      found: [['click', 'sub-chats'], ['type', 'the'], ['away']],
     },
   }),
   'whole-image': talk(WHOLE, {

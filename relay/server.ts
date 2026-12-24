@@ -20,7 +20,7 @@ import { stateParts, type State } from '../scripts/vps/state-file.ts';
 import { lightChat, messagesById, restoreChat } from '../src/lib/light-chats.ts';
 import { jobAwaitsAnswer, pushService, type PushSender } from './push.ts';
 import { listedPendingCount, quietRun } from '../src/lib/comparisons.ts';
-import { endsForStarter } from '../src/lib/started-chats.ts';
+import { worksForStarter } from '../src/lib/started-chats.ts';
 import { MonitorReports } from '../src/lib/monitored-chats.ts';
 import { answerSchema } from '../src/lib/questions.ts';
 import { elicitationInputSchema } from '../src/lib/elicitations.ts';
@@ -409,18 +409,19 @@ export function createRelay({
       conversationExists: (id) => state.workspace.conversations.some((c) => c.id === id),
       // The runs of a comparison end quietly but the last, which announces them all, and so does
       // a chat that did its work for the chat whose agent started it.
-      quiet: (id) =>
-        workflows.workflowChats().has(id) ||
-        endsForStarter(
-          state.workspace.conversations.find((c) => c.id === id),
-          (starter) => state.workspace.conversations.find((c) => c.id === starter),
-        ) ||
-        quietRun(
-          id,
-          state.workspace.conversations,
-          state.workspace.comparisons,
-          monitors.chats(now()),
-        ),
+      quiet: (id) => {
+        const chat = state.workspace.conversations.find((c) => c.id === id);
+        return (
+          workflows.workflowChats().has(id) ||
+          (!!chat && worksForStarter(chat)) ||
+          quietRun(
+            id,
+            state.workspace.conversations,
+            state.workspace.comparisons,
+            monitors.chats(now()),
+          )
+        );
+      },
       isolated: (id) => workflows.runChats().has(id),
       monitors,
       passed: (id, runId) => {

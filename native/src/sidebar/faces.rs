@@ -130,9 +130,10 @@ pub fn asks_reader(chat: &Row) -> bool {
     at_work(chat).any(Message::awaits_answer)
 }
 
-/// How many chats wait for their user (`listedPendingCount`): each row once, with what its agent
-/// started. `hidden` names the chats workflows started, and `monitored` those a Monitor, or a chat
-/// they started, keeps at work.
+/// How many chats wait for their user (`listedPendingCount`): each row once. The chats its agent
+/// started never count, but for one that asks its user something, for which the row counts.
+/// `hidden` names the chats workflows started, and `monitored` those a Monitor, or a chat they
+/// started, keeps at work.
 pub fn pending<'a>(
     chats: impl Iterator<Item = &'a Row> + Clone,
     find: impl Fn(&str) -> Option<&'a Row> + Copy,
@@ -165,17 +166,13 @@ pub fn pending<'a>(
         let held = monitored.contains(&chat.id) || limits::at_limit(voice, now);
         !held || asks_reader(voice)
     };
-    // What a started chat did for its starter is that chat's news, but what it asks the user is not.
-    let waits_below = |id: &SharedString| {
-        find(id).is_some_and(|started| {
-            waits(started) && (asks_reader(started) || !started::works_for_starter(started, None))
-        })
-    };
+    let asks_below =
+        |id: &SharedString| find(id).is_some_and(|started| waits(started) && asks_reader(started));
     chats
         .filter(|chat| listed(&chat.id) && !under.hosts.contains_key(&chat.id))
         .filter(|chat| {
             let below = under.rows.get(&chat.id);
-            waits(chat) || below.is_some_and(|below| below.iter().any(waits_below))
+            waits(chat) || below.is_some_and(|below| below.iter().any(asks_below))
         })
         .count()
 }
@@ -316,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_counts_once_with_those_its_agent_started() {
+    fn the_chats_an_agent_started_count_only_while_they_ask() {
         let asked = json!({ "id": "asked", "role": "user",
             "senders": [{ "chatId": "a", "name": "A" }] });
         let by = json!({ "startedBy": { "chatId": "a" } });
@@ -327,23 +324,18 @@ mod tests {
         assert_eq!(count(&[done.clone(), work.clone()], &[], &[]), 1);
         // At work, the chat waits for nobody, and neither does one that did its work.
         assert_eq!(count(&[busy.clone(), work.clone()], &[], &[]), 0);
+        let asks = started("c", asking());
         assert_eq!(
-            count(&[busy.clone(), work, started("c", asking())], &[], &[]),
+            count(&[busy.clone(), work.clone(), asks.clone()], &[], &[]),
             1
         );
-        // One that answered its user waits for them, unless it was put away.
-        let answered = |more: Value| {
-            let messages = json!([asked, reply("complete"), user(), reply("complete")]);
-            let mut fields = by.clone();
-            fields
-                .as_object_mut()
-                .unwrap()
-                .extend(more.as_object().cloned().unwrap());
-            with("d", messages, fields)
-        };
-        assert_eq!(count(&[busy.clone(), answered(json!({}))], &[], &[]), 1);
-        let away = answered(json!({ "archived": true }));
-        assert_eq!(count(&[busy, away], &[], &[]), 0);
+        assert_eq!(count(&[done.clone(), work.clone(), asks], &[], &[]), 1);
+        // One that answered its user does not count, nor one whose starter failed.
+        let messages = json!([asked, reply("complete"), user(), reply("complete")]);
+        let answered = with("d", messages, by.clone());
+        assert_eq!(count(&[busy, answered.clone()], &[], &[]), 0);
+        let failed = chat("a", json!([user(), reply("error")]));
+        assert_eq!(count(&[failed, work, answered], &[], &[]), 1);
         // What a workflow's agents started is the workflow's.
         let work = started("b", reply("complete"));
         assert_eq!(count(&[done, work], &["a"], &[]), 0);

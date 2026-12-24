@@ -96,6 +96,7 @@
     RotateCcwClock,
     CalendarDays,
     LayoutDashboard,
+    ListTree,
     AlarmClock,
     Pin,
     MessageSquare,
@@ -298,7 +299,14 @@
   } from '$lib/workflow-model';
   import { noSubchats, placeSubchats, type PlacedRun, type Subchat } from '$lib/subchats';
   import {
-    endsForStarter,
+    ranAgents,
+    relatedDetail,
+    relatedGoesOn,
+    relatedTo,
+    type Related,
+  } from '$lib/related';
+  import {
+    atWork,
     runForStarter,
     startedFrom,
     startedRows,
@@ -811,13 +819,10 @@
   let settingsRevision = 0;
   let collapsedGroups = $state<Record<string, boolean>>({});
   // Rows whose sub-chats the reader folded away or unfolded (requested 2026-12-20), by `chat:`,
-  // `run:` or `workflow:` and the row's id, kept in this window like folded folders, and those
-  // whose sub-chats in History show beside the ones in use.
+  // `run:` or `workflow:` and the row's id, kept in this window like folded folders.
   let foldedSubchats = $state<Record<string, boolean>>({});
-  let earlierSubchats = $state<Record<string, true>>({});
   function foldSubchats(key: string, folded: boolean) {
     foldedSubchats[key] = folded;
-    if (folded) delete earlierSubchats[key];
   }
   let conversationScope = $state<'active' | 'history' | 'screens'>('active');
   // Screens (docs/SCREENS.md): each computer keeps its own and lists them when asked. This window
@@ -2969,10 +2974,10 @@
   // Chats agents started lie under the row of the chat they were started for, but for pinned ones,
   // which stand among the pins (src/lib/started-chats.ts). With nothing listed under rows
   // (Settings → Appearance), each has a row of its own.
+  const recentIds = $derived(new Set(recent.map((c) => c.id)));
   const startedPlaces = $derived.by(() => {
     if (appearance.settings.subchats === 'off') return startedRows([], () => false);
-    const listed = new Set(recent.map((c) => c.id));
-    return startedRows(workspace.conversations, (id) => listed.has(id), {
+    return startedRows(workspace.conversations, (id) => recentIds.has(id), {
       alone: (id) => pinsByChat.has(id) || hiddenChats.has(id),
       row: rowChat,
     });
@@ -2983,9 +2988,20 @@
     return compared ? leadChat(compared) : id;
   };
   const noStarted: Conversation[] = [];
-  /** The chats a row lists under it as started for its chat, the oldest first. */
+  /** The chats that lie under a row as started for its chat, the oldest first. */
   const startedUnder = (id: string): Conversation[] =>
     startedPlaces.under.get(id)?.flatMap((chat) => conversationsById.get(chat) ?? []) ?? noStarted;
+  // Under a row show only the chats at work now (requested 2026-12-24: "it should only [show] the
+  // currently running chats rather than everything"), those whose Monitors or chats of their own go
+  // on among them, and the one on screen. The chat's Sub-chats list them all.
+  const worksUnder = (c: Conversation) =>
+    atWork(c) || monitored.chats.has(c.id) || chatShown(c);
+  /** Whether a chat an agent started holds an answer to the user they have not seen. */
+  const unreadUnder = (c: Conversation) =>
+    !!finishedChats[c.id] && !atWork(c) && !atLimit(c, limitNow) && !worksForStarter(c);
+  /** The rows of those, besides one that answered the user unseen and those a search finds. */
+  const startedShown = (started: Conversation[]) =>
+    started.filter((c) => worksUnder(c) || unreadUnder(c) || (!!query && recentIds.has(c.id)));
   /** Whether a chat's running reply waits for the user's answer. */
   const asksNow = (c: Conversation) => standing(c) === 'asking';
   const topChats = $derived(
@@ -3858,6 +3874,58 @@
     return cards;
   });
   const activeStarter = $derived(conversationsById.get(active?.startedBy?.chatId ?? ''));
+  // Everything the open chat's agent started, at work or ended (requested 2026-12-24: "a way to see
+  // the history of all related workflows, chats and sub-agents"; src/lib/related.ts), which the
+  // toolbar's Sub-chats list and open. They are gathered only while that list is open.
+  let relatedOpen = $state(false);
+  $effect(() => {
+    activeId;
+    untrack(() => (relatedOpen = false));
+  });
+  const startedAny = $derived(
+    !!activeId &&
+      (workspace.conversations.some((c) => c.startedBy?.chatId === activeId) ||
+        [...workflows.summaries.values()].some(
+          (s) => s.kind === 'run' && workflows.caller(s) === activeId,
+        )),
+  );
+  const relatedShown = $derived(startedAny || !!active?.messages.some(ranAgents));
+  const related = $derived(
+    active && relatedOpen
+      ? relatedTo({
+          chat: active,
+          chats: workspace.conversations,
+          runs: workflows.summaries.values(),
+          caller: (run) => workflows.caller(run),
+        })
+      : [],
+  );
+  const relatedByKey = $derived(new Map(related.map((one) => [one.key, one])));
+  const relatedOptions = $derived.by(() => {
+    const now = relatedGoesOn(related) ? clock.now : Date.now();
+    return related.map((one) => ({
+      id: one.key,
+      name: one.name,
+      group: one.group,
+      detail: relatedDetail(one, now),
+      attention: one.state === 'asking',
+    }));
+  });
+  /** The sub-agent shown beside the open chat, which its Sub-chats mark. */
+  const relatedChosen = $derived.by(() => {
+    const view = activeId ? subagentViews[activeId] : undefined;
+    return view ? `agent:${view.messageId}:${view.agentId}` : '';
+  });
+  function openRelated(key: string) {
+    const one = relatedByKey.get(key);
+    if (one?.kind === 'agent') openSubagent(one.message, one.agent);
+    else if (one?.kind === 'run') openWorkflow(one.run);
+    else if (one) {
+      const chat = conversationsById.get(one.chat);
+      if (chat && workflowChats.has(chat.id)) openWorkflowChat(chat.id);
+      else if (chat) openConversation(chat);
+    }
+  }
   const neverWoken = (id: string) => workflows.readOnly(id) || !!workflows.missionOf(id);
   // Chats that have not finished though their own reply ended: chats their agent started still work
   // for them, or ended a moment ago.
@@ -3896,7 +3964,11 @@
     }
     return placeSubchats(runs, {
       yours: (id) => conversationsById.has(id) && !hiddenChats.has(id),
-      known: (id) => conversationsById.has(id),
+      shows: (id) => {
+        const chat = conversationsById.get(id);
+        return !!chat && worksUnder(chat);
+      },
+      row: (id) => startedPlaces.hosts.get(id) ?? id,
       workflowRows: rows,
     });
   });
@@ -4920,8 +4992,7 @@
         // The runs of a comparison end quietly but the last, which announces them all.
         const quiet = new Set(workflowChats);
         // A chat that did its work for the chat whose agent started it is that chat's news.
-        for (const c of workspace.conversations)
-          if (endsForStarter(c, (id) => conversationsById.get(id))) quiet.add(c.id);
+        for (const c of workspace.conversations) if (worksForStarter(c)) quiet.add(c.id);
         const list = workspace.comparisons ?? [];
         for (const comparison of list)
           for (const run of comparison.runs)
@@ -5348,7 +5419,6 @@
               if (!preserveInitialNotification) notificationTarget = undefined;
               collapsedGroups = {};
               foldedSubchats = {};
-              earlierSubchats = {};
               chatCalls.restore(false);
               query = '';
               notice = '';
@@ -8509,7 +8579,6 @@
     const host = conversationsById.get(startedPlaces.hosts.get(c.id) ?? '');
     if (host) {
       foldSubchats(`chat:${host.id}`, false);
-      if (c.archived) earlierSubchats[`chat:${host.id}`] = true;
       revealConversation(host);
       return;
     }
@@ -11045,15 +11114,11 @@
       : (subchatPlaces.byChat.get(c.id) ?? noSubchats)}{@const agents =
     runningReply && subchatsShown === 'all'
       ? workingSubagents(c.messages)
-      : noAgents}{@const started = startedUnder(c.id)}{@const nested =
-    subchats.length > 0 || agents.length > 0 || started.length > 0}{@const folded =
-    nested &&
-    (foldedSubchats[`chat:${c.id}`] ??
-      !(
-        subchats.length ||
-        agents.length ||
-        started.some((sub) => !sub.archived)
-      ))}{@const asksBelow = folded ? started.filter(asksNow) : []}{@const archivable =
+      : noAgents}{@const started = startedUnder(c.id)}{@const shownBelow =
+    startedShown(started)}{@const nested =
+    subchats.length > 0 || agents.length > 0 || shownBelow.length > 0}{@const folded =
+    nested && !!foldedSubchats[`chat:${c.id}`]}{@const asksBelow =
+    folded ? started.filter(asksNow) : []}{@const archivable =
     !c.archived && !conversationRunning(c) && !started.some(conversationRunning)}
   <!-- What works for the chat lies under its row (src/lib/subchats.ts), moving with it. -->
   <div class="conversation-entry" data-order={c.id}>
@@ -11174,7 +11239,7 @@
         onclick={(event) => archiveRow(event, c)}><Archive size={14} aria-hidden="true" /></button
       >{/if}{#if nested}{@render subchatToggle(`chat:${c.id}`, c.title, folded)}{/if}
   </div>
-  {#if nested && !folded}{@render subchatRows(subchats, c.title, agents, c, started)}{/if}
+  {#if nested && !folded}{@render subchatRows(subchats, c.title, agents, c, shownBelow)}{/if}
   </div>
 {/snippet}
 
@@ -11189,21 +11254,17 @@
     ><ChevronRight size={12} class={folded ? '' : 'expanded-chevron'} aria-hidden="true" /></button
   >{/snippet}
 
-<!-- The rows under a chat or workflow (requested 2026-12-20): the sub-agents its running reply
-     runs, the chats its agent started (src/lib/started-chats.ts) and the chats of the runs in
-     progress it started or holds, each opening where it is shown (src/lib/subchats.ts). A run none
-     of whose chats has started stands in their place. Started chats in History show once the reader
-     asks, unless nothing else is there. -->
+<!-- The rows under a chat or workflow (requested 2026-12-20), of what works now: the sub-agents its
+     running reply runs, the chats its agent started (src/lib/started-chats.ts) and the chats of the
+     runs in progress it started or holds, each opening where it is shown (src/lib/subchats.ts). A
+     run none of whose chats works stands in their place. -->
 {#snippet subchatRows(
   items: readonly Subchat[],
   owner: string,
   agents: readonly WorkingSubagent[] = noAgents,
   chat?: Conversation,
   started: readonly Conversation[] = noStarted,
-)}{@const inUse = started.filter((sub) => !sub.archived)}{@const earlier =
-    started.length - inUse.length}{@const all =
-    !!chat &&
-    (!!earlierSubchats[`chat:${chat.id}`] || !(items.length || agents.length || inUse.length))}<ul
+)}<ul
     class="subchats"
     aria-label={`${owner}: sub-chats`}
   >
@@ -11232,14 +11293,10 @@
             >{:else}<Spinner size={14} class="conversation-running" />{/if}</button
         >
       </li>{/each}
-    {#each all ? started : inUse as sub (sub.id)}{@const reply = sub.messages.find(
+    {#each started as sub (sub.id)}{@const reply = sub.messages.find(
         (m) => m.status === 'running',
       )}{@const asking = !!reply && awaitingAnswer(reply)}{@const limited =
-        !reply && atLimit(sub, limitNow)}{@const finished =
-        !reply &&
-        !limited &&
-        !!finishedChats[sub.id] &&
-        !endsForStarter(sub, (id) => conversationsById.get(id))}{@const uses = rowUses(
+        !reply && atLimit(sub, limitNow)}{@const finished = unreadUnder(sub)}{@const uses = rowUses(
         sub,
         reply,
       )}{@const shown = chatShown(sub)}{@const began = reply
@@ -11303,15 +11360,7 @@
             onclick={() => archiveConversation(sub, true)}
             ><Archive size={14} aria-hidden="true" /></button
           >{/if}
-      </li>{/each}{#if earlier && !all}<li>
-        <button
-          class="subchat-item subchat-more"
-          onclick={() => chat && (earlierSubchats[`chat:${chat.id}`] = true)}
-          ><HistoryIcon size={13} class="subchat-icon" aria-hidden="true" /><span
-            >{earlier} in History</span
-          ></button
-        >
-      </li>{/if}
+      </li>{/each}
     {#each items as item (item.id)}{#if item.kind === 'chat'}{@const sub = conversationsById.get(
           item.id,
         )}{#if sub}{@const reply = sub.messages.find((m) => m.status === 'running')}{@const asking =
@@ -11374,8 +11423,36 @@
           </li>{/if}{/if}{/each}
   </ul>{/snippet}
 
+<!-- What one of a chat's Sub-chats is: a chat or a sub-agent by the model and account it uses, as
+     its row under the chat shows it, or a workflow. -->
+{#snippet relatedMark(one: Related)}{#if one.kind === 'run'}{#if one.dynamic}<Target
+        size={15}
+        aria-hidden="true"
+      />{:else}<Workflow size={15} aria-hidden="true" />{/if}{:else}{@const chat =
+      one.kind === 'chat' ? conversationsById.get(one.chat) : undefined}{@const account =
+      one.kind === 'agent' ? rowAccounts.get(one.connection ?? '') : undefined}{@const uses =
+      one.kind === 'agent'
+        ? one.model
+          ? {
+              mark: modelMark(one.provider, one.model),
+              color: account?.color,
+              label: [one.model, account?.name].filter(Boolean).join(' · '),
+            }
+          : undefined
+        : chat &&
+          rowUses(
+            chat,
+            chat.messages.find((m) => m.status === 'running'),
+          )}{#if uses}<ChatUses
+        id={`related-uses-${one.key}`}
+        mark={uses.mark}
+        color={uses.color}
+        label={uses.label}
+      />{:else}<Bot size={15} aria-hidden="true" />{/if}{/if}{/snippet}
+
 {#snippet comparedMessage(chat: Conversation, m: Message)}<MessageView
     message={m}
+    startedBy={chat.startedBy?.chatId}
     onHold={m.status === 'running' ? pcHold(pcNow, chat.id, pcChatTitle) : undefined}
     underWay={m.status === 'running' ? pcActive(pcNow, chat.id) : undefined}
     holdChats={holdChats && { ...holdChats, self: chat.id }}
@@ -12440,6 +12517,27 @@
                   title="Fork conversation"
                   aria-label="Fork conversation"><GitFork size={16} /></button
                 >{/if}
+              {#if relatedShown}<ChoicePicker
+                  label="Sub-chats"
+                  iconOnly
+                  alignEnd
+                  searchable
+                  heading="Search sub-chats"
+                  width={420 * appearance.textScale}
+                  value={relatedChosen}
+                  placeholder="Sub-chats"
+                  fallbackToFirst={false}
+                  options={relatedOptions}
+                  bind:open={relatedOpen}
+                  onchange={openRelated}
+                >
+                  {#snippet icon()}<ListTree size={16} />{/snippet}
+                  {#snippet optionMark(option)}{@const one = relatedByKey.get(
+                      option.id,
+                    )}{#if one}<span class="related-mark" class:within={one.within}
+                        >{@render relatedMark(one)}</span
+                      >{/if}{/snippet}
+                </ChoicePicker>{/if}
               {#if active?.messages.some((m) => m.role === 'assistant' && m.status !== 'running')}<button
                   class="icon-button"
                   title="Time report"
@@ -12512,6 +12610,7 @@
                       <span title={day.date}>{day.name}</span>
                     </div>{/if}<MessageView
                     message={m}
+                    startedBy={active.startedBy?.chatId}
                     questionDrafts={m.runId ? questionDrafts[m.runId] : undefined}
                     idle={waitsForWork(m)}
                     onHold={m.status === 'running' ? activeHold : undefined}

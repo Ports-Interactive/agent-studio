@@ -35,6 +35,7 @@ pub use going::{
 pub use page::{MenuAt, MenuItem, OpenedMenu, menu};
 pub use preferences::{WorkflowAgent, agent, highest, remember};
 pub use presets::Preset;
+pub use words::run_time;
 
 use crate::{
     chat::ChatPage,
@@ -55,6 +56,8 @@ pub struct Listed {
     pub detail: SharedString,
     pub asks: bool,
     pub began: Option<i64>,
+    /// Of a run: when it ended.
+    pub ended: Option<i64>,
     /// Of a run: the saved workflow it runs, the run that started it, and the chat whose agent did.
     pub definition: Option<SharedString>,
     pub parent: Option<SharedString>,
@@ -75,6 +78,22 @@ pub fn listed(cx: &App) -> Vec<Listed> {
 /// The runs in progress, the oldest first.
 pub fn running(cx: &App) -> Vec<Listed> {
     cx.model().flows.read(cx).running().to_vec()
+}
+
+/// Every run the store holds, those that ended too.
+pub fn all_runs(cx: &App) -> Vec<Listed> {
+    let flows = cx.model().flows.read(cx);
+    let runs = flows.summaries().filter(|summary| summary.is_run());
+    runs.map(|run| flows.row(run, Some(run))).collect()
+}
+
+/// Whether the agent of the chat `chat` ever started a run.
+pub fn started_any(chat: &str, cx: &App) -> bool {
+    let flows = cx.model().flows.read(cx);
+    let mut callers = flows
+        .summaries()
+        .filter_map(|summary| flows.caller(summary));
+    callers.any(|caller| caller == chat)
 }
 
 /// The workflow or run the chat `chat` is shown in, whose list the sidebar then shows

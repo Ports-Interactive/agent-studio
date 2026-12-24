@@ -8,7 +8,7 @@ use super::{
     find::{self, Ask},
     list::MessageList,
     recall::Recalls,
-    toolbar::{Actions, Pickers, Shape},
+    toolbar::{Actions, Pickers, Shape, ran_agents},
     welcome::welcome,
 };
 use crate::{
@@ -56,6 +56,10 @@ pub struct ChatPage {
     /// Whether the chat shown has a reply that ended, where it is held whole, for its toolbar: that
     /// is not drawn again with everything a reply reports.
     pub(super) ended: Option<bool>,
+    /// Whether the chat shown ever ran a sub-agent, for its toolbar too, and what of the chat that was
+    /// read from: it goes through every call.
+    pub(super) ran_agents: bool,
+    agents_in: Option<(SharedString, u64)>,
     /// Something else has the chat's place.
     filled: bool,
     /// Where the welcome of a new chat scrolled to.
@@ -114,6 +118,8 @@ impl ChatPage {
             pickers: Pickers::default(),
             actions: Actions::new(cx),
             ended: None,
+            ran_agents: false,
+            agents_in: None,
             filled: false,
             welcome: ScrollHandle::new(),
             window: window.window_handle(),
@@ -160,6 +166,22 @@ impl ChatPage {
     pub(super) fn follows_end(&self, cx: &App) -> bool {
         let messages = self.messages.as_ref();
         messages.is_none_or(|messages| messages.read(cx).is_at_its_end())
+    }
+
+    /// Looks for sub-agents in the chat shown once more than the words of its reply changed.
+    fn look_for_agents(&mut self, cx: &App) {
+        let looked = self.shown_chat(cx).map(|chat| {
+            let chat = chat.read(cx);
+            (chat, (chat.id.clone(), chat.but_words()))
+        });
+        let Some((chat, read)) = looked else {
+            (self.ran_agents, self.agents_in) = (false, None);
+            return;
+        };
+        if self.agents_in.as_ref() != Some(&read) {
+            self.ran_agents = ran_agents(chat);
+            self.agents_in = Some(read);
+        }
     }
 
     /// Goes to the end of `chat` and follows it, where that shows.
@@ -308,12 +330,13 @@ impl ChatPage {
             None => (Vec::new(), false),
         };
         self.ended = self.has_ended_reply(cx);
+        self.look_for_agents(cx);
         let (page, closes) = (cx.entity(), self.close_button().is_some());
         let toolbar = kept(
             "chat/toolbar",
             "chat/toolbar",
             size.width,
-            (shape.key(), closes, self.ended),
+            (shape.key(), closes, self.ended, self.ran_agents),
             move |window, cx| page.update(cx, |page, cx| page.toolbar(shape, window, cx)),
             window,
             cx,

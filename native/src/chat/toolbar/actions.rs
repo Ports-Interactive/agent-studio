@@ -20,7 +20,8 @@ use gpui_kit::{
 
 /// What the actions keep.
 pub struct Actions {
-    /// They are folded into a menu, and it is open.
+    /// They were folded into a menu as they were last drawn, and it is open.
+    folded: bool,
     open: bool,
     /// The button they are folded under, which has the keyboard once one of them was chosen.
     button: FocusHandle,
@@ -28,20 +29,29 @@ pub struct Actions {
     left: Option<Point<Pixels>>,
     /// The kinds Make a workflow offers, while they show.
     kinds: Option<Entity<OpenedMenu>>,
+    /// The list of Sub-chats is open, which is gathered only then.
+    pub(super) related: bool,
 }
 
 impl Actions {
     pub fn new(cx: &App) -> Self {
         Self {
+            folded: false,
             open: false,
             button: cx.focus_handle(),
             left: None,
             kinds: None,
+            related: false,
         }
     }
 
     pub fn close(&mut self) {
-        (self.open, self.kinds) = (false, None);
+        (self.open, self.kinds, self.related) = (false, None, false);
+    }
+
+    /// Whether one of them opened something of its own, which a press beside it closes first.
+    fn has_opened(&self) -> bool {
+        self.kinds.is_some() || self.related
     }
 }
 
@@ -72,6 +82,10 @@ impl ChatPage {
         let badge = context::badge(cx);
         let folds = shape.folds(look.text_md);
         let gap = if shape.narrow { px(0.) } else { px(2.) };
+        if std::mem::replace(&mut self.actions.folded, folds) != folds {
+            // A list one of them opened went with the button it hung from.
+            self.actions.related = false;
+        }
         if !folds {
             self.actions.open = false;
             let items = self.action_buttons(shape, cx).into_iter();
@@ -87,6 +101,7 @@ impl ChatPage {
             };
             if !same {
                 page.actions.open = !page.actions.open;
+                page.actions.related = false;
                 cx.notify();
             }
         });
@@ -108,6 +123,9 @@ impl ChatPage {
             let items = self.action_buttons(shape, cx);
             let shown = entering(&"actions/menu".into(), look.duration_fast, window, cx);
             let away = cx.listener(|page: &mut Self, event: &MouseDownEvent, _, cx| {
+                if page.actions.has_opened() {
+                    return;
+                }
                 page.actions.left = Some(event.position);
                 page.actions.open = false;
                 cx.notify();
@@ -218,6 +236,12 @@ impl ChatPage {
                     .disabled(!replied || copied)
                     .on_click(move |_, _, cx| history::fork(&id, None, cx));
                 items.push(fork.into());
+            }
+            if self.has_related(id, cx) {
+                items.push(Action {
+                    drawn: self.related_button(id, cx),
+                    opens: true,
+                });
             }
             if replied {
                 let id = id.clone();

@@ -3,7 +3,7 @@ import type { Conversation } from './domain.ts';
 import { jsonEqual } from './json-equal.ts';
 import { atLimit, type LimitedChat } from './limit-resets.ts';
 import { asksReader, failedLast, pendingChatCount } from './notifications.ts';
-import { startedRows, withStarted, worksForStarter } from './started-chats.ts';
+import { startedRows, withStarted } from './started-chats.ts';
 
 /**
  * A comparison (docs/COMPARISONS.md): one task sent as several runs, each a chat of its own with
@@ -234,11 +234,10 @@ export function monitoredRows<C extends Chat>(
 /**
  * The pending count (`pendingChatCount`) of the chats the chat lists show: each comparison once,
  * none of `hidden`, the chats of workflows, none that Monitors keep at work (`monitored`) and none
- * a usage limit holds back at `now` (`limitedUntil`). A chat counts once with the chats its agent
- * started (src/lib/started-chats.ts): for itself, or for one of them that asks the user something or
- * answered them, never for one that did its work for the chat. The sidebar, the app's icon and phone
- * pushes all show it (requested 2026-12-01, after the icon also counted every chat a workflow had
- * started).
+ * a usage limit holds back at `now` (`limitedUntil`). The chats a chat's agent started never count
+ * (src/lib/started-chats.ts), but for one that asks the user something, for which the chat counts
+ * once. The sidebar, the app's icon and phone pushes all show it (requested 2026-12-01, after the
+ * icon also counted every chat a workflow had started).
  */
 export function listedPendingCount<
   C extends Chat &
@@ -271,11 +270,7 @@ export function listedPendingCount<
       (pending(c) ||
         under.get(c.id)?.some((id) => {
           const started = byId.get(id);
-          return (
-            !!started &&
-            pending(started) &&
-            (asksReader(started, runStatuses) || !worksForStarter(started))
-          );
+          return !!started && pending(started) && asksReader(started, runStatuses);
         })),
   ).length;
 }

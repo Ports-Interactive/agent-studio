@@ -186,6 +186,57 @@ fn a_narrow_chat_folds_its_actions(cx: &mut TestAppContext) {
     assert_eq!(focused(shown.cx).as_deref(), Some("actions"));
 }
 
+/// What an action of that menu opens in it is chosen from, though it reaches past the menu's edge.
+#[gpui_kit::test]
+fn a_folded_action_opens_its_own_list(cx: &mut TestAppContext) {
+    use gpui_kit::size;
+    let mut shown = open(pictured(), Place::Chat(id(211).into()), cx);
+    shown.cx.simulate_resize(size(px(520.), px(700.)));
+    settle(shown.cx);
+    click("actions", shown.cx);
+    click("sub-chats", shown.cx);
+    assert!(shown.place("sub-chats/popover").is_some());
+    // Its field finds one by its name.
+    shown.cx.simulate_input("parser");
+    settle(shown.cx);
+    let option = |number: u32| format!("sub-chats/options/chat:{}", id(number));
+    assert!(shown.place(&option(212)).is_none());
+    click(&option(213), shown.cx);
+    let place = shown
+        .model()
+        .nav
+        .read_with(shown.cx, |nav, _| nav.chat().cloned());
+    assert_eq!(place.as_deref(), Some(id(213).as_str()));
+    // A press beside it closes the list first, and the next one the menu.
+    shown.go(Place::Chat(id(211).into()));
+    click("actions", shown.cx);
+    click("sub-chats", shown.cx);
+    click("chat", shown.cx);
+    assert!(shown.place("sub-chats/popover").is_none());
+    assert!(shown.place("sub-chats").is_some());
+    click("chat", shown.cx);
+    assert!(shown.place("sub-chats").is_none());
+    // One that was open as the actions folded, or as their menu closed, holds that menu open no more.
+    for (from, to) in [(1300., 520.), (520., 520.)] {
+        shown.cx.simulate_resize(size(px(from), px(700.)));
+        settle(shown.cx);
+        if from == to {
+            click("actions", shown.cx);
+        }
+        click("sub-chats", shown.cx);
+        assert!(shown.place("sub-chats/popover").is_some());
+        shown.cx.simulate_resize(size(px(to), px(700.)));
+        settle(shown.cx);
+        click("actions", shown.cx);
+        if from == to {
+            click("actions", shown.cx);
+        }
+        assert!(shown.place("sub-chats/popover").is_none());
+        click("chat", shown.cx);
+        assert!(shown.place("sub-chats").is_none());
+    }
+}
+
 /// Beside a workflow's graph the chat is a card, which its toolbar closes, and which has no side
 /// panel of its own.
 #[gpui_kit::test]

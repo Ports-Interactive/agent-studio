@@ -349,7 +349,7 @@ test('a chat started on another computer brings its reply back after a reload', 
   }, { [review.id]: reply.runId });
   await page.goto('/');
   const entry = page.locator('.conversation-entry').filter({ has: row(page, starter.title) });
-  await expect(entry.locator('.subchat-item')).toBeVisible(loading);
+  await expect(entry).toBeVisible(loading);
   // Read as interrupted until the sync says how it stands, it wakes nobody.
   const runs = () => page.evaluate(() => (window as any).runs ?? []) as Promise<any[]>;
   await page.waitForTimeout(500);

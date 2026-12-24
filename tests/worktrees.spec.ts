@@ -735,8 +735,12 @@ test('a chat its agent starts works in its worktree, which goes with the two', a
   await page.evaluate((runId) => (window as any).capabilityRuns[runId].finish('cancelled'), review.runId);
   await finish(page, mine.runId);
   const sub = page.locator('#conversation-panel-active .subchat-item');
-  await expect(sub.locator('.conversation-running')).toHaveCount(0);
   await expect(rows(page).first().locator('.conversation-running')).toHaveCount(0);
+  // It ended, so it has a row while it is on screen alone.
+  await expect(sub).toHaveCount(0);
+  await page.getByRole('combobox', { name: 'Sub-chats', exact: true }).click();
+  await page.getByRole('option', { name: /^Review of the diff, Stopped/ }).click();
+  await expect(sub).toBeVisible();
   const dialog = page.getByRole('alertdialog');
   const confirm = dialog.getByRole('button', { name: 'Delete conversation', exact: true });
   const remove = async (row: ReturnType<typeof rows>) => {

@@ -3,25 +3,16 @@
 //! the row it works for instead: in the Agent mode under the chat of the user's whose agent started
 //! it, else under its own row atop the Active tab; in the Workflow mode under its workflow's row. A
 //! run another run started, or one a run's own chat started, works for that run, and its chats go
-//! with that run's.
+//! with that run's. Which of them show there now is `lines.rs`'s to say.
 use gpui_kit::SharedString;
 use std::collections::{HashMap, HashSet};
 
-/// A row under another.
+/// A run in progress under the row of the chat it works for.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Subchat {
-    /// A chat that works for it.
-    Chat(SharedString),
-    /// A run whose chats have not started yet.
-    Run(SharedString),
-}
-
-impl Subchat {
-    fn id(&self) -> &SharedString {
-        match self {
-            Self::Chat(id) | Self::Run(id) => id,
-        }
-    }
+pub struct Working {
+    pub run: SharedString,
+    /// Its chats, and those of the runs that work for it, in the order their agents started.
+    pub chats: Vec<SharedString>,
 }
 
 /// A run in progress, as placing reads it.
@@ -47,15 +38,15 @@ pub struct Places {
     /// The runs no other run works for, the oldest first: those the Workflow tab counts.
     pub roots: Vec<SharedString>,
     /// Agent mode: what works under each chat of the user's.
-    pub by_chat: HashMap<SharedString, Vec<Subchat>>,
+    pub by_chat: HashMap<SharedString, Vec<Working>>,
     /// The runs no other run works for that lie under a chat of the user's.
     pub placed: Vec<SharedString>,
     /// Agent mode: the runs no chat of the user's started, which lead the Active tab.
     pub atop: Vec<SharedString>,
     /// The chats under each of those runs' rows.
-    pub by_run: HashMap<SharedString, Vec<Subchat>>,
-    /// Workflow mode: the chats under each workflow's row.
-    pub by_workflow: HashMap<SharedString, Vec<Subchat>>,
+    pub by_run: HashMap<SharedString, Vec<SharedString>>,
+    /// Workflow mode: the chats under each workflow's row, each once.
+    pub by_workflow: HashMap<SharedString, Vec<SharedString>>,
 }
 
 /// What placing asks of the chats and the workflows.
@@ -64,6 +55,8 @@ pub struct Known<'a> {
     pub yours: &'a dyn Fn(&str) -> bool,
     /// Whether the workspace holds a chat yet: one still syncing has no row to show.
     pub held: &'a dyn Fn(&str) -> bool,
+    /// The chat whose row one of the user's lies under, or itself.
+    pub row: &'a dyn Fn(&SharedString) -> SharedString,
     /// The Workflow mode's rows, by the chat each opens.
     pub rows: &'a HashMap<SharedString, Option<SharedString>>,
 }
@@ -133,27 +126,13 @@ impl<'a> Trees<'a> {
     }
 }
 
-fn chats_of(runs: &[&PlacedRun], skip: Option<&SharedString>, known: &Known) -> Vec<Subchat> {
+fn chats_of(runs: &[&PlacedRun], skip: Option<&SharedString>, known: &Known) -> Vec<SharedString> {
     let mut seen = HashSet::new();
     let chats = runs.iter().flat_map(|run| &run.chats);
     chats
         .filter(|chat| Some(*chat) != skip && (known.held)(chat) && seen.insert(*chat))
-        .map(|chat| Subchat::Chat(chat.clone()))
+        .cloned()
         .collect()
-}
-
-/// Adds `items` under `key`, each once, where it first came: a step can keep one chat for its pull
-/// request in every run about it.
-fn add(places: &mut HashMap<SharedString, Vec<Subchat>>, key: &SharedString, items: Vec<Subchat>) {
-    if items.is_empty() {
-        return;
-    }
-    let list = places.entry(key.clone()).or_default();
-    for item in items {
-        if !list.iter().any(|known| known.id() == item.id()) {
-            list.push(item);
-        }
-    }
 }
 
 /// Places the chats of the runs in progress under the rows they work for.
@@ -165,17 +144,18 @@ pub fn place(runs: &[PlacedRun], known: &Known) -> Places {
         trees.tree(root, &mut tree);
         if let Some(caller) = root.caller.as_ref().filter(|chat| (known.yours)(chat)) {
             places.placed.push(root.id.clone());
-            let mut chats = chats_of(&tree, None, known);
-            if chats.is_empty() {
-                chats.push(Subchat::Run(root.id.clone()));
-            }
-            add(&mut places.by_chat, caller, chats);
+            let working = Working {
+                run: root.id.clone(),
+                chats: chats_of(&tree, None, known),
+            };
+            let under = places.by_chat.entry((known.row)(caller)).or_default();
+            under.push(working);
         } else {
             places.atop.push(root.id.clone());
             // Its row opens a dynamic workflow's orchestrator, which is not listed again below it.
             let own = root.chat.as_ref().filter(|_| root.dynamic);
             let chats = chats_of(&tree, own, known);
-            add(&mut places.by_run, &root.id, chats);
+            places.by_run.insert(root.id.clone(), chats);
         }
         workflow_places(root, None, &trees, known, &mut places.by_workflow);
         places.roots.push(root.id.clone());
@@ -185,13 +165,13 @@ pub fn place(runs: &[PlacedRun], known: &Known) -> Places {
 
 /// The Workflow mode lists saved workflows and dynamic workflows of their own: a run lists its
 /// chats under its own row there, and a run with none under the row of the nearest run it works for
-/// that has one.
+/// that has one. A chat a step keeps for its pull request in every run about it is there once.
 fn workflow_places(
     run: &PlacedRun,
     home: Option<&SharedString>,
     trees: &Trees,
     known: &Known,
-    places: &mut HashMap<SharedString, Vec<Subchat>>,
+    places: &mut HashMap<SharedString, Vec<SharedString>>,
 ) {
     let own = if run.dynamic {
         Some(&run.id)
@@ -201,7 +181,12 @@ fn workflow_places(
     let row = own.filter(|row| known.rows.contains_key(*row)).or(home);
     if let Some(row) = row {
         let opens = known.rows.get(row).and_then(Option::as_ref);
-        add(places, row, chats_of(&[run], opens, known));
+        let list = places.entry(row.clone()).or_default();
+        for chat in chats_of(&[run], opens, known) {
+            if !list.contains(&chat) {
+                list.push(chat);
+            }
+        }
     }
     for child in trees.below(run) {
         workflow_places(child, row, trees, known, places);
@@ -234,13 +219,24 @@ mod tests {
         let known = Known {
             yours: &|id| id.starts_with("mine"),
             held: &|id| !id.starts_with("syncing"),
+            row: &|id| {
+                if id == "mine-review" {
+                    "mine-game".into()
+                } else {
+                    id.clone()
+                }
+            },
             rows: &rows.collect(),
         };
         place(runs, &known)
     }
 
-    fn names(items: &[Subchat]) -> Vec<&str> {
-        items.iter().map(|item| item.id().as_ref()).collect()
+    fn working(run: &str, chats: &[&str]) -> Working {
+        let chats = chats.iter().map(|chat| (*chat).to_owned().into());
+        Working {
+            run: run.to_owned().into(),
+            chats: chats.collect(),
+        }
     }
 
     fn called(run: PlacedRun, caller: &str) -> PlacedRun {
@@ -260,28 +256,30 @@ mod tests {
             &[],
         );
         assert_eq!(
-            names(&places.by_chat["mine-game"]),
-            ["sword", "shield", "helmet"]
+            places.by_chat["mine-game"],
+            [
+                working("art", &["sword", "shield"]),
+                working("more-art", &["helmet"])
+            ]
         );
         // The Workflow tab counts them all the same.
         assert_eq!(places.roots, ["art", "more-art"]);
         assert!(places.atop.is_empty());
         assert_eq!(places.placed, ["art", "more-art"]);
-        // One whose chats have not started, or are still on their way, stands there itself.
+        // Chats still on their way have no row, and one a started chat's agent started lies under
+        // the chat that one does.
         let waiting = placed(
             &[
-                called(run("waiting", 1, &[]), "mine-game"),
-                called(run("arriving", 2, &["syncing-1"]), "mine-game"),
+                called(run("arriving", 1, &["syncing-1"]), "mine-game"),
+                called(run("reviewed", 2, &["finder"]), "mine-review"),
             ],
             &[],
         );
         assert_eq!(
             waiting.by_chat["mine-game"],
-            [
-                Subchat::Run("waiting".into()),
-                Subchat::Run("arriving".into())
-            ]
+            [working("arriving", &[]), working("reviewed", &["finder"])]
         );
+        assert_eq!(waiting.by_chat.len(), 1);
     }
 
     #[test]
@@ -298,9 +296,9 @@ mod tests {
         ];
         let places = placed(&runs, &[]);
         assert_eq!(places.atop, ["yours", "goal", "assisted"]);
-        assert_eq!(names(&places.by_run["yours"]), ["step"]);
-        assert_eq!(names(&places.by_run["goal"]), ["worker"]);
-        assert_eq!(names(&places.by_run["assisted"]), ["other"]);
+        assert_eq!(places.by_run["yours"], ["step"]);
+        assert_eq!(places.by_run["goal"], ["worker"]);
+        assert_eq!(places.by_run["assisted"], ["other"]);
         assert!(places.by_chat.is_empty());
     }
 
@@ -319,8 +317,8 @@ mod tests {
         let places = placed(&[child, parent, spawned], &[]);
         assert_eq!(places.roots, ["parent"]);
         assert_eq!(
-            names(&places.by_chat["mine-game"]),
-            ["outer", "inner", "lead"]
+            places.by_chat["mine-game"],
+            [working("parent", &["outer", "inner", "lead"])]
         );
         // One whose parent ended counts as one of its own.
         let orphan = PlacedRun {
@@ -373,11 +371,11 @@ mod tests {
             ("goal", Some("boss")),
         ];
         let places = placed(&runs, &rows);
-        assert_eq!(names(&places.by_workflow["reviews"]), ["pr-1", "pr-2"]);
+        assert_eq!(places.by_workflow["reviews"], ["pr-1", "pr-2"]);
         assert_eq!(
-            names(&places.by_workflow["goal"]),
+            places.by_workflow["goal"],
             ["worker", "inner-boss", "inner-worker"]
         );
-        assert_eq!(names(&places.by_workflow["art"]), ["painter"]);
+        assert_eq!(places.by_workflow["art"], ["painter"]);
     }
 }

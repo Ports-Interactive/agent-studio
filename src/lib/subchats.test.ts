@@ -3,7 +3,7 @@ import { placeSubchats, type PlacedRun, type PlaceOptions } from './subchats';
 
 const options = (overrides: Partial<PlaceOptions> = {}): PlaceOptions => ({
   yours: (id) => id.startsWith('mine'),
-  known: (id) => !id.startsWith('syncing'),
+  shows: (id) => !id.startsWith('resting'),
   workflowRows: new Map(),
   ...overrides,
 });
@@ -39,18 +39,36 @@ describe('placeSubchats', () => {
     ]);
   });
 
-  it('shows a run whose chats have not started under its chat, and leaves out chats still syncing', () => {
+  it('lists the chats at work alone, and a run none of whose chats works by itself', () => {
     const places = placeSubchats(
       [
         run('waiting', { caller: 'mine-game', createdAt: '1' }),
-        run('arriving', { caller: 'mine-game', chats: ['syncing-1'], createdAt: '2' }),
+        run('between', { caller: 'mine-game', chats: ['resting-1'], createdAt: '2' }),
+        run('art', { caller: 'mine-game', chats: ['resting-2', 'sword'], createdAt: '3' }),
+        run('yours', { chats: ['resting-3', 'step'], createdAt: '4' }),
+        run('asleep', { chats: ['resting-4'], definitionId: 'nightly', createdAt: '5' }),
       ],
-      options(),
+      options({ workflowRows: new Map([['nightly', undefined]]) }),
     );
     expect(places.byChat.get('mine-game')).toEqual([
       { kind: 'run', id: 'waiting' },
-      { kind: 'run', id: 'arriving' },
+      { kind: 'run', id: 'between' },
+      { kind: 'chat', id: 'sword', run: 'art' },
     ]);
+    // One with a row of its own needs none below it.
+    expect(places.byRun.get('yours')).toEqual([{ kind: 'chat', id: 'step', run: 'yours' }]);
+    expect(places.byRun.has('asleep')).toBe(false);
+    expect(places.byWorkflow.has('nightly')).toBe(false);
+    expect(places.roots).toHaveLength(5);
+  });
+
+  it('lists a run a started chat’s agent started under the chat that one lies under', () => {
+    const places = placeSubchats(
+      [run('art', { caller: 'mine-review', chats: ['sword'] })],
+      options({ row: (id) => (id === 'mine-review' ? 'mine-game' : id) }),
+    );
+    expect(places.byChat.get('mine-game')).toEqual([{ kind: 'chat', id: 'sword', run: 'art' }]);
+    expect([...places.placed]).toEqual([['art', 'mine-game']]);
   });
 
   it('leads the Active tab with runs no chat of yours started, their chats below them', () => {

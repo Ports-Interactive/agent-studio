@@ -6,11 +6,17 @@ use super::{
     groups::{Group, Kind},
     order::Space,
     state::{Lists, Mode, Scope, folder_key, section_key},
-    subchats::Subchat,
+    subchats::Working,
 };
-use crate::{look::Tokens, model::Row};
+use crate::{
+    look::Tokens,
+    model::{Row, started},
+};
 use gpui_kit::SharedString;
-use std::{collections::HashMap, ops::Range};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
 
 /// A heading above what it names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,21 +58,17 @@ pub enum Line {
     },
     /// A workflow of the Workflow mode, by its place there.
     Workflow(usize),
-    /// A sub-agent at work for the chat above.
+    /// A sub-agent at work for the chat above, and the reply that runs it.
     Agent {
         chat: SharedString,
-        at: usize,
+        message: SharedString,
+        agent: SharedString,
     },
     /// A chat started for the one above.
     Started(SharedString),
-    /// Those of them in History, which show once asked for.
-    Earlier {
-        host: SharedString,
-        count: usize,
-    },
     /// A chat of a workflow's run.
     Worker(SharedString),
-    /// A run whose chats have not started.
+    /// A run none of whose chats works now.
     Waiting(SharedString),
     Empty(Empty),
 }
@@ -91,9 +93,12 @@ impl Line {
             Self::Draft(id) => format!("draft:{id}").into(),
             Self::Chat { id, .. } => chat_key(id),
             Self::Workflow(at) => format!("workflow:{}", board.workflows[*at].0.id).into(),
-            Self::Agent { chat, at } => format!("agent:{chat}:{at}").into(),
+            Self::Agent {
+                chat,
+                message,
+                agent,
+            } => format!("agent:{chat}:{message}:{agent}").into(),
             Self::Started(id) => format!("started:{id}").into(),
-            Self::Earlier { host, .. } => format!("earlier:{host}").into(),
             Self::Worker(id) => format!("worker:{id}").into(),
             Self::Waiting(id) => format!("waiting:{id}").into(),
             Self::Empty(_) => "empty".into(),
@@ -104,11 +109,7 @@ impl Line {
     pub fn is_under(&self) -> bool {
         matches!(
             self,
-            Self::Agent { .. }
-                | Self::Started(_)
-                | Self::Earlier { .. }
-                | Self::Worker(_)
-                | Self::Waiting(_)
+            Self::Agent { .. } | Self::Started(_) | Self::Worker(_) | Self::Waiting(_)
         )
     }
 }
@@ -268,6 +269,12 @@ pub struct Laid<'a> {
     /// Whether the sub-agents of chats, and the chats of runs, are listed under rows.
     pub agents: bool,
     pub runs: bool,
+    /// The chat on screen, and those that go on though their reply ended: a Monitor of theirs, or a
+    /// chat they started, works still.
+    pub open: Option<&'a str>,
+    pub kept: &'a HashSet<SharedString>,
+    /// Whether a chat an agent started holds an answer to its user they have not seen.
+    pub unread: &'a dyn Fn(&Row) -> bool,
     pub now: crate::format::Millis,
 }
 
@@ -278,79 +285,77 @@ pub struct Nested {
     lines: Vec<Line>,
 }
 
+/// Under a row lies what works now alone (requested 2026-12-24: "it should only [show] the currently
+/// running chats rather than everything"). The Sub-chats of a chat's toolbar list the rest
+/// (chat/toolbar/related.rs).
 impl Laid<'_> {
+    /// Whether a chat works now, or shows on screen, where its row says so.
+    fn works(&self, row: &Row) -> bool {
+        started::at_work(row) || self.kept.contains(&row.id) || self.open == Some(&row.id)
+    }
+
     /// What lies under the row of the chat `id`, or nothing.
     pub fn nested(&self, id: &SharedString) -> Option<Nested> {
         let board = self.board;
-        let key = format!("chat:{id}");
-        let chats = board.places.by_chat.get(id).filter(|_| self.runs);
-        let chats = chats.map(Vec::as_slice).unwrap_or_default();
-        let agents = if self.agents {
-            let row = (self.find)(id)?;
-            let voice = board.compared.voice(row, self.find, self.now);
-            voice.agents().len()
-        } else {
-            0
-        };
-        let started = board.under.rows.get(id);
-        let started = started.map(Vec::as_slice).unwrap_or_default();
-        if chats.is_empty() && agents == 0 && started.is_empty() {
-            return None;
-        }
-        let away = |id: &&SharedString| (self.find)(id).is_some_and(|row| row.archived);
-        let earlier = started.iter().filter(away).count();
-        let at_work = !chats.is_empty() || agents > 0 || earlier < started.len();
-        let folded = self.lists.folds_under(&key).unwrap_or(!at_work);
-        if folded {
-            return Some(Nested {
-                folded,
-                lines: Vec::new(),
-            });
-        }
-        // Those in History show once the reader asks, unless nothing else is there.
-        let all = self.lists.shows_earlier(&key) || !at_work;
-        let mut lines: Vec<Line> = (0..agents)
-            .map(|at| Line::Agent {
+        let mut lines = Vec::new();
+        if self.agents {
+            let voice = board.compared.voice((self.find)(id)?, self.find, self.now);
+            lines.extend(voice.agents().iter().map(|agent| Line::Agent {
                 chat: id.clone(),
-                at,
-            })
-            .collect();
-        let shown = started.iter().filter(|id| all || !away(id));
-        lines.extend(shown.map(|id| Line::Started(id.clone())));
-        if earlier > 0 && !all {
-            lines.push(Line::Earlier {
-                host: id.clone(),
-                count: earlier,
-            });
+                message: agent.message.clone(),
+                agent: agent.id.clone(),
+            }));
         }
-        lines.extend(chats.iter().filter_map(|sub| self.worker(sub)));
-        Some(Nested { folded, lines })
+        let started = board.under.rows.get(id).into_iter().flatten();
+        let shows = |row: &&Row| {
+            let found = || self.lists.searches() && board.matched.contains(&row.id);
+            self.works(row) || (self.unread)(row) || found()
+        };
+        let started = started.filter_map(|id| (self.find)(id)).filter(shows);
+        lines.extend(started.map(|row| Line::Started(row.id.clone())));
+        let runs = board.places.by_chat.get(id).filter(|_| self.runs);
+        lines.extend(self.working(runs.map(Vec::as_slice).unwrap_or_default()));
+        self.folds(format!("chat:{id}"), lines)
     }
 
-    /// What lies under the row of a run or a workflow, `key` naming it.
-    fn workers(&self, key: &str, items: Option<&Vec<Subchat>>) -> Option<Nested> {
-        let items = items.filter(|items| self.runs && !items.is_empty())?;
-        let folded = self.lists.folds_under(key).unwrap_or(false);
-        let shown = items.iter().filter(|_| !folded);
-        Some(Nested {
-            folded,
-            lines: shown.filter_map(|sub| self.worker(sub)).collect(),
-        })
+    /// The rows of runs in progress: their chats at work, each once, or a run itself while none is.
+    fn working(&self, runs: &[Working]) -> Vec<Line> {
+        let mut lines: Vec<Line> = Vec::new();
+        for run in runs {
+            let mut chats = self.workers(Some(&run.chats));
+            if chats.is_empty() {
+                let run = self.board.listed.get(&run.run);
+                chats.extend(run.map(|run| Line::Waiting(run.id.clone())));
+            }
+            chats.retain(|line| !lines.contains(line));
+            lines.extend(chats);
+        }
+        lines
+    }
+
+    /// The rows of the chats of runs that work now.
+    fn workers(&self, chats: Option<&Vec<SharedString>>) -> Vec<Line> {
+        let chats = chats.filter(|_| self.runs).into_iter().flatten();
+        let works = chats.filter_map(|id| (self.find)(id).filter(|row| self.works(row)));
+        works.map(|row| Line::Worker(row.id.clone())).collect()
     }
 
     pub fn under_run(&self, id: &str) -> Option<Nested> {
-        self.workers(&format!("run:{id}"), self.board.places.by_run.get(id))
+        let lines = self.workers(self.board.places.by_run.get(id));
+        self.folds(format!("run:{id}"), lines)
     }
 
     pub fn under_workflow(&self, id: &str) -> Option<Nested> {
-        let items = self.board.places.by_workflow.get(id);
-        self.workers(&format!("workflow:{id}"), items)
+        let lines = self.workers(self.board.places.by_workflow.get(id));
+        self.folds(format!("workflow:{id}"), lines)
     }
 
-    fn worker(&self, sub: &Subchat) -> Option<Line> {
-        Some(match sub {
-            Subchat::Chat(id) => Line::Worker((self.find)(id)?.id.clone()),
-            Subchat::Run(id) => Line::Waiting(self.board.listed.get(id)?.id.clone()),
+    /// What lies under the row `key`, if anything, away while its reader folded it.
+    fn folds(&self, key: String, lines: Vec<Line>) -> Option<Nested> {
+        let folded = self.lists.folds_under(&key);
+        (!lines.is_empty()).then(|| Nested {
+            folded,
+            lines: if folded { Vec::new() } else { lines },
         })
     }
 

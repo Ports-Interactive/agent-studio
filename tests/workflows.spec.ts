@@ -891,6 +891,20 @@ test('a run a chat starts works in the background under that chat: it alerts onl
     .poll(() => page.evaluate(() => Number(localStorage.getItem('test-badge-count'))))
     .toBe(1);
   await expect(active.locator('.conversation-item')).toHaveCount(1);
+  // The chat's Sub-chats list the run it started, with its chat, for good (requested 2026-12-24).
+  const subChats = page.getByRole('combobox', { name: 'Sub-chats', exact: true });
+  await subChats.click();
+  const options = page.getByRole('listbox', { name: 'Sub-chats' }).getByRole('option');
+  await expect(options).toHaveText([
+    /^\s*Quarter logs\s+Finished · \d\d:\d\d\s*$/,
+    /^\s*Quarter logs · Art\s+Finished · \d\d:\d\d\s*$/,
+  ]);
+  await options.last().click();
+  await expect(page.locator('.page-title')).toHaveText('Quarter logs · Art');
+  await agentMode(page).click();
+  await subChats.click();
+  await options.first().click();
+  await expect(page.locator('.workflow-main .run-status')).toHaveText('Completed');
   // The run's chat stays with its workflow, to read from its run.
   await workflowList(page);
   await item.click();

@@ -12,10 +12,11 @@
   let toggle: HTMLButtonElement;
   // The button shows only where the actions are folded into its menu.
   let toggleWidth = $state(0);
-  // What an action of the menu opens gives focus back to the button, which stays in sight.
+  // What an action of the menu opens gives focus back to the button, which stays in sight, but for
+  // what opens in the menu itself.
   function chosen(event: MouseEvent) {
-    if (open && toggleWidth && !(event.target as Element).closest('[aria-haspopup]'))
-      toggle.focus();
+    const within = (event.target as Element).closest('[aria-haspopup], .picker-popover');
+    if (open && toggleWidth && !within) toggle.focus();
   }
 </script>
 
@@ -123,7 +124,7 @@
       gap: 4px;
       top: 48px;
     }
-    .action-items :global(.icon-button) {
+    .action-items :global(:is(.icon-button, .picker-trigger)) {
       width: 44px;
       height: 44px;
     }

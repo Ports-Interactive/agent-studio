@@ -191,17 +191,30 @@ fn a_chat_finishes_once_its_agent_heard_from_the_one_it_started(cx: &mut TestApp
     // Nor has it as the other ends, which its agent is about to hear.
     staged.ends("review-run", "complete");
     settle(cx);
-    assert_eq!(
-        label("started:review", cx),
-        "Review",
-        "it is its starter's news"
-    );
+    assert!(!has("started:review", cx), "it is its starter's news");
     assert_eq!(label("chat:first", cx), "First task");
     assert!(alerts(&staged).is_empty(), "{:?}", alerts(&staged));
     assert_eq!(count(cx), 1);
     unheard(json!({}), cx);
     assert_eq!(label("chat:first", cx), "First task, new reply");
     assert_eq!(alerts(&staged), [("complete".into(), "first".into())]);
+    assert_eq!(count(cx), 2);
+}
+
+#[gpui_kit::test]
+fn a_started_chat_ends_quietly_whatever_became_of_its_starter(cx: &mut TestAppContext) {
+    let mut first = chat("first", "First task", "14:50", json!({}));
+    first["messages"][1]["status"] = "error".into();
+    let mut workspace = with_a_review(first);
+    // As versions 1.5.10 to 2.0.1 saved the message its starter sent it.
+    let asked = &mut workspace["conversations"][1]["messages"][0];
+    asked["senders"][0]["result"] = "complete".into();
+    let (staged, cx) = open(workspace, "second", cx);
+    staged.answers("desktop_notification", |_| Ok(Value::Null));
+    assert_eq!(count(cx), 2);
+    staged.ends("review-run", "complete");
+    settle(cx);
+    assert!(alerts(&staged).is_empty(), "{:?}", alerts(&staged));
     assert_eq!(count(cx), 2);
 }
 

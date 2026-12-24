@@ -85,6 +85,9 @@ impl Flows {
             began: run
                 .and_then(|run| run.created_at.as_deref())
                 .and_then(format::parse),
+            ended: run
+                .and_then(|run| run.ended_at.as_deref())
+                .and_then(format::parse),
             definition: shared(&summary.definition_id),
             parent: shared(&summary.parent),
             caller: self.caller(summary),
@@ -109,7 +112,7 @@ impl Flows {
 
     /// The chat whose agent started a run. A store older than 2026-12-20 leaves that out of its
     /// summaries: a run that is shown answers from its own copy.
-    fn caller(&self, summary: &Summary) -> Option<SharedString> {
+    pub(in crate::workflows) fn caller(&self, summary: &Summary) -> Option<SharedString> {
         if !summary.is_run() {
             return None;
         }

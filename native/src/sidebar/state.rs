@@ -9,11 +9,7 @@ use crate::{
     workflows,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Global, SharedString};
-use std::{
-    cell::RefCell,
-    collections::{HashMap, HashSet},
-    rc::Rc,
-};
+use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -71,11 +67,8 @@ pub struct Lists {
     search: SharedString,
     /// The groups folded away, by tab, section and folder (`active/pc/…`).
     folded: HashSet<SharedString>,
-    /// Rows whose sub-chats were folded away or unfolded, by `chat:`, `run:` or `workflow:` and the
-    /// row's id: the others show theirs while something works under them.
-    under: HashMap<SharedString, bool>,
-    /// Rows whose sub-chats in History show beside the ones in use.
-    earlier: HashSet<SharedString>,
+    /// Rows whose sub-chats are folded away, by `chat:`, `run:` or `workflow:` and the row's id.
+    under: HashSet<SharedString>,
     agent: Option<Left>,
     workflow: Option<Left>,
     /// The chat shown last, whose place in the lists was shown with it, and whether it was in
@@ -219,27 +212,18 @@ impl Lists {
         }
     }
 
-    /// What the reader chose for the sub-chats of a row, if anything.
-    pub fn folds_under(&self, key: &str) -> Option<bool> {
-        self.under.get(key).copied()
+    /// Whether the reader folded the sub-chats of a row away.
+    pub fn folds_under(&self, key: &str) -> bool {
+        self.under.contains(key)
     }
 
     pub fn fold_under(&mut self, key: &SharedString, folded: bool, cx: &mut Context<Self>) {
-        self.under.insert(key.clone(), folded);
         if folded {
-            self.earlier.remove(key);
+            self.under.insert(key.clone());
+        } else {
+            self.under.remove(key);
         }
         cx.notify();
-    }
-
-    pub fn shows_earlier(&self, key: &str) -> bool {
-        self.earlier.contains(key)
-    }
-
-    pub fn show_earlier(&mut self, key: &SharedString, cx: &mut Context<Self>) {
-        if self.earlier.insert(key.clone()) {
-            cx.notify();
-        }
     }
 
     /// The next chat to open leaves the lists as they are, as one opened from a card atop Active or
@@ -327,11 +311,7 @@ impl Lists {
         let place = board.borrow().place_of(chat, cx);
         let Some(place) = place else { return };
         if let Some(host) = &place.host {
-            let key = SharedString::from(format!("chat:{host}"));
-            self.under.insert(key.clone(), false);
-            if place.away {
-                self.earlier.insert(key);
-            }
+            self.under.remove(format!("chat:{host}").as_str());
         }
         self.scope = place.scope;
         self.folded.remove(&place.section);
@@ -390,12 +370,12 @@ impl Lists {
         self.folded.insert(key.to_owned().into());
     }
 
-    pub fn show_silently(&mut self, key: &str) {
-        self.earlier.insert(key.to_owned().into());
+    pub fn fold_under_silently(&mut self, key: &str) {
+        self.under.insert(key.to_owned().into());
     }
 
-    pub fn unfold_silently(&mut self, key: &str) {
-        self.under.insert(key.to_owned().into(), false);
+    pub fn search_silently(&mut self, text: &str) {
+        self.search = text.to_owned().into();
     }
 }
 

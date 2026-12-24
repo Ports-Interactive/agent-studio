@@ -203,6 +203,7 @@ impl List {
         let (agents, runs) = (settings.subchats == "all", settings.subchats != "off");
         let model = cx.model().clone();
         let now = model.clock.read(cx).now();
+        let watch = watch(cx).read(cx);
         let workspace = model.workspace.read(cx);
         let lists = lists.read(cx);
         let layout = Layout {
@@ -212,6 +213,9 @@ impl List {
             sizes: &sizes,
             agents,
             runs,
+            open: model.nav.read(cx).chat().map(|open| open.as_ref()),
+            kept: watch.monitored(),
+            unread: &|row| watch.answered_unseen(row, now),
             now,
         }
         .lay();

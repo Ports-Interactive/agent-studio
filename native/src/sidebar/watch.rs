@@ -145,6 +145,15 @@ impl Watch {
         self.finished.is_marked(chat)
     }
 
+    /// Whether a chat an agent started holds an answer to its user that they have not seen: what it
+    /// did for its starter is that chat's to tell.
+    pub fn answered_unseen(&self, chat: &Row, now: Millis) -> bool {
+        self.is_unread(&chat.id)
+            && !started::at_work(chat)
+            && !limits::at_limit(chat, now)
+            && !started::works_for_starter(chat, None)
+    }
+
     /// The chats a Monitor, or a chat they started, keeps at work though their reply ended.
     pub fn monitored(&self) -> &HashSet<SharedString> {
         &self.monitored
@@ -285,7 +294,7 @@ impl Watch {
         }
         // A chat that did its work for the chat whose agent started it is that chat's news, and the
         // runs of a comparison end quietly but for the last.
-        let for_starter = find(chat).is_some_and(|row| started::ends_for_starter(row, find));
+        let for_starter = find(chat).is_some_and(|row| started::works_for_starter(row, None));
         let quiet = compared.quiet(chat, |run| monitored.contains(run), find);
         !for_starter && !quiet
     }

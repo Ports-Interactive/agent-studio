@@ -461,6 +461,81 @@
     },
     "whole": true
   },
+  "chat-sub-chats": {
+    "app": "chat",
+    "place": "00000000-0000-4000-8000-000000000211",
+    "size": [
+      1200,
+      720
+    ],
+    "measures": {
+      "toolbar": ".chat-toolbar",
+      "sub-chats": ".toolbar-actions .picker-trigger",
+      "sub-chats/popover": ".toolbar-actions .picker-popover",
+      "group:Chats": ".option-group",
+      "sub-chats/options/chat:00000000-0000-4000-8000-000000000212": ".picker-option:last-child"
+    },
+    "shots": {
+      "rest": [
+        [
+          "click",
+          "sub-chats"
+        ],
+        [
+          "away"
+        ]
+      ],
+      "hover": [
+        [
+          "hover",
+          "sub-chats"
+        ]
+      ]
+    },
+    "whole": true
+  },
+  "chat-sub-chats-large": {
+    "app": "chat",
+    "place": "00000000-0000-4000-8000-000000000211",
+    "size": [
+      840,
+      720
+    ],
+    "measures": {
+      "toolbar": ".chat-toolbar",
+      "actions": ".mobile-actions-toggle",
+      "actions/menu": ".action-items.open",
+      "sub-chats": ".toolbar-actions .picker-trigger",
+      "sub-chats/popover": ".toolbar-actions .picker-popover",
+      "group:Chats": ".option-group"
+    },
+    "shots": {
+      "rest": [
+        [
+          "click",
+          "actions"
+        ],
+        [
+          "click",
+          "sub-chats"
+        ],
+        [
+          "away"
+        ]
+      ]
+    },
+    "window": [
+      840,
+      720
+    ],
+    "look": {
+      "sizes": {
+        "interface": 18,
+        "chat": 17
+      }
+    },
+    "whole": true
+  },
   "chat-sub": {
     "app": "chat",
     "place": "00000000-0000-4000-8000-000000000211",

@@ -144,15 +144,15 @@ fn draw(
             let held = held(window, cx);
             rows::workflow(&workflow, run.as_ref(), false, held, &of, window, cx)
         }
-        Line::Agent { chat, at } => {
+        Line::Agent {
+            chat,
+            message,
+            agent,
+        } => {
             let held = held(window, cx);
-            rows::agent(chat, *at, held, &of, window, cx)
+            rows::agent(chat, [message, agent], held, &of, window, cx)
         }
         Line::Started(id) => rows::started_chat(id, held(window, cx), &of, window, cx),
-        Line::Earlier { host, count } => {
-            let held = held(window, cx);
-            rows::earlier(host, *count, held, window, cx)
-        }
         Line::Worker(id) => rows::worker(id, held(window, cx), window, cx),
         Line::Waiting(id) => {
             let run = shown.board.borrow().listed.get(id).cloned();

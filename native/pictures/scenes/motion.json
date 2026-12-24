@@ -733,7 +733,7 @@
    "messages": ".chat-scroll",
    "composer": ".composer",
    "composer-row": ".composer-bottom",
-   "agent:00000000-0000-4000-8000-000000000001:0": "[data-order=\"00000000-0000-4000-8000-000000000001\"] .subchats li:first-child button",
+   "agent:00000000-0000-4000-8000-000000000001:00000000-0000-4000-8000-000000005016:gaps": "[data-order=\"00000000-0000-4000-8000-000000000001\"] .subchats li:first-child button",
    "subagent-panel": ".subagent-panel",
    "subagent-panel/close": ".subagent-panel [aria-label=\"Close sub-agent\"]",
    "00000000-0000-4000-8000-000000005013/artifact/notes/side": ".artifact-side",
@@ -768,7 +768,7 @@
    "panel-60ms": [
     [
      "click",
-     "agent:00000000-0000-4000-8000-000000000001:0"
+     "agent:00000000-0000-4000-8000-000000000001:00000000-0000-4000-8000-000000005016:gaps"
     ],
     [
      "wait",

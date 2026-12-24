@@ -3,7 +3,8 @@ import { listedPendingCount } from './comparisons';
 import { conversationSchema, historyFor, type Conversation, type Message } from './domain';
 import { forkConversation } from './forks';
 import {
-  endsForStarter,
+  atWork,
+  endedChats,
   hasStarterInstructions,
   resultText,
   standing,
@@ -127,19 +128,31 @@ describe('whom a started chat’s reply works for', () => {
     expect(worksForStarter(apart)).toBe(false);
     expect(worksForStarter(chat(1, { messages: [message('user', 'Hi')] }))).toBe(false);
   });
-  it('ends quietly only while its starter goes on with it', () => {
-    const work = started(2, 1, { messages: [asked(1), message('assistant', 'Done.')] });
-    const at = (more: Partial<Conversation>) => (wanted: string) =>
-      wanted === id(1) ? chat(1, more) : undefined;
-    const reply = (status: Message['status']) => [message('assistant', 'x', { status })];
-    expect(endsForStarter(work, at({ messages: reply('complete') }))).toBe(true);
-    expect(endsForStarter(work, at({ messages: reply('running') }))).toBe(true);
-    // Nobody goes on with it: its starter failed, was stopped, put away or deleted.
-    expect(endsForStarter(work, at({ messages: reply('error') }))).toBe(false);
-    expect(endsForStarter(work, at({ messages: reply('cancelled') }))).toBe(false);
-    expect(endsForStarter(work, at({ messages: reply('complete'), archived: true }))).toBe(false);
-    expect(endsForStarter(work, () => undefined)).toBe(false);
-    expect(endsForStarter(undefined, () => undefined)).toBe(false);
+  it('reads the starter’s words that 1.5.10 to 2.0.1 saved with a result as its words', () => {
+    const saved = message('user', 'Review it.', {
+      senders: [{ chatId: id(1), name: 'Chat 1', result: 'complete' }],
+    });
+    const work = started(2, 1, { messages: [saved, message('assistant', 'Done.')] });
+    expect(worksForStarter(work)).toBe(true);
+    expect(resultText(work)).toContain('has finished. Its reply:\n\nDone.');
+    // Its own chats' ends are told, that message is not one of them.
+    expect(endedChats(saved, id(1))).toEqual([]);
+    const back = message('user', 'It finished.', {
+      senders: [{ chatId: id(3), name: 'Chat 3', result: 'error' }],
+    });
+    expect(endedChats(back, id(1))).toEqual(back.senders);
+    expect(endedChats(back)).toEqual(back.senders);
+    expect(endedChats(asked(1), id(1))).toEqual([]);
+    expect(endedChats(message('assistant', 'Done.'), id(1))).toEqual([]);
+  });
+  it('is at work while a reply of it runs, but for a compaction run while it was idle', () => {
+    const running = message('assistant', '', { status: 'running' });
+    expect(atWork(started(2, 1, { messages: [asked(1), running] }))).toBe(true);
+    expect(atWork(started(2, 1, { messages: [asked(1), message('assistant', 'Done.')] }))).toBe(
+      false,
+    );
+    const compacting = { ...running, compact: true, idleCompact: true as const };
+    expect(atWork(started(2, 1, { messages: [asked(1), compacting] }))).toBe(false);
   });
 });
 
@@ -222,21 +235,26 @@ describe('the pending count', () => {
   const count = (chats: Conversation[], hidden = new Set<string>()) =>
     listedPendingCount(chats, undefined, hidden);
 
-  it('counts a chat once with those its agent started', () => {
+  it('counts none of the chats a chat’s agent started but for what one asks', () => {
     const starter = chat(1, { messages: [message('user', 'Go'), done()] });
     const work = started(2, 1, { messages: [asked(1), done()] });
     expect(count([starter, work])).toBe(1);
     // At work, the chat waits for nobody, and neither does one that did its work.
     const busy = chat(1, { messages: [message('user', 'Go'), running()] });
     expect(count([busy, work])).toBe(0);
-    // One that asks the user something does, as one that answered them does.
+    // One that asks the user something does, for the chat above it.
     const asks = started(3, 1, { messages: [asked(1), running({ questions: [question] })] });
     expect(count([busy, work, asks])).toBe(1);
+    expect(count([starter, work, asks])).toBe(1);
+    // One that answered them does not, nor one whose starter stopped or failed.
     const answered = started(4, 1, {
       messages: [asked(1), done(), message('user', 'And?'), done()],
     });
-    expect(count([busy, answered])).toBe(1);
-    expect(count([busy, { ...answered, archived: true }])).toBe(0);
+    expect(count([busy, answered])).toBe(0);
+    const failed = chat(1, {
+      messages: [message('user', 'Go'), message('assistant', '', { status: 'error' })],
+    });
+    expect(count([failed, work, answered])).toBe(1);
     // A chat of its own counts as any.
     const apart = { ...work, startedBy: { chatId: id(1), apart: true as const } };
     expect(count([starter, apart])).toBe(2);

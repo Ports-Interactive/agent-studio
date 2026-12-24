@@ -215,18 +215,18 @@
    "messages": ".chat-scroll",
    "composer": ".composer",
    "composer-row": ".composer-bottom",
-   "agent:00000000-0000-4000-8000-000000000001:0": "[data-order=\"00000000-0000-4000-8000-000000000001\"] .subchats li:first-child button",
    "subagent-panel": ".subagent-panel",
    "subagent-panel/close": ".subagent-panel [aria-label=\"Close sub-agent\"]",
    "00000000-0000-4000-8000-000000005013/artifact/notes/side": ".artifact-side",
    "artifact-viewer": "#artifact-viewer",
-   "artifact-viewer/close": "#artifact-viewer [aria-label=\"Close artifact\"]"
+   "artifact-viewer/close": "#artifact-viewer [aria-label=\"Close artifact\"]",
+   "agent:00000000-0000-4000-8000-000000000001:00000000-0000-4000-8000-000000005016:gaps": "[data-order=\"00000000-0000-4000-8000-000000000001\"] .subchats li:first-child button"
   },
   "shots": {
    "subagent": [
     [
      "click",
-     "agent:00000000-0000-4000-8000-000000000001:0"
+     "agent:00000000-0000-4000-8000-000000000001:00000000-0000-4000-8000-000000005016:gaps"
     ],
     [
      "away"
@@ -947,5 +947,52 @@
    840,
    1600
   ]
+ },
+ "whole-sub-chats": {
+  "app": "whole",
+  "size": [
+   1380,
+   900
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "sidebar": ".sidebar",
+   "modes": ".sidebar-modes",
+   "search": ".sidebar .search",
+   "scopes": ".conversation-tabs",
+   "tools": ".sidebar-tools",
+   "toolbar": ".chat-toolbar",
+   "sub-chats": ".toolbar-actions .picker-trigger",
+   "sub-chats/popover": ".toolbar-actions .picker-popover",
+   "group:Chats": ".option-group:first-child",
+   "sub-chats/options/chat:00000000-0000-4000-8000-000000000010": ".option-group:first-child + .picker-option",
+   "group:Sub-agents": ".option-group:not(:first-child)"
+  },
+  "shots": {
+   "rest": [
+    [
+     "click",
+     "sub-chats"
+    ],
+    [
+     "away"
+    ]
+   ],
+   "found": [
+    [
+     "click",
+     "sub-chats"
+    ],
+    [
+     "type",
+     "ch"
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "place": "00000000-0000-4000-8000-000000000001"
  }
 }

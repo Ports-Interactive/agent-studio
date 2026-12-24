@@ -1,5 +1,5 @@
-//! What works for a chat or a run, under its row: sub-agents, chats their agents started, and the
-//! chats of runs.
+//! What works for a chat or a run now, under its row: sub-agents, chats their agents started, and
+//! the chats of runs.
 use super::{
     Drawing, Says, Stands, Tail, began,
     flows::{open_run, run_end, run_state},
@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     look::{HasLook, Tokens},
-    model::{HasModel, Message, Row, WorkingAgent, limits, started},
+    model::{HasModel, Message, Row, WorkingAgent, limits},
     panels::{self, Beside},
     sidebar::{actions, menus::Of, state::is_open, watch::watch},
     ui::{Held, icon, part, ringed, shows_focus},
@@ -33,10 +33,10 @@ fn under_icon(name: &'static str, look: &Tokens) -> impl IntoElement + use<> {
         .child(icon(name, 13.).color(look.text_muted))
 }
 
-/// A sub-agent at work for a chat's running reply.
+/// A sub-agent at work for a chat's running reply, by the reply that runs it and its own id.
 pub(in crate::sidebar) fn agent(
     chat: &SharedString,
-    at: usize,
+    [message, id]: [&SharedString; 2],
     held: Held,
     of: &Drawing,
     window: &mut Window,
@@ -48,11 +48,9 @@ pub(in crate::sidebar) fn agent(
     let found: Option<(Row, WorkingAgent, SharedString)> = workspace.row(chat).and_then(|row| {
         let board = of.shown.board.borrow();
         let voice = board.compared.voice(row, |id| workspace.row(id), now);
-        Some((
-            row.clone(),
-            voice.agents().get(at)?.clone(),
-            voice.id.clone(),
-        ))
+        let mut agents = voice.agents().iter();
+        let agent = agents.find(|agent| agent.message == *message && agent.id == *id)?;
+        Some((row.clone(), agent.clone(), voice.id.clone()))
     });
     let Some((row, agent, of_chat)) = found else {
         return div().into_any_element();
@@ -119,9 +117,7 @@ pub(in crate::sidebar) fn started_chat(
     let reply = row.running();
     let asking = reply.is_some_and(Message::awaits_answer);
     let limited = reply.is_none() && limits::at_limit(&row, now);
-    let for_starter = started::ends_for_starter(&row, |id| workspace.row(id));
-    let unread = watch(cx).read(cx).is_unread(id);
-    let finished = reply.is_none() && !limited && unread && !for_starter;
+    let finished = watch(cx).read(cx).answered_unseen(&row, now);
     let mut notes: Vec<String> = Vec::new();
     notes.extend(asking.then(|| "Waiting for you".to_owned()));
     if limited {
@@ -197,37 +193,6 @@ pub(in crate::sidebar) fn started_chat(
         .into_any_element()
 }
 
-/// Those in History, beside the ones in use, which show once the reader asks.
-pub(in crate::sidebar) fn earlier(
-    host: &SharedString,
-    count: usize,
-    held: Held,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let look = cx.look();
-    let text = SharedString::from(format!("{count} in History"));
-    let stands = Stands {
-        quiet: true,
-        under: true,
-        ..Stands::default()
-    };
-    let says = Says {
-        name: Some(text.to_string()),
-        ..Says::default()
-    };
-    let key = SharedString::from(format!("chat:{host}"));
-    let ends = (under_left(&look), px(10.));
-    let face = surface(&held, stands, says, ends, window, cx)
-        .child(under_icon("rotate-ccw-clock", &look))
-        .child(title(text))
-        .on_click(move |_, _, cx| {
-            let lists = crate::sidebar::state::lists(cx);
-            lists.update(cx, |lists, cx| lists.show_earlier(&key, cx));
-        });
-    ringed(face, &held, look.radius_sm).into_any_element()
-}
-
 /// A chat of a workflow's run, under the row it works for.
 pub(in crate::sidebar) fn worker(
     id: &SharedString,
@@ -275,7 +240,7 @@ pub(in crate::sidebar) fn worker(
     ringed(face, &held, look.radius_sm).into_any_element()
 }
 
-/// A run whose chats have not started, under the chat whose agent started it.
+/// A run none of whose chats works now, under the chat whose agent started it.
 pub(in crate::sidebar) fn waiting_run(
     run: &workflows::Listed,
     held: Held,

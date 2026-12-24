@@ -3,7 +3,8 @@ import { mockDesktop } from './desktop-helper';
 
 // Chats agents start (docs/CAPABILITIES.md, Chats agents start; src/lib/started-chats.ts), on the
 // desktop mock, whose replies wait until a test finishes them: a chat's agent starts others with
-// chat_start, which lie under its row, and goes on with what they bring.
+// chat_start, which lie under its row while they work, and goes on with what they bring. The
+// toolbar's Sub-chats list everything it started (src/lib/related.ts).
 
 type Request = {
   runId: string;
@@ -84,6 +85,12 @@ const notices = (page: Page) =>
 /** Waits until the sidebar counts this many chats waiting for you. */
 const pending = (page: Page, count: number) =>
   expect(page.getByRole('status', { name: `${count} pending chats`, exact: true })).toHaveCount(1);
+const subChats = (page: Page) => page.getByRole('combobox', { name: 'Sub-chats', exact: true });
+/** Opens one of the open chat's Sub-chats. */
+async function openSub(page: Page, name: string | RegExp) {
+  await subChats(page).click();
+  await page.getByRole('option', { name }).click();
+}
 /** A chat at work whose agent starts a review, with the rows of both. */
 async function withReview(page: Page, input: Record<string, unknown> = {}) {
   await mockDesktop(page, 'capabilities');
@@ -154,7 +161,8 @@ test('a chat an agent starts lies under its row, opens from its reply, and bring
   expect(heard.text).toContain('The chat "Review of the diff"');
   expect(heard.text).toContain('has finished. Its reply:\n\nTwo bugs, both in `login.ts`.');
   await expect(card).toHaveAccessibleName('Review of the diff, finished');
-  await expect(sub).toHaveClass(/idle/);
+  // Its row leaves with its work (requested 2026-12-24).
+  await expect(entry.locator('.subchat-item, .subchat-toggle')).toHaveCount(0);
   await expect(entry.locator('.conversation-finished')).toHaveCount(0);
   await pending(page, 0);
   // The chat goes on with what it heard, and its own end is told once; nothing more wakes it.
@@ -255,8 +263,11 @@ test('what a started chat asks you reaches you, and what you write in it is your
   await fold.click();
   await reply(page, review.runId, 'Two bugs.');
   await pending(page, 0);
-  // A reply to you ends as any chat's does, and wakes nobody once its starter ended too.
-  await sub.click();
+  await expect(sub).toHaveCount(0);
+  // A reply to you is told as any chat's is, and wakes nobody once its starter ended too.
+  await row.click();
+  await openSub(page, /^Review of the diff, Finished/);
+  await expect(sub).toHaveAttribute('aria-current', 'page');
   await send(page, 'And the tests?');
   const mineToo = await request(page, 2);
   expect(mineToo.conversationId).toBe(review.conversationId);
@@ -265,10 +276,13 @@ test('what a started chat asks you reaches you, and what you write in it is your
   await expect
     .poll(async () => (await notices(page)).map((n) => n.kind))
     .toEqual(['attention', 'complete']);
+  // Its row waits there until you read it, though it is never one of the chats that wait for you.
   await expect(sub.locator('.conversation-finished')).toBeVisible();
-  await pending(page, 1);
+  await pending(page, 0);
   await sub.click();
   await expect(sub.locator('.conversation-finished')).toHaveCount(0);
+  await row.click();
+  await expect(sub).toHaveCount(0);
   // The chat that started it hears of it once, as its own reply ends.
   await reply(page, mine.runId, 'On it.');
   const woken = await request(page, 3);
@@ -276,7 +290,7 @@ test('what a started chat asks you reaches you, and what you write in it is your
 });
 
 test('a chat and those it started go to History and are deleted together', async ({ page }) => {
-  const { mine, review, active, entry, row, sub } = await withReview(page);
+  const { mine, review, active, entry, row } = await withReview(page);
   const wait = await emitCall(page, mine, 'chat_wait', {});
   await reply(page, review.runId, 'Two bugs.');
   await expect.poll(() => answerOf(page, wait)).toBeTruthy();
@@ -291,25 +305,19 @@ test('a chat and those it started go to History and are deleted together', async
   // One you stopped wakes nobody.
   await page.waitForTimeout(300);
   expect((await requests(page)).length).toBe(3);
-  // One put away by itself stays under its chat, behind a row of its own.
-  await sub.hover();
-  await entry.getByRole('button', { name: 'Move Review of the diff to history' }).click();
-  await expect(sub).toHaveCount(0);
-  const more = entry.getByRole('button', { name: '1 in History' });
-  await more.click();
-  await expect(sub).toBeVisible();
-  await expect(more).toHaveCount(0);
-  await expect(active.locator('.conversation-item')).toHaveCount(1);
-  // The chat takes both along, where they start folded under its row.
+  // The chat takes both along, whose Sub-chats list them still.
+  await expect(entry.locator('.subchat-item')).toHaveCount(0);
   await row.hover();
   await entry.getByRole('button', { name: /^Move Fix the login/ }).click();
   await expect(active.locator('.conversation-item')).toHaveCount(0);
   await page.getByRole('tab', { name: /^History/ }).click();
   const history = page.locator('#conversation-panel-history');
   await expect(history.locator('.conversation-item')).toHaveCount(1);
-  await expect(history.locator('.subchat-item')).toHaveCount(0);
-  await history.getByRole('button', { name: /: sub-chats$/ }).click();
-  await expect(history.locator('.subchat-item')).toHaveText([/^Review of the diff/, /^Icon/]);
+  await expect(history.locator('.subchat-item, .subchat-toggle')).toHaveCount(0);
+  await history.locator('.conversation-item').click();
+  await openSub(page, /^Review of the diff, Finished/);
+  await expect(page.locator('.page-title')).toHaveText('Review of the diff');
+  await expect(history.locator('.subchat-item')).toHaveText([/^Review of the diff/]);
   // Deleting the chat names them, and takes them too.
   await history.locator('.conversation-item').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Delete conversation' }).click();
@@ -329,8 +337,10 @@ test('one sub-chat is deleted by itself, and a search finds one by its own name'
   await search.fill('review of');
   // Its chat does not match, so it has a row of its own.
   await expect(active.locator('.conversation-item')).toHaveText([/^Review of the diff/]);
-  await search.fill('');
-  await expect(sub).toBeVisible();
+  // Where both do, it lies under its chat, though it ended.
+  await search.fill('the');
+  await expect(active.locator('.conversation-item')).toHaveText([/^Fix the login/]);
+  await expect(sub).toHaveClass(/idle/);
   await sub.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Delete conversation' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete conversation' }).click();
@@ -370,6 +380,128 @@ test('a chat started apart stands among yours, and Off gives each a row of its o
     .click();
   await expect(active.locator('.subchat-item')).toHaveCount(0);
   await expect(active.locator('.conversation-item').filter({ hasText: 'Icon' })).toBeVisible();
+});
+
+for (const mobile of [false, true])
+  test(`Sub-chats list all a chat’s agent started, at work or ended, and open each ${mobile ? 'mobile' : 'desktop'}`, async ({
+    page,
+  }) => {
+    // Requested 2026-12-24: "it should have a way to see the history of all related workflows,
+    // chats and sub-agents so I can still see previous related chats if I wanted".
+    if (mobile) await page.setViewportSize({ width: 390, height: 844 });
+    await mockDesktop(page, 'capabilities');
+    await page.goto('/');
+    await expect(page.getByLabel('Message', { exact: true })).toBeVisible();
+    await send(page, 'Fix the login and have it reviewed.');
+    const mine = await request(page, 0);
+    // A narrow chat folds its actions, Sub-chats among them.
+    const actions = async () => {
+      if (mobile) await page.getByRole('button', { name: 'Conversation actions' }).click();
+    };
+    await actions();
+    await expect(page.getByRole('button', { name: 'Model context' })).toBeVisible();
+    await expect(subChats(page)).toHaveCount(0);
+    await actions();
+    // It starts two chats, of which one ends, and runs a sub-agent.
+    await call(page, mine, 'chat_start', { title: 'Review of the diff', message: 'Review it.' });
+    const review = await request(page, 1);
+    await call(page, mine, 'chat_start', { title: 'Icon', message: 'Draw it.' });
+    await request(page, 2);
+    await reply(page, review.runId, 'Two bugs.');
+    await page.evaluate(
+      (runId) =>
+        (window as any).capabilityRuns[runId].emit({
+          kind: 'tool',
+          tool: {
+            id: 'claude:agents',
+            name: 'Sub-agents',
+            category: 'agent',
+            revision: 1,
+            status: 'running',
+            sources: [],
+            agents: [
+              {
+                id: 'reader',
+                name: 'Explore the auth flow',
+                status: 'complete',
+                model: 'claude-haiku-4-5',
+                startMs: 0,
+                elapsedMs: 2000,
+              },
+            ],
+          },
+        }),
+      mine.runId,
+    );
+    await actions();
+    await subChats(page).click();
+    const list = page.getByRole('listbox', { name: 'Sub-chats' });
+    await expect(list.locator('.option-group')).toHaveText(['Chats', 'Sub-agents']);
+    const options = list.getByRole('option');
+    await expect(options).toHaveText([
+      /^\s*Icon\s+Running · \d+s\s*$/,
+      /^\s*Review of the diff\s+Finished · \d\d:\d\d\s*$/,
+      /^\s*Explore the auth flow\s+Finished · \d\d:\d\d\s*$/,
+    ]);
+    // Each says what it uses, as its row under the chat does.
+    await expect(options.last().locator('.chat-uses')).toHaveAttribute(
+      'aria-label',
+      /^Haiku 4\.5/,
+    );
+    await page.screenshot({
+      path: `artifacts/started-chats/sub-chats-${mobile ? 'mobile' : 'desktop'}.png`,
+      animations: 'disabled',
+    });
+    // Its field finds one by name, in its group still.
+    await page.getByRole('searchbox', { name: 'Search sub-chats' }).fill('the');
+    await expect(options).toHaveText([/Review of the diff/, /Explore the auth flow/]);
+    await expect(list.locator('.option-group')).toHaveText(['Chats', 'Sub-agents']);
+    // A sub-agent opens beside the chat, and is the one marked as the list opens again.
+    await options.last().click();
+    const panel = page.getByRole('dialog', { name: 'Explore the auth flow' });
+    await expect(panel).toBeVisible();
+    await panel.getByRole('button', { name: /^Close/ }).click();
+    await expect(panel).toHaveCount(0);
+    if (!(await subChats(page).isVisible())) await actions();
+    // A chat opens itself, whose own agent started nothing.
+    await openSub(page, /^Review of the diff, Finished/);
+    await expect(page.locator('.starter-banner')).toContainText('Sub-chat of Fix the login');
+    await actions();
+    await expect(page.getByRole('button', { name: 'Model context' })).toBeVisible();
+    await expect(subChats(page)).toHaveCount(0);
+  });
+
+test('a message its starter wrote reads as that chat’s own, however a version before saved it', async ({
+  page,
+}) => {
+  // Versions 1.5.10 to 2.0.1 saved it with a result, as one that brings what a started chat came
+  // to has, so each sub-chat rang, counted, and woke nobody (reported 2026-12-24).
+  const { mine, review, row } = await withReview(page);
+  const senders = () =>
+    page.evaluate((id) => {
+      const saved = JSON.parse(localStorage.getItem('test-workspace') ?? '{}');
+      return saved.conversations?.find((c: any) => c.id === id)?.messages[0]?.senders;
+    }, review.conversationId);
+  await expect
+    .poll(senders)
+    .toEqual([{ chatId: mine.conversationId, name: expect.any(String) }]);
+  await reply(page, review.runId, 'Two bugs.');
+  expect((await call(page, mine, 'chat_wait', {})).text).toContain('Two bugs.');
+  await reply(page, mine.runId, 'Done.');
+  await expect(row.locator('.conversation-running')).toHaveCount(0);
+  await page.evaluate((id) => {
+    const saved = JSON.parse(localStorage.getItem('test-workspace')!);
+    const chat = saved.conversations.find((c: any) => c.id === id);
+    chat.messages[0].senders[0].result = 'complete';
+    localStorage.setItem('test-workspace', JSON.stringify(saved));
+  }, review.conversationId);
+  await page.reload();
+  await page.getByRole('tab', { name: /^History/ }).click();
+  await page.locator('#conversation-panel-history .conversation-item').click();
+  await openSub(page, /^Review of the diff, Finished/);
+  const task = page.getByTestId('message').first();
+  await expect(task.getByRole('button', { name: /^Fix the login/ })).toBeVisible();
+  await expect(page.getByTestId('ended-chats')).toHaveCount(0);
 });
 
 test('a reloaded window goes on holding what a chat waits for', async ({ page }) => {

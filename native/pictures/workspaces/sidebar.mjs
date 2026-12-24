@@ -175,7 +175,7 @@ const conversations = [
     ASTRA,
     garden,
     '12:05',
-    {},
+    running('14:51'),
     {
       asked: { senders: [{ chatId: id(10), name: 'Plan the spring beds' }] },
       chat: { startedBy: { chatId: id(10) } },

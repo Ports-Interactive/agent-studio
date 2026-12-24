@@ -965,6 +965,18 @@ pre {
   white-space: nowrap;
 }
 /* Make a workflow, in a chat's toolbar: a small menu of the two kinds under its button. */
+/* What each of a chat's Sub-chats is, in a column before their names, a workflow's chats a step in
+   below it. */
+.related-mark {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  width: 18px;
+  color: var(--text-muted);
+}
+.related-mark.within {
+  margin-left: 16px;
+}
 .workflow-from-chat {
   position: relative;
   display: flex;
@@ -1618,10 +1630,6 @@ pre {
   .subchat-row.archivable > .subchat-item {
     padding-right: calc(8px + 24px * var(--control-scale));
   }
-}
-/* Those in History, beside the ones in use, show once the reader asks. */
-.subchat-more:not(:hover) {
-  color: var(--text-muted);
 }
 .subchat-item.idle:not(.current, :hover) {
   color: var(--text-muted);

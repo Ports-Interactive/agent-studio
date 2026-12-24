@@ -395,6 +395,7 @@ impl Board {
         let known = Known {
             yours: &|id| workspace.row(id).is_some() && !self.hidden.contains(id),
             held: &|id| workspace.row(id).is_some(),
+            row: &|id| self.under.hosts.get(id).unwrap_or(id).clone(),
             rows: &rows,
         };
         self.places = subchats::place(&placed, &known);
@@ -458,7 +459,6 @@ pub struct PlaceOf {
     pub folder: SharedString,
     /// The chat whose row it lies under, which is where the rest names.
     pub host: Option<SharedString>,
-    pub away: bool,
 }
 
 impl Board {
@@ -491,7 +491,6 @@ impl Board {
             folder: folder_key(&section, &groups::folder_id(location.as_ref())),
             section,
             host,
-            away: workspace.row(&lead).is_some_and(|row| row.archived),
         })
     }
 }

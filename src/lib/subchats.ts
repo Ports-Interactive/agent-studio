@@ -6,11 +6,13 @@
  * under the chat of yours whose agent started it (workflow_run, dynamic_start), else under its
  * own row atop the Active tab; in the Workflow mode under its workflow's row. A run another run
  * started, or one a run's own chat started, works for that run, and its chats go with that run's.
+ * Only chats at work are listed (requested 2026-12-24: "it should only [show] the currently running
+ * chats rather than everything"): a chat's Sub-chats list the others (src/lib/related.ts).
  * Each run in progress that works for no other run counts on the Workflow tab, those working in
  * the background for a chat included.
  */
 
-/** A row under another: a chat working for it, or a run whose chats have not started yet. */
+/** A row under another: a chat working for it, or a run none of whose chats works now. */
 export type Subchat = { kind: 'chat'; id: string; run: string } | { kind: 'run'; id: string };
 
 /** A run in progress as placing reads it. */
@@ -48,8 +50,10 @@ export type SubchatPlaces = {
 export type PlaceOptions = {
   /** Whether a chat is one of yours, which the chat lists show. */
   yours: (id: string) => boolean;
-  /** Whether the workspace holds a chat yet: one still syncing has no row to show. */
-  known: (id: string) => boolean;
+  /** Whether a chat has a row under another now: one the workspace holds that works, or shows. */
+  shows: (id: string) => boolean;
+  /** The chat of yours under whose row one of them lies, itself unless told. */
+  row?: (id: string) => string;
   /** The Workflow mode's rows (saved workflows, dynamic workflows of their own), by the chat each opens. */
   workflowRows: ReadonlyMap<string, string | undefined>;
 };
@@ -108,7 +112,7 @@ export function placeSubchats(runs: readonly PlacedRun[], options: PlaceOptions)
     const seen = new Set<string>();
     for (const run of runs)
       for (const id of run.chats)
-        if (id !== skip && !seen.has(id) && options.known(id)) {
+        if (id !== skip && !seen.has(id) && options.shows(id)) {
           seen.add(id);
           items.push({ kind: 'chat', id, run: run.id });
         }
@@ -125,10 +129,11 @@ export function placeSubchats(runs: readonly PlacedRun[], options: PlaceOptions)
   for (const root of roots) {
     const runs = tree(root);
     if (root.caller && options.yours(root.caller)) {
-      placed.set(root.id, root.caller);
-      // Before its first chat starts, the run itself stands under the chat that started it.
+      const row = options.row?.(root.caller) ?? root.caller;
+      placed.set(root.id, row);
+      // While none of its chats works, as before the first starts, the run itself stands there.
       const chats = chatsOf(runs);
-      add(byChat, root.caller, chats.length ? chats : [{ kind: 'run', id: root.id }]);
+      add(byChat, row, chats.length ? chats : [{ kind: 'run', id: root.id }]);
     } else {
       atop.push(root.id);
       // Its row opens a dynamic workflow's orchestrator, which is not listed again below it.

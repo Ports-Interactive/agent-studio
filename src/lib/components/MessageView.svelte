@@ -70,6 +70,7 @@
   import ImplementPlan from './ImplementPlan.svelte';
   import ElicitationForm from './ElicitationForm.svelte';
   import StartedChats, { type StartedCard } from './StartedChats.svelte';
+  import { endedChats } from '$lib/started-chats';
   import { artifactKey, messageArtifacts, recordArtifact, type Artifact } from '$lib/artifacts';
   import type { ScreenCard } from '$lib/screens';
   import type { PublishedArtifact } from '$lib/published-artifacts';
@@ -110,8 +111,11 @@
     openPage,
     implementPlan,
     startedChats = [],
+    startedBy,
   }: {
     message: Message;
+    /** The chat whose agent started this one. */
+    startedBy?: string;
     /** The chats this reply's agent started (src/lib/started-chats.ts). */
     startedChats?: readonly StartedCard[];
     /** Questions Claude is still writing in this reply, which this window heard. */
@@ -297,9 +301,7 @@
   const sender = $derived(senderChat ? holdChats!.title(senderChat) : from?.name || 'Another chat');
   // Chats this chat's agent started that ended, whose replies it goes on with below: a quiet line
   // for each, since the chat itself shows what it wrote.
-  const ended = $derived(
-    message.role === 'user' ? (message.senders?.filter((s) => s.result) ?? []) : [],
-  );
+  const ended = $derived(endedChats(message, startedBy));
   const endings = {
     complete: 'finished',
     error: 'failed',

@@ -214,7 +214,7 @@ fn kept<R>(cx: &mut VisualTestContext, read: impl FnOnce(&Lists) -> R) -> R {
 
 /// The lines of the list from its top, by the names pictures know them by.
 fn lines(cx: &mut VisualTestContext) -> Vec<String> {
-    const LINES: [&str; 13] = [
+    const LINES: [&str; 12] = [
         "title:",
         "card:",
         "run:",
@@ -225,7 +225,6 @@ fn lines(cx: &mut VisualTestContext) -> Vec<String> {
         "workflow:",
         "agent:",
         "started:",
-        "earlier:",
         "worker:",
         "waiting:",
     ];
@@ -261,17 +260,22 @@ fn rows(cx: &mut VisualTestContext) -> Vec<String> {
     of_kind("chat:", cx)
 }
 
+/// The id of the element `name`, whose parts are named after what holds them.
+fn element(name: &str) -> String {
+    match name.rsplit_once('/') {
+        Some((whole, part)) if !name.starts_with("folder:") && !name.starts_with("section:") => {
+            format!("NamedChild({}, {part:?})", element(whole))
+        }
+        _ => format!("Name({name:?})"),
+    }
+}
+
 /// What assistive technology reads of the element `name`, or nothing where there is none.
 fn read(name: &str, cx: &mut VisualTestContext) -> Option<Value> {
     place("", cx);
     let tree = cx.update(|window, _| window.debug_a11y_tree_json())?;
     let tree: Value = serde_json::from_str(&tree).unwrap();
-    let name = match name.rsplit_once('/') {
-        Some((whole, part)) if !name.starts_with("folder:") && !name.starts_with("section:") => {
-            format!("NamedChild(Name({whole:?}), {part:?})")
-        }
-        _ => format!("Name({name:?})"),
-    };
+    let name = element(name);
     let nodes = tree["nodes"].as_object()?;
     let found = nodes
         .values()

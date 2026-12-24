@@ -99,8 +99,12 @@ pub fn extras(of: &Of, pages: Vec<Piece>, cx: &App) -> Option<Piece> {
     }))
 }
 
-/// The model a chat uses and its account's color, as its row in the sidebar marks them.
-fn uses(row: &Row, reply: Option<&Message>) -> (ModelMark, Option<SharedString>) {
+/// What a chat uses, as its row in the sidebar marks it: its model, by its mark and its name, and its
+/// account.
+pub(super) fn uses(
+    row: &Row,
+    reply: Option<&Message>,
+) -> (ModelMark, SharedString, Option<SharedString>) {
     let settings = reply
         .filter(|reply| reply.is_running())
         .and_then(|reply| reply.settings.as_deref())
@@ -117,7 +121,7 @@ fn uses(row: &Row, reply: Option<&Message>) -> (ModelMark, Option<SharedString>)
         _ => names::model_name(&settings.model),
     };
     let mark = ModelMark::of(settings.provider, &name);
-    (mark, settings.connection_id.clone())
+    (mark, name, settings.connection_id.clone())
 }
 
 /// A card that opens its chat, a wide `.secondary`.
@@ -179,7 +183,7 @@ fn card(key: SharedString, id: &SharedString, cx: &mut App) -> Option<AnyElement
         let now: Millis = cx.clock();
         Some(format::elapsed((now - since?).max(0)))
     };
-    let (mark, connection) = uses(&row, reply);
+    let (mark, _, connection) = uses(&row, reply);
     let color = connection.map(|connection| color_of(&connection, &look, cx));
     let (color_said, before, said): (_, Option<AnyElement>, SharedString) = match stands {
         Standing::Working => {

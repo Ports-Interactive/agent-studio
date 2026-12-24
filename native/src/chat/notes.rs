@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     look::HasLook,
-    model::{HasModel, Place, Sender},
+    model::{HasModel, Place, Sender, started},
     text::Said,
     ui::{TextStyles, disclosure, icon, measured, spoken, spoken_item},
 };
@@ -45,8 +45,11 @@ pub fn pieces(of: &Of, cx: &mut App) -> Option<Vec<Piece>> {
         };
         return Some(continued(vec![line(of, changes, mark, text)]));
     }
-    let ended = message.senders.iter().filter(|it| it.result.is_some());
-    let ended: Vec<Sender> = ended.cloned().collect();
+    let starter = {
+        let row = cx.model().workspace.read(cx).row(&of.chat_id);
+        row.and_then(|row| Some(row.started_by.as_ref()?.chat_id.clone()))
+    };
+    let ended = started::ended(message, starter.as_deref());
     if !ended.is_empty() {
         return Some(continued(vec![endings(of, changes, ended)]));
     }

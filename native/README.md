@@ -132,6 +132,7 @@ node scripts/native-window-smoke.mjs              # the app: chats, tray, second
 node scripts/native-composer-smoke.mjs            # writing with real keys, kept through the app's end
 node scripts/native-drafts-smoke.mjs              # drafts shared with 1.x's page over the relay (npm run build first)
 node scripts/native-reply-smoke.mjs               # a real Claude (Haiku): a new chat, and one 2.0.0 refused goes on
+node scripts/native-started-chats-smoke.mjs       # a real Claude (Haiku) starts a chat, which wakes it as it ends
 node scripts/native-updates-smoke.mjs             # 1.x updates to 2.0, 2.0 to the next, and 1.x over it again
 node scripts/native-macos-check.mjs clippy -- -D warnings   # what only a Mac builds
 npx vitest run src/lib/native-*.test.ts            # what 1.x answers, which the tests here compare

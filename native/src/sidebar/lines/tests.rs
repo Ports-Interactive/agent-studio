@@ -1,5 +1,8 @@
 use super::*;
-use crate::sidebar::groups::{Folder, Pinned, Section};
+use crate::{
+    sidebar::groups::{Folder, Pinned, Section},
+    workflows::Listed,
+};
 
 fn sizes() -> Sizes {
     Sizes {
@@ -42,7 +45,19 @@ fn row(id: &str, more: serde_json::Value) -> Row {
 
 /// Lays out Active over these groups, whose chats are `rows` where they matter.
 fn laid(board: &Board, lists: &Lists, rows: &[Row]) -> (Vec<Placed>, f32) {
+    laid_with(board, lists, rows, None, &[])
+}
+
+/// The same with the chat `open` on screen, and those `kept` at work though their reply ended.
+fn laid_with(
+    board: &Board,
+    lists: &Lists,
+    rows: &[Row],
+    open: Option<&str>,
+    kept: &[&str],
+) -> (Vec<Placed>, f32) {
     let find = |id: &str| rows.iter().find(|row| row.id == id);
+    let kept = kept.iter().map(|id| (*id).to_owned().into()).collect();
     let whole = Laid {
         board,
         lists,
@@ -50,10 +65,24 @@ fn laid(board: &Board, lists: &Lists, rows: &[Row]) -> (Vec<Placed>, f32) {
         sizes: &sizes(),
         agents: true,
         runs: true,
+        open,
+        kept: &kept,
+        unread: &|row| row.id.starts_with("unread"),
         now: 0,
     }
     .lay();
     (whole.lines, whole.height)
+}
+
+/// A chat whose reply runs, and one whose reply ended.
+fn at_work(id: &str) -> Row {
+    let reply = serde_json::json!({ "id": "r", "role": "assistant", "status": "running" });
+    row(id, serde_json::json!({ "messages": [reply] }))
+}
+
+fn at_rest(id: &str) -> Row {
+    let reply = serde_json::json!({ "id": "r", "role": "assistant", "status": "complete" });
+    row(id, serde_json::json!({ "messages": [reply] }))
 }
 
 fn board(sections: Vec<Section>) -> Board {
@@ -116,44 +145,110 @@ fn cards_and_pinned_chats_come_above_the_computers() {
     );
 }
 
+fn ids(ids: &[&str]) -> Vec<SharedString> {
+    ids.iter().map(|id| (*id).to_owned().into()).collect()
+}
+
+/// The keys of the lines under rows.
+fn under(lines: &[Placed]) -> Vec<String> {
+    let under = lines.iter().filter(|placed| placed.line.is_under());
+    let board = Board::default();
+    under
+        .map(|placed| placed.line.key(&board, Scope::Active).to_string())
+        .collect()
+}
+
 #[test]
 fn what_works_for_a_chat_lies_under_its_row() {
     let mut board = board(vec![section("pc", &[("one", &["a", "b"])])]);
-    let under = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned().into()).collect();
-    board.under.rows.insert("a".into(), under(&["s", "t"]));
-    let away = serde_json::json!({ "archived": true });
-    let rows = [
-        row("a", serde_json::json!({})),
-        row("b", serde_json::json!({})),
-        row("s", serde_json::json!({})),
-        row("t", away.clone()),
-    ];
+    board.under.rows.insert("a".into(), ids(&["s", "t"]));
+    let rows = [at_rest("a"), at_rest("b"), at_work("s"), at_work("t")];
     let mut lists = Lists::default();
     let (lines, _) = laid(&board, &lists, &rows);
-    let shown: Vec<&Line> = lines[2..].iter().map(|placed| &placed.line).collect();
-    assert_eq!(*shown[1], Line::Started("s".into()));
-    assert_eq!(
-        *shown[2],
-        Line::Earlier {
-            host: "a".into(),
-            count: 1
-        }
-    );
+    assert_eq!(under(&lines), ["started:s", "started:t"]);
     // A step under the row, one apart, and two beneath before the next row's gap.
     assert_eq!(tops(&lines)[2..], [63., 94., 121., 150.]);
-    lists.show_silently("chat:a");
+    lists.fold_under_silently("chat:a");
     let (lines, _) = laid(&board, &lists, &rows);
-    assert_eq!(lines[4].line, Line::Started("t".into()));
-    // With all of them in History they are folded away until the reader asks, and then all show.
-    let put_away = [
-        row("a", serde_json::json!({})),
-        row("s", away.clone()),
-        row("t", away),
-    ];
+    assert_eq!(tops(&lines)[2..], [63., 94.]);
+}
+
+#[test]
+fn only_what_works_now_lies_under_a_row() {
+    let mut board = board(vec![section("pc", &[("one", &["a"])])]);
+    let started = ids(&["works", "done", "unread", "watches", "open"]);
+    board.under.rows.insert("a".into(), started);
+    let all = |works: Row| {
+        let done = ["a", "done", "unread", "watches", "open"].map(at_rest);
+        [vec![works], done.to_vec()].concat()
+    };
+    let shown = |rows: &[Row], lists: &Lists, open: Option<&str>, kept: &[&str]| {
+        under(&laid_with(&board, lists, rows, open, kept).0)
+    };
     let mut lists = Lists::default();
-    assert_eq!(laid(&board, &lists, &put_away).0.len(), 4);
-    lists.unfold_silently("chat:a");
-    assert_eq!(laid(&board, &lists, &put_away).0.len(), 6);
+    let rows = all(at_work("works"));
+    assert_eq!(
+        shown(&rows, &lists, None, &[]),
+        ["started:works", "started:unread"]
+    );
+    // One whose Monitor goes on works still, and the one on screen is where its reader is.
+    let more = shown(&rows, &lists, Some("open"), &["watches"]);
+    assert_eq!(
+        more,
+        [
+            "started:works",
+            "started:unread",
+            "started:watches",
+            "started:open"
+        ]
+    );
+    // While searching, those it finds show too.
+    lists.search_silently("do");
+    board.matched.insert("done".into());
+    let found = under(&laid(&board, &lists, &rows).0);
+    assert_eq!(found, ["started:works", "started:done", "started:unread"]);
+    // With nothing at work, nothing lies there.
+    let rows = [at_rest("a"), at_rest("works")];
+    let whole = laid(&board, &Lists::default(), &rows).0;
+    assert_eq!((under(&whole).len(), whole.len()), (0, 3));
+}
+
+#[test]
+fn a_run_shows_its_chats_at_work_or_itself() {
+    let mut board = board(vec![section("pc", &[("one", &["a"])])]);
+    let run = |id: &str, chats: &[&str]| Working {
+        run: id.to_owned().into(),
+        chats: ids(chats),
+    };
+    for id in ["art", "review", "again"] {
+        let listed = Listed {
+            id: id.to_owned().into(),
+            ..Listed::default()
+        };
+        board.listed.insert(id.to_owned().into(), listed);
+    }
+    let runs = vec![
+        run("art", &["sword", "shield"]),
+        run("review", &["reader"]),
+        // It keeps a chat of the first for itself too.
+        run("again", &["shield"]),
+    ];
+    board.places.by_chat.insert("a".into(), runs);
+    board.runs = ids(&["own"]);
+    let own = ids(&["shield", "reader"]);
+    board.places.by_run.insert("own".into(), own);
+    let rows = [
+        at_rest("a"),
+        at_rest("sword"),
+        at_work("shield"),
+        at_rest("reader"),
+    ];
+    let (lines, _) = laid(&board, &Lists::default(), &rows);
+    // Atop, a run has a row of its own, so its chats at work alone lie under it.
+    assert_eq!(
+        under(&lines),
+        ["worker:shield", "worker:shield", "waiting:review"]
+    );
 }
 
 #[test]
@@ -163,10 +258,7 @@ fn an_item_moves_with_everything_under_it() {
         section("lap", &[("three", &[])]),
     ]);
     board.under.rows.insert("a".into(), vec!["s".into()]);
-    let rows = [
-        row("a", serde_json::json!({})),
-        row("s", serde_json::json!({})),
-    ];
+    let rows = [at_rest("a"), at_work("s")];
     let (lines, _) = laid(&board, &Lists::default(), &rows);
     let group = &board.groups.active;
     let names =

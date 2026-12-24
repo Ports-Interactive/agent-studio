@@ -19,6 +19,8 @@
     attention?: boolean;
     /** In a slider, the option lies past the scale's end (`ChoiceSlider.svelte`). */
     apart?: boolean;
+    /** The heading it stands under in the list, with those of its group before and after it. */
+    group?: string;
   };
   // How much of a long list is drawn at first, and at a time as it is scrolled.
   const PART = 200;
@@ -111,12 +113,13 @@
   let footerBox = $state<HTMLDivElement>();
   const FOOTER_CONTROLS = 'input:not(:disabled), button:not(:disabled)';
   // The options the list holds: those named by what its field has, when it has one, the names that
-  // start with it first.
+  // start with it first, unless they stand in groups.
   const listed = $derived.by(() => {
     const text = searchable ? filter.trim() : '';
     if (!text) return options;
     const words = text.toLocaleLowerCase();
     const named = options.filter((option) => option.name.toLocaleLowerCase().includes(words));
+    if (options.some((option) => option.group)) return named;
     const starts = (option: Option) => option.name.toLocaleLowerCase().startsWith(words);
     const found = [...named.filter(starts), ...named.filter((option) => !starts(option))];
     const own = found.some((option) => option.name.toLocaleLowerCase() === words)
@@ -452,6 +455,12 @@
         >
           {#if !listed.length}<p class="picker-empty" role="status">{emptyMessage}</p>{/if}
           {#each listed.length > drawn ? listed.slice(0, drawn) : listed as option, index (option.id)}
+            {#if option.group && option.group !== listed[index - 1]?.group}<div
+                class="option-group"
+                aria-hidden="true"
+              >
+                {option.group}
+              </div>{/if}
             <button
               id={`${id}-option-${index}`}
               class="picker-option"
@@ -459,7 +468,7 @@
               type="button"
               role="option"
               aria-selected={option.id === value}
-              aria-label={option.attention && option.detail
+              aria-label={(option.attention || option.group) && option.detail
                 ? `${option.name}, ${option.detail}`
                 : option.name}
               aria-describedby={optionAside ? `${id}-option-${index}-aside` : undefined}
@@ -715,6 +724,15 @@
   }
   .with-fonts .option-name {
     line-height: 1.3;
+  }
+  .option-group {
+    padding: 8px 8px 4px;
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+    font-weight: 500;
+  }
+  .option-group:first-child {
+    padding-top: 2px;
   }
   .picker-option[aria-selected='true'] {
     color: var(--text);

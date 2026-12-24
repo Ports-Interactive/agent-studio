@@ -977,7 +977,7 @@ it('counts and alerts over HTTP by what computers say of their monitors, never b
   await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
   expect(JSON.parse(send.mock.calls[2][1]).conversationId).toBe(swept.conversations[0].id);
 });
-it('leaves the end of a started chat to the chat that started it, and alerts for what it asks', async () => {
+it('never alerts for what a started chat did for its starter, and does for what it asks and answers', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'studio-push-started-'));
   const token = 'synthetic-notification-pairing-key';
   const send = vi.fn(async (_subscription: unknown, _payload: string) => {});
@@ -1055,14 +1055,21 @@ it('leaves the end of a started chat to the chat that started it, and alerts for
   expect(await alerted()).toEqual([
     { conversationId: asking.id, kind: 'attention', pendingCount: 1 },
   ]);
-  // Once its starter is put away nobody goes on with it, so its end is news.
-  const put = asked();
+  // Whatever became of its starter, and as 1.5.10 to 2.0.1 saved it too.
+  const [failed, saved] = [asked('error'), asked()];
+  saved.messages[0].senders = [{ chatId: starter.id, name: starter.title, result: 'complete' }];
   await write((value) => {
-    value.conversations.find((c) => c.id === starter.id)!.archived = true;
-    value.conversations.push(put);
+    value.conversations.find((c) => c.id === starter.id)!.messages[0].status = 'error';
+    value.conversations.push(failed, saved);
   });
+  expect((await alerted()).filter((alert) => alert.conversationId !== starter.id)).toEqual([]);
+  // What it answers the user is told as any reply is.
+  const { messages, ...work } = asked();
+  const theirs = { ...messages[0], id: crypto.randomUUID(), senders: undefined };
+  const answers = { ...work, messages: [messages[0], theirs, messages[1]] };
+  await write((value) => value.conversations.push(answers));
   expect(await alerted()).toEqual([
-    expect.objectContaining({ conversationId: put.id, kind: 'complete' }),
+    expect.objectContaining({ conversationId: answers.id, kind: 'complete' }),
   ]);
 });
 it('drops a saved alert it cannot read instead of refusing the whole file', async () => {

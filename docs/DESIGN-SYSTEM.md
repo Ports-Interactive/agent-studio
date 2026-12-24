@@ -280,6 +280,8 @@ mark in the script and `BrandMark.svelte` together.
   Choices with icons of their own draw them through `optionIcon` at 16px, muted until the choice
   is highlighted or selected, as the Folder list does. A list that can be long, such as Branch's or
   a font's, is `searchable`: a field in its heading's place, focused as it opens, filters it by name.
+  Choices of several kinds stand under a muted heading for each (`group`), which a filter leaves them
+  under, as the Sub-chats of a chat's toolbar do.
   What the field holds can be a choice of its own (`typed`), and each choice can be drawn in a font
   of its own (`optionFont`).
   An `iconOnly` trigger is its icon alone in a square, its choice named by `title` and kept in a

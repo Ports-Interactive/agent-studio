@@ -1,7 +1,7 @@
 import type { Conversation, Message } from './domain.ts';
 import { limitedReply, limitWait } from './limit-resets.ts';
 import { awaitingAnswer } from './notifications.ts';
-import type { ResultKind } from './started-by.ts';
+import type { ResultKind, Sender } from './started-by.ts';
 
 export type { ResultKind, Sender, StartedBy } from './started-by.ts';
 
@@ -12,9 +12,11 @@ export type { ResultKind, Sender, StartedBy } from './started-by.ts';
  * account models when usage limit is near, without needing to use a entire workflow for this"). An
  * agent starts one with its chat_start tool (src/lib/chat-tools.ts): an ordinary chat, which the
  * user opens, reads and writes in, that names the chat that started it. The lists show it under that
- * chat's row, the two go to History and are deleted together and count as one, and what it does for
- * its starter is that chat's news, so its end alerts nobody, while what it asks the user does. The
- * relay reads this too, for its alerts and the pending count they carry.
+ * chat's row while it works, and the chat's Sub-chats list it for good (src/lib/related.ts). The two
+ * go to History and are deleted together. What it does for its starter is that chat's news, so its
+ * end alerts nobody, and it never counts as a chat that waits for the user but while it asks them
+ * something (requested 2026-12-24: "sub-chats spawned by a parent chat shouldn't notify neither
+ * count as pending chat"). The relay reads this too, for its alerts and the pending count they carry.
  */
 
 type Chat = Pick<Conversation, 'id' | 'startedBy'>;
@@ -89,9 +91,26 @@ export function startedRows(
 }
 
 /**
+ * Whether the agent of the chat `starter`, which started this one, wrote a message of it. Versions
+ * 1.5.10 to 2.0.1 saved such a message with a result, as one that brings what a started chat came to
+ * has. It has none: a chat never started the one that started it.
+ */
+const fromStarter = (message: Pick<Message, 'senders'>, starter: string) =>
+  !!message.senders?.some((s) => s.chatId === starter);
+/** The chats whose ends a message of a chat tells, none for one of the chat that started it. */
+export const endedChats = (
+  message: Pick<Message, 'role' | 'senders'>,
+  starter?: string,
+): Sender[] =>
+  message.role !== 'user' || (starter && fromStarter(message, starter))
+    ? []
+    : (message.senders?.filter((s) => s.result) ?? []);
+
+/**
  * Whether a reply of a started chat works for the chat that started it: it answers a message that
- * chat's agent wrote, going on after a usage limit included. Its end is that chat's news, where one
- * that answers the user is told as any reply's is.
+ * chat's agent wrote, going on after a usage limit included. Its end is that chat's news, which goes
+ * on with it or whose reply ended before it, so nobody is told, where one that answers the user is
+ * told as any reply's is.
  */
 export function worksForStarter(
   chat: Pick<Conversation, 'startedBy' | 'messages'>,
@@ -103,7 +122,7 @@ export function worksForStarter(
   for (let index = at - 1; index >= 0; index--) {
     const message = messages[index];
     if (message.role !== 'user' || message.sentBy === 'limit' || message.idleCompact) continue;
-    return !!message.senders?.some((s) => s.chatId === startedBy.chatId && !s.result);
+    return fromStarter(message, startedBy.chatId);
   }
   return false;
 }
@@ -117,21 +136,9 @@ export function runForStarter(
   return reply?.runId && worksForStarter(chat, reply.id) ? reply.runId : undefined;
 }
 
-/**
- * Whether the end of a chat's reply goes unannounced: it did its work for the chat that started it,
- * which goes on with it and tells the user what came of it. One whose starter is gone, was put away
- * or ended its own reply without finishing, so that nothing goes on there, is told as any chat's.
- */
-export function endsForStarter(
-  chat: Pick<Conversation, 'startedBy' | 'messages'> | undefined,
-  find: (id: string) => Pick<Conversation, 'archived' | 'messages'> | undefined,
-): boolean {
-  if (!chat?.startedBy) return false;
-  const starter = find(chat.startedBy.chatId);
-  if (!starter || starter.archived) return false;
-  const last = starter.messages.findLast((m) => m.role === 'assistant');
-  return (last?.status === 'running' || last?.status === 'complete') && worksForStarter(chat);
-}
+/** Whether a reply of a chat runs now, but for a compaction the app runs while it is idle. */
+export const atWork = (chat: Pick<Conversation, 'messages'>) =>
+  chat.messages.some((m) => m.role === 'assistant' && m.status === 'running' && !m.idleCompact);
 
 /** How a chat stands: at work, asking the user something, or its latest reply's end. */
 export type Standing = 'working' | 'asking' | 'idle' | ResultKind;
@@ -164,7 +171,7 @@ type Told = Pick<Conversation, 'id' | 'title' | 'messages' | 'startedBy'> & {
  */
 function written({ messages, startedBy }: Told): string {
   const asked = messages.findLastIndex(
-    (m) => m.role === 'user' && m.senders?.some((s) => s.chatId === startedBy?.chatId && !s.result),
+    (m) => m.role === 'user' && !!startedBy && fromStarter(m, startedBy.chatId),
   );
   const last = messages.findLastIndex((m) => m.role === 'assistant' && !m.idleCompact);
   const parts: string[] = [];

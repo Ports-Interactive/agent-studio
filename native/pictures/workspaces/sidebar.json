@@ -802,7 +802,7 @@
       }
      ],
      "status": "complete",
-     "createdAt": "2026-12-22T12:05:00.000Z",
+     "createdAt": "2026-12-22T14:51:00.000Z",
      "senders": [
       {
        "chatId": "00000000-0000-4000-8000-000000000010",
@@ -813,13 +813,8 @@
     {
      "id": "00000000-0000-4000-8000-000000005032",
      "role": "assistant",
-     "blocks": [
-      {
-       "type": "markdown",
-       "text": "Done."
-      }
-     ],
-     "status": "complete",
+     "blocks": [],
+     "status": "running",
      "runId": "00000000-0000-4000-8000-000000005033",
      "settings": {
       "provider": "codex",
@@ -830,8 +825,7 @@
      },
      "modelName": "GPT-6.3 Astra",
      "executionLabel": "Personal · Desktop / Windows",
-     "durationMs": 64000,
-     "createdAt": "2026-12-22T12:05:00.000Z"
+     "createdAt": "2026-12-22T14:51:00.000Z"
     }
    ],
    "startedBy": {

@@ -1,8 +1,9 @@
 //! Chats agents start (src/lib/started-chats.ts): ordinary chats that name the chat whose agent
-//! started them. The lists show them under that chat's row, the two go to History and are deleted
-//! together and count as one, and what one does for its starter is that chat's news: its end alerts
-//! nobody, while what it asks the user does.
-use super::{Row, Status, limits, settings::Head};
+//! started them. The lists show them under that chat's row while they work, its Sub-chats list them
+//! for good, and the two go to History and are deleted together. What one does for its starter is
+//! that chat's news: its end alerts nobody, and it counts as a chat that waits for the user only
+//! while it asks them something.
+use super::{Message, Row, Sender, Status, limits, settings::Head};
 use gpui_kit::SharedString;
 use std::collections::{HashMap, HashSet};
 
@@ -128,36 +129,36 @@ pub fn under<'a>(
     under
 }
 
+/// Whether the agent of the chat `starter`, which started this one, wrote `message` (`fromStarter`).
+/// Versions 1.5.10 to 2.0.1 saved such a message with a result, as one that brings what a started chat
+/// came to has. It has none: a chat never started the one that started it.
+fn from_starter(message: &Message, starter: &str) -> bool {
+    let mut senders = message.senders.iter();
+    senders.any(|sender| sender.chat_id == starter)
+}
+
+/// The chats whose ends `message` tells its chat's agent, none for one of the chat `starter`, which
+/// started its chat (`endedChats`).
+pub fn ended(message: &Message, starter: Option<&str>) -> Vec<Sender> {
+    if starter.is_some_and(|starter| from_starter(message, starter)) {
+        return Vec::new();
+    }
+    let ended = message.senders.iter().filter(|it| it.result.is_some());
+    ended.cloned().collect()
+}
+
 /// Whether a reply of a started chat works for the chat that started it: it answers a message that
-/// chat's agent wrote, going on after a usage limit included (`worksForStarter`). The latest one is
-/// meant where `reply` names none.
+/// chat's agent wrote, going on after a usage limit included (`worksForStarter`). Its end is that
+/// chat's news, which nobody else is told. The latest one is meant where `reply` names none.
 pub fn works_for_starter(chat: &Row, reply: Option<&str>) -> bool {
-    let Some(starter) = starter(chat) else {
-        return false;
-    };
-    let asked = chat.asked_before(reply);
-    asked.is_some_and(|asked| {
-        let mut senders = asked.senders.iter();
-        senders.any(|sender| sender.chat_id == *starter && sender.result.is_none())
-    })
+    let asked = starter(chat).zip(chat.asked_before(reply));
+    asked.is_some_and(|(starter, asked)| from_starter(asked, starter))
 }
 
-/// Whether the end of a chat's reply goes unannounced: it did its work for the chat that started it,
-/// which goes on with it and tells the user what came of it (`endsForStarter`). One whose starter is
-/// gone, was put away or ended its own reply without finishing is told as any chat's.
-pub fn ends_for_starter<'a>(chat: &Row, find: impl Fn(&str) -> Option<&'a Row>) -> bool {
-    let Some(by) = &chat.started_by else {
-        return false;
-    };
-    let starter = find(&by.chat_id).filter(|starter| !starter.archived);
-    let goes_on = starter
-        .and_then(last_reply)
-        .is_some_and(|reply| matches!(reply.status, Status::Running | Status::Complete));
-    goes_on && works_for_starter(chat, None)
-}
-
-fn last_reply(chat: &Row) -> Option<&super::Message> {
-    chat.tail().rev().find(|message| message.is_reply())
+/// Whether a reply of a chat runs now, but for a compaction the app runs while it is idle (`atWork`).
+pub fn at_work(chat: &Row) -> bool {
+    let works = |reply: &Message| reply.is_reply() && reply.is_running() && !reply.idle_compact;
+    chat.tail().any(works)
 }
 
 /// How a chat stands: at work, asking its user something, or its latest reply's end (`standing`).
@@ -329,35 +330,38 @@ mod tests {
         assert!(works_for_starter(&theirs, Some("a")));
         // Results a chat it started brought it are no words of its own starter.
         let back = json!({ "id": "r", "role": "user",
-            "senders": [{ "chatId": "1", "name": "x", "result": "complete" }] });
+            "senders": [{ "chatId": "3", "name": "x", "result": "complete" }] });
         assert!(!works_for_starter(
             &work(json!([asked(1), reply("a", "complete"), back])),
             None
         ));
+        // Versions 1.5.10 to 2.0.1 saved a result with the starter's own words.
+        let mut saved = asked(1);
+        saved["senders"][0]["result"] = "complete".into();
+        assert!(works_for_starter(
+            &work(json!([saved, reply("a", "complete")])),
+            None
+        ));
+        let read =
+            |message: &Value| -> Message { serde_json::from_value(message.clone()).unwrap() };
+        assert!(ended(&read(&saved), Some("1")).is_empty());
+        assert_eq!(ended(&read(&back), Some("1")).len(), 1);
+        assert_eq!(ended(&read(&back), None).len(), 1);
         let mut apart = json!({ "startedBy": { "chatId": "1", "apart": true } });
         apart["messages"] = json!([asked(1), reply("a", "complete")]);
         assert!(!works_for_starter(&chat(2, apart), None));
     }
 
     #[test]
-    fn it_ends_quietly_only_while_its_starter_goes_on() {
-        let done = json!([asked(1), reply("a", "complete")]);
-        let work = started(2, 1, json!({ "messages": done }));
-        let quiet = |starter: Option<Row>| {
-            ends_for_starter(&work, |id| starter.as_ref().filter(|chat| chat.id == id))
-        };
-        let with = |status: &str, archived: bool| {
-            Some(chat(
-                1,
-                json!({ "messages": [reply("s", status)], "archived": archived }),
-            ))
-        };
-        assert!(quiet(with("complete", false)));
-        assert!(quiet(with("running", false)));
-        assert!(!quiet(with("error", false)));
-        assert!(!quiet(with("cancelled", false)));
-        assert!(!quiet(with("complete", true)));
-        assert!(!quiet(None));
+    fn a_chat_works_while_a_reply_of_it_runs() {
+        let of = |messages: Value| at_work(&chat(1, json!({ "messages": messages })));
+        assert!(of(json!([reply("a", "running")])));
+        assert!(!of(json!([reply("a", "complete")])));
+        assert!(!of(json!([])));
+        // The app compacts it while it is idle.
+        let mut compacts = reply("b", "running");
+        compacts["idleCompact"] = true.into();
+        assert!(!of(json!([reply("a", "complete"), compacts])));
     }
 
     #[test]

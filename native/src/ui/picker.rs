@@ -73,6 +73,8 @@ pub struct Choice {
     pub font: Option<SharedString>,
     /// In a slider, it lies past the scale's end.
     pub apart: bool,
+    /// The heading it stands under in the list, with those of its group before and after it.
+    pub group: Option<SharedString>,
 }
 
 impl Choice {
@@ -134,6 +136,11 @@ impl Choice {
 
     pub fn apart(mut self) -> Self {
         self.apart = true;
+        self
+    }
+
+    pub fn group(mut self, group: impl Into<SharedString>) -> Self {
+        self.group = Some(group.into());
         self
     }
 }
@@ -406,8 +413,8 @@ impl Opened {
     }
 }
 
-/// The options a filter leaves: those named by it, the names that start with it first, and what
-/// it may stand for by itself.
+/// The options a filter leaves: those named by it, the names that start with it first unless they
+/// stand in groups, and what it may stand for by itself.
 fn listed(options: &[Choice], filter: &str, typed: Option<&Typed>) -> Vec<Choice> {
     let text = filter.trim();
     if text.is_empty() {
@@ -417,6 +424,9 @@ fn listed(options: &[Choice], filter: &str, typed: Option<&Typed>) -> Vec<Choice
     let named = |option: &&Choice| option.name.to_lowercase().contains(&words);
     let starts = |option: &&Choice| option.name.to_lowercase().starts_with(&words);
     let named: Vec<&Choice> = options.iter().filter(named).collect();
+    if options.iter().any(|option| option.group.is_some()) {
+        return named.into_iter().cloned().collect();
+    }
     let first = named.iter().copied().filter(|option| starts(option));
     let rest = named.iter().copied().filter(|option| !starts(option));
     let mut found: Vec<Choice> = first.chain(rest).cloned().collect();
@@ -995,7 +1005,27 @@ impl List {
             .iter()
             .take(drawn)
             .enumerate()
-            .map(|(at, option)| self.row(at, count, option, at == highlighted, width, window, cx))
+            .map(|(at, option)| {
+                let row = self.row(at, count, option, at == highlighted, width, window, cx);
+                let before = at.checked_sub(1).map(|at| &self.options[at].group);
+                match &option.group {
+                    Some(group) if before != Some(&option.group) => {
+                        // One child of the list, as any row, so that each is found by its place.
+                        let heading = div()
+                            .pt(px(if at == 0 { 2. } else { 8. }))
+                            .px(px(8.))
+                            .pb(px(4.))
+                            .text_color(look.text_muted)
+                            .sized(look.text_xs, &look)
+                            .weight(500.)
+                            .child(group.clone());
+                        let heading = super::measured(format!("group:{group}"), heading);
+                        let grouped = div().flex().flex_none().flex_col().w_full();
+                        grouped.child(heading).child(row).into_any_element()
+                    }
+                    _ => row,
+                }
+            })
             .collect();
         // Scrolling draws the list again, and more of it as its end nears.
         let left = scroll.max_offset().y + scroll.offset().y;
@@ -1126,10 +1156,12 @@ impl List {
         let row = div()
             .id(id.clone())
             .role(Role::ListBoxOption)
-            .aria_label(match (&option.detail, option.attention) {
-                (Some(detail), true) => format!("{}, {detail}", option.name).into(),
-                _ => option.name.clone(),
-            })
+            .aria_label(
+                match (&option.detail, option.attention || option.group.is_some()) {
+                    (Some(detail), true) => format!("{}, {detail}", option.name).into(),
+                    _ => option.name.clone(),
+                },
+            )
             .aria_selected(chosen)
             .aria_position_in_set(at + 1)
             .aria_size_of_set(count)
@@ -1233,6 +1265,13 @@ mod tests {
         assert_eq!(
             names(&listed(&options, "geist mono", Some(&typed))),
             ["Geist Mono"]
+        );
+        // Those in groups stay in them.
+        let group = |(at, choice): (usize, Choice)| choice.group(if at < 2 { "A" } else { "B" });
+        let grouped: Vec<Choice> = options.into_iter().enumerate().map(group).collect();
+        assert_eq!(
+            names(&listed(&grouped, "code", None)),
+            ["Fira Code", "Cascadia Code", "Code New Roman"]
         );
     }
 

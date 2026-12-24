@@ -4,6 +4,7 @@
 mod actions;
 mod options;
 mod pickers;
+mod related;
 
 use super::ChatPage;
 use crate::{look::HasLook, ui::measured};
@@ -14,6 +15,7 @@ use gpui_kit::{
 };
 pub use options::Offered;
 pub use pickers::Pickers;
+pub(super) use related::ran_agents;
 
 /// What decides how the toolbar lies.
 #[derive(Clone, Copy, Debug)]

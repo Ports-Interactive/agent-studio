@@ -219,10 +219,19 @@ What is open:
 From the first screens on, a preview build installs beside 1.x with an identifier of its own and a
 copy of the user's data, so 2.0 can be tried without leaving 1.x.
 
+Status: the first preview was tried on 2026-12-23, and what was felt in it is mended
+([VERIFICATION.md](VERIFICATION.md)). Betas can follow it (asked for the same day): a push of this
+branch to `beta` publishes its version for Windows to copies on the Beta channel, while 1.x stays the
+stable release ([UPDATES.md](UPDATES.md#betas-of-20)). None was published yet.
+
 ### 18. 2.0
 
 Once every screen has passed and the user has worked in previews for a while: the full pipeline,
 then 2.0 replaces 1.x through the updater. 1.x stays downloadable and can still read the data.
+
+Before it: the macOS and Linux packages, whose window nobody has run, and the server for the VPS come
+back into this branch's workflow, and `systems` in `scripts/release.ts` says `all`. Until then a push of
+2.0 to `main` publishes nothing.
 
 ## Later
 

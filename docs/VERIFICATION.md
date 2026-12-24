@@ -1,5 +1,16 @@
 # Verification — 2026-09-08
 
+## 2.0 as a beta beside 1.x — 2026-12-24
+
+The user asked: "Could we technically launch 2.0 on a beta branch, while still launching stable release on the 1.x app? Or will the automatic update not even work between 2.0 and 1.0?", and answered "Yes for both" to running the update check and to setting up the workflow. Nothing was published.
+
+- The update path, with signed QA packages of an identity of its own (`node scripts/native-updates-smoke.mjs`, 2 minutes): an installed 1.x downloads 2.0 by itself and restarts into it, and 2.0 opens on the same chats; 2.0 updates itself by Restart to update; closed idle without the tray it installs the next one and stays closed; and 1.x's installer run over 2.0 opens the same chats again.
+- Its first run was on the user's screen and never found the chats in 2.0. The window was there a second or two after the install, but the user's own windows covered it, and 2.0 draws nothing while it is covered, so nothing told of it until it was uncovered. The check goes on on a desktop nobody sees now, the installers and what they start again too, and asks nobody for their screen.
+- The workflow of the branch `2.0` builds the native app for Windows on a push to `beta` (docs/UPDATES.md, Betas of 2.0). `scripts/release.ts` stages the Windows packages alone, and publishes nothing on a push to `main` while `systems` names Windows alone: made stable, such a beta would have reached every Mac and Linux copy and the VPS, which it has nothing for. Tests: `src/lib/release.test.ts`.
+- A copy on Beta whose system the newest release has no package for follows Stable, in 1.x (`goes_by_stable`, on `development`) and in 2.0. Up to 1.5.10 it only says that there is no update for this computer yet, so a 1.x release has to go out before the first beta for Mac and Linux copies on Beta to be spared that.
+- A trial of the workflow on GitHub, run by hand on `2.0` at `fcf4d62b` (run 51494406406), passed in 33 minutes, 30 of them the build of the app: the NSIS and the MSI installer were built and signed with the release key, and their signatures checked. `Publish release` was skipped, no package was kept, and the newest release is still 1.5.10.
+- Not exercised: a real beta, from the push to the update of an installed copy; the MSI of 2.0 over an installed 1.x MSI.
+
 ## Data fixes of the core that 2.0 brought to light — 2026-12-23
 
 Reviewers who read everything that writes a user's data for the native window of 2.0 (branch `2.0`) found faults of the core 1.x runs on as well. The user was asked whether to bring the fixes here and answered: "Yes, but first, can you run it so I can test it?" They came once a preview of 2.0 was tried.

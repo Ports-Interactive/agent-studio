@@ -47,7 +47,7 @@
   import { compactionLabel, compactionTokens, type Compaction } from '$lib/compaction';
   import type { Message } from '$lib/domain';
   import { relativeFilePath, type FileChanges } from '$lib/file-changes';
-  import { growing } from '$lib/growing-text';
+  import { growing } from '$lib/growing-text.svelte';
   import { renderMarkdown, type ArtifactCards } from '$lib/markdown';
   import { toolVisual } from '$lib/tool-presentation';
   import { openLink } from '$lib/transport';
@@ -657,8 +657,7 @@
           >
           <div class="reasoning-body">
             <!-- Sanitized markdown; nested links provide keyboard interaction. -->
-            <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-            <div class="prose reasoning-text" onclick={progressLink} {@attach growing(html)}></div>
+            {@render growing(html, 'prose reasoning-text', progressLink)}
             {#if group.block.truncated}<p class="tool-note">
                 Reasoning display limit reached. This section is incomplete.
               </p>{/if}
@@ -687,8 +686,7 @@
         {#if entry.progress}
           {@const html = renderMarkdown(entry.text, artifactCards)}
           <!-- Sanitized markdown; nested links provide keyboard interaction. -->
-          <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-          <div class="prose progress-message" onclick={progressLink} {@attach growing(html)}></div>
+          {@render growing(html, 'prose progress-message', progressLink)}
         {:else}<p class="timeline-note">{entry.text}</p>{/if}
       {/if}
     {/each}
@@ -846,7 +844,7 @@
   .live-row,
   .live-activity .reasoning-entry,
   .live-activity .compaction-entry,
-  .live-activity .progress-message,
+  .live-activity .activity-timeline > :global(.progress-message),
   .live-activity .timeline-note {
     animation: live-in var(--duration-slow) var(--ease-out);
   }
@@ -1082,10 +1080,10 @@
     margin: 2px 0;
     overflow-wrap: anywhere;
   }
-  .progress-message {
+  .activity-timeline > :global(.progress-message) {
     color: var(--text-secondary);
   }
-  .progress-message > :global(:last-child) {
+  .activity-timeline > :global(.progress-message > :last-child) {
     margin-bottom: 0;
   }
   /* Reasoning reads as quieter prose beside a brain mark, aligned with tool group labels. */
@@ -1106,14 +1104,14 @@
   .reasoning-body {
     min-width: 0;
   }
-  .reasoning-text {
+  .reasoning-body > :global(.reasoning-text) {
     font-size: inherit;
     color: var(--text-muted);
   }
-  .reasoning-text > :global(:first-child) {
+  .reasoning-body > :global(.reasoning-text > :first-child) {
     margin-top: 0;
   }
-  .reasoning-text > :global(:last-child) {
+  .reasoning-body > :global(.reasoning-text > :last-child) {
     margin-bottom: 0;
   }
   /* A compaction is a quiet row where it began among the work, aligned with tool group labels. */

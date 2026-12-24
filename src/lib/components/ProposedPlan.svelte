@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { growing } from '$lib/growing-text';
+  import { growing } from '$lib/growing-text.svelte';
   import { renderMarkdown } from '$lib/markdown';
   import { openLink } from '$lib/transport';
   let {
@@ -30,8 +30,7 @@
       {running ? 'Drafting plan…' : 'Plan was not completed.'}
     </p>{/if}
   <!-- Sanitized Markdown only; anchors supply keyboard interaction. -->
-  <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-  <div class="prose" onclick={linkClick} {@attach growing(html)}></div>
+  {@render growing(html, 'prose', linkClick)}
   {#if truncated}<p class="muted small">
       This plan exceeds the display limit. Only part is shown.
     </p>{/if}

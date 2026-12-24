@@ -34,6 +34,8 @@ const LONGEST: Duration = Duration::from_secs(4);
 const FRAMES: Duration = Duration::from_millis(150);
 /// How many times in a row it changes before it moves.
 const GOES_ON: usize = 5;
+/// Less than the ring of a browser that loads turns.
+const RING: Duration = Duration::from_millis(600);
 /// What lies in the middle of the last film.
 const MIDDLE: [f32; 4] = [600., 180., 240., 200.];
 /// How many pixels a frame of the film changes at least, and a spinner does not.
@@ -188,12 +190,21 @@ pub async fn open(scale: f32, cx: &mut AsyncApp) -> Result<Stage> {
 pub async fn videos_play_at_once(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp) -> Result<()> {
     let stage = open(scale, cx).await?;
     let came = stage.until("the last film", cx, all_show).await?;
-    stage.rest(100, cx).await;
-    // The ring of a browser that loads would turn over the picture for a second.
-    let stands = part(&stage, scale, MIDDLE, cx).await?;
-    stage.rest(250, cx).await;
-    let turns = differ(&stands, &part(&stage, scale, MIDDLE, cx).await?, 24);
-    ensure!(turns < 20, "something turns over it: {turns} pixels");
+    // The ring of a browser that loads would turn over the picture for a second. The display may show
+    // the picture itself a moment after its page tells of it.
+    let looks = Instant::now();
+    loop {
+        let stands = part(&stage, scale, MIDDLE, cx).await?;
+        stage.rest(150, cx).await;
+        let turns = differ(&stands, &part(&stage, scale, MIDDLE, cx).await?, 24);
+        if turns < 20 {
+            break;
+        }
+        ensure!(
+            looks.elapsed() < RING,
+            "something turns over it: {turns} pixels"
+        );
+    }
     say(&format!(
         "ok - a chat's first video shows within {} ms, and stands still",
         came.as_millis()
@@ -260,6 +271,34 @@ pub async fn videos_play_at_once(say: &impl Fn(&str), scale: f32, cx: &mut Async
     );
     say(&format!(
         "ok - one pressed before it is there plays once it is, {} ms after the press",
+        took.as_millis()
+    ));
+    ensure!(
+        !stage.has_keyboard(),
+        "the keyboard did not go with the press"
+    );
+    let composer = stage.middle("composer", cx).await?;
+    stage.close(cx).await;
+
+    // Its reader goes on in the composer meanwhile.
+    let stage = open(scale, cx).await?;
+    stage.until("the last film's room", cx, comes).await?;
+    let empty = part(&stage, scale, film.picture, cx).await?;
+    stage.press(film.middle(), cx);
+    stage.rest(HOLDS.as_millis() as u64 + 10, cx).await;
+    stage.press(composer, cx);
+    ensure!(
+        !stage.update(cx, all_show)?,
+        "it was there before the second press"
+    );
+    let took = moves(&stage, scale, &film, empty, cx).await?;
+    stage.rest(300, cx).await;
+    ensure!(
+        stage.has_keyboard(),
+        "it took the keyboard from the composer"
+    );
+    say(&format!(
+        "ok - and leaves the keyboard in the composer its reader pressed next, {} ms after that",
         took.as_millis()
     ));
     stage.close(cx).await;

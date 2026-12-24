@@ -463,6 +463,11 @@ impl Stage {
         }
     }
 
+    /// Whether the window itself has the keyboard, and no page in it.
+    pub fn has_keyboard(&self) -> bool {
+        self.keyboard() == self.native
+    }
+
     /// Presses a key by its virtual code in whatever has the keyboard, with `held` down.
     pub async fn key(&self, key: u16, held: &[u16], cx: &AsyncApp) {
         let focused = self.keyboard();

@@ -96,13 +96,15 @@ clips a page and menus lie over it; under a dialog and out of sight its last pic
 - WebView2's calls wait for the browser, a page's creation for 100 ms and more, so the views have a
   thread of their own (`webview2/thread.rs`). The window's thread only asks.
 - No reader waits for a browser that starts. Once the window has settled a view waits in it for the
-  page that opens next (`wait_in`), awake, since waking takes time as well, and gone while the window
-  is hidden in the tray. A page opens as soon as it lies still on screen, and after 120 ms on the move.
+  page that opens next (`wait_in`), awake, since waking takes time as well, and goes a minute after the
+  window was hidden or minimized, with the 180 MB the browser takes. A page opens as soon as it lies still on screen, and after 120 ms on the move.
 - A video or a sound gets ready beside the view (`WebPage::get_ready`): the two nearest, once the chat
   has lain still for a moment (`src/chat/ahead.rs`), as long as what the reader worked in leaves them
   room. They stand paused at their first picture, and rest until they come on screen.
 - What the reader presses before a page is there goes on to it, where they pressed it (`press`): on the
-  still that stands for it, and for a video on the empty room too.
+  still that stands for it, and for a video on the empty room too. The keyboard goes with the press and
+  never after it. Whoever went on to something else by then, with another press, the keyboard or a
+  dialog, keeps that (`take_press`).
 - The browser takes and gives back graphics memory as views are made, sized, hidden and shown, and
   every window's frames are late for it. So a page that opens takes the view of one out of sight, a
   view for visuals never gets smaller, and none is hidden while anything scrolls.

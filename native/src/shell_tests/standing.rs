@@ -109,6 +109,100 @@ fn a_screen_shows_until_the_next_place_does(cx: &mut TestAppContext) {
     tour.ends();
 }
 
+/// A page is as it was left once one comes back to it from a chat, and looks after nothing meanwhile.
+#[gpui_kit::test]
+fn a_page_rests_while_another_place_shows(cx: &mut TestAppContext) {
+    let two = json!({
+        "accounts": [
+            { "id": "me", "name": "Personal", "provider": "claude", "purpose": "personal" },
+            { "id": "it", "name": "Work", "provider": "claude", "purpose": "work" },
+        ],
+        "connections": [
+            { "id": "mine", "environmentId": "win", "accountId": "me", "profile": "existing" },
+            { "id": "its", "environmentId": "win", "accountId": "it", "profile": "isolated" },
+        ],
+    });
+    let mut whole = chats_of(
+        plain(),
+        json!({ "preferences": { "balanceAccounts": true } }),
+    );
+    whole["fleet"]
+        .as_object_mut()
+        .unwrap()
+        .extend(two.as_object().unwrap().clone());
+    whole["accounts"]["statuses"]["its"] = whole["accounts"]["statuses"]["mine"].clone();
+    let (staged, cx) = open(whole, at("one"), cx);
+    let minutes = |cx: &mut VisualTestContext| {
+        for _ in 0..12 {
+            cx.executor().advance_clock(Duration::from_secs(15));
+            cx.run_until_parked();
+        }
+    };
+    let reads = |id: &str| {
+        let asked = staged.asked("read_usage").into_iter();
+        asked.filter(|asked| asked["connectionId"] == id).count()
+    };
+    let is_reported = |cx: &mut VisualTestContext| cx.update(|_, cx| usage::is_reported(cx));
+
+    // The report is worked out while it shows in a window one can see.
+    cx.update(|_, cx| go(Place::Costs, cx));
+    settle(cx);
+    assert!(is_reported(cx));
+    cx.simulate_visibility_change(WindowVisibility::Hidden);
+    minutes(cx);
+    assert!(!is_reported(cx), "nobody sees it");
+    cx.simulate_visibility_change(WindowVisibility::Visible);
+    settle(cx);
+    assert!(is_reported(cx));
+    cx.update(|_, cx| go(at("one"), cx));
+    settle(cx);
+    assert!(!is_reported(cx), "a chat shows");
+    // It shows at once what it showed, and goes on.
+    let mut tour = Tour::new(cx);
+    tour.goes(&Place::Costs);
+    assert!(is_reported(tour.cx));
+    tour.ends();
+
+    // Connections reads what the accounts used as their CLIs were looked at.
+    let looks = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let clis = cx.model().clis.clone();
+            clis.update(cx, |clis, cx| clis.refresh(cx));
+        });
+        settle(cx);
+    };
+    cx.update(|_, cx| go(Place::Connections, cx));
+    settle(cx);
+    let before = reads("its");
+    looks(cx);
+    assert!(reads("its") > before, "it shows");
+    cx.update(|_, cx| go(at("one"), cx));
+    settle(cx);
+    let before = reads("its");
+    looks(cx);
+    assert_eq!(reads("its"), before, "a chat of another account shows");
+
+    // Settings reads it each minute.
+    cx.update(|_, cx| go(Place::Settings, cx));
+    settle(cx);
+    let before = reads("its");
+    minutes(cx);
+    assert!(reads("its") > before, "it shows");
+    cx.update(|_, cx| go(at("one"), cx));
+    settle(cx);
+    let (before, notified) = (
+        reads("its"),
+        staged.asked("desktop_notification_settings").len(),
+    );
+    minutes(cx);
+    assert_eq!(reads("its"), before, "a chat of another account shows");
+    let asked = staged.asked("desktop_notification_settings").len();
+    assert_eq!(asked, notified);
+    cx.update(|_, cx| go(Place::Settings, cx));
+    settle(cx);
+    assert!(reads("its") > before, "it shows again");
+}
+
 #[gpui_kit::test]
 fn a_page_beside_the_chat_shows_until_the_next_place_does(cx: &mut TestAppContext) {
     let page = |id: &str| {

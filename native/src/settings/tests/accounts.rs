@@ -1,6 +1,6 @@
 //! New chats: which accounts take part in balancing, as tests/account-balance.spec.ts changes them.
 use super::*;
-use crate::model::next::Start;
+use crate::model::{Place, next::Start};
 
 /// Two accounts of Claude and one of Codex on this computer.
 fn with_accounts() -> Value {
@@ -49,6 +49,7 @@ fn new_chats_are_balanced_between_the_accounts_ticked(cx: &mut TestAppContext) {
     let model = cx.update(|_, cx| cx.model().clone());
     let next = &model.next;
     next.update(cx, |next, cx| next.start(Start::default(), cx));
+    model.nav.update(cx, |nav, cx| nav.go(Place::Settings, cx));
     let balanced =
         |cx: &mut VisualTestContext| next.read_with(cx, |next, _| next.scratches()[0].balanced);
 

@@ -1,7 +1,7 @@
 //! What the cards share: what they say, how they lay out what they set, and what they wait for.
 use crate::{
     look::HasLook,
-    model::{HasModel, Told},
+    model::{HasModel, Place, Told},
     ui::{TextStyles, card_text, measured},
 };
 use gpui_kit::{
@@ -9,6 +9,7 @@ use gpui_kit::{
     Role, SharedString, Stateful, StatefulInteractiveElement, Styled, Task, Window, div, px,
 };
 use serde_json::{Map, Value, json};
+use std::time::Duration;
 
 /// A line a card says by itself as `role`, `apart` from what is above and below it.
 fn told(role: Role, words: SharedString, color: Hsla, apart: f32, cx: &App) -> AnyElement {
@@ -119,6 +120,45 @@ pub(super) fn follow_settings<T: 'static>(
         }
     })
     .detach();
+}
+
+/// Has the card do `act` each `every` while Settings shows in a window that can be seen, and at once as
+/// it shows again or its window comes to the front. Its page is kept while a chat shows, and looks after
+/// nothing then.
+pub fn looks_again<T: 'static>(
+    every: Duration,
+    act: fn(&mut T, &mut Context<T>),
+    window: &mut Window,
+    cx: &mut Context<T>,
+) -> Task<()> {
+    let shows = |cx: &App| *cx.model().nav.read(cx).place() == Place::Settings;
+    let (nav, mut shown) = (cx.model().nav.clone(), shows(cx));
+    cx.observe(&nav, move |card, _, cx| {
+        let was = std::mem::replace(&mut shown, shows(cx));
+        if shown && !was {
+            act(card, cx);
+        }
+    })
+    .detach();
+    cx.observe_window_activation(window, move |card, window, cx| {
+        if window.is_window_active() && shows(cx) {
+            act(card, cx);
+        }
+    })
+    .detach();
+    cx.spawn_in(window, async move |card, cx| {
+        loop {
+            cx.background_executor().timer(every).await;
+            let looked = card.update_in(cx, |card, window, cx| {
+                if window.is_visible() && shows(cx) {
+                    act(card, cx);
+                }
+            });
+            if looked.is_err() {
+                break;
+            }
+        }
+    })
 }
 
 /// Waits for `work` and hands the card what it came to.

@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     format,
-    model::Model,
+    model::{HasModel, Model, Place},
     testing::{click, keys, place, reads, settle, stage},
     usage,
 };
@@ -160,6 +160,8 @@ fn what_is_chosen_is_what_everything_tells(cx: &mut TestAppContext) {
     cx.update(|cx| {
         format::set_locale("en-US");
         Model::stage(workspace(), now(), cx);
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, cx| nav.go(Place::Costs, cx));
     });
     let mut page = None;
     let shows = Rc::new(Cell::new(true));

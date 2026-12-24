@@ -13,7 +13,7 @@ use super::{
 use crate::{
     format::{self, Look},
     look::{HasLook, Tokens},
-    model::{HasModel, nav::Awaited},
+    model::{HasModel, Place, nav::Awaited},
     motion::{EASE, fading, moving},
     shell::page_width,
     ui::{
@@ -52,6 +52,9 @@ pub struct CostPage {
     room: i64,
     /// The window waits for the first one, with what it shows until then.
     awaited: Option<Awaited>,
+    /// The page shows in a window that can be seen: the report is worked out again and again, which
+    /// it is not for a page that is kept for when one comes back to it.
+    looks: bool,
 }
 
 /// A card of the report.
@@ -126,9 +129,8 @@ fn room_in(width: Pixels, look: &Tokens) -> i64 {
 }
 
 impl CostPage {
-    pub fn new(window: &Window, cx: &mut App) -> Entity<Self> {
+    pub fn new(window: &mut Window, cx: &mut App) -> Entity<Self> {
         let usage = state::state(cx);
-        usage.update(cx, |usage, cx| usage.reports(cx));
         let look = cx.look();
         // As good as the room it is about to have, for what it shows first.
         let room = room_in(cards_in(page_width(window, cx), window, &look), &look);
@@ -138,12 +140,14 @@ impl CostPage {
                 cx.notify();
             })
             .detach();
-            cx.on_release(|page: &mut Self, cx| {
-                page.usage.update(cx, |usage, _| usage.closed());
-            })
-            .detach();
+            cx.on_release(|page: &mut Self, cx| page.look(false, cx))
+                .detach();
             let nav = cx.model().nav.clone();
-            Self {
+            cx.observe_in(&nav, window, |page, _, window, cx| page.follow(window, cx))
+                .detach();
+            cx.observe_window_visibility(window, |page, _, window, cx| page.follow(window, cx))
+                .detach();
+            let mut page = Self {
                 usage,
                 view: None,
                 making: None,
@@ -151,8 +155,25 @@ impl CostPage {
                 scroll: ScrollHandle::new(),
                 room,
                 awaited: Some(nav.update(cx, |nav, _| nav.awaits_first())),
-            }
+                looks: false,
+            };
+            page.follow(window, cx);
+            page
         })
+    }
+
+    fn follow(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let shows = *cx.model().nav.read(cx).place() == Place::Costs;
+        self.look(shows && window.is_visible(), cx);
+    }
+
+    fn look(&mut self, looks: bool, cx: &mut App) {
+        if std::mem::replace(&mut self.looks, looks) != looks {
+            self.usage.update(cx, |usage, cx| match looks {
+                true => usage.reports(cx),
+                false => usage.closed(),
+            });
+        }
     }
 
     pub fn shows_all(&self, split: Split) -> bool {
@@ -180,7 +201,10 @@ impl CostPage {
     fn view(&mut self, room: i64, cx: &mut Context<Self>) -> Option<Rc<View>> {
         self.room = room;
         let usage = self.usage.read(cx);
-        let costs = usage.costs()?;
+        let Some(costs) = usage.costs() else {
+            // Not worked out again yet since one came back to it.
+            return self.view.as_ref().map(|(_, view)| view.clone());
+        };
         let workspace = cx.model().workspace.read(cx);
         let (choices, settings) = (&usage.choices, workspace.settings());
         let is = |given: &Given| given.is(costs, choices, room, settings);

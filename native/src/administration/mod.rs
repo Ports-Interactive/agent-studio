@@ -11,6 +11,7 @@ mod tests;
 use crate::{
     format,
     model::{HasModel, Place},
+    settings::looks_again,
 };
 use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, SharedString, Task, Window,
@@ -19,7 +20,7 @@ use gpui_kit::{
 use relay::{Access, Change, Changed, Failure, Role, Workspace};
 use std::time::Duration;
 
-/// How often the relay is asked again while the window shows.
+/// How often the relay is asked again while Settings shows.
 const EVERY: Duration = Duration::from_secs(15);
 /// The dialog's name among what lies over the window.
 const NAME: &str = "workspace-administration";
@@ -97,25 +98,7 @@ impl Administration {
             }
         })
         .detach();
-        cx.observe_window_activation(window, |this, window, cx| {
-            if window.is_window_active() {
-                this.refresh(cx);
-            }
-        })
-        .detach();
-        let refreshes = cx.spawn_in(window, async move |this, cx| {
-            loop {
-                cx.background_executor().timer(EVERY).await;
-                let asked = this.update_in(cx, |this, window, cx| {
-                    if window.is_visible() {
-                        this.refresh(cx);
-                    }
-                });
-                if asked.is_err() {
-                    break;
-                }
-            }
-        });
+        let refreshes = looks_again(EVERY, Self::refresh, window, cx);
         let link = model.link.read(cx);
         let mut this = Self {
             access: None,

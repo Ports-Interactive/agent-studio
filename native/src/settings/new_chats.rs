@@ -1,10 +1,10 @@
 //! NewChatSettings.svelte: whether new chats start on the account of their agent that used the least,
 //! and between which accounts on each computer (src/lib/account-balance.ts).
-use super::parts::{alert, checkbox_line, follow_settings, heading, keep, then};
+use super::parts::{alert, checkbox_line, follow_settings, heading, keep, looks_again, then};
 use crate::{
     look::{HasLook, mix},
     model::{
-        HasModel, Provider,
+        HasModel, Place, Provider,
         accounts::UsageKey,
         balance::{self, Group},
     },
@@ -50,26 +50,15 @@ impl NewChats {
             follow_settings(cx, Self::changed);
             cx.observe(&model.accounts, |card: &mut Self, _, cx| card.changed(cx))
                 .detach();
-            cx.observe_window_activation(window, |card: &mut Self, window, cx| {
-                if window.is_window_active() {
-                    card.read_usage(cx);
-                }
-            })
-            .detach();
-            let rounds = cx.spawn(async move |card, cx| {
-                while card
-                    .update(cx, |card: &mut Self, cx| card.read_usage(cx))
-                    .is_ok()
-                {
-                    cx.background_executor().timer(AGAIN).await;
-                }
-            });
-            Self {
+            let rounds = looks_again(AGAIN, Self::read_usage, window, cx);
+            let mut card = Self {
                 busy: false,
                 error: None,
                 read: Vec::new(),
                 _rounds: rounds,
-            }
+            };
+            card.read_usage(cx);
+            card
         })
     }
 
@@ -124,7 +113,8 @@ impl NewChats {
 
     /// The settings or the accounts changed.
     fn changed(&mut self, cx: &mut Context<Self>) {
-        if Self::wanted(cx) != self.read {
+        let shows = *cx.model().nav.read(cx).place() == Place::Settings;
+        if shows && Self::wanted(cx) != self.read {
             self.read_usage(cx);
         }
         cx.notify();

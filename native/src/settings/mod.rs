@@ -26,6 +26,7 @@ pub use app_updates::AppUpdates;
 pub use appearance::appearance_sample;
 pub use auto_compact::{AutoCompactPicker, auto_compact_picker};
 pub use own::own_window;
+pub use parts::looks_again;
 #[cfg(any(test, feature = "pictures", feature = "checks"))]
 pub use played::Played;
 

@@ -1,6 +1,6 @@
 //! DesktopNotifications.svelte: whether this computer shows alerts for chats, and with the chime. The
 //! app keeps both and shows a test as it shows any alert (the core's notifications.rs).
-use super::parts::{actions, alert, checkbox_line, first, state, status, then};
+use super::parts::{actions, alert, checkbox_line, first, looks_again, state, status, then};
 use crate::{
     model::{HasModel, new_id},
     ui::{Button, Kind, card, checkbox},
@@ -38,21 +38,7 @@ pub(super) struct Notifications {
 impl Notifications {
     pub(super) fn new(window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
-            cx.observe_window_activation(window, |card: &mut Self, window, cx| {
-                if window.is_window_active() {
-                    card.refresh(cx);
-                }
-            })
-            .detach();
-            let rounds = cx.spawn(async move |card, cx| {
-                loop {
-                    cx.background_executor().timer(AGAIN).await;
-                    let again = card.update(cx, |card: &mut Self, cx| card.refresh(cx));
-                    if again.is_err() {
-                        break;
-                    }
-                }
-            });
+            let rounds = looks_again(AGAIN, Self::refresh, window, cx);
             let read = Self::read(cx);
             first(cx, read, |card, read, _| card.take(0, read));
             Self {

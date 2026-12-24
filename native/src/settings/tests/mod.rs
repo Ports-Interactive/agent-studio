@@ -7,7 +7,7 @@ mod cards;
 use super::{Played, page};
 use crate::{
     format,
-    model::{HasModel, Model, staged::Staged},
+    model::{HasModel, Model, Place, staged::Staged},
     testing::{choose_all, click, focused, keys, place, reads, settle, stage, wheel},
     ui::Measures,
 };
@@ -60,6 +60,8 @@ fn open(workspace: Value, cx: &mut TestAppContext) -> (Behind, &mut VisualTestCo
         format::set_locale("en-US");
         let window = Played::stand_in(&workspace["answers"], cx);
         let app = Model::stage(workspace, 1_797_951_600_000, cx);
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, cx| nav.go(Place::Settings, cx));
         Behind { app, window }
     });
     let mut shown: Option<AnyView> = None;

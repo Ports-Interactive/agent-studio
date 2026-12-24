@@ -40,6 +40,12 @@ mod time;
 mod width;
 mod words;
 
+/// Whether a cost report is worked out again and again now.
+#[cfg(test)]
+pub fn is_reported(cx: &mut App) -> bool {
+    state::state(cx).read(cx).costs().is_some()
+}
+
 pub use account::{AccountUsage, account};
 pub use bars::{Columns, columns};
 pub use estimate::records;

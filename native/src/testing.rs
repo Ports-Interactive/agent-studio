@@ -6,8 +6,8 @@ use crate::{
     ui::{self, Measures},
 };
 use gpui_kit::{
-    AnyElement, AppContext, Bounds, Context, Entity, IntoElement, KeyUpEvent, Keystroke, Modifiers,
-    OperatingSystem, ParentElement, Pixels, Render, ScrollDelta, ScrollEvent, Styled,
+    AnyElement, AppContext, Bounds, Context, Entity, IntoElement, KeyUpEvent, Keystroke,
+    Modifiers, OperatingSystem, ParentElement, Pixels, Render, ScrollDelta, ScrollEvent, Styled,
     TestAppContext, VisualTestContext, Window, base::Root, div, point, px, size,
 };
 use std::{collections::BTreeMap, time::Duration};
@@ -97,6 +97,9 @@ pub fn shapes(window: &Window) -> Vec<String> {
             None => near(line),
         })
         .collect();
+    // The tests' own text system draws no letter.
+    let texts = window.drawn_texts().into_iter();
+    lines.extend(texts.map(|(text, at)| near(&format!("{text:?} at {at:?}"))));
     lines.sort_unstable();
     lines
 }
@@ -271,7 +274,7 @@ pub fn reads(cx: &mut VisualTestContext) -> Vec<String> {
 /// them does not know of them. Marks and dots between words say nothing to begin with.
 pub fn silent(cx: &mut VisualTestContext) -> Vec<String> {
     let told = reads(cx);
-    let drawn = cx.update(|window, _| window.drawn_texts().to_vec());
+    let drawn = cx.update(|window, _| window.drawn_texts());
     let is_told = |text: &str| {
         // One that is cut where its room ends is told whole.
         let text = text.trim().trim_end_matches('…');
@@ -289,7 +292,8 @@ pub fn silent(cx: &mut VisualTestContext) -> Vec<String> {
         };
         !text.contains(char::is_alphanumeric) || told.iter().any(within)
     };
-    drawn.into_iter().filter(|text| !is_told(text)).collect()
+    let drawn = drawn.into_iter().map(|(text, _)| text);
+    drawn.filter(|text| !is_told(text)).collect()
 }
 
 /// What the last frame told assistive technology, as `reads` has it, with nothing drawn again.

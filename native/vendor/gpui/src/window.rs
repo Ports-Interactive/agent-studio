@@ -5928,6 +5928,50 @@ impl Window {
         }
     }
 
+    /// Prepaints parts in the order `drawn` has them, each by the place at which it is read among
+    /// them: assistive technology is told of them in that order, whichever lies over the others.
+    pub fn prepaint_in_order(
+        &mut self,
+        drawn: &[u16],
+        cx: &mut App,
+        mut prepaint: impl FnMut(u16, &mut Self, &mut App),
+    ) {
+        self.invalidator.debug_assert_prepaint();
+        let told = self.a11y.is_active();
+        let mut parts = SmallVec::<[(u16, Range<usize>); 8]>::new();
+        for at in drawn {
+            let from = if told { self.a11y.told_beside() } else { 0 };
+            prepaint(*at, self, cx);
+            if told {
+                parts.push((*at, from..self.a11y.told_beside()));
+            }
+        }
+        self.a11y.read_in_order(&mut parts);
+    }
+
+    /// Paints parts in the order `drawn` has them, each by the place at which it is read among them:
+    /// Tab goes through them in that order, whichever lies over the others.
+    pub fn paint_in_order(
+        &mut self,
+        drawn: &[u16],
+        cx: &mut App,
+        mut paint: impl FnMut(u16, &mut Self, &mut App),
+    ) {
+        self.invalidator.debug_assert_paint();
+        if drawn.is_sorted() {
+            for at in drawn {
+                paint(*at, self, cx);
+            }
+            return;
+        }
+        let start = self.next_frame.tab_stops.paint_index();
+        for at in drawn {
+            self.next_frame.tab_stops.begin_part(start, u32::from(*at));
+            paint(*at, self, cx);
+            self.next_frame.tab_stops.end_group();
+        }
+    }
+
     /// Defers the drawing of the given element, scheduling it to be painted on top of the currently-drawn tree
     /// at a later time. The `priority` parameter determines the drawing order relative to other deferred elements,
     /// with higher values being drawn on top.

@@ -92,8 +92,17 @@ pub fn fold_above(of: &Of, first: &str, cx: &mut App) -> bool {
         return false;
     };
     let lane = Lane::reading(of, &work, part.key.clone(), true);
+    let all = stretches(&lane, part, cx);
+    let holds = |stretch: &Stretch| {
+        let mut own = stretch.items.iter().map(|item| &item.key).chain([&stretch.key]);
+        own.any(|key| *lane.key(key) == *first)
+    };
+    // The view begins with something else, so that nobody knows what of it is above.
+    if !all.iter().any(holds) {
+        return false;
+    }
     let mut did = false;
-    for stretch in stretches(&lane, part, cx) {
+    for stretch in all {
         let count = stretch.items.len();
         let keys = stretch.items.iter().map(|item| lane.key(&item.key));
         let reached = keys.into_iter().position(|key| *key == *first);

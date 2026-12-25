@@ -40,7 +40,7 @@ pub enum Host {
 }
 
 /// What the relay calls the calls other computers answer (`localCall` in src/lib/transport.ts).
-fn asked_as(name: &str) -> Option<&'static str> {
+pub(crate) fn asked_as(name: &str) -> Option<&'static str> {
     Some(match name {
         "list_models" => "models",
         "read_usage" => "usage",

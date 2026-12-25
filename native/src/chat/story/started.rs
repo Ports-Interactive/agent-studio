@@ -11,7 +11,7 @@ use crate::{
 };
 use gpui_kit::{App, SharedString, Window};
 
-/// What a card says of how its chat stands.
+/// What a card says of how its chat stands, but for one at work, of which it says what it does.
 fn words(stands: Standing) -> &'static str {
     match stands {
         Standing::Working => "Working",
@@ -47,14 +47,14 @@ pub fn cards(of: &Of, cx: &App) -> Vec<Leaf> {
     let own = started_by(of, cx).into_iter().map(|id| {
         let key = of.key(format_args!("started/{id}"));
         let name = key.clone();
-        leaf(key, made_of(&id), || el("button.card"), move |card, _, cx| {
-            draw(&id, card.key(name.clone()), cx)
+        leaf(key, made_of(&id), || el("button.card"), move |card, window, cx| {
+            draw(&id, card.key(name.clone()), window, cx)
         })
     });
     own.collect()
 }
 
-fn draw(id: &SharedString, card: El, cx: &mut App) -> El {
+fn draw(id: &SharedString, card: El, window: &mut Window, cx: &mut App) -> El {
     let workspace = cx.model().workspace.clone();
     let Some(row) = workspace.read(cx).row(id).cloned() else {
         return card;
@@ -65,10 +65,15 @@ fn draw(id: &SharedString, card: El, cx: &mut App) -> El {
     let reply = row.latest_reply().filter(|_| stands == Standing::Working);
     let began = reply.and_then(|reply| format::parse(&reply.created_at));
     let runs = began.map(|began| (cx.clock() - began).max(0) as f64 / 1000.);
+    let does = match stands {
+        Standing::Idle => None,
+        Standing::Working => crate::work::doing_now(id, window, cx),
+        stands => Some(words(stands).into()),
+    };
     let chat = id.clone();
     card.child(print(&used.mark, 18., used.account))
         .child(el("b").child(row.title.clone()))
-        .children((stands != Standing::Idle).then(|| el("small").child(words(stands))))
+        .children(does.map(|does| el("small").child(does)))
         .children(runs.map(|runs| el("time").child(time(runs))))
         .children(light.draw())
         .press(move |_: &crate::kit::Press, _: &mut Window, cx| open_chat(chat.clone(), cx))

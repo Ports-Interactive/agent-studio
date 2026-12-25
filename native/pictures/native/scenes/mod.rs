@@ -90,6 +90,7 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
     if shot.workspace.is_none() {
         return open(&shot.scene, window, cx);
     }
+    staged.answers_for_others();
     // As the app does at its start.
     agent_studio_native::screens::begin(cx);
     let place = match shot.place.as_deref() {

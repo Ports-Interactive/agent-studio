@@ -69,7 +69,12 @@ impl Told {
             new_file: is_new(lane, message, &tool),
             ..Beside::default()
         };
-        let action = action::action(&tool, outcome, &beside);
+        // What failed or was stopped says so at the end of its line.
+        let said = match outcome {
+            Outcome::Error | Outcome::Cancelled => Outcome::Complete,
+            outcome => outcome,
+        };
+        let action = action::action(&tool, said, &beside);
         let described = tool.detail.clone().filter(|detail| !detail.is_empty());
         let why = sort.runs().then(|| match sort {
             Sort::Test => described.or(Some("Run the tests".into())),

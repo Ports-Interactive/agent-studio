@@ -1409,8 +1409,9 @@ impl Element for El {
             window.with_content_mask(mask, |window| {
                 in_tint(tint, || {
                     within(&placed, laid.kinds.clone(), || {
-                        for at in &laid.drawn {
-                            let kid = &mut laid.kids[*at as usize];
+                        let (drawn, kids) = (&laid.drawn, &mut laid.kids);
+                        window.prepaint_in_order(drawn, cx, |at, window, cx| {
+                            let kid = &mut kids[at as usize];
                             stands_in(kid.at);
                             let offset = if kid.still {
                                 by
@@ -1423,7 +1424,7 @@ impl Element for El {
                                     kid.element.prepaint(window, cx);
                                 });
                             });
-                        }
+                        });
                     })
                 })
             })
@@ -1486,9 +1487,10 @@ impl Element for El {
                 paint::in_round(bounds, round, || {
                     in_tint(tint, || {
                         within(&placed, laid.kinds.clone(), || {
-                            for at in &laid.drawn {
-                                laid.kids[*at as usize].element.paint(window, cx);
-                            }
+                            let (drawn, kids) = (&laid.drawn, &mut laid.kids);
+                            window.paint_in_order(drawn, cx, |at, window, cx| {
+                                kids[at as usize].element.paint(window, cx);
+                            });
                         })
                     })
                 })

@@ -62,7 +62,7 @@ async fn the_window_opens_once_other_chats_commands_finish() {
         Some(5.0),
     );
     assert!(
-        text.starts_with("Reserved: from now on other chats' builds, tests, games, long commands and MCP tool calls wait, and every new command but light ones"),
+        text.starts_with("Reserved: from now on other chats start only what usually ends within five minutes, and nothing but light commands"),
         "{text}"
     );
     assert!(
@@ -415,8 +415,9 @@ fn held_time_goes_to_what_kept_the_window_closed() {
         woke: false,
         from: at(from),
         until: Some(at(until)),
+        older: true,
     };
-    let reservation = Reservation {
+    let mut reservation = Reservation {
         agent: None,
         id: "pc-1".into(),
         conversation: "bench".into(),
@@ -427,7 +428,8 @@ fn held_time_goes_to_what_kept_the_window_closed() {
         asked: t0,
         asked_at: 0,
         first: Some(t0),
-        holding: Some(t0),
+        holding: Some(at(3)),
+        older: HashMap::new(),
         opened: Some(at(6)),
         opened_at: None,
         told: None,
@@ -457,17 +459,22 @@ fn held_time_goes_to_what_kept_the_window_closed() {
             until: Some(at(8)),
         },
     ];
-    let held = held(&reservation, &waits, at(10));
-    assert_eq!(held.chats, 1);
-    assert_eq!(held.total, Duration::from_secs(7));
+    let causes = |held: &Held| -> Vec<(String, u64)> {
+        let each = held.causes.iter();
+        each.map(|(_, label, time)| (label.clone(), time.as_secs()))
+            .collect()
+    };
+    let shared = held(&reservation, &waits, at(10));
+    assert_eq!(shared.chats, 1);
+    assert_eq!(shared.total, Duration::from_secs(7));
     // 1–2 the build alone, 2–4 both, 4–6 the cook alone; 6–8 the window itself.
-    assert_eq!(
-        held.causes
-            .iter()
-            .map(|(_, label, time)| (label.as_str(), time.as_secs()))
-            .collect::<Vec<_>>(),
-        [("cook", 3), ("build", 2)]
-    );
+    assert_eq!(causes(&shared), [("cook".into(), 3), ("build".into(), 2)]);
+    // A cook let in since others were held kept nothing closed until the build had ended.
+    reservation.holding = Some(at(1));
+    reservation.blockers[1].older = false;
+    let later = held(&reservation, &waits, at(10));
+    assert_eq!(later.total, Duration::from_secs(7));
+    assert_eq!(causes(&later), [("build".into(), 3), ("cook".into(), 2)]);
 }
 
 #[test]
@@ -660,7 +667,7 @@ async fn a_message_ends_a_wait_and_says_where_the_computer_stands() {
     assert!(read.contains("About ten minutes."), "{read}");
     assert!(
         read.ends_with(
-            "The computer is still reserved: call pc_wait again before running a command or an MCP tool call."
+            "The computer is still reserved: call pc_wait again before running what waits for it."
         ),
         "{read}"
     );
@@ -1729,7 +1736,7 @@ fn asks(broker: &Broker, asker: Asker, command: &str, call: &str) -> Option<Refu
         folders: &[],
         call: Some(call),
         wait: "pc_wait",
-        brief: false,
+        awaited: false,
     })
 }
 
@@ -1873,6 +1880,7 @@ async fn the_work_of_each_agent_holds_its_own_memory_and_only_a_lone_one_teaches
         bytes,
         waited: Duration::ZERO,
         signature: Some(kind.into()),
+        pace: None,
         base: Some(1 << 30),
     };
     let (one, two) = (sub("art", "one"), sub("art", "two"));
@@ -1961,6 +1969,7 @@ async fn what_an_agent_s_work_takes_counts_from_before_its_chat_s_other_work() {
         bytes: 6 << 30,
         waited: Duration::ZERO,
         signature: None,
+        pace: None,
         base: Some(base << 30),
     };
     let mut state = broker.lock();
@@ -2274,16 +2283,23 @@ async fn no_window_opens_beside_a_build_that_begins() {
         folders: &[],
         call: Some("claude:1"),
         wait: "pc_wait",
-        brief: false,
+        awaited: false,
     };
     // It had asked just before the window opened.
-    let found = broker.slot(&start, "cargo test", builds::Weight::Build, false, None);
+    let build = Weighed {
+        weight: builds::Weight::Build,
+        renders: false,
+        load: Load::Heavy,
+        kind: None,
+        pace: None,
+    };
+    let found = broker.slot(&start, "cargo test", &build);
     assert!(found.is_err());
     assert!(broker.snapshot().slots.is_empty() && broker.snapshot().grants.is_empty());
 }
 
-/// Work that kept a window closed, paused and went on counted as begun after it: brief commands
-/// waited for the rest of it.
+/// Work that kept a window closed, paused and went on counted as begun after it: commands that end
+/// soon waited for the rest of it.
 #[tokio::test]
 async fn work_that_paused_is_as_old_as_it_was() {
     let broker = broker_with(vec![], None);
@@ -2308,15 +2324,15 @@ async fn work_that_paused_is_as_old_as_it_was() {
     settle_at(&broker, at(16));
     broker.tool("run-x", &cooked);
     assert!(older());
-    let brief = Start {
+    let patch = Start {
         asker: "art".into(),
         command: "node patch.mjs",
         folders: &[],
         call: Some("claude:1"),
         wait: "pc_wait",
-        brief: true,
+        awaited: true,
     };
-    assert!(broker.start(&brief).is_none());
+    assert!(broker.start(&patch).is_none());
 }
 
 /// A build was refused, its agent went on with tests that had room, and those took the build's place
@@ -2486,7 +2502,7 @@ async fn until_older_work_ends_a_measurement_holds_only_what_would_delay_it() {
     broker.run_started("run-bench", "bench");
     broker.reserve("run-bench", "bench", "Frame timing", None);
     broker.run_started("run-art", "art");
-    let asked = |command: &str, call: &str, brief: bool| {
+    let asked = |command: &str, call: &str, awaited: bool| {
         broker
             .start(&Start {
                 asker: "art".into(),
@@ -2494,36 +2510,38 @@ async fn until_older_work_ends_a_measurement_holds_only_what_would_delay_it() {
                 folders: &[],
                 call: Some(call),
                 wait: "pc_wait",
-                brief,
+                awaited,
             })
             .map(|refusal| refusal.reason)
     };
     // The suite keeps the window closed whatever else starts meanwhile, if that ends sooner.
-    assert!(asked("node patch.mjs && git commit -am x", "claude:1", true).is_none());
-    // What builds, tests an engine or draws waits, as does what its agent gave more time.
-    for heavy in [
-        "cargo check",
-        "pwsh -File Tools/Run-Tests.ps1",
-        "npx playwright test",
+    let run = "node patch.mjs && git commit -am x";
+    let (commit, committed) = command("1", run);
+    broker.tool("run-art", &commit);
+    assert!(asked(run, "claude:1", true).is_none());
+    broker.tool("run-art", &committed);
+    // A whole suite of an engine, which nobody measured, waits, as does what no agent waits for.
+    for (heavy, awaited) in [
+        ("pwsh -File Tools/Run-Tests.ps1", true),
+        ("node soak.mjs", false),
     ] {
-        let reason = asked(heavy, "claude:2", true).unwrap();
+        let reason = asked(heavy, "claude:2", awaited).unwrap();
         assert!(
-            reason.contains("other chats' builds, tests, games, long commands and MCP tool calls wait until it ends")
-                && reason.contains("commands that neither build, test nor draw still run for now"),
+            reason.contains("what may take other chats more than five minutes waits until it ends, this among it")
+                && reason.contains("commands, builds and tests that usually end sooner still run for now"),
             "{reason}"
         );
     }
-    assert!(asked("node soak.mjs", "claude:3", false).is_some());
     assert!(broker
         .gate_call("art", "unreal-mcp", "execute_python", None, "pc_wait")
         .is_some());
     let status = broker.status("art", None);
     assert!(
-        status.contains("Other chats' builds, tests, games, long commands and MCP tool calls wait until it ends"),
+        status.contains("What may take other chats more than five minutes waits until it ends: call pc_wait before running that."),
         "{status}"
     );
-    // A brief command that runs as the older work ends keeps the window closed until it ends, and
-    // no other begins.
+    // One that runs as the older work ends keeps the window closed until it ends, and no other
+    // begins.
     let (patch, patched) = command("patch", "node patch.mjs");
     broker.tool("run-art", &patch);
     broker.tool("run-ui", &passed);
@@ -3683,6 +3701,7 @@ fn grant_of(weight: builds::Weight, bytes: u64, ago: Duration, signature: Option
         signature: signature.map(String::from),
         base: Some(0),
         peak: 0,
+        pace: None,
         label: None,
     }
 }
@@ -5110,7 +5129,7 @@ async fn a_chat_that_does_not_wait_hears_its_window_and_its_turn_with_its_next_c
     assert!(reserved.starts_with("Reserved: from now on"), "{reserved}");
     let away = broker.went_on_status("bench".into());
     assert!(
-        away.starts_with("Your window has not opened yet: call pc_wait again to wait for it. Meanwhile your reservation holds other chats' new commands and MCP tool calls"),
+        away.starts_with("Your window has not opened yet: call pc_wait again to wait for it. Meanwhile your reservation holds other chats' new work"),
         "{away}"
     );
     // Nor does it end its turn instead of waiting, as a Claude chat's held turn cannot.

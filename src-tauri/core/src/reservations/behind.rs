@@ -200,29 +200,32 @@ pub(super) fn waiting(state: &State) -> HashSet<String> {
 
 impl Reservation {
     /// Notes whether nothing of `blocking`, which keeps its window closed at `now`, ends by itself.
-    /// Commands begun since it holds the others end soon (`waits_for_older_work`), so they say nothing,
-    /// and a chat asked to hand over is at it.
+    /// Commands begun since it holds the others end soon (`soon`), so they say nothing, and a chat asked
+    /// to hand over is at it. Nor does a server beside other work of its chat: that may be all that
+    /// works, since a reading tells of a chat alone.
     pub(super) fn note_stuck(
         &mut self,
         blocking: &[&Item],
         waiting: &HashSet<String>,
         now: Instant,
     ) {
-        let brief = |item: &Item| {
-            self.holding
-                .is_some_and(|holding| !self.ran(&item.key, holding))
+        let alone = |item: &Item| {
+            let mut others = blocking
+                .iter()
+                .filter(|other| other.conversation == item.conversation);
+            others.all(|other| other.goes_on(waiting))
         };
         let works: Vec<&Item> = blocking
             .iter()
             .copied()
-            .filter(|item| item.goes_on(waiting))
+            .filter(|item| item.goes_on(waiting) && alone(item))
             .collect();
         let asked = self.asks.iter().any(|ask| ask.ended.is_none());
         let stuck = !asked
             && !works.is_empty()
             && blocking
                 .iter()
-                .all(|item| item.goes_on(waiting) || brief(item));
+                .all(|item| item.goes_on(waiting) || self.let_in(item));
         self.stuck.note(stuck, works, now);
     }
 
@@ -755,16 +758,16 @@ pub(super) fn forget_stale(state: &mut State) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::tests::{command, quiet};
     use super::*;
     use crate::protocol::activity::ToolDecoder;
 
     /// What the app lists of chats' background work, which a test changes as it goes.
-    type Listed = Arc<Mutex<Vec<BackgroundWork>>>;
+    pub type Listed = Arc<Mutex<Vec<BackgroundWork>>>;
 
     /// A broker that holds the others at once, or waits for a lull first, and what it lists.
-    fn broker(lull_minutes: f64) -> (Arc<Broker>, Listed) {
+    pub fn broker(lull_minutes: f64) -> (Arc<Broker>, Listed) {
         let listed = Listed::default();
         let list = listed.clone();
         let broker = Broker::new(
@@ -783,7 +786,7 @@ mod tests {
 
     /// A Claude command `id` left in the background, described as `detail`: as its launch returned,
     /// then as its task ended, stopped.
-    fn left(id: &str, detail: &str, run: &str) -> (ToolActivity, ToolActivity) {
+    pub fn left(id: &str, detail: &str, run: &str) -> (ToolActivity, ToolActivity) {
         let mut decoder = ToolDecoder::default();
         let mut decode = |line: Value| decoder.decode("claude", &line).pop().unwrap();
         decode(
@@ -803,7 +806,7 @@ mod tests {
         (launched, ended)
     }
     /// The same as the app lists it.
-    fn listed(chat: &str, tool: &ToolActivity, task: &str) -> BackgroundWork {
+    pub fn listed(chat: &str, tool: &ToolActivity, task: &str) -> BackgroundWork {
         BackgroundWork {
             conversation: chat.into(),
             id: tool.id.clone(),
@@ -825,14 +828,14 @@ mod tests {
     }
 
     /// Looks at the first reservation at `now`, as a tick does, and says what it has to.
-    fn look(broker: &Broker, now: Instant) -> bool {
+    pub fn look(broker: &Broker, now: Instant) -> bool {
         let mut state = broker.lock();
         let items = items(&state, &(broker.background)(), now);
         settle(&mut state, &items, now, broker.settings().lull());
         broker.tell_stuck(&mut state, now)
     }
     /// A reading of `chat`'s work, `cores` busy in the two seconds before `now`.
-    fn reads(broker: &Broker, chat: &str, cores: f64, now: Instant) {
+    pub fn reads(broker: &Broker, chat: &str, cores: f64, now: Instant) {
         let mut state = broker.lock();
         let work = HashMap::from([(chat.to_string(), cores)]);
         let from = now.checked_sub(Duration::from_secs(2)).unwrap_or(now);
@@ -1011,7 +1014,7 @@ mod tests {
         let read = waits.await.unwrap().unwrap();
         assert_eq!(
             read,
-            format!("Agent Studio: The chat \"Chunk benchmark\" (id bench) reserved this computer for a performance measurement (Frame times), and its window waits for nothing but what you run in the background: Serve the page `{SERVE}`. If you no longer need it, stop it now, or call pc_release with background: true (Claude: mcp__agent_studio__pc_release), which has Agent Studio stop it. If you still use it, or it soon ends by itself, go on.\n\nThe computer is still reserved: call pc_wait again before running a command or an MCP tool call.")
+            format!("Agent Studio: The chat \"Chunk benchmark\" (id bench) reserved this computer for a performance measurement (Frame times), and its window waits for nothing but what you run in the background: Serve the page `{SERVE}`. If you no longer need it, stop it now, or call pc_release with background: true (Claude: mcp__agent_studio__pc_release), which has Agent Studio stop it. If you still use it, or it soon ends by itself, go on.\n\nThe computer is still reserved: call pc_wait again before running what waits for it.")
         );
         assert!(!measures.is_finished());
         // It left it at that for a minute: the chat that measures hears so, once.
@@ -1593,9 +1596,9 @@ mod tests {
         }
     }
 
-    /// Other chats' brief commands run while the server keeps the window closed, and come and go.
+    /// Other chats' short commands run while the server keeps the window closed, and come and go.
     #[tokio::test]
-    async fn other_chats_brief_commands_do_not_put_off_what_a_chat_hears() {
+    async fn other_chats_short_commands_do_not_put_off_what_a_chat_hears() {
         let (broker, list) = broker(0.0);
         broker.run_started("run-bench", "bench");
         broker.run_started("run-ui", "ui");
@@ -1607,7 +1610,7 @@ mod tests {
         let t0 = Instant::now();
         let mut said = vec![];
         for second in (0..=30).step_by(2) {
-            let (one, _) = command(&format!("brief-{second}"), "node scripts/links.mjs");
+            let (one, _) = command(&format!("short-{second}"), "node scripts/links.mjs");
             let call = reported_call(&one, &[], "api");
             let calls = HashMap::from([(one.id, call)]);
             broker.lock().runs.get_mut("run-api").unwrap().calls = calls;

@@ -25,6 +25,16 @@ pub(crate) struct Busy {
 
 impl Busy {
     pub fn new(run: &str, chat: &str) -> Self {
+        Self::beside(run, chat, "cargo build", false)
+    }
+
+    /// The same, where that chat runs a long job rather than a build, and a third reserved the
+    /// computer and waits for the job (`soon`).
+    pub fn measured(run: &str, chat: &str) -> Self {
+        Self::beside(run, chat, "node fuzz.mjs", true)
+    }
+
+    fn beside(run: &str, chat: &str, other: &str, measured: bool) -> Self {
         let (most, own) = (Arc::new(AtomicUsize::new(0)), chat.to_string());
         let ran = most.clone();
         let broker = Broker::new(
@@ -53,12 +63,18 @@ impl Busy {
         let mut decoder = ToolDecoder::default();
         let mut line = |value: Value| decoder.decode("claude", &value).pop().unwrap();
         let build = line(
-            json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"b","name":"Bash","input":{"command":"cargo build"}}]}}),
+            json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"b","name":"Bash","input":{"command":other}}]}}),
         );
         let built = line(
             json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b","content":"done"}]}}),
         );
         broker.tool("run-bench", &build);
+        if measured {
+            let settings = super::Settings { lull_minutes: 0.0 };
+            broker.set_settings(settings).unwrap();
+            broker.run_started("run-frames", "frames");
+            broker.reserve("run-frames", "frames", "Frame times", None);
+        }
         broker.run_started(run, chat);
         let seen: Arc<Mutex<Vec<(Instant, ToolActivity)>>> = Arc::default();
         let (follower, run, record) = (broker.clone(), run.to_string(), seen.clone());
@@ -97,6 +113,18 @@ impl Busy {
             broker.tool("run-bench", &built);
             SystemTime::now()
         })
+    }
+
+    /// Ends the other chat's work, and says whether the window that waited for it opened.
+    pub fn opens(&self) -> bool {
+        assert_eq!(self.broker.snapshot().reservations[0].phase, "draining");
+        self.broker.tool("run-bench", &self.built);
+        self.broker.snapshot().reservations[0].phase == "open"
+    }
+    /// What each kind of the reply's builds and runs took, in milliseconds.
+    pub fn times(&self) -> Vec<(String, Vec<u64>)> {
+        let times = self.broker.lock().times.clone();
+        times.into_iter().collect()
     }
 
     /// The reply's calls, each as it was last.

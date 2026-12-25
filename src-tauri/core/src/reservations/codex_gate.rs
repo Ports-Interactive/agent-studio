@@ -523,8 +523,9 @@ fn decide(
         folders: cwd.map(Into::into).into_iter().collect(),
         call: call.map(String::from),
         wait: "pc_wait",
-        // Codex's hook tells neither how long its command may take nor whether its agent waits.
-        brief: false,
+        // Codex's hook does not say whether its agent waits: 0.2% of its commands that neither
+        // build, test nor serve took longer than five minutes (46,783 in a month).
+        awaited: true,
     };
     let refusal = match crate::protocol::activity::mcp_tool(tool) {
         Some((server, called)) => broker
@@ -1054,6 +1055,33 @@ mod tests {
         let refused = other.await.unwrap().deny.unwrap();
         assert!(refused.starts_with("This build did not run"), "{refused}");
         assert!(broker.snapshot().slots.is_empty());
+    }
+
+    /// Until 2026-12-25 every command of a Codex chat waited beside the older work of a measurement,
+    /// since its hook does not say whether its agent waits for it.
+    #[tokio::test]
+    async fn what_ends_soon_starts_beside_older_work_for_codex_as_well() {
+        let broker = super::super::Broker::new(
+            Box::new(|_| {}),
+            Box::new(|_| None),
+            Box::new(Vec::new),
+            None,
+        );
+        let settings = super::super::Settings { lull_minutes: 0.0 };
+        broker.set_settings(settings).unwrap();
+        broker.run_started("run-ui", "ui");
+        let (fuzz, _) = super::super::tests::command("fuzz", "node fuzz.mjs");
+        broker.tool("run-ui", &fuzz);
+        broker.run_started("run-bench", "bench");
+        broker.reserve("run-bench", "bench", "Benchmark", None);
+        broker.run_started("run-art", "art");
+        let asks = |command| decide(&broker, "art".into(), "Bash", command, None, None);
+        for command in ["cargo check", "node a.mjs", "npx playwright test"] {
+            assert!(asks(command).is_none(), "{command}");
+        }
+        for command in ["npm run dev", "pwsh -File Tools/Run-Tests.ps1"] {
+            assert!(asks(command).is_some(), "{command}");
+        }
     }
 
     #[cfg(windows)]

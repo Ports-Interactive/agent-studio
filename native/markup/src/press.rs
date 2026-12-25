@@ -76,6 +76,7 @@ pub(crate) fn role_of(role: &str) -> Role {
         "meter" => Role::Meter,
         "navigation" => Role::Navigation,
         "option" => Role::ListBoxOption,
+        "paragraph" => Role::Paragraph,
         "progressbar" => Role::ProgressIndicator,
         "radio" => Role::RadioButton,
         "radiogroup" => Role::RadioGroup,

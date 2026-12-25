@@ -2,11 +2,12 @@
 //! snoozing it, pinning it, going on with it after a usage limit, and giving it a place of its own.
 //! Each is asked for by the chat's id, and shows at once.
 use super::{
+    board::Board,
     lights,
     order::{self, Space},
     pins, sessions,
     snoozes::{self, Standing},
-    state::{acts_on, lists},
+    state::{acts_on, board, lists},
 };
 use crate::{
     comparisons, composer,
@@ -22,9 +23,11 @@ use std::collections::HashMap;
 /// The chats that move with the chat `id`: every run of its comparison, and those their agents
 /// started.
 pub(super) fn with_theirs(id: &SharedString, cx: &mut App) -> Vec<SharedString> {
-    let lists = lists(cx);
-    let board = lists.update(cx, |lists, cx| lists.board(cx));
-    let board = board.borrow();
+    let board = lists(cx).update(cx, |lists, cx| lists.board(cx));
+    theirs(id, &board.borrow(), cx)
+}
+
+fn theirs(id: &SharedString, board: &Board, cx: &App) -> Vec<SharedString> {
     let runs: Vec<SharedString> = match board.compared.of(id) {
         Some(comparison) => {
             let runs = comparison.runs.iter();
@@ -55,10 +58,13 @@ pub fn can_archive(id: &SharedString, cx: &mut App) -> bool {
         let workspace = cx.model().workspace.read(cx);
         workspace.row(id).is_none_or(|row| row.archived)
     };
-    !away(id, cx)
-        && with_theirs(id, cx)
-            .iter()
-            .all(|chat| away(chat, cx) || !is_running(chat, cx))
+    if away(id, cx) {
+        return false;
+    }
+    let board = board(cx);
+    let theirs = theirs(id, &board.borrow(), cx);
+    let mut theirs = theirs.iter();
+    theirs.all(|chat| away(chat, cx) || !is_running(chat, cx))
 }
 
 /// Where the window goes as the chat it shows leaves.
@@ -85,7 +91,11 @@ pub(super) fn give_way(gone: &Place, next: Next, cx: &mut App) {
         Next::Chat(chat) => {
             let workspace = cx.model().workspace.read(cx);
             let is_there = workspace.row(&chat).is_some();
-            if is_there { Place::Chat(chat) } else { Place::Now }
+            if is_there {
+                Place::Chat(chat)
+            } else {
+                Place::Now
+            }
         }
         Next::Now => Place::Now,
     };
@@ -159,8 +169,13 @@ fn put_away(id: &SharedString, cx: &mut App) -> Option<Moved> {
         let workspace = model.workspace.read(cx);
         let rows = || moved.iter().filter_map(|chat| workspace.row(chat));
         Moved {
-            chats: rows().map(|row| (row.id.clone(), row.updated_at.clone())).collect(),
-            went_on: rows().filter(|row| limits::goes_on(row)).map(|row| row.id.clone()).collect(),
+            chats: rows()
+                .map(|row| (row.id.clone(), row.updated_at.clone()))
+                .collect(),
+            went_on: rows()
+                .filter(|row| limits::goes_on(row))
+                .map(|row| row.id.clone())
+                .collect(),
             open: open.clone(),
         }
     };

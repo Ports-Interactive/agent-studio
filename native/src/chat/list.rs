@@ -28,7 +28,6 @@ use gpui_kit::{
 };
 use std::{
     cell::Cell,
-    collections::HashSet,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
     time::Duration,
@@ -203,11 +202,12 @@ impl MessageList {
     }
 
     /// The pieces of it that show now, by their keys.
-    pub fn keys_on_screen(&self) -> HashSet<SharedString> {
-        self.handle.with(|column| {
+    pub fn keys_on_screen(&self) -> impl Iterator<Item = SharedString> + use<> {
+        let keys: Vec<SharedString> = self.handle.with(|column| {
             let shown = column.shown().iter();
             shown.map(|(at, _)| column.piece(*at).key.clone()).collect()
-        })
+        });
+        keys.into_iter()
     }
 
     /// Its reader is at its end, or it follows that.

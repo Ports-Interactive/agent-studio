@@ -54,8 +54,8 @@ pub trait Messages {
         None
     }
     /// The chat its pieces read as they are drawn, with a number that tells what of it they show, but
-    /// for the words its reply writes: those change it many times a second, and the pieces of that reply
-    /// are made again for them.
+    /// for the words its reply writes and the calls it makes: those change it many times a second, and the
+    /// pieces of that reply are made again for them.
     fn but_words(&self, _: &App) -> Option<(EntityId, u64)> {
         None
     }

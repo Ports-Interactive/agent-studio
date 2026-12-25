@@ -248,8 +248,8 @@ impl ChatPage {
             let chat = chat.read(cx);
             return el("div.below").child(column.child(self.owned(chat, cx)));
         }
-        let strip = super::strip::strip(chat, self.messages.as_ref(), window, cx);
         let wide = frame::column_wide(frame::page_wide(window, cx), window, cx);
+        let strip = super::strip::strip(chat, self.messages.as_ref(), wide, window, cx);
         let below = composer::below(wide, window, cx);
         el("div.below").child(column.children(strip).children(below))
     }

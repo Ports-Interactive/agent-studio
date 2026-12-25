@@ -164,9 +164,7 @@ pub fn tile(of: &Of, cx: &mut App) -> Vec<Child> {
         el("small").child("Time").into(),
         el("b").child(took).into(),
         split(&spent, false).into(),
-        el("small")
-            .children(cost)
-            .into(),
+        el("small").children(cost).into(),
     ]
 }
 
@@ -217,7 +215,11 @@ impl Line {
                 .filter_map(|tool| {
                     let from = tool.start_ms? as f64;
                     let runs = tool.status == ActivityStatus::Running && message.is_running();
-                    let to = if runs { took } else { from + tool.elapsed_ms? as f64 };
+                    let to = if runs {
+                        took
+                    } else {
+                        from + tool.elapsed_ms? as f64
+                    };
                     (to > at).then_some((from.max(at), to))
                 })
                 .collect();
@@ -250,7 +252,7 @@ const SCALES: [f64; 15] = [
 ];
 
 type Goes = Rc<dyn Fn(f64, &mut Window, &mut App)>;
-type Said = Rc<dyn Fn(f64) -> String>;
+type Said = Rc<dyn Fn(f64, &App) -> String>;
 
 /// A reply's time as a bar.
 pub struct Bar<'a> {
@@ -278,7 +280,9 @@ pub fn bar(id: impl Into<SharedString>, line: &Line) -> Bar<'_> {
 /// not move with every second.
 pub fn scale_of(took: f64) -> f64 {
     let mut scales = SCALES.iter().map(|own| own * 1000.);
-    scales.find(|own| *own >= took * 1.04).unwrap_or(took.max(1.))
+    scales
+        .find(|own| *own >= took * 1.04)
+        .unwrap_or(took.max(1.))
 }
 
 impl Bar<'_> {
@@ -302,7 +306,7 @@ impl Bar<'_> {
     /// A press leads to that moment of the reply, and the pointer is told what it did then.
     pub fn leads(
         mut self,
-        said: impl Fn(f64) -> String + 'static,
+        said: impl Fn(f64, &App) -> String + 'static,
         goes: impl Fn(f64, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.leads = Some((Rc::new(said), Rc::new(goes)));
@@ -327,7 +331,11 @@ impl Bar<'_> {
         let whole = el("div.tb").class_if(self.tall, "tb-tall");
         let line = el("span.tb-line").children(parts);
         let Some((said, goes)) = self.leads else {
-            return whole.key(self.id).child(line).children(steps).children(view);
+            return whole
+                .key(self.id)
+                .child(line)
+                .children(steps)
+                .children(view);
         };
         let over = window.use_keyed_state(self.id.clone(), cx, |_, _| None::<f64>);
         let tip = (*over.read(cx)).map(|at| {
@@ -336,7 +344,7 @@ impl Bar<'_> {
                 .class_if(at > all * 0.6, "left")
                 .style(format!("left:{}%", share(at)))
                 .child(el("b").child(time(at / 1000.)))
-                .child(format!(" {}", said(at)))
+                .child(format!(" {}", said(at, cx)))
         });
         let lies: Rc<Cell<Bounds<Pixels>>> = Rc::default();
         let own = lies.clone();
@@ -770,7 +778,7 @@ fn reply(
             .iter()
             .map(|own| (own.from, own.says.clone()))
             .collect();
-        move |at: f64| {
+        move |at: f64, _: &App| {
             let last = calls.iter().rev().find(|(from, _)| *from <= at);
             last.map_or("Began".into(), |(_, says)| says.clone())
         }
@@ -781,7 +789,14 @@ fn reply(
     let goes = move |at: f64, _: &mut Window, cx: &mut App| {
         crate::chat::go_to_moment(&own, at as u64, cx);
     };
-    all.push(bar(key, &line).scale(took).tall().leads(said, goes).draw(window, cx).into());
+    all.push(
+        bar(key, &line)
+            .scale(took)
+            .tall()
+            .leads(said, goes)
+            .draw(window, cx)
+            .into(),
+    );
     let steps = marks.iter().enumerate().filter_map(|(at, step)| {
         let to = marks.get(at + 1).map_or(took, |next| next.at as f64);
         let title = step.title.clone()?;

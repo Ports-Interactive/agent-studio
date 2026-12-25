@@ -4,101 +4,142 @@
 use super::{Of, list::MessageList, story};
 use crate::{
     frame::{self, Fit},
-    kit::{El, el, icon, nums, time},
+    kit::{Child, El, el, icon, kept, nums, time},
     look::{HasLook, arranged::Tab},
     model::{Chat, HasModel, Message},
     panel::{Line, time_bar},
     work::{self, plan::progress},
 };
-use gpui_kit::{App, Entity, SharedString, Window};
-use std::rc::Rc;
+use gpui_kit::{App, Entity, IntoElement as _, SharedString, Window, px};
+use std::collections::HashMap;
 
-/// What the reply did, and when it began that, in milliseconds.
-fn calls(message: &Message) -> Vec<(f64, String)> {
+/// What the reply did so many milliseconds into it.
+fn did(message: &Message, at: f64) -> String {
     let calls = message.tools().filter(|tool| tool.parent_id.is_none());
-    let calls = calls.filter_map(|tool| Some((tool.start_ms? as f64, work::doing(tool).to_string())));
-    calls.collect()
+    let mut before = calls
+        .rev()
+        .filter(|tool| tool.start_ms.is_some_and(|from| from as f64 <= at));
+    before
+        .next()
+        .map_or("Began".into(), |tool| work::doing(tool).to_string())
 }
 
-/// The entries of a reply that show on their line, each with when it began, as they were for its changes
-/// and what was open in it.
+/// The entries of a reply that show on their line, each with when it began and by the place it has among
+/// them, as they were for its changes and what was open in it.
 #[derive(Default)]
 struct Entries {
     of: Option<(SharedString, u64, u64)>,
-    all: Rc<Vec<(SharedString, u64)>>,
+    began: Vec<u64>,
+    places: HashMap<SharedString, usize>,
 }
 
-/// The part of the reply `of` that is on screen while its reader is elsewhere in it than at its end.
+/// From when and to when, or to its end, the part of the reply `of` goes that is on screen while its reader
+/// is elsewhere in it than at its end, in milliseconds.
 fn view(
     of: &Of,
     list: &Entity<MessageList>,
-    took: f64,
     window: &mut Window,
     cx: &mut App,
-) -> Option<[f64; 2]> {
+) -> Option<(u64, Option<u64>)> {
     let runs = of.read(cx)?.is_running();
     if runs && list.read(cx).is_at_its_end() {
         return None;
     }
-    let stamp = (of.message.clone(), of.read(cx)?.changes, work::generation(&of.message, cx));
+    let stamp = (
+        of.message.clone(),
+        of.read(cx)?.changes,
+        work::generation(&of.message, cx),
+    );
     let kept = window.use_keyed_state("strip/entries", cx, |_, _| Entries::default());
     if kept.read(cx).of.as_ref() != Some(&stamp) {
-        let all = Rc::new(story::entries(of, cx));
-        kept.update(cx, |kept, _| *kept = Entries { of: Some(stamp), all });
+        let all = story::entries(of, cx).into_iter().enumerate();
+        let (began, places) = all.map(|(at, (key, began))| (began, (key, at))).unzip();
+        let of = Some(stamp);
+        kept.update(cx, |kept, _| *kept = Entries { of, began, places });
     }
-    let all = kept.read(cx).all.clone();
+    let Entries { began, places, .. } = kept.read(cx);
     let shown = list.read(cx).keys_on_screen();
-    let sees = |own: &(SharedString, u64)| shown.contains(&own.0);
-    let (first, last) = (all.iter().position(sees)?, all.iter().rposition(sees)?);
-    if last + 1 - first == all.len() {
-        return None;
-    }
-    let to = all.get(last + 1).map_or(took, |next| next.1 as f64);
-    Some([all[first].1 as f64, to])
+    let mut on_screen = shown.filter_map(|key| places.get(&key).copied());
+    let one = on_screen.next()?;
+    let (first, last) = on_screen.fold((one, one), |(first, last), at| {
+        (first.min(at), last.max(at))
+    });
+    let whole = last + 1 - first == began.len();
+    (!whole).then(|| (began[first], began.get(last + 1).copied()))
 }
 
-/// The line of the last reply of `chat`, whether it still runs or not, so that nothing moves as it ends.
+/// The last reply of `chat`, and whether it runs.
+fn last_of(chat: &Entity<Chat>, cx: &App) -> Option<(Of, bool)> {
+    let own = chat.read(cx);
+    let reply = own
+        .messages
+        .iter()
+        .rev()
+        .find(|message| message.is_reply())?;
+    let last = own.messages.last().is_some_and(|last| last.id == reply.id);
+    let of = Of {
+        chat: chat.clone(),
+        chat_id: own.id.clone(),
+        message: reply.id.clone(),
+        last,
+        read_only: false,
+    };
+    Some((of, reply.is_running()))
+}
+
+/// The line of the last reply of `chat`, `wide` wide, whether it still runs or not, so that nothing moves as
+/// it ends. It is drawn again as that reply does something, and as another part of it comes on screen.
 pub fn strip(
     chat: &Entity<Chat>,
     list: Option<&Entity<MessageList>>,
+    wide: f32,
     window: &mut Window,
     cx: &mut App,
-) -> Option<El> {
+) -> Option<Child> {
     if !cx.own().chat.strip {
         return None;
     }
-    let (of, runs) = {
-        let own = chat.read(cx);
-        let reply = own.messages.iter().rev().find(|message| message.is_reply())?;
-        let last = own.messages.last().is_some_and(|last| last.id == reply.id);
-        let of = Of {
-            chat: chat.clone(),
-            chat_id: own.id.clone(),
-            message: reply.id.clone(),
-            last,
-            read_only: false,
-        };
-        (of, reply.is_running())
+    let (of, runs) = last_of(chat, cx)?;
+    // Of one cut short before its time was told there is nothing to say.
+    if !runs && story::took(of.read(cx)?, 0) < 1. {
+        return None;
+    }
+    let view = list.and_then(|list| view(&of, list, window, cx));
+    let chat = chat.clone();
+    let draw = move |window: &mut Window, cx: &mut App| {
+        let line = drawn(&chat, view, window, cx);
+        line.unwrap_or_else(|| el("div.strip-time"))
+            .into_any_element()
     };
+    Some(kept(
+        "strip",
+        "strip/kept",
+        px(wide),
+        view,
+        draw,
+        window,
+        cx,
+    ))
+}
+
+fn drawn(
+    chat: &Entity<Chat>,
+    view: Option<(u64, Option<u64>)>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<El> {
+    let (of, runs) = last_of(chat, cx)?;
     let now = if runs { cx.clock() } else { 0 };
     let line = Line::of(of.read(cx)?, now);
     let took = story::took(of.read(cx)?, now) * 1000.;
-    // Of one cut short before its time was told there is nothing to say.
-    if !runs && took < 1000. {
-        return None;
-    }
-    let view = list.and_then(|list| view(&of, list, took, window, cx));
-    let leads = of.clone();
-    let said = {
-        let calls = calls(of.read(cx)?);
-        move |at: f64| {
-            let last = calls.iter().rev().find(|(from, _)| *from <= at);
-            last.map_or("Began".into(), |(_, does)| does.clone())
-        }
-    };
+    let view = view.map(|(from, to)| [from as f64, to.map_or(took, |to| to as f64)]);
+    let (leads, tells) = (of.clone(), of.clone());
+    let said = move |at: f64, cx: &App| tells.read(cx).map_or(String::new(), |own| did(own, at));
     let bar = time_bar("strip/line", &line)
         .view(view)
-        .leads(said, move |at, _, cx| super::go_to_moment(&leads, at as u64, cx))
+        .leads(said, move |at, _, cx| {
+            super::go_to_moment(&leads, at as u64, cx)
+        })
         .draw(window, cx);
     let total = el("button.st-total")
         .key("strip/total")

@@ -328,7 +328,8 @@ fn scrolling_the_chat_draws_its_messages_alone(cx: &mut TestAppContext) {
         ..ScrollEvent::default()
     });
     frames(cx);
-    assert_eq!(parts(), are(&["messages", "row"]));
+    // The line over the message box tells which part of the reply is on screen.
+    assert_eq!(parts(), are(&["messages", "row", "strip"]));
 }
 
 #[gpui_kit::test]
@@ -341,18 +342,44 @@ fn what_a_reply_writes_draws_its_message_alone(cx: &mut TestAppContext) {
     // It is read by the sentence: half of one draws nothing of it.
     says("So far, so good. One more");
     cx.run_until_parked();
-    assert_eq!(parts(), are(&["messages"]));
+    assert_eq!(parts(), are(&["messages", "strip"]));
     says("So far, so good. One more sentence. And");
     cx.run_until_parked();
     let counts = counts();
     assert_eq!(
         counts.keys().cloned().collect::<BTreeSet<_>>(),
-        are(&["messages", "row"])
+        are(&["messages", "row", "strip"])
     );
     assert!(
         counts["row"] <= 4,
         "only of the reply that writes: {counts:?}"
     );
+}
+
+#[gpui_kit::test]
+fn a_call_draws_its_own_line_alone(cx: &mut TestAppContext) {
+    let (staged, cx) = open(cx);
+    let call = |at: usize, status: &str| {
+        json!({ "kind": "tool", "tool": {
+            "id": format!("call-{at}"), "revision": if status == "running" { 1 } else { 2 },
+            "category": "tool", "status": status, "name": "Bash", "operation": "command",
+            "commandRun": true, "detail": format!("Run the tests of module {at}"),
+            "facts": [], "sources": [], "agents": [], "elapsedMs": 50, "startMs": at * 25,
+        } })
+    };
+    for at in 0..12 {
+        let ended = (at > 0).then(|| call(at - 1, "complete"));
+        staged.says(
+            "run",
+            [call(at, "running")].into_iter().chain(ended).collect(),
+        );
+        frames(cx);
+    }
+    parts();
+    staged.says("run", vec![call(12, "running"), call(11, "complete")]);
+    cx.run_until_parked();
+    let counts = counts();
+    assert!(counts["row"] <= 4, "only what it is about: {counts:?}");
 }
 
 #[gpui_kit::test]
@@ -397,7 +424,14 @@ fn a_window_at_rest_draws_nothing_but_the_time(cx: &mut TestAppContext) {
     frames(cx);
     let counts = counts();
     let names: BTreeSet<String> = counts.keys().cloned().collect();
-    let tells = ["messages", "panel", "row", "sidebar/list", "sidebar/line"];
+    let tells = [
+        "messages",
+        "panel",
+        "row",
+        "sidebar/list",
+        "sidebar/line",
+        "strip",
+    ];
     assert_eq!(names, are(&tells));
     assert!(counts["shell"] <= 2, "{counts:?}");
 }

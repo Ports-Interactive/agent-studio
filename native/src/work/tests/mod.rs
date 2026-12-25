@@ -135,12 +135,8 @@ fn open(messages: Vec<Value>, cx: &mut TestAppContext) -> Shown<'_> {
             .borrow_mut()
             .get_or_insert_with(|| cx.new(|cx| ChatPage::new(window, cx)))
             .clone();
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(page)
-            .into_any_element()
+        let chat = div().flex().flex_col().size_full().child(page);
+        crate::kit::page(cx).put(chat).into_any_element()
     });
     // What an agent does shows at once, unless a test says otherwise.
     cx.update(|_, cx| crate::look::set("acts.pace", "live", cx));

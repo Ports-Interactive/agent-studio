@@ -75,12 +75,12 @@ fn a_rewound_chat_shows_its_end(cx: &mut TestAppContext) {
         .update(|_, cx| history::rewind(&"one".into(), Some(&"one-u20".into()), cx));
     settle(shown.cx);
     assert!(shown.follows());
-    assert!(shown.row("one-a19/heading").is_some(), "{:?}", shown.rows());
+    assert!(shown.row("one-a19/who").is_some(), "{:?}", shown.rows());
     reads_from_the_top(&mut shown);
     shown
         .cx
         .update(|_, cx| history::undo_rewind(&"one".into(), cx));
     settle(shown.cx);
     assert!(shown.follows());
-    assert!(shown.row("one-a29/heading").is_some(), "{:?}", shown.rows());
+    assert!(shown.row("one-a29/who").is_some(), "{:?}", shown.rows());
 }

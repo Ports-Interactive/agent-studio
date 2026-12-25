@@ -148,6 +148,8 @@ pub fn head(
                 Some(hint) => line.title(hint),
                 None => line,
             };
+            let what = does.what.as_ref().map(|what| format!(" {what}")).unwrap_or_default();
+            let own = own.role("status").says(format!("{}{what}", does.verb));
             own.child(el("span.sg").child(mark)).child(line)
         })
         .told_whole(),

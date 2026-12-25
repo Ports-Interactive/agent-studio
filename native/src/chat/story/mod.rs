@@ -143,8 +143,9 @@ fn who(of: &Of, cx: &App) -> Option<Leaf> {
     let at = clock(&message.created_at);
     let (mark, _) = mark_of(of, message, cx);
     let version = made_of((&name, &at, marks));
+    let says = at.as_ref().map_or(name.to_string(), |at| format!("{name}, {at}"));
     let draw = move |own: El, _: &mut Window, _: &mut App| {
-        own.children((marks == Marks::Print).then(|| print(&mark, 16., None)))
+        own.role("heading").says(says.clone()).children((marks == Marks::Print).then(|| print(&mark, 16., None)))
             .child(el("b").child(name.clone()))
             .children(at.clone().map(|at| el("time").child(at)))
     };

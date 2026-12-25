@@ -21,7 +21,10 @@ impl Begun {
     /// one answer stands for all of it, what was written included.
     pub fn choose(&mut self, question: &QuestionItem, label: &SharedString, on: bool) {
         if !question.multi_select {
-            self.chosen.insert(question.id.clone(), vec![label.clone()]);
+            match on {
+                true => self.chosen.insert(question.id.clone(), vec![label.clone()]),
+                false => self.chosen.remove(&question.id),
+            };
             self.own.remove(&question.id);
             return;
         }
@@ -90,9 +93,17 @@ impl Begun {
     }
 
     pub fn answer(&self, request: &Question) -> QuestionAnswer {
+        self.told(request, |question| self.values(question))
+    }
+
+    fn told(
+        &self,
+        request: &Question,
+        values: impl Fn(&QuestionItem) -> Vec<SharedString>,
+    ) -> QuestionAnswer {
         let answers = request.questions.iter().map(|question| QuestionValues {
             id: question.id.clone(),
-            values: self.values(question),
+            values: values(question),
         });
         QuestionAnswer {
             request_id: request.id.clone(),
@@ -100,16 +111,53 @@ impl Begun {
             skipped: false,
         }
     }
-}
 
-/// The answer that skips the questions of the request `id`.
-pub fn skipped(id: &SharedString) -> QuestionAnswer {
-    QuestionAnswer {
-        request_id: id.clone(),
-        answers: Vec::new(),
-        skipped: true,
+    /// The answer that leaves to the agent what has none yet. One that asked without waiting goes on by
+    /// itself, and hears nothing where nothing was chosen.
+    pub fn left(&self, request: &Question) -> QuestionAnswer {
+        let answered = request.questions.iter().any(|question| self.answers(question));
+        if request.nonblocking == Some(true) && !answered {
+            return QuestionAnswer {
+                request_id: request.id.clone(),
+                answers: Vec::new(),
+                skipped: true,
+            };
+        }
+        self.told(request, |question| match self.answers(question) {
+            true => self.values(question),
+            false => vec![UP_TO_YOU.into()],
+        })
+    }
+
+    /// The answer with `words` written in the message box: they answer whatever has no answer yet, or else
+    /// stand beside that of the question at `at`.
+    pub fn with(&self, request: &Question, at: usize, words: &str) -> QuestionAnswer {
+        let ready = self.answers_all(request);
+        let now = request.questions.get(at).map(|question| question.id.clone());
+        self.told(request, |question| {
+            let mut values = self.values(question);
+            if !self.answers(question) {
+                return vec![words.to_owned().into()];
+            }
+            if !ready || now.as_ref() != Some(&question.id) {
+                return values;
+            }
+            let own = |value: &SharedString| !question.options.iter().any(|own| own.label == *value);
+            let beside = match question.multi_select {
+                false => Some(0),
+                true => values.iter().position(own),
+            };
+            match beside.and_then(|beside| values.get_mut(beside)) {
+                Some(value) => *value = format!("{value}, and: {words}").into(),
+                None => values.push(words.to_owned().into()),
+            }
+            values
+        })
     }
 }
+
+/// What is said to a question the agent decides by itself.
+const UP_TO_YOU: &str = "Up to you";
 
 #[cfg(test)]
 mod tests {
@@ -160,6 +208,57 @@ mod tests {
         assert_eq!(values(&begun, &request), ["Brief"]);
         begun.write(question, "Brief".into());
         assert_eq!(values(&begun, &request), ["Brief"]);
+        // Pressed again it is let go of.
+        begun.choose(question, &"Brief".into(), false);
+        assert!(!begun.answers_all(&request));
+    }
+
+    fn two(nonblocking: bool) -> Question {
+        let mut request = request(false);
+        request.nonblocking = nonblocking.then_some(true);
+        let another = QuestionItem {
+            id: "depth".into(),
+            question: "How deep?".into(),
+            multi_select: true,
+            ..request.questions[0].clone()
+        };
+        request.questions.push(another);
+        request
+    }
+
+    fn all(answer: &QuestionAnswer) -> Vec<Vec<String>> {
+        let answers = answer.answers.iter();
+        let said = |values: &QuestionValues| values.values.iter().map(ToString::to_string).collect();
+        answers.map(said).collect()
+    }
+
+    #[test]
+    fn what_has_no_answer_is_left_to_the_agent() {
+        let request = two(false);
+        let mut begun = Begun::default();
+        assert_eq!(all(&begun.left(&request)), [["Up to you"], ["Up to you"]]);
+        begun.choose(&request.questions[0], &"Brief".into(), true);
+        assert_eq!(all(&begun.left(&request)), [["Brief"], ["Up to you"]]);
+        // One that did not wait hears nothing of what nobody answered.
+        assert!(Begun::default().left(&two(true)).skipped);
+        assert!(!begun.left(&two(true)).skipped);
+    }
+
+    #[test]
+    fn words_of_the_message_box_answer_what_is_open_or_stand_beside_an_answer() {
+        let request = two(false);
+        let mut begun = Begun::default();
+        assert_eq!(all(&begun.with(&request, 0, "Mine")), [["Mine"], ["Mine"]]);
+        begun.choose(&request.questions[0], &"Brief".into(), true);
+        assert_eq!(all(&begun.with(&request, 0, "Mine")), [["Brief"], ["Mine"]]);
+        begun.choose(&request.questions[1], &"Detailed".into(), true);
+        let first = begun.with(&request, 0, "with a table");
+        assert_eq!(all(&first), [["Brief, and: with a table"], ["Detailed"]]);
+        let second = all(&begun.with(&request, 1, "a table"));
+        assert_eq!(second[1], ["Detailed", "a table"]);
+        begun.write(&request.questions[1], "Pictures".into());
+        let second = all(&begun.with(&request, 1, "a table"));
+        assert_eq!(second[1], ["Detailed", "Pictures, and: a table"]);
     }
 
     #[test]
@@ -188,7 +287,9 @@ mod tests {
         let request = request(false);
         let mut begun = Begun::default();
         begun.write(&request.questions[0], "Text".into());
-        for answer in [begun.answer(&request), skipped(&request.id)] {
+        let mut asked = request.clone();
+        asked.nonblocking = Some(true);
+        for answer in [begun.answer(&request), Begun::default().left(&asked)] {
             let sent = serde_json::to_value(answer).unwrap();
             let read: agent_studio_core::providers::questions::Answer =
                 serde_json::from_value(sent.clone()).unwrap();

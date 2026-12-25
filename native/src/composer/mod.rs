@@ -40,7 +40,7 @@ mod writing;
 
 pub use returned::{give_back, take_back};
 pub use send::{can_compact, compact, continue_after_limit, implement_plan, retry, says, sync_now};
-pub use standing::{answers, can_send, is_plan};
+pub use standing::{answers, can_send, has_failed, is_plan};
 pub use unshared::{follow_queues, sends_behind};
 pub use view::Composer;
 

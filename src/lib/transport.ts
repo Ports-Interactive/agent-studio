@@ -3639,6 +3639,7 @@ async function localCall(
     repository: 'manage_repository',
     pulls: 'manage_pulls',
     project: 'read_project',
+    stopWork: 'stop_background_work',
   };
   return invoke(commands[method], args);
 }

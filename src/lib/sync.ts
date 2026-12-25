@@ -965,6 +965,7 @@ export type RelayJob = {
     | 'screens'
     | 'repository'
     | 'pulls'
+    | 'stopWork'
     | 'project'
     | 'signIn'
     | 'signInCode';

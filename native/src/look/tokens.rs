@@ -6,7 +6,7 @@ use super::{
     fonts::{Face, Role},
     sheet::{Look, Mode, Values, color},
 };
-use gpui_kit::{App, BoxShadow, Corners, Font, FontWeight, Hsla, Pixels, Rgba, px};
+use gpui_kit::{App, BoxShadow, Corners, Hsla, Pixels, Rgba, px};
 use std::time::Duration;
 
 /// `cubic-bezier()`'s control points.
@@ -43,19 +43,6 @@ macro_rules! read {
     };
     ($look:ident shadows $name:literal) => {
         $look.shadows($name)?
-    };
-}
-
-/// A value on its way from one look to another, `share` of the way there.
-macro_rules! mixed {
-    (color $from:expr, $to:expr, $share:expr) => {
-        mix($from, $to, $share)
-    };
-    (shadows $from:expr, $to:expr, $share:expr) => {
-        mix_shadows(&$from, &$to, $share)
-    };
-    ($kind:ident $from:expr, $to:expr, $share:expr) => {
-        $to.clone()
     };
 }
 
@@ -98,29 +85,6 @@ macro_rules! tokens {
                     scale: 1.0,
                     $($field: read!(look $kind $name),)*
                 })
-            }
-
-            /// The colors `share` of the way from `from` to these, and everything else as here: the
-            /// frames of a theme crossing over, whose pictures laid over one another come to the same.
-            pub fn crossing(&self, from: &Self, share: f32) -> Self {
-                let mut look = Self {
-                    mode: self.mode,
-                    interface: self.interface.clone(),
-                    chat: self.chat.clone(),
-                    code: self.code.clone(),
-                    brand: self.brand.clone(),
-                    leans: self.leans,
-                    zoom: self.zoom,
-                    scale: self.scale,
-                    $($field: mixed!($kind from.$field, self.$field, share),)*
-                };
-                // A field one theme sees through and the other does not is mixed with the card
-                // beneath it, whose own mix would show through it otherwise.
-                if (from.input_bg.a - self.input_bg.a).abs() > 0.5 {
-                    let [from, to] = [from, self].map(|look| look.surface_1.blend(look.input_bg));
-                    look.input_bg = mix(from, to, share);
-                }
-                look
             }
         }
     };
@@ -437,19 +401,6 @@ pub fn mix(from: Hsla, to: Hsla, share: f32) -> Hsla {
     .into()
 }
 
-fn mix_shadows(from: &[BoxShadow], to: &[BoxShadow], share: f32) -> Vec<BoxShadow> {
-    if from.len() != to.len() {
-        return to.to_vec();
-    }
-    let pairs = from.iter().zip(to);
-    pairs
-        .map(|(from, to)| BoxShadow {
-            color: mix(from.color, to.color, share),
-            ..to.clone()
-        })
-        .collect()
-}
-
 impl Tokens {
     /// The look `settings` give a dark or a light window, with its fonts loaded.
     pub fn new(settings: &Appearance, mode: Mode, cx: &App) -> Self {
@@ -507,20 +458,6 @@ impl Tokens {
         self.interface.baseline(size, self.scale)
     }
 
-    /// How far beneath the top of a `line` its text of `size` begins, as high as its font asks for:
-    /// half of what the line has besides goes above it, in whole pixels of the display.
-    pub fn half_leading(&self, line: Pixels, size: Pixels) -> Pixels {
-        let besides = (line - self.line(size)).as_f32() * self.scale / 2.;
-        px((besides + 1. / 128.).floor() / self.scale)
-    }
-
-    /// How wide a box is that holds text so wide in one line: layout cuts a width to a 64th of the
-    /// display's pixels, in which its last word would have no room.
-    pub fn holding(&self, width: Pixels) -> Pixels {
-        let sixty_fourths = self.scale * 64.;
-        px((width.as_f32() * sixty_fourths - 1. / 64.).ceil() / sixty_fourths)
-    }
-
     /// A length that holds interface text, written in pixels at its usual size.
     pub fn text_px(&self, pixels: f32) -> Pixels {
         px(pixels * self.text_scale)
@@ -540,16 +477,8 @@ impl Tokens {
         px(pixels * self.chat_scale)
     }
 
-    pub fn code_px(&self, pixels: f32) -> Pixels {
-        px(pixels * self.code_scale)
-    }
-
     pub fn radius_px(&self, pixels: f32) -> Pixels {
         px(pixels * self.radius_scale)
-    }
-
-    pub fn font(&self, weight: f32) -> Font {
-        self.interface.font(FontWeight(weight))
     }
 
     /// The color a provider's or model's glyph is drawn in, legible in light looks too.

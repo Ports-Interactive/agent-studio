@@ -4,7 +4,6 @@
 //! the limits with the account's credits and the other accounts (limits.rs).
 mod context;
 mod limits;
-mod strip;
 #[cfg(test)]
 mod tests;
 mod tiles;
@@ -30,7 +29,7 @@ use crate::{
         accounts::{UsageKey, UsageSnapshot},
     },
 };
-use gpui_kit::{AnyElement, App, Entity, SharedString, Window};
+use gpui_kit::{App, Entity, SharedString};
 
 /// What the panel shows of the chat the window shows, or of a new one.
 pub struct Shown {
@@ -48,8 +47,6 @@ pub struct Shown {
     limits: Vec<Limit>,
     /// The account can be asked now.
     ready: bool,
-    /// The line under the composer opens nothing over itself any more.
-    open: bool,
 }
 
 impl Shown {
@@ -130,7 +127,6 @@ impl Shown {
         Some(Self {
             limits: limits.collect(),
             error: held.error,
-            open: false,
             settings,
             chat,
             snapshot,
@@ -147,11 +143,4 @@ impl Shown {
         let old = |limit: &Limit| limit.old;
         self.snapshot.is_some() && (self.error.is_some() || self.limits.iter().any(old))
     }
-}
-
-/// The context and the limits of the chat the window shows, under its composer; none until the chats
-/// are read.
-pub fn panel(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    let shown = Shown::now(cx)?;
-    Some(strip::strip(&shown, window, cx))
 }

@@ -2,7 +2,7 @@
 use super::visual::Mark;
 use agent_studio_core::command_kind::{self, Kind};
 
-pub use command_kind::{Primary, named, primary};
+pub use command_kind::{named, primary};
 
 /// What a shell command does, judged by its first program that does something (`commandKind`).
 pub fn kind(command: &str) -> Mark {

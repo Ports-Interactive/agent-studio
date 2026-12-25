@@ -26,9 +26,9 @@ use crate::{
     ui::shows_focus,
 };
 use gpui_kit::{
-    App, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, MouseDownEvent,
-    Pixels, Point, Render, ScrollHandle, SharedString, Styled, Subscription,
-    Window, base::input::InputState, canvas, point, prelude::*, px,
+    App, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, MouseDownEvent, Pixels, Point,
+    Render, ScrollHandle, SharedString, Styled, Subscription, Window, base::input::InputState,
+    canvas, point, prelude::*, px,
 };
 use keeping::Keeping;
 use keyboard::Wanted;
@@ -207,12 +207,6 @@ impl List {
         &self.seek
     }
 
-    /// Whether the keyboard is on something of the list.
-    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
-        let mut handles = self.handles.values();
-        handles.any(|handle| handle.contains_focused(window, cx))
-    }
-
     /// Notes whether what the list holds has more than the room there is, once it is laid out:
     /// `lines` of it are known to have more, where it shows any.
     fn notes_scrolling(
@@ -293,13 +287,14 @@ impl List {
             let stage = self.stage.borrow();
             let laid = stage.laid.as_ref();
             let line = self.shown.find(&key).map(|at| &self.shown.lines[at]);
-            laid.zip(line).map(|(laid, line)| {
-                laid.origin + point(px(12.), px(line.bottom()))
-            })
+            laid.zip(line)
+                .map(|(laid, line)| laid.origin + point(px(12.), px(line.bottom())))
         };
         let Some(at) = at else { return };
         let (of, list) = (of.clone(), cx.entity());
-        window.defer(cx, move |window, cx| menus::open_menu(&of, at, &list, window, cx));
+        window.defer(cx, move |window, cx| {
+            menus::open_menu(&of, at, &list, window, cx)
+        });
     }
 
     // ---- Moving an item ----------------------------------------------------------------------------
@@ -585,7 +580,10 @@ impl Render for List {
             .into_any_element(),
         };
         let name = lists.read(cx).list().word();
-        let rows = el("div.rows").key(name).track_focus(&self.panel).put(content);
+        let rows = el("div.rows")
+            .key(name)
+            .track_focus(&self.panel)
+            .put(content);
         // It is a view of its own, laid out in the room the sidebar has for it.
         let scroll = el("div.scroll")
             .key("list")

@@ -8,7 +8,6 @@ use super::{
     live_usage::{self, AccountUpdate, Gate, LiveAccount},
     message::{ChatSettings, Provider, Status},
     read::{each, maybe},
-    settings::Installation,
     workspace::{Told, Workspace},
 };
 use crate::{
@@ -397,14 +396,6 @@ impl Accounts {
         })
     }
 
-    /// A number that is another once anything known of the connection `id` is, or of what no
-    /// connection is named for, such as the other computers: for what shows one of many and is kept
-    /// as it was drawn (`ui::sliding_but_for`).
-    pub fn number_of(&self, id: &str) -> u64 {
-        // Both only ever count up.
-        self.changes.get(id).copied().unwrap_or(0) + self.others
-    }
-
     /// What is known of `connection` changed, or of what is none's.
     pub(super) fn changed(&mut self, connection: Option<&SharedString>, cx: &mut Context<Self>) {
         match connection {
@@ -591,16 +582,6 @@ impl Accounts {
                 found.map(|connection| &connection.status)
             }
         }
-    }
-
-    /// Whether the environment `id` is of an always-on computer that runs the app without a window
-    /// (`serverEnvironment`).
-    pub fn is_server(&self, id: &str, cx: &App) -> bool {
-        let here = self.workspace.read(cx).installation();
-        here.is_some_and(|here| here.id == id && here.server == Some(true))
-            || self
-                .peer(id)
-                .is_some_and(|peer| peer.features.iter().any(|feature| feature == "server"))
     }
 
     /// Whether its CLI says the account is signed out (`needsSignIn`), as it also does once a reply or
@@ -946,11 +927,6 @@ impl Accounts {
             });
             self.changed(of.as_ref(), cx);
         }
-    }
-
-    /// The app on this computer.
-    pub fn installation(&self, cx: &App) -> Option<Installation> {
-        self.workspace.read(cx).installation().cloned()
     }
 }
 

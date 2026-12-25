@@ -44,17 +44,6 @@ pub fn said_at(at: &str, now: Millis) -> Option<SharedString> {
     Some(format!("{}, {clock}", format::time(time, Look::MonthDay)).into())
 }
 
-/// A time within the reply that began at `began`, with its day once that is another.
-pub fn clock_within(at: &str, began: &str) -> Option<SharedString> {
-    let time = format::parse(at)?;
-    let clock = format::time(time, Look::Time2);
-    let day = format::parse(began).map(format::start_of_day);
-    if day == Some(format::start_of_day(time)) {
-        return Some(clock.into());
-    }
-    Some(format!("{}, {clock}", format::time(time, Look::MonthDay)).into())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,17 +89,5 @@ mod tests {
                 Some("Today")
             ]
         );
-    }
-
-    #[test]
-    fn a_later_time_of_a_reply_names_its_day_once_that_is_another() {
-        format::set_locale("en-US");
-        let read = |time: &str| {
-            let clock = clock_within(time, &at(22, 23)).unwrap();
-            clock.replace('\u{202f}', " ")
-        };
-        assert_eq!(read(&at(22, 23)), "11:00 PM");
-        assert_eq!(read(&at(23, 1)), "Dec 23, 01:00 AM");
-        assert_eq!(clock("no time"), None);
     }
 }

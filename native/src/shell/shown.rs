@@ -6,30 +6,23 @@
 //! window goes by the next place already, so a press there would be that one's.
 use crate::{
     chat::{self, ChatPage},
-    frame,
     kit::{El, el, ib, icon, soft},
     look::HasLook,
     model::{Chat, HasModel, Phase as Opened, Place, Reading},
     motion::entering,
     now, panel, screens, settings, sidebar,
-    ui::{TextStyles as _, bar_room, faded, layered, measured},
+    ui::{TextStyles as _, faded, layered, measured},
     usage, workflows,
 };
 use gpui_kit::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement, Pixels, Render, SharedString, StyleRefinement, Styled, Task,
-    Window, div, px,
+    IntoElement, ParentElement, Render, SharedString, StyleRefinement, Styled, Task, Window, div,
+    px,
 };
 use std::time::Duration;
 
 /// How long the place before stands at most. What takes longer comes with what says that it loads.
 const STANDS: Duration = Duration::from_millis(250);
-
-/// How wide what scrolls in a page is, beside its scrollbar, for what goes by that before it is laid
-/// out.
-pub fn page_width(window: &Window, cx: &App) -> Pixels {
-    px(frame::page_wide(window, cx)) - bar_room(window)
-}
 
 pub struct Shown {
     chat: Entity<ChatPage>,
@@ -211,9 +204,10 @@ impl Shown {
         let mut banners = Vec::new();
         if let Opened::Failed(error) = workspace.phase() {
             let again = model.workspace.clone();
-            let again = soft("Try again").class("small").key("open-again").press(
-                move |_, _, cx| again.update(cx, |workspace, cx| workspace.open(cx)),
-            );
+            let again = soft("Try again")
+                .class("small")
+                .key("open-again")
+                .press(move |_, _, cx| again.update(cx, |workspace, cx| workspace.open(cx)));
             let said = format!("Could not load your workspace. {error}");
             banners.push(line(said.into(), true).child(again));
         }

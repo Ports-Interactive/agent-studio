@@ -4,4 +4,4 @@ mod edited;
 mod running;
 
 pub use edited::{Parted, let_go, of_chat as edited_in, of_reply as edited_by};
-pub use running::{Aside, agents, asides};
+pub use running::{agents, asides};

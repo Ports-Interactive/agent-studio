@@ -24,7 +24,7 @@ use gpui_kit::{App, SharedString};
 use words::Job;
 
 pub use page::Kept;
-pub use reply::{Live, LiveSign, live_label, pieces, takes_row};
+pub use reply::{LiveSign, live_label, pieces};
 pub use reservations::Message;
 pub use standing::{Mark, MarkKind};
 

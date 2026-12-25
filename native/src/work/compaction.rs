@@ -10,16 +10,6 @@ pub fn is_running(compaction: &Compaction) -> bool {
     compaction.status == "running"
 }
 
-/// How a compaction among a reply's work went (`compactionLabel`).
-pub fn label(compaction: &Compaction, reply: Status) -> &'static str {
-    match (is_running(compaction), reply, compaction.trigger.as_ref()) {
-        (true, Status::Running, _) => "Compacting context…",
-        (true, ..) => "Compaction was not confirmed",
-        (_, _, "auto") => "Context compacted automatically",
-        _ => "Context compacted",
-    }
-}
-
 /// The context it compacted and, where that was measured, what it left (`compactionTokens`), as
 /// the context meter counts them. Claude's own count of what is left never stands for the size
 /// after: it leaves out most of what the next request carries.
@@ -108,20 +98,8 @@ mod tests {
     }
 
     #[test]
-    fn a_marker_says_how_it_went_and_what_it_compacted() {
+    fn a_marker_says_what_it_compacted() {
         let done = marker(json!({}));
-        assert_eq!(
-            label(&done, Status::Complete),
-            "Context compacted automatically"
-        );
-        let asked = marker(json!({ "trigger": "manual" }));
-        assert_eq!(label(&asked, Status::Complete), "Context compacted");
-        let runs = marker(json!({ "status": "running" }));
-        assert_eq!(label(&runs, Status::Running), "Compacting context…");
-        assert_eq!(
-            label(&runs, Status::Cancelled),
-            "Compaction was not confirmed"
-        );
         // Claude's own count of what is left never stands for the size after.
         assert_eq!(sizes(&done, None).unwrap(), "90K tokens");
         assert_eq!(sizes(&done, Some(70_412.)).unwrap(), "90K → 70.4K tokens");

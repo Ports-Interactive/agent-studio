@@ -77,7 +77,10 @@ fn history_is_searched_by_name_folder_and_agent(cx: &mut TestAppContext) {
         testing::choose_all(cx);
         cx.simulate_input(words);
         settle(cx);
-        lines(cx).into_iter().filter(|line| !line.contains('/')).collect::<Vec<_>>()
+        lines(cx)
+            .into_iter()
+            .filter(|line| !line.contains('/'))
+            .collect::<Vec<_>>()
     };
     assert_eq!(writes("projects\\tools", cx), ["chat:water"]);
     assert_eq!(writes("claude", cx), ["chat:list", "chat:water"]);
@@ -107,7 +110,7 @@ fn groups_fold_away_and_begin_chats_where_they_are(cx: &mut TestAppContext) {
     keys("enter", cx);
     assert_eq!(rows(cx).len(), 3, "Enter on a heading unfolds it");
     click(&folder, cx);
-    assert_eq!(lines(cx), [folder.clone()]);
+    assert_eq!(lines(cx), std::slice::from_ref(&folder));
     // A chat begun there shows where it is listed.
     click(&format!("{folder}/new"), cx);
     assert_eq!(shown(cx), None);
@@ -134,12 +137,16 @@ fn history_goes_by_the_session_a_chat_was_last_used_in(cx: &mut TestAppContext) 
     click("list/history", cx);
     let sections = |cx: &mut VisualTestContext| {
         let ids = of_kind("section:history/", cx).into_iter();
-        ids.map(|id| format!("section:history/{id}")).collect::<Vec<_>>()
+        ids.map(|id| format!("section:history/{id}"))
+            .collect::<Vec<_>>()
     };
     let all = sections(cx);
     assert_eq!(all.len(), 3, "{all:?}");
     let first = label(&all[0], cx);
-    assert!(first.starts_with("Today, ") && first.ends_with(" 1"), "{first}");
+    assert!(
+        first.starts_with("Today, ") && first.ends_with(" 1"),
+        "{first}"
+    );
     assert_eq!(label(&all[2], cx), "Saturday 1");
     // Those before the last two are folded away until their reader opens them.
     assert_eq!(rows(cx), ["late", "review", "plan"]);

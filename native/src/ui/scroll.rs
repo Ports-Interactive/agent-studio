@@ -787,8 +787,11 @@ pub struct Scrolls {
     pub focus: FocusHandle,
     pub hears: AnyElement,
     pub bars: Vec<AnyElement>,
-    pub keys: Box<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>,
+    pub keys: OnKey,
 }
+
+/// What a key does.
+type OnKey = Box<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
 
 /// What moves it beside the wheel, the keys and its thumb.
 #[derive(Default)]
@@ -844,7 +847,11 @@ fn thumb(axis: Axis, kept: &Entity<Scroller>, handle: &Handle, cx: &App) -> AnyE
     let look = cx.look();
     let state = kept.read(cx);
     let on = state.held.or(state.over) == Some((axis, Part::Thumb));
-    let color = if on { look.scrollbar_held() } else { look.scrollbar };
+    let color = if on {
+        look.scrollbar_held()
+    } else {
+        look.scrollbar
+    };
     let (kept, handle) = (kept.clone(), handle.clone());
     let measured = handle.clone();
     canvas(
@@ -937,12 +944,6 @@ pub fn scroll_box(id: impl Into<ElementId>) -> ScrollBox {
 }
 
 impl ScrollBox {
-    /// What is behind it shows through it, which puts it on a layer of its own while it scrolls.
-    pub fn shows_through(mut self) -> Self {
-        self.shows_through = true;
-        self
-    }
-
     /// Scrolls sideways instead, over what it holds side by side: `flex_none` keeps each as wide as
     /// it is.
     pub fn sideways(mut self) -> Self {
@@ -956,30 +957,10 @@ impl ScrollBox {
         self
     }
 
-    /// Lays what it holds under one another, `gap` apart and as far from its edges as `pads` has it.
-    /// What may shrink there gives way before the box scrolls, such as a part with a box of its own.
-    pub fn column(mut self, gap: Pixels, pads: Edges<Pixels>) -> Self {
-        self.column = Some((gap, pads));
-        self
-    }
-
-    /// Keeps the scrollbar's room while everything fits too (`scrollbar-gutter: stable`).
-    pub fn gutter(mut self) -> Self {
-        self.gutter = true;
-        self
-    }
-
     /// Whether there is more than fits, where that is known before it is laid out: its scrollbar is
     /// there from the first frame on.
     pub fn overflowing(mut self, overflows: bool) -> Self {
         self.overflows = Some(overflows);
-        self
-    }
-
-    /// `drifts` answers how much further from its beginning what it holds came to be since it was last
-    /// asked, without having moved, as when more comes above what shows: what glides goes on from there.
-    pub fn drifts(mut self, drifts: impl Fn() -> Pixels + 'static) -> Self {
-        self.drifts = Some(Rc::new(drifts));
         self
     }
 
@@ -992,13 +973,6 @@ impl ScrollBox {
     /// Has the keyboard as `focus`, for whoever gives it that.
     pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
         self.focus = Some(focus.clone());
-        self
-    }
-
-    /// Space scrolls it from `focus` too, which stands for all of what it holds: on a control there it
-    /// is a press.
-    pub fn keys_from(mut self, focus: &FocusHandle) -> Self {
-        self.within = Some(focus.clone());
         self
     }
 
@@ -1187,14 +1161,6 @@ pub fn scroll_list(
         handle: Rc::new(handle.clone()),
         gutter: false,
         list: list.into_any_element(),
-    }
-}
-
-impl ScrollList {
-    /// Keeps the scrollbar's room while everything fits too (`scrollbar-gutter: stable`).
-    pub fn gutter(mut self) -> Self {
-        self.gutter = true;
-        self
     }
 }
 

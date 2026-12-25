@@ -23,7 +23,8 @@ impl Global for Still {}
 
 /// The time now, for what is worked out rather than drawn.
 pub fn now(cx: &App) -> Millis {
-    cx.try_global::<Still>().map_or_else(format::now, |still| still.0)
+    cx.try_global::<Still>()
+        .map_or_else(format::now, |still| still.0)
 }
 
 /// How far apart the ticks of the one that elapsed times read are.
@@ -66,7 +67,7 @@ impl Clock {
     }
 
     /// Has a clock that stands go to `now`, as time passes in a test.
-    #[cfg(any(test, feature = "pictures", feature = "checks"))]
+    #[cfg(test)]
     pub fn put(&mut self, now: Millis, cx: &mut Context<Self>) {
         self.now = now;
         cx.set_global(Still(now));

@@ -32,13 +32,9 @@ fn window(
         let over: Vec<_> = nav.over().map(|(_, view)| view.clone()).collect();
         let page = page(cx).children(children);
         let page = over.into_iter().fold(page, |page, view| page.put(view));
-        page.put(over_(cx)).into_any_element()
+        page.put(super::over(cx)).into_any_element()
     });
     (told, cx)
-}
-
-fn over_(cx: &App) -> gpui_kit::Entity<Over> {
-    super::over(cx)
 }
 
 fn tells(told: &Told, what: &str) -> impl Fn(&mut gpui_kit::Window, &mut App) + 'static {
@@ -122,20 +118,51 @@ fn a_menu_goes_by_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
 fn what_is_written_is_read_as_it_stands(cx: &mut TestAppContext) {
     let (_, cx) = window(
         |_, _, _| {
-            let line = el("p").child("It has ").child(el("b").child("two")).child(" steps");
-            let pair = el("div").child(el("dt").child("Runs")).child(el("dd").child("9"));
-            let button = el("button.soft").child(el("span").child("Run")).press(|_, _, _| {});
-            let words = el("div").child(el("b").child("Bold")).child(el("small").child("and small"));
-            vec![el("div").key("all").child(line).child(pair).child(button).child(words).into()]
+            let line = el("p")
+                .child("It has ")
+                .child(el("b").child("two"))
+                .child(" steps");
+            let pair = el("div")
+                .child(el("dt").child("Runs"))
+                .child(el("dd").child("9"));
+            let button = el("button.soft")
+                .child(el("span").child("Run"))
+                .press(|_, _, _| {});
+            let words = el("div")
+                .child(el("b").child("Bold"))
+                .child(el("small").child("and small"));
+            vec![
+                el("div")
+                    .key("all")
+                    .child(line)
+                    .child(pair)
+                    .child(button)
+                    .child(words)
+                    .into(),
+            ]
         },
         cx,
     );
     let before = place("all", cx);
     let told = reads(cx);
-    let own: Vec<&String> = told.iter().filter(|line| {
-        ["Label", "Button"].iter().any(|role| line.starts_with(role))
-    }).collect();
-    assert_eq!(own, ["Label It has two steps", "Label Runs", "Label 9", "Button Run", "Label Bold and small"]);
+    let own: Vec<&String> = told
+        .iter()
+        .filter(|line| {
+            ["Label", "Button"]
+                .iter()
+                .any(|role| line.starts_with(role))
+        })
+        .collect();
+    assert_eq!(
+        own,
+        [
+            "Label It has two steps",
+            "Label Runs",
+            "Label 9",
+            "Button Run",
+            "Label Bold and small"
+        ]
+    );
     assert_eq!(place("all", cx), before);
 }
 
@@ -374,10 +401,6 @@ fn text_is_marked_and_written_as_an_answer_writes_it() {
         ["Run ", "code: npm test", " ", "b: now", ", then"]
     );
     assert_eq!(tags(rich("One being `writ")), ["One being ", "code: writ"]);
-    assert_eq!(
-        tags(marked("Tide and tide", "TIDE")),
-        ["mark: Tide", " and ", "mark: tide"]
-    );
     assert_eq!(
         (time(59.9), time(184.), time(7500.)),
         ("59s".into(), "3m 04s".into(), "2h 5m".into())

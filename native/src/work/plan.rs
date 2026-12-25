@@ -78,19 +78,6 @@ pub fn progress(message: &Message) -> Option<Progress> {
     })
 }
 
-impl Progress {
-    /// What the count tells in words (`planCountText`): the step it reached while one is in
-    /// progress (Step 2 of 3), else the steps completed (1 of 3 steps complete).
-    pub fn told(&self, noun: &str) -> String {
-        if self.count > self.complete {
-            let (first, rest) = noun.split_at(1);
-            let first = first.to_uppercase();
-            return format!("{first}{rest} {} of {}", self.count, self.total);
-        }
-        format!("{} of {} {noun}s complete", self.complete, self.total)
-    }
-}
-
 /// How a step reads in a reply that stands so (`planStepLabel`).
 pub fn step_label(status: StepStatus, reply: Status) -> &'static str {
     match (status, reply) {
@@ -192,21 +179,13 @@ mod tests {
     fn a_step_counts_from_its_start_while_its_reply_runs() {
         let last = five("running", 4, true);
         assert_eq!((last.count, last.complete, last.total), (5, 4, 5));
-        assert_eq!(last.told("step"), "Step 5 of 5");
-        assert_eq!(last.told("plan step"), "Plan step 5 of 5");
         assert_eq!(five("running", 0, true).count, 1);
-        let unstarted = five("running", 0, false);
-        assert_eq!(unstarted.told("plan step"), "0 of 5 plan steps complete");
+        assert_eq!(five("running", 0, false).count, 0);
         // Between steps the count is the steps completed.
-        assert_eq!(
-            five("running", 2, false).told("step"),
-            "2 of 5 steps complete"
-        );
+        assert_eq!(five("running", 2, false).count, 2);
         assert_eq!(five("running", 5, false).count, 5);
         for ended in ["complete", "cancelled", "error"] {
-            let ended = five(ended, 4, true);
-            assert_eq!(ended.count, 4);
-            assert_eq!(ended.told("step"), "4 of 5 steps complete");
+            assert_eq!(five(ended, 4, true).count, 4);
         }
     }
 

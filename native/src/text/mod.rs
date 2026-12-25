@@ -32,7 +32,6 @@ mod said;
 mod sanitize;
 mod shaper;
 mod sought;
-mod source;
 mod style;
 mod table;
 #[cfg(test)]
@@ -41,14 +40,12 @@ mod tree;
 mod unit;
 
 pub use answer::{Segment, TextBlock, segments};
-pub use breaks::line_breaks;
-pub use choosing::{Piece, Region, copy, piece, region};
+pub use choosing::{Piece, piece, region};
 pub use document::{Marker, MarkerKind, Passing, let_go, markers_in};
 pub use found::{Ends, Found, Hit, InRegion, ends, lies};
-pub use plain::{Selectable, selectable};
+pub use plain::selectable;
 pub use said::{Blocks, Passage, Said};
 pub use sought::Sought;
-pub use source::{Source, source};
 pub use tree::{Artifacts, Card};
 
 /// How elements of their own tell the text they draw, so that it is chosen and copied with all other.
@@ -87,7 +84,6 @@ pub fn init(cx: &mut App) {
 enum Tone {
     #[default]
     Answer,
-    Comment,
     Reasoning,
     Card,
     Panel,
@@ -122,12 +118,6 @@ pub fn markdown(id: impl Into<ElementId>, source: impl Into<SharedString>) -> Ma
 }
 
 impl Markdown {
-    /// As a comment on a reply's work, quieter than its answer (`.progress-message`).
-    pub fn comment(mut self) -> Self {
-        self.tone = Tone::Comment;
-        self
-    }
-
     /// As a reply's reasoning, smaller and quieter yet (`.reasoning-text`).
     pub fn reasoning(mut self) -> Self {
         self.tone = Tone::Reasoning;
@@ -159,12 +149,6 @@ impl Markdown {
         self
     }
 
-    /// Only shows it: nothing in it answers the pointer or the keyboard, as in a preview.
-    pub fn inert(mut self) -> Self {
-        self.inert = true;
-        self
-    }
-
     /// Who tells that a link could not be opened, in place of the window's notice.
     pub fn on_failure(
         mut self,
@@ -175,23 +159,11 @@ impl Markdown {
     }
 }
 
-/// Reads texts off the window's thread, so that they show at once where they are drawn next.
-pub fn prepare(sources: Vec<(SharedString, Artifacts)>, cx: &mut App) -> Task<()> {
-    let read = sources.into_iter();
-    let read = read.map(|(source, artifacts)| Document::soon(source, artifacts, cx));
-    let read: Vec<_> = read.collect();
-    cx.spawn(async move |_| {
-        for read in read {
-            read.await;
-        }
-    })
-}
-
 impl Tone {
     fn color(self, look: &Tokens) -> Hsla {
         match self {
             Self::Answer => look.text_prose,
-            Self::Comment | Self::Card => look.text_secondary,
+            Self::Card => look.text_secondary,
             Self::Reasoning => look.text_muted,
             Self::Panel => look.text,
         }
@@ -201,7 +173,7 @@ impl Tone {
         match self {
             Self::Reasoning => look.chat_px(13.),
             Self::Card | Self::Panel => look.text_base,
-            Self::Answer | Self::Comment => look.chat_size,
+            Self::Answer => look.chat_size,
         }
     }
 }

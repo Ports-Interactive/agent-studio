@@ -1,4 +1,7 @@
-use super::{said::LIMIT, *};
+use super::{
+    said::{LIMIT, LIMIT_NOTE},
+    *,
+};
 use serde_json::{Value, json};
 
 fn comment(id: &str, text: &str) -> Value {

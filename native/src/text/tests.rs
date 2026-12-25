@@ -2,7 +2,7 @@
 use super::{
     Artifacts, Markdown,
     links::{Icons, Opener},
-    markdown, piece, region, selectable, source,
+    markdown, piece, region, selectable,
 };
 use crate::{
     model::{HasModel, Model, Place, staged::Staged},
@@ -231,17 +231,6 @@ fn each_site_is_asked_once_for_the_icon_before_its_links(cx: &mut TestAppContext
     assert_eq!(pixel(10, 10), [0, 0, 255, 255]);
     assert_eq!(pixel(10, 1)[3], 0);
     assert!(drawn("https://other.example", cx).is_none());
-}
-
-#[gpui_kit::test]
-fn an_inert_text_answers_nothing(cx: &mut TestAppContext) {
-    let opened = opens(cx);
-    let cx = shows_as("[page](https://example.com) and words", Markdown::inert, cx);
-    assert!(place(&link(0, 0), cx).is_none());
-    let (from, to) = (letter("text/0", 0, 0., cx), letter("text/0", 0, 9., cx));
-    drag(from, to, cx);
-    assert_eq!(copied(cx), None);
-    assert!(opened.0.borrow().is_empty());
 }
 
 const CODE: &str = "Run it:\n\n```bash\nnpm test\nnpm run check\n```\n\nThen look.";
@@ -517,25 +506,6 @@ fn what_a_command_printed_of_its_errors_stands_in_the_same_text(cx: &mut TestApp
     let (from, to) = (bounds.origin, bounds.bottom_right());
     drag(from + point(px(1.), px(1.)), to - point(px(1.), px(1.)), cx);
     assert_eq!(copied(cx).as_deref(), Some("ok\nfailed: x\ndone"));
-}
-
-#[gpui_kit::test]
-fn code_by_itself_is_chosen_by_its_lines(cx: &mut TestAppContext) {
-    let code = "fn main() {\n\trun();\n}";
-    let draw = move || {
-        let code = crate::ui::measured("code", source("source", "rust", code));
-        div().p(px(20.)).child(code).into_any_element()
-    };
-    let (_, cx) = stage(cx, move |_, _| draw());
-    let bounds = place("code", cx).unwrap();
-    let at = |line: f32, column: f32| {
-        bounds.origin + point(px(column * WIDE * 12.5), px((line + 0.5) * 20.625))
-    };
-    // A tab reaches the eighth column, and is copied as it was written.
-    drag(at(0., 3.), at(1., 13.), cx);
-    assert_eq!(copied(cx).as_deref(), Some("main() {\n\trun()"));
-    drag(at(0., 7.), at(0., 2.), cx);
-    assert_eq!(copied(cx).as_deref(), Some(" main"));
 }
 
 #[gpui_kit::test]

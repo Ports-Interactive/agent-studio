@@ -162,19 +162,6 @@ pub struct Usage {
 }
 
 impl Usage {
-    /// A reading of these alone, for pictures of what shows it.
-    #[cfg(any(feature = "pictures", feature = "checks"))]
-    pub fn of(cpu: Split, memory: Memory, gpu: Split) -> Self {
-        Self {
-            at: 0,
-            cpu,
-            memory,
-            gpu: Some(gpu),
-            history: None,
-            details: None,
-        }
-    }
-
     fn point(&self) -> Point {
         Point {
             at: self.at,

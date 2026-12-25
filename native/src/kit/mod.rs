@@ -23,25 +23,23 @@ mod slider;
 mod tests;
 mod words;
 
-pub use afloat::{Placing, afloat};
+pub use afloat::afloat;
 pub use agent_studio_markup::{
-    Child, Computed, El, Hooks, Ink, Name, Placed, Press, around, el, el_of, notes, standing,
-    stands_as, svg,
+    Child, Computed, El, Hooks, Ink, Press, around, el, el_of, standing, stands_as, svg,
 };
-pub use dialog::{Dialog, Sure, cancel, dialog, go, goes_on, holds_tab, open_dialog, shut_dialog, sure};
+pub use dialog::{Dialog, cancel, dialog, go, goes_on, holds_tab, open_dialog, shut_dialog, sure};
 pub use drawings::{folder_icon, has_icon, icon, print};
 pub use field::{area, field, typed, typed_area};
-pub use grip::{Grip, grip, grip_held};
-pub use kept::{kept, kept_but_for, slides, slides_but_for, sliding};
+pub use grip::{grip, grip_held};
+pub use kept::{kept, slides, slides_but_for, sliding};
 pub use marks::{
-    Tone, css, danger, dot, error, figure, ib, ib_of, meter, nums, opt, press_row, soft, switch, tabs,
-    tone,
+    Tone, css, danger, dot, error, figure, ib, ib_of, meter, nums, opt, soft, switch, tabs, tone,
 };
-pub use menu::{Item, Menu, MenuAt, close_menu, item, menu, menu_at, menu_here, open_menu};
+pub use menu::{Item, MenuAt, close_menu, item, menu, menu_at, menu_here, open_menu};
 pub use name::name;
-pub use over::{Over, Toast, copy, over, tell, tell_with};
-pub use pick::{Choice, Pick, pick};
-pub use rich::{marked, rich, rich_marked};
+pub use over::{copy, over, tell, tell_with};
+pub use pick::{Choice, pick};
+pub use rich::rich;
 pub use scroll::{ScrollsBy, scrolled, scrolled_by, scrolled_with, sideways};
 pub use slider::{follows, slider};
 pub use words::{dollars, many, minus, time, tokens};
@@ -70,7 +68,10 @@ pub fn page(cx: &App) -> El {
         .attr("data-lines", own.lines.word())
         .attr("data-frame", own.frame.word())
         .attr("data-density", own.density.word())
-        .attr("data-motion", if cx.reduce_motion() { "off" } else { "calm" })
+        .attr(
+            "data-motion",
+            if cx.reduce_motion() { "off" } else { "calm" },
+        )
         .attr("data-side", own.side.at.word())
         .attr("data-panel", own.panel.at.word())
 }

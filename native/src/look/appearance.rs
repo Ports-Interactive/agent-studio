@@ -3,7 +3,6 @@
 //! writes over the sheet. Only what differs from the app's own look is kept, so a later release's
 //! look reaches whoever left it alone. See docs/DESIGN-SYSTEM.md.
 use super::{
-    colors::Rgb,
     fonts::Role,
     sheet::{Mode, Values},
     themes::{Theme, ThemeLook, default_theme, preset},
@@ -284,110 +283,6 @@ impl Appearance {
             .expect("the built-in looks are among the presets")
     }
 
-    pub fn is_own(&self, id: &str) -> bool {
-        self.own.iter().any(|theme| theme.id == id)
-    }
-
-    fn free_name(&self, name: &str) -> String {
-        let taken = |name: &str| {
-            let own = self.own.iter().chain(super::themes::PRESETS.iter());
-            own.into_iter().any(|theme| theme.name == name)
-        };
-        let mut free = name.to_string();
-        let mut count = 2;
-        while taken(&free) {
-            free = format!("{name} {count}");
-            count += 1;
-        }
-        free
-    }
-
-    /// Adds a theme of the user's own and shows it.
-    pub fn add_theme(&mut self, mut theme: Theme) {
-        theme.name = self.free_name(&theme.name);
-        *self.chosen(theme.mode) = theme.id.clone();
-        self.own.push(theme);
-    }
-
-    /// Adds a copy of the theme an appearance shows, under `id`, which takes its place.
-    pub fn copy_theme(&mut self, mode: Mode, id: String) {
-        let theme = self.theme(mode).clone();
-        // A copy of a copy is numbered, never Nord copy copy; a year in a name stays.
-        let name = if self.is_own(&theme.id) {
-            let digits = theme.name.len()
-                - theme
-                    .name
-                    .trim_end_matches(|c: char| c.is_ascii_digit())
-                    .len();
-            let (kept, _) = theme.name.split_at(theme.name.len() - digits);
-            match kept.strip_suffix(' ') {
-                Some(kept) if (1..=2).contains(&digits) => kept.to_string(),
-                _ => theme.name.clone(),
-            }
-        } else {
-            format!("{} copy", theme.name)
-        };
-        let from = preset(&theme.id)
-            .map(|preset| preset.id.clone())
-            .or(theme.from.clone());
-        self.add_theme(Theme {
-            id,
-            name,
-            from,
-            ..theme
-        });
-    }
-
-    /// Changes the theme an appearance shows: one of the user's own in place, a built-in one as a
-    /// copy of the user's (`id`), so the built-in themes stay as they are.
-    pub fn edit_theme(&mut self, mode: Mode, id: String, edit: impl FnOnce(&mut Theme)) {
-        let shown = self.theme(mode).id.clone();
-        if !self.is_own(&shown) {
-            self.copy_theme(mode, id);
-        }
-        let shown = self.theme(mode).id.clone();
-        if let Some(theme) = self.own.iter_mut().find(|theme| theme.id == shown) {
-            edit(theme);
-        }
-    }
-
-    /// Changes one color of the theme an appearance shows, or gives it back to the main ones.
-    pub fn edit_color(&mut self, mode: Mode, id: String, name: &str, color: Option<Rgb>) {
-        self.edit_theme(mode, id, |theme| {
-            theme.colors = theme.with_color(name, color);
-        });
-    }
-
-    /// Removes one of the user's own themes; what showed it shows the theme it began as again.
-    pub fn remove_theme(&mut self, id: &str) {
-        let Some(at) = self.own.iter().position(|theme| theme.id == id) else {
-            return;
-        };
-        let theme = self.own.remove(at);
-        let origin = theme.from.as_deref().and_then(preset);
-        let next = origin
-            .filter(|origin| origin.mode == theme.mode)
-            .map_or(default_theme(theme.mode), |origin| &origin.id)
-            .to_string();
-        let chosen = self.chosen(theme.mode);
-        if chosen == id {
-            *chosen = next;
-        }
-    }
-
-    /// The zoom a step up or down from the one now, or none past the last.
-    pub fn zoom_step(&self, up: bool) -> Option<f64> {
-        if up {
-            ZOOM_STEPS
-                .into_iter()
-                .find(|step| *step > self.zoom + 0.001)
-        } else {
-            ZOOM_STEPS
-                .into_iter()
-                .rfind(|step| *step < self.zoom - 0.001)
-        }
-    }
-
     /// Everything an appearance writes over the sheet, and which of its looks it writes over.
     pub fn look(&self, mode: Mode) -> ThemeLook {
         let mut look = self.theme(mode).look();
@@ -481,38 +376,5 @@ mod tests {
             let text = format!(r#"{{"themes":{{"dark":"{gone}"}}}}"#);
             assert_eq!(Appearance::read(Some(&text)).dark, "graphite");
         }
-    }
-
-    #[test]
-    fn editing_a_built_in_theme_makes_a_copy_of_the_users_own() {
-        let mut settings = Appearance::read(Some(r#"{"themes":{"dark":"nord"}}"#));
-        let red = Rgb::parse("#ff0000");
-        settings.edit_color(Mode::Dark, "own-1".into(), "accent", red);
-        assert_eq!(settings.dark, "own-1");
-        assert_eq!(settings.own[0].name, "Nord copy");
-        assert_eq!(settings.own[0].from.as_deref(), Some("nord"));
-        assert_eq!(settings.theme(Mode::Dark).colors.accent, red.unwrap());
-        // From then on it is edited in place.
-        settings.edit_theme(Mode::Dark, "own-2".into(), |theme| theme.contrast = 0.5);
-        assert_eq!(settings.own.len(), 1);
-        settings.copy_theme(Mode::Dark, "own-3".into());
-        assert_eq!(settings.own[1].name, "Nord copy 2");
-        settings.copy_theme(Mode::Dark, "own-4".into());
-        assert_eq!(settings.own[2].name, "Nord copy 3");
-        assert_eq!(Appearance::read(settings.text().as_deref()), settings);
-        settings.remove_theme("own-4");
-        assert_eq!(settings.dark, "nord");
-        assert_eq!(preset("nord").unwrap().colors.accent.hex(), "#88c0d0");
-    }
-
-    #[test]
-    fn zoom_steps_as_a_browsers_does() {
-        let mut settings = Appearance::default();
-        assert_eq!(settings.zoom_step(true), Some(1.1));
-        assert_eq!(settings.zoom_step(false), Some(0.9));
-        settings.zoom = 3.0;
-        assert_eq!(settings.zoom_step(true), None);
-        settings.zoom = 1.3;
-        assert_eq!(settings.zoom_step(false), Some(1.25));
     }
 }

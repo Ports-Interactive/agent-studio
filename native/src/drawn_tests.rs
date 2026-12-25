@@ -10,7 +10,8 @@ use crate::{
     shell::Shell,
     testing::{place, settle, shapes, stage},
     ui::{
-        self, Button, Measures, drawn, icon, kept, measured, scroll_box, sliding, spinner,
+        self, Button, Measures, drawn, icon, kept, made_of, measured, scroll_box, sliding_but_for,
+        spinner,
     },
 };
 use gpui_kit::{
@@ -175,7 +176,10 @@ fn scrolling_a_page_draws_none_of_its_parts(cx: &mut TestAppContext) {
                 page || name.starts_with("sidebar/")
             };
             // The one that tells how long chats have worked goes on by the second.
-            let parts: Vec<_> = drew.iter().filter(|own| !around(own.0) && *own.1 > 1).collect();
+            let parts: Vec<_> = drew
+                .iter()
+                .filter(|own| !around(own.0) && *own.1 > 1)
+                .collect();
             assert!(parts.is_empty(), "{page} by {by}: {drew:?}");
         }
     }
@@ -205,7 +209,10 @@ fn what_is_read_aloud_is_drawn_where_it_shows(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_chat_that_changes_draws_nothing_of_the_accounts(cx: &mut TestAppContext) {
     let (_, cx) = over(sample("world"), Place::Settings, cx);
-    for (page, part) in [("accounts", "settings/accounts"), ("limits", "usage/limits/agent")] {
+    for (page, part) in [
+        ("accounts", "settings/accounts"),
+        ("limits", "usage/limits/agent"),
+    ] {
         cx.update(|_, cx| match page {
             "limits" => frame::go_usage(page, cx),
             page => frame::go_setting(page, cx),
@@ -466,7 +473,8 @@ fn a_part_that_slides_is_as_drawn_where_it_lies(cx: &mut TestAppContext) {
                     .child(measured(format!("button {at}"), button))
                     .into_any_element()
             };
-            sliding("part", ("part", at), px(400.), (), draw, window, cx)
+            let of = (made_of(()), &[][..]);
+            sliding_but_for("part", ("part", at), px(400.), of, draw, window, cx)
         });
         let parts: Vec<_> = parts.collect();
         scroll_box("page")

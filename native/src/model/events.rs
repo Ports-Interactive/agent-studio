@@ -7,11 +7,10 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use std::collections::HashMap;
 
-/// Several of a reply's events, and the number of its newest one.
+/// Several of a reply's events.
 #[derive(Clone, Debug, Default)]
 pub struct Delivery {
     pub events: Vec<Event>,
-    pub seq: u64,
 }
 
 impl Delivery {
@@ -21,8 +20,6 @@ impl Delivery {
         struct Sent {
             #[serde(default)]
             events: Vec<Box<RawValue>>,
-            #[serde(default)]
-            seq: u64,
         }
         let Some(sent) = json::<Sent>(raw.get()) else {
             return Self::default();
@@ -30,7 +27,6 @@ impl Delivery {
         let events = sent.events.iter().filter_map(|event| Event::read(event));
         Self {
             events: events.collect(),
-            seq: sent.seq,
         }
     }
 }

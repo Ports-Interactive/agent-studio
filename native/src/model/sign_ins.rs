@@ -189,12 +189,6 @@ impl SignIns {
         shown.is_some_and(|shown| shown.phase == Phase::Waiting)
     }
 
-    /// Those that wait for the browser.
-    pub fn waiting(&self) -> impl Iterator<Item = &SignIn> {
-        let shown = self.shown.values();
-        shown.filter(|shown| shown.phase == Phase::Waiting)
-    }
-
     pub fn is_opening(&self, key: &str) -> bool {
         self.opening.contains(key)
     }

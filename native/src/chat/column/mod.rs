@@ -12,4 +12,4 @@ mod state;
 
 pub use element::{Handle, Lies, Messages, column};
 pub use goal::Goal;
-pub use state::{At, Follows, Place};
+pub use state::{Follows, Place};

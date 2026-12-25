@@ -219,7 +219,10 @@ fn call(
         }
         _ => false,
     };
-    if let Some(item) = items.last_mut().filter(|item| !open.is_empty() && joins(item)) {
+    if let Some(item) = items
+        .last_mut()
+        .filter(|item| !open.is_empty() && joins(item))
+    {
         open.push(at);
         item.stamp = stamp(item);
         let own: Rc<[usize]> = open.as_slice().into();
@@ -354,7 +357,7 @@ pub fn summed(message: &Message, calls: &[usize]) -> String {
         0 => {}
         count => said.push(format!("ran {}", many(count, "command"))),
     }
-    if let Some((_, last)) = of(&[Sort::Test]).last() {
+    if let Some((_, last)) = of(&[Sort::Test]).next_back() {
         said.push(match last.status {
             ActivityStatus::Error => "tested, which failed".into(),
             _ => "tested".into(),
@@ -446,7 +449,9 @@ mod tests {
         let read = shown(&message, Shows::Read);
         assert_eq!(
             told(&read),
-            ["looks 2", "thought", "looks 1", "step 2", "step 1", "step 1", "step 1"]
+            [
+                "looks 2", "thought", "looks 1", "step 2", "step 1", "step 1", "step 1"
+            ]
         );
         // Summed up, all calls between two texts are one.
         assert_eq!(

@@ -6,7 +6,6 @@ pub mod handle;
 
 use crate::{
     badge::Badge,
-    client::Client,
     composer,
     desktop::{Ask, Desktop},
     health::{Reason, Said},
@@ -61,7 +60,6 @@ const SAVED_WITHIN: Duration = Duration::from_secs(2);
 /// What stands behind the window, for the app's life.
 pub struct Studio {
     pub core: Core,
-    pub client: Client,
     pub desktop: Desktop,
     pub badge: Badge,
     pub tray: Tray,
@@ -91,7 +89,6 @@ static INPUTS: AtomicU64 = AtomicU64::new(0);
 /// Everything `Studio` starts with but its windows.
 pub struct Parts {
     pub core: Core,
-    pub client: Client,
     pub desktop: Desktop,
     pub tray: Tray,
     pub updates: Updates,
@@ -111,7 +108,6 @@ impl Studio {
             .detach();
         cx.set_global(Self {
             core: parts.core,
-            client: parts.client,
             desktop: parts.desktop,
             badge,
             tray: parts.tray,

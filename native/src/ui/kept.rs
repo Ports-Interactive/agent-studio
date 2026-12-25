@@ -93,21 +93,6 @@ pub fn kept_but_for(
     part.but_for(but_for.iter().copied()).into_any_element()
 }
 
-/// As `kept`, for a part of a page that scrolls: it is moved as it was drawn, at no more than the
-/// cost of its boxes and letters. All of it is drawn, out of sight too, so it holds no column of its
-/// own that makes only what is in sight (`long_column`), whose rows may each slide by themselves.
-pub fn sliding(
-    name: &'static str,
-    id: impl Into<ElementId>,
-    width: Pixels,
-    of: impl Hash,
-    draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    sliding_but_for(name, id, width, (made_of(of), &[]), draw, window, cx)
-}
-
 /// As `sliding`, though not drawn again as the entities of `of` change (`kept_but_for`).
 pub fn sliding_but_for(
     name: &'static str,

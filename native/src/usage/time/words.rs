@@ -55,42 +55,6 @@ pub fn makeup(makeup: &Makeup) -> String {
     parts.collect::<Vec<_>>().join(", ")
 }
 
-/// A moment of a reply as a timeline names it: `45s`, `12m`, `1h 5m` (`timeMark`).
-pub fn mark(ms: f64) -> String {
-    let seconds = round(ms / 1000.) as i64;
-    let (minutes, rest) = (seconds / 60, seconds % 60);
-    match (minutes, rest) {
-        (0, _) => format!("{seconds}s"),
-        (..60, 0) => format!("{minutes}m"),
-        (..60, _) => format!("{minutes}m {rest}s"),
-        _ if minutes % 60 == 0 => format!("{}h", minutes / 60),
-        _ => format!("{}h {}m", minutes / 60, minutes % 60),
-    }
-}
-
-/// Round steps of time, from a second to a day.
-const STEPS: [f64; 17] = [
-    1., 2., 5., 10., 15., 30., 60., 120., 300., 600., 900., 1800., 3600., 7200., 14_400., 43_200.,
-    86_400.,
-];
-
-/// Where a timeline of `total` milliseconds marks the time: at most six round moments
-/// (`timeTicks`).
-pub fn ticks(total: f64) -> Vec<f64> {
-    const MOST: f64 = 6.;
-    const DAY: f64 = 86_400.;
-    if total.is_nan() || total <= 0. {
-        return Vec::new();
-    }
-    let step = STEPS
-        .into_iter()
-        .find(|seconds| total / (seconds * 1000.) <= MOST);
-    let step = step.unwrap_or_else(|| (total / MOST / (DAY * 1000.)).ceil() * DAY) * 1000.;
-    // A mark too near the end has no room for its name.
-    let marks = (total * 0.93 / step).floor() as usize;
-    (0..=marks).map(|mark| mark as f64 * step).collect()
-}
-
 /// A line as a cell of a table holds it: a pipe would end the cell.
 fn cell(line: &str) -> String {
     let words: Vec<&str> = line.split_whitespace().collect();
@@ -269,24 +233,6 @@ pub fn markdown(report: &Report, title: &str, scope: &str, rows: usize) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_timeline_names_round_moments() {
-        assert_eq!(mark(45_000.), "45s");
-        assert_eq!(mark(720_000.), "12m");
-        assert_eq!(mark(725_000.), "12m 5s");
-        assert_eq!(mark(3_900_000.), "1h 5m");
-        assert_eq!(mark(7_200_000.), "2h");
-        assert_eq!(ticks(0.), Vec::<f64>::new());
-        assert_eq!(ticks(4000.), [0., 1000., 2000., 3000.]);
-        assert_eq!(
-            ticks(60_000.),
-            [0., 10_000., 20_000., 30_000., 40_000., 50_000.]
-        );
-        // A mark too near the end has no room for its name.
-        assert_eq!(ticks(61_000.), [0., 15_000., 30_000., 45_000.]);
-        assert!(ticks(86_400_000. * 40.).len() <= 7);
-    }
 
     #[test]
     fn code_in_a_cell_ends_neither_the_cell_nor_the_code() {

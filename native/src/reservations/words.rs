@@ -13,11 +13,6 @@ pub fn took(ms: Millis) -> String {
     format::reply_time(ms as f64)
 }
 
-/// How long something goes on that began at `at`, as a running reply counts it.
-pub fn since(at: Millis, now: Millis) -> String {
-    format::elapsed((now - at).max(0))
-}
-
 /// A share in percent: a tenth of one below ten.
 pub fn percent(value: f64) -> String {
     match value < 10. {

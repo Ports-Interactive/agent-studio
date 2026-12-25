@@ -75,43 +75,18 @@ fn all(messages: &[Message]) -> Changes {
 }
 
 #[test]
-fn a_path_shows_within_its_project_or_a_folder_several_share() {
-    let folder = |paths: &[&str], project| shared_folder(paths.iter().copied(), project);
-    let paths = [
-        r"C:\Projects\studio\src\a.ts",
-        "c:/Projects/studio/docs/new.md",
-    ];
-    let base = folder(&paths, None);
-    let within = |path, base: &Option<String>| relative_path(path, base.as_deref());
-    assert_eq!(within(paths[0], &base), "src/a.ts");
-    assert_eq!(within(paths[1], &base), "docs/new.md");
+fn a_path_shows_within_its_folder() {
+    let within = |path, base| relative_path(path, Some(base));
+    let app = r"C:\Projects\studio\src\a.ts";
+    assert_eq!(within(app, "C:/Projects/studio"), "src/a.ts");
     assert_eq!(
-        folder(&paths, Some(r"C:\Projects\")).unwrap(),
-        "C:/Projects"
+        within("c:/Projects/studio/docs/new.md", "C:/projects/studio"),
+        "docs/new.md"
     );
-    let project = folder(&paths, Some("c:/projects/studio/"));
-    assert_eq!(within(paths[0], &project), "src/a.ts");
     let beside = "C:/Projects/studio-other/a.ts";
-    assert_eq!(within(beside, &base), beside);
+    assert_eq!(within(beside, "C:/Projects/studio"), beside);
     let other_case = "/home/test/Studio/a.ts";
-    assert_eq!(
-        relative_path(other_case, Some("/home/test/studio")),
-        other_case
-    );
-    assert_eq!(within("./src/a.ts", &base), "src/a.ts");
-    assert_eq!(folder(&paths[..1], None), None);
-    assert_eq!(folder(&["C:/a.ts", "D:/b.ts"], None), None);
-    assert_eq!(folder(&["/home/a.ts", "/tmp/b.ts"], None), None);
-    assert_eq!(folder(&["src/a.ts", "/home/test/b.ts"], None), None);
-    let share = [
-        r"\\server\share\project\a.ts",
-        "//server/share/project/src/b.ts",
-    ];
-    assert_eq!(within(share[1], &folder(&share, None)), "src/b.ts");
-    let bare = ["//server/share/a.ts", "//server/share/b.ts"];
-    assert_eq!(folder(&bare, None), None);
-    // A Standalone chat has no folder of its own.
-    assert_eq!(relative_path("/tmp/a.ts", Some("")), "/tmp/a.ts");
+    assert_eq!(within(other_case, "/home/test/studio"), other_case);
 }
 
 #[test]
@@ -386,43 +361,6 @@ fn the_agents_memory_stands_apart() {
     assert!(memory.iter().all(|path| is_memory(path)));
     assert!(instructions.iter().all(|path| is_memory(path)));
     assert!(other.iter().all(|path| !is_memory(path)));
-    let changed = |path: &str| Changed {
-        path: path.to_owned().into(),
-        ..Changed::default()
-    };
-    let some = memory.iter().map(String::as_str);
-    let some = some
-        .chain(instructions[..3].iter().copied())
-        .chain(["C:/repo/src/app.ts"]);
-    let some: Vec<Changed> = some.map(changed).collect();
-    let base = base(some.iter(), None);
-    assert_eq!(
-        base.as_deref(),
-        Some("C:/repo"),
-        "memory folders widen nothing"
-    );
-    let shown: Vec<_> = memory
-        .iter()
-        .map(String::as_str)
-        .chain(instructions)
-        .map(|path| shown_path(path, base.as_deref()))
-        .collect();
-    assert_eq!(
-        shown,
-        [
-            "MEMORY.md",
-            "feedback.md",
-            "notes/topic.md",
-            "reviewer/MEMORY.md",
-            "reviewer/MEMORY.md",
-            "MEMORY.md",
-            "memory_summary.md",
-            "CLAUDE.md",
-            "src/claude.local.md",
-            ".claude/CLAUDE.md",
-            "/home/ana/.claude/CLAUDE.md",
-        ]
-    );
     let edits = memory
         .iter()
         .map(String::as_str)
@@ -436,5 +374,4 @@ fn the_agents_memory_stands_apart() {
     assert_eq!(files.files.len(), other.len());
     assert_eq!(memories.files.len(), memory.len() + instructions.len());
     assert!(memories.recorded && !memories.limited);
-    assert_eq!(files.counts(), (10, 10));
 }

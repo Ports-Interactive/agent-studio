@@ -10,8 +10,10 @@ use std::sync::Arc;
 
 pub(super) const CALLS: &[Entry] = entries![
     Reads background_work,
+    Acts stop_background_work,
     Reads pc_state,
     Reads pc_history,
+    Acts pc_run_now,
     Reads resource_usage,
     Reads pc_settings,
     Reads set_pc_settings,
@@ -32,6 +34,12 @@ pub(super) const CALLS: &[Entry] = entries![
 
 async fn background_work(app: App, _call: Call) -> Result<Answer, String> {
     json(Ok(app.state::<background_work::Registry>().snapshots()))
+}
+
+/// Ends one background command, Monitor or sub-agent of a chat, while its reply goes on.
+async fn stop_background_work(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, conversation_id: String, id: String);
+    json(background_work::stop(&app, &conversation_id, &id).await)
 }
 
 fn broker(app: &App) -> Option<Arc<reservations::Broker>> {
@@ -55,6 +63,17 @@ async fn pc_history(app: App, _call: Call) -> Result<Answer, String> {
         panics::spawn_blocking(move || broker.history())
             .await
             .map_err(|error| error.to_string()),
+    )
+}
+
+/// Has the build or run waiting in line at `id` start now, beside whatever runs.
+async fn pc_run_now(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, id: String);
+    let broker = broker(&app).ok_or("Reservations are not available here")?;
+    json(
+        panics::spawn_blocking(move || broker.run_now(&id))
+            .await
+            .map_err(|error| error.to_string())?,
     )
 }
 

@@ -5,11 +5,11 @@ use super::{actions, marks, state::lists, watch::watch};
 use crate::{
     format::{self, Millis},
     kit::{El, el, icon},
-    model::{HasModel, Message, Place, Row, Status, limits},
+    model::{HasModel, Message, Place, Row, Status, background::RunKind, limits},
     reservations::{self, MarkKind},
-    work, workflows,
+    usage, work, workflows,
 };
-use gpui_kit::{App, SharedString};
+use gpui_kit::{App, SharedString, Window};
 
 /// What a chat does now.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,12 +29,40 @@ pub enum State {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Light {
     pub state: Option<State>,
+    /// All of it, which hovering the light tells.
     pub why: SharedString,
+    /// The same in a few words, for a line that tells it.
+    pub brief: SharedString,
     /// A message of another chat waits in it.
     pub mail: bool,
 }
 
 impl Light {
+    fn new(state: Option<State>, why: impl Into<SharedString>, mail: bool) -> Self {
+        let why = why.into();
+        let brief = why.clone();
+        Self {
+            state,
+            why,
+            brief,
+            mail,
+        }
+    }
+
+    /// Of something that works, whatever it is.
+    pub fn works() -> Self {
+        Self::new(Some(State::Works), "Working", false)
+    }
+
+    fn in_short(self, brief: impl Into<SharedString>) -> Self {
+        let brief = brief.into();
+        Self { brief, ..self }
+    }
+
+    pub fn waits(&self) -> bool {
+        matches!(self.state, Some(State::Waits(_)))
+    }
+
     /// Whether it needs its user now.
     pub fn needs(&self) -> bool {
         matches!(self.state, Some(State::Asks | State::Failed))
@@ -66,19 +94,44 @@ fn left(until: Millis, now: Millis, whole: Millis) -> f32 {
 
 const FIVE_HOURS: Millis = 5 * 60 * 60 * 1000;
 
+/// The limit that stopped a chat, and until when where that is known.
+fn limited(row: &Row, now: Millis) -> String {
+    let until = limits::limited_until(row).filter(|until| *until > now);
+    let back = until.map(|until| format!(", back {}", usage::at(until, now)));
+    format!("{}{}", limits::called(row), back.unwrap_or_default())
+}
+
+/// What the one Monitor of `chat` watches, as its agent called it.
+fn watched(chat: &str, cx: &App) -> Option<SharedString> {
+    let runs = &cx.model().background.read(cx).of(chat)?.runs;
+    let mut watches = runs.iter().filter(|run| run.kind == RunKind::Monitor);
+    let first = watches.next()?;
+    watches.next().is_none().then(|| first.label.clone())
+}
+
+/// What a chat does, in a few words: what it waits for, what its reply does now, or what its light is for.
+/// Nothing while all is quiet there. The view that asks is drawn again as it goes on to something else.
+pub fn says(
+    id: &SharedString,
+    light: &Light,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<SharedString> {
+    let does = match light.waits() {
+        true => None,
+        false => work::doing_now(id, window, cx),
+    };
+    does.or_else(|| Some(light.brief.clone()).filter(|says| !says.is_empty()))
+}
+
 /// The light of the chat `id`: of a comparison, that of the run that speaks for it.
 pub fn of(id: &SharedString, cx: &mut App) -> Light {
     let board = lists(cx).update(cx, |lists, cx| lists.board(cx));
     let watch = watch(cx);
     let model = cx.model().clone();
     let workspace = model.workspace.read(cx);
-    let quiet = Light {
-        state: None,
-        why: SharedString::default(),
-        mail: false,
-    };
     let Some(row) = workspace.row(id).cloned() else {
-        return quiet;
+        return Light::new(None, "", false);
     };
     let now = cx.now();
     let board = board.borrow();
@@ -93,11 +146,7 @@ pub fn of(id: &SharedString, cx: &mut App) -> Light {
     let mail = board.mail.get(id).is_some_and(|mail| !mail.is_empty());
     drop(board);
     let unread = watch.read(cx).is_unread(id);
-    let lit = |state: State, why: String| Light {
-        state: Some(state),
-        why: why.into(),
-        mail,
-    };
+    let lit = |state: State, why: String| Light::new(Some(state), why, mail);
     let reply = voice.running();
     if reply.is_some_and(Message::awaits_answer) {
         return lit(State::Asks, "Waits for you".into());
@@ -105,7 +154,8 @@ pub fn of(id: &SharedString, cx: &mut App) -> Light {
     if reply.is_none() && limits::at_limit(&voice, now) {
         let until = limits::limited_until(&voice).unwrap_or(now);
         let why = limits::notes(&voice, now).join(", ");
-        return lit(State::Waits(left(until, now, FIVE_HOURS)), why);
+        let light = lit(State::Waits(left(until, now, FIVE_HOURS)), why);
+        return light.in_short(limited(&voice, now));
     }
     let names: Vec<&str> = runs.iter().map(AsRef::as_ref).collect();
     let marks = reservations::marks(&names, cx);
@@ -114,7 +164,8 @@ pub fn of(id: &SharedString, cx: &mut App) -> Light {
     };
     let waits = marks.iter().find(waits);
     if let Some(waits) = waits {
-        return lit(State::Waits(0.5), waits.title.to_string());
+        let brief = waits.title.split(": ").next().unwrap_or_default().to_owned();
+        return lit(State::Waits(0.5), waits.title.to_string()).in_short(brief);
     }
     if let Some(reply) = reply {
         if let Some((until, next)) = reply.rests() {
@@ -140,24 +191,30 @@ pub fn of(id: &SharedString, cx: &mut App) -> Light {
             1 => "A monitor watches".to_owned(),
             several => format!("{several} monitors watch"),
         };
-        return lit(State::Waits(0.), why);
+        let watched = runs.iter().filter_map(|run| watched(run, cx)).next();
+        let light = lit(State::Waits(0.), why);
+        return match watched.filter(|_| watches == 1) {
+            Some(watched) => light.in_short(watched),
+            None => light,
+        };
     }
     if let Some(mark) = marks.first() {
         return lit(State::Works, mark.title.to_string());
     }
     if unread {
-        let failed = voice.last().is_some_and(|last| last.status == Status::Error);
-        return match failed {
-            true => lit(State::Failed, "Failed".into()),
-            false => lit(State::Done, "New reply".into()),
+        let failed = voice.last().filter(|last| last.status == Status::Error);
+        let Some(failed) = failed else {
+            return lit(State::Done, "New reply".into());
+        };
+        let error = failed.error.as_deref().and_then(work::first_line);
+        let light = lit(State::Failed, "Failed".into());
+        return match error {
+            Some(error) => light.in_short(error),
+            None => light,
         };
     }
     let snoozed = actions::snoozed(id, cx).is_some();
-    Light {
-        state: None,
-        why: if snoozed { "Snoozed".into() } else { SharedString::default() },
-        mail,
-    }
+    Light::new(None, if snoozed { "Snoozed" } else { "" }, mail)
 }
 
 /// The light of the workflow or run `id`.
@@ -171,11 +228,7 @@ pub fn of_flow(id: &str, cx: &App) -> Light {
         Some(_) => (Some(State::Works), "Running"),
         None => (None, ""),
     };
-    Light {
-        state,
-        why: why.into(),
-        mail: false,
-    }
+    Light::new(state, why, false)
 }
 
 /// The chats of Active in the order the list has them, whatever is folded there.

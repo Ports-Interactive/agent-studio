@@ -1,26 +1,41 @@
 //! How the relay joins this computer with the user's others: setting it up or leaving it, how the last
-//! sync went, and the computers it reaches.
-use super::{pair::PairDialog, standing::Standing};
+//! sync went, and the computers, phones and browsers it reaches.
+use super::{
+    devices::{self, Devices, last_here},
+    pair::PairDialog,
+    standing::Standing,
+};
 use crate::{
     format::{self, Look},
     kit::{self, El, danger, el, go, icon, opt, soft},
     model::{HasModel, Link, fleet},
+    settings::looks_again,
 };
-use gpui_kit::{App, AsyncApp, Context, IntoElement, Render, SharedString, Window};
+use gpui_kit::{App, AsyncApp, Context, IntoElement, Render, SharedString, Task, Window};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::time::Duration;
 
 /// What the sync says of settings that were changed on both sides (`FLEET_CONFLICT` in the core).
 const CONFLICT: &str = "changed on both devices";
 
+/// How often the page asks again who is signed in.
+const AGAIN: Duration = Duration::from_secs(60);
+
 pub struct Sync {
     busy: bool,
     error: Option<SharedString>,
+    /// The phones and browsers signed in, once the relay told of them.
+    devices: Option<Devices>,
+    _looks: Task<()>,
 }
 
-/// How the last sync went.
-fn synced(link: &Link, computers: usize) -> String {
-    let joined = kit::many(computers, "computer", "computers");
+/// How the last sync went between so many computers and `others`, the phones and browsers.
+fn synced(link: &Link, computers: usize, others: usize) -> String {
+    let joined = match others {
+        0 => kit::many(computers, "computer", "computers"),
+        others => kit::many(computers + others, "device", "devices"),
+    };
     match (link.is_paired(), link.left, link.synced_at) {
         (false, ..) => "Only on this computer".into(),
         (_, 0, Some(at)) => format!("{joined}, last at {}", format::time(at, Look::Time24)),
@@ -86,14 +101,46 @@ async fn take_settings(cx: &mut AsyncApp) -> Result<(), String> {
 }
 
 impl Sync {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let model = cx.model().clone();
-        cx.observe(&model.link, |_, _, cx| cx.notify()).detach();
+        let mut paired = model.link.read(cx).is_paired();
+        cx.observe(&model.link, move |own, link, cx| {
+            let was = std::mem::replace(&mut paired, link.read(cx).is_paired());
+            if paired != was {
+                own.look(cx);
+            }
+            cx.notify();
+        })
+        .detach();
         cx.observe(&model.accounts, |_, _, cx| cx.notify()).detach();
-        Self {
+        let looks = looks_again(AGAIN, Self::look, window, cx);
+        let mut own = Self {
             busy: false,
             error: None,
+            devices: None,
+            _looks: looks,
+        };
+        own.look(cx);
+        own
+    }
+
+    /// Asks the relay who is signed in. Until it answers, or where it knows nothing of them, only the
+    /// computers show.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        if !cx.model().link.read(cx).is_paired() {
+            self.devices = None;
+            return;
         }
+        let read = devices::read(&cx.model().client);
+        cx.spawn(async move |own, cx| {
+            if let Ok(devices) = read.await {
+                let _ = own.update(cx, |own, cx| {
+                    own.devices = devices;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// Runs one thing asked for here at a time, and says why it failed.
@@ -161,6 +208,19 @@ impl Sync {
             });
         lines.collect()
     }
+
+    /// The phones and browsers signed in to it, the one last here first.
+    fn others(&self, cx: &App) -> Vec<El> {
+        let now = cx.now();
+        let devices = self.devices.iter().flat_map(|own| &own.devices);
+        let lines = devices.map(|device| {
+            el("div.line")
+                .child(device.icon())
+                .child(el("span.name").child(el("span").child(device.name.clone())))
+                .child(el("small").child(last_here(device.seen, now)))
+        });
+        lines.collect()
+    }
 }
 
 impl Render for Sync {
@@ -168,10 +228,13 @@ impl Render for Sync {
         let link = cx.model().link.read(cx);
         let (paired, error) = (link.is_paired(), link.error.clone());
         let notice = link.notice.clone().filter(|_| paired);
-        let computers = Self::computers(cx);
+        let mut all = Self::computers(cx);
+        let others = self.others(cx);
+        let counts = (all.len(), others.len());
+        all.extend(others);
         let stands = match (&error, paired) {
             (Some(_), _) => "Looks for the relay again".to_owned(),
-            _ => synced(link, computers.len()),
+            _ => synced(link, counts.0, counts.1),
         };
         let conflicts = error.as_ref().is_some_and(|error| error.contains(CONFLICT));
         let sets_up = || {
@@ -212,6 +275,6 @@ impl Render for Sync {
             .children(take)
             .children(self.error.clone().map(danger))
             .children(notice.map(|notice| el("p.none").child(notice)))
-            .children(paired.then_some(computers).into_iter().flatten())
+            .children(paired.then_some(all).into_iter().flatten())
     }
 }

@@ -110,11 +110,7 @@ impl Peeks {
         let row = model.workspace.read(cx).row(chat)?.clone();
         let light = lights::of(chat, cx);
         let used = used(&row, &row, cx);
-        let does = crate::work::doing_now(chat, window, cx);
-        let does = does.unwrap_or_else(|| match light.why.is_empty() {
-            true => "Quiet".into(),
-            false => light.why.clone(),
-        });
+        let does = lights::says(chat, &light, window, cx).unwrap_or("Quiet".into());
         let since = row.running().and_then(|reply| crate::format::parse(&reply.created_at));
         let since = since.map(|began| time((cx.clock() - began) as f64 / 1000.));
         let now = el("p.peek-now")

@@ -81,15 +81,24 @@ impl Staged {
     #[cfg(feature = "pictures")]
     pub fn answers_for_others(&self) {
         let stage = self.clone();
-        self.answers("ask_computer", move |asked| {
-            let method = asked["method"].as_str();
-            let known = {
-                let stage = stage.lock();
-                let mut all = stage.answers.iter();
-                all.find(|(name, _)| crate::client::asked_as(name) == method)
-                    .map(|(_, answer)| answer.clone())
-            };
-            known.ok_or("That computer does not answer it.")?(&asked["args"])
+        self.answers_in_time("ask_computer", move |asked| {
+            let method = asked["method"].as_str().filter(|method| !method.is_empty());
+            let is_it = |name: &str| method.is_some() && crate::client::asked_as(name) == method;
+            let stage = stage.lock();
+            let known = stage.answers.iter().find(|(name, _)| is_it(name));
+            let known = known.map(|(_, answer)| answer.clone());
+            let timely = stage.in_time.iter().find(|(name, _)| is_it(name));
+            let timely = timely.map(|(_, answer)| answer.clone());
+            drop(stage);
+            let args = &asked["args"];
+            match (timely, known) {
+                (Some(answer), _) => answer(args),
+                (None, Some(answer)) => futures::future::ready(answer(args)).boxed(),
+                (None, None) => {
+                    let refused = Err("That computer does not answer it.".to_owned());
+                    futures::future::ready(refused).boxed()
+                }
+            }
         });
     }
 

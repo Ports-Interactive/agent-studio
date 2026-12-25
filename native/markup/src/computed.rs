@@ -98,6 +98,9 @@ pub struct Letters {
     pub fixed_stroke: bool,
     pub round_cap: bool,
     pub round_join: bool,
+    /// How many times as large they are drawn as they were set in their lines, as by a transform
+    /// (`--magnified`): what is rounded there goes by the size before that.
+    pub drawn: f32,
 }
 
 /// What a part of a drawing is painted with.
@@ -350,6 +353,7 @@ impl Setting<'_> {
             fixed_stroke: false,
             round_cap: false,
             round_join: false,
+            drawn: 1.,
         }
     }
 }
@@ -365,6 +369,7 @@ pub fn compute(said: &[&Declaration], around: Option<&Computed>, setting: &Setti
             What::Own(name) => own.push((name, declaration.value.clone())),
         }
     }
+    let magnified = own.iter().any(|(name, _): &(Name, _)| name.text() == "--magnified");
     let own = match (own.is_empty(), around) {
         (true, Some(around)) => around.own.clone(),
         (_, around) => {
@@ -392,7 +397,10 @@ pub fn compute(said: &[&Declaration], around: Option<&Computed>, setting: &Setti
         .and_then(|zoom| value::number(&zoom))
         .unwrap_or(1.);
     let zoom = around.map_or(1., |around| around.zoom) * nearer;
-    let letters = letters(&of, around, setting, [nearer, zoom]);
+    let mut letters = letters(&of, around, setting, [nearer, zoom]);
+    if magnified {
+        letters.drawn = zoom;
+    }
     let zero = letters.size * 0.6;
     let mut units = Units {
         em: letters.size,
@@ -444,7 +452,7 @@ pub fn compute(said: &[&Declaration], around: Option<&Computed>, setting: &Setti
         cover: None,
         zoom,
     };
-    computed.lay_out(&of, units, setting);
+    computed.lay_out(&of, units, setting, around);
     computed.look(&of, units, around);
     computed.move_(&of, units);
     computed
@@ -763,7 +771,16 @@ impl Computed {
         self.ellipsis || self.lines.is_some()
     }
 
-    fn lay_out(&mut self, of: Said, units: Units, setting: &Setting) {
+    /// Whether it is a grid of one column whose rows are as high as what is in them.
+    fn has_rows_of_their_own(&self) -> bool {
+        let Some(grid) = &self.style.grid_layout else {
+            return false;
+        };
+        let one = matches!(&grid.columns[..], [] | [GridTracks::One(_)]);
+        one && grid.rows.is_empty() && grid.auto_rows.is_empty() && grid.flow == GridFlow::Row
+    }
+
+    fn lay_out(&mut self, of: Said, units: Units, setting: &Setting, around: Option<&Computed>) {
         use Property::*;
         let length = |property: Property| of(property).and_then(|text| value::length(&text, units));
         let style = &mut self.style;
@@ -848,6 +865,14 @@ impl Computed {
             let auto = matches!(size, None | Some(Length::Auto));
             if wide && auto && setting.shrinks && !self.absolute {
                 own = Some(Calc::FitContent);
+            }
+            // A row of a grid is as high as what is in it, though that would be cut were it lower. GPUI
+            // has such a one take no room, as if the grid had to be as low as it can be.
+            if !wide && auto && least.is_none() && !self.absolute {
+                let cut = of(OverflowY).is_some_and(|text| matches!(&*text, "hidden" | "clip"));
+                if cut && around.is_some_and(Computed::has_rows_of_their_own) {
+                    own = Some(Calc::MaxContent);
+                }
             }
             // What a least or a most may not be by what is in it.
             let of_length = |calc: Option<Calc>| {

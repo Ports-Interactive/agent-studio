@@ -3,15 +3,15 @@
 use super::Editor;
 use crate::{
     kit::{
-        Child, Choice, El, area, cancel, danger, dialog, el, field, go, icon, open_dialog, opt, pick,
-        shut_dialog, switch, tabs,
+        Child, Choice, El, area, cancel, danger, dialog, el, field, go, icon, open_dialog, opt,
+        pick, shut_dialog, switch, tabs,
     },
     model::HasModel,
     sidebar,
     workflows::{
         beside::driver_fields,
         changes::StartRun,
-        convertible, convert, going,
+        convert, convertible, going,
         graph::values,
         preferences,
         presets::Preset,
@@ -98,7 +98,11 @@ impl Ends {
             true => flows.command(&id, CommandKind::Stop, None, None, cx),
             false => flows.remove(&id, cx),
         });
-        let chats = if self.with_chats { self.chats() } else { Vec::new() };
+        let chats = if self.with_chats {
+            self.chats()
+        } else {
+            Vec::new()
+        };
         let workflow = self.workflow.clone();
         cx.spawn(async move |dialog, cx| {
             if let Err(error) = done.await {
@@ -128,16 +132,26 @@ impl Ends {
 impl Render for Ends {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (title, text, yes) = match &self.doomed {
-            Doomed::Stops => ("Stop this run?".to_owned(), "Replies it runs stop too.", "Stop"),
-            Doomed::Run { .. } if self.workflow.is_none() => {
-                (format!("Delete “{}”?", self.title), "What it did goes with it.", "Delete")
-            }
-            Doomed::Run { .. } => {
-                ("Delete this run?".to_owned(), "What it did goes with it.", "Delete")
-            }
-            Doomed::Workflow { .. } => {
-                (format!("Delete “{}”?", self.title), "Its runs and their chats stay.", "Delete")
-            }
+            Doomed::Stops => (
+                "Stop this run?".to_owned(),
+                "Replies it runs stop too.",
+                "Stop",
+            ),
+            Doomed::Run { .. } if self.workflow.is_none() => (
+                format!("Delete “{}”?", self.title),
+                "What it did goes with it.",
+                "Delete",
+            ),
+            Doomed::Run { .. } => (
+                "Delete this run?".to_owned(),
+                "What it did goes with it.",
+                "Delete",
+            ),
+            Doomed::Workflow { .. } => (
+                format!("Delete “{}”?", self.title),
+                "Its runs and their chats stay.",
+                "Delete",
+            ),
         };
         let chats = self.chats().len();
         let also = match &self.doomed {
@@ -205,7 +219,11 @@ struct Starts {
 }
 
 fn starts(definition: &Definition) -> impl Iterator<Item = &Node> {
-    definition.graph.nodes.iter().filter(|node| node.kind == "start")
+    definition
+        .graph
+        .nodes
+        .iter()
+        .filter(|node| node.kind == "start")
 }
 
 fn inputs_of(node: &Node) -> Vec<Input> {
@@ -228,7 +246,8 @@ pub fn run(editor: &Entity<Editor>, window: &mut Window, cx: &mut App) {
     let asks = first(&definition).is_some_and(|node| !inputs_of(node).is_empty());
     let several = starts(&definition)
         .filter(|node| trigger_of(node) == TriggerKind::Manual)
-        .count() > 1;
+        .count()
+        > 1;
     if !asks && !several {
         let started = editor.update(cx, |editor, cx| editor.start(StartRun::default(), cx));
         cx.spawn(async move |cx| {
@@ -242,7 +261,9 @@ pub fn run(editor: &Entity<Editor>, window: &mut Window, cx: &mut App) {
     let editor = editor.clone();
     let view = cx.new(|cx| {
         let driver = editor.read(cx).driver(cx);
-        let trigger = first(&definition).map(|node| node.id.clone()).unwrap_or_default();
+        let trigger = first(&definition)
+            .map(|node| node.id.clone())
+            .unwrap_or_default();
         let mut own = Starts {
             editor,
             definition,
@@ -341,7 +362,10 @@ impl Starts {
             Written::Lines(state) => area(state, label.clone(), 3),
         };
         let name = SharedString::from(input.name.clone());
-        el("label.f").key(name).child(el("span").child(label)).child(own)
+        el("label.f")
+            .key(name)
+            .child(el("span").child(label))
+            .child(own)
     }
 }
 
@@ -357,15 +381,22 @@ impl Render for Starts {
             .collect();
         let own = this.clone();
         let at = (list.len() > 1).then(|| {
-            let picks = pick("Start at", self.trigger.clone(), list, move |id, window, cx| {
-                own.update(cx, |own, cx| {
-                    own.trigger = id;
-                    own.ask(window, cx);
-                });
-            });
+            let picks = pick(
+                "Start at",
+                self.trigger.clone(),
+                list,
+                move |id, window, cx| {
+                    own.update(cx, |own, cx| {
+                        own.trigger = id;
+                        own.ask(window, cx);
+                    });
+                },
+            );
             opt("Starts at", None, vec![picks.draw().into()]).key("at")
         });
-        let fields: Vec<El> = (0..self.fields.len()).map(|at| self.question(at, cx)).collect();
+        let fields: Vec<El> = (0..self.fields.len())
+            .map(|at| self.question(at, cx))
+            .collect();
         let own = this.clone();
         let places = driver_fields(&self.driver, cx, move |to, cx| {
             own.update(cx, |own, cx| {
@@ -423,9 +454,9 @@ pub fn make(chat: Option<SharedString>, window: &mut Window, cx: &mut App) {
         Some(Some(can)) if !can.busy => can.dynamic,
         Some(_) => return,
     };
-    let title = chat.as_ref().and_then(|chat| {
-        Some(cx.model().workspace.read(cx).row(chat)?.title.clone())
-    });
+    let title = chat
+        .as_ref()
+        .and_then(|chat| Some(cx.model().workspace.read(cx).row(chat)?.title.clone()));
     let dynamic = chat.is_none() && preferences::starts_dynamic(cx);
     let view = cx.new(|cx| {
         let name = cx.new(|cx| {
@@ -497,17 +528,19 @@ impl Render for Making {
         let enters = this.clone();
         let (own, focus): (Child, _) = match self.chat {
             Some(_) => {
-                let own = field(&self.name, label).on_key_down(
-                    move |event: &KeyDownEvent, _, cx| {
+                let own =
+                    field(&self.name, label).on_key_down(move |event: &KeyDownEvent, _, cx| {
                         if event.keystroke.key == "enter" {
                             cx.stop_propagation();
                             enters.update(cx, |own, cx| own.make(cx));
                         }
-                    },
-                );
+                    });
                 (own.into(), self.name.focus_handle(cx))
             }
-            None => (area(&self.text, label, 3).into(), self.text.focus_handle(cx)),
+            None => (
+                area(&self.text, label, 3).into(),
+                self.text.focus_handle(cx),
+            ),
         };
         // One that is ready is made at once.
         let ready = (self.chat.is_none() && !self.dynamic).then(|| {
@@ -521,7 +554,9 @@ impl Render for Making {
                         going::start_preset(preset, cx).detach();
                     })
             });
-            el("div.w-ready").child(el("small").child("Ready made")).children(ready)
+            el("div.w-ready")
+                .child(el("small").child("Ready made"))
+                .children(ready)
         });
         let title = match self.chat {
             Some(_) => "Make a workflow of this chat",

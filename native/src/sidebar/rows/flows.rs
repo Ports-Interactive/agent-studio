@@ -50,7 +50,7 @@ pub(super) fn open_run(id: &SharedString, cx: &mut App) {
     workflows::open(id, cx);
 }
 
-/// What a workflow does now, or when it ran last.
+/// What a workflow does now, or when it ran last and when it starts next.
 fn why(listed: &workflows::Listed, run: Option<&workflows::Listed>, cx: &App) -> SharedString {
     match run {
         Some(run) if run.asks => return "Waits for you".into(),
@@ -59,19 +59,21 @@ fn why(listed: &workflows::Listed, run: Option<&workflows::Listed>, cx: &App) ->
         Some(_) => return "Running".into(),
         None => {}
     }
+    let next = workflows::next_start(&listed.id, cx).map(|next| format!(", next {next}"));
+    let next = next.unwrap_or_default();
     let runs = workflows::all_runs(cx);
     let own = runs.iter().filter(|run| run.definition.as_ref() == Some(&listed.id));
     let Some(last) = own.max_by_key(|run| run.began) else {
-        return "Never ran".into();
+        return format!("Never ran{next}").into();
     };
     let now = cx.now();
-    let Some(at) = last.ended.or(last.began) else {
+    let Some(at) = last.began.or(last.ended) else {
         return "Ran".into();
     };
     let clock = format::time(at, format::Look::Time);
     match format::start_of_day(at) == format::start_of_day(now) {
-        true => format!("Ran {clock}"),
-        false => format!("Ran {} {clock}", format::day(at, now)),
+        true => format!("Ran {clock}{next}"),
+        false => format!("Ran {} {clock}{next}", format::day(at, now)),
     }
     .into()
 }

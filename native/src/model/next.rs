@@ -126,9 +126,8 @@ pub fn settings_for(
         Provider::Gemini if !model.is_empty() => "medium",
         _ => "",
     };
-    let connections = &preferences.connection_by_provider;
     ChatSettings {
-        connection_id: connections.get(provider.id()).cloned(),
+        connection_id: preferences.starts_on(provider).cloned(),
         provider,
         reasoning: reasoning.cloned().unwrap_or_else(|| usual.into()),
         model,
@@ -381,7 +380,7 @@ impl Next {
     }
 
     /// The account of `provider` a chat at `location` starts on (`preferredConnection`): `account`
-    /// where it is connected there, else the one last chosen, else the CLI's own.
+    /// where it is connected there, else the one new chats start on, else the CLI's own.
     fn preferred(
         &self,
         provider: Provider,
@@ -391,8 +390,7 @@ impl Next {
     ) -> Option<SharedString> {
         let index = self.workspace.read(cx).settings();
         let candidates = index.fleet.connections_at(location, Some(provider));
-        let remembered = &index.preferences.connection_by_provider;
-        let remembered = remembered.get(provider.id());
+        let remembered = index.preferences.starts_on(provider);
         let accounts = self.accounts.read(cx);
         let installed = |id: &str| {
             let status = accounts.status(id, cx);
@@ -722,6 +720,24 @@ impl Next {
         }
         let open = self.open.clone();
         self.change_scratch(&open, |scratch| scratch.balanced = follows, cx);
+    }
+
+    /// Settings changed the account new chats start on: the new chat behind it takes that at once, unless
+    /// something was written in it, whose account stays.
+    pub fn follow_account(&mut self, cx: &mut Context<Self>) {
+        if *self.nav.read(cx).behind() != Place::NewChat {
+            return;
+        }
+        let open = self.scratch().filter(|scratch| !scratch.filled).cloned();
+        let Some((open, location)) = open.and_then(|open| Some((open.clone(), open.location?))) else {
+            return;
+        };
+        let connection = self.preferred(open.settings.provider, &location, None, cx);
+        let change = |scratch: &mut Scratch| {
+            scratch.balanced = false;
+            scratch.settings.connection_id = connection;
+        };
+        self.change_scratch(&open.id, change, cx);
     }
 
     /// Settings changed the size new chats of `provider` compact at from `before` to `now`: those not

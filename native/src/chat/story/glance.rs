@@ -170,6 +170,26 @@ pub fn mark(lane: &Lane, message: &Message, agent: &Agent, cx: &App) -> ModelMar
     ModelMark::of(provider, &model)
 }
 
+/// How much of a thought is looked at, from its end.
+const THOUGHT: usize = 1500;
+
+/// The end of what it thinks, as far as it has come.
+pub fn thought(text: &str) -> El {
+    el("div.look-think").child(ending(text).to_owned())
+}
+
+/// The last paragraphs of a long text, so that no line of them is set anew as more is written.
+fn ending(text: &str) -> &str {
+    let Some(from) = text.len().checked_sub(THOUGHT) else {
+        return text;
+    };
+    let before = text.floor_char_boundary(from);
+    let begins = text[..before].rfind('\n').map(|at| at + 1);
+    // One long line is cut anew once in a while.
+    let begins = begins.unwrap_or_else(|| text.floor_char_boundary(from / THOUGHT * THOUGHT));
+    &text[begins..]
+}
+
 /// The first of the steps that show: the one before the one it is at.
 fn first(steps: &[Step]) -> usize {
     let now = steps.iter().position(|step| step.status == StepStatus::Running);
@@ -193,6 +213,17 @@ pub fn plan(steps: &[Step]) -> Option<El> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_end_of_a_long_thought_shows() {
+        assert_eq!(ending("Two tests fail."), "Two tests fail.");
+        let long = format!("First.\n{}\nThen this.", "a".repeat(THOUGHT));
+        assert_eq!(ending(&long).len(), THOUGHT + 11);
+        // It begins at the same place while more of it is written.
+        let one = "é".repeat(THOUGHT);
+        let more = format!("{one}é");
+        assert_eq!(one.len() - ending(&one).len(), more.len() - ending(&more).len());
+    }
 
     #[test]
     fn the_steps_around_the_one_it_is_at_show() {

@@ -189,5 +189,9 @@ export const outside = (world, now, id, { connection, location, on }) => ({
       updatedAt: iso(now - [1, 2, 24, 26, 70, 72, 122][index] * HOUR), connectionId: connection(own.a, on(own)), location: location(own.p) ?? { computerId: id('pc'), environmentId: id('win'), path: '' },
     })),
   },
-  relay_request: { status: 200, body: { role: 'admin', workspaceId: 'space 0', workspaces: world.SPACES.map((own, index) => ({ id: `space ${index}`, name: own.name, role: own.role === 'Administrator' ? 'admin' : 'member', enabled: own.on })) } },
+  // Its phone and a laptop's browser, and the workspaces, by what it is asked for.
+  relay_request: { $by: 'path', 'v1/devices': { status: 200, body: { alerts: true, devices: [
+    { id: 'phone', kind: 'phone', name: 'iPhone', seen: now - 2 * 60_000, alerts: true },
+    { id: 'laptop', kind: 'computer', name: 'Browser on macOS', seen: now - 26 * HOUR, alerts: false },
+  ] } }, 'v1/workspace-admin': { status: 200, body: { role: 'admin', workspaceId: 'space 0', workspaces: world.SPACES.map((own, index) => ({ id: `space ${index}`, name: own.name, role: own.role === 'Administrator' ? 'admin' : 'member', enabled: own.on })) } } },
 });

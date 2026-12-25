@@ -1,6 +1,7 @@
 [package]
 name = "agent-studio-markup"
-version = "2.0.1"
+# Never published, and no part of a release's versions.
+version = "0.0.0"
 description = "Elements styled by a stylesheet, for Agent Studio's native window"
 authors = ["Vinicius Portela <vinicius.portela.stm@gmail.com>"]
 edition = "2024"

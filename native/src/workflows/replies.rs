@@ -64,7 +64,8 @@ pub fn replies(cx: &mut App) -> Entity<Replies> {
 
 /// A number that changes as more of them comes.
 pub fn came(cx: &App) -> u64 {
-    cx.try_global::<Shared>().map_or(0, |shared| shared.0.read(cx).came)
+    cx.try_global::<Shared>()
+        .map_or(0, |shared| shared.0.read(cx).came)
 }
 
 /// What `part` of the chat `chat` says. One the window does not hold is asked for, and read once
@@ -135,8 +136,9 @@ impl Replies {
         if chat.reading == Reading::Reading {
             return;
         }
-        let (own, others): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut self.waiting).into_iter().partition(|(id, _)| *id == chat.id);
+        let (own, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting)
+            .into_iter()
+            .partition(|(id, _)| *id == chat.id);
         self.waiting = others;
         for (id, part) in own {
             let said = Said {

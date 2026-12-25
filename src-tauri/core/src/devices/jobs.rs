@@ -711,6 +711,17 @@ async fn answer(app: &App, request: &Arc<Request>, asked: Asked) -> Result<Value
             let release: Release = read(args)?;
             written(requests::release(app, &release.conversation_id, release.closed).await?)
         }
+        "stopWork" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Stop {
+                conversation_id: String,
+                id: String,
+            }
+            let stop: Stop = read(args)?;
+            let work = crate::background_work::stop(app, &stop.conversation_id, &stop.id);
+            written(work.await?)
+        }
         "screens" => {
             let at: At<screens::Request> = read(args)?;
             screens::manage_screen(app.clone(), at.request).await

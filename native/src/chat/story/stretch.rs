@@ -1,18 +1,20 @@
 //! The work of a reply under the steps of its plan. What is done folds: by its reader's press, or while
 //! the reply runs by what has gone out of sight.
 use super::{
+    came::score,
     cards::Cards,
     entry::{Shows, card, entry},
     fold,
     items::{self, Item, Stretch, What, chapters, summed, words},
-    prose,
+    live, prose,
     step::sign,
     tree::{Node, leaf},
 };
 use crate::{
     chat::{answer, parts::Part},
     kit::{el, icon, time},
-    look::HasLook,
+    look::{HasLook, arranged::Work},
+    model::Tool,
     ui::made_of,
     work::{lane::Lane, timeline::tool_at},
 };
@@ -32,7 +34,7 @@ pub fn stretches(lane: &Rc<Lane>, part: &Part, cx: &App) -> Vec<Stretch> {
     };
     let shows = own.chat.work;
     let items = items::items(message, part, shows, own.chat.thoughts);
-    let chapters = match shows == crate::look::arranged::Work::Read {
+    let chapters = match shows == Work::Read {
         true => chapters(message),
         false => Vec::new(),
     };
@@ -65,7 +67,10 @@ pub fn entries(
     let gone: Vec<Item> = gone.into_iter().map(|(_, item)| item).collect();
     let over = head.as_ref().is_some_and(|head| head.to.is_some());
     let all = over && kept.is_empty() && !gone.is_empty();
-    let sum = lane.message(cx).map(|message| summed(message, &calls(&gone)));
+    let sum = lane.message(cx).map(|message| {
+        let failed = |tool: &Tool| Some(score(lane, message, tool, cx)?.failed);
+        summed(message, &calls(&gone), failed)
+    });
     let sum = SharedString::from(sum.unwrap_or_default());
     let name = fold::name(&key);
     let mut leaves: Vec<Node> = Vec::new();
@@ -152,14 +157,60 @@ pub fn entries(
             leaves.extend(own);
             continue;
         }
+        if let What::Group(calls) = &item.what {
+            leaves.extend(grouped(lane, item, calls, cards, cx));
+            continue;
+        }
         let going = goes_on(lane, item, cx);
         leaves.push(entry(lane, item, Shows { free: false, going }, cx).into());
-        if let What::Group(calls) = &item.what {
-            let made = calls.iter().filter_map(|call| card_of(lane, *call, cards, cx));
-            leaves.extend(made.flatten());
-        }
     }
     leaves
+}
+
+/// The steps of the entry `item`, summed up in a line: what made a card has that in its place, and those
+/// after it are summed up by themselves. The one it is at is told below them all.
+fn grouped(
+    lane: &Rc<Lane>,
+    item: &Item,
+    calls: &[usize],
+    cards: &mut Cards,
+    cx: &mut App,
+) -> Vec<Node> {
+    let hidden = cx.own().chat.work == Work::Line;
+    let now = live::told(lane, cx);
+    let mut nodes: Vec<Node> = Vec::new();
+    let mut runs: Vec<usize> = Vec::new();
+    let shows = Shows { free: false, going: false };
+    let sum = |runs: &mut Vec<usize>, nodes: &mut Vec<Node>, cx: &mut App| {
+        let Some(first) = runs.first().copied() else { return };
+        if hidden {
+            return runs.clear();
+        }
+        let begins = calls.first() == Some(&first);
+        let key = match lane.message(cx).and_then(|message| tool_at(message, first)) {
+            Some(tool) if !begins => format!("call:{}", tool.id).into(),
+            _ => item.key.clone(),
+        };
+        let own = Item {
+            key,
+            stamp: made_of((item.stamp, runs.as_slice())),
+            what: What::Group(std::mem::take(runs).into()),
+            from: item.from,
+        };
+        nodes.push(entry(lane, &own, shows, cx).into());
+    };
+    for call in calls {
+        match card_of(lane, *call, cards, cx) {
+            Some(card) => {
+                sum(&mut runs, &mut nodes, cx);
+                nodes.extend(card);
+            }
+            None if now == Some(*call) => {}
+            None => runs.push(*call),
+        }
+    }
+    sum(&mut runs, &mut nodes, cx);
+    nodes
 }
 
 /// The card that the call at `at` made, in place of its line.

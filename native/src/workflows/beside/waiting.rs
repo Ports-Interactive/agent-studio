@@ -145,24 +145,37 @@ fn newest<T>(chat: &str, read: impl Fn(&Message) -> T, cx: &App) -> Option<T> {
 
 impl Side {
     /// Answers the approval `question` of the run `run`, from its card on the graph or from here.
-    pub fn decide(&mut self, run: &SharedString, question: &str, yes: bool, cx: &mut Context<Self>) {
+    pub fn decide(
+        &mut self,
+        run: &SharedString,
+        question: &str,
+        yes: bool,
+        cx: &mut Context<Self>,
+    ) {
         let flows = cx.model().flows.clone();
         let asked = flows.read(cx).doc(run).and_then(|doc| {
             let run = doc.body.run()?;
-            run.questions.iter().find(|asked| asked.id == question).cloned()
+            run.questions
+                .iter()
+                .find(|asked| asked.id == question)
+                .cloned()
         });
         let Some(buttons) = asked.and_then(|asked| asked.confirm) else {
             return;
         };
         let said = if yes { buttons.approve } else { buttons.reject };
-        let answers = vec![Answer { id: "answer".into(), values: vec![said] }];
+        let answers = vec![Answer {
+            id: "answer".into(),
+            values: vec![said],
+        }];
         self.deciding = Deciding {
             question: Some(question.to_owned().into()),
             error: None,
         };
         cx.notify();
-        let taken =
-            flows.update(cx, |flows, cx| flows.answer(run, question, answers, false, cx));
+        let taken = flows.update(cx, |flows, cx| {
+            flows.answer(run, question, answers, false, cx)
+        });
         cx.spawn(async move |side, cx| {
             let taken = taken.await;
             let _ = side.update(cx, |side, cx| {
@@ -184,16 +197,27 @@ fn confirm(side: &Entity<Side>, run: &SharedString, asked: &Asked, cx: &App) -> 
     let first = asked.questions.first();
     let header = first.filter(|first| !first.header.is_empty());
     let header = header.map(|first| el("b").role("heading").child(first.header.clone()));
-    let question = first.map(|first| first.question.clone()).unwrap_or_default();
+    let question = first
+        .map(|first| first.question.clone())
+        .unwrap_or_default();
     let button = |name: &str, yes: bool| {
         let (side, run, id) = (side.clone(), run.clone(), asked.id.clone());
-        let button = if yes { go(name.to_owned()) } else { crate::kit::soft(name.to_owned()) };
-        button.key(if yes { "yes" } else { "no" }).disabled(busy).press(move |_, _, cx| {
-            side.update(cx, |side, cx| side.decide(&run, &id, yes, cx));
-        })
+        let button = if yes {
+            go(name.to_owned())
+        } else {
+            crate::kit::soft(name.to_owned())
+        };
+        button
+            .key(if yes { "yes" } else { "no" })
+            .disabled(busy)
+            .press(move |_, _, cx| {
+                side.update(cx, |side, cx| side.decide(&run, &id, yes, cx));
+            })
     };
     let acts = asked.confirm.as_ref().map(|buttons| {
-        el("div.acts").child(button(&buttons.approve, true)).child(button(&buttons.reject, false))
+        el("div.acts")
+            .child(button(&buttons.approve, true))
+            .child(button(&buttons.reject, false))
     });
     let error = deciding.error.clone().map(crate::kit::danger);
     el("div.ask")
@@ -209,10 +233,16 @@ fn confirm(side: &Entity<Side>, run: &SharedString, asked: &Asked, cx: &App) -> 
 /// What an agent waits on, under its name and the way to its chat.
 fn asks(asking: &Asking, window: &mut Window, cx: &mut App) -> El {
     let chat = asking.asker.chat.clone();
-    let opens = ib("message-circle", format!("Open the chat of {}", asking.title))
-        .press(move |_, _, cx| going::open_chat(&chat, cx));
+    let opens = ib(
+        "message-circle",
+        format!("Open the chat of {}", asking.title),
+    )
+    .press(move |_, _, cx| going::open_chat(&chat, cx));
     let name = el("b").role("heading").child(asking.title.clone());
-    let head = el("div.w-asker").child(name).child(el("span.gap")).child(opens);
+    let head = el("div.w-asker")
+        .child(name)
+        .child(el("span.gap"))
+        .child(opens);
     let mut cards: Vec<Child> = Vec::new();
     for asked in &asking.questions {
         let card = questions::ask(&asking.asker, asked, window, cx);
@@ -258,7 +288,10 @@ pub fn waiting(
         cards.push(asks(&asking, window, cx).into());
     }
     (!cards.is_empty()).then(|| {
-        super::parts::plain("waits").role("region").says("Waits for you").children(cards)
+        super::parts::plain("waits")
+            .role("region")
+            .says("Waits for you")
+            .children(cards)
     })
 }
 

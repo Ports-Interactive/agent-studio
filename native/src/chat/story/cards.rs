@@ -23,6 +23,8 @@ enum Kind {
     Question,
     Plan,
     Chat,
+    /// A run of a workflow.
+    Flow,
     /// What its agent wrote to another chat.
     Mail,
     /// A page on claude.ai.
@@ -43,6 +45,7 @@ impl Kind {
             name if asks_the_user(name) => Self::Question,
             "EnterPlanMode" | "ExitPlanMode" => Self::Plan,
             "chat_start" => Self::Chat,
+            "workflow_run" | "dynamic_start" => Self::Flow,
             "chat_message" => Self::Mail,
             "save_screen" => Self::Screen,
             _ if publishes_artifact(tool) => Self::Page,
@@ -115,7 +118,11 @@ impl Cards {
         });
         let started = started::cards(of, cx).into_iter();
         let started = started.map(|own| (Kind::Chat, placed(own, !runs).into()));
-        let made: Vec<(Kind, Node)> = made.chain(started).collect();
+        let calls_one = |tool: &Tool| Kind::of(tool) == Some(Kind::Flow);
+        let flows = of.read(cx).is_some_and(|message| message.tools().any(calls_one));
+        let flows = if flows { started::runs(of, cx) } else { Vec::new() };
+        let flows = flows.into_iter().map(|own| (Kind::Flow, placed(own, !runs).into()));
+        let made: Vec<(Kind, Node)> = made.chain(started).chain(flows).collect();
         if !runs {
             cards.end.extend(others);
             cards.end.extend(made.into_iter().map(|(_, own)| own));

@@ -335,6 +335,9 @@ pub struct Preferences {
     pub recent_locations: Vec<Location>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub connection_by_provider: BTreeMap<String, SharedString>,
+    /// The account new chats of an agent start on, whichever was used last.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub start_by_provider: BTreeMap<String, SharedString>,
     #[serde(default)]
     pub last_provider: Provider,
     #[serde(default)]
@@ -354,6 +357,14 @@ pub struct Preferences {
     pub idle_compact_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_folders: Option<Vec<SharedString>>,
+}
+
+impl Preferences {
+    /// The account new chats of `provider` start on: the one named for them, else the one used last.
+    pub fn starts_on(&self, provider: Provider) -> Option<&SharedString> {
+        let named = self.start_by_provider.get(provider.id());
+        named.or_else(|| self.connection_by_provider.get(provider.id()))
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

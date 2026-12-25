@@ -164,22 +164,13 @@ fn of_chat(row: &Row) -> Entry {
 }
 
 fn of_run(run: &Listed) -> Entry {
-    let on = run.asks || matches!(run.status.as_ref(), "running" | "paused");
-    let says = match run.status.as_ref() {
-        _ if run.asks => "Waits for you".into(),
-        "running" if !run.detail.is_empty() => plain(&run.detail),
-        "running" => "Running".into(),
-        "paused" => "Paused".into(),
-        "completed" => "Completed".into(),
-        "failed" => "Failed".into(),
-        _ => "Stopped".into(),
-    };
+    let on = run.is_on();
     Entry {
         what: What::Run(run.id.clone()),
         kind: Kind::Flow,
         name: run.title.clone(),
         on,
-        says,
+        says: run.says(),
         at: if on {
             run.began
         } else {
@@ -367,11 +358,7 @@ fn row(
     let light = match &one.what {
         What::Chat(id) => sidebar::light_of(id, cx),
         What::Run(id) => sidebar::flow_light_of(id, cx),
-        What::Agent { .. } | What::Native { .. } => Light {
-            state: Some(sidebar::LightState::Works),
-            why: "Working".into(),
-            mail: false,
-        },
+        What::Agent { .. } | What::Native { .. } => Light::works(),
     };
     let mark: Child = match &one.uses {
         Some((mark, _, connection)) => {

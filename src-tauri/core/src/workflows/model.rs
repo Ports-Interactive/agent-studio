@@ -1836,6 +1836,9 @@ pub struct SummarySchedule {
     pub timezone: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<String>,
+    /// The days and hours it starts runs on, where it has any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hours: Option<Hours>,
 }
 
 impl SummarySchedule {
@@ -2106,6 +2109,7 @@ fn summarize_trigger(summary: &mut Summary, node: &str, config: &Value) {
                     days: schedule.days,
                     timezone: schedule.timezone,
                     since: schedule.since.filter(|since| !since.is_empty()),
+                    hours: config.get("hours").and_then(read_hours),
                 });
             }
         }

@@ -3,6 +3,7 @@
 use crate::{
     computed::{Cells, Computed, Layer, Outline, Paint, places, within},
     draw::{dots, pulsing_box},
+    glow::glow,
     motion::pulsing,
     value::{Length, Sum},
 };
@@ -529,38 +530,15 @@ fn paint_in(
                 slice(*at, 1., *color, window);
             }
         }
-        Paint::Radial { stops, .. } => {
-            // Rings from the outside in: no surface here is large enough to show them.
-            let half = point(bounds.size.width / 2., bounds.size.height / 2.);
-            let reach = px(half.x.as_f32().hypot(half.y.as_f32()));
-            let stops = places(stops, reach.as_f32());
-            if let Some((color, _)) = stops.last() {
-                paint_plain(bounds, corners, lit(*color, computed), window);
-            }
-            let mask = Some(ContentMask { bounds });
-            window.with_content_mask(mask, |window| {
-                const RINGS: usize = 48;
-                for ring in (0..RINGS).rev() {
-                    let share = (ring as f32 + 0.5) / RINGS as f32;
-                    let after = stops.iter().position(|(_, at)| *at >= share);
-                    let color = match after {
-                        Some(0) => stops[0].0,
-                        Some(after) => {
-                            let ((from, a), (to, b)) = (stops[after - 1], stops[after]);
-                            let on = (share - a) / (b - a).max(f32::EPSILON);
-                            crate::value::between(from, to, on)
-                        }
-                        None => continue,
-                    };
-                    let radius = reach * ((ring + 1) as f32 / RINGS as f32);
-                    let middle = bounds.center();
-                    let own = Bounds::new(
-                        middle - point(radius, radius),
-                        size(radius * 2., radius * 2.),
-                    );
-                    paint_plain(own, Corners::all(radius), lit(color, computed), window);
-                }
-            });
+        Paint::Radial { stops, at } => {
+            let (bounds, corners) = clipped(bounds, corners);
+            let from = point(
+                within(at.0, bounds.size.width),
+                within(at.1, bounds.size.height),
+            );
+            let lit = |(color, at): &(Hsla, Option<Length>)| (lit(*color, computed), *at);
+            let stops: Vec<_> = stops.iter().map(lit).collect();
+            glow(bounds, corners, from, &stops, window);
         }
     }
 }

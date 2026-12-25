@@ -11,6 +11,7 @@ mod computed;
 mod css;
 mod draw;
 mod el;
+mod glow;
 mod inline;
 mod motion;
 mod names;

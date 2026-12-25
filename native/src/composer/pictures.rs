@@ -6,10 +6,10 @@ use super::{
 use crate::{
     kit::{El, cancel, dialog, el, go, icon, open_dialog, shut_dialog},
     model::{HasModel, Message, Reading},
+    pictures::covers,
 };
 use gpui_kit::{
-    App, AppContext as _, Context, IntoElement, ObjectFit, PathPromptOptions, Render, SharedString,
-    Styled as _, StyledImage as _, Window, img,
+    App, AppContext as _, Context, IntoElement, PathPromptOptions, Render, SharedString, Window,
 };
 use std::collections::HashSet;
 
@@ -95,7 +95,11 @@ struct Pictures {
 
 impl Pictures {
     fn add(&mut self, cx: &mut Context<Self>) {
-        let chosen = self.chosen.iter().filter_map(|at| self.images.get(*at)).cloned();
+        let chosen = self
+            .chosen
+            .iter()
+            .filter_map(|at| self.images.get(*at))
+            .cloned();
         let chosen: Vec<Attached> = chosen.collect();
         with_shown(move |composer, _, cx| composer.attach_again(chosen, cx), cx);
         close(cx);
@@ -105,10 +109,7 @@ impl Pictures {
         let store = Images::of(cx);
         let small = store.update(cx, |store, cx| store.small(image, cx));
         let shown = match small {
-            Small::Ready(picture) => {
-                let picture = img(picture).size_full().object_fit(ObjectFit::Cover);
-                el("span.drawn").put(picture)
-            }
+            Small::Ready(picture) => el("span.drawn").put(covers(&picture)),
             Small::Reading => el("span.drawn"),
             Small::Missing => icon("image", 20.),
         };
@@ -153,9 +154,12 @@ impl Render for Pictures {
             count => format!("Add {count}"),
         };
         let own = cx.weak_entity();
-        let adds = go(adds).key("images/add").disabled(count == 0).press(move |_, _, cx| {
-            let _ = own.update(cx, |own, cx| own.add(cx));
-        });
+        let adds = go(adds)
+            .key("images/add")
+            .disabled(count == 0)
+            .press(move |_, _, cx| {
+                let _ = own.update(cx, |own, cx| own.add(cx));
+            });
         dialog(NAME, "Images")
             .on_close(|_, cx| close(cx))
             .child(el("h4").child("In your chats"))

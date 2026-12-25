@@ -116,6 +116,12 @@ pub fn send(cx: &mut App) {
     with_shown(|composer, window, cx| composer.send(window, cx), cx);
 }
 
+/// Sends `text` in the chat `chat` by itself, as a button beside the chat does: behind its running reply
+/// where one runs. What its composer holds stays there.
+pub fn say(chat: &SharedString, text: &str, cx: &mut App) {
+    send::say(chat, text, cx);
+}
+
 /// Gives the composer the window shows the keyboard, as what lay over the chat closes.
 pub fn focus(cx: &mut App) {
     with_shown(|composer, window, cx| composer.focus(window, cx), cx);

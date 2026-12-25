@@ -205,7 +205,9 @@ fn model_context_is_read_again_as_an_account_shares_anothers(cx: &mut TestAppCon
     staged.answers("read_context", |_| {
         Ok(json!({ "provider": "claude", "model": "", "checkedAt": 1, "entries": [] }))
     });
-    click("context", cx);
+    // A new chat has no panel yet, and says it in a dialog.
+    cx.update(|_, cx| crate::context::open(cx));
+    settle(cx);
     let read = staged.asked("read_context").len();
     assert!(read > 0, "it opened on what it read");
     let share = |cx: &mut VisualTestContext, from: &str| {

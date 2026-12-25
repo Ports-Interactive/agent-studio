@@ -153,24 +153,22 @@ fn show_with(
                 pieces.extend(files(of, &id, cx));
             }
         }
-        div()
-            .size_full()
-            .child(
-                div()
-                    .w(px(600.))
-                    .children(pieces.iter().map(|piece| (piece.draw)(window, cx))),
-            )
-            .children(over(cx))
-            .into_any_element()
+        let cards: Vec<_> = pieces
+            .iter()
+            .map(|piece| (piece.draw)(window, cx))
+            .collect();
+        let cards = div().w(px(600.)).children(cards);
+        over(crate::kit::page(cx).put(cards), cx).into_any_element()
     });
     settle(cx);
     (staged, browsing, cx)
 }
 
-/// What lies over the window.
-fn over(cx: &App) -> Vec<AnyView> {
+/// `page` with what lies over the window.
+fn over(page: crate::kit::El, cx: &App) -> crate::kit::El {
     let nav = cx.model().nav.read(cx);
-    nav.over().map(|(_, view)| view.clone()).collect()
+    nav.over()
+        .fold(page, |page, (_, view)| page.put(view.clone()))
 }
 
 /// The controls whose names begin and end so, whatever number stands between.

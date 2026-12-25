@@ -1,19 +1,17 @@
 //! What the replies of each chat open beside it by themselves (`applyReported`, `openReported` and
-//! `openDelivered` in src/routes/+page.svelte): an artifact its reply makes, changes or opens shows
-//! beside its own chat, on screen or not, without taking the keyboard, and never lies over what the
-//! reader does.
+//! `openDelivered` in src/routes/+page.svelte): an artifact its reply makes, changes or opens stands in
+//! the side panel of its own chat, on screen or not, unless its reader closed that panel or has
+//! something open in it. It never lies over what they do: in a narrow window it waits in the panel.
 use super::{
-    artifact::{self, ArtifactViewer},
+    Beside,
     found::{Found, delivered},
-    opens::{Version, newest_page, page_before},
-    page::{self, PageViewer},
+    opens::{Version, page_before},
     side_panels::{SidePanels, Viewer, whole},
-    sides::{Artifact, Mode, Sides},
 };
 use crate::{
-    chat, composer,
+    frame::Panel,
+    look::{self, arranged::Tab},
     model::{Event, HasModel, Message, PublishedArtifact, Replies, ReplyTold, Status},
-    ui::others_open,
     workflows,
 };
 use gpui_kit::{App, Context, Entity, SharedString};
@@ -131,11 +129,9 @@ impl SidePanels {
                     Some((reply.id.clone(), Found::shown(reply, &record.id)?))
                 });
                 let Some((reply, found)) = found else { return };
-                let id = found.artifact.id.clone();
-                if self.is_news(chat, &reply, &id, record.revision) {
-                    self.open_reported(chat, &id, cx, |chat, cx| {
-                        Viewer::Artifact(ArtifactViewer::new(chat, found, cx))
-                    });
+                if self.is_news(chat, &reply, &found.artifact.id, record.revision) {
+                    let (message, id) = (reply, record.id.clone());
+                    self.open_reported(chat, Beside::Artifact { message, id }, cx);
                 }
             }
             Event::PublishedArtifact {
@@ -163,12 +159,14 @@ impl SidePanels {
             // One that follows what is written to it stays loaded, if it showed all there was before.
             let messages = &held.read(cx).messages;
             let before = page_before(messages, &reply, &page.id, page.revision);
-            let shown = self.chats.get(chat).and_then(Sides::artifact);
-            if let Some(shown) = shown
-                && let Viewer::Page(viewer) = &shown.what
-                && viewer.read(cx).page.id == page.id
-                && viewer.read(cx).version == before
-            {
+            let own = |viewer: &&Viewer| match viewer {
+                Viewer::Page(viewer) => {
+                    let viewer = viewer.read(cx);
+                    viewer.page.id == page.id && viewer.version == before
+                }
+                _ => false,
+            };
+            if let Some(Viewer::Page(viewer)) = self.all_of(chat).find(own).cloned() {
                 let version = Version {
                     message: reply.clone(),
                     revision: page.revision,
@@ -182,16 +180,9 @@ impl SidePanels {
             return;
         }
         match self.account(chat, &reply, cx) {
-            Some(account) => {
-                let newest = newest_page(&held.read(cx).messages, &page.id);
-                let Some((newest, version)) = newest else {
-                    return;
-                };
-                let newest = newest.clone();
-                self.open_reported(chat, &page.id, cx, |chat, cx| {
-                    let version = Some(version);
-                    Viewer::Page(PageViewer::new(chat, newest, version, account, cx))
-                });
+            Some(_) => {
+                let (message, id) = (reply, page.id.clone());
+                self.open_reported(chat, Beside::Page { message, id }, cx);
             }
             None => self.open_in_browser(chat, run, page, cx),
         }
@@ -209,46 +200,31 @@ impl SidePanels {
         self.opens.opens(chat, reply, id, revision, held)
     }
 
-    /// Shows an artifact a chat's reply made, changed or opened, wherever the reader is: beside its
-    /// own chat, which has it there when it is shown again. A window without that room shows it over
-    /// the chat, as its card does, only while the reader follows the reply there and does nothing
-    /// else.
-    fn open_reported(
-        &mut self,
-        chat: &SharedString,
-        id: &SharedString,
-        cx: &mut Context<Self>,
-        make: impl FnOnce(&SharedString, &mut App) -> Viewer,
-    ) {
+    /// Shows something a chat's reply made, changed or opened in the panel of its own chat, which has it
+    /// there when it is shown again. What its reader has open there stays, and a panel they closed
+    /// stays closed.
+    fn open_reported(&mut self, chat: &SharedString, what: Beside, cx: &mut Context<Self>) {
         // A workflow's agents open nothing for a reader.
-        if workflows::owns(chat, cx) {
+        if workflows::owns(chat, cx) || !look::acts(cx).pages {
             return;
         }
-        let stays = self.on_screen.as_ref() == Some(chat) && !self.has_room();
-        if stays && self.has_subagent(chat, cx) {
+        let (_, at) = what.at();
+        let frame = cx.model().frame.clone();
+        let shown = frame.read(cx).panel(chat, cx);
+        if shown.shut || shown.at.as_ref().is_some_and(|at| !at.itself) {
             return;
         }
-        let over = stays
-            && !self.filled
-            && chat::follows_end(cx)
-            && composer::is_empty(cx)
-            && cx.model().nav.read(cx).over().next().is_none()
-            && !others_open(&[artifact::ID, page::ID], cx);
-        let what = make(chat, cx);
-        let has_room = self.has_room();
-        let sides = self.sides(chat);
-        let stays = stays && sides.shown_artifact(has_room).is_some();
-        let opened = Artifact {
-            id: id.clone(),
-            mode: Mode::Panel,
-            focus: false,
-            beside: !over,
-            what,
+        // It opens where its last version was read.
+        let panel = Panel {
+            open: true,
+            shut: false,
+            tab: Tab::Results,
+            at: Some(at.by_itself()),
         };
-        sides.open_by_itself(opened, stays);
-        if self.on_screen.as_ref() == Some(chat) {
-            self.keep_one_page(chat, cx);
-        }
+        frame.update(cx, |frame, cx| {
+            frame.change_panel(chat, |own| *own = panel, cx)
+        });
+        self.keep_one_page(cx);
         cx.notify();
     }
 
@@ -274,11 +250,9 @@ impl SidePanels {
             Some((reply.id.clone(), delivered(reply)?))
         });
         let Some((reply, found)) = found else { return };
-        let id = found.artifact.id.clone();
+        let id = found.artifact.id;
         if self.opens.opens(chat, &reply, &id, 1, 0) {
-            self.open_reported(chat, &id, cx, |chat, cx| {
-                Viewer::Artifact(ArtifactViewer::new(chat, found, cx))
-            });
+            self.open_reported(chat, Beside::Artifact { message: reply, id }, cx);
         }
     }
 }

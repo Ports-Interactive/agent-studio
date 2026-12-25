@@ -30,7 +30,7 @@ pub mod visual;
 
 pub use agent::agent_part;
 pub use changes::{Edited, edited};
-pub use footer::{Aside, agents, asides, edited_by};
+pub use footer::{Aside, Parted, agents, asides, edited_by, edited_in};
 pub use kept::{gone_through, let_go, work as worked_out};
 pub use marks::drawing;
 #[cfg(test)]
@@ -40,7 +40,9 @@ pub use links::{failing, open as open_link};
 
 use crate::{
     chat::Of,
-    model::{ActivityStatus, Block, HasModel, Tool, background::RunKind, limits::limit_of},
+    model::{
+        ActivityStatus, Block, HasModel, Message, Tool, background::RunKind, limits::limit_of,
+    },
 };
 use gpui_kit::{App, SharedString};
 use timeline::Timeline;
@@ -85,7 +87,11 @@ pub fn doing(tool: &Tool) -> SharedString {
 /// What the running reply of the chat `chat` does now, in a few words, and nothing while none runs.
 pub fn doing_now(chat: &str, cx: &App) -> Option<SharedString> {
     let workspace = cx.model().workspace.read(cx);
-    let reply = workspace.row(chat)?.running()?;
+    Some(doing_in(workspace.row(chat)?.running()?))
+}
+
+/// What the reply `reply` does while it runs.
+pub fn doing_in(reply: &Message) -> SharedString {
     let last = reply.blocks.iter().rev().find_map(|block| match block {
         Block::Activity(own) => {
             let tool = own.tool.as_ref()?;
@@ -94,7 +100,7 @@ pub fn doing_now(chat: &str, cx: &App) -> Option<SharedString> {
         Block::Reasoning(_) => Some("Thinking".into()),
         Block::Markdown { .. } => Some("Writing".into()),
     });
-    Some(last.unwrap_or("Thinking".into()))
+    last.unwrap_or("Thinking".into())
 }
 
 /// Whether a later reply that runs took the message over: its sub-agents and its background work

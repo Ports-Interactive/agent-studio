@@ -23,9 +23,7 @@ use crate::{
         accounts::{Reading, UsageKey},
     },
 };
-use gpui_kit::{
-    App, AppContext as _, Context, Entity, Global, KeystrokeEvent, SharedString, Subscription, Task,
-};
+use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -155,10 +153,6 @@ pub struct Usage {
     keeping: Option<Task<()>>,
     /// Chats whose title is being made.
     untitled: HashSet<SharedString>,
-    /// The details of the panel under the composer show, whatever chat does.
-    pub open: bool,
-    /// Closes them with Escape while they show.
-    escape: Option<Subscription>,
 }
 
 /// What usage holds, and beside it what more shows of than its estimates, which change all the time: a
@@ -270,8 +264,6 @@ impl Usage {
                 shown: Rc::default(),
                 keeping: None,
                 untitled: HashSet::new(),
-                open: false,
-                escape: None,
                 model,
             };
             if usage.model.workspace.read(cx).is_ready() {
@@ -497,18 +489,9 @@ impl Usage {
         cx.notify();
     }
 
-    /// Shows or closes the details of the panel. Escape closes them too, unless something else took
-    /// it.
-    pub fn show(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.open = open;
-        self.escape = open.then(|| {
-            cx.observe_keystrokes(|usage: &mut Self, event: &KeystrokeEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    usage.show(false, cx);
-                }
-            })
-        });
-        cx.notify();
+    /// Shows what is known of the open chat's limits, in the side panel.
+    pub fn show(&mut self, _: bool, cx: &mut Context<Self>) {
+        cx.defer(super::expand);
     }
 
     /// A cost report shows: it is worked out at once, and each minute until it is `closed`.

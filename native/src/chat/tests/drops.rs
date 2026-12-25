@@ -70,7 +70,7 @@ fn dropped_text_goes_where_it_is_dropped_or_into_the_message(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn a_field_of_one_line_takes_text_as_one(cx: &mut TestAppContext) {
-    let mut shown = open(pictured(), Place::Chat(id(201).into()), cx);
+    let mut shown = open(pictured(), Place::NewChat, cx);
     shown.cx.update(|window, cx| crate::chat::show_instructions(window, cx));
     settle(shown.cx);
     let field = "instructions/fallback";

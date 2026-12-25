@@ -1,10 +1,7 @@
 //! A picture the reader zooms and pans (ZoomableImage.svelte): with the wheel, a touchpad's pinch, by
 //! dragging it, with a double click and with the keys. Alone it covers its stage, under the controls
 //! that float on it; in a comparison it is a pane, which fills with it however small it is.
-mod bar;
 mod pointer;
-
-pub use bar::zoom_bar;
 
 use super::{
     corners::cover_corners,
@@ -154,7 +151,6 @@ impl Zoomable {
     }
 
     /// How large it shows, as a share of its own pixels.
-    #[cfg(test)]
     pub fn scale(&self) -> f64 {
         self.view.scale
     }
@@ -209,8 +205,13 @@ impl Zoomable {
         }
     }
 
+    /// It shows whole.
+    pub fn is_fitted(&self) -> bool {
+        self.fitted
+    }
+
     /// Shows the picture at its own size.
-    fn own_size(&mut self, cx: &mut Context<Self>) {
+    pub fn own_size(&mut self, cx: &mut Context<Self>) {
         if self.is_ready() {
             let at = self.stage.center();
             let view = self.zoom.zoom_to(self.view, 1., at, self.image, self.stage);

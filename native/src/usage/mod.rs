@@ -25,7 +25,7 @@ mod line;
 mod meter;
 mod meter_bar;
 mod pace;
-mod panel;
+pub mod panel;
 mod pool;
 mod pool_bars;
 mod pressed;
@@ -38,7 +38,7 @@ mod state;
 mod stripes;
 #[cfg(test)]
 mod testing;
-mod time;
+pub mod time;
 mod width;
 mod words;
 
@@ -53,15 +53,12 @@ pub use bars::{Columns, columns};
 pub use estimate::records;
 pub use limits::Slot;
 pub use line::{Share, context_of, limits_of};
-pub use panel::{details, panel};
+pub use panel::panel;
 pub use pool_bars::{Overall, overall, together};
 pub use reply::{LimitShare, Spend, Total, spend};
 
-use crate::{
-    chat::Of,
-    model::{Message, Provider},
-};
-use gpui_kit::{AnyElement, AnyView, App, IntoElement as _, Pixels, SharedString, Window};
+use crate::model::{HasModel as _, Message, Provider};
+use gpui_kit::{AnyElement, AnyView, App, Pixels, SharedString, Window};
 
 /// Begins what goes on whatever the window shows: the readings this device kept, those read again
 /// after a reply, and the estimates. Once, as the window opens; whatever is asked for here begins it
@@ -74,6 +71,7 @@ pub fn start(cx: &mut App) {
 #[cfg(any(feature = "pictures", feature = "checks"))]
 pub fn pictured_bar(used: f64, guide: Option<f64>, chat: f64, cx: &App) -> AnyElement {
     use crate::look::HasLook as _;
+    use gpui_kit::IntoElement as _;
     let shares = meter_bar::Shares {
         used: Some(used),
         guide,
@@ -86,6 +84,7 @@ pub fn pictured_bar(used: f64, guide: Option<f64>, chat: f64, cx: &App) -> AnyEl
 /// A bar of a time of which so much of a hundred went to the model, for pictures of any time.
 #[cfg(any(feature = "pictures", feature = "checks"))]
 pub fn pictured_makeup(model: f64, scale: f64, tall: bool) -> AnyElement {
+    use gpui_kit::IntoElement as _;
     use time::{kinds::Family, makeup::makeup_bar};
     let parts = [(Family::Model, model), (Family::Work, 100. - model)];
     let parts = parts.map(|(family, ms)| time::kinds::Share {
@@ -100,9 +99,11 @@ pub fn pictured_makeup(model: f64, scale: f64, tall: bool) -> AnyElement {
 
 pub use short::{context_line, model_line, tightest};
 
-/// Opens the details of the panel under the composer, as `/usage` does.
+/// Shows what the account of the open chat has left, as `/usage` does.
 pub fn expand(cx: &mut App) {
-    state::state(cx).update(cx, |usage, cx| usage.show(true, cx));
+    if let Some(chat) = cx.model().nav.read(cx).chat().cloned() {
+        crate::panel::show_limits(&chat, cx);
+    }
 }
 
 /// What `messages`, a chat of `provider`, used and cost altogether.
@@ -135,18 +136,22 @@ pub fn bars_in(
     bars::bars(provider, connection, Some(columns), cx)
 }
 
-/// Where the time of a reply went, at a glance, as the panel under it shows it (TimeReport.svelte),
-/// with the button that opens the whole report on it.
-pub fn reply_time(of: &Of, _: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    let (chat, reply) = (of.chat_id.clone(), of.message.clone());
-    let id = SharedString::from(format!("reply-time/{reply}"));
-    let opens = move |cx: &mut App| time_report(&chat, Some(&reply), cx);
-    Some(time::summary::summary(id, of.read(cx)?, opens).into_any_element())
+/// What the chat used of each limit of its accounts, estimated, each with what the limit is called.
+pub fn chat_shares(chat: &str, cx: &App) -> Vec<(String, String)> {
+    let Some(usage) = state::held(cx) else {
+        return Vec::new();
+    };
+    let usage = usage.read(cx);
+    let uses = usage.estimate().by_chat.get(chat);
+    let totals = estimate::totals(uses.map_or(&[][..], Vec::as_slice));
+    let rows = estimate::rows(&totals).into_iter();
+    rows.map(|row| (row.label.to_string(), row.value.to_string()))
+        .collect()
 }
 
-/// Opens the time report of the chat `chat`, at the reply `message` where one is named.
+/// Shows where the time of the chat `chat` went, and of its reply `message` where one is named.
 pub fn time_report(chat: &SharedString, message: Option<&SharedString>, cx: &mut App) {
-    time::window::open(chat, message, cx);
+    crate::panel::show_time(chat, message, cx);
 }
 
 /// The cost report, as the window goes to it.

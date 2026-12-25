@@ -14,9 +14,7 @@ fn tells(line: &str, cx: &mut VisualTestContext) {
 
 #[track_caller]
 fn all_is_told(when: &str, cx: &mut VisualTestContext) {
-    let mut silent = silent(cx);
-    // Its button is called by what it does.
-    silent.retain(|text| text != "1:1");
+    let silent = silent(cx);
     assert_eq!(silent, Vec::<String>::new(), "{when}");
 }
 

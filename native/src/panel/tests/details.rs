@@ -1,0 +1,117 @@
+//! What the chat's agent is told and where it runs, and the lists of what it reads.
+use super::*;
+
+fn entry(kind: &str, name: &str, status: &str) -> Value {
+    json!({ "name": name, "path": format!("{FOLDER}\\{name}"), "kind": kind, "scope": "Project",
+        "status": status, "detail": "" })
+}
+
+fn inventory(entries: Vec<Value>) -> Value {
+    json!({ "provider": "claude", "model": "opus", "checkedAt": NOW, "execution": "Windows",
+        "folder": FOLDER, "profile": "C:\\profile", "entries": entries })
+}
+
+fn with<'a>(entries: Vec<Value>, cx: &'a mut TestAppContext) -> Desk<'a> {
+    let chats = vec![
+        chat("first", "First", json!([reply("one", json!({}))])),
+        chat("second", "Second", json!([])),
+    ];
+    let nothing: Rc<Main> = Rc::new(|_, _, _| Vec::new());
+    let found = inventory(entries);
+    let answers = move |staged: &Staged| {
+        let measured = found.clone();
+        staged.answers("read_context", move |_| Ok(found.clone()));
+        staged.answers("read_instruction_files", move |_| Ok(measured.clone()));
+    };
+    let mut desk = open_with(workspace(chats, json!({})), "first", answers, nothing, cx);
+    desk.click("tab/Details");
+    desk
+}
+
+fn settings(desk: &mut Desk, chat: &str) -> crate::model::ChatSettings {
+    desk.cx.update(|_, cx| {
+        let workspace = cx.model().workspace.read(cx);
+        workspace.row(chat).expect("it is there").settings.clone()
+    })
+}
+
+/// Instructions are the chat's as they are typed, and of no other.
+#[gpui_kit::test]
+fn what_is_told_is_the_chats_as_it_is_typed(cx: &mut TestAppContext) {
+    let mut desk = with(Vec::new(), cx);
+    desk.click("details/told");
+    desk.cx.simulate_input("Answer in one line.");
+    settle(desk.cx);
+    assert_eq!(
+        settings(&mut desk, "first").instructions,
+        "Answer in one line."
+    );
+    desk.goes_to("second");
+    desk.click("tab/Details");
+    assert!(
+        !desk
+            .sees()
+            .iter()
+            .any(|text| text.contains("Answer in one line."))
+    );
+    assert_eq!(settings(&mut desk, "second").instructions, "");
+    desk.goes_to("first");
+    desk.is_seen("Answer in one line.");
+}
+
+#[gpui_kit::test]
+fn where_it_runs_and_more_of_the_model(cx: &mut TestAppContext) {
+    let mut desk = with(Vec::new(), cx);
+    for text in ["Desktop", FOLDER, "Work"] {
+        desk.is_seen(text);
+    }
+    desk.click("details/more");
+    desk.is_told("more of the model");
+    desk.click("details/json");
+    desk.click("details/schema");
+    desk.cx.simulate_input("{ nothing");
+    settle(desk.cx);
+    assert_eq!(settings(&mut desk, "first").output_schema, None);
+    desk.is_told("a schema that is none");
+}
+
+/// The account of the chat leads to the others it can go on with.
+#[gpui_kit::test]
+fn the_account_is_changed_from_where_it_runs(cx: &mut TestAppContext) {
+    let mut desk = with(Vec::new(), cx);
+    desk.click("details/account");
+    desk.is_read("Spare");
+    keys("end enter", desk.cx);
+    assert_eq!(
+        settings(&mut desk, "first").connection_id.as_deref(),
+        Some("spare")
+    );
+}
+
+/// Each list opens inside the panel, with what can be done in it.
+#[gpui_kit::test]
+fn what_the_model_reads_opens_as_lists(cx: &mut TestAppContext) {
+    let entries = vec![
+        entry("instructions", "CLAUDE.md", "reported"),
+        entry("skills", "deploy", "reported"),
+        entry("skills", "draw", "disabled"),
+        entry("memories", "wind.md", "reported"),
+    ];
+    let mut desk = with(entries, cx);
+    desk.is_read("Skills 2");
+    desk.click("reads/Skills");
+    assert_eq!(desk.at(), (Tab::Details, Some(At::of("reads", "Skills"))));
+    desk.is_seen("deploy");
+    desk.is_told("the skills");
+    desk.click("panel/back");
+    for list in ["Instructions", "Servers", "Memories", "Hooks", "Plugins"] {
+        desk.click(&format!("reads/{list}"));
+        desk.is_told(list);
+        desk.click("panel/back");
+    }
+    // The question of today's names leads here too.
+    desk.click("tab/Work");
+    desk.cx.update(|_, cx| crate::context::open(cx));
+    settle(desk.cx);
+    assert_eq!(desk.at(), (Tab::Details, None));
+}

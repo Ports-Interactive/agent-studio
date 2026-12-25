@@ -12,7 +12,6 @@ mod corners;
 mod document;
 mod drawings;
 mod file;
-mod glass;
 mod grid;
 mod ground;
 mod group;
@@ -46,9 +45,12 @@ mod zoomable;
 
 use crate::{
     chat::{Of, Piece},
-    model::{HasModel, Image},
+    frame::At,
+    look::HasLook,
+    model::{Chat, FileKind, HasModel, Image},
 };
-use gpui_kit::{AnyElement, AnyView, App, IntoElement, SharedString, Window};
+use gpui_kit::{AnyElement, AnyView, App, Entity, IntoElement, Pixels, SharedString, Window};
+use std::rc::Rc;
 
 pub use drawings::answer_devices;
 pub use image::{ATTACHED_HIGH, Attachment, attachment};
@@ -83,6 +85,77 @@ pub fn attached(_: &Of, images: &[Image], cx: &mut App) -> Option<AnyElement> {
     Some(shown.into_any_element())
 }
 
+/// A file a reply of a chat showed, as the side panel lists it.
+#[derive(Clone)]
+pub struct Listed {
+    pub message: SharedString,
+    pub group: SharedString,
+    pub place: usize,
+    pub name: SharedString,
+    pub size: SharedString,
+    pub kind: FileKind,
+    of: Of,
+    shown: shown::Shown,
+}
+
+/// What each reply of the chat showed, the last first.
+pub fn listed(chat: &Entity<Chat>, id: &SharedString, cx: &App) -> Vec<Listed> {
+    let mut all = Vec::new();
+    for message in chat.read(cx).messages.iter().rev() {
+        for group in message.files() {
+            let group = Rc::new(group.clone());
+            for (place, file) in group.files.iter().enumerate() {
+                let kind = shown::kind(file);
+                if kind == FileKind::Unknown {
+                    continue;
+                }
+                all.push(Listed {
+                    message: message.id.clone(),
+                    group: group.id.clone(),
+                    place,
+                    name: shown::pane_label(file).clone(),
+                    size: crate::format::bytes(file.bytes).into(),
+                    kind,
+                    of: Of {
+                        chat: chat.clone(),
+                        chat_id: id.clone(),
+                        message: message.id.clone(),
+                        last: false,
+                        read_only: false,
+                    },
+                    shown: shown::Shown {
+                        group: group.clone(),
+                        at: place,
+                    },
+                });
+            }
+        }
+    }
+    all
+}
+
+impl Listed {
+    /// The picture it is, over all of the box that holds it.
+    pub fn picture(&self, round: Pixels, cx: &mut App) -> AnyElement {
+        let kept = shelf::Kept::of_shown(&self.of, &self.shown, cx);
+        let image = image::Pictured::of(&kept);
+        let held = picture::kept(&image.source, cx);
+        let around = cx.look().bg;
+        let shown = picture::shown(kept.element("panel/thumb"), &held);
+        let shown = shown
+            .fit(picture::Fit::Cover)
+            .unchecked()
+            .rounded(round)
+            .on(around);
+        shown.into_any_element()
+    }
+}
+
+/// Opens a page an agent made as large as the window, by what the side panel knows it by.
+pub fn open_page(chat: &SharedString, at: &At, cx: &mut App) {
+    viewer::open_page(chat, at, cx);
+}
+
 /// Opens an image of the user's large, among those beside it.
 pub fn open_image(images: Vec<Image>, place: usize, cx: &mut App) {
     let opened = images.get(place).map(|image| image.id.clone());
@@ -108,6 +181,19 @@ pub fn open_file(
 ) {
     if let Some(of) = of(chat, message, cx) {
         viewer::open_place(&of, group, place, cx);
+    }
+}
+
+/// Saves the same file where a browser would.
+pub fn save_file(
+    chat: &SharedString,
+    message: &SharedString,
+    group: &SharedString,
+    place: usize,
+    cx: &mut App,
+) {
+    if let Some(of) = of(chat, message, cx) {
+        viewer::save_place(&of, group, place, cx);
     }
 }
 

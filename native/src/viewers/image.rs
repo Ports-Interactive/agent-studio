@@ -215,7 +215,7 @@ impl RenderOnce for Thumbnail {
         let (name, number) = (image.name.clone(), image.index + 1);
         let opens = open.clone();
         let hint = match tile {
-            true => format!("{name} · {label}"),
+            true => format!("{name}, {label}"),
             false => "Open image".into(),
         };
         let press = base::Button::new(button.id.clone())

@@ -34,51 +34,12 @@
       "free": [["click", "compare-bar/comparison/run/pair/i0,i1/Chat/modes/Free"]]
     }
   },
-  "viewer": {
-    "size": [1200, 720],
-    "samples": true,
-    "shots": {
-      "image": [["click", "reply/run/lone/0/0/open"], ["away"]],
-      "image-60ms": [
-        ["click", "reply/run/lone/0/0/open"],
-        ["wait", 60]
-      ],
-      "image-zoomed": [["click", "reply/run/lone/0/0/open"], ["away"], ["key", "=", 3]],
-      "image-hover": [
-        ["click", "reply/run/lone/0/0/open"],
-        ["hover", "next"]
-      ],
-      "image-focus": [["click", "reply/run/lone/0/0/open"], ["away"], ["key", "Tab"]],
-      "image-bar": [
-        ["click", "reply/run/lone/0/0/open"],
-        ["hover", "zoom-bar/Zoom in"]
-      ],
-      "table": [["click", "reply/run/lone/0/0/open"], ["away"], ["key", "ArrowRight"]],
-      "sheet": [
-        ["click", "reply/run/lone/0/0/open"],
-        ["key", "ArrowRight"],
-        ["click", "table-page/run/table/2/0/sheets/sheet 1"]
-      ],
-      "document": [["click", "reply/run/lone/0/0/open"], ["away"], ["key", "ArrowRight", 2]],
-      "comparison": [["click", "reply/run/lone/0/0/open"], ["away"], ["key", "ArrowRight", 3]]
-    }
-  },
   "media": {
     "size": [530, 860],
     "inWindow": true,
     "shots": {
       "rest": [],
       "hover": [["hover", "sound/00000000-0000-4000-8000-00000000feed/samples/2/1/play"]]
-    }
-  },
-  "media-large": {
-    "of": "media",
-    "size": [1200, 860],
-    "inWindow": true,
-    "shots": {
-      "model": [["click", "model-bar/00000000-0000-4000-8000-00000000feed/samples/1/0/expand"]],
-      "video": [["click", "video/00000000-0000-4000-8000-00000000feed/samples/2/0/expand"]],
-      "sound": [["click", "sound-card/00000000-0000-4000-8000-00000000feed/samples/2/1/expand"]]
     }
   },
   "broken": {

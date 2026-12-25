@@ -155,7 +155,7 @@ impl Table {
         let format = shown::format_name(&file.media_type).to_owned();
         let parts = [Some(format), size, Some(format::bytes(file.bytes))];
         let parts: Vec<String> = parts.into_iter().flatten().collect();
-        parts.join(" · ").into()
+        parts.join(", ").into()
     }
 
     /// Reads `rows` whole, however many are not here yet, as text a spreadsheet takes: a tab between

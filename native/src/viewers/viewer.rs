@@ -330,26 +330,26 @@ impl FileViewer {
         self.shows(cx);
     }
 
-    fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         // The arrows pan an image zoomed in, before the viewer steps to another file with them.
         let used = self
             .picture
             .clone()
             .is_some_and(|picture| picture.update(cx, |picture, cx| picture.key(event, cx)));
         if used {
-            return cx.stop_propagation();
+            return true;
         }
         let stroke = &event.keystroke;
         if stroke.modifiers.modified() {
-            return;
+            return false;
         }
         let by = match stroke.key.as_str() {
             "left" => -1,
             "right" => 1,
-            _ => return,
+            _ => return false,
         };
-        cx.stop_propagation();
         self.step(by, cx);
+        true
     }
 
     /// Reads the images beside the one on show, as large as they would show whole in `room`.
@@ -454,7 +454,8 @@ struct Around {
     arrows: Vec<El>,
 }
 
-type Keys = Box<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
+/// What takes a key before the viewer does, and whether it took it.
+type Keys = Box<dyn Fn(&KeyDownEvent, &mut App) -> bool>;
 
 impl Around {
     /// It over the window, under `id`. A press beside what it shows closes it, one that only ends there
@@ -465,7 +466,6 @@ impl Around {
         web::look_behind(window, cx);
         let shut = move |cx: &mut App| crate::kit::shut_dialog(id, cx);
         let within = focus.clone();
-        let whole: Rc<Cell<bool>> = Rc::default();
         let says = match &self.caption {
             Some(caption) => format!("{}, {}, {caption}", self.name, self.small),
             None => format!("{}, {}", self.name, self.small),
@@ -491,10 +491,7 @@ impl Around {
             stage = stage.class(class);
         }
         // What fills the stage by itself takes its presses.
-        let beside = stage.on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
-            let _ = (event, &whole);
-            shut(cx);
-        });
+        let beside = stage.on_mouse_down(MouseButton::Left, move |_, _, cx| shut(cx));
         el("div.viewer")
             .key(id)
             .role("dialog")
@@ -502,9 +499,8 @@ impl Around {
             .track_focus(&focus)
             .occlude()
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                keys(event, window, cx);
-                if !cx.propagate_event_is_on() {
-                    return;
+                if keys(event, cx) {
+                    return cx.stop_propagation();
                 }
                 match event.keystroke.key.as_str() {
                     "escape" => shut(cx),
@@ -572,7 +568,7 @@ impl Render for PageLarge {
             body: page.into(),
             arrows: Vec::new(),
         };
-        around.draw(PAGE, Box::new(|_, _, _| {}), window, cx)
+        around.draw(PAGE, Box::new(|_, _| false), window, cx)
     }
 }
 
@@ -662,9 +658,7 @@ impl Render for FileViewer {
             );
         }
         let own = cx.entity();
-        let keys: Keys = Box::new(move |event, _, cx| {
-            own.update(cx, |this, cx| this.key(event, cx));
-        });
+        let keys: Keys = Box::new(move |event, cx| own.update(cx, |this, cx| this.key(event, cx)));
         let around = Around {
             name: self.file.name(cx),
             small: small.join(", "),

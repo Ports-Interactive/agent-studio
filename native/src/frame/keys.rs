@@ -123,6 +123,13 @@ pub fn said(key: &Keystroke) -> Option<String> {
     Some(parts.join(" "))
 }
 
+/// Whether `key` is the one that does this now.
+pub fn is(does: Does, key: &Keystroke, cx: &App) -> bool {
+    let own = cx.own();
+    let own = own.keys.get(does.id()).map_or(does.first(), String::as_str);
+    said(key).is_some_and(|told| told == own)
+}
+
 /// What hears the next press of keys in place of what it does, as Customize while it is given a key.
 type Hears = Box<dyn FnOnce(Option<String>, &mut Window, &mut App)>;
 

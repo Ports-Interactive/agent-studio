@@ -2,10 +2,12 @@
 //! page on its sheet with the side panel beside it, and Customize at the end. This holds what is no
 //! part of the look (`look::Arranged`) and is no place (`Nav`): which list stands at the side, what
 //! each chat's side panel shows, and what lies over the page in a narrow window. `shell.rs` draws it.
+mod head;
 pub mod keys;
 mod tabs;
 mod window_keys;
 
+pub use head::{head_of, page_head};
 pub use tabs::{TopTabs, to_list};
 pub use window_keys::window_keys;
 
@@ -289,6 +291,12 @@ pub fn page_wide(window: &Window, cx: &App) -> f32 {
         !fit.slim() && model.frame.read(cx).shows_panel(&chat, fit, cx)
     });
     if with_panel { lay.beside } else { lay.page }
+}
+
+/// How wide what is read and written is on a page `page` wide: the column of a chat.
+pub fn column_wide(page: f32, window: &Window, cx: &App) -> f32 {
+    let aside = if Fit::of(window).phone() { 28. } else { 40. };
+    (page - aside).min(cx.own().chat_width()).max(0.)
 }
 
 /// Whether the tabs stand above the page.

@@ -11,6 +11,7 @@ mod icons;
 mod kept;
 mod marks;
 mod menu;
+mod name;
 mod over;
 mod pick;
 #[allow(clippy::all)]
@@ -23,17 +24,20 @@ mod words;
 
 pub use afloat::{Placing, afloat};
 pub use agent_studio_markup::{
-    Child, El, Hooks, Name, Placed, Press, around, el, el_of, notes, standing, svg,
+    Child, Computed, El, Hooks, Ink, Name, Placed, Press, around, el, el_of, notes, standing,
+    stands_as, svg,
 };
 pub use dialog::{Dialog, Sure, cancel, dialog, go, go_around, open_dialog, shut_dialog, sure};
-pub use drawings::{folder_icon, icon, print};
+pub use drawings::{folder_icon, has_icon, icon, print};
 pub use field::{area, field, typed, typed_area};
 pub use grip::{Grip, grip};
 pub use kept::{kept, kept_but_for, sliding};
 pub use marks::{
-    Tone, css, danger, dot, figure, ib, meter, nums, opt, press_row, soft, switch, tabs, tone,
+    Tone, css, danger, dot, figure, ib, ib_of, meter, nums, opt, press_row, soft, switch, tabs,
+    tone,
 };
-pub use menu::{Item, Menu, MenuAt, close_menu, item, menu, menu_here, open_menu};
+pub use menu::{Item, Menu, MenuAt, close_menu, item, menu, menu_at, menu_here, open_menu};
+pub use name::name;
 pub use over::{Over, Toast, over, tell, tell_with};
 pub use pick::{Choice, Pick, pick};
 pub use rich::{marked, rich, rich_marked};

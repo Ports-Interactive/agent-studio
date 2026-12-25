@@ -44,6 +44,7 @@ pub fn entry(lane: &Rc<Lane>, item: &Item, shows: Shows, cx: &App) -> Leaf {
         draw(&own, &what, shows, section, window, cx)
     })
     .told_whole()
+    .words(matches!(item.what, What::Said(_)))
     .says(move |cx| said(&of, &held, cx))
 }
 
@@ -78,7 +79,7 @@ fn draw(
             let text = said_text(lane, *at, cx);
             let words = markdown(lane.key(format_args!("said/{at}")), text);
             let words = words.artifacts(artifacts(lane, cx));
-            let words = words.on_failure(work::failing(lane));
+            let words = words.on_failure(work::failing);
             section
                 .child(el("span"))
                 .child(el("div.prose").put(words))
@@ -141,7 +142,7 @@ fn thought(lane: &Rc<Lane>, at: usize, shows: Shows, section: El, cx: &App) -> E
     let text = lane.message(cx).map(|message| words(message, at));
     let id = lane.key(format_args!("thought/{at}"));
     let words = markdown(id.clone(), text.unwrap_or_default()).reasoning();
-    let words = words.on_failure(work::failing(lane));
+    let words = words.on_failure(work::failing);
     let words = el("div.thought").put(words);
     let section = section.child(sign("brain", true, shows.going, false));
     if cx.own().chat.thoughts != Thoughts::Grouped {

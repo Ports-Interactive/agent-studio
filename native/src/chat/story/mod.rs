@@ -4,6 +4,7 @@
 //! stays with a card for all it made. Summed up instead of read, its calls stand together in lines, and
 //! a card at the end says what it does now.
 mod after;
+mod agent;
 mod came;
 mod cards;
 mod code;
@@ -20,6 +21,7 @@ mod stops;
 mod stretch;
 pub mod tree;
 
+pub use agent::agent_work;
 pub use fold::{Reads, fold_above, fold_done};
 pub use people::{mine, others};
 
@@ -415,14 +417,6 @@ pub fn moment(of: &Of, at: u64, cx: &mut App) -> Option<SharedString> {
     }
     fold::set(&lane, &fold::name(&stretch), true, cx);
     Some(lane.key(key))
-}
-
-/// The first piece of the last text the reply `of` says, by which a chat shows a long one from where it
-/// begins.
-pub fn last_text(pieces: &[Piece]) -> Option<SharedString> {
-    let last = pieces.iter().rposition(|piece| piece.words)?;
-    let from = pieces[..last].iter().rposition(|piece| !piece.words);
-    Some(pieces[from.map_or(0, |at| at + 1)].key.clone())
 }
 
 /// How long a reply has run, or took, in seconds.

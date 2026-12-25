@@ -1,7 +1,7 @@
 //! Draws the column: makes and lays out the pieces state.rs asks for, puts those on screen in their
 //! places, and hears what the reader does over them.
 use super::{
-    super::Piece,
+    super::{Piece, is_pointed},
     goal::Goal,
     state::{At, Column, Frame, Made, Step},
 };
@@ -402,12 +402,13 @@ pub(super) fn row_content(
     cx: &mut App,
 ) -> text::Piece {
     let (draw, (chat, told)) = (piece.draw.clone(), but_words.unzip());
+    let more = piece.points.as_ref().is_some_and(|message| is_pointed(message, cx));
     let row = kept_but_for(
         "row",
         row_id(&piece.key),
         width,
         (
-            made_of((piece.made(), told, &found, standing(cx))),
+            made_of((piece.made(), told, &found, standing(cx), more)),
             chat.as_slice(),
         ),
         move |window, cx| draw(window, cx),

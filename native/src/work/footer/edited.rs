@@ -4,10 +4,10 @@
 use crate::{
     chat::Of,
     model::{Chat, Message},
+    ui::{made_of, made_of as made_of_all},
     work::{
         changes::{Changes, Edits, summarized},
         opened,
-        pieces::version,
     },
 };
 use gpui_kit::{App, AppContext as _, Entity, Global, SharedString};
@@ -73,7 +73,7 @@ pub fn of_reply(of: &Of, cx: &mut App) -> Rc<Parted> {
     let Some(message) = of.read(cx) else {
         return Rc::default();
     };
-    let made_of = version((edits_of(message).0, message.is_running()));
+    let made_of = made_of((edits_of(message).0, message.is_running()));
     if let Some(known) = known(&of.message, made_of, cx) {
         return known;
     }
@@ -91,7 +91,7 @@ pub fn of_chat(of: &Of, cx: &mut App) -> Rc<Parted> {
     let made_of: Vec<(&str, (u64, bool))> = made_of
         .map(|message| (message.id.as_ref(), edits_of(message)))
         .collect();
-    let made_of = version(made_of);
+    let made_of = made_of_all(made_of);
     let name: SharedString = format!("chat/{}", of.chat_id).into();
     if let Some(known) = known(&name, made_of, cx) {
         return known;

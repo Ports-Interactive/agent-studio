@@ -25,9 +25,6 @@ mod message;
 mod notes;
 mod page;
 pub mod parts;
-mod pulse;
-mod quiet;
-mod readable;
 mod recall;
 mod seen_end;
 mod started;
@@ -41,6 +38,7 @@ mod toolbar;
 mod welcome;
 
 pub use answer::placed;
+pub use story::agent_work;
 #[cfg(test)]
 pub use find::held as search_held;
 pub use find::{Find, FindNext, FindPrevious, open as open_find};
@@ -56,7 +54,7 @@ use crate::{
     ui::made_of,
 };
 use gpui_kit::{
-    AnyElement, App, Entity, IntoElement as _, ParentElement as _, SharedString, Styled as _,
+    AnyElement, App, BorrowAppContext as _, Entity, Global, IntoElement as _, ParentElement as _, SharedString, Styled as _,
     Window, div, px,
 };
 use recall::Recalls;
@@ -108,6 +106,28 @@ pub struct Piece {
     /// How far below itself it may draw (`reaches`).
     reach: f32,
     says: Option<Says>,
+    /// The message whose pointed reader sees more of it (`shows_more`).
+    points: Option<SharedString>,
+}
+
+/// The message the pointer rests on, of the chat the window shows.
+#[derive(Default)]
+struct Pointed(Option<SharedString>);
+
+impl Global for Pointed {}
+
+/// Whether the pointer rests on the message `id`, on any of its pieces.
+fn is_pointed(id: &str, cx: &App) -> bool {
+    let pointed = cx.try_global::<Pointed>();
+    pointed.is_some_and(|own| own.0.as_deref() == Some(id))
+}
+
+/// The pointer rests on the message `id` now, or on none: whether that is another than before.
+fn point_at(id: Option<SharedString>, cx: &mut App) -> bool {
+    let pointed = cx.default_global::<Pointed>();
+    let moved = pointed.0 != id;
+    pointed.0 = id;
+    moved
 }
 
 impl Piece {
@@ -127,7 +147,14 @@ impl Piece {
             margins: [0.; 2],
             reach: 0.,
             says: None,
+            points: None,
         }
+    }
+
+    /// It shows more while the pointer rests on the message `id`, whichever of its pieces that is on.
+    fn shows_more(mut self, id: SharedString) -> Self {
+        self.points = Some(id);
+        self
     }
 
     /// What it shows as text that can be chosen, one for each element that draws some, in the order

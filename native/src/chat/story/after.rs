@@ -5,7 +5,7 @@ use super::{
     tree::{Leaf, leaf},
 };
 use crate::{
-    chat::Of,
+    chat::{Of, is_pointed},
     composer,
     frame::{self, At},
     history,
@@ -73,12 +73,13 @@ pub fn after(of: &Of, cx: &mut App) -> Option<Leaf> {
     let message = of.read(cx).filter(|message| !message.is_running())?;
     let version = made_of((message.changes, Offers::of(of, message, cx)));
     let own = of.clone();
-    Some(leaf(
+    let line = leaf(
         of.key("after"),
         version,
         || el("div.after"),
         move |line, _, cx| fill(&own, line, cx),
-    ))
+    );
+    Some(line.shows_more(of.message.clone()))
 }
 
 fn fill(of: &Of, line: El, cx: &mut App) -> El {
@@ -169,5 +170,11 @@ fn fill(of: &Of, line: El, cx: &mut App) -> El {
         .children(steps)
         .children(offers.undone.then(|| el("span.stopped").child("Edits undone")))
         .children(again)
-        .child(el("span.hovered").child(copies).children(forks).children(undoes))
+        .child(
+            el("span.hovered")
+                .class_if(is_pointed(&of.message, cx), "on")
+                .child(copies)
+                .children(forks)
+                .children(undoes),
+        )
 }

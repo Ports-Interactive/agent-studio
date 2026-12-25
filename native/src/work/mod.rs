@@ -7,28 +7,19 @@
 //! opened lies outside them (opened.rs). The chat asks for a message's pieces again once
 //! `Message::changes` or `generation` moved.
 pub mod action;
-mod body;
+mod agent;
 pub mod changes;
 pub mod command;
 pub mod compaction;
-mod diff;
-mod entries;
-mod folding;
 mod footer;
 mod kept;
 pub mod lane;
 mod links;
 mod marks;
-#[cfg(test)]
-mod measures;
-mod moves;
 mod opened;
 pub mod outcome;
 pub mod outputs;
-mod pieces;
 pub mod plan;
-mod result;
-mod rows;
 pub mod subagents;
 pub mod tally;
 #[cfg(test)]
@@ -37,15 +28,15 @@ pub mod timeline;
 pub mod times;
 pub mod visual;
 
+pub use agent::agent_part;
 pub use changes::{Edited, edited};
-pub use footer::{compaction_row, edited_by, footer, lists_whole_chat};
+pub use footer::{Aside, agents, asides, edited_by};
 pub use kept::{gone_through, let_go, work as worked_out};
 pub use marks::drawing;
 #[cfg(test)]
 pub use opened::open_everything;
 pub use opened::{arrived, generation, opened};
 pub use links::{failing, open as open_link};
-pub use pieces::{conversation, pieces, pieces_of, version};
 
 use crate::{
     chat::Of,

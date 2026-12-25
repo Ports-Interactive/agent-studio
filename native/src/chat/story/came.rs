@@ -376,7 +376,7 @@ fn pages(lane: &Rc<Lane>, tool: &Tool, open: bool) -> Option<El> {
         };
         let (lane, url) = (lane.clone(), page.url.clone());
         let press = move |_: &Press, _: &mut Window, cx: &mut App| {
-            crate::work::open_link(&lane, &url, cx);
+            crate::work::open_link(&url, cx);
         };
         el("li")
             .child(

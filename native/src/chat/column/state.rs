@@ -241,8 +241,6 @@ pub struct Column {
     follows: Follows,
     /// Since when the view stands as it does, by which a page of it stays a while.
     stands: Option<Instant>,
-    /// Where the text begins that its reader has yet to read, by its message and its row.
-    text: Option<(SharedString, SharedString)>,
     /// How high the view was with the frame before.
     was_high: f64,
     drag: Option<Drag>,
@@ -282,7 +280,6 @@ impl Default for Column {
             rise: None,
             follows: Follows::End,
             stands: None,
-            text: None,
             was_high: 0.,
             drag: None,
             shown: Vec::new(),
@@ -390,12 +387,23 @@ impl Column {
         self.glide = Some(Glide::default());
         self.following = true;
         self.pressed.clear();
-        self.text = None;
     }
 
-    /// How it goes on by itself from now on, and the first row of the text its reader has yet to read.
-    pub fn follow_as(&mut self, follows: Follows, text: Option<(SharedString, SharedString)>) {
-        (self.follows, self.text) = (follows, text);
+    /// How it goes on by itself from now on.
+    pub fn follow_as(&mut self, follows: Follows) {
+        self.follows = follows;
+    }
+
+    /// Where the last text of its last message begins: the first of the rows of words at its end.
+    fn last_text(&self) -> Option<At> {
+        let message = self.groups.len().checked_sub(1)?;
+        let rows = &self.groups[message].rows;
+        let last = rows.iter().rposition(|row| row.piece.words)?;
+        let before = rows[..last].iter().rposition(|row| !row.piece.words);
+        Some(At {
+            message,
+            row: before.map_or(0, |at| at + 1),
+        })
     }
 
     /// Whether it moves by itself, so another frame has to follow.
@@ -413,6 +421,12 @@ impl Column {
             top -= self.groups[at.message].rows[at.row].height;
         }
         Some((at.message, self.groups[at.message].rows.get(at.row)?.piece.key.clone()))
+    }
+
+    /// The message that shows at `y` below the top of the view.
+    pub fn message_at(&self, y: f64) -> Option<SharedString> {
+        let (at, _) = self.shown.iter().rev().find(|(_, top)| *top <= y)?;
+        Some(self.groups[at.message].id.clone())
     }
 
     /// Goes to the row `key` of the message `message`, which its reader reads from there on.

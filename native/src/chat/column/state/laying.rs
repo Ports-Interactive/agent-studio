@@ -442,11 +442,7 @@ impl Column {
     /// As far as it goes down by itself of the `left` that is left: a text longer than the view shows from
     /// where it begins.
     fn far(&self, left: f64, laid: &Laid) -> f64 {
-        let Some((message, row)) = &self.text else {
-            return left;
-        };
-        let begins = self.message(message).and_then(|at| self.row(at, row));
-        let (Some(begins), Some((first, y))) = (begins, laid.rows.first()) else {
+        let (Some(begins), Some((first, y))) = (self.last_text(), laid.rows.first()) else {
             return left;
         };
         let top = self.top_of(begins) - self.top_of(*first) + y;

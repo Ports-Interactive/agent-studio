@@ -84,7 +84,10 @@ impl Told {
             path: action.code && matches!(sort, Sort::Read | Sort::Edit),
             waits,
             why: why.flatten().filter(|_| tool.command.is_some()),
-            verb: action.verb,
+            verb: match sort {
+                Sort::Find => action.verb.trim_end_matches(" for").to_owned().into(),
+                _ => action.verb,
+            },
             what: action.target,
             hint: action.hint,
             sort,
@@ -165,7 +168,14 @@ impl Told {
     pub fn brought(&self, places: Option<usize>) -> Option<String> {
         let summary = self.tool.output.as_ref()?;
         match self.sort {
-            Sort::Read if summary.lines > 0 => Some(many(summary.lines as usize, "line", "lines")),
+            Sort::Read if summary.lines > 0 && !self.outcome.failed() => {
+                let fact = self.tool.facts.iter().find(|fact| fact.label == "Start line");
+                let from = fact.and_then(|fact| fact.value.parse::<u64>().ok()).unwrap_or(1);
+                Some(match summary.lines {
+                    1 => from.to_string(),
+                    lines => format!("{from}–{}", from + lines as u64 - 1),
+                })
+            }
             Sort::Find if self.outcome == Outcome::Complete => {
                 let count = places.unwrap_or(summary.lines as usize);
                 Some(many(count, "place", "places"))

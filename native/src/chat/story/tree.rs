@@ -37,6 +37,8 @@ pub struct Leaf {
     draw: Draws,
     says: Option<Texts>,
     whole: bool,
+    words: bool,
+    points: Option<SharedString>,
     /// The piece it holds, which tells what it is drawn from and what it says.
     of: Option<Piece>,
 }
@@ -67,6 +69,8 @@ pub fn leaf(
         draw: Rc::new(move |window, cx| draw(own(), window, cx)),
         says: None,
         whole: false,
+        words: false,
+        points: None,
         of: None,
     }
 }
@@ -159,6 +163,18 @@ impl Leaf {
         self
     }
 
+    /// It shows more while the pointer rests on the message `id` (`Piece::shows_more`).
+    pub fn shows_more(mut self, id: SharedString) -> Self {
+        self.points = Some(id);
+        self
+    }
+
+    /// It is words of the agent's (`Piece::words`), where `words`.
+    pub fn words(mut self, words: bool) -> Self {
+        self.words = words;
+        self
+    }
+
     /// Its version tells all that it is drawn from (`Piece::told_whole`).
     pub fn told_whole(mut self) -> Self {
         self.whole = true;
@@ -217,7 +233,10 @@ impl Leaf {
             Some(of) => of.says.clone(),
             None => self.says.map(Says::Texts),
         };
-        piece.words = self.of.as_ref().is_some_and(|of| of.words);
+        if let Some(message) = self.points {
+            piece = piece.shows_more(message);
+        }
+        piece.words = self.words || self.of.as_ref().is_some_and(|of| of.words);
         if self.whole || self.of.is_some() {
             piece.made = match &self.of {
                 Some(of) => of.made(),

@@ -16,7 +16,7 @@
 /* ---------- the chat ---------- */
 .as .day { display: flex; justify-content: center; margin: 4px 0 -6px; color: var(--text-faint); font: 400 var(--fs-s) / 1.4 var(--ui); }
 .as .story > .aside { padding: 0 0 6px 32px; } .as .aside.is-warn { color: var(--warning); } .as .aside.is-bad { color: var(--danger); } .as .aside > span { min-width: 0; } .as .asides { display: grid; gap: 4px; }
-.as .after b.del { color: var(--danger); } .as .thought { min-width: 0; } .as .en > div { min-width: 0; }
+.as .after b.del { color: var(--danger); } .as .hovered.on { opacity: 1; } .as .thought { min-width: 0; } .as .en > div { min-width: 0; }
 .as .mine-files { padding: 2px 0 7px; } .as .mine > .st-head { min-width: 180px; }
 .as .mail-from { display: block; border-radius: var(--r1); text-align: left; } .as .mail-from:hover b { color: var(--text); }
 .as .naming > div { flex: 1; }

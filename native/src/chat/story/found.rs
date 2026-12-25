@@ -105,6 +105,9 @@ pub fn score(text: &str) -> Option<Score> {
     Some(score)
 }
 
+/// What the line of a test begins with, whichever way that went.
+const TESTS: [&str; 7] = ["✓", "✔", "✗", "✖", "×", "●", "test "];
+
 /// The tests that failed, each named once, with the first words of why.
 fn fails(text: &str) -> Vec<(String, String)> {
     let mut fails: Vec<(String, String)> = Vec::new();
@@ -122,11 +125,21 @@ fn fails(text: &str) -> Vec<(String, String)> {
             .or_else(|| own.strip_prefix("× "))
             .or_else(|| own.strip_prefix("● "));
         if let Some(named) = named {
-            // pytest says why on the same line.
+            // pytest says why on the same line, and others right below it, further in.
             let (name, why) = named.split_once(" - ").unwrap_or((named, ""));
-            let name = name.trim().to_owned();
+            let (name, mut why) = (name.trim().to_owned(), why.trim().to_owned());
+            let deep = |line: &str| line.len() - line.trim_start().len();
+            if why.is_empty() {
+                let below = lines.next_if(|next| {
+                    let own = next.trim_start();
+                    let tests = TESTS.iter().any(|mark| own.starts_with(mark));
+                    deep(next) > deep(line) && !own.is_empty() && !tests
+                });
+                let says = below.unwrap_or_default().trim();
+                why = says.trim_start_matches(['→', '↳', '-', ' ']).to_owned();
+            }
             if !name.is_empty() && !fails.iter().any(|(known, _)| *known == name) {
-                fails.push((name, why.trim().to_owned()));
+                fails.push((name, why));
             }
             continue;
         }
@@ -245,6 +258,15 @@ mod tests {
                 "assertion `left == right` failed".to_owned()
             )]
         );
+        let vitest = " × turns at the ebb 5ms\n   → expected 2 to be 3\n ✓ rests\n      Tests  1 failed | 1 passed";
+        assert_eq!(
+            score(vitest).unwrap().fails,
+            [("turns at the ebb 5ms".to_owned(), "expected 2 to be 3".to_owned())]
+        );
+        // Another test is no reason.
+        let nested = "✗ tide\n  ✗ turns\n  1 failed\n  4 passed (1s)";
+        let nested = score(nested).unwrap().fails;
+        assert_eq!(nested[0], ("tide".to_owned(), String::new()));
         let pytest = "FAILED tests/a.py::test_b - assert 1 == 2\n=== 1 failed, 2 passed in 1s ===";
         assert_eq!(
             score(pytest).unwrap().fails,

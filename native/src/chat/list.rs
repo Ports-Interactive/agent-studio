@@ -4,16 +4,19 @@ use super::{
     Of, Piece,
     ahead::Ahead,
     changed,
-    column::{Handle, Lies, Messages, Place, column},
+    column::{Follows, Handle, Lies, Messages, Place, column},
     find::{Ask, Finder},
-    message,
+    message, point_at,
     recall::Recalls,
     started, story,
 };
 use crate::{
     format::{self, Millis},
     kit::{El, Press, el, icon, soft},
-    look::{HasLook, Tokens},
+    look::{
+        HasLook, Tokens,
+        arranged::{Follow, Motion},
+    },
     model::{Block, Chat, HasModel, Message, Reading},
     questions,
     text::{self, Found, selectable},
@@ -21,11 +24,13 @@ use crate::{
     work, workflows,
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EntityId, EventEmitter, FocusHandle, IntoElement,
-    Keystroke, ParentElement, Render, SharedString, Styled, Subscription, Task, Window, canvas,
-    div, px,
+    App, AppContext as _, Context, Entity, EntityId, EventEmitter, FocusHandle,
+    InteractiveElement as _, IntoElement, Keystroke, MouseMoveEvent, ParentElement, Pixels, Render,
+    SharedString, StatefulInteractiveElement as _, Styled, Subscription, Task, Window, canvas, div,
+    px,
 };
 use std::{
+    cell::Cell,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
     time::Duration,
@@ -70,6 +75,10 @@ pub struct MessageList {
     left: Option<(SharedString, usize)>,
     /// When what is out of sight was folded last.
     folded: Option<std::time::Instant>,
+    /// It was read whole once.
+    opened: bool,
+    /// Where its top lies in the window.
+    lies_at: Rc<Cell<Pixels>>,
     _hears: [Subscription; 3],
     _waits: Task<()>,
     _days: Task<()>,
@@ -165,6 +174,8 @@ impl MessageList {
             offers: false,
             left: None,
             folded: None,
+            opened: false,
+            lies_at: Rc::default(),
             _hears: hears,
             _waits: waits,
             _days: days,
@@ -316,6 +327,25 @@ impl MessageList {
         self.fold_behind(cx);
     }
 
+    /// Its last reply, while that is read as it runs.
+    fn latest(&self, cx: &App) -> Option<Of> {
+        let message = self.chat.read(cx).messages.last()?;
+        message.is_reply().then(|| Of {
+            chat: self.chat.clone(),
+            chat_id: self.id.clone(),
+            message: message.id.clone(),
+            last: true,
+            read_only: false,
+        })
+    }
+
+    /// Folds the steps of the plan its running reply is through with, as one opens it at its end.
+    fn fold_done(&mut self, cx: &mut Context<Self>) {
+        if let Some(of) = self.latest(cx) {
+            story::fold_done(&of, cx);
+        }
+    }
+
     /// Folds what its running reply has done above the view, a while after the last time.
     fn fold_behind(&mut self, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
@@ -373,7 +403,11 @@ impl MessageList {
         if chat.reading != Reading::Whole {
             return;
         }
-        if let Some(place) = self.begins.take() {
+        let begins = self.begins.take();
+        if !std::mem::replace(&mut self.opened, true) && begins.is_none() {
+            self.fold_done(cx);
+        }
+        if let Some(place) = begins {
             self.handle.with(|column| column.go_back(place));
         }
         let (recalls, shown) = (Recalls::of(cx), (self.id.clone(), self.handle.clone()));
@@ -416,6 +450,18 @@ impl MessageList {
             crate::composer::focus(cx);
         }
         cx.notify();
+    }
+}
+
+/// How a chat goes on by itself, as its user has it.
+fn follows(cx: &App) -> Follows {
+    let own = cx.own();
+    let still = own.motion == Motion::Off || cx.reduce_motion();
+    match own.acts.follow {
+        Follow::Off => Follows::Off,
+        _ if still => Follows::AtOnce,
+        Follow::End => Follows::End,
+        Follow::Page => Follows::Page,
     }
 }
 
@@ -462,12 +508,14 @@ impl Render for MessageList {
             finder,
             ..shown(&self.chat, cx)
         };
+        self.handle.with(|column| column.follow_as(follows(cx)));
         let id = SharedString::from(format!("messages/{}", self.id));
         let messages = column(id, &self.handle, Rc::new(shown), self.lies, live);
         let list = cx.weak_entity();
         // What shows beside the messages goes by where their reader is.
+        let lies_at = self.lies_at.clone();
         let tells = canvas(
-            |_, _, _| {},
+            move |bounds, _, _| lies_at.set(bounds.origin.y),
             move |_, (), window, _| {
                 let list = list.clone();
                 window.on_next_frame(move |_, cx| {
@@ -476,9 +524,22 @@ impl Render for MessageList {
             },
         );
         div()
+            .id("messages/pointed")
             .size_full()
+            .on_mouse_move(cx.listener(|list, event: &MouseMoveEvent, _, cx| {
+                let y = event.position.y - list.lies_at.get();
+                let on = list.handle.with(|column| column.message_at(y.as_f32() as f64));
+                if point_at(on, cx) {
+                    cx.notify();
+                }
+            }))
+            .on_hover(cx.listener(|_, on: &bool, _, cx| {
+                if !on && point_at(None, cx) {
+                    cx.notify();
+                }
+            }))
             .child(measured("messages", messages))
-            .child(tells.absolute().size(px(0.)))
+            .child(tells.absolute().top_0().left_0().size(px(0.)))
             .into_any_element()
     }
 }
@@ -553,9 +614,6 @@ impl Messages for Shown {
         before.hash(&mut hash);
         let last = at + 1 == chat.messages.len();
         last.hash(&mut hash);
-        if work::lists_whole_chat(id, cx) {
-            chat.but_words().hash(&mut hash);
-        }
         let drafts = message.run_id.as_ref();
         let drafts = drafts.and_then(|run| chat.question_drafts.get(run));
         for draft in drafts.into_iter().flatten() {

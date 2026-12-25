@@ -43,7 +43,9 @@ const described = (group: ReturnType<typeof groupActivityEntries>[number]) =>
       ? `compaction ${group.compaction.id}`
       : group.kind === 'tools'
         ? group.tools.map((t) => t.id).join(',')
-        : group.entry.text;
+        : group.kind === 'shown'
+          ? `shown ${group.id}`
+          : group.entry.text;
 
 describe('activity groups', () => {
   it('keeps comments as boundaries and group identities stable across tool revisions and appends', () => {

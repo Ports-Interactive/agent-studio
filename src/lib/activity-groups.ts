@@ -9,6 +9,7 @@ import type { ContentBlock, Message } from './domain';
 import { filePathKey, relativeFilePath } from './file-changes';
 import { isRest, restingLabel, type InterimMessage } from './persistent-mode.ts';
 import type { ReasoningBlock } from './reasoning';
+import type { Stand } from './shown-places';
 import type { PlacedSteering } from './steering';
 import {
   connectedTool,
@@ -24,7 +25,9 @@ type CommentEntry = Omit<Extract<ContentBlock, { type: 'activity' }>, 'tool'> & 
 };
 /** A compaction of the reply's context, where it began among the reply's work. */
 type CompactionEntry = { type: 'compaction'; compaction: Compaction };
-export type ActivityEntry = CommentEntry | ReasoningBlock | CompactionEntry;
+/** What calls showed the user, below them until a text places it (shown-places.ts). */
+type ShownEntry = { type: 'shown'; id: string };
+export type ActivityEntry = CommentEntry | ReasoningBlock | CompactionEntry | ShownEntry;
 /**
  * A reply's work from one steer, or one message of its agent's, to the next: the steer that began
  * the part, if one did, then what the reply recorded until the next, and the message the agent sent
@@ -44,7 +47,8 @@ type ActivityGroup =
   | { kind: 'tools'; key: string; tools: ToolActivity[] }
   | { kind: 'comment'; key: string; entry: CommentEntry }
   | { kind: 'reasoning'; key: string; block: ReasoningBlock }
-  | { kind: 'compaction'; key: string; compaction: Compaction };
+  | { kind: 'compaction'; key: string; compaction: Compaction }
+  | { kind: 'shown'; key: string; id: string };
 
 const lifecycleNotes = ['Starting the provider CLI', 'Connected to Claude'];
 const toolNotes = /^(Using |Running command|Editing files|Searching the web|Using connected tool)/;
@@ -100,8 +104,9 @@ export function closingComment(
  * new part where each steer arrived (`after` counts the blocks recorded before either, the
  * hidden ones included). A compaction saved before its place was recorded follows the work, and
  * so does a steer, which then leaves only the answer after it. A message the agent sent the user
- * while the reply went on (`interim`) ends its part where it was written. A reply nobody steered
- * that sent none is one part.
+ * while the reply went on (`interim`) ends its part where it was written. What calls showed the user
+ * that no text places stands below them (`stands`). A reply nobody steered that sent no message is
+ * one part.
  */
 export function replyParts(
   blocks: ActivitySource[],
@@ -110,6 +115,7 @@ export function replyParts(
   compactions: Compaction[] = [],
   steers: PlacedSteering[] = [],
   interim: InterimMessage[] = [],
+  stands: Stand[] = [],
 ): ReplyPart[] {
   const source: (CommentEntry | ReasoningBlock)[] = blocks.length
     ? blocks.filter((b) => b.type !== 'markdown')
@@ -145,6 +151,7 @@ export function replyParts(
       })),
     ].sort((a, b) => a.at - b.at || a.order - b.order);
   const sent = new Map(interim.map((message) => [message.id, message]));
+  const below = new Map(stands.map((stand) => [stand.after, stand.id]));
   const parts: ReplyPart[] = [{ key: '', entries: [] }];
   let entries = parts[0].entries;
   let next = 0;
@@ -170,6 +177,8 @@ export function replyParts(
         ? { type: 'activity' as const, text: activityLimitNote, order: b.order }
         : b,
     );
+    const shows = below.size && b.type === 'activity' && b.tool && below.get(b.tool.id);
+    if (shows) entries.push({ type: 'shown', id: shows });
   }
   mark(source.length);
   return parts;
@@ -189,8 +198,8 @@ export function activityEntries(
 }
 
 /**
- * Consecutive tool calls share a group; reasoning, comments and compactions remain chronological
- * boundaries.
+ * Consecutive tool calls share a group; reasoning, comments, compactions and what calls showed
+ * remain chronological boundaries.
  */
 export function groupActivityEntries(entries: ActivityEntry[]): ActivityGroup[] {
   const groups: ActivityGroup[] = [];
@@ -203,6 +212,8 @@ export function groupActivityEntries(entries: ActivityEntry[]): ActivityGroup[] 
         key: `compaction:${entry.compaction.id}`,
         compaction: entry.compaction,
       });
+    } else if (entry.type === 'shown') {
+      groups.push({ kind: 'shown', key: `shown:${entry.id}`, id: entry.id });
     } else if (entry.tool) {
       const previous = groups.at(-1);
       if (previous?.kind === 'tools') previous.tools.push(entry.tool);

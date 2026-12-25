@@ -170,6 +170,17 @@ pub fn switch(
     ask(environment, request, cx)
 }
 
+/// Makes a branch from where a folder is, and puts the folder on it with whatever is not committed.
+pub fn begin(
+    environment: &str,
+    path: &str,
+    name: &str,
+    cx: &App,
+) -> BoxFuture<'static, Result<(), String>> {
+    let begun = ask::<Value>(environment, json!({ "op": "branch", "path": path, "name": name }), cx);
+    Box::pin(async move { begun.await.map(|_| ()) })
+}
+
 /// Makes the worktree `id` of a folder from a branch or, without one, from the folder's commit.
 pub fn create(
     environment: &str,

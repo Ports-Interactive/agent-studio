@@ -146,6 +146,11 @@ fn history_goes_by_the_session_a_chat_was_last_used_in(cx: &mut TestAppContext) 
     click(&all[2], cx);
     assert_eq!(rows(cx), ["late", "review", "plan", "old"]);
     click(&all[2], cx);
+    // One that is opened from elsewhere shows there.
+    cx.update(|_, cx| go(Place::Chat("old".into()), cx));
+    settle(cx);
+    assert_eq!(rows(cx), ["late", "review", "plan", "old"]);
+    click(&all[2], cx);
     click(&all[0], cx);
     assert_eq!(rows(cx), ["review", "plan"]);
     click(&all[0], cx);

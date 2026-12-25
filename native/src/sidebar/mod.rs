@@ -31,7 +31,6 @@ mod reorder;
 mod rows;
 mod sessions;
 mod shutdown;
-mod signs;
 mod snoozes;
 mod state;
 mod subchats;

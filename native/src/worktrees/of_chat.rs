@@ -1,0 +1,258 @@
+//! The branch a chat works on, beside its name in the head: its worktree's, or the one its folder is on
+//! where that is not the repository's main one. Its menu puts the folder on another branch or a new one.
+use super::{
+    repository::{self, Repository, Switched},
+    switch::SwitchBranch,
+};
+use crate::{
+    kit::{self, Child, El, Press, copy, el, field, icon, item, menu, name, scrolled},
+    model::{HasModel, Location, Row},
+};
+use futures::channel::oneshot;
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, Focusable as _, Global, SharedString, Task, Window,
+    base::input::InputState,
+};
+use std::collections::HashMap;
+
+/// A folder's repository, as it was after which message of which chat.
+struct Known {
+    repository: Option<Repository>,
+    /// What the folder was looked at for, and whether that is under way.
+    after: Stamp,
+    reads: bool,
+}
+
+/// A chat with so many messages, whose reply runs or not: its agent may have put the folder on another
+/// branch meanwhile.
+type Stamp = (SharedString, usize, bool);
+
+/// What is known of the folders chats work in.
+#[derive(Default)]
+struct Folders(HashMap<SharedString, Known>);
+
+struct Shared(Entity<Folders>);
+
+impl Global for Shared {}
+
+fn folders(cx: &mut App) -> Entity<Folders> {
+    if let Some(Shared(folders)) = cx.try_global::<Shared>() {
+        return folders.clone();
+    }
+    let folders = cx.new(|_| Folders::default());
+    cx.set_global(Shared(folders.clone()));
+    folders
+}
+
+fn folder(row: &Row) -> Option<Location> {
+    row.location.clone().filter(Location::has_folder)
+}
+
+impl Folders {
+    /// Reads the repository of `folder` anew, for `after`.
+    fn read(&mut self, folder: Location, after: Stamp, cx: &mut Context<Self>) {
+        let key = SharedString::from(folder.key());
+        let known = self.0.entry(key.clone()).or_insert(Known {
+            repository: None,
+            after: Stamp::default(),
+            reads: false,
+        });
+        (known.after, known.reads) = (after, true);
+        let asked = repository::read(&folder.environment_id, &folder.path, cx);
+        cx.spawn(async move |this, cx| {
+            // One that cannot be read shows no branch.
+            let read = asked.await.ok().filter(|read| read.repository);
+            let _ = this.update(cx, |folders, cx| {
+                if let Some(known) = folders.0.get_mut(&key) {
+                    known.reads = false;
+                    if known.repository != read {
+                        known.repository = read;
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+/// Looks at the folder of the chat that shows, once for each message and as its reply ends.
+fn look_at(row: &Row, cx: &mut App) -> Option<Repository> {
+    let folder = folder(row)?;
+    let after: Stamp = (row.id.clone(), row.messages, row.running().is_some());
+    let own = folders(cx);
+    let known = own.read(cx).0.get(folder.key().as_str());
+    let repository = known.and_then(|known| known.repository.clone());
+    if known.is_none_or(|known| known.after != after && !known.reads) {
+        cx.defer(move |cx| own.update(cx, |folders, cx| folders.read(folder, after, cx)));
+    }
+    repository
+}
+
+/// The branch of the chat's head, and a press on it opens what can be done with it. Nothing on the
+/// repository's main branch.
+pub fn chip(row: &Row, cx: &mut App) -> Option<El> {
+    let repository = look_at(row, cx);
+    let now = repository.as_ref().and_then(|own| own.current.clone());
+    let made = row.worktree.as_ref().map(|worktree| worktree.branch.clone());
+    let apart = made.is_some();
+    let branch = now.or(made)?;
+    let main = repository.and_then(|own| own.default).unwrap_or("main".into());
+    if branch == main && !apart {
+        return None;
+    }
+    let title = match apart {
+        true => format!("Worktree, on {branch}"),
+        false => format!("On {branch}"),
+    };
+    let chat = row.id.clone();
+    Some(
+        el("button.branch-chip")
+            .key("branch")
+            .title(title)
+            .child(icon(if apart { "folder-git-2" } else { "git-branch" }, 13.))
+            .child(el("span").child(branch))
+            .press(move |press, window, cx| open(&chat, press, window, cx)),
+    )
+}
+
+fn open(chat: &SharedString, press: &Press, window: &mut Window, cx: &mut App) {
+    let finds = cx.new(|cx| InputState::new(window, cx).placeholder("Find a branch"));
+    let first = finds.focus_handle(cx);
+    let chat = chat.clone();
+    let holds = move |window: &mut Window, cx: &mut App| listed(&chat, &finds, window, cx);
+    menu("branch", press).label("Branch").first(&first).open(holds, window, cx);
+}
+
+fn listed(
+    chat: &SharedString,
+    finds: &Entity<InputState>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<Child> {
+    let Some(row) = cx.model().workspace.read(cx).row(chat).cloned() else {
+        return Vec::new();
+    };
+    let Some((folder, repository)) = folder(&row).zip(look_at(&row, cx)) else {
+        return vec![el("p.none").child("Its folder cannot be read now.").into()];
+    };
+    let written = finds.read(cx).value().trim().to_owned();
+    let sought = written.to_lowercase();
+    let runs = row.running().is_some();
+    let on = repository.current.clone();
+    let found = repository.listed().into_iter();
+    let found = found.filter(|branch| branch.name.to_lowercase().contains(&sought));
+    let found: Vec<Child> = found
+        .map(|branch| {
+            let note = match () {
+                () if branch.worktree.is_some() => "in a worktree",
+                () if branch.remote.is_some() => "remote",
+                () => "",
+            };
+            let entry = item(branch.name.clone()).icon("git-branch").note(note).off(runs);
+            let is_on = on.as_ref() == Some(&branch.name);
+            let entry = if is_on { entry.on(true) } else { entry };
+            let (chat, folder, to) = (chat.clone(), folder.clone(), branch.name.clone());
+            let from = on.clone().or(repository.commit.clone()).unwrap_or_default();
+            entry
+                .press(move |_, cx| {
+                    if !is_on {
+                        switch(&chat, folder.clone(), to.clone(), from.clone(), cx);
+                    }
+                })
+                .into()
+        })
+        .collect();
+    let makes = found.is_empty() && !written.is_empty();
+    let new = match makes {
+        true => format!("New branch “{written}”"),
+        false => "New branch".to_owned(),
+    };
+    let (own, of) = (chat.clone(), folder.clone());
+    let new = item(new).icon("plus").off(runs).press(move |window, cx| {
+        if makes {
+            let made = begin(&own, &of, &written, cx);
+            cx.spawn(async move |cx| {
+                if let Err(why) = made.await {
+                    cx.update(|cx| kit::tell(why, cx));
+                }
+            })
+            .detach();
+            return;
+        }
+        let (own, of) = (own.clone(), of.clone());
+        name("New branch", "Create").ask(
+            move |branch, _, cx| begin(&own, &of, &branch, cx),
+            window,
+            cx,
+        );
+    });
+    let list = scrolled("branches", el("div.menu-list").children(found), window, cx);
+    let find = field(finds, "Find a branch").class("menu-find").key("branch-find");
+    let mut all: Vec<Child> = vec![find.into(), list.into(), el("hr").into(), new.into()];
+    if let Some(on) = on {
+        let copies = item("Copy the name").icon("copy");
+        all.push(copies.press(move |_, cx| copy(on.to_string(), cx)).into());
+    }
+    all
+}
+
+/// Looks at the folder of `chat` again, whose branch changed.
+fn again(chat: &SharedString, folder: Location, cx: &mut App) {
+    let after = (chat.clone(), 0, false);
+    folders(cx).update(cx, |folders, cx| folders.read(folder, after, cx));
+}
+
+/// Has every chat in the folder work on another branch, once the reader agrees to that.
+fn switch(
+    chat: &SharedString,
+    folder: Location,
+    to: SharedString,
+    from: SharedString,
+    cx: &mut App,
+) {
+    let working = {
+        let workspace = cx.model().workspace.read(cx);
+        let here = |row: &&Row| row.location.as_ref() == Some(&folder) && row.id != *chat;
+        let others = workspace.rows().filter(here);
+        others.filter(|row| row.running().is_some()).count()
+    };
+    let (close, closed) = oneshot::channel();
+    SwitchBranch::new(&folder, &to, from, working, None, close, cx).open(cx);
+    let chat = chat.clone();
+    cx.spawn(async move |cx| {
+        let Ok(Some(switched)) = closed.await else {
+            return;
+        };
+        cx.update(|cx| {
+            let said = match switched {
+                Switched::Elsewhere { path, .. } => format!("{to} is checked out in {path}."),
+                _ => format!("On {to}."),
+            };
+            kit::tell(said, cx);
+            again(&chat, folder, cx);
+        });
+    })
+    .detach();
+}
+
+/// Makes a branch by the words `named` from where the folder is, and puts it on that.
+fn begin(
+    chat: &SharedString,
+    folder: &Location,
+    named: &str,
+    cx: &mut App,
+) -> Task<Result<(), SharedString>> {
+    let words: Vec<&str> = named.split_whitespace().collect();
+    let branch = words.join("-");
+    let made = repository::begin(&folder.environment_id, &folder.path, &branch, cx);
+    let (chat, folder) = (chat.clone(), folder.clone());
+    cx.spawn(async move |cx| {
+        made.await.map_err(SharedString::from)?;
+        cx.update(|cx| {
+            kit::tell(format!("On {branch}."), cx);
+            again(&chat, folder, cx);
+        });
+        Ok(())
+    })
+}

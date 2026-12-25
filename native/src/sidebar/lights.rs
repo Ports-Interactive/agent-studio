@@ -190,6 +190,12 @@ pub fn active_chats(cx: &mut App) -> Vec<SharedString> {
     pinned.chain(chats).collect()
 }
 
+/// The chats that lie under the row of `id`, which its agent started.
+pub fn under(id: &SharedString, cx: &mut App) -> Vec<SharedString> {
+    let board = lists(cx).update(cx, |lists, cx| lists.board(cx));
+    board.borrow().under.rows.get(id).cloned().unwrap_or_default()
+}
+
 fn open(id: &SharedString, cx: &mut App) {
     actions::open(id, cx);
 }
@@ -213,7 +219,8 @@ pub fn step(on: bool, cx: &mut App) {
 
 /// Opens the next chat that needs its user, and answers whether there is one.
 pub fn next_that_needs(cx: &mut App) -> bool {
-    let all = active_chats(cx);
+    let all = active_chats(cx).into_iter();
+    let all: Vec<_> = all.flat_map(|id| [vec![id.clone()], under(&id, cx)].concat()).collect();
     let need: Vec<SharedString> = all.into_iter().filter(|id| of(id, cx).needs()).collect();
     let shown = cx.model().nav.read(cx).chat().cloned();
     let at = shown.and_then(|shown| need.iter().position(|id| *id == shown));
@@ -228,9 +235,4 @@ pub fn next_that_needs(cx: &mut App) -> bool {
     let nav = cx.model().nav.clone();
     nav.update(cx, |nav, cx| nav.go(Place::Workflow(run.id.clone()), cx));
     true
-}
-
-/// How long something runs, as its row counts it.
-pub fn since(began: Millis, now: Millis) -> String {
-    format::elapsed((now - began).max(0))
 }

@@ -59,7 +59,7 @@ fn the_keyboard_goes_on_to_the_row_in_the_place_of_one_that_left(cx: &mut TestAp
     keys("tab enter", cx);
     assert_eq!(rows(cx), [""; 0]);
     assert_eq!(focused(cx).as_deref(), Some("list/chats"));
-    assert_eq!(shown(cx), None, "the open chat gave way to a new one");
+    assert_eq!(place_of(cx), Place::Now, "no chat is left to show");
 }
 
 #[gpui_kit::test]
@@ -74,13 +74,39 @@ fn an_open_chat_gives_way_to_the_next_in_its_folder(cx: &mut TestAppContext) {
     point_at("chat:older", cx);
     click("chat:older/archive", cx);
     assert_eq!(shown(cx).as_deref(), Some("newer"));
-    // The folder's last leaves a new chat in it.
+    // The folder's last gives way to the first there is, and is back where it was at a press.
     point_at("chat:newer", cx);
     click("chat:newer/archive", cx);
-    assert_eq!(shown(cx), None);
-    let location = cx.update(|_, cx| cx.model().next.read(cx).location(cx));
-    assert_eq!(location.unwrap().path, STUDIO);
+    assert_eq!(shown(cx).as_deref(), Some("tools"));
     assert_eq!(rows(cx), ["tools"]);
+    undo(cx);
+    assert_eq!(shown(cx).as_deref(), Some("newer"));
+    assert_eq!(rows(cx), ["newer", "tools"]);
+}
+
+#[gpui_kit::test]
+fn what_shows_after_a_chat_is_put_away_is_its_reader_s_to_say(cx: &mut TestAppContext) {
+    let (_, cx) = three(cx);
+    let ways = [("new", Place::NewChat), ("now", Place::Now)];
+    for (way, to) in ways {
+        cx.update(|_, cx| look::set("do.away", way, cx));
+        cx.update(|_, cx| go(Place::Chat("first".into()), cx));
+        settle(cx);
+        point_at("chat:first", cx);
+        click("chat:first/archive", cx);
+        assert_eq!(place_of(cx), to, "{way}");
+        if to == Place::NewChat {
+            let location = cx.update(|_, cx| cx.model().next.read(cx).location(cx));
+            assert_eq!(location.unwrap().path, STUDIO, "in its folder");
+        }
+        undo(cx);
+        assert_eq!(rows(cx), ["first", "second", "third"]);
+        assert_eq!(shown(cx).as_deref(), Some("first"));
+    }
+    // One that does not show leaves the window where it is.
+    point_at("chat:third", cx);
+    click("chat:third/archive", cx);
+    assert_eq!(shown(cx).as_deref(), Some("first"));
 }
 
 #[gpui_kit::test]
@@ -128,6 +154,12 @@ fn a_chat_snoozed_from_its_menu_waits_in_history(cx: &mut TestAppContext) {
     let snooze = staged.settings()["snoozes"][0].clone();
     assert_eq!(snooze["lastMessageId"], "second-said");
     assert_eq!(snooze["at"], NOW);
+    // It is taken back as one moved there is.
+    undo(cx);
+    assert_eq!(rows(cx), ["first", "second", "third"]);
+    assert_eq!(saved(&staged, "snoozes"), [""; 0]);
+    ask_menu("chat:second", cx);
+    click("menu/Snooze", cx);
     // Nothing is back in this session; its row in History says what it is.
     assert_eq!(of_kind("card:", cx), [""; 0]);
     click("list/history", cx);
@@ -310,6 +342,31 @@ fn a_chat_is_deleted_once_it_is_confirmed(cx: &mut TestAppContext) {
         "remove",
         "its worktree goes with it: {ops:?}"
     );
+}
+
+#[gpui_kit::test]
+fn a_chat_is_deleted_without_a_question_where_its_reader_wants_none(cx: &mut TestAppContext) {
+    let worktree =
+        json!({ "worktree": { "id": "w", "folder": STUDIO, "branch": "agent-studio/x" } });
+    let chats = vec![
+        chat("mine", "Rework it", "14:30", worktree),
+        chat("open", "Open chat", "13:00", json!({})),
+        chat("other", "Another", "12:00", json!({})),
+    ];
+    let (staged, cx) = open(workspace(chats, json!({})), "open", cx);
+    let held = json!({ "files": 2, "commits": 0, "kept": true });
+    staged.answers("manage_repository", move |_| Ok(held.clone()));
+    cx.update(|_, cx| look::set("do.ask", false, cx));
+    ask_menu("chat:open", cx);
+    click("menu/Delete", cx);
+    assert!(!has("delete-chat", cx));
+    assert!(staged.chat("open").is_none());
+    assert_eq!(shown(cx).as_deref(), Some("other"), "the next of its folder shows");
+    // What a worktree holds would be lost: that is asked all the same.
+    ask_menu("chat:mine", cx);
+    click("menu/Delete", cx);
+    assert!(has("delete-chat", cx));
+    assert!(staged.chat("mine").is_some());
 }
 
 #[gpui_kit::test]

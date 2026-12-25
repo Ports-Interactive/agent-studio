@@ -1136,9 +1136,10 @@ fn a_list_in_its_place_is_not_drawn_for_its_reader(cx: &mut TestAppContext) {
     };
     let (within, beside) = (view(cx).center(), point(px(800.), px(500.)));
     goes(within, cx);
-    assert_eq!(goes(beside, cx), 0, "nothing of it closes");
+    // The row the pointer leaves is drawn without it, once.
+    assert_eq!(goes(beside, cx), 1, "nothing of it closes");
     agents(&["a"], &staged, cx);
     agents(&[], &staged, cx);
     goes(within, cx);
-    assert!(goes(beside, cx) > 0, "its room does");
+    assert!(goes(beside, cx) > 1, "its room does");
 }

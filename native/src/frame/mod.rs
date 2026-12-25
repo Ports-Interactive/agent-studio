@@ -14,7 +14,7 @@ pub use window_keys::window_keys;
 use crate::{
     look::{
         self, HasLook,
-        arranged::{Arranged, Edge, List, PanelAt, PanelOf, SideKind, Tab},
+        arranged::{Edge, PanelAt, PanelOf, SideKind, Tab},
     },
     model::{Device, HasModel, How, Nav, Place},
 };
@@ -109,7 +109,6 @@ pub struct Edit {
 
 #[derive(Default)]
 pub struct Frame {
-    list: Option<List>,
     /// On a phone the page shows, rather than the list.
     pub deep: bool,
     /// The list lies over the page, where nothing stands at the side.
@@ -128,11 +127,15 @@ pub struct Frame {
     pub setting: SharedString,
     /// Where the window was as it last went somewhere.
     last: Option<Place>,
+    /// The tabs of the last time, until they are open again.
+    pub(crate) before: Option<String>,
 }
 
 impl Frame {
     pub fn new(nav: &Entity<Nav>, device: &Entity<Device>, cx: &mut App) -> Entity<Self> {
+        let before = device.read(cx).get(TABS).map(str::to_owned);
         let frame = cx.new(|_| Self {
+            before,
             deep: true,
             usage: "limits".into(),
             setting: "accounts".into(),
@@ -141,11 +144,7 @@ impl Frame {
         let (own, kept) = (frame.downgrade(), device.downgrade());
         cx.observe(nav, move |nav, cx| {
             let tabs = nav.read(cx).write_tabs();
-            let _ = kept.update(cx, |device, cx| {
-                if device.get(TABS) != Some(&tabs) {
-                    device.set(TABS, Some(tabs), cx);
-                }
-            });
+            let _ = kept.update(cx, |device, cx| device.set(TABS, Some(tabs), cx));
             // Going somewhere puts away what lay over the page.
             let _ = own.update(cx, |frame, cx| {
                 let place = nav.read(cx).place();
@@ -161,19 +160,6 @@ impl Frame {
         })
         .detach();
         frame
-    }
-
-    /// The list that stands at the side: the one chosen, else the first there is.
-    pub fn list(&self, own: &Arranged) -> List {
-        let first = own.lists.first().copied().unwrap_or(List::Chats);
-        self.list
-            .filter(|list| own.lists.contains(list))
-            .unwrap_or(first)
-    }
-
-    pub fn show_list(&mut self, list: List, cx: &mut Context<Self>) {
-        self.list = Some(list);
-        cx.notify();
     }
 
     fn key(chat: &str, cx: &App) -> SharedString {

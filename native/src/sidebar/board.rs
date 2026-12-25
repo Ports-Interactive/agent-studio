@@ -441,8 +441,10 @@ impl Board {
 /// Where the lists show a chat.
 pub struct PlaceOf {
     pub scope: Scope,
+    /// What its section and its folder there are folded by, and what the folder is known by itself.
     pub section: SharedString,
     pub folder: SharedString,
+    pub of: SharedString,
 }
 
 impl Board {
@@ -470,10 +472,12 @@ impl Board {
             )
         };
         let section = section_key(scope, &section);
+        let of = groups::folder_id(location.as_ref());
         Some(PlaceOf {
             scope,
-            folder: folder_key(&section, &groups::folder_id(location.as_ref())),
+            folder: folder_key(&section, &of),
             section,
+            of,
         })
     }
 }

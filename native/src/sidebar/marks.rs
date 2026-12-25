@@ -1,79 +1,10 @@
-//! What a chat's row tells beside its title: the one icon of what its chat does or waits for
-//! (src/lib/row-icon.ts), what the row says on hover and to assistive technology, and the model and
-//! account it uses (src/lib/chat-uses.ts).
+//! What a chat's row tells beside its title: the step of its plan, until when its agent rests, and the
+//! model and account it uses (src/lib/chat-uses.ts).
 use crate::{
     format::{self, Look, Millis},
     model::{ChatSettings, Message, Provider, Row, StepStatus, names},
-    reservations::{Mark, MarkKind},
-    work::Monitors,
 };
 use gpui_kit::SharedString;
-
-/// The one icon of a row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Icon {
-    Compacting,
-    Snoozed,
-    Limited,
-    Monitor,
-    Resting,
-    /// A reservation, a wait or something that runs: the mark's own kind.
-    Standing(usize),
-}
-
-/// What a row's icon is chosen from.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Doing<'a> {
-    /// Where the chat stands with this computer, what runs first.
-    pub marks: &'a [Mark],
-    pub asking: bool,
-    pub compacting: bool,
-    pub snoozed: bool,
-    pub limited: bool,
-    pub monitored: bool,
-    pub resting: bool,
-}
-
-/// Something the chat has under way on this computer, its own measurement included.
-fn runs(mark: &Mark) -> bool {
-    match mark.kind {
-        MarkKind::Reserving => mark.measuring,
-        kind => !matches!(kind, MarkKind::Waiting | MarkKind::Turn),
-    }
-}
-
-/// Which icon a row shows. While its reply waits for an answer the question mark in its running
-/// time's place is the one. Then, the first that holds: the running reply compacts its context; you
-/// snoozed the chat; a usage limit holds it back; something of its own runs here, what began first
-/// of several, so the icon stays until that ends; a Monitor of its own still watches; it waits for
-/// the computer, a build slot, room or its turn, so that an hourglass says nothing of its own runs;
-/// its agent rests between two checks, whose moon stands in the running time's place as the
-/// question mark does; it holds a turn.
-pub fn icon(row: Doing) -> Option<Icon> {
-    if row.asking {
-        return None;
-    }
-    if row.compacting {
-        return Some(Icon::Compacting);
-    }
-    if row.snoozed {
-        return Some(Icon::Snoozed);
-    }
-    if row.limited {
-        return Some(Icon::Limited);
-    }
-    if let Some(at) = row.marks.iter().position(runs) {
-        return Some(Icon::Standing(at));
-    }
-    if row.monitored {
-        return Some(Icon::Monitor);
-    }
-    let first = row.marks.first();
-    if row.resting && first.is_none_or(|mark| mark.kind == MarkKind::Turn) {
-        return Some(Icon::Resting);
-    }
-    first.map(|_| Icon::Standing(0))
-}
 
 /// How far a running reply is with its plan, as its row counts it (2/3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,15 +47,6 @@ impl Progress {
         } else {
             format!("{} of {} plan steps complete", self.complete, self.total)
         }
-    }
-}
-
-/// What a row adds to its chat's title for its Monitors.
-pub fn monitor_notes(monitors: Monitors) -> Option<String> {
-    match monitors.running {
-        0 => monitors.acting.then(|| "Acting on its monitor".to_owned()),
-        1 => Some("Monitor still running".to_owned()),
-        several => Some(format!("{several} monitors still running")),
     }
 }
 
@@ -186,96 +108,6 @@ impl Uses {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
-
-    fn mark(kind: MarkKind, measuring: bool) -> Mark {
-        Mark {
-            kind,
-            measuring,
-            title: format!("{kind:?}").into(),
-        }
-    }
-
-    #[test]
-    fn a_row_shows_the_one_icon_that_matters_most() {
-        let build = [mark(MarkKind::Build, false), mark(MarkKind::Waiting, false)];
-        let of = |doing: Doing| icon(doing);
-        let all = Doing {
-            marks: &build,
-            asking: true,
-            compacting: true,
-            snoozed: true,
-            limited: true,
-            monitored: true,
-            resting: true,
-        };
-        assert_eq!(of(all), None);
-        let compacting = Doing {
-            asking: false,
-            ..all
-        };
-        assert_eq!(of(compacting), Some(Icon::Compacting));
-        let snoozed = Doing {
-            compacting: false,
-            ..compacting
-        };
-        assert_eq!(of(snoozed), Some(Icon::Snoozed));
-        let limited = Doing {
-            snoozed: false,
-            ..snoozed
-        };
-        assert_eq!(of(limited), Some(Icon::Limited));
-        let runs = Doing {
-            limited: false,
-            ..limited
-        };
-        assert_eq!(of(runs), Some(Icon::Standing(0)));
-        // What waits for a slot beside something that runs says nothing of its own runs.
-        let later = [mark(MarkKind::Waiting, false), mark(MarkKind::Tests, false)];
-        assert_eq!(
-            of(Doing {
-                marks: &later,
-                ..runs
-            }),
-            Some(Icon::Standing(1))
-        );
-        let waits = [mark(MarkKind::Waiting, false)];
-        let monitored = Doing {
-            marks: &waits,
-            ..runs
-        };
-        assert_eq!(of(monitored), Some(Icon::Monitor));
-        let resting = Doing {
-            monitored: false,
-            ..monitored
-        };
-        assert_eq!(of(resting), Some(Icon::Standing(0)));
-        // A rest shows over a turn it holds, and a measurement over everything it waits for.
-        let turn = [mark(MarkKind::Turn, false)];
-        let holds = Doing {
-            marks: &turn,
-            ..resting
-        };
-        assert_eq!(of(holds), Some(Icon::Resting));
-        assert_eq!(
-            of(Doing {
-                resting: false,
-                ..holds
-            }),
-            Some(Icon::Standing(0))
-        );
-        let measures = [
-            mark(MarkKind::Waiting, false),
-            mark(MarkKind::Reserving, true),
-        ];
-        assert_eq!(
-            of(Doing {
-                marks: &measures,
-                ..monitored
-            }),
-            Some(Icon::Standing(1))
-        );
-        assert_eq!(of(Doing::default()), None);
-    }
 
     fn row(settings: Value, messages: Value) -> Row {
         let chat = json!({ "id": "a", "settings": settings, "messages": messages });
@@ -363,14 +195,6 @@ mod tests {
         assert_eq!(
             resting_note(later, now),
             format!("Resting until Jan 1 {}", clock(later))
-        );
-        let monitors = |running: usize, acting: bool| monitor_notes(Monitors { running, acting });
-        assert_eq!(monitors(0, false), None);
-        assert_eq!(monitors(0, true).as_deref(), Some("Acting on its monitor"));
-        assert_eq!(monitors(1, false).as_deref(), Some("Monitor still running"));
-        assert_eq!(
-            monitors(2, true).as_deref(),
-            Some("2 monitors still running")
         );
     }
 }

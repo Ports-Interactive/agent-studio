@@ -396,6 +396,26 @@ async fn lines_changed(place: &Place, top: &str) -> (u64, u64) {
     })
 }
 
+/// Makes the branch `name` from where the folder's checkout is, and puts that on it with whatever is not
+/// committed.
+pub(super) async fn begin(place: &Place, folder: &str, name: &str) -> Result<(), String> {
+    let repository = read(place, folder).await?.ok_or(NOT_A_REPOSITORY)?;
+    let top = &repository.top;
+    let named = git(place, top, &["check-ref-format", "--branch", name], &[], None).await;
+    if named.is_err() {
+        return Err(format!("“{name}” cannot name a branch."));
+    }
+    if repository.find(name).is_ok() {
+        return Err(format!("There is a branch {name} already."));
+    }
+    let made = git(place, top, &["switch", "--quiet", "--create", name], &[], None).await;
+    // A hook that fails after the switch changes nothing about it.
+    match made {
+        Err(_) if on(place, top).await.as_deref() == Some(name) => Ok(()),
+        made => made.map(|_| ()),
+    }
+}
+
 /// Puts the folder's checkout on `branch`, as `git switch` does: a remote's branch becomes one
 /// of the repository's own, and uncommitted changes stay in the folder. Those in the way wait for
 /// `handling`, as in the Claude app.
@@ -825,6 +845,26 @@ mod tests {
         run(&repo, &["switch", "-q", "main"]);
         assert_eq!(refused(&app, "bare", None).await, "bare has no folder app.");
         assert_eq!(switched(&repo, "bare", None).await, Switched::Done);
+    }
+
+    #[tokio::test]
+    async fn a_new_branch_begins_where_the_folder_is() {
+        if !git_available() {
+            return;
+        }
+        let (_dir, repo) = cloned();
+        let folder = repo.to_string_lossy().into_owned();
+        std::fs::write(repo.join("mine.txt"), "mine\n").unwrap();
+        begin(&Place::Here, &folder, "night-colors").await.unwrap();
+        assert_eq!(
+            branches(&repo).await.current.as_deref(),
+            Some("night-colors")
+        );
+        assert!(repo.join("mine.txt").exists(), "what is not committed stays");
+        for wrong in ["feature", "night-colors", "-c", "a..b", "two words", ""] {
+            let refused = begin(&Place::Here, &folder, wrong).await;
+            assert!(refused.is_err(), "{wrong:?}");
+        }
     }
 
     #[tokio::test]

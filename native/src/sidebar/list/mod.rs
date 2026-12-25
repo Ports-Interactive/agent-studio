@@ -585,7 +585,7 @@ impl Render for List {
             .into_any_element(),
         };
         let name = lists.read(cx).list().word();
-        let rows = el("div.rows").key(name).put(content);
+        let rows = el("div.rows").key(name).track_focus(&self.panel).put(content);
         // It is a view of its own, laid out in the room the sidebar has for it.
         let scroll = el("div.scroll")
             .key("list")

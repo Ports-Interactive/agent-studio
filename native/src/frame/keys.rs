@@ -177,6 +177,21 @@ pub fn follow(cx: &mut App) {
     if before == now {
         return;
     }
+    if before.is_empty() {
+        // Where nothing in the window has the keyboard, nothing in it hears of an action either.
+        cx.on_action(|pressed: &Pressed, cx| {
+            cx.propagate();
+            let (pressed, window) = (*pressed, cx.active_window());
+            cx.defer(move |cx| {
+                let Some(window) = window else { return };
+                let _ = window.update(cx, |_, window, cx| {
+                    if window.focused(cx).is_none() {
+                        act(pressed.0, window, cx);
+                    }
+                });
+            });
+        });
+    }
     let bind = |key: &str, action: Box<dyn Action>, cx: &App| {
         KeyBinding::load(&bound(key), action, None, false, None, cx).ok()
     };

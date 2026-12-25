@@ -203,6 +203,16 @@ fn go(place: Place, cx: &mut gpui_kit::App) {
     nav.update(cx, |nav, cx| nav.go(place, cx));
 }
 
+/// Where the window is.
+fn place_of(cx: &mut VisualTestContext) -> Place {
+    cx.update(|_, cx| cx.model().nav.read(cx).place().clone())
+}
+
+/// Presses Undo in what was told last.
+fn undo(cx: &mut VisualTestContext) {
+    testing::click("toast-way", cx);
+}
+
 /// The chat the window shows.
 fn shown(cx: &mut VisualTestContext) -> Option<String> {
     cx.update(|_, cx| cx.model().nav.read(cx).chat().map(ToString::to_string))

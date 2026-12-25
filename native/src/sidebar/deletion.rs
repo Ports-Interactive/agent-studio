@@ -2,20 +2,20 @@
 //! runs of its comparison and its worktree, once their replies stopped and their agents' processes
 //! closed. What a worktree holds that nothing else does is read and told first.
 use super::{
-    actions::{is_running, with_theirs},
+    actions::{give_way, is_running, next_after, with_theirs},
     order::{self, Space},
     state::acts_on,
 };
 use crate::{
     comparisons, composer,
-    look::HasLook,
-    model::{HasModel, Model, Place, Start},
-    ui::{Button, Kind, TextStyles, Width, dialog, dialog_actions},
+    kit::{self, cancel, dialog, el, go, many},
+    look,
+    model::{HasModel, Model, Place},
     worktrees::{self, Held},
 };
 use gpui_kit::{
-    App, AppContext as _, AsyncApp, Context, FocusHandle, IntoElement, ParentElement, Render,
-    SharedString, Styled, Task, WeakEntity, Window, div, px,
+    App, AppContext as _, AsyncApp, Context, FocusHandle, IntoElement, Render, SharedString, Task,
+    WeakEntity, Window,
 };
 use serde_json::{Value, json};
 
@@ -43,20 +43,46 @@ pub struct Deletion {
     deleting: bool,
     error: Option<SharedString>,
     cancel: FocusHandle,
-    focused: bool,
 }
 
 /// What the dialog lies over the window as.
 const NAME: &str = "delete-chat";
 
-/// Asks whether to delete the chat `id`.
+/// Asks whether to delete the chat `id`, or deletes it at once for whom that was turned off: they are
+/// asked only where work would be lost with its worktree.
 pub fn ask_to_delete(id: &SharedString, cx: &mut App) {
+    let workspace = cx.model().workspace.read(cx);
+    if workspace.row(id).is_none() {
+        return;
+    }
+    let gone = with_theirs(id, cx);
+    let held = worktrees::held_by(id, &gone, cx);
+    if look::acts(cx).ask {
+        return ask(id, held, cx);
+    }
+    let id = id.clone();
+    cx.spawn(async move |cx| {
+        let held = match held {
+            Some(held) => held.await,
+            None => None,
+        };
+        if held.is_some_and(|held| held.lost().is_some()) {
+            return cx.update(|cx| ask(&id, Some(Task::ready(held)), cx));
+        }
+        let deleted = cx.update(|cx| delete(&id, held, cx)).await;
+        if let Err(error) = deleted {
+            let error = format!("Could not delete this conversation: {error}");
+            cx.update(|cx| kit::tell(error, cx));
+        }
+    })
+    .detach();
+}
+
+fn ask(id: &SharedString, held: Option<Task<Option<Held>>>, cx: &mut App) {
     let workspace = cx.model().workspace.read(cx);
     let Some(title) = workspace.row(id).map(|row| row.title.clone()) else {
         return;
     };
-    let gone = with_theirs(id, cx);
-    let held = worktrees::held_by(id, &gone, cx);
     let deletion = cx.new(|cx| {
         let mut deletion = Deletion::new(What::Chat(id.clone()), title, cx);
         if let Some(held) = held {
@@ -99,8 +125,7 @@ impl Deletion {
             worktree: Worktree::None,
             deleting: false,
             error: None,
-            cancel: cx.focus_handle(),
-            focused: false,
+            cancel: cx.focus_handle().tab_stop(true),
         }
     }
 
@@ -120,13 +145,13 @@ impl Deletion {
         let mut said = Vec::new();
         match started.len() {
             0 => {}
-            1 => said.push("Its sub-chat goes with it.".to_owned()),
-            several => said.push(format!("Its {several} sub-chats go with it.")),
+            1 => said.push("1 chat it started goes with it.".to_owned()),
+            several => said.push(format!("{} it started go with it.", many(several, "chat", "chats"))),
         }
         if is_running(&id, cx) || compared.iter().any(|run| is_running(run, cx)) {
-            said.push("Its running reply will be stopped first.".to_owned());
+            said.push("Its reply is stopped first.".to_owned());
         } else if started.iter().any(|chat| is_running(chat, cx)) {
-            said.push("Running replies will be stopped first.".to_owned());
+            said.push("Their replies are stopped first.".to_owned());
         }
         said
     }
@@ -137,13 +162,9 @@ impl Deletion {
             Worktree::Reading => Some("Checking its worktree…".into()),
             Worktree::Holds(held) => {
                 let lost = held.lost().map(|lost| format!(", with {lost}"));
-                let kept = if held.kept {
-                    " Its branch is kept."
-                } else {
-                    ""
-                };
+                let kept = if held.kept { " The branch stays." } else { "" };
                 let lost = lost.unwrap_or_default();
-                Some(format!("Its worktree will be removed{lost}.{kept}"))
+                Some(format!("Its worktree is removed{lost}.{kept}"))
             }
         }
     }
@@ -308,25 +329,21 @@ async fn remove(id: &SharedString, seen: Option<Held>, cx: &mut AsyncApp) -> Res
         let _ = released.await;
         let _ = titled.await;
     }
-    let deleted = cx.update(|cx| {
+    let (deleted, next) = cx.update(|cx| {
         worktrees::deleting(id, seen, cx);
         acts_on(std::slice::from_ref(id), cx);
+        let next = next_after(id, std::slice::from_ref(id), cx);
         let workspace = cx.model().workspace.read(cx);
         let gone = id.clone();
-        workspace.delete_chats(std::slice::from_ref(id), move |raw| forget(raw, &gone))
+        let forgets = move |raw: &mut serde_json::Map<String, Value>| forget(raw, &gone);
+        (workspace.delete_chats(std::slice::from_ref(id), forgets), next)
     });
     let deleted = deleted.await;
     cx.update(|cx| {
         if deleted.is_err() {
             return worktrees::stays(id, cx);
         }
-        let nav = cx.model().nav.clone();
-        if nav.read(cx).leads_to(&Place::Chat(id.clone())) {
-            composer::new_chat(Start::default(), cx);
-            nav.update(cx, |nav, cx| {
-                nav.replace(&Place::Chat(id.clone()), Place::NewChat, cx);
-            });
-        }
+        give_way(&Place::Chat(id.clone()), next, cx);
     });
     deleted
 }
@@ -345,63 +362,49 @@ fn forget(raw: &mut serde_json::Map<String, Value>, id: &SharedString) {
 
 impl Render for Deletion {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = cx.look();
-        if !std::mem::replace(&mut self.focused, true) {
-            let cancel = self.cancel.clone();
-            window.on_next_frame(move |window, cx| cancel.focus(window, cx));
-        }
-        let draft = matches!(self.what, What::Draft(_));
-        let (title, said, act) = if draft {
-            let said = format!("“{}” will be discarded. This cannot be undone.", self.name);
-            ("Discard draft?", said, "Discard draft")
-        } else {
-            let said = format!(
-                "“{}” will be removed from this workspace. This cannot be undone.",
-                self.name
-            );
-            ("Delete conversation?", said, "Delete conversation")
+        let close = |_: &mut Window, cx: &mut App| Self::close(cx);
+        let (title, said, act) = match self.what {
+            What::Draft(_) => {
+                let said = format!("“{}” cannot be brought back.", self.name);
+                ("Discard this draft?", said, "Discard")
+            }
+            What::Chat(_) => {
+                let said = format!(
+                    "“{}” goes from every device. This cannot be undone.",
+                    self.name
+                );
+                ("Delete this chat?", said, "Delete")
+            }
         };
-        let mut lines = vec![said];
-        lines.extend(self.along(cx));
-        lines.extend(self.worktree_said());
-        let line = |text: SharedString| {
-            div()
-                .sized(look.text_base, &look)
-                .leading(look.leading_normal)
-                .text_color(look.text_secondary)
-                .child(text)
-        };
-        let act = if self.deleting { "Deleting…" } else { act };
+        let mut along = self.along(cx);
+        along.extend(self.worktree_said());
+        let along = (!along.is_empty()).then(|| {
+            let along = along.into_iter().map(|line| el("li").child(line));
+            el("ul.d-list").children(along)
+        });
+        let error = self.error.clone().map(|error| el("p.aside.is-bad").role("alert").child(error));
         let waits = self.deleting || self.worktree == Worktree::Reading;
-        let deletes = cx.listener(|this, _, _, cx| this.go(cx));
-        dialog("delete-chat", title)
-            .width(Width::Small)
-            .question()
+        let own = cx.entity();
+        let yes = go(if self.deleting { "Deleting…" } else { act })
+            .class("danger")
+            .key("delete-confirm")
+            .disabled(waits)
+            .press(move |_, _, cx| own.update(cx, |own, cx| own.go(cx)));
+        // It has the keyboard, so that a key pressed by chance keeps the chat.
+        let no = cancel("Cancel", close)
+            .key("delete-cancel")
+            .focused_by(&self.cancel)
+            .disabled(self.deleting);
+        dialog(NAME, title)
+            .size("small")
             .busy(self.deleting)
-            .on_close(|_, cx| Self::close(cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .children(lines.into_iter().map(|text| line(text.into())))
-                    .children(self.error.clone().map(line)),
-            )
-            .child(
-                dialog_actions(cx)
-                    .mt(px(22.))
-                    .child(
-                        Button::new("delete-cancel", "Cancel")
-                            .track_focus(&self.cancel)
-                            .disabled(self.deleting)
-                            .on_click(|_, _, cx| Self::close(cx)),
-                    )
-                    .child(
-                        Button::new("delete-confirm", act)
-                            .kind(Kind::Danger)
-                            .disabled(waits)
-                            .on_click(move |event, window, cx| deletes(event, window, cx)),
-                    ),
-            )
+            .first(&self.cancel)
+            .on_close(close)
+            .child(el("p").child(said))
+            .children(along)
+            .children(error)
+            .foot(no)
+            .foot(yes)
+            .draw(window, cx)
     }
 }

@@ -87,15 +87,18 @@ pub(super) fn top(cx: &App) -> El {
     whole.child(plus(cx))
 }
 
-/// The chats of Active that do something, by what that is, each with its light.
+/// The chats of Active that do something, by what that is, each with its light, and those started for
+/// them that need the user.
 pub fn lit(cx: &mut App) -> Vec<(Standing, SharedString, lights::Light)> {
-    let mut all: Vec<_> = lights::active_chats(cx)
-        .into_iter()
-        .filter_map(|id| {
-            let light = lights::of(&id, cx);
-            Some((Standing::of(light.state?), id, light))
-        })
-        .collect();
+    let mut all = Vec::new();
+    for id in lights::active_chats(cx) {
+        let light = lights::of(&id, cx);
+        all.extend(light.state.map(|state| (Standing::of(state), id.clone(), light)));
+        for started in lights::under(&id, cx) {
+            let light = lights::of(&started, cx);
+            all.extend(light.needs().then_some((Standing::Needs, started, light)));
+        }
+    }
     let order = |own: Standing| Standing::ALL.iter().position(|one| *one == Some(own));
     all.sort_by_key(|own| order(own.0));
     all

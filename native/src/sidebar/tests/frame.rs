@@ -2,11 +2,6 @@
 use super::*;
 use crate::testing::{click, focused, keys};
 
-/// Where the window is.
-fn place_of(cx: &mut VisualTestContext) -> Place {
-    cx.update(|_, cx| cx.model().nav.read(cx).place().clone())
-}
-
 /// A key with Ctrl, or with Command on macOS.
 fn ctrl(key: &str) -> String {
     format!("{}-{key}", if cfg!(target_os = "macos") { "cmd" } else { "ctrl" })
@@ -152,13 +147,11 @@ fn the_buttons_at_its_foot_open_pages_and_go_back(cx: &mut TestAppContext) {
     let (_, cx) = three(cx);
     has_all(cx);
     let first = Place::Chat("first".into());
-    for (button, page) in [("costs", Place::Usage), ("connections", Place::Connections)] {
-        click(button, cx);
-        assert_eq!(place_of(cx), page);
-        assert_eq!(read(button, cx).unwrap()["toggled"], "True", "{button}");
-        click(button, cx);
-        assert_eq!(place_of(cx), first);
-    }
+    click("costs", cx);
+    assert_eq!(place_of(cx), Place::Usage);
+    assert_eq!(read("costs", cx).unwrap()["toggled"], "True");
+    click("costs", cx);
+    assert_eq!(place_of(cx), first);
     // The mark and the line under it lead to Now.
     for button in ["brand", "now"] {
         click(button, cx);

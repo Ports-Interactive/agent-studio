@@ -1152,6 +1152,10 @@ impl Element for El {
         }
     }
 
+    fn a11y_bounds(&self, bounds: Bounds<Pixels>, laid: &Laid) -> Bounds<Pixels> {
+        bounds + moved(&laid.computed, bounds)
+    }
+
     fn request_layout(
         &mut self,
         id: Option<&GlobalElementId>,

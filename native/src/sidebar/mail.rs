@@ -17,15 +17,6 @@ pub fn by_reader(messages: &[Message]) -> HashMap<SharedString, Vec<Message>> {
     readers
 }
 
-/// What a row adds to its title for the messages its agent has not read.
-pub fn note(unread: &[Message], title: impl Fn(&str) -> SharedString) -> Option<String> {
-    match unread {
-        [] => None,
-        [one] => Some(format!("Message from {}", title(&one.from))),
-        several => Some(format!("{} messages from other chats", several.len())),
-    }
-}
-
 /// Which messages this window has seen, and which have reached their reader's row.
 #[derive(Clone, Debug, Default)]
 pub struct Travels {
@@ -77,7 +68,7 @@ mod tests {
     }
 
     #[test]
-    fn a_row_names_who_wrote_to_its_chat() {
+    fn messages_wait_with_their_reader() {
         let messages = [
             mail(1, "bench", "ui", 0),
             mail(2, "art", "ui", 0),
@@ -86,16 +77,6 @@ mod tests {
         let readers = by_reader(&messages);
         assert_eq!(readers["ui"].len(), 2);
         assert!(!readers.contains_key("bench"));
-        let title = |id: &str| SharedString::from(format!("Chat {id}"));
-        assert_eq!(
-            note(&readers["art"], title).as_deref(),
-            Some("Message from Chat ui")
-        );
-        assert_eq!(
-            note(&readers["ui"], title).as_deref(),
-            Some("2 messages from other chats")
-        );
-        assert_eq!(note(&[], title), None);
     }
 
     #[test]

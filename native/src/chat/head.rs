@@ -10,7 +10,7 @@ use crate::{
     model::{HasModel, Row, Start},
     sidebar,
     ui::Drags as _,
-    workflows,
+    workflows, worktrees,
 };
 use gpui_kit::{
     App, AppContext as _, Entity, SharedString, Subscription, Window,
@@ -314,18 +314,14 @@ fn drawn(
 }
 
 /// What it belongs to: its branch, the chat that started it, the workflow or the comparison it is of.
-fn chips(row: &Row, cx: &App) -> Vec<El> {
+fn chips(row: &Row, cx: &mut App) -> Vec<El> {
     let chip = |key: &'static str, mark: &str, words: SharedString| {
         el("button.branch-chip")
             .key(key)
             .child(icon(mark, 13.))
             .child(el("span").child(words))
     };
-    let mut chips = Vec::new();
-    if let Some(worktree) = &row.worktree {
-        let own = chip("branch", "folder-git-2", worktree.branch.clone());
-        chips.push(own.title(format!("Worktree, on {}", worktree.branch)));
-    }
+    let mut chips: Vec<El> = worktrees::chip(row, cx).into_iter().collect();
     let run = workflows::run_of(&row.id, cx);
     if let Some(run) = run.filter(|_| !workflows::read_only(&row.id, cx)) {
         let (id, mark) = (run.id.clone(), if run.dynamic { "target" } else { "workflow" });

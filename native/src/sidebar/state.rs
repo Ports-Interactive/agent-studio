@@ -1,6 +1,6 @@
-//! What the sidebar shows and remembers while the app runs: its mode, its tab, what is searched for,
-//! what is folded, and where each mode was left. A window built again finds it as it was, and any
-//! screen moves it along by where it goes (`Nav`).
+//! What the sidebar shows and remembers while the app runs: which list, what is looked for in History
+//! and what is folded. A window built again finds it as it was, and any screen moves it along by where
+//! it goes (`Nav`).
 use super::{board::Board, groups::folder_id};
 use crate::{
     format::{self, Millis},
@@ -8,7 +8,7 @@ use crate::{
     model::{HasModel, Model, Place, Row, WentToNew},
     workflows,
 };
-use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Global, SharedString};
+use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -58,19 +58,6 @@ impl Scope {
     }
 }
 
-/// Where a mode was left.
-#[derive(Clone, Debug, PartialEq)]
-enum Left {
-    Chat(SharedString),
-    Draft(SharedString),
-    Workflow(SharedString),
-}
-
-/// The mode follows what is shown, so the keyboard may have to follow it to its tab.
-pub struct ModeChanged;
-
-impl EventEmitter<ModeChanged> for Lists {}
-
 #[derive(Default)]
 pub struct Lists {
     mode: Mode,
@@ -80,8 +67,6 @@ pub struct Lists {
     /// History that were opened.
     folded: HashSet<SharedString>,
     opened: HashSet<SharedString>,
-    agent: Option<Left>,
-    workflow: Option<Left>,
     /// The chat shown last, whose place in the lists was shown with it, and whether it was in
     /// History when last looked at.
     shown: Option<SharedString>,
@@ -335,33 +320,18 @@ impl Lists {
     fn follow(&mut self, cx: &mut Context<Self>) {
         let model = cx.model().clone();
         let place = model.nav.read(cx).place().clone();
-        let (mode, left) = match place {
-            Place::Workflow(id) => (Mode::Workflow, Left::Workflow(id)),
-            Place::Chat(id) => {
-                let workflow = workflows::of_chat(&id, cx).is_some();
-                let mode = if workflow {
-                    Mode::Workflow
-                } else {
-                    Mode::Agent
-                };
-                (mode, Left::Chat(id))
-            }
-            Place::NewChat => {
-                let Some(draft) = model.next.read(cx).scratch() else {
-                    return;
-                };
-                let mode = if draft.flow.is_some() {
-                    Mode::Workflow
-                } else {
-                    Mode::Agent
-                };
-                (mode, Left::Draft(draft.id.clone()))
-            }
-            _ => return,
+        let mode_of = |workflow: bool| match workflow {
+            true => Mode::Workflow,
+            false => Mode::Agent,
         };
-        let shown = match &left {
-            Left::Chat(id) => Some(id.clone()),
-            _ => None,
+        let (mode, shown) = match place {
+            Place::Workflow(_) => (Mode::Workflow, None),
+            Place::Chat(id) => (mode_of(workflows::of_chat(&id, cx).is_some()), Some(id)),
+            Place::NewChat => match model.next.read(cx).scratch() {
+                Some(draft) => (mode_of(draft.flow.is_some()), None),
+                None => return,
+            },
+            _ => return,
         };
         let keeps = std::mem::take(&mut self.keeps);
         if self.shown != shown {
@@ -373,26 +343,29 @@ impl Lists {
                 _ => {}
             }
         }
-        match mode {
-            Mode::Agent => self.agent = Some(left),
-            Mode::Workflow => self.workflow = Some(left),
-        }
         if self.mode != mode {
             self.mode = mode;
-            cx.emit(ModeChanged);
             cx.notify();
         }
     }
 
-    /// Shows the chat's place in the lists: its tab, with its section and folder unfolded. One listed
-    /// under another's row shows there.
+    /// Shows the chat's place in the lists: its tab, with what it stands under unfolded. One listed under
+    /// another's row shows there.
     pub fn reveal(&mut self, chat: &SharedString, cx: &mut Context<Self>) {
         let board = self.board(cx);
         let place = board.borrow().place_of(chat, cx);
         let Some(place) = place else { return };
         self.scope = place.scope;
-        self.folded.remove(&place.section);
-        self.folded.remove(&place.folder);
+        // Where it is as folders are listed, as sessions are, and as everything is by state or in one list.
+        let whole = folder_key("past", &place.of);
+        let others = ["pinned", "all"];
+        self.folded.retain(|key| {
+            let own = [&place.section, &place.folder, &whole].contains(&key);
+            !own && !others.contains(&key.as_ref()) && !key.starts_with("doing/")
+        });
+        if place.scope == Scope::History {
+            self.opened.insert(place.section);
+        }
         cx.notify();
     }
 
@@ -415,30 +388,6 @@ impl Lists {
         cx.notify();
     }
 
-    /// Where `mode` was left, while it is still there and still of that mode.
-    fn left(&self, mode: Mode, cx: &App) -> Option<Left> {
-        let left = match mode {
-            Mode::Agent => self.agent.clone(),
-            Mode::Workflow => self.workflow.clone(),
-        }?;
-        let model = cx.model();
-        let of_workflow = mode == Mode::Workflow;
-        let stands = match &left {
-            Left::Workflow(id) => {
-                let known = |listed: &workflows::Listed| listed.id == *id;
-                workflows::listed(cx).iter().any(known) || workflows::running(cx).iter().any(known)
-            }
-            Left::Draft(id) => {
-                let mut drafts = model.next.read(cx).scratches().iter();
-                drafts.any(|draft| draft.id == *id && draft.flow.is_some() == of_workflow)
-            }
-            Left::Chat(id) => {
-                model.workspace.read(cx).row(id).is_some()
-                    && workflows::of_chat(id, cx).is_some() == of_workflow
-            }
-        };
-        stands.then_some(left)
-    }
 }
 
 #[cfg(test)]
@@ -460,39 +409,6 @@ impl Lists {
 fn is_away(chat: &str, cx: &App) -> bool {
     let workspace = cx.model().workspace.read(cx);
     workspace.row(chat).is_some_and(|row| row.archived)
-}
-
-/// Goes to what `mode` showed last, else to a new chat or a new workflow's.
-pub fn switch_mode(mode: Mode, cx: &mut App) {
-    let model = cx.model().clone();
-    let lists = lists(cx);
-    let shows_chat = matches!(
-        model.nav.read(cx).place(),
-        Place::NewChat | Place::Chat(_) | Place::Workflow(_)
-    );
-    if lists.read(cx).mode == mode && shows_chat {
-        return;
-    }
-    match lists.read(cx).left(mode, cx) {
-        Some(Left::Chat(id)) => {
-            let nav = model.nav.clone();
-            nav.update(cx, |nav, cx| nav.go(Place::Chat(id), cx));
-        }
-        Some(Left::Workflow(id)) => {
-            let nav = model.nav.clone();
-            nav.update(cx, |nav, cx| nav.go(Place::Workflow(id), cx));
-        }
-        Some(Left::Draft(id)) => {
-            let next = model.next.clone();
-            next.update(cx, |next, cx| next.open(&id, cx));
-        }
-        None if mode == Mode::Agent => {
-            crate::composer::new_chat(crate::model::Start::default(), cx);
-        }
-        None => workflows::new_chat(cx),
-    }
-    // A place of the other mode may have been left by going to a page meanwhile.
-    lists.update(cx, |lists, cx| lists.follow(cx));
 }
 
 /// The user does something to these chats or drafts, for which they leave their places in the lists.

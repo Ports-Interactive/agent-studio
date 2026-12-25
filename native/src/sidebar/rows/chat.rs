@@ -5,13 +5,13 @@ use crate::{
     composer, customize, frame,
     kit::{El, el, ib, icon},
     look::{self, HasLook},
-    model::{HasModel, Place},
+    model::{HasModel, Place, Row, started},
     sidebar::{
         actions, lights, peek,
         lines::Standing,
         marks::Progress,
         menus::Of,
-        state::is_open,
+        state::{is_open, lists, under_key},
     },
 };
 use gpui_kit::{
@@ -47,6 +47,18 @@ pub(in crate::sidebar) fn open(id: &SharedString, apart: bool, window: &mut Wind
     }
 }
 
+/// How much works under the row of the chat `id`, once its reader folded that away.
+fn folded(id: &SharedString, voice: &Row, of: &Drawing, cx: &mut App) -> Option<usize> {
+    if !lists(cx).read(cx).is_folded(&under_key(id)) {
+        return None;
+    }
+    let board = of.shown.board.borrow();
+    let workspace = cx.model().workspace.read(cx);
+    let started = board.under.rows.get(id).into_iter().flatten();
+    let works = started.filter(|id| workspace.row(id).is_some_and(started::at_work));
+    Some(voice.agents().len() + works.count()).filter(|count| *count > 0)
+}
+
 /// A chat's own row.
 pub(in crate::sidebar) fn chat(
     id: &SharedString,
@@ -72,7 +84,9 @@ pub(in crate::sidebar) fn chat(
     let reply = voice.running();
     let mut light = lights::of(id, cx);
     // Its envelope comes as the message lands on it.
-    light.mail &= !of.stage.borrow().travels.arriving(&mail, now);
+    if of.stage.borrow().travels.arriving(&mail, now) {
+        light.mail = None;
+    }
     let plan = Progress::of(&voice);
     let current = is_open(&row, cx);
     let two = own.row.lines == 2;
@@ -82,7 +96,9 @@ pub(in crate::sidebar) fn chat(
     notes.extend(compared.map(|runs| format!("comparison of {runs} runs")));
     notes.extend(plan.map(|plan| plan.text().to_lowercase()));
     notes.extend((!light.why.is_empty()).then(|| light.why.to_lowercase()));
-    notes.extend(light.mail.then(|| "a message from another chat".to_owned()));
+    notes.extend(light.mail.as_ref().map(ToString::to_string));
+    let below = folded(id, &voice, of, cx);
+    notes.extend(below.map(|count| format!("{count} folded below")));
     let mark = match compared {
         Some(_) => Some(icon("columns-3", 16.)),
         None => own.row.print.then(|| print_of(&used, 17., own.row.account)),
@@ -94,6 +110,7 @@ pub(in crate::sidebar) fn chat(
         false => None,
     };
     let end = el("span.end")
+        .children(below.map(|count| el("small").child(format!("+{count}"))))
         .children(steps.map(|plan| el("small").child(format!("{}/{}", plan.count, plan.total))))
         .children(time)
         .children(light.draw());

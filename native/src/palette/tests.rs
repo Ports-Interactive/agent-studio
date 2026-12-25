@@ -1,0 +1,83 @@
+//! What the field finds, in the whole window over an app a test plays.
+use crate::{
+    model::{HasModel, Place, Scratch},
+    shell_tests::{chat, chats_of, open},
+    testing::{keys, reads, settle},
+};
+use gpui_kit::{TestAppContext, VisualTestContext};
+use serde_json::{Value, json};
+
+/// The names of what is found, from the top, as assistive technology is told them.
+fn found(cx: &mut VisualTestContext) -> Vec<String> {
+    let all = reads(cx);
+    let from = all.iter().position(|line| line.ends_with(" Found"));
+    let from = from.unwrap_or_else(|| panic!("nothing is listed: {all:#?}"));
+    let rows = all[from + 1..].iter();
+    rows.filter_map(|line| line.strip_prefix("Button ").map(str::to_owned)).collect()
+}
+
+/// Writes `words` in the field, in place of what it holds.
+fn look_for(words: &str, cx: &mut VisualTestContext) -> Vec<String> {
+    keys("ctrl-a", cx);
+    cx.simulate_input(words);
+    settle(cx);
+    found(cx)
+}
+
+fn three() -> Value {
+    let away = json!({ "archived": true,
+        "location": { "computerId": "pc", "environmentId": "win", "path": "C:\\Projects\\harbour" },
+        "worktree": { "id": "w", "folder": "C:\\Trees\\blue-heron", "branch": "x" } });
+    let codex = json!({ "settings": { "provider": "codex", "model": "gpt-6.3-astra" } });
+    let chats = vec![
+        chat("tide", "14:00", json!({ "title": "The tide of the week" })),
+        chat("old", "13:00", away),
+        chat("other", "12:00", codex),
+    ];
+    chats_of(chats, json!({}))
+}
+
+#[gpui_kit::test]
+fn a_chat_is_found_by_its_agent_its_account_and_where_it_is(cx: &mut TestAppContext) {
+    let (_, cx) = open(three(), Place::Chat("tide".into()), cx);
+    cx.update(super::toggle);
+    settle(cx);
+    let titles = |found: Vec<String>, titles: &[&str]| assert_eq!(found, titles);
+    // Its folder, its worktree, its agent and its account.
+    titles(look_for("harbour", cx), &["Old harbour"]);
+    titles(look_for("blue-heron", cx), &["Old harbour"]);
+    titles(look_for("codex astra", cx), &["Other studio"]);
+    let found = look_for("personal", cx);
+    assert_eq!(found.len(), 2, "{found:?}");
+    // What is called so comes before what only has it around.
+    let found = look_for("claude", cx);
+    assert!(found[0].starts_with("Compact Claude chats at"), "{found:?}");
+    assert!(found.iter().any(|own| own.starts_with("The tide of the week")), "{found:?}");
+}
+
+#[gpui_kit::test]
+fn a_draft_is_found_and_goes_on(cx: &mut TestAppContext) {
+    let (_, cx) = open(three(), Place::Chat("tide".into()), cx);
+    let draft = |id: &'static str, title: &'static str, filled: bool| Scratch {
+        id: id.into(),
+        title: title.into(),
+        filled,
+        ..Scratch::default()
+    };
+    cx.update(|_, cx| {
+        let drafts = vec![draft("a", "Water the plants", true), draft("b", "New chat", false)];
+        let next = cx.model().next.clone();
+        next.update(cx, |next, cx| next.restore(drafts, cx));
+    });
+    cx.update(super::toggle);
+    settle(cx);
+    let found = look_for("water", cx);
+    assert_eq!(found, ["Water the plants"]);
+    keys("enter", cx);
+    settle(cx);
+    cx.update(|_, cx| {
+        let model = cx.model().clone();
+        assert_eq!(*model.nav.read(cx).place(), Place::NewChat);
+        assert_eq!(model.next.read(cx).scratch().unwrap().id, "a");
+    });
+}

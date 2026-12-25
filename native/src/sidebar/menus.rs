@@ -1,13 +1,20 @@
 //! What can be done with a chat beside opening it: the one menu its row, its tab, the `⋯` of its head
 //! and a right click anywhere on it open. And that of a draft.
-use super::{actions, deletion, list::List};
+use super::{
+    actions, deletion,
+    list::List,
+    state::{board, lists, under_key},
+};
 use crate::{
     chat, composer,
     frame::{self, At, Fit, keys},
     history,
     kit::{Child, Item, el, item, menu_here},
-    look::{self, HasLook, arranged},
-    model::{HasModel, Place},
+    look::{
+        self, HasLook,
+        arranged::{self, Subs},
+    },
+    model::{HasModel, Place, Row},
     workflows, worktrees,
 };
 use gpui_kit::{App, Entity, Pixels, Point, SharedString, Window};
@@ -38,6 +45,12 @@ fn forks(id: &str, cx: &App) -> bool {
             before + at.unwrap_or(0) > 1
         }
     }
+}
+
+/// Whether something may lie under the row of the chat `id`: a sub-agent of it, or a chat it started.
+fn has_below(id: &SharedString, row: &Row, cx: &mut App) -> bool {
+    let started = board(cx).borrow().under.rows.get(id).is_some_and(|own| !own.is_empty());
+    started || !row.agents().is_empty()
 }
 
 type Act = Rc<dyn Fn(&SharedString, &mut App)>;
@@ -130,8 +143,17 @@ pub fn of_chat(
             .press(leaves(|id, cx| _ = actions::archive(id, cx))),
     }
     .into());
-    all.push(line());
     let entry = |name: &'static str, icon: &str| -> Item { item(name).icon(icon) };
+    let (key, below) = (under_key(id), has_below(id, &row, cx));
+    let folded = lists(cx).read(cx).is_folded(&key);
+    if folded || below && cx.own().row.subs != Subs::Off {
+        let own = entry("Sub-chats", "list-tree").on(!folded);
+        let folds = move |_: &mut Window, cx: &mut App| {
+            lists(cx).update(cx, |lists, cx| lists.fold(&key, !folded, cx));
+        };
+        all.push(own.press(folds).into());
+    }
+    all.push(line());
     all.push(
         entry("Fork", "git-fork")
             .off(!forks(id, cx))

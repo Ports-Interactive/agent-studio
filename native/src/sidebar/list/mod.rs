@@ -342,8 +342,7 @@ impl List {
         let start = (from.y - origin).as_f32();
         let items = {
             let board = self.shown.board.borrow();
-            let group = board.group_of(self.shown.scope);
-            lines::items_of(&self.shown.lines, at, group)
+            lines::items_of(&self.shown.lines, at, &board, self.shown.scope)
         };
         let Some((space, items, index)) = items else {
             return;
@@ -402,8 +401,7 @@ impl List {
         };
         let items = {
             let board = self.shown.board.borrow();
-            let group = board.group_of(self.shown.scope);
-            lines::items_of(&self.shown.lines, at, group)
+            lines::items_of(&self.shown.lines, at, &board, self.shown.scope)
         };
         let Some((space, items, index)) = items else {
             return false;

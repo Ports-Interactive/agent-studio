@@ -37,6 +37,10 @@ pub(super) struct Heading {
     pub icon: Option<Child>,
     pub name: SharedString,
     pub note: Option<SharedString>,
+    /// How many chats it stands over, beside where they are.
+    pub count: Option<usize>,
+    /// Where or when that is in full, as the pointer rests on it.
+    pub detail: SharedString,
     pub folded: bool,
     /// Begins a chat there.
     pub plus: Option<Begins>,
@@ -48,6 +52,8 @@ impl Heading {
             icon: None,
             name: name.into(),
             note: None,
+            count: None,
+            detail: SharedString::default(),
             folded,
             plus: None,
         }
@@ -60,6 +66,11 @@ impl Heading {
 
     pub fn note(mut self, note: impl Into<SharedString>) -> Self {
         self.note = Some(note.into()).filter(|note: &SharedString| !note.is_empty());
+        self
+    }
+
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = detail.into();
         self
     }
 
@@ -81,8 +92,13 @@ impl Heading {
             .children(self.icon)
             .child(el("span").child(self.name.clone()))
             .children(self.note.map(|note| el("small").child(note)))
+            .children(self.count.map(|count| el("small").child(count.to_string())))
             .child(turn)
             .press(move |_, _, cx| fold(!folded, cx));
+        let face = match self.detail.is_empty() {
+            true => face,
+            false => face.title(self.detail),
+        };
         let plus = self.plus.map(|plus| {
             let name = format!("New chat in {}", self.name);
             ib("plus", name.clone())
@@ -128,13 +144,13 @@ pub(super) fn count(section: &Section) -> usize {
         .sum()
 }
 
-/// The heading of a folder: its icon, its name, and the computer it is on where that is not this one.
+/// The heading of a folder: its icon, its name, and the computer it is on where that is not this one,
+/// with what begins a chat there.
 pub(super) fn folder(
     folder: &Folder,
     folded: bool,
     of: &Drawing,
     count: Option<usize>,
-    begins: bool,
     cx: &App,
 ) -> Heading {
     let here = cx.model().workspace.read(cx).installation();
@@ -146,23 +162,27 @@ pub(super) fn folder(
         }
         _ => icon("message-circle", 15.),
     };
-    let elsewhere = Some(&folder.computer) != here.as_ref() && folder.location.is_some();
-    let mut heading = Heading::new(folder.name.clone(), folded);
-    heading.icon = Some(glyph.into());
-    let note = match count {
-        Some(count) => count.to_string().into(),
-        None if elsewhere => folder.computer_name.clone(),
-        None => SharedString::default(),
-    };
-    heading = heading.note(note);
-    if begins {
-        let (computer, location): (SharedString, Option<Location>) =
-            (folder.computer.clone(), folder.location.clone());
-        heading.plus = Some(Rc::new(move |cx| {
-            actions::new_chat_in(computer.clone(), location.clone(), cx);
-        }));
+    let elsewhere = folder.location.as_ref();
+    let elsewhere = elsewhere.filter(|_| Some(&folder.computer) != here.as_ref());
+    let note = elsewhere.map(|location| {
+        let accounts = cx.model().accounts.read(cx);
+        match accounts.is_online(&location.environment_id, cx) {
+            true => folder.computer_name.clone(),
+            false => format!("{}, offline", folder.computer_name).into(),
+        }
+    });
+    let (computer, location): (SharedString, Option<Location>) =
+        (folder.computer.clone(), folder.location.clone());
+    let begins: Begins = Rc::new(move |cx| {
+        actions::new_chat_in(computer.clone(), location.clone(), cx);
+    });
+    Heading {
+        icon: Some(glyph.into()),
+        note,
+        count,
+        plus: Some(begins),
+        ..Heading::new(folder.name.clone(), folded).detail(folder.detail.clone())
     }
-    heading
 }
 
 /// Has a press on a folder's heading become a drag, and Alt with the arrows move it.

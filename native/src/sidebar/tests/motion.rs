@@ -25,7 +25,7 @@ fn pass(ms: u64, cx: &mut VisualTestContext) {
 }
 
 /// What the second chat's row says once a message for it is in.
-const HAS_MAIL: &str = "Second chat, a message from another chat";
+const HAS_MAIL: &str = "Second chat, Message from First chat";
 
 #[gpui_kit::test]
 fn a_message_travels_to_its_reader_whose_envelope_waits_until_it_is_read(cx: &mut TestAppContext) {

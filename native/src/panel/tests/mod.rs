@@ -19,7 +19,7 @@ use gpui_kit::{
     VisualTestContext, point, px, size,
 };
 use serde_json::{Value, json};
-use std::rc::Rc;
+use std::{collections::BTreeMap, rc::Rc};
 
 pub const NOW: i64 = 1_797_951_600_000;
 pub const ACCOUNT: &str = "00000000-0000-4000-8000-0000000000aa";
@@ -108,7 +108,10 @@ pub fn open_with<'a>(
 ) -> Desk<'a> {
     let shown = SharedString::from(shown.to_owned());
     crate::format::set_locale("en-US");
-    let staged = cx.update(|cx| Model::stage(workspace, NOW, cx));
+    let staged = cx.update(|cx| {
+        crate::look::init(&BTreeMap::new(), None, cx);
+        Model::stage(workspace, NOW, cx)
+    });
     answers(&staged);
     let browsing = cx.update(|cx| {
         let browsing = Browsing::stand_in(cx);
@@ -242,12 +245,12 @@ impl Desk<'_> {
         assert!(found, "nothing reads {text}: {lines:#?}");
     }
 
-    /// The texts a reader sees in the window now, in the order they are drawn.
+    /// What a reader sees written in the window now, and what assistive technology is told of it.
     pub fn sees(&mut self) -> Vec<String> {
-        self.cx.update(|window, _| window.refresh());
-        self.cx.run_until_parked();
+        let mut all = reads(self.cx);
         let drawn = self.cx.update(|window, _| window.drawn_texts());
-        drawn.into_iter().map(|(text, _)| text.to_string()).collect()
+        all.extend(drawn.into_iter().map(|(text, _)| text.to_string()));
+        all
     }
 
     #[track_caller]
@@ -331,7 +334,7 @@ fn its_edge_makes_it_wider_and_closes_it(cx: &mut TestAppContext) {
     desk.goes_to("second");
     assert_eq!(wide(&mut desk), before + 80.);
     desk.drags("grip/side panel", [before, 0.]);
-    assert!(!desk.is_shown("panel"));
+    assert!(!desk.is_shown("panel") && !desk.is_shown("grip/side panel"));
     // Closed for that chat alone.
     desk.goes_to("first");
     assert!(desk.is_shown("panel"));

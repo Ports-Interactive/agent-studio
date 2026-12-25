@@ -433,7 +433,8 @@ impl FileViewer {
             el("button.v-zoom")
                 .key("viewer/fit")
                 .title("Fit")
-                .child(share)
+                .says(format!("Fit, now {share}"))
+                .child(share.clone())
                 .press(move |_, _, cx| fits.update(cx, |picture, cx| picture.fit(cx)))
                 .into(),
             ib("plus", "Larger").key("viewer/larger").press(by(1.25)).into(),
@@ -645,6 +646,8 @@ impl Render for FileViewer {
                 .class(class)
                 .class_if(idle, "dim")
                 .disabled(idle)
+                // Where there is none to go to, a press is none beside the file either.
+                .occlude()
                 .press(move |_, _, cx| own.update(cx, |this, cx| this.step(by, cx)))
         };
         let arrows = if several { vec![arrow(false), arrow(true)] } else { Vec::new() };

@@ -11,4 +11,6 @@
 .as .winkeys.real button:nth-child(3) i { background: linear-gradient(45deg, transparent 46%, currentColor 46% 54%, transparent 54%), linear-gradient(-45deg, transparent 46%, currentColor 46% 54%, transparent 54%); }
 .as .toptabs .winkeys.real { margin-top: -7px; padding-right: 0; } .as .toptabs .winkeys.real button { padding-top: 7px; } .as .toptabs .winkeys.real button:last-child { width: 34.5px; padding-right: 7.5px; }
 .as[data-frame='full'] .toptabs .winkeys.real { margin-top: -3px; } .as[data-frame='full'] .toptabs .winkeys.real button { padding-top: 3px; }
+/* As narrow as the side panel can be, its tabs give way to what closes it, and scroll. */
+.as .panel > .head > .tabs { flex: 0 1 auto; min-width: 0; overflow-x: auto; }
 .as .print.glyph { background: var(--active); color: var(--text-secondary); }

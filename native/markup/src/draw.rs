@@ -18,7 +18,11 @@ use gpui_kit::{
 };
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::Arc,
+};
 use tiny_skia::{
     Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint, Path, PathBuilder,
     Pixmap, Point, Rect, Shader, SpreadMode, Stroke, StrokeDash, Transform,
@@ -105,6 +109,9 @@ pub struct Shown {
 
 thread_local! {
     static KNOWN: RefCell<FxHashMap<Rc<str>, Rc<Drawing>>> = RefCell::default();
+    /// What each drawing came to, by the same parts in the same colors: one raster is of all of them.
+    static ALIKE: RefCell<FxHashMap<Box<str>, Rc<Shown>>> = RefCell::default();
+    static COUNT: Cell<u64> = const { Cell::new(0) };
 }
 
 /// The drawing an SVG writes. Each is read once.
@@ -415,18 +422,42 @@ impl Drawing {
         let mut marks = Vec::new();
         // How much of the whole shows is the element's own to draw.
         self.gather(placed, &self.parts, 1., &mut marks, window, cx);
-        let shown = Rc::new(Shown {
-            one: one_color(&marks),
-            marks,
-            name: format!("drawing-{}-{:x}", self.id, key.0).into(),
-            pictures: RefCell::default(),
-        });
+        let shown = Self::alike(self.id, marks);
         let page = cx.global::<Page>();
         let mut drawn = page.drawn.borrow_mut();
         if drawn.len() > 8_000 {
             drawn.clear();
         }
         drawn.insert(key, shown.clone());
+        shown
+    }
+
+    /// The one of all that show these marks.
+    fn alike(id: u32, marks: Vec<Mark>) -> Rc<Shown> {
+        use std::fmt::Write as _;
+        let mut own = format!("{id}");
+        for mark in &marks {
+            // A path is its drawing's, which is kept for good.
+            let (path, Mark { fill, stroke, opacity, fixed, .. }) = (Rc::as_ptr(&mark.path), mark);
+            let _ = write!(own, " {path:p} {fill:?} {stroke:?} {opacity} {fixed}");
+        }
+        if let Some(known) = ALIKE.with_borrow(|alike| alike.get(own.as_str()).cloned()) {
+            return known;
+        }
+        let number = COUNT.replace(COUNT.get() + 1);
+        let shown = Rc::new(Shown {
+            one: one_color(&marks),
+            marks,
+            name: format!("drawing-{id}-{number}").into(),
+            pictures: RefCell::default(),
+        });
+        ALIKE.with_borrow_mut(|alike| {
+            // As many as a theme that is being mixed leaves behind.
+            if alike.len() > 8_000 {
+                alike.clear();
+            }
+            alike.insert(own.into(), shown.clone());
+        });
         shown
     }
 

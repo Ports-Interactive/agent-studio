@@ -15,6 +15,7 @@ use crate::{
     paint,
     press::{By, Hooks, Press, Pressed, comes_into_view, hear, role_of, toggled},
     select::{Among, Sign, States},
+    told::{Aloud, is_said, said_by, says_its_words},
     touch::{BY_POINTER, Touch, follow, touch, touches},
 };
 use gpui_kit::{
@@ -110,6 +111,8 @@ pub struct El {
     press: Option<Pressed>,
     /// What it is called, and what shows while the pointer rests on it.
     says: Option<SharedString>,
+    /// Assistive technology is told by its name of all the words in it.
+    says_all: bool,
     title: Option<SharedString>,
     /// Whether Tab comes to it, where that is said.
     tab: Option<isize>,
@@ -203,6 +206,7 @@ impl El {
             still: Vec::new(),
             press: None,
             says: None,
+            says_all: false,
             title: None,
             tab: None,
             points: false,
@@ -552,11 +556,20 @@ impl El {
             let _ = By(self.interactivity()).track_focus(&focus);
         }
         self.focus = focus;
-        let says = self.says.clone().or(self.title.clone());
-        let says = says.or_else(|| {
-            let asked = presses && window.is_a11y_active();
-            asked.then(|| self.words(true).trim().to_owned().into())
+        // What is called something and is nothing else is a text of that.
+        let bare = self.says.is_some() && !presses;
+        if bare && self.interactivity().a11y_role().is_none() {
+            let _ = By(self.interactivity()).role(gpui_kit::accesskit::Role::Label);
+        }
+        let role = self.interactivity.as_ref().and_then(|own| own.a11y_role());
+        self.says_all = presses || role.is_some_and(says_its_words);
+        // It is called by the words in it, and by its hint where it has none.
+        let says = self.says.clone().or_else(|| {
+            let asked = self.says_all && window.is_a11y_active();
+            let words = asked.then(|| self.words(true).trim().to_owned());
+            words.filter(|words| !words.is_empty()).map(Into::into)
         });
+        let says = says.or(self.title.clone());
         if let Some(own) = &mut self.interactivity {
             if presses && own.a11y_role().is_none() {
                 let _ = By(own).role(gpui_kit::accesskit::Role::Button);
@@ -740,6 +753,8 @@ struct Sorting<'a> {
     path: u64,
     kids: Vec<Kid>,
     line: Vec<Piece>,
+    /// Assistive technology is told of its words, which nothing around them says.
+    tells: bool,
     around: &'a Computed,
     /// Whether its children stand below one another, or are items of a row or a grid.
     flows: bool,
@@ -781,6 +796,14 @@ impl Sorting<'_> {
         if !line.iter().any(shows) {
             return;
         }
+        let words = self.tells.then(|| {
+            let words = line.iter().filter_map(|piece| match piece {
+                Piece::Text(text, letters, _) if letters.visible => Some(text.as_ref()),
+                _ => None,
+            });
+            let words = words.collect::<Vec<_>>().join("");
+            words.split_whitespace().collect::<Vec<_>>().join(" ")
+        });
         let letters = &self.around.letters;
         let is_plain = |own: &Rc<_>| own == letters && letters.visible && !letters.backwards;
         // Words of one kind are GPUI's own text.
@@ -805,6 +828,18 @@ impl Sorting<'_> {
                 let (ellipsis, most) = (self.around.ellipsis, self.around.lines);
                 Inline::new(line, letters.clone(), ellipsis, most).into_any_element()
             }
+        };
+        let element = match words.filter(|words| !words.is_empty()) {
+            Some(words) => {
+                let at = stirred(self.path, 4 + self.kids.len() as u64);
+                let told = Aloud {
+                    id: ElementId::Integer(at),
+                    words: words.into(),
+                    draws: element,
+                };
+                told.into_any_element()
+            }
+            None => element,
         };
         self.kids.push(Kid::plain(element));
     }
@@ -1042,6 +1077,7 @@ impl Element for El {
             path: placed.path,
             kids: Vec::with_capacity(children.len() + 2),
             line: Vec::new(),
+            tells: window.is_a11y_active() && !self.says_all && !is_said(),
             around: &computed,
             flows: computed.style.display == Some(gpui_kit::Display::Block),
         };
@@ -1153,6 +1189,7 @@ impl Element for El {
         } else if tint.is_none() {
             refinement.text.color = Some(tinted(computed.letters.color));
         }
+        let says_all = self.says_all;
         let lay = |style: Style, laid: &mut Laid, window: &mut Window, cx: &mut App| {
             let text = style.text_style().cloned();
             window.with_text_style(text, |window| {
@@ -1160,11 +1197,13 @@ impl Element for El {
                 let ids: SmallVec<[LayoutId; 8]> = in_tint(tint, || {
                     within(&placed, laid.kinds.clone(), || {
                         let kids = kids.iter_mut();
-                        kids.map(|kid| {
-                            stands_in(kid.at);
-                            kid.element.request_layout(window, cx)
+                        said_by(says_all, || {
+                            kids.map(|kid| {
+                                stands_in(kid.at);
+                                kid.element.request_layout(window, cx)
+                            })
+                            .collect()
                         })
-                        .collect()
                     })
                 });
                 laid.ids = ids.clone();

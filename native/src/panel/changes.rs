@@ -160,6 +160,8 @@ pub fn file(of: &Of, shown: Shown, window: &mut Window, cx: &mut App) -> El {
         whole,
     } = shown;
     let path = file.path.clone();
+    // It is known by its place in the folder.
+    let own = relative_path(&path, folder(of, cx).as_deref());
     let open = of.side.read(cx).changes.open.get(&path).copied().unwrap_or(first);
     let (side, toggled) = (of.side.clone(), path.clone());
     let title = match &file.previous {
@@ -171,7 +173,7 @@ pub fn file(of: &Of, shown: Shown, window: &mut Window, cx: &mut App) -> El {
     let small = word.map(|word| el("small").child(word));
     let counts = file.counts.map(|(added, removed)| nums(added as usize, removed as usize));
     let sum = el("button.file-sum")
-        .key(SharedString::from(format!("file/{path}")))
+        .key(SharedString::from(format!("file/{own}")))
         .title(title)
         .says(says)
         .expanded(open)
@@ -188,7 +190,7 @@ pub fn file(of: &Of, shown: Shown, window: &mut Window, cx: &mut App) -> El {
     let tab = cx.model().frame.read(cx).panel(&id, cx).tab;
     let leads = whole.filter(|_| !undone && file.kind != ChangeKind::Deleted).map(|at| {
         ib("file-text", "Whole file")
-            .key(SharedString::from(format!("file/{path}/whole")))
+            .key(SharedString::from(format!("file/{own}/whole")))
             .class("file-whole")
             .press(move |_, _, cx| panels::show(&id, tab, Some(at.clone()), cx))
     });

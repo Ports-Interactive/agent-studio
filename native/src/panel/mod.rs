@@ -30,7 +30,7 @@ use crate::{
     composer,
     format::Millis,
     frame::{self, At, Fit, Panel, window_keys},
-    kit::{Child, El, el, grip, ib, item, menu_here, scrolled_by, tabs},
+    kit::{Child, El, el, grip, grip_held, ib, item, menu_here, scrolled_by, sideways, tabs},
     look::{
         self, HasLook,
         arranged::{Arranged, PanelAt, Tab},
@@ -42,8 +42,9 @@ use crate::{
 };
 use gpui_kit::{
     App, AppContext as _, Context, Entity, Global, Hsla, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render, ScrollHandle, SharedString, StyleRefinement,
-    Styled as _, Window, base::input::InputState, div, px,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render,
+    RenderOnce, ScrollHandle, SharedString, StyleRefinement, Styled as _, Window,
+    base::input::InputState, div, px,
 };
 use std::{collections::HashMap, rc::Rc};
 
@@ -306,9 +307,31 @@ fn edge(chat: &SharedString, window: &mut Window, cx: &mut App) -> El {
     }
 }
 
+/// The panel as it was drawn, until something it shows or how what it stands in looks changes.
+#[derive(IntoElement)]
+struct Kept {
+    view: Entity<View>,
+    of: u64,
+}
+
+impl RenderOnce for Kept {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        // Told here, where it stands in its box.
+        let of = made_of((self.of, crate::kit::standing(cx)));
+        self.view.cached_while(StyleRefinement::default().size_full(), of)
+    }
+}
+
 /// The side panel in its box, with its edge, where the window shows it.
 pub fn side_box(window: &mut Window, cx: &mut App) -> Option<El> {
-    let (chat, over) = stands(window, cx)?;
+    let held = grip_held("side panel", window, cx);
+    let Some((chat, over)) = stands(window, cx) else {
+        // Pulled until it closed, it comes back as it is pulled out again before one lets go.
+        let chat = cx.model().nav.read(cx).chat().cloned().filter(|_| held)?;
+        let edge = edge(&chat, window, cx);
+        let place = el("div.panel-box").key("panel-box").own("--panel-w", "0px");
+        return Some(place.child(edge));
+    };
     SidePanels::of(cx).update(cx, |sides, _| sides.lay_out(window));
     // They are read from now on, for its tabs and the head's chip.
     Pulls::of(cx);
@@ -319,10 +342,8 @@ pub fn side_box(window: &mut Window, cx: &mut App) -> Option<El> {
     let of = made_of((
         (chat, over, own.panel.at.word(), own.tabs.iter().map(|tab| tab.word()).collect::<Vec<_>>()),
         (lay.right.to_bits(), own.is_pixels(), frame::tabbed(window, cx)),
-        crate::kit::standing(cx),
     ));
-    let whole = StyleRefinement::default().size_full();
-    let panel = side.cached_while(whole, of).into_any_element();
+    let panel = Kept { view: side, of };
     let panel = match below || over {
         true => div().size_full().child(panel),
         false => div().w(px(lay.right)).h_full().child(panel),
@@ -476,7 +497,10 @@ impl Render for View {
                     .child(el("b.named").role("heading").child(inside.name.clone()))
                     .into(),
             ],
-            None => vec![Side::tabs(&of, panel.tab, cx).into()],
+            None => {
+                let tabs = Side::tabs(&of, panel.tab, cx).key("panel/tabs");
+                vec![sideways("panel/tabs", tabs, window, cx).into()]
+            }
         };
         let keys = {
             let shows = !over && !below && !frame::tabbed(window, cx);

@@ -5,10 +5,10 @@ use crate::{
     format::{self, Look, Millis},
     kit::{Child, El, el, icon},
     model::{Block, FileKind, HasModel, Message, Status},
-    panels::{self, Beside, SidePanels, Viewer},
-    pictures::picture,
+    panels::{self, Beside},
     text::artifacts::of_message,
     viewers::{self, Listed},
+    web::{self, Looks},
 };
 use gpui_kit::{App, SharedString, Window};
 use std::{
@@ -22,6 +22,8 @@ pub struct Page {
     pub what: Beside,
     pub name: SharedString,
     pub at: Option<Millis>,
+    /// What names its picture.
+    looks: Looks,
 }
 
 /// The pages a reply wrote as code, by their ids with their names.
@@ -82,6 +84,7 @@ pub fn pages(of: &Of, cx: &App) -> Vec<Page> {
                     },
                     name: own.title.clone(),
                     at,
+                    looks: panels::page::looks(&own.id, id, own.revision),
                 });
             }
         }
@@ -94,12 +97,15 @@ pub fn pages(of: &Of, cx: &App) -> Vec<Page> {
                     },
                     name: own.title.clone(),
                     at,
+                    looks: panels::artifact::looks(&of.id, id, &own.id, Some(own.revision)),
                 });
             }
         }
         // Those a reply wrote as code, which its text shows as cards.
         for (own, name) in of.side.read(cx).results.written(message).iter().cloned() {
+            let looks = panels::artifact::looks(&of.id, "", &own, None);
             all.push(Page {
+                looks,
                 what: Beside::Artifact {
                     message: id.clone(),
                     id: own,
@@ -149,23 +155,14 @@ fn when(at: Option<Millis>, now: Millis) -> Option<String> {
 
 fn page(of: &Of, own: Page, now: Millis, cx: &mut App) -> El {
     let (_, at) = own.what.at();
-    // The page as it was seen last stands for it. One nobody opened yet has none.
-    let known = SidePanels::get(cx).and_then(|sides| sides.read(cx).known(&of.id, &at).cloned());
-    let still = known.and_then(|viewer| match viewer {
-        Viewer::Artifact(own) => own.read(cx).page.read(cx).last_picture(),
-        Viewer::Page(own) => own.read(cx).web.read(cx).last_picture(),
-        _ => None,
-    });
-    let thumb = el("span.thumb.page").style("position:relative");
-    let thumb = match still {
-        Some(still) => {
-            let shown = el("i").style("position:absolute;inset:0;display:block");
-            thumb.child(shown.put(picture(&still, gpui_kit::Corners::all(viewers::round(cx)))))
+    // As it was seen last. One nobody opened yet has its icon.
+    let thumb = el("span.thumb").child(match web::picture_of(&own.looks) {
+        Some((path, stamp)) => {
+            let shown = viewers::page_picture(&path, stamp, viewers::round(cx), cx);
+            el("span.drawn").style("width:100%;height:100%").put(shown)
         }
-        None => thumb
-            .style("display:grid;color:#8a8577")
-            .child(icon("app-window", 22.)),
-    };
+        None => icon("app-window", 22.),
+    });
     let (id, what) = (of.id.clone(), own.what);
     el("button")
         .key(SharedString::from(format!("made/{}", at.id)))

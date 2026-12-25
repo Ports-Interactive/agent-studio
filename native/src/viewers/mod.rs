@@ -135,6 +135,21 @@ pub fn listed(chat: &Entity<Chat>, id: &SharedString, cx: &App) -> Vec<Listed> {
     all
 }
 
+/// How a page looked, over all of the box that holds it: a picture the window keeps in `path`, whose
+/// `stamp` changes as it does.
+pub fn page_picture(path: &std::path::Path, stamp: u64, round: Pixels, cx: &mut App) -> AnyElement {
+    let path = SharedString::from(path.to_string_lossy().into_owned());
+    let id = SharedString::from(format!("page/{path}"));
+    let held = picture::kept(&picture::Source::File { path, stamp }, cx);
+    let around = cx.look().bg;
+    let shown = picture::shown(id, &held).fit(picture::Fit::Cover);
+    shown
+        .unchecked()
+        .rounded(round)
+        .on(around)
+        .into_any_element()
+}
+
 impl Listed {
     /// The picture it is, over all of the box that holds it.
     pub fn picture(&self, round: Pixels, cx: &mut App) -> AnyElement {

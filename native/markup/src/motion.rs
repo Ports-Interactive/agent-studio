@@ -745,7 +745,8 @@ pub(crate) mod tests {
                 Some(
                     [
                         of("role")?,
-                        of("label")?,
+                        // Plain text is what a label holds, not what it is called.
+                        of("label").or_else(|| of("value"))?,
                         of("description").unwrap_or_default(),
                     ]
                     .join("|"),

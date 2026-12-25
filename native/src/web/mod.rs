@@ -14,6 +14,7 @@ mod browser;
 )]
 mod files;
 mod journal;
+mod looked;
 mod page;
 mod pool;
 #[cfg(windows)]
@@ -32,6 +33,7 @@ use agent_studio_core::diagnostics;
 pub use browser::{Browser, Live, Opening, Taken, Told};
 pub use files::{Lent, built, file_address, model_address};
 use gpui_kit::{AnyWindowHandle, App};
+pub use looked::{Looks, picture_of};
 pub use page::{Content, Left, Named, PageEvent, Phase, Site, Source, WebPage};
 use pool::Pool;
 pub use pool::look_behind;
@@ -47,6 +49,7 @@ pub fn init(client: Option<Client>, cx: &mut App) {
     let core = client.as_ref().and_then(Client::core);
     if let Some(data) = core.and_then(|core| core.path().app_local_data_dir().ok()) {
         journal::open(data.join(diagnostics::FOLDER));
+        looked::open(data);
     }
     #[cfg(windows)]
     Pool::init(Rc::new(webview2::WebViews::new(client)), cx);

@@ -3,6 +3,7 @@
 use super::{
     browser::{Live, Opening, Told},
     journal,
+    looked::{self, Looks},
     pool::Pool,
 };
 use crate::{
@@ -225,6 +226,8 @@ pub struct WebPage {
     ended: Option<Instant>,
     /// The look its page was told.
     look: Option<Value>,
+    /// What names its picture among those of the pages the chats have.
+    looks: Option<Looks>,
     /// What the window has around it.
     surface: Hsla,
     scale: f32,
@@ -273,6 +276,7 @@ impl WebPage {
                 playing: false,
                 ended: None,
                 look: None,
+                looks: None,
                 surface: Hsla::default(),
                 scale: 1.,
                 settling: None,
@@ -351,9 +355,9 @@ impl WebPage {
         &self.entry
     }
 
-    /// Its last picture, for what shows it small elsewhere.
-    pub fn last_picture(&self) -> Option<Arc<Picture>> {
-        self.still.as_ref()?.picture.clone()
+    /// Has its picture kept as that of the page `looks` names, for what lists it.
+    pub fn known_as(&mut self, looks: Looks) {
+        self.looks = Some(looks);
     }
 
     /// Its last picture, while that is what shows.
@@ -918,12 +922,16 @@ impl WebPage {
         let sizes_itself = self.source.sizes_itself();
         let rows = sizes_itself.then(|| (self.height().as_f32() * self.scale).round() as u32);
         let here = window.window_handle();
+        let looks = self.looks.clone();
         cx.spawn(async move |page, cx| {
             let file = taken.await.ok().flatten().map(Arc::new);
             // The view can serve another page from here on.
             let _ = page.update(cx, |page, cx| {
                 page.pictured = false;
                 Pool::balance(cx);
+                if let (Some(looks), Some(file)) = (looks, &file) {
+                    looked::keep(looks, file.clone(), cx);
+                }
             });
             let still = match file {
                 Some(file) => {

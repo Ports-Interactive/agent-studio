@@ -71,7 +71,8 @@
 .as .in-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 14px; margin: 0; padding: 4px 0; font-size: var(--fs-s); } .as .in-facts dt { color: var(--text-faint); } .as .in-facts dd { margin: 0; min-width: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
 .as .printed-box { position: relative; } .as .printed.held { position: relative; padding: 7px 0 7px 12px; overflow: hidden; } .as .in-copy { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; background: var(--code-bg); opacity: 0; } .as :is(.printed-box, .printed):hover > .in-copy, .as .in-copy:focus-visible { opacity: 1; } .as .printed-box > .dl-more { padding-left: 12px !important; }
 .as .looked li > :is(.printed-box, .in-facts, .aside, .printed) { margin-left: 21px; }
-.as .steps { display: grid; gap: calc(9px * var(--air)); } .as .reply > div:not(.story) .en { display: block; padding: 0; } .as .reply > div:not(.story) .en::before { display: none; } .as .reply > div:not(.story) .en > .sg, .as .reply > div:not(.story) .en > span:empty { display: none; }
+.as .look-in.ends { display: flex; flex-direction: column; justify-content: flex-end; } .as .look-in.ends > .look-think { flex: none; min-height: 100%; white-space: pre-line; overflow-wrap: anywhere; } .as .call-in > .look-think { background: none; }
+.as .by-steps { display: grid; gap: calc(9px * var(--air)); } .as .reply > div:not(.story) .en { display: block; padding: 0; } .as .reply > div:not(.story) .en::before { display: none; } .as .reply > div:not(.story) .en > .sg, .as .reply > div:not(.story) .en > span:empty { display: none; }
 
 /* What is asked: a plan that was decided keeps its text, and a form names the page it would open. */
 .as .ask.is-told { background: var(--surface-1); box-shadow: inset 0 0 0 1px var(--border); }

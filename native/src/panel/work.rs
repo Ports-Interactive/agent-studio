@@ -4,14 +4,14 @@ use super::{Of, Pulls, changes, crew, pull, show_context, show_limits, show_time
 use crate::{
     chat::open_chat,
     format::{self, Look},
-    kit::{Child, El, el, icon, time as took},
+    kit::{Child, El, el, ib_of, icon, time as took},
     look::{
         HasLook,
         arranged::{Tab, Tile},
     },
     model::{HasModel, Message, Status, StepStatus, background::RunKind},
     panels,
-    sidebar::{self, LightState},
+    sidebar,
     usage::panel::{Shown, context_tile, limits_tile},
     work::{self, plan},
 };
@@ -64,19 +64,35 @@ fn tiles(of: &Of, cx: &mut App) -> Option<El> {
     Some(tiles.children(all))
 }
 
+/// What stopped the chat, which waits for its user or for its limit since.
+fn stopped_line(of: &Of, cx: &mut App) -> Option<El> {
+    let reply = of.chat.read(cx).messages.last()?;
+    let reply = Some(reply).filter(|reply| reply.is_reply() && reply.status == Status::Error)?;
+    let ran = reply.duration_ms;
+    let error = reply.error.as_deref().and_then(work::first_line);
+    let light = sidebar::light_of(&of.id, cx);
+    let (says, light) = match light.waits() {
+        true => (light.brief.clone(), light.draw()),
+        // Its own would be gone once it is read.
+        false => (error?, Some(el("i.light.needs.bad").child("!"))),
+    };
+    let line = el("div.now-line")
+        .key("now-line")
+        .children(light)
+        .child(el("span.name").child(el("span").child(says)))
+        .children(ran.map(|ran| el("time").child(took(ran / 1000.))));
+    Some(line)
+}
+
 /// What the chat does now.
 fn now_line(of: &Of, cx: &mut App) -> Option<El> {
+    if of.chat.read(cx).running().is_none() {
+        return stopped_line(of, cx);
+    }
     let running = of.chat.read(cx).running()?;
     let (began, now) = (format::parse(&running.created_at), work::does(running));
     let light = sidebar::light_of(&of.id, cx);
-    let does = match light.state {
-        Some(LightState::Works | LightState::Asks) | None => Some(now),
-        _ => None,
-    };
-    let does = does.unwrap_or_else(|| match light.why.is_empty() {
-        true => "Working".into(),
-        false => light.why.clone(),
-    });
+    let does = if light.waits() { light.brief.clone() } else { now };
     let since = began.map(|began| (cx.clock() - began).max(0));
     let light = light.draw().unwrap_or_else(|| el("i.light.work"));
     let line = el("div.now-line")
@@ -143,6 +159,7 @@ fn background(of: &Of, cx: &mut App) -> Vec<Child> {
         return Vec::new();
     }
     let now = cx.clock();
+    let ends = work::can_end(&of.id, cx);
     let mut all: Vec<Child> = vec![el("h4").child("In the background").into()];
     all.extend(asides.into_iter().map(|aside| {
         let name = match aside.kind {
@@ -152,12 +169,19 @@ fn background(of: &Of, cx: &mut App) -> Vec<Child> {
         let ran = aside
             .ran(now)
             .map(|ran| el("time").child(took(ran as f64 / 1000.)));
+        let stop = ends.then(|| {
+            let (chat, id) = (of.id.clone(), aside.id.clone());
+            ib_of("circle-stop", 14., "Stop it")
+                .key(SharedString::from(format!("aside/{}/stop", aside.id)))
+                .press(move |_, _, cx| work::end(&chat, &id, cx))
+        });
         let row = el("div.line")
             .key(SharedString::from(format!("aside/{}", aside.id)))
             .title(aside.label.clone())
             .child(icon(name, 16.))
             .child(el("span.name").child(el("code").child(aside.label.clone())))
-            .children(ran);
+            .children(ran)
+            .children(stop);
         Child::from(row)
     }));
     all

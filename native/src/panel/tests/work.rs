@@ -1,6 +1,6 @@
 //! What the chat does and has done: its instruments, what it started, its time, its changes.
 use super::*;
-use crate::testing::wheel;
+use crate::testing::{told_now, wheel};
 
 fn agents() -> Value {
     json!([
@@ -121,6 +121,33 @@ fn a_sub_agent_opens_from_what_the_chat_started(cx: &mut TestAppContext) {
     desk.is_told("a sub-agent");
     desk.click("panel/back");
     assert_eq!(desk.at().1, None);
+}
+
+/// A command left running, or a sub-agent, is ended alone.
+#[gpui_kit::test]
+fn one_thing_that_goes_on_is_ended_alone(cx: &mut TestAppContext) {
+    let serves = json!({ "type": "activity", "text": "", "tool": {
+        "id": "claude:serve", "name": "Bash", "category": "tool", "revision": 1, "status": "running",
+        "background": true, "detail": "Preview server", "startMs": 0, "elapsedMs": 4000 } });
+    let agents = json!([{ "id": "gaps", "name": "Gaps in the wind", "status": "running",
+        "task": "Find the harbours without wind.", "startMs": 1000 }]);
+    let running = reply("one", json!({ "status": "running", "durationMs": null,
+        "blocks": [serves, holder(agents, "running")] }));
+    let mut desk = open(json!([running]), cx);
+    let asked = |desk: &Desk| -> Vec<Value> {
+        let all = desk.staged.asked("stop_background_work").into_iter();
+        all.map(|asked| asked["id"].clone()).collect()
+    };
+    let ended = |_: &Value| Err("It no longer runs.".to_owned());
+    desk.staged.answers("stop_background_work", ended);
+    desk.is_seen("Preview server");
+    desk.click("aside/claude:serve/stop");
+    assert_eq!(asked(&desk), ["claude:serve"]);
+    assert_eq!(told_now(desk.cx).as_deref(), Some("It no longer runs."));
+    desk.click("crew/agent:one:gaps");
+    desk.is_told("a sub-agent that runs");
+    desk.click("one/subagent/gaps/stop");
+    assert_eq!(asked(&desk), ["claude:serve", "gaps"]);
 }
 
 /// A workflow of Claude Code's own stands among them, and opens with its phases and agents.

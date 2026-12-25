@@ -1,5 +1,5 @@
-//! What new chats begin with: the agent and the model, and the account, the one used last or the one of
-//! its agent that used the least, between those Usage has checked (src/lib/account-balance.ts).
+//! What new chats begin with: the agent and the model, and the account: the one of its agent that used the
+//! least, between those Usage has checked (src/lib/account-balance.ts), the one used last, or one alone.
 use super::parts::{Kept, alert, follow_settings, keep, section, then};
 use crate::{
     frame,
@@ -16,6 +16,15 @@ const AGENTS: [Provider; 3] = [Provider::Claude, Provider::Codex, Provider::Gemi
 
 /// What new chats begin with: an agent and its model.
 type Begins = (Provider, SharedString);
+
+/// The account they begin on.
+#[derive(Clone, Debug, PartialEq)]
+enum On {
+    LeastUsed,
+    LastUsed,
+    /// Whichever was used last, by its connection on this computer.
+    Named(SharedString),
+}
 
 pub(super) struct NewChats {
     busy: bool,
@@ -86,11 +95,63 @@ impl NewChats {
         cx.notify();
     }
 
-    fn balance(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        let value = enabled.then(|| Value::from(true));
-        self.save(vec![(&["preferences", "balanceAccounts"], value)], cx);
+    /// Has new chats of `provider` begin `on` an account.
+    fn begin_on(&mut self, provider: Provider, on: On, cx: &mut Context<Self>) {
+        let path: &'static [&'static str] = match provider {
+            Provider::Claude => &["preferences", "startByProvider", "claude"],
+            Provider::Codex => &["preferences", "startByProvider", "codex"],
+            Provider::Gemini => &["preferences", "startByProvider", "gemini"],
+        };
+        let least = on == On::LeastUsed;
+        let named = match &on {
+            On::Named(connection) => Some(Value::from(connection.to_string())),
+            _ => None,
+        };
+        let is_named = named.is_some();
+        let settings: Vec<Kept> = vec![
+            (&["preferences", "balanceAccounts"], least.then(|| Value::from(true))),
+            (path, named),
+        ];
+        self.save(settings, cx);
         let next = cx.model().next.clone();
-        next.update(cx, |next, cx| next.follow_balance(enabled, cx));
+        // The one that is open keeps the account balancing gave it once that is turned off.
+        next.update(cx, |next, cx| match is_named {
+            true => next.follow_account(cx),
+            false => next.follow_balance(least, cx),
+        });
+    }
+
+    /// The accounts chats of `provider` can begin on, and where they do now.
+    fn accounts(provider: Provider, cx: &App) -> (Vec<Choice<On>>, On) {
+        let workspace = cx.model().workspace.read(cx);
+        let settings = workspace.settings();
+        let here = workspace.installation().map(|own| own.id.clone());
+        let own = settings.fleet.connections.iter().filter_map(|connection| {
+            let account = settings.fleet.account(&connection.account_id)?;
+            let is_here = Some(&connection.environment_id) == here.as_ref();
+            (is_here && account.provider == provider).then(|| {
+                Choice::new(On::Named(connection.id.clone()), account.name.clone())
+                    .note(provider.name())
+            })
+        });
+        let mut own: Vec<_> = own.collect();
+        // The only one there is, is the one used last.
+        if own.len() < 2 {
+            own.clear();
+        }
+        let named = settings.preferences.start_by_provider.get(provider.id());
+        let named = named.map(|named| On::Named(named.clone()));
+        // One that is gone names nothing any more.
+        let named = named.filter(|named| own.iter().any(|choice| choice.own == *named));
+        let now = match balances(cx) {
+            true => On::LeastUsed,
+            false => named.unwrap_or(On::LastUsed),
+        };
+        let all = [
+            Choice::new(On::LeastUsed, "The least used account"),
+            Choice::new(On::LastUsed, "The account used last"),
+        ];
+        (all.into_iter().chain(own).collect(), now)
     }
 
     /// Has new chats begin with `model` of `provider`, as one that was used last.
@@ -145,6 +206,7 @@ impl NewChats {
 impl Render for NewChats {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (models, now) = Self::models(cx);
+        let provider = now.0;
         let begin = cx.processor(|card: &mut Self, (provider, model), _, cx| {
             card.begin_with(provider, model, cx);
         });
@@ -153,12 +215,9 @@ impl Render for NewChats {
             .draw()
             .key("begins-with");
         let least = balances(cx);
-        let choose = cx.processor(|card: &mut Self, least, _, cx| card.balance(least, cx));
-        let accounts = vec![
-            Choice::new(true, "The least used account"),
-            Choice::new(false, "The account used last"),
-        ];
-        let account = pick("Account", least, accounts, choose)
+        let choose = cx.processor(move |card: &mut Self, on, _, cx| card.begin_on(provider, on, cx));
+        let (accounts, on) = Self::accounts(provider, cx);
+        let account = pick("Account", on, accounts, choose)
             .off(self.busy)
             .draw();
         let from = least.then(|| {

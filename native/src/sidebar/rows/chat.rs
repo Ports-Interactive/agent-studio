@@ -26,11 +26,8 @@ fn does(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<SharedString> {
-    if let Some(does) = crate::work::doing_now(id, window, cx) {
+    if let Some(does) = lights::says(id, light, window, cx) {
         return Some(does);
-    }
-    if !light.why.is_empty() {
-        return Some(light.why.clone());
     }
     let row = cx.model().workspace.read(cx).row(id)?;
     let location = row.location.as_ref().filter(|own| own.has_folder());

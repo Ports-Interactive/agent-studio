@@ -7,7 +7,7 @@ use crate::{
         column::{Handle, Lies, Messages, column},
     },
     format,
-    kit::{Child, El, el, icon, many, print, time},
+    kit::{Child, El, el, icon, many, print, soft, time},
     look::HasLook,
     model::{ActivityStatus, Chat, HasModel, Message, Provider, Status},
     text::markdown,
@@ -235,7 +235,18 @@ impl Messages for Says {
                 .read(cx)
                 .and_then(|own| About::read(own, &agent, carried));
             match about {
-                Some(about) => says(&about, color.as_ref(), cx).into_any_element(),
+                Some(about) => {
+                    let ends = about.live && work::can_end(&of.chat_id, cx);
+                    let stop = ends.then(|| {
+                        let (chat, agent) = (of.chat_id.clone(), agent.clone());
+                        soft("Stop")
+                            .class("small")
+                            .key(of.key(format_args!("subagent/{agent}/stop")))
+                            .press(move |_, _, cx| work::end(&chat, &agent, cx))
+                    });
+                    let says = says(&about, color.as_ref(), cx);
+                    says.child(el("span.gap")).children(stop).into_any_element()
+                }
                 None => div().into_any_element(),
             }
         }));

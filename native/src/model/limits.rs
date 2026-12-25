@@ -472,7 +472,7 @@ mod tests {
         assert_eq!(
             notes(&row, now),
             [
-                "Usage limit reached".to_owned(),
+                "Session limit reached".to_owned(),
                 format!("Continues at {}", clock(reset_at() + MINUTE))
             ]
         );
@@ -491,7 +491,7 @@ mod tests {
         for field in ["held", "off"] {
             let plan = with(planned_plan(), field);
             let row = chat(json!([said(), limited(plan, LINE)]), false);
-            assert_eq!(notes(&row, now), ["Usage limit reached"]);
+            assert_eq!(notes(&row, now), ["Session limit reached"]);
         }
     }
 }

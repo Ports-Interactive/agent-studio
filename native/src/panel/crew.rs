@@ -367,11 +367,7 @@ fn row(
     let light = match &one.what {
         What::Chat(id) => sidebar::light_of(id, cx),
         What::Run(id) => sidebar::flow_light_of(id, cx),
-        What::Agent { .. } | What::Native { .. } => Light {
-            state: Some(sidebar::LightState::Works),
-            why: "Working".into(),
-            mail: false,
-        },
+        What::Agent { .. } | What::Native { .. } => Light::works(),
     };
     let mark: Child = match &one.uses {
         Some((mark, _, connection)) => {

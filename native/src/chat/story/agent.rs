@@ -4,6 +4,7 @@ use super::{
     items::items,
     tree::around,
 };
+use crate::look::arranged::Work;
 use crate::{
     chat::{Of, Piece},
     kit::el,
@@ -17,9 +18,10 @@ pub fn agent_work(of: &Of, id: &SharedString, cx: &mut App) -> Vec<Piece> {
     let Some((lane, part)) = work::agent_part(of, id, cx) else {
         return Vec::new();
     };
-    let own = cx.own();
+    // Whoever opens it wants to read it, however the chat sums its own work up.
+    let thoughts = cx.own().chat.thoughts;
     let items = match lane.message(cx) {
-        Some(message) => items(message, &part, own.chat.work, own.chat.thoughts),
+        Some(message) => items(message, &part, Work::Read, thoughts),
         None => Vec::new(),
     };
     let count = items.len();

@@ -93,6 +93,8 @@ pub(super) struct Line {
     stands: &'static str,
     since: Option<String>,
     chat: Option<SharedString>,
+    /// What can be done with it, in place of its time.
+    act: Option<El>,
 }
 
 impl Line {
@@ -105,6 +107,7 @@ impl Line {
             stands: "",
             since: None,
             chat: None,
+            act: None,
         }
     }
 
@@ -135,17 +138,21 @@ impl Line {
             .collect::<Vec<_>>()
             .join(", ");
         let name = named(self.name).child(el("small").child(self.under));
+        // One that can be done something with is no button itself.
+        let chat = chat.filter(|_| self.act.is_none());
         let line = match &chat {
             Some(_) => el("button.line"),
             None => el("div.line").role("listitem"),
         };
+        let since = self.since.filter(|_| self.act.is_none());
         let line = line
             .key(key.into())
             .says(says)
             .child(self.sign)
             .child(name)
             .children((!self.stands.is_empty()).then(|| el("span.nums").child(self.stands)))
-            .children(self.since.map(|since| el("time").child(since)));
+            .children(since.map(|since| el("time").child(since)))
+            .children(self.act);
         match chat {
             Some(chat) => line.press(move |_, _, cx| sidebar::open(&chat, cx)),
             None => line,
@@ -312,13 +319,15 @@ fn builds(now: &Snapshot, cx: &mut App) -> Vec<El> {
             false => slot_reason(slot, &now.slots, now.builds.as_ref()),
         };
         let why = why.unwrap_or_else(|| "waits for a build slot".into());
-        let line = Line::new(
+        let mut line = Line::new(
             waits(),
             &slot.label,
             format!("{whose}, {}", begins_small(&why)),
         )
         .of(&slot.conversation_id)
         .since(Some(slot.since), cx);
+        let act = super::run_it_now(&slot.conversation_id, format!("pc/slot/{at}/run"), cx);
+        line.act = act.filter(|_| !slot.granted).map(|act| act.class("small"));
         lines.push(line.draw(format!("pc/slot/{at}"), cx));
     }
     lines

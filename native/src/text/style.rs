@@ -23,7 +23,7 @@ pub struct Sheet {
     pub tracking: f32,
     /// Emphasis leans (`Tokens::leans`).
     pub leans: bool,
-    /// Headings are as large as the text, which they only stand out of.
+    /// Headings are as large as the text, which they only stand out of, and its lines stand closer.
     pub flat: bool,
     pub chat: Face,
     pub code: Face,
@@ -82,17 +82,9 @@ impl Sheet {
         let own = Self::new(look, look.text_base);
         Rc::new(Self {
             flat: true,
-            leading: look.leading_normal,
+            leading: 1.5,
             chat: look.interface.clone(),
             ..(*own).clone()
-        })
-    }
-
-    /// That of words the side panel shows, whose lines are as high as the window's.
-    pub fn of_panel(look: &Tokens) -> Rc<Self> {
-        Rc::new(Self {
-            leading: 1.5,
-            ..(*Self::of_card(look)).clone()
         })
     }
 

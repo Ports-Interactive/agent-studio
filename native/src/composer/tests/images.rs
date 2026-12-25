@@ -198,3 +198,32 @@ fn files_are_chosen_from_a_dialog(cx: &mut TestAppContext) {
     settle(stand.cx);
     assert_eq!(names(&mut stand), ["one.png"]);
 }
+
+/// The pictures of the user's chats can be sent again, and the files of this computer are a press away.
+#[gpui_kit::test]
+fn pictures_of_other_chats_are_attached_again(cx: &mut TestAppContext) {
+    let picture = |name: &str| {
+        json!({ "id": name, "name": name, "mediaType": "image/png", "hash": hash(name.as_bytes()),
+            "bytes": 4 })
+    };
+    let mut sent = chat(ONE, "Pictures", codex(), json!({}));
+    sent["messages"][0]["images"] = json!([picture("bay.png"), picture("pier.png")]);
+    let mut stand = open_with(workspace(vec![sent]), Place::NewChat, keeps, cx);
+    stand.click("attach");
+    let tiles = crate::testing::places("images/", stand.cx).into_iter();
+    let tiles: Vec<String> = tiles.map(|(name, _)| name).collect();
+    // Beside the pictures are the files and the button that adds what was chosen.
+    let tiles = tiles.iter().filter(|name| !["images/files", "images/add", "images/close"].contains(&name.as_str()));
+    let tiles: Vec<&String> = tiles.collect();
+    assert_eq!(tiles.len(), 2, "{tiles:?}");
+    for tile in tiles {
+        stand.click(tile);
+    }
+    stand.click("images/add");
+    assert!(!stand.shows("images/add"));
+    let mut own = names(&mut stand);
+    own.sort();
+    assert_eq!(own, ["bay.png", "pier.png"]);
+    stand.types("These two");
+    assert_eq!(stand.text(), "These two");
+}

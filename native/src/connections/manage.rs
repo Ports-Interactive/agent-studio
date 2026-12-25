@@ -7,7 +7,7 @@ use super::{
     letting_go,
     sign_in::SignIn,
     standing::{Standing, Status},
-    swatches::swatches,
+    swatches::Swatches,
 };
 use crate::{
     format,
@@ -43,6 +43,7 @@ pub struct ManageAccount {
     elsewhere: Vec<SharedString>,
     everywhere: bool,
     color: SharedString,
+    colors: Swatches,
     /// Whose files each connection shares, as it is chosen and as it was when the dialog opened.
     sources: HashMap<SharedString, SharedString>,
     before: HashMap<SharedString, SharedString>,
@@ -110,6 +111,7 @@ impl ManageAccount {
                 elsewhere,
                 everywhere,
                 color,
+                colors: Swatches::new(cx),
                 before: sources.clone(),
                 sources,
                 busy: false,
@@ -450,7 +452,7 @@ impl Render for ManageAccount {
             form.color = color.into();
             cx.notify();
         });
-        let colors = swatches(&self.color, self.busy, choose, cx);
+        let colors = self.colors.draw(&self.color, self.busy, choose, cx);
         let shares: Vec<El> = shared
             .iter()
             .flat_map(|(own, computer)| self.shares(own, computer.clone(), cx))

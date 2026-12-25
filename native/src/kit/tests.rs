@@ -139,6 +139,60 @@ fn a_question_has_the_keyboard_until_it_is_answered(cx: &mut TestAppContext) {
     assert!(told.take().is_empty());
 }
 
+/// A press beside a dialog closes it alone, and one on a menu that reaches out of it does not.
+#[gpui_kit::test]
+fn a_press_beside_a_dialog_closes_the_one_on_top(cx: &mut TestAppContext) {
+    struct Asks(Told);
+    impl gpui_kit::Render for Asks {
+        fn render(
+            &mut self,
+            window: &mut gpui_kit::Window,
+            cx: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            let told = self.0.clone();
+            let list = (0..12).map(|at| Choice::new(at, format!("Branch {at}"))).collect();
+            let picks = pick("Branch", 0, list, move |to: i32, _, _| {
+                told.borrow_mut().push(to.to_string());
+            });
+            dialog("asks", "Which branch?")
+                .size("small")
+                .on_close(|_, cx| shut_dialog("asks", cx))
+                .child(picks.draw().key("branch"))
+                .child(soft("Drop it").key("drop").press(|_, window, cx| {
+                    sure("Drop the branch?", "Drop").ask(|_, _| {}, window, cx);
+                }))
+                .draw(window, cx)
+        }
+    }
+    let (told, cx) = window(
+        |told, _, _| {
+            let told = told.clone();
+            let opens = soft("Ask").key("ask").press(move |_, window, cx| {
+                let asks = cx.new(|_| Asks(told.clone()));
+                open_dialog("asks", asks, window, cx);
+            });
+            vec![el("div").child(opens).into()]
+        },
+        cx,
+    );
+    click("ask", cx);
+    click("branch", cx);
+    let (dialog, entry) = (place("asks", cx).unwrap(), place("menu/Branch 9", cx).unwrap());
+    assert!(entry.top() > dialog.bottom(), "{entry:?} is within {dialog:?}");
+    click("menu/Branch 9", cx);
+    assert_eq!(told.take(), ["9"]);
+    assert!(place("asks", cx).is_some());
+    click("drop", cx);
+    let beside = |cx: &mut VisualTestContext| {
+        cx.simulate_mouse_down(point(px(4.), px(690.)), MouseButton::Left, Modifiers::default());
+        settle(cx);
+    };
+    beside(cx);
+    assert!(place("sure", cx).is_none() && place("asks", cx).is_some());
+    beside(cx);
+    assert!(place("asks", cx).is_none());
+}
+
 #[gpui_kit::test]
 fn a_switch_answers_on_its_words_and_by_the_keyboard(cx: &mut TestAppContext) {
     let (told, cx) = window(

@@ -21,6 +21,7 @@ use crate::{
         next::ScratchesChanged,
         settings::{QueuedMessage, list_of},
     },
+    usage::{self, Share},
 };
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Global, Pixels, ScrollHandle,
@@ -63,6 +64,8 @@ pub struct Composer {
     chat: Option<Entity<Chat>>,
     follows_chat: Option<Subscription>,
     pub(super) goal: Option<Goal>,
+    /// How much of its context the chat uses.
+    pub(super) context: Option<Share>,
     pub(super) models: Vec<ModelInfo>,
     pub(super) steers: Steers,
     balance: Balance,
@@ -209,6 +212,7 @@ impl Composer {
             chat: None,
             follows_chat: None,
             goal: None,
+            context: None,
             models: Vec::new(),
             steers: Steers::default(),
             balance: Balance::default(),
@@ -287,14 +291,14 @@ impl Composer {
                     .update(cx, |workspace, cx| workspace.hold(chat, cx))
             });
             let observed = chat.as_ref();
-            let observed = observed.map(|chat| cx.observe(chat, |it, _, cx| it.read_goal(cx)));
+            let observed = observed.map(|chat| cx.observe(chat, |it, _, cx| it.read_chat(cx)));
             (self.follows_chat, self.chat) = (observed, chat);
-            self.read_goal(cx);
         }
         let another = self.key.as_ref() != Some(&standing.key);
         let moved = !another && self.content.scope != standing.scope;
         let scope = standing.scope.clone();
         self.standing = Some(standing);
+        self.read_chat(cx);
         if another {
             self.switch(window, cx);
         } else if moved {
@@ -307,12 +311,16 @@ impl Composer {
         cx.notify();
     }
 
-    /// Its chat says something new many times a second while a reply runs, most of it not here.
-    fn read_goal(&mut self, cx: &mut Context<Self>) {
+    /// Its chat says something new many times a second while a reply runs, and the box is drawn again
+    /// only for what of it shows here.
+    fn read_chat(&mut self, cx: &mut Context<Self>) {
         let chat = self.chat.as_ref().map(|chat| chat.read(cx));
         let goal = chat.and_then(|chat| standing::goal(chat)).cloned();
-        if goal != self.goal {
-            self.goal = goal;
+        let of = self.standing.as_ref();
+        let of = of.and_then(|own| Some((own.chat.clone()?, own.settings.clone())));
+        let context = of.and_then(|(chat, settings)| usage::context_of(&chat, &settings, cx));
+        if (&goal, &context) != (&self.goal, &self.context) {
+            (self.goal, self.context) = (goal, context);
             cx.notify();
         }
     }

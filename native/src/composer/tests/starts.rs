@@ -177,9 +177,9 @@ fn written_elsewhere(stand: &mut Stand, text: &str) {
 }
 
 /// The worktrees the app makes for two runs.
-fn two_trees() -> Result<Value, String> {
+fn three_trees() -> Result<Value, String> {
     let tree = json!({ "path": "C:\\data\\run", "branch": "b" });
-    Ok(json!({ "snapshot": "abc", "worktrees": [tree, tree] }))
+    Ok(json!({ "snapshot": "abc", "worktrees": [tree, tree, tree] }))
 }
 
 #[gpui_kit::test]
@@ -213,9 +213,9 @@ fn a_task_stays_as_it_is_while_its_runs_are_prepared(cx: &mut TestAppContext) {
     assert_eq!(stand.text(), "Fix the parser");
     stand
         .app
-        .release("create_comparison_worktrees", two_trees());
+        .release("create_comparison_worktrees", three_trees());
     settle(stand.cx);
-    assert_eq!(stand.sent().len(), 2);
+    assert_eq!(stand.sent().len(), 3);
     assert_eq!(stand.text(), "");
 }
 
@@ -229,9 +229,9 @@ fn what_another_device_writes_while_runs_are_prepared_stays_a_new_chat(cx: &mut 
     written_elsewhere(&mut stand, "Fix the parser today");
     stand
         .app
-        .release("create_comparison_worktrees", two_trees());
+        .release("create_comparison_worktrees", three_trees());
     settle(stand.cx);
-    assert_eq!(stand.sent().len(), 2);
+    assert_eq!(stand.sent().len(), 3);
     assert_eq!(stand.last_text(), "Fix the parser");
     assert_eq!(stand.scratches(), ["Fix the parser today"]);
     assert_eq!(stand.saved(), ["Fix the parser today"]);
@@ -258,11 +258,20 @@ fn a_task_goes_to_every_run_of_its_comparison(cx: &mut TestAppContext) {
     stand.click("compare");
     assert!(stand.cx.update(|_, cx| comparisons::comparing(cx)));
     assert!(stand.shows("compare-runs"));
-    // It begins with who answers and another beside that.
+    // It begins with who answers, another model of that agent and one of the other agent.
     stand.click("send");
     let sent = stand.sent();
-    assert_eq!(sent.len(), 2);
+    assert_eq!(sent.len(), 3);
     assert_ne!(sent[0]["conversationId"], sent[1]["conversationId"]);
+    let with = |at: usize| {
+        let chat = stand.app.chat(sent[at]["conversationId"].as_str().unwrap()).unwrap();
+        let of = |what: &str| chat["settings"][what].as_str().unwrap().to_owned();
+        (of("provider"), of("model"), of("connectionId"))
+    };
+    let own = |agent: &str, model: &str, account: &str| (agent.into(), model.into(), account.into());
+    assert_eq!(with(0), own("codex", "", CODEX));
+    assert_eq!(with(1), own("codex", "astra", CODEX));
+    assert_eq!(with(2), own("claude", "", CLAUDE));
     assert_eq!(stand.last_text(), "Fix the parser");
     // The window shows them, and nothing is left of the draft.
     assert_eq!(*chat_of(stand.place()), sent[0]["conversationId"]);

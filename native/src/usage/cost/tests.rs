@@ -98,7 +98,7 @@ fn what_is_chosen_is_what_everything_tells(cx: &mut TestAppContext) {
     // The points of a limit in place of dollars, in all and for what they cost.
     click("costs/Weekly limits", cx);
     has(cx, "Main: 6%, Share 60%");
-    click("Amounts/Per $100", cx);
+    click("tab/Per $100", cx);
     has(cx, "Other: 20%, Full limit $500");
     let rates = lines(cx);
     // The reader's choices are there again once the page is.
@@ -111,6 +111,6 @@ fn what_is_chosen_is_what_everything_tells(cx: &mut TestAppContext) {
     goes(Place::Usage, cx);
     assert_eq!(lines(cx), rates);
     click("costs/account/claude:main", cx);
-    click("Period/Today", cx);
+    click("tab/Today", cx);
     assert!(lines(cx).iter().all(|line| !line.starts_with("Opus")), "{:?}", lines(cx));
 }

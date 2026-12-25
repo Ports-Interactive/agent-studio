@@ -122,14 +122,20 @@ fn a_copy_of_a_chat_ends_the_search_that_hides_it(cx: &mut TestAppContext) {
 
 /// Compacting brings a chat back from History, as whatever is sent in it does.
 #[gpui_kit::test]
-fn compacting_from_the_usage_panel_brings_a_chat_back(cx: &mut TestAppContext) {
+fn compacting_brings_a_chat_back(cx: &mut TestAppContext) {
     let mut chat = chat("away", "14:00", json!({ "archived": true }));
     chat["messages"][1]["settings"] = chat["settings"].clone();
     let (staged, cx) = open(chats_of(vec![chat], json!({})), is("away"), cx);
-    click("usage/context/bar", cx);
-    click("compact-context", cx);
+    staged.answers("read_context", |_| {
+        Ok(json!({ "provider": "claude", "commands": [], "entries": [] }))
+    });
+    click("message", cx);
+    cx.simulate_input("/compact");
+    settle(cx);
+    // It is completed first, and then sent.
+    keys("enter enter", cx);
     let sent = staged.asked("send_message");
-    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent.len(), 1, "{sent:?} {:#?}", testing::reads(cx));
     assert_eq!(sent[0]["ask"]["compact"], true);
     assert!(!archived(&staged, "away"));
 }

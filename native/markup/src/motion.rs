@@ -707,6 +707,43 @@ pub(crate) mod tests {
         assert_eq!(size.get(), 11.);
     }
 
+    /// Text is told once, wherever it stands, and a mark by what it says: the outermost element of a view,
+    /// which nothing lays out, as well as those in it.
+    #[gpui_kit::test]
+    fn what_shows_is_told_to_assistive_technology(cx: &mut TestAppContext) {
+        let shown = Rc::new(Cell::new(0));
+        let own = shown.clone();
+        let cx = window(
+            move || match own.get() {
+                0 => el("p").child("No tray here."),
+                _ => {
+                    let press = el("button").press(|_, _, _| {}).title("Ends it").child("Stop");
+                    let alert = el("p").role("alert").child("It failed.");
+                    let mark = el("i").title("Seen");
+                    el("div").child(press).child(alert).child(mark)
+                }
+            },
+            cx,
+        );
+        cx.simulate_accessibility_activation();
+        let mut told = |of: usize| {
+            shown.set(of);
+            passes(cx, 0);
+            let tree = cx.update(|window, _| window.debug_a11y_tree_json());
+            let tree: serde_json::Value = serde_json::from_str(&tree.expect("a tree")).unwrap();
+            let nodes = tree["nodes"].as_object().expect("its nodes").values();
+            let told = nodes.filter_map(|node| {
+                let of = |part: &str| node["aria"][part].as_str();
+                Some([of("role")?, of("label")?, of("description").unwrap_or_default()].join("|"))
+            });
+            let mut told = told.collect::<Vec<_>>();
+            told.sort();
+            told
+        };
+        assert_eq!(told(0), ["Label|No tray here.|"]);
+        assert_eq!(told(1), ["Alert|It failed.|", "Button|Stop|Ends it", "Label|Seen|"]);
+    }
+
     #[gpui_kit::test]
     fn an_element_knows_what_it_holds_by_its_place(cx: &mut TestAppContext) {
         let first = Rc::new(Cell::new(true));

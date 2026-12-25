@@ -231,7 +231,13 @@ fn trail(
     let (stretches, waits) = fold::paced(of, stretches, cx);
     // What is still being written shows up to where its last sentence ends, so that no half of one is
     // read.
-    let answer = if waits { SharedString::default() } else { whole_words(answer) };
+    let runs = of.read(cx).is_some_and(|message| message.is_running());
+    let answer = match runs {
+        true if waits => SharedString::default(),
+        true => whole_words(answer),
+        // It says no more.
+        false => answer.clone(),
+    };
     let said = answer::pieces(of, &answer, shown, cx);
     let answers = !said.is_empty();
     let head = live::head(of, lane, &stretches, answers, cx);

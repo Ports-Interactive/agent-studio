@@ -320,7 +320,9 @@ pub fn reads(cx: &mut VisualTestContext) -> Vec<String> {
 /// The texts the window draws in sight that assistive technology is told nowhere: whoever does not see
 /// them does not know of them. Marks and dots between words say nothing to begin with.
 pub fn silent(cx: &mut VisualTestContext) -> Vec<String> {
-    let told = reads(cx);
+    let mut told = reads(cx);
+    let hints = told_nodes(cx).into_iter();
+    told.extend(hints.filter_map(|(_, node)| Some(node["aria"]["placeholder"].as_str()?.to_owned())));
     let drawn = cx.update(|window, _| window.drawn_texts());
     let is_told = |text: &str| {
         // One that is cut where its room ends is told whole.
@@ -354,6 +356,15 @@ pub fn silent(cx: &mut VisualTestContext) -> Vec<String> {
 pub fn told(cx: &mut VisualTestContext) -> Vec<String> {
     let nodes = told_nodes(cx).into_iter();
     nodes.map(|(line, _)| line).collect()
+}
+
+/// What assistive technology is told beside the names of things, as what shows while the pointer rests on
+/// them.
+pub fn described(cx: &mut VisualTestContext) -> Vec<String> {
+    reads(cx);
+    let nodes = told_nodes(cx).into_iter();
+    let nodes = nodes.filter_map(|(_, node)| Some(node["aria"]["description"].as_str()?.to_owned()));
+    nodes.collect()
 }
 
 /// What assistive technology is told that cannot be used now, as `reads` has it.
@@ -404,7 +415,7 @@ fn told_nodes(cx: &mut VisualTestContext) -> Vec<(String, serde_json::Value)> {
         let node = &nodes[id];
         let aria = &node["aria"];
         let mut line = aria["role"].as_str().unwrap_or_default().to_owned();
-        for part in ["label", "value", "placeholder"] {
+        for part in ["label", "value"] {
             if let Some(text) = aria[part].as_str().filter(|text| !text.is_empty()) {
                 line = format!("{line} {text}");
             }

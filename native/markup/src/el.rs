@@ -15,14 +15,13 @@ use crate::{
     paint,
     press::{By, Hooks, Press, Pressed, comes_into_view, hear, role_of, toggled},
     select::{Among, Sign, States},
-    told::{is_called_by_its_words, is_part_of_one, told, within_called},
     touch::{BY_POINTER, Touch, follow, touch, touches},
 };
 use gpui_kit::{
     AnyElement, App, Bounds, ContentMask, Element, ElementId, FocusHandle, GlobalElementId, Hitbox,
     HitboxBehavior, InspectorElementId, InteractiveElement, Interactivity, IntoElement, LayoutId,
     Overflow, Pixels, Point, Refineable, SharedString, StatefulInteractiveElement, Style,
-    StyleRefinement, Window, accesskit::Role, point, px,
+    StyleRefinement, Window, point, px,
 };
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -114,17 +113,19 @@ pub struct El {
     title: Option<SharedString>,
     /// Whether Tab comes to it, where that is said.
     tab: Option<isize>,
-    /// What it is and is called as assistive technology is told, while any listens.
-    called: Option<(Role, SharedString)>,
     /// Its press is the pointer's alone.
     points: bool,
     beneath: Vec<AnyElement>,
+    /// What it stands in is called by the text in it, so that assistive technology is told of that once.
+    hushed: bool,
+    /// The same goes for what is in it.
+    hushes: bool,
     elsewhere: Option<Elsewhere>,
     /// Whether it goes on above, and below, what is drawn of it here.
     goes_on: [bool; 2],
     /// What GPUI knows it by, the same from the first time that is asked: before it is placed for one no
     /// other lays out.
-    known: std::cell::OnceCell<ElementId>,
+    known: std::cell::OnceCell<Option<ElementId>>,
 }
 
 /// The sign `tag.class.class` writes.
@@ -208,9 +209,10 @@ impl El {
             says: None,
             title: None,
             tab: None,
-            called: None,
             points: false,
             beneath: Vec::new(),
+            hushed: false,
+            hushes: false,
             elsewhere: None,
             goes_on: [false; 2],
             known: Default::default(),
@@ -572,26 +574,37 @@ impl El {
             let _ = By(self.interactivity()).track_focus(&focus);
         }
         self.focus = focus;
-        let role = self.a11y_role().or(presses.then_some(Role::Button));
+        let role = self.interactivity.as_ref().and_then(|own| own.a11y_role());
         let listens = window.is_a11y_active();
-        let says = self.says.clone().or(self.title.clone());
-        let says = says.or_else(|| {
-            let asked = listens && (presses || role.is_some_and(is_called_by_its_words));
-            let words = asked.then(|| self.words(true).trim().to_owned())?;
-            (presses || !words.is_empty()).then(|| words.into())
+        // News and the like are called by the text they hold themselves, where they say nothing else.
+        let holds = || listens && self.says.is_none() && self.tells().is_some();
+        let called = presses || role.is_some_and(|role| is_called_by_its_text(role) || holds());
+        // It is called by the text in it, and a mark alone by what shows as the pointer rests on it.
+        let says = self.says.clone().or_else(|| {
+            let words = (called && listens).then(|| self.words(true));
+            let words = words.as_deref().map(str::trim).filter(|words| !words.is_empty());
+            words.map(|words| words.to_owned().into())
         });
-        // One that is called something is told of, whatever it is.
-        let role = match role {
-            None if listens && says.is_some() && !is_part_of_one() => {
-                let _ = By(self.interactivity()).role(Role::Label);
-                Some(Role::Label)
+        let says = says.or(self.title.clone());
+        self.hushes = self.hushed || called || role.is_some_and(|_| self.says_all());
+        // Text that nothing around it is called by is told of by itself, and a mark without any by what
+        // it says.
+        let alone = listens && !self.hushes && role.is_none() && self.elsewhere.is_none();
+        let tells = alone.then(|| self.tells()).flatten();
+        if let Some(text) = tells.clone().or(says.clone().filter(|_| alone)) {
+            self.hushes = tells.is_some();
+            let _ = By(self.interactivity())
+                .role(gpui_kit::accesskit::Role::Label)
+                .aria_label(text);
+            self.says = None;
+            if self.title.is_none() {
+                return;
             }
-            role => role,
-        };
-        self.called = role.zip(says.clone()).filter(|_| listens);
+        }
+        let says = says.filter(|_| role.is_some() || called);
         if let Some(own) = &mut self.interactivity {
             if presses && own.a11y_role().is_none() {
-                let _ = By(own).role(Role::Button);
+                let _ = By(own).role(gpui_kit::accesskit::Role::Button);
             }
             if presses && !usable {
                 let _ = By(own).aria_disabled(true);
@@ -603,6 +616,9 @@ impl El {
                 hear(own, touch, path, press);
             }
             if let Some(title) = self.title.take() {
+                if (called || alone) && listens && says_other(own, &title) {
+                    let _ = By(own).aria_description(title.clone());
+                }
                 let _ = By(own).tooltip(move |window, cx| {
                     let hooks = *cx.global::<Hooks>();
                     (hooks.title)(title.clone(), window, cx)
@@ -611,6 +627,39 @@ impl El {
         } else if let Some(says) = self.says.take() {
             let _ = By(self.interactivity()).aria_label(says);
         }
+    }
+
+    /// Whether what it says of itself is all there is in it, as of news.
+    fn says_all(&self) -> bool {
+        use gpui_kit::accesskit::Role;
+        let role = self.interactivity.as_ref().and_then(|own| own.a11y_role());
+        self.says.is_some() && matches!(role, Some(Role::Alert | Role::Status | Role::Image))
+    }
+
+    /// The text of its own that it shows, with that of the elements within its lines.
+    fn tells(&self) -> Option<SharedString> {
+        const INLINE: [&str; 11] = [
+            "b", "i", "em", "strong", "code", "small", "span", "kbd", "time", "mark", "u",
+        ];
+        let writes = |child: &Child| matches!(child, Child::Text(text) if !text.trim().is_empty());
+        let within_lines = |child: &Child| match child {
+            Child::Text(_) => true,
+            Child::El(el) => {
+                let tag = el.sign.tag.is_some_and(|tag| INLINE.contains(&tag.text()));
+                tag && el.interactivity.is_none()
+            }
+            Child::Any(_) => false,
+        };
+        let computed = self.placed.as_ref()?.computed();
+        let flows = computed.style.display == Some(gpui_kit::Display::Block);
+        let direct = self.children.iter().any(writes);
+        let lines = flows && self.children.iter().all(within_lines);
+        if !direct && !lines {
+            return None;
+        }
+        let words = self.words(true);
+        let words = words.trim();
+        (!words.is_empty()).then(|| words.to_owned().into())
     }
 
     /// The text in it, with that of the elements in it or without.
@@ -657,6 +706,35 @@ impl std::fmt::Display for El {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}: {}", self.sign, self.words(true))
     }
+}
+
+/// Whether `own` is called otherwise than `title`.
+fn says_other(own: &Interactivity, title: &str) -> bool {
+    let mut node = gpui_kit::accesskit::Node::new(gpui_kit::accesskit::Role::Button);
+    own.write_a11y_info(&mut node);
+    node.label().is_some_and(|label| label != title)
+}
+
+/// Whether something of this role is called by the text in it, which is told of with it.
+fn is_called_by_its_text(role: gpui_kit::accesskit::Role) -> bool {
+    use gpui_kit::accesskit::Role;
+    matches!(
+        role,
+        Role::Button
+            | Role::CheckBox
+            | Role::Heading
+            | Role::Label
+            | Role::Link
+            | Role::ListBoxOption
+            | Role::MenuItem
+            | Role::MenuItemCheckBox
+            | Role::MenuItemRadio
+            | Role::RadioButton
+            | Role::Switch
+            | Role::Tab
+            | Role::Tooltip
+            | Role::TreeItem
+    )
 }
 
 impl Inside for El {
@@ -781,31 +859,8 @@ struct Sorting<'a> {
     around: &'a Computed,
     /// Whether its children stand below one another, or are items of a row or a grid.
     flows: bool,
-    /// Whether assistive technology is told of its lines.
-    tells: bool,
-}
-
-/// The words of a line, apart where one of its elements ends or begins between two of them, and where a
-/// box stands.
-fn words_of(line: &[Piece]) -> String {
-    let mut words = String::new();
-    let mut apart = false;
-    for piece in line {
-        let Piece::Text(text, letters, _) = piece else {
-            apart = true;
-            continue;
-        };
-        if !letters.visible {
-            continue;
-        }
-        let joins = |letter: Option<char>| letter.is_some_and(char::is_alphanumeric);
-        if apart && joins(words.chars().next_back()) && joins(text.chars().next()) {
-            words.push(' ');
-        }
-        words.push_str(text);
-        apart = false;
-    }
-    words
+    /// It is told of with the text in them (`El::hushes`).
+    hushes: bool,
 }
 
 /// Whether a piece of a line shows anything by itself.
@@ -844,7 +899,6 @@ impl Sorting<'_> {
         if !line.iter().any(shows) {
             return;
         }
-        let words = self.tells.then(|| words_of(&line));
         let letters = &self.around.letters;
         let is_plain = |own: &Rc<_>| own == letters && letters.visible && !letters.backwards;
         // Words of one kind are GPUI's own text.
@@ -869,11 +923,6 @@ impl Sorting<'_> {
                 let (ellipsis, most) = (self.around.ellipsis, self.around.lines);
                 Inline::new(line, letters.clone(), ellipsis, most).into_any_element()
             }
-        };
-        let id = stirred(stirred(self.path, 5), self.kids.len() as u64);
-        let element = match words {
-            Some(words) => told(id, &words, element),
-            None => element,
         };
         self.kids.push(Kid::plain(element));
     }
@@ -925,6 +974,7 @@ impl Sorting<'_> {
                 });
             }
             Child::El(mut el) => {
+                el.hushed |= self.hushes;
                 let placed = el.place(window, cx);
                 let computed = placed.computed();
                 if computed.kind == Kind::None {
@@ -1071,24 +1121,27 @@ impl Element for El {
     type PrepaintState = Spot;
 
     fn id(&self) -> Option<ElementId> {
-        self.interactivity.as_ref()?;
         let known = self.known.get_or_init(|| {
-            // One that no other lays out, as the outermost of a view, is the only one of that.
             let path = self.placed.as_ref().map(|placed| placed.path);
+            // One that no other lays out, as the outermost of a view, is the only one of that. Whether
+            // it answers or tells something is known only as it is placed.
+            if path.is_some() {
+                self.interactivity.as_ref()?;
+            }
             let own = self.key.clone().or(path.map(ElementId::Integer));
-            own.unwrap_or(ElementId::Name("root".into()))
+            Some(own.unwrap_or(ElementId::Name("root".into())))
         });
-        Some(known.clone())
+        known.clone()
     }
 
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
         None
     }
 
-    fn a11y_role(&self) -> Option<Role> {
+    fn a11y_role(&self) -> Option<gpui_kit::accesskit::Role> {
         let own = self.interactivity.as_ref()?;
         let role = own.a11y_role();
-        role.filter(|role| *role != Role::GenericContainer)
+        role.filter(|role| *role != gpui_kit::accesskit::Role::GenericContainer)
     }
 
     fn write_a11y_info(&self, node: &mut gpui_kit::accesskit::Node) {
@@ -1114,15 +1167,13 @@ impl Element for El {
             line: Vec::new(),
             around: &computed,
             flows: computed.style.display == Some(gpui_kit::Display::Block),
-            // What a field without text says is told with the field.
-            tells: window.is_a11y_active() && self.hint.is_none(),
+            hushes: self.hushes,
         };
-        let called = self.called.take();
         let shown = self
             .drawing
             .as_ref()
             .map(|drawing| drawing.shown(&placed, window, cx));
-        let sort = || {
+        within(&placed, kinds.clone(), || {
             if computed.kind != Kind::None {
                 let [above, below] = self.goes_on;
                 let before = placed.worked.before.as_ref();
@@ -1147,9 +1198,6 @@ impl Element for El {
                     sorting.put_thumb(thumb, share);
                 }
             }
-        };
-        within(&placed, kinds.clone(), || {
-            within_called(called.clone(), sort)
         });
         let mut kids = sorting.kids;
         if kids.iter().any(|kid| kid.order != 0) {
@@ -1239,17 +1287,14 @@ impl Element for El {
             let text = style.text_style().cloned();
             window.with_text_style(text, |window| {
                 let kids = &mut laid.kids;
-                let lay = || {
-                    let kids = kids.iter_mut();
-                    let lay = kids.map(|kid| {
-                        stands_in(kid.at);
-                        kid.element.request_layout(window, cx)
-                    });
-                    lay.collect()
-                };
                 let ids: SmallVec<[LayoutId; 8]> = in_tint(tint, || {
                     within(&placed, laid.kinds.clone(), || {
-                        within_called(called.clone(), lay)
+                        let kids = kids.iter_mut();
+                        kids.map(|kid| {
+                            stands_in(kid.at);
+                            kid.element.request_layout(window, cx)
+                        })
+                        .collect()
                     })
                 });
                 laid.ids = ids.clone();

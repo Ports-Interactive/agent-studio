@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     kit::{El, cancel, dialog, el, go, icon, open_dialog, shut_dialog},
-    model::HasModel,
+    model::{HasModel, Message, Reading},
 };
 use gpui_kit::{
     App, AppContext as _, Context, IntoElement, ObjectFit, PathPromptOptions, Render, SharedString,
@@ -15,19 +15,29 @@ use std::collections::HashSet;
 
 const NAME: &str = "images";
 
-/// The pictures of the user's messages the window holds, the last first, each once.
+/// The pictures of the user's messages, the last first, each once: all of a chat the window holds whole,
+/// and those of what was asked last in any other, which are not read for this.
 fn sent(cx: &App) -> Vec<Attached> {
     let workspace = cx.model().workspace.read(cx);
     let mut rows: Vec<_> = workspace.rows().collect();
     rows.sort_by(|one, other| other.updated_at.cmp(&one.updated_at));
     let mut seen = HashSet::new();
     let mut found = Vec::new();
-    for row in rows {
-        for image in row.tail().rev().flat_map(|message| message.images.iter().rev()) {
-            if let Some(image) = Attached::again(image)
-                && seen.insert(image.hash.clone())
-            {
+    let mut takes = |message: &Message| {
+        for image in message.images.iter().rev().filter_map(Attached::again) {
+            if seen.insert(image.hash.clone()) {
                 found.push(image);
+            }
+        }
+    };
+    for row in rows {
+        match workspace.held(&row.id) {
+            Some(held) if held.read(cx).reading == Reading::Whole => {
+                held.read(cx).messages.iter().rev().for_each(&mut takes);
+            }
+            _ => {
+                row.tail().rev().for_each(&mut takes);
+                row.asked_before(None).into_iter().for_each(&mut takes);
             }
         }
     }

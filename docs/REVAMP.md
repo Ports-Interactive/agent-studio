@@ -185,7 +185,7 @@ area under [State](#state). Nothing is pushed.
 |---|---|---|
 | Sidebar, tabs, frame | `side.js`, `pages.js` (App, Palette) | `frame/`, `shell/`, `sidebar/`, `palette.rs` |
 | Chat | `chat.js` (Chat, its cards), `history.js`, `side.js` (Head) | `chat/`, `work/`, `questions/`, `text/` |
-| Message box and new chat | `chat.js` (Composer, engine, limits, Start), `dialogs.js` | `composer/`, `worktrees/`, `comparisons/`, `chat/welcome.rs`, `chat/folders/` |
+| Message box and new chat | `chat.js` (Composer, engine, limits, Start), `dialogs.js` | `composer/`, `worktrees/`, `comparisons/`, `chat/start.rs`, `chat/folders/` |
 | Side panel | `panel.js` | `panels/`, `viewers/`, `context/`, `usage/time/`, `usage/panel/` |
 | Usage, Settings, Now | `pages.js`, `dialogs.js` (accounts, computers) | `now/`, `usage/page/`, `usage/cost/`, `resources/`, `reservations/page.rs`, `settings/`, `connections/`, `administration/`, `history/import_dialog/` |
 | Customize | `studio.js`, `look.js` | `customize/`, `look/` |
@@ -200,7 +200,7 @@ area under [State](#state). Nothing is pushed.
 | The kit (`kit/`), the frame, the tabs, the keys, the field that finds everything | done, to be finished with the areas |
 | The sidebar | drawn as designed; its tests are being brought along |
 | Chat | to do |
-| Message box and new chat | to do |
+| Message box and new chat | done; a comparison waits for the time bar of the side panel and the head of the chat |
 | Side panel | to do |
 | Usage, Settings, Now, the dialogs of accounts and computers | done, with their tests |
 | Customize | to do |

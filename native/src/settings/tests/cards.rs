@@ -230,7 +230,7 @@ fn instructions_are_edited_saved_and_reset(cx: &mut TestAppContext) {
     click("reset-claude", cx);
     assert_eq!(settings(cx).get("claudeInstructions"), None);
     assert!(!is_there("reset-claude", cx));
-    click("Agent/Codex", cx);
+    click("tab/Codex", cx);
     fill("text-codex", "Test first.", cx);
     click("save-codex", cx);
     assert_eq!(settings(cx)["codexInstructions"], "Test first.");
@@ -239,8 +239,8 @@ fn instructions_are_edited_saved_and_reset(cx: &mut TestAppContext) {
     assert!(!is_there("reset-codex", cx));
     // What is typed for one stays as the other is looked at.
     fill("text-codex", "Not saved yet", cx);
-    click("Agent/Claude", cx);
-    click("Agent/Codex", cx);
+    click("tab/Claude", cx);
+    click("tab/Codex", cx);
     click("save-codex", cx);
     assert_eq!(settings(cx)["codexInstructions"], "Not saved yet");
 }
@@ -248,7 +248,7 @@ fn instructions_are_edited_saved_and_reset(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn instructions_changed_elsewhere_are_replaced_only_on_purpose(cx: &mut TestAppContext) {
     let (Behind { app, .. }, cx) = open("agents", computer(), cx);
-    click("Agent/Codex", cx);
+    click("tab/Codex", cx);
     let elsewhere = |text: &'static str, cx: &mut VisualTestContext| {
         let workspace = cx.update(|_, cx| cx.model().workspace.clone());
         workspace.update(cx, |workspace, cx| {

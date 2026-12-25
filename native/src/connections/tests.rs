@@ -421,12 +421,8 @@ fn an_account_is_added_and_its_sign_in_can_be_tried_again(cx: &mut TestAppContex
     assert!(page.has("account-name"), "it needs a name");
     page.write("account-name", "Company");
     page.click("color/pink");
-    page.staged.holds("change_workspace");
     page.staged.holds("sign_in");
     page.click("add-account/submit");
-    page.is_read("Adds…");
-    page.staged.lets_go("change_workspace");
-    settle(page.cx);
     // It goes on with its sign-in, on the computer that was chosen.
     assert!(!page.has("account-name") && page.has("sign-in"));
     page.is_read("Sign in on Desktop");
@@ -448,7 +444,7 @@ fn an_account_is_added_and_its_sign_in_can_be_tried_again(cx: &mut TestAppContex
     page.is_read("Finish in your browser. This closes by itself.");
     let asked = page.staged.asked("sign_in");
     assert_eq!(asked[0], asked[1], "the same one is tried again");
-    assert_eq!(page.names(), ["Personal", "Second", "Codex", "Gemini", "Company"]);
+    assert_eq!(page.names(), ["Personal", "Second", "Codex", "Google", "Company"]);
 }
 
 /// An account is signed in on another computer from its cell there, as the same account.
@@ -503,7 +499,7 @@ fn an_account_is_renamed_colored_signed_out_and_removed(cx: &mut TestAppContext)
     keys("end", page.cx);
     page.click("manage-account/save");
     assert!(!page.has("manage-account"));
-    assert_eq!(page.names(), ["Personal", "Company", "Codex", "Gemini"]);
+    assert_eq!(page.names(), ["Personal", "Company", "Codex", "Google"]);
     let colors = page.staged.settings()["accountColors"].clone();
     let mut colors = colors.as_array().unwrap().iter();
     let own = colors.find(|color| color["accountId"] == "a2").unwrap();
@@ -528,7 +524,7 @@ fn an_account_is_renamed_colored_signed_out_and_removed(cx: &mut TestAppContext)
     page.is_read("It signs out on every computer. Its chats stay.");
     page.click("sure/yes");
     assert!(!page.has("manage-account"));
-    assert_eq!(page.names(), ["Personal", "Company", "Gemini"]);
+    assert_eq!(page.names(), ["Personal", "Company", "Google"]);
     page.click("toast-way");
     assert_eq!(page.connections("Codex")[0]["id"], "c3");
 }
@@ -753,9 +749,9 @@ fn another_computer_keeps_its_accounts_apart(cx: &mut TestAppContext) {
     page.choose("computer/vps", "New account here");
     page.is_read("VPS");
     page.write("account-name", "There");
-    page.click("Agent/Gemini");
+    page.click("tab/Gemini");
     page.is_not_read("Install the Gemini CLI on one of your computers first.");
-    page.click("Agent/Claude");
+    page.click("tab/Claude");
     page.choose("account-computer", "VPS");
     page.click("add-account/submit");
     assert_eq!(page.connections("There")[0]["environmentId"], "lin");

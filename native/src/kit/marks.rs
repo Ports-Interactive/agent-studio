@@ -99,7 +99,7 @@ pub fn tabs<T: Clone + PartialEq + 'static>(
     let entries = list.into_iter().map(|(own, name, more)| {
         let (choose, to) = (choose.clone(), own.clone());
         el("button")
-            .key(SharedString::from(format!("{label}/{name}")))
+            .key(SharedString::from(format!("tab/{name}")))
             .role("tab")
             .selected(own == *value)
             .title(name.clone())

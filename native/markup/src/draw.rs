@@ -16,11 +16,11 @@ use gpui_kit::{
     App, Bounds, Corners, Hsla, Pixels, RenderImage, Rgba, SharedString, Size, TimedTransformation,
     TransformationMatrix, Window, point, px, radians, size,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHasher};
 use smallvec::SmallVec;
 use std::{
     cell::RefCell,
-    hash::{DefaultHasher, Hash, Hasher},
+    hash::{Hash, Hasher},
     rc::Rc,
     sync::Arc,
 };
@@ -401,13 +401,45 @@ fn read(text: &str, id: u32) -> Drawing {
 }
 
 // ---------- as it stands ----------
-/// What was drawn, kept by the page it was drawn for.
+/// What was drawn, kept by the page it was drawn for: by how what it is in stands, and by what that comes
+/// to, so that all that look alike are one picture.
 #[derive(Default)]
-pub(crate) struct Drawings {
-    /// By where it stands and which drawing it is.
-    placed: FxHashMap<(u64, u32), Rc<Shown>>,
-    /// By which drawing it is and how it comes out: the same wherever that is, with one raster.
-    shown: FxHashMap<(u32, u64), Rc<Shown>>,
+pub struct Drawn {
+    by: RefCell<FxHashMap<(u64, u32), Rc<Shown>>>,
+    alike: RefCell<FxHashMap<(u64, u32), Rc<Shown>>>,
+}
+
+impl Drawn {
+    pub fn clear(&self) {
+        self.by.borrow_mut().clear();
+        self.alike.borrow_mut().clear();
+    }
+}
+
+/// A number for what `marks` look like. Those of `one` color share a mask, whichever that is.
+fn looks(marks: &[Mark], one: bool) -> u64 {
+    let mut hash = FxHasher::default();
+    for mark in marks {
+        (Rc::as_ptr(&mark.path) as usize).hash(&mut hash);
+        mark.opacity.to_bits().hash(&mut hash);
+        mark.fixed.hash(&mut hash);
+        let mut shade = |shade: &Shade| match shade {
+            Shade::Plain(color) if one => color.a.to_bits().hash(&mut hash),
+            shade => format!("{shade:?}").hash(&mut hash),
+        };
+        if let Some((fill, _)) = &mark.fill {
+            shade(fill);
+        }
+        if let Some((line, _)) = &mark.stroke {
+            shade(line);
+        }
+        let ways = (
+            mark.fill.as_ref().map(|(_, even_odd)| *even_odd),
+            mark.stroke.as_ref().map(|(_, stroke)| format!("{stroke:?}")),
+        );
+        ways.hash(&mut hash);
+    }
+    hash.finish()
 }
 
 impl Drawing {
@@ -419,29 +451,34 @@ impl Drawing {
         cx: &mut App,
     ) -> Rc<Shown> {
         let key = (placed.key(), self.id);
-        let known = cx.global::<Page>().drawn.borrow().placed.get(&key).cloned();
+        let known = cx.global::<Page>().drawn.by.borrow().get(&key).cloned();
         if let Some(shown) = known {
             return shown;
         }
         let mut marks = Vec::new();
         // How much of the whole shows is the element's own to draw.
         self.gather(placed, &self.parts, 1., &mut marks, window, cx);
-        let own = (self.id, form_of(&marks, true));
-        let page = cx.global::<Page>();
-        let mut drawn = page.drawn.borrow_mut();
-        if drawn.placed.len() > 8_000 {
-            *drawn = Drawings::default();
-        }
-        let shown = drawn.shown.entry(own).or_insert_with(|| {
-            Rc::new(Shown {
-                one: one_color(&marks),
-                name: format!("drawing-{}-{:x}", self.id, form_of(&marks, false)).into(),
+        let one = one_color(&marks);
+        let alike = looks(&marks, one.is_some());
+        let drawn = &cx.global::<Page>().drawn;
+        // Those of one color are apart by it here, though they share their mask.
+        let of = (made_of_color(alike, one), self.id);
+        let shown = drawn.alike.borrow().get(&of).cloned();
+        let shown = shown.unwrap_or_else(|| {
+            let shown = Rc::new(Shown {
+                one,
                 marks,
+                name: format!("drawing-{}-{alike:x}", self.id).into(),
                 pictures: RefCell::default(),
-            })
+            });
+            drawn.alike.borrow_mut().insert(of, shown.clone());
+            shown
         });
-        let shown = shown.clone();
-        drawn.placed.insert(key, shown.clone());
+        let mut by = drawn.by.borrow_mut();
+        if by.len() > 8_000 {
+            by.clear();
+        }
+        by.insert(key, shown.clone());
         shown
     }
 
@@ -539,24 +576,11 @@ impl Drawing {
     }
 }
 
-/// A number for how `marks` come out, in their colors or in whatever one there is: a mask is one for all
-/// of them.
-fn form_of(marks: &[Mark], colors: bool) -> u64 {
-    let mut hash = DefaultHasher::new();
-    let ink = |shade: &Shade| match shade {
-        Shade::Plain(color) if !colors => format!("{}", color.a),
-        shade => format!("{shade:?}"),
-    };
-    for mark in marks {
-        Rc::as_ptr(&mark.path).hash(&mut hash);
-        let fill = mark.fill.as_ref();
-        fill.map(|(shade, even_odd)| (ink(shade), *even_odd))
-            .hash(&mut hash);
-        let stroke = mark.stroke.as_ref();
-        stroke
-            .map(|(shade, stroke)| (ink(shade), format!("{stroke:?}")))
-            .hash(&mut hash);
-        (mark.opacity.to_bits(), mark.fixed).hash(&mut hash);
+fn made_of_color(looks: u64, one: Option<Hsla>) -> u64 {
+    let mut hash = FxHasher::default();
+    looks.hash(&mut hash);
+    if let Some(color) = one {
+        [color.h, color.s, color.l].map(f32::to_bits).hash(&mut hash);
     }
     hash.finish()
 }
@@ -579,45 +603,6 @@ fn one_color(marks: &[Mark]) -> Option<Hsla> {
     one
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::{
-        el,
-        motion::tests::{passes, window},
-        svg,
-    };
-    use gpui_kit::TestAppContext;
-    use std::{cell::RefCell, rc::Rc};
-
-    /// The same picture in the same size is one mask, in whatever color and wherever it stands: one that
-    /// is rasterized for each place would flicker in as that comes into view.
-    #[gpui_kit::test]
-    fn a_picture_is_the_same_wherever_it_stands(cx: &mut TestAppContext) {
-        const RING: &str = r#"<svg viewBox="0 0 8 8" fill="none" stroke="currentColor"><path d="M1 1h6v6h-6z"/></svg>"#;
-        let names = Rc::new(RefCell::new(Vec::new()));
-        let cx = window(
-            || {
-                let ring = |color: &str| el("p").style(format!("color: {color}")).child(svg(RING));
-                let faint = el("p").style("stroke-width: 3").child(svg(RING));
-                el("div").child(ring("#ff0000")).child(el("div").child(ring("#00ff00"))).child(faint)
-            },
-            cx,
-        );
-        passes(cx, 0);
-        cx.update(|_, cx| {
-            let page = cx.global::<crate::Page>();
-            let drawn = page.drawn.borrow();
-            let shown = drawn.placed.values();
-            names.borrow_mut().extend(shown.map(|shown| shown.name.clone()));
-        });
-        let mut names = names.take();
-        assert_eq!(names.len(), 3);
-        names.sort();
-        names.dedup();
-        assert_eq!(names.len(), 2, "{names:?}");
-    }
-}
-
 impl Shown {
     pub(crate) fn paint(&self, drawing: &Drawing, lies: Lies, window: &mut Window) {
         let Lies {
@@ -631,6 +616,12 @@ impl Shown {
             return;
         }
         let scale = window.scale_factor();
+        // Its size is told from where its sides lie in the window, which rounds it by a little more or less
+        // as it moves: it stays the same picture then.
+        let bounds = Bounds::new(
+            bounds.origin,
+            bounds.size.map(|side| px((side.as_f32() * 64.).round() / 64.)),
+        );
         let laid = bounds.size.map(|side| side.as_f32());
         // What reaches past its box, in whole pixels of the display.
         let reach = match cut {
@@ -1016,5 +1007,44 @@ pub(crate) fn sized(drawing: &Drawing, style: &mut gpui_kit::StyleRefinement) {
     }
     if style.aspect_ratio.is_none() && high > 0. {
         style.aspect_ratio = Some(wide / high);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        el,
+        motion::tests::{passes, window},
+        svg,
+    };
+    use gpui_kit::TestAppContext;
+    use std::{cell::RefCell, rc::Rc};
+
+    /// The same picture in the same size is one mask, in whatever color and wherever it stands: one that
+    /// is rasterized for each place would flicker in as that comes into view.
+    #[gpui_kit::test]
+    fn a_picture_is_the_same_wherever_it_stands(cx: &mut TestAppContext) {
+        const RING: &str = r#"<svg viewBox="0 0 8 8" fill="none" stroke="currentColor"><path d="M1 1h6v6h-6z"/></svg>"#;
+        let names = Rc::new(RefCell::new(Vec::new()));
+        let cx = window(
+            || {
+                let ring = |color: &str| el("p").style(format!("color: {color}")).child(svg(RING));
+                let faint = el("p").style("stroke-width: 3").child(svg(RING));
+                el("div").child(ring("#ff0000")).child(el("div").child(ring("#00ff00"))).child(faint)
+            },
+            cx,
+        );
+        passes(cx, 0);
+        cx.update(|_, cx| {
+            let page = cx.global::<crate::Page>();
+            let drawn = page.drawn.by.borrow();
+            let shown = drawn.values();
+            names.borrow_mut().extend(shown.map(|shown| shown.name.clone()));
+        });
+        let mut names = names.take();
+        assert_eq!(names.len(), 3);
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), 2, "{names:?}");
     }
 }

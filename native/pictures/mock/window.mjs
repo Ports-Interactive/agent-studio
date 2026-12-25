@@ -5,6 +5,7 @@
 //
 // It runs the `pictures` example as it was built last (cargo build --example pictures --features pictures).
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +16,30 @@ const world = JSON.parse(readFileSync(join(here, '../workspaces/world.json'), 'u
 const chat = (name) => world.names[name];
 const account = (name, provider) => world.fleet.accounts.find((own) => own.name === name && own.provider === provider).id;
 const computer = (name) => world.fleet.computers.find((own) => own.name === name).id;
+/** Three chats of the sample world as the runs of a comparison, the first of them picked. */
+const compared = ['Round the heights to a tenth', 'Sort the stations from north to south', 'Larger hours on a phone'].map(
+  (title) => world.conversations.findLast((one) => one.title === title),
+);
+const comparison = {
+  id: 'compared', createdAt: compared[0].createdAt, at: compared[0].createdAt, isolation: 'worktree', location: compared[0].location, picked: compared[0].id,
+  runs: compared.map((one, at) => ({ conversationId: one.id, branch: `compare/${at + 1}` })),
+};
+const waits = (id, text) => ({ id, conversationId: chat('tide'), text, from: '', at: world.now });
+/** The pictures one sent, as the app keeps each by its hash. */
+const pictured = (names) =>
+  world.conversations.map((one) => {
+    const at = one.messages.findIndex((message) => message.role === 'user');
+    const name = at < 0 ? undefined : names.shift();
+    if (!name) return one;
+    const images = [{ id: name, name: `${name}.png`, mediaType: 'image/png', hash: createHash('sha256').update(name).digest('hex'), bytes: 4 }];
+    return { ...one, messages: one.messages.map((message, place) => (place === at ? { ...message, images } : message)) };
+  });
+/** What the workspace of a place holds beside the sample world. */
+const MORE = {
+  runs: { comparisons: [comparison] },
+  queue: { queuedMessages: [waits('q1', 'Then do the same for the phone'), waits('q2', 'And tell me what it cost')] },
+  images: { conversations: pictured(['before', 'after', 'novo', 'farol', 'noon']) },
+};
 /** Where the window opens for a place of the page, and what is done there. */
 const PLACES = {
   chat: [chat('tide')],
@@ -34,6 +59,9 @@ const PLACES = {
   branch: [null, ['click', 'start/branch']],
   compare: [null, ['click', 'plus'], ['click', 'menu/Compare models']],
   who: [chat('forecast'), ['click', 'engine']],
+  runs: [compared[0].id],
+  queue: [chat('tide'), ['click', 'message'], ['type', 'Take the wind of the station']],
+  images: [null, ['click', 'plus'], ['click', 'menu/Images']],
   now: ['now'],
   usage: ['usage'],
   costs: ['usage/costs'],
@@ -68,7 +96,7 @@ const named = places === 'all' ? Object.keys(PLACES) : places.split(',');
 const { names: _, now, ...workspace } = world;
 const shots = named.map((name) => {
   const [place, ...steps] = PLACES[name];
-  return { file: name, scene: 'window', size: [width, height], window: [width, height], scale: 1.5, theme: 'dark', look: null, own, steps, workspace, place, now };
+  return { file: name, scene: 'window', size: [width, height], window: [width, height], scale: 1.5, theme: 'dark', look: null, own, steps, workspace: { ...workspace, ...MORE[name] }, place, now };
 });
 mkdirSync(out, { recursive: true });
 const list = resolve(out, 'shots.json');

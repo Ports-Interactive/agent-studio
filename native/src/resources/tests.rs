@@ -205,12 +205,12 @@ fn who_uses_what_is_asked_for_only_while_the_page_shows(cx: &mut TestAppContext)
     let last = opened.asked().last().cloned();
     assert_eq!(last, Some(json!({ "history": false, "details": true })));
     // Another page of Usage reads no computer.
-    click("Usage/Limits", opened.cx);
+    click("tab/Limits", opened.cx);
     opened.passes(3);
     let asked = opened.asked().len();
     opened.passes(6);
     assert_eq!(opened.asked().len(), asked);
-    click("Usage/Computer", opened.cx);
+    click("tab/Computer", opened.cx);
     opened.passes(3);
     assert!(opened.asked().len() > asked);
 }

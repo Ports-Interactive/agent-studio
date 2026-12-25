@@ -143,7 +143,7 @@ fn the_chats_of_every_place_are_listed_the_newest_first(cx: &mut TestAppContext)
     assert!(place("import/codex/chosen", cx).is_some());
     crate::testing::choose("import/account", "All accounts", cx);
     // Or one agent.
-    click("Agent/Claude Code", cx);
+    click("tab/Claude Code", cx);
     assert_eq!(listed(cx), 2);
     assert!(place("import/codex/chosen", cx).is_none());
 }

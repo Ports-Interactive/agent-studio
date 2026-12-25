@@ -400,7 +400,23 @@ fn said(lane: &Rc<Lane>, what: &What, cx: &mut App) -> Vec<Said> {
     let Some(first) = told.first() else {
         return Vec::new();
     };
-    let is_step = matches!(what, What::Step(_)) || told.len() == 1;
+    let is_step = match what {
+        // What is folded says nothing.
+        What::Looks(_) if told.len() > 1 => {
+            if !lane.is_open(&format!("looks:{}", first.tool.id), cx) {
+                return Vec::new();
+            }
+            false
+        }
+        What::Group(_) => {
+            let all = cx.own().chat.work == crate::look::arranged::Work::All;
+            if !lane.left(&format!("work:{}", first.tool.id), cx).unwrap_or(all) {
+                return Vec::new();
+            }
+            false
+        }
+        _ => true,
+    };
     let mut said = Vec::new();
     for own in &told {
         let name = opened(if is_step { &first.tool } else { &own.tool });

@@ -4,7 +4,7 @@ use super::{change, fields};
 use crate::{
     composer,
     kit::{
-        El, area, cancel, dialog, el, field, go, ib, icon, open_dialog, shut_dialog, soft, sure,
+        El, area, cancel, dialog, el, field, go, ib_of, icon, open_dialog, shut_dialog, soft, sure,
         typed_area,
     },
     model::{HasModel, new_id, settings::InputTemplate},
@@ -295,7 +295,7 @@ impl Templates {
                     .press(takes),
             )
             .child(
-                ib("pencil", "Edit")
+                ib_of("pencil", 14., "Edit")
                     .says(format!("Edit {}", template.name))
                     .key(key("/edit"))
                     .press(edits),

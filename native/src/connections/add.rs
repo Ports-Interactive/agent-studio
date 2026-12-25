@@ -4,7 +4,7 @@ use super::{
     forms::{named, open_dialog, text_state, trouble},
     sign_in::SignIn,
     standing::Standing,
-    swatches::swatches,
+    swatches::Swatches,
 };
 use crate::{
     format,
@@ -122,6 +122,7 @@ pub struct AddAccount {
     view: SharedString,
     name: Entity<InputState>,
     color: SharedString,
+    colors: Swatches,
     busy: bool,
     error: Option<SharedString>,
 }
@@ -156,6 +157,7 @@ impl AddAccount {
             view,
             name: text_state("", "Work", Self::add, window, cx),
             color: color.into(),
+            colors: Swatches::new(cx),
             busy: false,
             error: None,
         });
@@ -254,7 +256,7 @@ impl Render for AddAccount {
             .child(
                 el("div.f")
                     .child(el("span").child("Color"))
-                    .child(swatches(&self.color, self.busy, colors, cx)),
+                    .child(self.colors.draw(&self.color, self.busy, colors, cx)),
             )
             .child(opt("Sign in on", None, vec![places.key("account-computer").into()]))
             .children(none)

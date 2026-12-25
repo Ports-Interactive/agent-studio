@@ -2,7 +2,7 @@
 use crate::{
     format, frame,
     model::{HasModel, Model, Place, staged::Staged},
-    testing::{choose, click, dead, reads, settle, silent, stage_page},
+    testing::{choose, click, dead, described, reads, settle, silent, stage_page},
     usage,
 };
 use gpui_kit::{TestAppContext, VisualTestContext};
@@ -103,9 +103,9 @@ fn every_account_stands_with_its_limits(cx: &mut TestAppContext) {
     assert_eq!(silent(cx), Vec::<String>::new());
     assert_eq!(dead(cx), Vec::<String>::new());
     // Those of one computer, and the least used first.
-    click("Computer/Server", cx);
+    click("tab/Server", cx);
     assert_eq!(accounts(cx), ["c"]);
-    click("Computer/All", cx);
+    click("tab/All", cx);
     choose("limits/order", "Least used first", cx);
     assert_eq!(accounts(cx), ["c", "a", "b", "x"], "by the limit that would stop each first");
 }
@@ -114,9 +114,8 @@ fn every_account_stands_with_its_limits(cx: &mut TestAppContext) {
 fn an_account_tells_more_and_is_left_out_of_new_chats(cx: &mut TestAppContext) {
     let (staged, cx) = open("limits", workspace(), cx);
     let overall = |cx: &mut VisualTestContext| {
-        let read = reads(cx);
-        let line = read.iter().find(|line| line.contains("Average of"));
-        line.cloned()
+        let mut told = described(cx).into_iter().chain(reads(cx));
+        told.find(|line| line.contains("Average of"))
     };
     let before = overall(cx);
     click("limits/a", cx);
@@ -167,7 +166,7 @@ fn time_is_told_over_every_chat(cx: &mut TestAppContext) {
     };
     assert_eq!(lines(cx), 2, "of the last seven days");
     assert_eq!(silent(cx), Vec::<String>::new());
-    click("Period/All", cx);
+    click("tab/All", cx);
     assert_eq!(lines(cx), 3);
     is_read("An old one", cx);
 }

@@ -201,10 +201,15 @@ fn ask(
         let described = (!option.description.is_empty())
             .then(|| el("small").child(option.description.clone()));
         let presses = live.filter(|_| !busy).cloned();
+        let says = match option.description.is_empty() {
+            true => option.label.to_string(),
+            false => format!("{}, {}", option.label, option.description),
+        };
         el("button")
             .key(part(format!("option-{number}")))
             .role(if several { "checkbox" } else { "radio" })
             .ticked(on)
+            .says(says)
             .class_if(on, "on")
             .child(el("i.tick").class_if(several, "box"))
             .child(el("span").child(option.label.clone()).children(described))

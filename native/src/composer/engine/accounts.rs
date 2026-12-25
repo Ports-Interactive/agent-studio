@@ -51,12 +51,13 @@ fn cell(column: Column, shares: &[Share]) -> El {
         .child(el("b").child(share.percent()))
 }
 
+/// `full`: nothing is left of one of its limits that count for the model chosen.
 fn row(
     offer: Offer,
-    (on, shares, columns): (bool, &[Share], &[Column]),
+    (on, full): (bool, bool),
+    (shares, columns): (&[Share], &[Column]),
     target: &Target,
 ) -> Child {
-    let full = shares.iter().any(Share::is_full);
     let mut cells: Vec<Child> = match offer.signs_in {
         true => {
             let mut cells: Vec<Child> = columns.iter().skip(1).map(|_| el("span").into()).collect();
@@ -122,9 +123,13 @@ pub fn accounts(
         let name = offers.iter().find(|offer| offer.connection.as_ref() == Some(&id))?;
         Some(name.name.clone())
     });
-    let best = best.filter(|_| offers.len() > 1 || follows).map(|name| {
+    // Its line has room for every agent once one of them has several accounts, so that nothing moves.
+    let several = |agent| offered(agent, None, cx).len() > 1;
+    let chooses = least && (follows || super::offers::agents(cx).into_iter().any(several));
+    let best = chooses.then(|| {
         let of = target.clone();
-        let words = el("span").child("Least used").child(el("small").child(format!(" now {name}")));
+        let now = best.map(|name| el("small").child(format!(" now {name}")));
+        let words = el("span").child("Least used").children(now);
         let whole: Vec<Child> = [icon("sparkles", 14.), words]
             .into_iter()
             .chain(columns.iter().map(|_| el("span")))
@@ -138,7 +143,12 @@ pub fn accounts(
         .zip(&shares)
         .map(|(offer, shares)| {
             let on = !follows && offer.connection.as_ref() == own;
-            row(offer, (on, shares, &columns), target)
+            let of = ChatSettings {
+                connection_id: offer.connection.clone(),
+                ..settings.clone()
+            };
+            let full = limits_of(&of, false, cx).iter().any(Share::is_full);
+            row(offer, (on, full), (shares, &columns), target)
         })
         .collect();
     let list = el("div.acc-list").children(rows);
@@ -155,7 +165,6 @@ pub fn accounts(
         .children(best)
         .child(list)
 }
-
 
 /// The name of an account in one line, for what names who pays.
 pub fn payer(settings: &ChatSettings, cx: &App) -> Option<(SharedString, gpui_kit::Hsla)> {

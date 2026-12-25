@@ -4,7 +4,7 @@
 use crate::{
     computed::{Computed, Face, Setting, compute},
     css::{Asks, Declaration, Sheet},
-    draw::Drawings,
+    draw::Drawn,
     names::Name,
     select::{Among, Beside, Combinator, Seen, Sign, States},
     value::Own,
@@ -36,7 +36,7 @@ pub struct Page {
     asks: RefCell<FxHashMap<Sign, Asks>>,
     /// The widths its rules ask of what they are within, each once.
     bounds: Vec<crate::css::Width>,
-    pub(crate) drawn: RefCell<Drawings>,
+    pub(crate) drawn: Drawn,
     /// Since when what pulses does, all of it together.
     pub(crate) began: std::time::Instant,
 }
@@ -92,7 +92,7 @@ impl Page {
             revision: Cell::new(revision),
             worked: RefCell::default(),
             asks: RefCell::default(),
-            drawn: RefCell::default(),
+            drawn: Drawn::default(),
             began,
         });
     }
@@ -123,7 +123,7 @@ impl Page {
     fn follow(&self, scale: f32) {
         if self.scale.replace(scale) != scale {
             self.worked.borrow_mut().clear();
-            self.drawn.take();
+            self.drawn.clear();
             self.revision.set(self.revision.get() + 1);
         }
     }

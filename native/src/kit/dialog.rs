@@ -153,7 +153,7 @@ impl Dialog {
     }
 
     pub fn draw(self, window: &mut Window, cx: &mut App) -> El {
-        let Standing { focus, .. } =
+        let Standing { focus, topmost, .. } =
             ui::stands_with(&self.id, self.first.as_ref(), window, cx);
         web::look_behind(window, cx);
         let shut = self.close.clone().filter(|_| !self.busy);
@@ -208,14 +208,16 @@ impl Dialog {
             .child(header)
             .child(body)
             .children(foot);
-        // A press beside it closes it, one that only ends there does not.
-        let beside = shut.filter(|_| !self.quiet).map(|shut| {
+        // A press beside it closes it, one that only ends there does not, nor one on a menu that reaches out
+        // of it or on what lies over it.
+        let beside = shut.filter(|_| !self.quiet && topmost).map(|shut| {
             canvas(
                 |_, _, _| {},
                 move |_, _, window, _| {
                     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                         let left = phase.bubble() && event.button == MouseButton::Left;
-                        if left && !lies.get().contains(&event.position) {
+                        let within = lies.get().contains(&event.position);
+                        if left && !within && super::menu::open_menu(cx).is_none() {
                             shut(window, cx);
                         }
                     });

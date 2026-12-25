@@ -195,8 +195,7 @@ impl Composer {
         self.standing.as_ref().is_some_and(|standing| standing.scratch.is_some())
     }
 
-    fn text(&self, window: &mut Window, cx: &mut Context<Self>) -> El {
-        let _ = &window;
+    fn text(&self, cx: &mut Context<Self>) -> El {
         let rows = match self.is_big() || cx.own().composer == arranged::Composer::Tall {
             true => 3,
             false => 1,
@@ -253,7 +252,7 @@ impl Composer {
         let standing = self.standing.as_ref().filter(|_| self.is_big())?;
         let compares = comparisons::comparing(cx);
         let starts = if compares { Vec::new() } else { worktrees::starts(cx) };
-        let payer = super::engine::payer(&standing.settings, cx).filter(|_| !compares);
+        let payer = super::engine::payer(&standing.settings, cx);
         let payer = payer.map(|(name, color)| {
             el("span.start-who").key("start/account").child(kit::dot(color, None)).child(name)
         });
@@ -295,7 +294,7 @@ impl Composer {
             .children(comparisons::chips(cx))
             .children(self.chips(cx))
             .children(self.thumbs(cx))
-            .child(self.text(window, cx))
+            .child(self.text(cx))
             .children(self.notices(window, cx))
             .child(self.row(window, cx))
     }
@@ -324,7 +323,7 @@ impl Render for Composer {
         });
         el("div.box-in")
             .key("message-box")
-            .children(self.strips(cx))
+            .children(self.strips())
             .child(self.form(window, cx))
             .children(self.starts(cx))
             .children(self.limits(cx))

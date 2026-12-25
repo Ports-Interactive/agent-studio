@@ -173,12 +173,22 @@ fn a_draft_is_made_ready_and_one_is_closed(cx: &mut TestAppContext) {
     desk.is_seen("GitHub said no.");
 }
 
-/// Without `gh` one short line says so, and nothing else changes.
+/// Without `gh` one short line says so where the chat made a pull request, and nothing anywhere else.
 #[gpui_kit::test]
 fn without_gh_one_line_says_so(cx: &mut TestAppContext) {
     let says = "gh is not signed in on this computer.";
-    let mut desk = with(json!({ "pulls": [], "trouble": says }), cx);
+    let listed = json!({ "pulls": [], "trouble": says });
+    let mut desk = with(listed.clone(), cx);
     desk.is_seen("Nothing runs here.");
+    desk.click("tab/Results");
+    desk.is_seen("Nothing made yet.");
+    assert!(!desk.sees().iter().any(|line| line.contains(says)));
+    let made = json!({ "type": "activity", "text": "Run", "tool": { "id": "t", "category": "tool",
+        "name": "Bash", "status": "complete", "command": "gh pr create --fill",
+        "detail": URL, "facts": [], "sources": [], "agents": [] } });
+    let told = json!({ "type": "markdown", "text": format!("It is open: {URL}") });
+    let more = json!({ "blocks": [made, told] });
+    let mut desk = after(more, listed, Rc::new(|_, _, _| Vec::new()), cx);
     desk.click("tab/Results");
     desk.is_seen(says);
     desk.is_told("why there are none");

@@ -1,7 +1,9 @@
 //! One choice of a list, opened as a menu: a check on the chosen, arrows and letters to move, a field
 //! to find by where the list is long.
 use super::{Child, El, Item, el, field, icon, item, menu};
-use gpui_kit::{App, AppContext as _, Entity, SharedString, Window, base::input::InputState};
+use gpui_kit::{
+    App, AppContext as _, Entity, Focusable as _, SharedString, Window, base::input::InputState,
+};
 use std::rc::Rc;
 
 /// From how many on a list has a field to find by.
@@ -106,9 +108,12 @@ impl<T: Clone + PartialEq + 'static> Pick<T> {
                 });
                 let (value, list, choose) = (value.clone(), list.clone(), choose.clone());
                 let label_of = label.clone();
-                menu("pick", press)
-                    .label(label.clone())
-                    .open(
+                let own = menu("pick", press).label(label.clone());
+                let own = match &finds {
+                    Some(finds) => own.first(&finds.focus_handle(cx)),
+                    None => own,
+                };
+                own.open(
                         move |window, cx| {
                             entries(&label_of, &value, &list, finds.as_ref(), &choose, window, cx)
                         },

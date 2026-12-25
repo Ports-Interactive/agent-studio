@@ -36,7 +36,7 @@ pub use marks::{
     Tone, css, danger, dot, figure, ib, ib_of, meter, nums, opt, press_row, soft, switch, tabs,
     tone,
 };
-pub use menu::{Item, Menu, MenuAt, close_menu, item, menu, menu_here, open_menu};
+pub use menu::{Item, Menu, MenuAt, close_menu, item, menu, menu_at, menu_here, open_menu};
 pub use name::name;
 pub use over::{Over, Toast, over, tell, tell_with};
 pub use pick::{Choice, Pick, pick};

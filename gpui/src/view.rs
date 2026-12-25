@@ -724,7 +724,7 @@ fn request_layout_view(
                                 let mut element = as_wide(*width, render(window, cx));
                                 let room = size(
                                     AvailableSpace::Definite(*width),
-                                    AvailableSpace::MinContent,
+                                    AvailableSpace::MaxContent,
                                 );
                                 let height = element.layout_as_root(room, window, cx).height;
                                 (element, height)

@@ -1007,7 +1007,7 @@ impl StateInner {
 
         let available_item_space = size(
             AvailableSpace::Definite(available_width),
-            AvailableSpace::MinContent,
+            AvailableSpace::MaxContent,
         );
 
         let mut all_ready = true;
@@ -1063,7 +1063,7 @@ impl StateInner {
             available_width.map_or(AvailableSpace::MaxContent, |width| {
                 AvailableSpace::Definite(width)
             }),
-            AvailableSpace::MinContent,
+            AvailableSpace::MaxContent,
         );
 
         let mut cursor = old_items.cursor::<Count>(());
@@ -1318,7 +1318,7 @@ impl StateInner {
                                     let size = prev_item.size().unwrap_or_else(|| {
                                         let mut element = render_item(cursor.start().0, window, cx);
                                         let item_available_size =
-                                            size(item_width.into(), AvailableSpace::MinContent);
+                                            size(item_width.into(), AvailableSpace::MaxContent);
                                         element.layout_as_root(item_available_size, window, cx)
                                     });
                                     item_ix = cursor.start().0;
@@ -1346,7 +1346,7 @@ impl StateInner {
                                 let size = item.size().unwrap_or_else(|| {
                                     let mut item = render_item(cursor.start().0, window, cx);
                                     let item_available_size =
-                                        size(item_width.into(), AvailableSpace::MinContent);
+                                        size(item_width.into(), AvailableSpace::MaxContent);
                                     item.layout_as_root(item_available_size, window, cx)
                                 });
                                 height -= size.height;

@@ -9,8 +9,8 @@ What the user reported and what comes of it are in the entry below, for 1.x's pa
 - Pictures beside 1.x's page: two new scenes, `shown-running` and `shown-report`, and 131 others that show chats, work, files or texts, 597 in all, none with a part out of place.
 - Found by the new scenes, and there before: what follows a message to the user that ends in a list stood 5 px too high. A text keeps the margin of its last item now where nothing larger follows it.
 - Time, over a reply of 15,000 blocks that runs, beside other chats' builds (`work::measures`): with 40 comparisons in its work an event takes 0.62 ms instead of 0.34 to 0.36 until its rows are made, and the frame after it no longer than without them (3.3 and 3.6 ms, in the middle, as a call begins).
-- Checks on the final code: 1,613 native tests, 17 of them new; `cargo fmt --check`; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `native-web-smoke` for chats and files. Of the core, its 1,287 tests as this window builds it, of which one waits 20 seconds for a real process, ran out of them beside two builds, and passed alone. Of the page as it is on this branch, `npm run check`, 1,772 unit tests, and 114 browser tests, two of which ran out of time as well and passed alone.
-- Not exercised: the installed app, a Mac, and a real agent that sends files with the new guidance.
+- Checks on the final code: 1,613 native tests, 17 of them new; `cargo fmt --check`; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `native-web-smoke` for chats and files, `native-window-smoke`, and `native-reply-smoke` with a real Claude. Of the core, Clippy and its 1,287 tests as this window builds it, of which one waits 20 seconds for a real process, ran out of them beside two builds, and passed alone. Of the page as it is on this branch, `npm run check`, 1,772 unit tests, and 114 browser tests, two of which ran out of time as well and passed alone.
+- Not exercised: the installed app and a Mac.
 
 ## What an agent sends on the way stands where it sent it — 2026-12-24
 

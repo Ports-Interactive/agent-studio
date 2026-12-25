@@ -142,11 +142,15 @@ fn add_up(
             let kept = cx.global_mut::<Sums>().0.entry(name).or_default();
             // Only the newest counts, whichever ends last.
             if kept.next == Some(made_of) {
-                *kept = Kept {
+                let next = Kept {
                     of: made_of,
                     parted: Parted::new(sum),
                     next: None,
                 };
+                // Every line the chat changed goes with the sum before.
+                if let Ok(before) = Rc::try_unwrap(std::mem::replace(kept, next).parted) {
+                    cx.background_spawn(async move { drop(before) }).detach();
+                }
             }
             opened::moved(&of, cx);
         });

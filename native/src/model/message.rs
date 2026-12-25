@@ -5,7 +5,7 @@ use super::read::{each, maybe};
 use gpui_kit::SharedString;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, value::RawValue};
-use std::{borrow::Cow, collections::BTreeMap};
+use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -1191,7 +1191,7 @@ pub struct Message {
         deserialize_with = "maybe",
         skip_serializing_if = "Option::is_none"
     )]
-    pub file_changes: Option<Box<FileChanges>>,
+    pub file_changes: Option<Arc<FileChanges>>,
     /// Every one of those edits is undone, as releases before `undone_edits` tell it: read it through
     /// `all_undone`.
     #[serde(default, skip_serializing_if = "no")]
@@ -1325,10 +1325,20 @@ impl Message {
             _ => None,
         });
         let answer: &str = texts.next()?;
-        let parts = || answer.split("\n\n").map(str::trim).filter(|part| !part.is_empty());
-        let part = parts().find(|part| !part.starts_with('#')).or_else(|| parts().next())?;
+        let parts = || {
+            answer
+                .split("\n\n")
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+        };
+        let part = parts()
+            .find(|part| !part.starts_with('#'))
+            .or_else(|| parts().next())?;
         let part = part.trim_start_matches(['#', '>', ' ']);
-        let part = part.strip_prefix("- ").or(part.strip_prefix("* ")).unwrap_or(part);
+        let part = part
+            .strip_prefix("- ")
+            .or(part.strip_prefix("* "))
+            .unwrap_or(part);
         Some(part.split_whitespace().collect::<Vec<_>>().join(" "))
     }
 

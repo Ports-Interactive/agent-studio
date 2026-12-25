@@ -421,11 +421,12 @@ fn an_edge_that_is_dragged_draws_what_it_gives_room(cx: &mut TestAppContext) {
 fn the_pointer_goes_from_part_to_part_and_draws_neither(cx: &mut TestAppContext) {
     let (_, cx) = open(cx);
     // Its first move tells that it is the pointer that is used, for which all is drawn.
-    let own = place("sidebar", cx).unwrap();
-    cx.simulate_mouse_move(own.center(), None, Modifiers::default());
+    let own = place("messages", cx).unwrap();
+    let corner = own.origin + point(px(2.), px(2.));
+    cx.simulate_mouse_move(corner, None, Modifiers::default());
     frames(cx);
     parts();
-    for part in ["sidebar", "messages", "chat/head", "panel"] {
+    for part in ["panel", "messages", "sidebar", "chat/head"] {
         let own = place(part, cx).unwrap();
         cx.simulate_mouse_move(
             own.origin + point(px(2.), px(2.)),

@@ -800,6 +800,41 @@ describe('real HTTP relay', () => {
     await f.call('PUT', `jobs/${job.id}`, { status: 'complete', events: [], result: made }, f.target);
     expect((await f.call('GET', `jobs/${job.id}`)).body.result).toEqual(made);
   });
+  it("routes questions about a chat's pull requests and files, and refuses what is none", async () => {
+    const f = await fixture();
+    await f.call(
+      'POST',
+      'heartbeat',
+      { environmentId: f.target, repositories: true, connections: [], running: [] },
+      f.target,
+    );
+    const url = 'https://github.com/tide/pool/pull/209';
+    const job = (method: string, request: object) => ({
+      id: crypto.randomUUID(),
+      source: f.source,
+      target: f.target,
+      method,
+      args: { environmentId: f.target, request },
+    });
+    const asked = [
+      job('pulls', { op: 'list', path: '/home/me/app', named: [url] }),
+      job('pulls', { op: 'merge', url, how: 'squash', delete: true }),
+      job('project', { op: 'read', path: '/home/me/app', file: 'src/tide.ts' }),
+    ];
+    for (const refused of [
+      job('pulls', { op: 'merge', url, how: 'force', delete: true }),
+      job('pulls', { op: 'run', args: ['auth', 'token'] }),
+      job('project', { op: 'write', path: '/home/me/app', file: 'src/tide.ts' }),
+    ])
+      expect((await f.call('POST', 'jobs', refused)).status).toBe(400);
+    for (const one of asked) expect((await f.call('POST', 'jobs', one)).status).toBe(200);
+    const waits = (await f.call('GET', 'jobs', undefined, f.target)).body;
+    expect(waits.map((one: { method: string }) => one.method)).toEqual([
+      'pulls',
+      'pulls',
+      'project',
+    ]);
+  });
   it("keeps a chat's worktree when an app that does not know of worktrees uploads the chat", async () => {
     const f = await fixture();
     const worktree = {

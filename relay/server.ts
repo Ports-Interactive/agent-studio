@@ -54,6 +54,37 @@ import {
 } from './images.ts';
 
 const uuid = z.string().uuid();
+const path = z.string().min(1);
+const pullAddress = z.string().url();
+/** What another device asks about a chat's pull requests (src-tauri/core/src/worktrees/pulls.rs). */
+const pullsRequest = z.discriminatedUnion('op', [
+  z
+    .object({
+      op: z.literal('list'),
+      path,
+      named: z.array(pullAddress).optional(),
+      since: z.string().optional(),
+      quiet: z.boolean().optional(),
+    })
+    .strict(),
+  z.object({ op: z.literal('files'), url: pullAddress }).strict(),
+  z
+    .object({
+      op: z.literal('merge'),
+      url: pullAddress,
+      how: z.enum(['squash', 'merge', 'rebase']),
+      delete: z.boolean(),
+    })
+    .strict(),
+  z.object({ op: z.literal('draft'), url: pullAddress, draft: z.boolean() }).strict(),
+  z.object({ op: z.literal('close'), url: pullAddress }).strict(),
+  z.object({ op: z.literal('reopen'), url: pullAddress }).strict(),
+]);
+/** The files of a chat's folder, or the text of one (worktrees/files.rs). */
+const projectRequest = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('list'), path }).strict(),
+  z.object({ op: z.literal('read'), path, file: path }).strict(),
+]);
 const jobInput = z
   .object({
     id: uuid,
@@ -86,6 +117,8 @@ const jobInput = z
       'release',
       'screens',
       'repository',
+      'pulls',
+      'project',
       'signIn',
       'signInCode',
     ]),
@@ -107,6 +140,18 @@ const jobInput = z
         .safeParse(job.args).success
     )
       ctx.addIssue({ code: 'custom', message: 'Invalid repository request' });
+    // The pull requests of a chat there, which its own `gh` reads and changes, and the files of its folder.
+    if (
+      job.method === 'pulls' &&
+      !z.object({ environmentId: uuid, request: pullsRequest }).strict().safeParse(job.args).success
+    )
+      ctx.addIssue({ code: 'custom', message: 'Invalid pull request request' });
+    if (
+      job.method === 'project' &&
+      !z.object({ environmentId: uuid, request: projectRequest }).strict().safeParse(job.args)
+        .success
+    )
+      ctx.addIssue({ code: 'custom', message: 'Invalid project request' });
     // `closed`: the chat was moved to History, so what its work held goes too (leases).
     if (
       job.method === 'release' &&
@@ -328,6 +373,8 @@ const chatsAnswerBudget = 32_000_000;
 const resultRead = (method: string) =>
   method === 'screens' ||
   method === 'repository' ||
+  method === 'pulls' ||
+  method === 'project' ||
   // A sign-in's page and codes leave the relay once the device that opened it has them.
   method === 'signIn' ||
   method === 'signInCode' ||

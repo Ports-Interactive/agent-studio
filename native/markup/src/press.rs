@@ -19,6 +19,13 @@ pub struct Press<'a> {
 }
 
 impl Press<'_> {
+    /// How far along the element it is, from 0 at its left to 1, for one the pointer made.
+    pub fn along(&self) -> Option<f32> {
+        let at = (!self.by_keys()).then(|| self.event.position())?;
+        let wide = self.bounds.size.width.as_f32().max(1.);
+        Some(((at.x - self.bounds.left()).as_f32() / wide).clamp(0., 1.))
+    }
+
     /// Whether a key or assistive technology pressed it, rather than the pointer.
     pub fn by_keys(&self) -> bool {
         matches!(self.event, ClickEvent::Keyboard(_))

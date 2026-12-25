@@ -1,20 +1,15 @@
-//! Plans a reply waits with or ends in: Claude asking to enter or leave plan mode
-//! (PlanApproval.svelte), a plan it proposes (ProposedPlan.svelte), and Codex's own question after
-//! one, whether to implement it (ImplementPlan.svelte, src/lib/plan-implementation.ts).
+//! Plans a reply waits with or ends in: Claude asking to enter or leave plan mode, and a plan Codex
+//! proposes, which it asks to implement. The plan stands whole in its card until it is decided, and a
+//! line opens it again from then on.
 use super::Asker;
 use crate::{
     chat::Of,
     composer,
-    look::{HasLook, Tokens},
+    kit::{El, el, go, icon, soft},
     model::{PlanApproval, ProposedPlan, Question, QuestionAnswer, QuestionValues},
     text::{Artifacts, Said, markdown},
-    ui::{Button, Kind, TextStyles, aloud, measured, name_of, part},
 };
-use gpui_kit::{
-    AnyElement, App, Context, Div, ElementId, Entity, InteractiveElement, IntoElement,
-    ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
-    px,
-};
+use gpui_kit::{App, Context, Entity, SharedString, Window};
 
 /// What the user decided about a plan's request, until the request says so itself.
 #[derive(Default)]
@@ -22,6 +17,10 @@ pub struct Decision {
     busy: bool,
     sent: Option<&'static str>,
     error: SharedString,
+    /// The user writes what should change of it.
+    changing: bool,
+    /// The plan of one that is decided shows whole.
+    open: bool,
     changes: u64,
 }
 
@@ -33,9 +32,37 @@ impl Decision {
         self.changes
     }
 
+    pub fn is_sent(&self) -> bool {
+        self.sent.is_some()
+    }
+
+    pub fn is_changing(&self) -> bool {
+        self.changing
+    }
+
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.changes += 1;
         cx.notify();
+    }
+
+    /// The user writes what should change of the plan, or no longer.
+    pub fn change(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.changing != on {
+            self.changing = on;
+            self.changed(cx);
+        }
+    }
+
+    /// Sends the plan back, with `words` that say what should change where there are any.
+    pub fn send_back(
+        &mut self,
+        asker: &Asker,
+        request: &SharedString,
+        words: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let words = Some(words.trim()).filter(|words| !words.is_empty());
+        self.send(asker, request, DECLINE, words, cx);
     }
 
     fn send(
@@ -43,6 +70,7 @@ impl Decision {
         asker: &Asker,
         request: &SharedString,
         value: &'static str,
+        words: Option<&str>,
         cx: &mut Context<Self>,
     ) {
         if self.busy || self.sent.is_some() {
@@ -51,11 +79,12 @@ impl Decision {
         self.busy = true;
         self.error = SharedString::default();
         self.changed(cx);
+        let words = words.map(|words| words.to_owned().into());
         let answer = QuestionAnswer {
             request_id: request.clone(),
             answers: vec![QuestionValues {
                 id: "approval".into(),
-                values: vec![value.into()],
+                values: std::iter::once(value.into()).chain(words).collect(),
             }],
             skipped: false,
         };
@@ -65,7 +94,7 @@ impl Decision {
             let _ = decision.update(cx, |decision, cx| {
                 decision.busy = false;
                 match sent {
-                    Ok(()) => decision.sent = Some(value),
+                    Ok(()) => (decision.sent, decision.changing) = (Some(value), false),
                     Err(error) => decision.error = error.into(),
                 }
                 decision.changed(cx);
@@ -75,42 +104,44 @@ impl Decision {
     }
 }
 
-/// A card that asks something about a plan.
-fn card(
-    id: &ElementId,
-    label: impl Into<SharedString>,
-    waits: bool,
-    look: &Tokens,
-) -> gpui_kit::Stateful<Div> {
-    let (border, background) = if waits {
-        (look.warning, look.warning_soft)
-    } else {
-        (look.accent_border, look.accent_soft)
-    };
-    div()
-        .id(id.clone())
-        .role(Role::Region)
-        .aria_label(label)
-        .px(px(16.))
-        .py(px(14.))
-        .border_1()
-        .border_color(border)
-        .rounded(look.radius_xl)
-        .bg(background)
+/// What a plan is called: its first heading, or the first words of one without any.
+fn title(plan: &str) -> SharedString {
+    let lines = || plan.lines().map(str::trim).filter(|line| !line.is_empty());
+    let heading = lines().find(|line| line.starts_with('#'));
+    let line = heading.or_else(|| lines().next()).unwrap_or_default();
+    let line = line.trim_start_matches(['#', '*', '-', ' ']);
+    let line = line.strip_prefix("Plan:").unwrap_or(line);
+    let line = line.trim().trim_end_matches([':', '.', '*']);
+    let mut letters = line.chars();
+    // As the end of a sentence, unless it begins with a name in capitals.
+    match (letters.next(), letters.next()) {
+        (Some(first), Some(second)) if !second.is_uppercase() => {
+            let rest = &line[first.len_utf8()..];
+            format!("{}{rest}", first.to_lowercase()).into()
+        }
+        _ => line.to_owned().into(),
+    }
 }
 
-/// What such a card asks, over its buttons.
-fn asks(text: impl Into<SharedString>, look: &Tokens) -> Div {
-    div()
-        .text_size(look.text_md)
-        .leading(look.leading_normal)
-        .weight(500.)
-        .text_color(look.text)
-        .child(aloud(text))
+fn error(key: &str, error: &SharedString) -> Option<El> {
+    (!error.is_empty()).then(|| {
+        el("p.aside.is-bad")
+            .key(format!("{key}/error"))
+            .role("alert")
+            .says(error.clone())
+            .child(error.clone())
+    })
 }
 
-fn buttons() -> Div {
-    div().flex().flex_wrap().gap(px(8.)).mt(px(12.))
+/// The text of a plan in its card.
+pub fn said(text: &SharedString, cx: &mut App) -> Said {
+    Said::markdown(text, Artifacts::default(), cx)
+}
+
+/// Whether Claude's request `approval` shows the text of its plan.
+pub fn shows(asker: &Asker, request: &Question, decision: &Entity<Decision>, cx: &App) -> bool {
+    let decision = decision.read(cx);
+    decision.open || (asker.is_waited_for(request) && decision.sent.is_none())
 }
 
 /// Claude's request to enter plan mode or to leave it, and what became of it.
@@ -119,172 +150,109 @@ pub fn approval(
     request: &Question,
     approval: &PlanApproval,
     decision: &Entity<Decision>,
-    _: &mut Window,
     cx: &mut App,
-) -> AnyElement {
-    let look = cx.look();
-    let id = ElementId::from(super::name("plan", &request.id));
+) -> El {
+    let key = super::name("plan", &request.id);
     let enters = approval.action == "enter";
-    let (busy, sent, error) = {
-        let decision = decision.read(cx);
-        (decision.busy, decision.sent, decision.error.clone())
-    };
+    let state = decision.read(cx);
+    let (busy, sent, open) = (state.busy, state.sent, state.open);
+    let failed = error(&key, &state.error);
     let waits = asker.is_waited_for(request) && sent.is_none();
-    let answered = request.response.as_ref().and_then(|response| {
-        if response.skipped {
-            return Some(DECLINE);
-        }
-        let value = response.answers.first()?.values.first()?;
-        [APPROVE, DECLINE].into_iter().find(|known| value == known)
-    });
-    let decided = match (sent.or(answered), enters) {
-        (Some(APPROVE), true) => "Plan mode entry approved.",
-        (Some(APPROVE), false) => "Plan approved for implementation.",
-        (Some(_), _) => "Plan-mode change declined.",
-        (None, _) => "Plan approval is no longer available.",
+    let plan = |text: &SharedString| {
+        el("div").put(markdown(format!("{key}/text"), text.clone()).card())
     };
-    let button = |name: &'static str, label: &'static str, kind: Kind, value: &'static str| {
-        let (asker, request) = (asker.clone(), request.id.clone());
-        let decision = decision.clone();
-        Button::new(part(&id, name), label)
-            .kind(kind)
-            .disabled(busy)
-            .on_click(move |_, _, cx| {
-                decision.update(cx, |decision, cx| {
-                    decision.send(&asker, &request, value, cx);
-                })
-            })
-    };
-    let (yes, no) = match enters {
-        true => ("Enter plan mode", "Decline"),
-        false => ("Approve and implement", "Keep planning"),
-    };
-    let whole = card(&id, "Plan mode approval", waits, &look)
-        .children(approval.text.clone().map(|text| {
-            div()
-                .mb(px(14.))
-                .child(proposal(&part(&id, "proposal"), text, None, false, &look))
-        }))
-        .map(|card| match waits {
-            true => card
-                .child(asks(
-                    match enters {
-                        true => "Claude wants to enter plan mode.",
-                        false => "Approve this plan and let Claude implement it?",
-                    },
-                    &look,
-                ))
-                .child(
-                    buttons()
-                        .child(button("approve", yes, Kind::Primary, APPROVE))
-                        .child(button("decline", no, Kind::Secondary, DECLINE)),
-                ),
-            false => card.child(
-                div()
-                    .id(part(&id, "decided"))
-                    .role(Role::Status)
-                    .aria_label(decided)
-                    .text_size(look.text_xs)
-                    .leading(look.leading_normal)
-                    .text_color(look.text_muted)
-                    .child(decided),
-            ),
+    if !waits {
+        let answered = request.response.as_ref().and_then(|response| {
+            if response.skipped {
+                return Some(DECLINE);
+            }
+            let value = response.answers.first()?.values.first()?;
+            [APPROVE, DECLINE].into_iter().find(|known| value == known)
+        });
+        let decided = sent.or(answered);
+        let named = approval.text.as_ref().map(|text| title(text));
+        let became = match (decided, enters, named) {
+            (Some(APPROVE), true, _) => "Plan mode".to_owned(),
+            (Some(_), true, _) => "Plan mode declined".to_owned(),
+            (None, true, _) => "Plan mode without an answer".to_owned(),
+            (Some(APPROVE), false, Some(named)) => format!("Plan approved: {named}"),
+            (Some(_), false, Some(named)) => format!("Plan sent back: {named}"),
+            (None, false, Some(named)) => format!("Plan without an answer: {named}"),
+            (Some(APPROVE), false, None) => "Plan approved".to_owned(),
+            (_, false, None) => "Plan sent back".to_owned(),
+        };
+        let line = |own: El| own.child(icon("list-checks", 14.)).child(el("span").child(became));
+        let Some(text) = &approval.text else {
+            return line(el("p.aside").key(key.clone()).role("status"));
+        };
+        let flips = decision.clone();
+        let head = line(el("button.aside")).key(format!("{key}/decided")).expanded(open);
+        return el("div.asides")
+            .key(key.clone())
+            .role("status")
+            .child(head.press(move |_, _, cx| {
+                flips.update(cx, |decision, cx| {
+                    decision.open = !decision.open;
+                    decision.changed(cx);
+                });
+            }))
+            .children(open.then(|| el("div.ask.is-told").child(plan(text))));
+    }
+    let decides = |own: El, name: &str, value: &'static str| {
+        let (asker, id, decision) = (asker.clone(), request.id.clone(), decision.clone());
+        own.key(format!("{key}/{name}")).disabled(busy).press(move |_, _, cx| {
+            decision.update(cx, |decision, cx| decision.send(&asker, &id, value, None, cx));
         })
-        .when(!error.is_empty(), |card| {
-            card.child(
-                asks(error.clone(), &look)
-                    .id(part(&id, "error"))
-                    .role(Role::Alert)
-                    .aria_label(error),
-            )
-        });
-    measured(name_of(&id), whole).into_any_element()
-}
-
-/// A plan's text in its own card, `note` over it saying how far it got, and `short` under it that
-/// not all of it was kept, as in a reply an earlier release recorded.
-fn proposal(
-    id: &ElementId,
-    text: SharedString,
-    note: Option<&'static str>,
-    short: bool,
-    look: &Tokens,
-) -> impl IntoElement + use<> {
-    let quiet = |text: &'static str| {
-        div()
-            .text_size(look.text_xs)
-            .leading(look.leading_normal)
-            .text_color(look.text_muted)
-            .child(aloud(text))
     };
-    let plan = div()
-        .id(id.clone())
-        .role(Role::Region)
-        .aria_label("Proposed plan")
-        .min_w(px(0.))
-        .px(px(16.))
-        .py(px(14.))
-        .border_1()
-        .border_l(px(3.))
-        .border_color(look.border)
-        .rounded(look.radius_lg)
-        .bg(look.surface_1)
-        .child(
-            div()
-                .mb(px(8.))
-                .sized(look.text_xs, look)
-                .weight(600.)
-                .letter_spacing(look.tracking_tight, look)
-                .text_color(look.accent_text)
-                .child("Proposed plan"),
-        )
-        .children(note.map(quiet))
-        .child(markdown(part(id, "text"), text))
-        .when(short, |plan| {
-            plan.child(quiet(
-                "This plan exceeds the display limit. Only part is shown.",
-            ))
-        });
-    // The accent's line down its start, which gives way to the outline around its corners where a
-    // page joins the two.
-    let around = look.radius_lg;
-    let line = div()
-        .absolute()
-        .top(around * 0.133)
-        .bottom(around * 0.133)
-        .left_0()
-        .w((around * 0.63).max(px(3.)))
-        .overflow_hidden()
-        .child(
-            div()
-                .absolute()
-                .top(-around * 0.133)
-                .bottom(-around * 0.133)
-                .left_0()
-                .w(px(60.))
-                .border_1()
-                .border_l(px(3.))
-                .border_color(look.accent_strong)
-                .rounded(around),
-        );
-    measured(name_of(id), div().relative().child(plan).child(line))
+    let changes = decision.clone();
+    let other = match enters {
+        true => decides(soft("Decline"), "decline", DECLINE),
+        // The message box takes what should change.
+        false if asker.send.is_none() => soft("Change it")
+            .key(format!("{key}/change"))
+            .disabled(busy)
+            .press(move |_, _, cx| {
+                changes.update(cx, |decision, cx| decision.change(true, cx));
+                composer::focus(cx);
+            }),
+        false => decides(soft("Keep planning"), "decline", DECLINE),
+    };
+    let yes = go(if enters { "Enter plan mode" } else { "Approve" });
+    el("div.ask")
+        .key(key.clone())
+        .role("region")
+        .says("Plan mode approval")
+        .children(enters.then(|| el("p").child("Claude wants to enter plan mode.")))
+        .children(approval.text.as_ref().map(plan))
+        .children(failed)
+        .child(el("div.acts").child(decides(yes, "approve", APPROVE)).child(other))
 }
 
-/// The text of a plan in its card.
-pub fn said(text: &SharedString, cx: &mut App) -> Said {
-    Said::markdown(text, Artifacts::default(), cx)
-}
-
-/// A plan the reply `of` proposes, as far as it is written.
-pub fn proposed(of: &Of, plan: &ProposedPlan, running: bool, cx: &App) -> AnyElement {
+/// A plan the reply `of` proposes, as far as it is written, with what implements it where it `asks`.
+pub fn proposed(of: &Of, plan: &ProposedPlan, running: bool, asks: bool) -> El {
+    let key = super::name("proposal", &of.key(&plan.id));
     let note = match (plan.complete, running) {
         (true, _) => None,
-        (_, true) => Some("Drafting plan…"),
-        _ => Some("Plan was not completed."),
+        (_, true) => Some("Writing…"),
+        _ => Some("The plan was not completed."),
     };
-    let look = cx.look();
-    let id = ElementId::from(super::name("proposal", &of.key(&plan.id)));
-    proposal(&id, plan.text.clone(), note, plan.truncated, &look).into_any_element()
+    let short = plan.truncated.then_some("Only part of this plan was kept.");
+    let chat = of.chat_id.clone();
+    let acts = asks.then(|| {
+        let yes = go("Approve").key(super::name("implement", &of.message));
+        let change = soft("Change it").key(format!("{key}/change"));
+        el("div.acts")
+            .child(yes.press(move |_, _: &mut Window, cx| composer::implement_plan(&chat, cx)))
+            .child(change.press(|_, _, cx| composer::focus(cx)))
+    });
+    el("div.ask")
+        .key(key.clone())
+        .class_if(!asks, "is-told")
+        .role("region")
+        .says("Proposed plan")
+        .child(el("div").put(markdown(format!("{key}/text"), plan.text.clone()).card()))
+        .children(note.or(short).map(|note| el("small").child(note)))
+        .children(acts)
 }
 
 /// Whether implementing the plan the reply `of` proposed is offered: nothing followed it yet, and its
@@ -294,19 +262,17 @@ pub fn is_implementable(of: &Of, cx: &App) -> bool {
     message.is_some_and(composer::is_plan) && composer::can_send(&of.chat_id, cx)
 }
 
-/// Codex's question after a plan, as its own app asks it.
-pub fn implement(of: &Of, cx: &App) -> AnyElement {
-    let look = cx.look();
-    let id = ElementId::from(super::name("implement", &of.message));
-    let chat = of.chat_id.clone();
-    let whole = card(&id, "Implement this plan", false, &look)
-        .child(asks("Implement this plan?", &look))
-        .child(
-            buttons().child(
-                Button::new(part(&id, "yes"), "Yes, implement this plan")
-                    .kind(Kind::Primary)
-                    .on_click(move |_, _, cx| composer::implement_plan(&chat, cx)),
-            ),
-        );
-    measured(name_of(&id), whole).into_any_element()
+#[cfg(test)]
+mod tests {
+    use super::title;
+
+    #[test]
+    fn a_plan_is_called_by_its_first_heading() {
+        let named = |plan: &str| title(plan).to_string();
+        assert_eq!(named("Some words first.\n\n# Fix the login\n\n1. Look"), "fix the login");
+        assert_eq!(named("## Plan: Move the lamp\n"), "move the lamp");
+        assert_eq!(named("# API keys rotate"), "API keys rotate");
+        assert_eq!(named("**Do this:**\n- a"), "do this");
+        assert_eq!(named(""), "");
+    }
 }

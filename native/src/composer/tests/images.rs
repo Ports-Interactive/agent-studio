@@ -52,7 +52,7 @@ fn an_attached_image_goes_with_the_message(cx: &mut TestAppContext) {
     assert_eq!(names(&mut stand), ["one.png", "two.png"]);
     assert!(stand.shows("attached"));
     // An image alone is something to send, and a draft its new chat is known by.
-    assert_eq!(stand.button(), ("Send message", true));
+    assert_eq!(stand.button(), ("Send", true));
     assert_eq!(stand.scratches(), ["Image conversation"]);
     stand.click("send");
     let sent = &stand.sent()[0]["message"]["images"];
@@ -175,9 +175,9 @@ fn dropped_files_are_attached_and_the_field_has_the_keyboard(cx: &mut TestAppCon
     let mut stand = open(workspace(vec![]), Place::NewChat, cx);
     let dropped = paths[..2].to_vec();
     stand.composer.update_in(stand.cx, |composer, window, cx| {
-        assert_eq!(composer.takes_files(cx), "Drop images to attach");
+        assert_eq!(composer.takes_files(cx), "Drop images here");
         composer.drop_files(dropped, window, cx);
-        assert_eq!(composer.takes_files(cx), "Reading images…");
+        assert_eq!(composer.takes_files(cx), "Reads the images…");
     });
     settle(stand.cx);
     assert_eq!(names(&mut stand), ["one.png", "two.png"]);

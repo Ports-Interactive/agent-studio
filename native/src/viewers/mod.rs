@@ -35,7 +35,7 @@ mod table;
 mod table_card;
 mod tables;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod turntable;
 mod video;
 mod viewed;

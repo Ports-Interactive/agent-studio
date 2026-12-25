@@ -197,24 +197,29 @@ export function renderMarkdown(text: string, artifacts?: ArtifactCards): string 
   return html;
 }
 
-type ReplyPart = { key: string } & (
+export type ReplyPart = { key: string } & (
   | { type: 'text'; html: string }
   | { type: 'visual'; visual: Visualization }
   | { type: 'artifact'; artifact: ArtifactRecord }
   | { type: 'files'; groups: SentFiles[] }
 );
 
+/** A visual or files, which show at one place of the reply (shown-places.ts). */
+export type PlacedPart = Extract<ReplyPart, { type: 'visual' | 'files' }>;
+
 /**
  * A reply's answer in its parts, the artifacts it shows as cards (by `artifactKey`), and the keys
  * of the visuals, pages and groups of files it shows.
  */
 export type ReplyContent = { parts: ReplyPart[]; cards: Set<string>; placed: Set<string> };
+/** What shows elsewhere in the reply, which a text of it then leaves out. */
+type Elsewhere = readonly Pick<ReplyContent, 'placed'>[];
 
 /**
  * A reply's answer: its text, with each visual, artifact page and group of files at its marker
  * and each artifact fence as a card in place of its code. While the reply runs (`writing`), an
  * artifact still being written shows as the card it becomes. What the messages the agent `sent`
- * the user before it already show is not shown again.
+ * the user before it and its work already show is not shown again.
  */
 export function replyContent(
   text: string,
@@ -222,30 +227,47 @@ export function replyContent(
   files: SentFiles[] = [],
   writing = false,
   artifacts: ArtifactRecord[] = [],
-  sent: readonly ReplyContent[] = [],
+  sent: Elsewhere = [],
 ): ReplyContent {
-  return contentOf(text, { visuals, files, artifacts }, sent, writing ? 'writing' : 'cards', true);
+  const mode = writing ? 'writing' : 'cards';
+  return contentOf(text, { visuals, files, artifacts }, sent, mode, 'all');
 }
 /**
  * A message the agent sent the user while its reply went on, shown as its answer is, with only what
- * its own markers place: the answer shows the rest.
+ * its own markers place and, after it, the `rest` sent right before it, by their keys: the answer
+ * shows the others.
  */
 export function sentContent(
   text: string,
   visuals: Visualization[] = [],
   files: SentFiles[] = [],
   artifacts: ArtifactRecord[] = [],
-  sent: readonly ReplyContent[] = [],
+  sent: Elsewhere = [],
+  rest: readonly string[] = [],
 ): ReplyContent {
-  return contentOf(text, { visuals, files, artifacts }, sent, 'cards', false);
+  return contentOf(text, { visuals, files, artifacts }, sent, 'cards', rest);
+}
+/**
+ * What stands at one place in the agent's work (shown-places.ts), of which `visuals` and `files`
+ * hold no more: a comment divided where its markers place them, or, without a `text`, those below
+ * the call that sent them, in the order of their `keys`.
+ */
+export function workContent(
+  text: string,
+  keys: readonly string[],
+  visuals: Visualization[],
+  files: SentFiles[],
+  mode: ArtifactCards = 'cards',
+): ReplyPart[] {
+  return contentOf(text, { visuals, files, artifacts: [] }, [], mode, keys).parts;
 }
 type Shown = { visuals: Visualization[]; files: SentFiles[]; artifacts: ArtifactRecord[] };
 function contentOf(
   text: string,
   shown: Shown,
-  sent: readonly ReplyContent[],
+  sent: Elsewhere,
   mode: ArtifactCards,
-  rest: boolean,
+  rest: 'all' | readonly string[],
 ): ReplyContent {
   const earlier = new Set(sent.flatMap((content) => [...content.placed]));
   return rendering(mode, () => {
@@ -254,15 +276,49 @@ function contentOf(
   });
 }
 
+/** What names a visual, an artifact page or a group of files among those a reply shows. */
+export const visualKey = ({ id }: Pick<Visualization, 'id'>) => `visual:${id}`;
+export const filesKey = ({ id }: Pick<SentFiles, 'id'>) => `files:${id}`;
+const artifactPageKey = ({ id }: Pick<ArtifactRecord, 'id'>) => `artifact:${id}`;
+
 // Only standalone, top-level markers can position a visual, an artifact page or a group of
 // files already accepted by the provider adapter. Code examples and quoted/nested markers
 // remain inert.
+function markedKey(token: Token): string | undefined {
+  if (token.type !== 'html') return;
+  const marker = token.raw.trim().match(/^<!-- (visualize|artifact|files):([a-zA-Z0-9_-]+) -->$/);
+  if (marker) return (marker[1] === 'visualize' ? 'visual:' : `${marker[1]}:`) + marker[2];
+}
+
+// The markers of the texts read last, the least recently read first. A running reply's comments
+// are asked for theirs again with each of its events.
+const marked = new Map<string, readonly string[]>();
+/** The keys of what a text's markers place, in their order. */
+export function markersIn(text: string): readonly string[] {
+  if (!text.includes('<!-- ')) return [];
+  const keys = marked.get(text) ?? markdown.lexer(text).flatMap((token) => markedKey(token) ?? []);
+  marked.delete(text);
+  marked.set(text, keys);
+  if (marked.size > 256) marked.delete(marked.keys().next().value!);
+  return keys;
+}
+
 function answerParts(
   text: string,
   { visuals, files, artifacts }: Shown,
   earlier: ReadonlySet<string>,
-  rest: boolean,
+  rest: 'all' | readonly string[],
 ): { parts: ReplyPart[]; placed: Set<string> } {
+  const shown = new Map<string, ReplyPart | SentFiles>();
+  for (const visual of visuals) {
+    const key = visualKey(visual);
+    shown.set(key, { key, type: 'visual', visual });
+  }
+  for (const artifact of artifacts) {
+    const key = artifactPageKey(artifact);
+    shown.set(key, { key, type: 'artifact', artifact });
+  }
+  for (const group of files) shown.set(filesKey(group), group);
   const tokens = markdown.lexer(text);
   const result: ReplyPart[] = [];
   const placed = new Set(earlier);
@@ -275,59 +331,27 @@ function answerParts(
     if (html.trim()) result.push({ key, type: 'text', html });
     pending = [];
   }
-  function place(part: ReplyPart & { key: string }) {
-    if (placed.has(part.key)) return false;
-    flush();
-    result.push(part);
-    placed.add(part.key);
-    key = `text:${part.key}`;
-    return true;
-  }
-  /** Places a group, joining single pictures sent one call at a time into one gallery. */
-  function placeFiles(group: SentFiles) {
-    const id = `files:${group.id}`;
-    if (placed.has(id)) return;
+  /** Places what `id` names, joining single pictures sent one call at a time into one gallery. */
+  function place(id: string) {
+    const found = shown.get(id);
+    if (!found || placed.has(id)) return;
     flush();
     const last = result.at(-1);
-    if (last?.type === 'files' && loneImage(group) && last.groups.every(loneImage))
-      last.groups.push(group);
-    else result.push({ key: id, type: 'files', groups: [group] });
+    if ('type' in found) result.push(found);
+    else if (last?.type === 'files' && loneImage(found) && last.groups.every(loneImage))
+      last.groups.push(found);
+    else result.push({ key: id, type: 'files', groups: [found] });
     placed.add(id);
     key = `text:${id}`;
   }
   for (const token of tokens) {
-    const marker =
-      token.type === 'html' &&
-      token.raw.trim().match(/^<!-- (visualize|artifact|files):([a-zA-Z0-9_-]{1,80}) -->$/);
-    if (!marker) {
-      pending.push(token);
-      continue;
-    }
-    if (marker[1] === 'visualize') {
-      const visual = visuals.find((v) => v.id === marker[2]);
-      if (visual) place({ key: `visual:${visual.id}`, type: 'visual', visual });
-      continue;
-    }
-    if (marker[1] === 'artifact') {
-      const artifact = artifacts.find((a) => a.id === marker[2]);
-      if (artifact) place({ key: `artifact:${artifact.id}`, type: 'artifact', artifact });
-      continue;
-    }
-    const group = files.find((f) => f.id === marker[2]);
-    if (group) placeFiles(group);
+    const id = markedKey(token);
+    if (id) place(id);
+    else pending.push(token);
   }
   flush();
-  if (!rest) return { parts: result, placed };
-  // Older replies and content received before its prose keep an inline fallback.
-  for (const visual of visuals) {
-    if (!placed.has(`visual:${visual.id}`))
-      result.push({ key: `visual:${visual.id}`, type: 'visual', visual });
-  }
-  for (const artifact of artifacts) {
-    if (!placed.has(`artifact:${artifact.id}`))
-      result.push({ key: `artifact:${artifact.id}`, type: 'artifact', artifact });
-  }
-  for (const group of files) placeFiles(group);
+  // What no text of the reply places follows the answer, and what stands below a call its place.
+  for (const id of rest === 'all' ? shown.keys() : rest) place(id);
   return { parts: result, placed };
 }
 

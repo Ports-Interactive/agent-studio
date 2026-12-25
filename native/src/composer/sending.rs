@@ -106,6 +106,17 @@ impl Composer {
             || !carries && !self.content.images.is_empty()
     }
 
+    /// Sends what is written as its button does, or with `other` the other way while a reply runs:
+    /// after that, or into it. What a reply cannot take waits for the next one either way.
+    pub(super) fn submit(&mut self, other: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let runs = self.standing.as_ref().is_some_and(|it| it.running.is_some());
+        let steers = self.steers_first(cx) != other;
+        if runs && steers && self.can_reach() && !self.is_held() && self.has_content() {
+            return self.steer(window, cx);
+        }
+        self.send(window, cx);
+    }
+
     /// Sends what is written, wherever that is.
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(standing) = self.standing.clone() else {
@@ -289,7 +300,7 @@ impl Composer {
         workspace.host_of(connection) != Host::Here
     }
 
-    /// The Steer button: what is written goes to the running reply.
+    /// What is written goes to the running reply.
     pub(super) fn steer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_reach() || self.is_held() || !self.has_content() {
             return;

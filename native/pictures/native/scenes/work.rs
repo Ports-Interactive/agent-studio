@@ -2,7 +2,7 @@
 //! that ended, and what calls returned, from the replies of ../../samples/work.json.
 use super::{NOW, at};
 use agent_studio_native::{
-    chat::{Of, Piece, collapsed},
+    chat::{Of, Piece},
     model::{HasModel, Model},
     ui::measured,
     work,
@@ -79,7 +79,7 @@ pub fn of(name: &'static str, cx: &mut App) -> Of {
 
 /// Pieces one under another, as the chat's column has them, each named for the picture.
 pub fn column(pieces: Vec<Piece>, window: &mut Window, cx: &mut App) -> AnyElement {
-    let drawn: Vec<AnyElement> = collapsed(pieces)
+    let drawn: Vec<AnyElement> = pieces
         .iter()
         .map(|piece| {
             let name: SharedString = piece.key.clone();

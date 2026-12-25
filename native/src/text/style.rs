@@ -2,7 +2,6 @@
 //! gives it on this display. Colors are none of it, so that a layout stays through another theme.
 use super::{tree::LineKind, unit::Unit};
 use crate::look::{Tokens, fonts::Face};
-use agent_studio_markup::{Letters, Line};
 use gpui_kit::{Font, FontStyle, FontWeight, Pixels};
 use std::rc::Rc;
 
@@ -24,6 +23,8 @@ pub struct Sheet {
     pub tracking: f32,
     /// Emphasis leans (`Tokens::leans`).
     pub leans: bool,
+    /// Headings are as large as the text, which they only stand out of.
+    pub flat: bool,
     pub chat: Face,
     pub code: Face,
 }
@@ -61,6 +62,7 @@ impl Sheet {
     pub fn new(look: &Tokens, size: Pixels) -> Rc<Self> {
         Rc::new(Self {
             leans: look.leans,
+            flat: false,
             scale: look.scale,
             size: size.as_f32(),
             weight: 400.,
@@ -75,19 +77,12 @@ impl Sheet {
         })
     }
 
-    /// The sheet of text that stands in an element of the page's and is set as its own words are.
-    pub fn within(look: &Tokens, letters: &Letters) -> Rc<Self> {
-        let own = Self::new(look, gpui_kit::px(letters.size));
+    /// That of a card of the window, whose text is the interface's.
+    pub fn of_card(look: &Tokens) -> Rc<Self> {
+        let own = Self::new(look, look.text_base);
         Rc::new(Self {
-            weight: letters.weight,
-            // A heading keeps its share of what stands around it.
-            chat_scale: letters.size / 14.,
-            code_size: letters.size * 0.92,
-            leading: match letters.line {
-                Line::Times(times) => times,
-                Line::Px(pixels) => pixels / letters.size,
-                Line::Normal => look.leading_normal,
-            },
+            flat: true,
+            leading: look.leading_normal,
             chat: look.interface.clone(),
             ..(*own).clone()
         })
@@ -130,6 +125,11 @@ impl Sheet {
         };
         match kind {
             LineKind::Paragraph | LineKind::Bare => around,
+            LineKind::Heading(_) if self.flat => Set {
+                weight: 600.,
+                ink: Ink::Strong,
+                ..around
+            },
             LineKind::Heading(1) => own(21.),
             LineKind::Heading(2) => own(18.),
             LineKind::Heading(3) => own(15.5),

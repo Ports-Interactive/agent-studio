@@ -137,6 +137,7 @@ A dynamic workflow starts from a chat (above), from a Run workflow step or anoth
 - `dynamic_wait` sets a timer, such as a usage reset.
 - `dynamic_screen` runs a screen action or loads or saves a screen's data; the orchestrator also has `save_screen` for its own screens.
 - `dynamic_run_workflow` runs another workflow (above); `dynamic_complete` ends the workflow with a summary.
+- `time_report`, which every chat has, tells it where the time of an agent of its went, by the agent's chat ([USAGE.md](USAGE.md#agents-read-the-report-themselves)).
 
 The orchestrator works in turns. After starting work it ends its turn, and the engine wakes it with a message listing what happened since (an agent finished, with its reply; an answer arrived; a timer fired; a computer went offline or came back; a usage limit reset; another workflow ended; you wrote a note or resumed the workflow). You can also write to it in its chat at any time: its instructions treat your messages as instructions and feedback. A turn that leaves nothing running, waiting or scheduled is followed by a reminder, at growing intervals, so a dynamic workflow never just stops. A reply that fails is retried after a growing wait, each failure counting once; three in a row start a new session. Its instructions ask for the most complete, professional result: plan, iterate with separate reviewers, never shortcut, use time freely, and pace by the accounts' limits, slowing down near them but never stopping because of them.
 

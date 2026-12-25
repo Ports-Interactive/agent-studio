@@ -1,6 +1,6 @@
 //! What an agent wrote to the user, a reply's answer or a message on the way to it, with the visuals,
 //! pages and files at their markers in it (`answerParts` in src/lib/markdown.ts). What no marker
-//! places follows the answer.
+//! places and its work does not show (work/timeline/places.rs) follows the answer.
 use super::{
     Of, Piece,
     parts::divided,
@@ -10,8 +10,9 @@ use crate::{
     model::Message,
     panels,
     text::{self, Artifacts, Marker, MarkerKind, Segment, TextBlock},
-    ui::measured,
+    ui::{made_of, measured},
     viewers,
+    work::timeline::{Places, Told},
 };
 use gpui_kit::{App, IntoElement, SharedString};
 use std::collections::HashSet;
@@ -41,6 +42,15 @@ fn all(message: &Message) -> Vec<Marker> {
 }
 
 impl Shown {
+    /// For a reply whose work shows what `places` has there.
+    pub fn beside(places: &Places) -> Self {
+        let mut shown = Self::default();
+        for marker in places.in_work() {
+            shown.takes(marker);
+        }
+        shown
+    }
+
     /// Whether nothing showed yet what a marker names, which shows now.
     fn takes(&mut self, marker: &Marker) -> bool {
         self.0.insert(format!("{:?}/{}", marker.kind, marker.id))
@@ -79,8 +89,15 @@ pub fn long(of: &Of, cx: &mut App) -> Vec<(SharedString, Artifacts)> {
 }
 
 /// The pieces of `text`, whose own names begin with `key`: each of its blocks, and what stands at its
-/// markers.
-fn said(of: &Of, key: &str, text: &SharedString, shown: &mut Shown, cx: &mut App) -> Vec<Piece> {
+/// markers. Nothing of its reply's part follows one that `ends` it.
+fn said(
+    of: &Of,
+    key: &str,
+    text: &SharedString,
+    ends: bool,
+    shown: &mut Shown,
+    cx: &mut App,
+) -> Vec<Piece> {
     let Some(message) = of.read(cx) else {
         return Vec::new();
     };
@@ -88,9 +105,10 @@ fn said(of: &Of, key: &str, text: &SharedString, shown: &mut Shown, cx: &mut App
     let takes = |marker: &Marker| all.contains(marker) && shown.takes(marker);
     let segments = text::segments(text, artifacts, takes, cx);
     let mut pieces = Vec::new();
-    for segment in segments {
+    let last = segments.len().checked_sub(1).filter(|_| ends);
+    for (at, segment) in segments.into_iter().enumerate() {
         match segment {
-            Segment::Text(block) => pieces.push(prose(of, key, block)),
+            Segment::Text(block) => pieces.push(prose(of, key, block, last == Some(at))),
             Segment::Passed(blocks) => {
                 let name = of.key(format_args!("{key}/{}", blocks.name()));
                 pieces.push(Piece::passing(blocks.named(name)));
@@ -101,7 +119,8 @@ fn said(of: &Of, key: &str, text: &SharedString, shown: &mut Shown, cx: &mut App
     pieces
 }
 
-fn placed(of: &Of, Marker { kind, id }: &Marker, cx: &mut App) -> Vec<Piece> {
+/// What stands at one of a reply's markers.
+pub fn placed(of: &Of, Marker { kind, id }: &Marker, cx: &mut App) -> Vec<Piece> {
     match kind {
         MarkerKind::Visual => viewers::visual(of, id, cx).into_iter().collect(),
         MarkerKind::Artifact => panels::card(of, id, cx).into_iter().collect(),
@@ -110,14 +129,39 @@ fn placed(of: &Of, Marker { kind, id }: &Marker, cx: &mut App) -> Vec<Piece> {
 }
 
 /// A block of words in the chat's own text (`.prose`).
-fn prose(of: &Of, key: &str, block: TextBlock) -> Piece {
+fn prose(of: &Of, key: &str, block: TextBlock, ends: bool) -> Piece {
     let key = of.key(format_args!("{key}/{}", block.key()));
     let said = block.clone();
-    Piece::new(key.clone(), block.version(), move |_, _| {
-        measured("prose", block.draw(key.clone())).into_any_element()
+    let version = made_of((block.version(), ends));
+    Piece::new(key.clone(), version, move |_, _| {
+        let words = block.draw(key.clone()).apart(false, ends);
+        measured("prose", words).into_any_element()
     })
     .told_whole()
+    .words()
     .says(move |_| vec![said.said()])
+}
+
+/// What the agent said on the way, with what `places` stand for at its markers.
+pub fn commented(
+    of: &Of,
+    key: &str,
+    text: &SharedString,
+    places: &[Marker],
+    cx: &mut App,
+) -> Vec<Piece> {
+    let artifacts = of.read(cx).map(artifacts).unwrap_or_default();
+    let segments = text::segments(text, artifacts, |marker| places.contains(marker), cx);
+    let mut pieces = Vec::new();
+    for segment in segments {
+        match segment {
+            Segment::Text(block) => pieces.push(prose(of, key, block, false)),
+            Segment::Placed(marker) => pieces.extend(placed(of, &marker, cx)),
+            // Only an answer is ever long enough to be gone through apart.
+            Segment::Passed(_) => {}
+        }
+    }
+    pieces
 }
 
 /// The answer of a reply, then what of its visuals, pages and files nothing placed.
@@ -125,7 +169,7 @@ pub fn pieces(of: &Of, text: &SharedString, shown: &mut Shown, cx: &mut App) -> 
     let mut pieces = match of.read(cx).is_some_and(is_structured) {
         true if text.is_empty() => Vec::new(),
         true => vec![structured::answer(of, text.clone())],
-        false => said(of, "answer", text, shown, cx),
+        false => said(of, "answer", text, false, shown, cx),
     };
     let rest = of.read(cx).map(all).unwrap_or_default();
     for marker in rest.iter().filter(|marker| shown.takes(marker)) {
@@ -134,13 +178,20 @@ pub fn pieces(of: &Of, text: &SharedString, shown: &mut Shown, cx: &mut App) -> 
     pieces
 }
 
-/// A message the agent sent the user on the way, with what its own markers place (`sentContent`).
+/// A message the agent sent the user on the way, with what its own markers place, then what was sent
+/// right before it (`sentContent`). It ends its part of the reply unless that is the `last`.
 pub fn told(
     of: &Of,
     key: &str,
-    text: &SharedString,
+    told: &Told,
+    last: bool,
     shown: &mut Shown,
     cx: &mut App,
 ) -> Vec<Piece> {
-    said(of, key, text, shown, cx)
+    let ends = !last && told.rest.is_empty();
+    let mut pieces = said(of, key, &told.text, ends, shown, cx);
+    for marker in told.rest.iter().filter(|marker| shown.takes(marker)) {
+        pieces.extend(placed(of, marker, cx));
+    }
+    pieces
 }

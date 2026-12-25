@@ -243,6 +243,8 @@ fn a_call_held_back_waits_in_a_form_for_every_running_one() {
         "Run a workflow",
         "Wait for chats",
         "List started chats",
+        "Read the time report",
+        "List chats with their time",
     ];
     let marks = [
         Mark::Monitor,
@@ -267,6 +269,16 @@ fn a_call_held_back_waits_in_a_form_for_every_running_one() {
             );
         }
     }
+}
+
+#[test]
+fn an_agent_reads_where_time_went_under_the_icon_of_the_report() {
+    let read = doing("Read the time report", "timeReport");
+    says(&read, Running, "Reading the time report", "");
+    says(&read, Complete, "Read the time report", "");
+    assert_eq!(within(&read, Running).mark, Mark::TimeReport);
+    let list = doing("List chats with their time", "timeReport");
+    says(&list, Complete, "Listed chats with their time", "");
 }
 
 #[test]

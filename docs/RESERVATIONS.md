@@ -6,7 +6,7 @@ a profiling run or a timing test is worthless when another chat starts an Unreal
 in the middle of it, which used to make chats throw their results away (requested 2026-11-24).
 So a chat that measures reserves the computer first, and the reservation is a real place in line.
 First in line it waits a few minutes for a lull, the first moment no other chat runs heavy work,
-while other chats work on; when none comes in that time, no other chat starts a command from
+while other chats work on; when none comes in that time, no other chat begins heavy work from
 then on, so the wait never depends on the computer getting quiet by itself, which never happens
 while several chats work (tuned 2026-11-25 from the history of every chat: holding everyone at
 once would have held other chats' commands for at least 14.4 hours, and 61% of the measurement
@@ -18,6 +18,15 @@ repository's landing turn (requested 2026-11-24, artifacts/time-backfill/agent-t
 §8). It runs **merge trains**, which land the branches several chats queued together, with one
 merge, one pipeline and one push (requested 2026-11-27, below). A measurement of GPU work alone
 reserves only that (`scope: "gpu"`), and other chats' builds and headless tests run on beside it.
+
+What a chat waits for costs it as little as it can, in time and in attention (requested
+2026-12-24, after a day on which one chat held others for more than 20 minutes: "I'm slightly
+concerned may "unfocus" the model on what they're doing"). A month of refusals (25 November to 24
+December) showed where the time went, and 2.0 was changed for it: a call that has not begun counts
+as no work, a command that only reads never waits, a build or a test run waits at the gate without
+a word for up to two minutes, only what may outlast the work a measurement waits for waits before
+its window opens, builds are sized by what they usually take, and each sub-agent has a place in line
+of its own. Each is told where it belongs below.
 
 The native broker is `src-tauri/core/src/reservations.rs`, with `reservations/tools.rs` (the agents'
 tools and the gate), `reservations/light.rs` (light commands), `reservations/machine.rs`
@@ -41,15 +50,21 @@ one broker, since they share the computer.
    reservation, so the wait for other chats' work is paid once): `pc_reserve` with a purpose and,
    optionally, the minutes the measurement takes. The answer lists what still runs. A reply that
    reserves again within ten minutes of releasing hears that one reservation covers a series.
-   First in line, the reservation waits for a lull (below); once its wait runs out, or its window
-   opens, other chats' new commands and MCP tool calls wait, except light ones. With
-   `scope: "gpu"`, for a measurement that reads only the GPU (frame times, a GPU capture), only
-   what renders waits or keeps the window closed (`builds::renders`, requested 2026-11-27, after a
-   measurement of frame times held every other chat's builds and test runs): a game, an editor or
+   First in line, the reservation waits for a lull (below); once its wait runs out, other chats'
+   new heavy work waits ([Until the window opens](#until-the-window-opens)), and once its window
+   opens all their new commands and MCP tool calls do, except light ones. With
+   `scope: "gpu"`, for a measurement that reads only the GPU's own clock (what a pass costs, a GPU
+   capture), only what renders waits or keeps the window closed (`builds::renders`, requested
+   2026-11-27, after a measurement of frame times held every other chat's builds and test runs): a
+   game, an editor or
    an engine's run not given `-NullRHI` (bluevox's `Run-Tests` runs its editor under it), browser
    tests (Playwright, `npm run verify`), and MCP tool calls of servers here, which may drive an
    editor. Other chats' builds take their slots as usual, processes their programs start are not
-   held, and the report records the scope.
+   held, and the report records the scope. **Frame times need the whole computer**: the processor
+   prepares what the GPU draws, so a build beside a game delays its frames (the user, 2026-12-24:
+   "in a game CPU and GPU work together"). Until then `pc_reserve` named frame times as what this
+   scope is for, and a round of them measured beside other chats' builds had 30 to 60 slow frames
+   where quiet rounds had 0 to 15.
 3. **Wait for the window.** `pc_wait` returns once no other chat runs busy work, a command, an
    MCP tool call or background work that a reply of its own still runs and waits on, unless it
    sits idle (below), nor holds what it was asked to hand over.
@@ -77,13 +92,30 @@ own waits on, other than idle work (below), and other chats work on until then: 
 through the gate, and a `pc_wait` of
 theirs returns at once. Only when no such moment comes within the wait set in Settings →
 Reservations (`Settings::lull_minutes`, three minutes unless changed, kept on this computer in app
-data `reservations/settings.json`, never synced) does it hold their new work, from then on, and
-the work already running is the last its window waits for. A window that opens holds their new
-work from then on, a hand-over that closes it again included. Zero holds at once, as before
+data `reservations/settings.json`, never synced) does it hold their new heavy work, from then on
+(below). A window that opens holds all their new work but light commands from then on, a hand-over
+that closes it again included. Zero holds at once, as before
 2026-11-25. The Reservations window shows the phase as Waiting for a lull, Waiting to start (Holding
 until 2026-11-28) or Measuring, the gauge says it on hover, and the report says whether the window
 opened at a lull or how long it waited for one
 before holding the others (`lullMs` in the history).
+
+### Until the window opens
+
+Once its wait for a lull ran out, a reservation waits for the work begun before that, which may be a
+test run of ten minutes. Until 2026-12-24 every command of the other chats but the light ones waited
+all that time: in the month before, 62.7 of the 192.4 hours chats were held passed before any window
+had opened, for commands that took 3 seconds in the median once they ran. A command that ends before
+the older work does keeps no window closed. So while any of that work runs, only what may outlast it
+waits (`Load`, `Reservation::waits_for_older_work`): builds, tests, games and editors
+(`builds::weight`, `builds::renders`), MCP tool calls, and the commands whose agent expects them to
+take long, left in the background or given more than the two minutes a command gets unasked
+(`tools::brief`). Of 62,600 commands of the month with neither, 98% ended within 30 seconds and 0.9%
+took longer than a minute; of the 21,100 given more time a quarter did. Once the older work has
+ended every new command waits, so the window opens as the last of the brief ones ends. Work that
+paused, and was idle meanwhile, is as old as it was. Codex tells
+its hook neither, so a Codex chat's commands wait as they did, and a workflow's do. A refusal,
+`pc_wait` and the Reservations window say which of the two holds.
 
 ### Idle work
 
@@ -100,7 +132,9 @@ of WSL as one virtual machine: its CLI's tree there, with the time of the childr
 waited for (the `c` lines) and of processes that began between the script's two samples. Work in
 progress that has kept less than a quarter of a core busy (`machine::IDLE_CORE`) by every reading
 of the last ten seconds (`IDLE_FOR`) is idle, so a watcher between its polls, a server waiting for
-requests or a command waiting on the network does not keep the window closed. A reading older
+requests or a command waiting on the network does not keep the window closed. A call is judged by the
+readings since it began (`State::began`): until 2026-12-24 a chat that had been thinking counted as
+idle in the second its test run began, and a window could open beside it. A reading older
 than fifteen seconds (`STALE`), or one that could not read the chat, tells nothing, and the window
 waits for that work again (inside WSL, WSL's virtual machine then judges it, below). `pc_status` marks idle work, the holder's answers list it apart, and
 the window that opens says it goes on beside it. Idle work that a reading then finds busy counts
@@ -145,9 +179,12 @@ how it stands every ten minutes, so its agent chooses; that ends nothing.
   answers it: with no opinion when the computer is free, the call is light, or the chat holds the
   reservation itself (its sub-agents included); otherwise with a refusal that names the chat
   measuring and its purpose and tells the agent to call `pc_wait` and run the command, or make the
-  call, again. A refusal rather than a held answer, since Claude Code (2.1.332) refuses a call
-  whose hook does not answer within its timeout, 30 seconds here ("PreToolUse hook did not respond
-  before its timeout"). A turn a parked process starts by itself between replies, for a
+  call, again. A refusal rather than a held answer, since a measurement may last for hours, in which
+  its agent may have other work to do, and Claude Code (2.1.332) refuses a call
+  whose hook does not answer within its timeout, 180 seconds here ("PreToolUse hook did not respond
+  before its timeout"). A build or a run that only waits for a slot or for room is held instead, for
+  up to two minutes ([Held at the gate](#held-at-the-gate)). A turn a parked process starts by itself
+  between replies, for a
   background task's report or another session's message, has no reply to answer it: the
   process's output reader answers its hook callbacks, the gate's and the others', with no opinion
   (`pool::Lent`, which lends it the CLI's input until the next reply claims the process), so its
@@ -159,11 +196,24 @@ how it stands every ten minutes, so its agent chooses; that ends nothing.
   denied (a removal the safety check stopped as a reply refuses it), and an MCP server's form is
   cancelled; only the list of its tools and their start, which belong to the reply that launched
   the process, are left. Claude Code names an SDK callback
-  `PreToolUse:Callback`, which Work history leaves out. It also reports a call as started before
+  `PreToolUse:Callback`, which Work history leaves out, as it does the two others of these tools
+  (`PostToolUse` and `SubagentStop`). It also reports a call as started before
   it asks the gate, so a call the gate refused counts for nothing: it never keeps a window closed
-  nor shows in a report as work that ran.
+  nor shows in a report as work that ran. Neither does a call that has not begun because an earlier
+  one of its message runs (`ToolActivity::waiting`, `Broker::tool`). Until 2026-12-24 one counted as
+  running: an agent that wrote `pc_wait` and its build in one message had that build take a slot
+  while the `pc_wait` before it waited for that slot, and a few such chats together held every slot
+  for good. On 2026-12-22 four agents did, from 15:39 to 17:46 and again until 18:59, with 13 chats
+  stuck behind them.
 - **Light commands** run anyway (`light.rs`): reading files, listing folders, searching text and
-  asking Git about the checkout, every part of the command line. A command substitution,
+  asking Git about the checkout, every part of the command line. Since 2026-12-24 so do what agents
+  read with most besides: `sed`, `cut`, `awk`, `diff`, `od` and `jq`, `sleep`, what a shell does
+  itself (`export`, `exit`), a light command behind `time`, `timeout 60` or `xargs` or in
+  `find … -exec`, comments, `2>&1`, a `$(…)` that only reads, arithmetic, and a POSIX shell's
+  `for`, `while` and `if` over them. One such part had made the whole command wait, so that of the
+  1,245 commands measurements held in a month 398 only read. All 196,247 commands of that month
+  were put through the rule: 97,607 are light where 41,502 were, none of the builds and runs among
+  them. A backtick, a substitution that does more,
   `Invoke-Expression`, `& $variable` or any program the list does not name makes the command wait.
   So does a script block, unless it is the block a `ForEach-Object`, `Where-Object` or
   `Sort-Object` runs for each item (`%`, `?`, `foreach`, `where`), or a `foreach (...)` loop's over a
@@ -189,7 +239,8 @@ how it stands every ten minutes, so its agent chooses; that ends nothing.
   tool `mcp__<server>__<tool>` to their hooks (`activity::mcp_tool`), and the broker decides by
   the server (`Broker::gate_call`): Agent Studio's own tools, `pc_wait` among them, answer for
   themselves, and servers whose tools run elsewhere, claude.ai's connectors (`claude_ai_…` in
-  Claude Code) and Codex's apps (`codex_apps`), go ahead like light commands
+  Claude Code), the one through which a chat keeps its pages on claude.ai (`claude-artifacts`) and
+  Codex's apps (`codex_apps`), go ahead like light commands
   (`light::remote_server`); every other server may drive a program here and waits. A call
   already running keeps the window closed until it ends, as a command does: the tool decoder
   records which server and tool a call reaches (`ToolActivity::connected`, never shown), and
@@ -212,7 +263,8 @@ how it stands every ten minutes, so its agent chooses; that ends nothing.
   (`-c hooks.state={<key> = {trusted_hash = …}}`, merged with the user's own trust entries),
   kept in memory and in app data `reservations/codex-gate.json` under the whole session flag, so
   a change of the hook's definition, its matcher included, asks Codex again: Codex skips a hook
-  whose definition changed. Work history shows the gate
+  whose definition changed. A build or a run that only waits for a slot or for room is held here too,
+  for up to 20 seconds ([Held at the gate](#held-at-the-gate)). Work history shows the gate
   only when it blocks a command. `thread/start`'s `config` does not register hooks, and the
   `untrusted` approval mode, whose requests the app could have held, is gone from Codex 0.172.
 - **WSL Codex chats** run the same gate. Their hook command is this app's program at the path
@@ -318,7 +370,12 @@ memory, which the broker holds for it until it ends.
   `-SingleFile`, which compiles the files a change touched and links nothing); or a **run**, a game,
   an editor or a test run of an engine (`UnrealEditor` itself, or a project's `Run-Game`, `Run-Net`,
   `Run-Tests` or `Run-Editor` script). A build script's dry run (`-WhatIf`) asks nothing, and of
-  several commands on one line the heaviest counts. The same gate as reservations asks, Claude's
+  several commands on one line the heaviest counts. It is found **wherever it stands**
+  (`light::statements`): in a loop, a condition, a script block, parentheses or a substitution, behind
+  `timeout`, `time` or `xargs`, after `$out =`, or as the script a variable names. Until 2026-12-24 one
+  that stood there asked for nothing: 2,738 of the month's 12,494 builds and runs started without a
+  slot or a grant. A text a command writes, a heredoc or a here-string, asks nothing unless a shell
+  runs it: handed to one, or written to a script the command names again. The same gate as reservations asks, Claude's
   `PreToolUse` callback and Codex's `--pc-gate` hook.
 - **What builds now** is every chat call that builds while it runs (`Call::weight`, a build of a
   few files apart, which takes no slot) and, from the compilers and linkers on the computer (`cl`,
@@ -328,7 +385,8 @@ memory, which the broker holds for it until it ends.
 - **Available memory** is the free commit less what the grants of the work started before have not
   taken yet: each grant less what its chat's processes use now beyond what they used as its work
   began, such as the chat's CLI (`available`), so a build that has not grown yet, or a game run
-  between its loads, still keeps its room.
+  between its loads, still keeps its room. The grants of one chat's agents count together, since
+  nothing tells which of them took what.
 - **Room** is sized from bluevox's measurements: a compiler of its module commits 2.5 to 3.5 GB
   (`builds::COMPILER`), one build alone ran 8 compilers with 17 GB free, and two heavy builds
   together took free commit from 17 GB to 2.3. A build always starts alone. Beside others, one
@@ -355,19 +413,31 @@ memory, which the broker holds for it until it ends.
   in (`build_kind`): its `origin` remote, else its common Git folder, as a landing turn names it, so
   that every checkout and worktree of a repository shares its kinds, or the folder outside one,
   where the CLI reports the command runs (the hook's `cwd`, a sub-agent's worktree included, else
-  the chat's folder). Once builds of a kind were measured, one needs the most the last ten took, a
-  quarter more and half a gigabyte, between 2 GB and eight compilers (`builds::build_need`), is
+  the chat's folder). Once builds of a kind were measured, one needs the second highest of what the
+  last ten took (the highest while there are fewer than five), a quarter more and half a gigabyte,
+  between 2 GB and eight compilers (`builds::build_need`), is
   granted exactly that, and starts beside others with a slot and that much available
   (`builds::admits_sized`), waiting neither for the last build to grow nor for room for two
   compilers: its compilers run whatever it is granted, and its grant holds what it will take, so it
   leaves no last build to wait for either. Its peak is kept only once its chat's compilers were
   seen (`Grant::compiled`): a build that compiled nothing, or one inside WSL, whose compilers this
-  computer does not see, would teach its kind to ask too little. A project's build script, which may
+  computer does not see, would teach its kind to ask too little. One beside other work of its own
+  chat is not kept either (`Grant::alone`), since nobody can tell what was whose. A project's build
+  script, which may
   size its compilers by its grant (bluevox's `Tools/Build.ps1`), Unreal's own tools, which size
-  theirs by the memory free, a kind never measured, a chat inside WSL, whose folder this computer
-  does not read, and a workflow's command keep the rule above. A kind follows its largest recent
-  build, so a first full build after many incremental ones, in a worktree with a target folder of
-  its own, can take more than its grant; its peak then raises what the next builds of its kind need.
+  theirs by the memory free, a command never measured anywhere, a chat inside WSL, whose folder this
+  computer does not read, and a workflow's command keep the rule above. A kind follows its larger
+  recent builds, so a first full build after many incremental ones, in a worktree with a target
+  folder of its own, can take more than its grant; a second one raises what the next builds of its
+  kind need.
+- **One full build no longer sizes the next ten** (requested 2026-12-24). Until then the highest of a
+  kind's peaks was what its builds asked, so a `cargo check` that took 4 GB asked for 18, and 87% of
+  the builds refused for memory would have fit in what was free. Judged on the 947 builds measured
+  until then, one asks 6.4 GB on average where it asked 8.8, to take 3.1, and asks too little 9% of
+  the time where it did 6%, by 1.6 GB in the median either way. A build whose kind has no peak in its
+  repository, as in a new one, asks what nine in ten builds by the same command took in the
+  others, once five are known (`build_need_elsewhere`), where it was granted up to eight compilers and
+  held the others back meanwhile.
 - **A build waits a while for two compilers** (requested 2026-11-27, after two bluevox builds ran 12
   and 15 minutes on one compiler, granted 3.5 GB while 15.7 GB of commit was free and held for other
   chats' runs, where the same builds took about four minutes on six to eight): one that would be
@@ -381,9 +451,14 @@ memory, which the broker holds for it until it ends.
   "grantedAt": …}`), which every Windows chat CLI's commands find by the `AGENT_STUDIO_PC_GRANT`
   variable (`chat_env`, beside `AGENT_STUDIO_PC_CHAT`, the chat's id), so that a build script runs as
   many compilers as its grant holds: bluevox's `Tools/Build.ps1` runs one for each 3.5 GB of it.
-  A grant ends once its call ended (or never started within two minutes), the chat's compilers
-  stopped, since a build left in the background goes on after its call, and 30 seconds passed since
-  it was granted (`settle_grants`); its file goes with it, and the app's start clears them all. The
+  A grant ends once its call ended (or never started within two minutes) and the chat's compilers
+  stopped, since a build left in the background goes on after its call; one whose compilers were
+  never seen has 30 seconds to start them (`settle_grants`). Until 2026-12-24 each held its memory for
+  those 30 seconds, though half of the builds take less. What an agent's last work held is free for
+  its next at once, but for a build it left in the background, which holds its memory on into the
+  chat's next replies while it compiles, and no longer while the program it built runs on, as
+  `cargo run` left open for its user may for hours. The file goes with the last grant of its chat,
+  tells of the newest until then, and the app's start clears them all. The
   window shows the grants held (`grants` in `pc_state`). Claude Code reports a command as started
   before it asks the gate, so the gate ties the grant to that call (`name_grant`); Codex may report
   it after, and the call takes its grant then. Until 2026-12-16 only the latter happened, so a Claude
@@ -392,12 +467,16 @@ memory, which the broker holds for it until it ends.
   reply that reported it, as one does when a message takes over a reply that waits for background
   work, holds its grant while its chat's CLI still lists it.
 - **Waiting** is first come first served among builds; a run or a build of a few files behind a
-  build that waits starts when there is room for it. A refused chat waits in `pc_wait`; when work
+  build that waits starts when there is room for it. When work
   ends, or the computer's two-second look finds room, a slot, or room for a run, is kept for the
-  first that fits for two minutes, with the memory it will be granted set aside, and its `pc_wait`
-  returns so that it runs its command again. While a measurement holds the computer, only the
-  measuring chat gets a slot (any chat, beside one of GPU work alone). A chat's place in line ends
-  with its reply.
+  first that fits for two minutes, with the memory it will be granted set aside: a command held at
+  the gate (below) starts, and an agent that was refused has its `pc_wait` return, so that it runs its
+  command again. While a measurement holds the computer, only the
+  measuring chat gets a slot (any chat, beside one of GPU work alone), whatever waits in line before
+  it: a place its window holds is in nobody's way until it ends, and a slot kept for one is given
+  back (`Reservation::holds`; found 2026-12-24: two days before, a measuring chat had waited behind four
+  builds its own window held, with 19 chats waiting for it, until it gave its measurement up). A place
+  in line ends with its chat's reply.
 
 The wait shows in the reply's Time report as **Waiting for a build slot** (`slot`, On hold), apart
 from the build's own time, which before counted the wait inside a build script as compiling. The
@@ -407,7 +486,64 @@ waits for room left no trace once its reply ended): `"kind": "wait"`, with the c
 and a build of a measured kind), why it waited when it was last
 refused (`why`: `line`, `slots`, `memory`, `ramp`, `compilers` or `room`), when it asked, when a
 slot was kept for it and when it ended, how long it waited (`waitedMs`), and how (`endedBy`:
-`started`, `unused` when the slot kept for it went to the next, `reply` or `closed`).
+`started`, `unused` when the slot kept for it went to the next, `stopped` when its command was given
+up while the gate held it, `agent` when the sub-agent it was of ended, `reply` or `closed`).
+
+### Held at the gate
+
+A build, a game or a test run that only waits for a slot or for room is not refused at once: the gate
+leaves its hook unanswered until there is room, for up to two minutes, and only then refuses it
+(`tools::HOLD`, `Shell::held`, `Session::hold_call`, requested 2026-12-24). The agent hears nothing of
+it: its command starts later. Before, each such wait gave it a refusal to read, a `pc_wait` to call
+and its command to run again, for something it could do nothing about. Of the month's waits 57% had
+ended within 30 seconds and 81% within two minutes, 27 seconds in the median. A longer one is told,
+so that the agent works on something else meanwhile. A measurement's hold is always told, since
+nobody knows how long it lasts: one that begins to hold the build ends the wait at once.
+
+- **Claude Code** waits for a hook as long as its `timeout` says, 180 seconds here
+  (`GATE_TIMEOUT_SECONDS`). With 2.1.358 a command whose hook was
+  answered after 70 seconds, and one after 660, ran once, with nothing of it in what the model reads.
+  The answer goes through the run's own channel, as `pc_wait`'s does, so the reply's loop goes on. A
+  command given up, as when its turn is stopped, leaves the line (`control_cancel_request`,
+  `Session::observe`), and one still held as its reply ends, as a sub-agent's in the background may
+  be, is refused then and keeps its place (`let_go`). A call of these tools under way then, such as that
+  sub-agent's `pc_wait`, ends with an answer that says so; until then it was never answered, and the
+  sub-agent waited for good once a message took its chat's reply over.
+- **Codex** waits 20 seconds (`codex_gate::HOLD`). Its models run commands from script cells that hand
+  back after 30 seconds, after which an agent would ask after its command again and again, and Codex
+  runs the command of a hook that ran out of its 30 seconds, some of which the gate's program takes to
+  start on a busy computer. When Codex ends the hook, its pipe closes and the place goes to the next;
+  a command that runs all the same counts as running. An installed Codex's build, held for 10 seconds,
+  ran once, 1.2 seconds after its slot was free, and its agent read nothing of the wait
+  (`installed_codex_starts_a_held_build_without_a_word_of_the_wait`). One held past the hook's time ran
+  as Codex gave the hook up, and counted from 0.2 seconds later until it ended
+  (`installed_codex_runs_a_build_whose_hook_ran_out_and_it_counts`).
+- **In the window** a held command reads **Waiting to run**, as one Claude Code holds back behind an
+  earlier call does, and the wait is no part of its own time (`gate_holds` in
+  `protocol/activity/queue.rs`). The chat's hourglass, the card in its reply and its Time report
+  (Waiting for a build slot) show it as they show a wait in `pc_wait`; a sub-agent's is that
+  sub-agent's time, not its chat's.
+- A workflow's command waits as it did, since no agent reads of it.
+
+### A place for each agent
+
+A chat's sub-agents build side by side, and each has a place in line, a slot kept for it and a grant
+of its own, as the chat's own agent has (`Asker`, requested 2026-12-24). Until then a chat had one of
+each: whichever agent asked first took the slot that came for another's build, which was refused
+again, and a build that started took over the grant of the one still running. A sub-agent's build was
+refused again after its slot had come 21% of the time (66 of 316), a chat's own 2% (15 of 634). An
+agent's builds and its runs, which take no slot, wait in places of their own (`SlotWait::is_for`), so
+that tests it goes on with meanwhile leave its build its place.
+Claude Code names the sub-agent to its hooks (`agent_id`), by which the gate also knows whose
+`pc_wait` a call is, as the call carries its hook's `tool_use_id`; a Codex sub-agent works in a thread
+of its own. A sub-agent's `pc_wait` returns for its own build, whatever turn its chat is in line for,
+and for the computer as its chat's does. A window or a turn is told to the agent that asked for it,
+whatever others of its chat wait for meanwhile, and to its chat's own once a sub-agent left it unheard
+for a minute (`UNHEARD`), as one that is gone does. A place goes with its sub-agent, as Claude Code
+says that it ended: by its `SubagentStop` hook, or for one that was stopped or failed, of which no hook
+tells, by the notification of its task, whose id is the agent's (`Broker::agent_ended`, seen with
+2.1.358). What it had reserved is then its chat's own agent's to hear of. A Codex sub-agent's place
+goes with its chat's reply. The Reservations window lists every place under the chat it belongs to.
 
 ## Named reservations and landing turns
 
@@ -547,7 +683,8 @@ Agents coordinate by themselves, so the user is asked only about the user's own 
   message goes to its turn with what to do next (`WHILE_RESTING`). What Agent Studio itself tells a
   chat goes the same way, such as that the work it runs
   under a turn may have stalled, which a chat waiting on that work used to hear only once it ended.
-  Only the chat's own agent reads it, never a sub-agent: Claude names a
+  Only the chat's own agent reads it with its calls, never a sub-agent, which hears only of the slot
+  or room kept for a build of its own: Claude names a
   sub-agent's calls with `agent_id`, and a Codex sub-agent works in a thread of its own, which
   the gate compares with the chat's. The reply shows it in its Work history as a record of its
   own, Message from another chat, with the text in its details. A chat that is not replying
@@ -616,7 +753,8 @@ Agents coordinate by themselves, so the user is asked only about the user's own 
   with `chat_message` and `hand_over`: that chat's commands run again while it finishes, and the
   window waits for it (an open window closes again, its readings dropped). It hands over with
   `pc_release`: Agent Studio closes the programs it left running, its commands wait like the
-  others' from then on, and its background work no longer keeps the window closed. Its reply
+  others' from then on, and its background work no longer keeps the window closed, also where its
+  reply is stopped while its programs close. Its reply
   ending ends the ask too, closing nothing, and a chat that read an ask hears when the
   measurement no longer needs it.
 - **Stopping.** `pc_stop` stops what a chat that is not replying left running, or the calling
@@ -829,8 +967,8 @@ What a chat has under way is in `works` of `pc_state` (`WorkView`, `works` in
 `reservations.rs`), earliest first: each call of a running reply that builds or runs an engine, a
 workflow's job and a merge train's build, with its label, since when, the memory its grant sets
 aside and how long it waited for its slot or for room, and for a run whether it is tests, a game or
-an editor (`builds::run_kind`). It tells more than the grants: a chat holds one grant, whatever it
-runs side by side, and a grant outlives a short build by up to half a minute. A build a reply left in
+an editor (`builds::run_kind`). It is told by the calls and not by the grants, which may outlive a
+build that compiled nothing by up to half a minute. A build a reply left in
 the background stays its chat's until the CLI no longer lists it; a game, an editor or tests do while
 the chat still replies (a message that took the reply over), and left running after that they mark no
 row, as a server does not. The window is told as work begins and ends, whether or not anything is

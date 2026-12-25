@@ -276,7 +276,7 @@ test('the reservations window shows the computer now and each past measurement w
   );
   await expect(computer.locator('.purpose-line')).toHaveText('Benchmark again');
   await expect(computer.locator('.state-line')).toHaveText(
-    "Other chats' new commands and tool calls wait. It measures once the work below ends.",
+    "Other chats' new heavy work waits. It measures once the work below ends.",
   );
   await expect(computer.locator('h4')).toHaveText([
     'Its measurement waits for',

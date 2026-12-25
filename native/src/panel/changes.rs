@@ -41,7 +41,7 @@ fn last(of: &Of, cx: &App) -> Option<SharedString> {
 pub fn of_chat(of: &Of, cx: &mut App) -> Rc<Parted> {
     let first = of.chat.read(cx).messages.first().map(|message| message.id.clone());
     match first {
-        Some(id) => work::edits_of_chat(&of.message(&id), cx),
+        Some(id) => work::edited_in(&of.message(&id), cx),
         None => Rc::default(),
     }
 }
@@ -272,7 +272,7 @@ pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<
     let run = reply.as_ref().and_then(|id| of.chat.read(cx).message(id)?.run_id.clone());
     let parted = match (&reply, whole) {
         (_, true) => of_chat(of, cx),
-        (Some(reply), false) => work::edits_of_reply(&of.message(reply), cx),
+        (Some(reply), false) => work::edited_by(&of.message(reply), cx),
         (None, false) => Rc::default(),
     };
     let (files, memories) = (&parted.files, &parted.memories);

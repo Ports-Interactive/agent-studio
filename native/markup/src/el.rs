@@ -466,6 +466,22 @@ impl El {
         self
     }
 
+    /// A number for what the rules see of it: its sign, how it is by itself, and those in it.
+    pub fn told(&self) -> u64 {
+        let mut hash = DefaultHasher::new();
+        self.sign.hash(&mut hash);
+        self.states.0.hash(&mut hash);
+        for own in &self.said {
+            own.value.hash(&mut hash);
+        }
+        for child in &self.children {
+            if let Child::El(el) = child {
+                el.told().hash(&mut hash);
+            }
+        }
+        hash.finish()
+    }
+
     /// Has the checks told where it lies, by `number` (`notes::taken`).
     pub fn note(mut self, number: u32) -> Self {
         self.note = Some(number);

@@ -64,6 +64,7 @@ export type ToolIconKey =
   | 'workflow'
   | 'chat'
   | 'chart'
+  | 'timeReport'
   | 'screen'
   | 'artifact'
   | 'compare'
@@ -935,6 +936,8 @@ export function toolVisual(
   // The chats a chat's agent starts, reads and waits for.
   if (tool.operation === 'chat' || tool.operation === 'chatWait')
     return { icon: 'chat', title: tool.name, detail: tool.detail };
+  // Where the time of a chat went, as its agent reads it.
+  if (tool.operation === 'timeReport') return { icon: 'timeReport', title: tool.name };
   if (['visualize', 'mcp__agent_studio__visualize'].includes(tool.name))
     return { icon: 'chart', title: 'Visualize' };
   // The files a reply shows, alone or side by side.

@@ -3,7 +3,7 @@
 //! shows what it no longer says.
 use super::{
     kept::Work,
-    moves, opened,
+    opened,
     outcome::{Outcome, is_background, of_tool, outcome},
     subagents::{self, is_carried},
     timeline::{NESTED, tool_at},
@@ -53,6 +53,43 @@ impl Lane {
             name,
             live,
             agent,
+            place: Cell::new(usize::MAX),
+        })
+    }
+
+    /// The lane of a reply as it is read: what its reader opened stays so as it ends.
+    pub fn reading(
+        of: &Of,
+        work: &Rc<RefCell<Work>>,
+        name: SharedString,
+        live: bool,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            of: of.clone(),
+            work: work.clone(),
+            opens: format!("{name}/read").into(),
+            name,
+            live,
+            agent: None,
+            place: Cell::new(usize::MAX),
+        })
+    }
+
+    /// The lane of the work of the sub-agent `id`, as the side panel shows it.
+    pub fn of_agent(
+        of: &Of,
+        work: &Rc<RefCell<Work>>,
+        name: SharedString,
+        live: bool,
+        id: SharedString,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            of: of.clone(),
+            work: work.clone(),
+            opens: format!("{name}/read").into(),
+            name,
+            live,
+            agent: Some(id),
             place: Cell::new(usize::MAX),
         })
     }
@@ -146,24 +183,11 @@ impl Lane {
         self.left(name, cx) == Some(true)
     }
 
-    /// When the reader opened `name` in it, if it is open.
-    pub fn opened_at(&self, name: &str, cx: &App) -> Option<Instant> {
-        opened::since(&self.of.message, &self.opens, name, cx)
-    }
-
     /// Where the keyboard is on its Work history's heading.
     pub fn focus(&self, cx: &App) -> FocusHandle {
         let focuses = &mut self.work.borrow_mut().focuses;
         let known = focuses.entry(self.name.clone());
         known.or_insert_with(|| cx.focus_handle()).clone()
-    }
-
-    /// What its rows stand on: the chat, or the panel beside it.
-    pub fn ground(&self, look: &Tokens) -> Hsla {
-        match self.agent {
-            Some(_) => look.bg_sidebar,
-            None => look.bg,
-        }
     }
 
     pub fn set_open(&self, name: &SharedString, open: bool, cx: &mut App) {
@@ -173,11 +197,6 @@ impl Lane {
     /// The name of a piece of it among all of the chat's.
     pub fn key(&self, part: impl std::fmt::Display) -> SharedString {
         self.of.key(format_args!("work/{}/{part}", self.name))
-    }
-
-    /// The name of what was last made of it.
-    pub fn made(&self) -> SharedString {
-        self.key(if self.live { "live" } else { "history" })
     }
 
     /// A piece of it, which `draw` draws.
@@ -190,21 +209,6 @@ impl Lane {
         let lane = self.clone();
         Piece::new(self.key(part), version, move |window, cx| {
             draw(&lane, window, cx)
-        })
-    }
-}
-
-impl Lane {
-    /// As `piece`, of what Work history opens, with which it fades in.
-    pub fn piece_within(
-        self: &Rc<Self>,
-        part: impl std::fmt::Display,
-        version: u64,
-        draw: impl Fn(&Rc<Self>, &mut Window, &mut App) -> AnyElement + 'static,
-    ) -> Piece {
-        self.piece(part, version, move |lane, window, cx| {
-            let drawn = draw(lane, window, cx);
-            moves::revealed(lane.opened_at("history", cx), drawn, window, cx)
         })
     }
 }

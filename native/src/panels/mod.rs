@@ -17,7 +17,7 @@ pub mod subagent;
 #[cfg(test)]
 mod tests;
 
-pub use cards::{artifact_card, card, pieces, writing_card};
+pub use cards::{Made, artifact_card, card, cards, writing_card};
 pub use side_panels::{SidePanels, Viewer, whole};
 
 #[cfg(any(feature = "pictures", feature = "checks"))]

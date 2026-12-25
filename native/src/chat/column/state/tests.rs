@@ -745,11 +745,11 @@ fn a_chat_that_became_shorter_brings_its_reader_to_the_end() {
 #[test]
 fn a_message_sent_from_the_end_glides_there() {
     let mut chat = Chat::new(20);
-    chat.column.arm_glide();
+    chat.column.ride_to_end();
     chat.says("m20", &["mine"]);
     chat.says("m21", &["reply"]);
     let mut places = Vec::new();
-    for _ in 0..100 {
+    for _ in 0..1200 {
         chat.frame();
         places.push(chat.at("r19"));
         if chat.column.glide.is_none() {
@@ -764,7 +764,7 @@ fn a_message_sent_from_the_end_glides_there() {
     assert_eq!(chat.at("reply"), 400.);
     assert!(chat.follows());
     // The wheel takes it over, where it is.
-    chat.column.arm_glide();
+    chat.column.ride_to_end();
     chat.says("m22", &["again"]);
     chat.frame();
     chat.frame();
@@ -774,7 +774,7 @@ fn a_message_sent_from_the_end_glides_there() {
     assert_eq!(chat.at("reply"), at);
     assert!(!chat.follows());
     // One above the end goes nowhere.
-    chat.column.arm_glide();
+    chat.column.ride_to_end();
     assert!(chat.column.glide.is_none());
 }
 

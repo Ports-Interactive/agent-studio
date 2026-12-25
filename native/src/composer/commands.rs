@@ -1,12 +1,13 @@
 //! What a message can begin with `/` for (src/lib/commands.ts): the app's own shortcuts, an agent's
 //! commands and skills, and Codex's goals and reviews (src/lib/codex-goals.ts).
+use super::offers::Offer;
 use crate::{
     model::{
         Goal, Provider, SkillReference,
         accounts::ModelInfo,
         sources::{self, Inventory, Standing},
+        settings::InputTemplate,
     },
-    ui::Choice,
 };
 use gpui_kit::SharedString;
 use serde_json::{Value, json};
@@ -23,6 +24,8 @@ pub enum Kind {
     Compact,
     Goal,
     Review,
+    /// One of the user's templates, which is filled in and written.
+    Template,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -34,24 +37,24 @@ pub struct Command {
     pub skill: Option<SkillReference>,
 }
 
-/// Only commands whose name alone could mislead say more.
-const APP: [(&str, &str); 16] = [
-    ("help", ""),
-    ("new", ""),
-    ("model", ""),
-    ("reasoning", ""),
-    ("instructions", ""),
-    ("context", "Model context"),
-    ("usage", ""),
-    ("costs", "Cost report"),
-    ("time", "Time report"),
-    ("reservations", "Computer reservations"),
-    ("rewind", ""),
-    ("undo", "Undo file edits"),
-    ("import", "Import chats"),
-    ("screens", ""),
-    ("connections", ""),
-    ("settings", ""),
+const APP: [(&str, &str); 17] = [
+    ("new", "New chat"),
+    ("model", "Who answers"),
+    ("plan", "Plan first"),
+    ("rewind", "Take messages back"),
+    ("undo", "Undo edits"),
+    ("instructions", "Instructions for this chat"),
+    ("context", "Context"),
+    ("usage", "Usage: limits"),
+    ("costs", "Usage: costs"),
+    ("time", "Time and cost"),
+    ("import", "Bring chats in"),
+    ("screens", "Screens"),
+    ("settings", "Settings"),
+    ("reasoning", "Reasoning"),
+    ("reservations", "Builds and reservations"),
+    ("connections", "Accounts and computers"),
+    ("help", "Every command"),
 ];
 
 /// Commands of a CLI's terminal session. A chat's CLI may start anew between replies, so none is
@@ -123,15 +126,17 @@ pub fn query(text: &str, caret: usize) -> Option<&str> {
 /// model offers Codex's Persistent mode, or the chat is in it.
 pub fn choices(provider: Provider, given: Option<&Inventory>, persistent: bool) -> Vec<Command> {
     let mut all: Vec<Command> = APP.iter().filter_map(|(name, _)| of_app(name)).collect();
+    if matches!(provider, Provider::Claude | Provider::Codex) {
+        // Beside how the next message goes.
+        let after = all.iter().position(|command| &*command.name == "/plan");
+        let at = after.map_or(all.len(), |at| at + 1);
+        let fast = command("app:fast", "fast", "Fast: on, off or default", Kind::App);
+        let compact = command("compact", "compact", "Compact this chat", Kind::Compact);
+        all.splice(at..at, [fast, compact]);
+    }
     if persistent {
         let detail = "Persistent reasoning";
         all.push(command("app:persistent", "persistent", detail, Kind::App));
-    }
-    if matches!(provider, Provider::Claude | Provider::Codex) {
-        let detail = "Fast mode · on, off or default";
-        all.push(command("app:fast", "fast", detail, Kind::App));
-        let detail = "Compact context";
-        all.push(command("compact", "compact", detail, Kind::Compact));
     }
     if provider == Provider::Codex {
         let detail = "Set a goal to keep pursuing";
@@ -158,8 +163,8 @@ pub fn choices(provider: Provider, given: Option<&Inventory>, persistent: bool) 
                     says => says,
                 };
                 let detail = match &*native.argument_hint {
-                    "" => format!("Claude · {says}"),
-                    hint => format!("Claude · {says} · {hint}"),
+                    "" => says.to_owned(),
+                    hint => format!("{says} · {hint}"),
                 };
                 let id = format!("native:{}", native.name);
                 all.push(command(id, &native.name, detail, Kind::Native));
@@ -179,7 +184,7 @@ pub fn choices(provider: Provider, given: Option<&Inventory>, persistent: bool) 
                 ..command(
                     format!("skill:{}", entry.path),
                     &entry.name,
-                    format!("Skill · {}", entry.scope),
+                    entry.scope.to_string(),
                     Kind::Skill,
                 )
             }));
@@ -189,6 +194,16 @@ pub fn choices(provider: Provider, given: Option<&Inventory>, persistent: bool) 
     all
 }
 
+/// The user's templates, as commands of their own names.
+pub fn of_templates(templates: &[InputTemplate]) -> impl Iterator<Item = Command> {
+    templates.iter().map(|template| Command {
+        id: format!("template:{}", template.id).into(),
+        name: template.name.clone(),
+        kind: Kind::Template,
+        ..Command::default()
+    })
+}
+
 /// The commands that hold what is written, those that begin with it first.
 pub fn filtered(all: &[Command], written: &str) -> Vec<Command> {
     let term = written.to_lowercase();
@@ -196,20 +211,39 @@ pub fn filtered(all: &[Command], written: &str) -> Vec<Command> {
         command.name.to_lowercase().contains(&term) || command.detail.to_lowercase().contains(&term)
     };
     let mut found: Vec<Command> = all.iter().filter(holds).cloned().collect();
-    found.sort_by_key(|command| !command.name[1..].to_lowercase().starts_with(&term));
+    let begins = |command: &Command| {
+        let name = command.name.strip_prefix('/').unwrap_or(&command.name);
+        name.to_lowercase().starts_with(&term)
+    };
+    found.sort_by_key(|command| (command.group().0, !begins(command)));
     found
 }
 
+impl Command {
+    /// The group it stands in, by its place among them, with its name and the icon of what is in it.
+    fn group(&self) -> (u8, &'static str, &'static str) {
+        match self.kind {
+            Kind::Template => (1, "Templates", "file-text"),
+            Kind::Native | Kind::Skill => (2, "Skills", "sparkles"),
+            _ => (0, "Commands", "terminal"),
+        }
+    }
+}
+
 /// The commands as a list shows them.
-pub fn listed(commands: &[Command]) -> Vec<Choice> {
-    let choice = |command: &Command| {
-        let choice = Choice::new(command.id.clone(), command.name.clone());
-        match command.detail.is_empty() {
-            true => choice,
-            false => choice.detail(command.detail.clone()),
+pub fn listed(commands: &[Command]) -> Vec<Offer> {
+    let offer = |command: &Command| {
+        let (_, group, icon) = command.group();
+        Offer {
+            id: command.id.clone(),
+            group: group.into(),
+            icon,
+            name: command.name.clone(),
+            note: Some(command.detail.clone()).filter(|detail| !detail.is_empty()),
+            title: None,
         }
     };
-    commands.iter().map(choice).collect()
+    commands.iter().map(offer).collect()
 }
 
 /// `text` after the command `name` it begins with, or none where it begins with another.
@@ -380,8 +414,8 @@ mod tests {
         assert_eq!(
             details,
             [
-                "Claude · Command or skill",
-                "Claude · Review files · [file]"
+                "Command or skill",
+                "Review files · [file]"
             ]
         );
     }
@@ -391,11 +425,9 @@ mod tests {
         let all = choices(Provider::Codex, None, false);
         let found = filtered(&all, "re");
         let first: Vec<_> = found.iter().take(4).map(|c| c.name.as_ref()).collect();
-        assert_eq!(first, ["/reasoning", "/reservations", "/rewind", "/review"]);
-        assert!(
-            found.iter().any(|command| command.name == "/costs"),
-            "Cost report"
-        );
+        assert_eq!(first, ["/rewind", "/reasoning", "/reservations", "/review"]);
+        let usage = filtered(&all, "usage");
+        assert!(usage.iter().any(|command| command.name == "/costs"), "by what it says");
     }
 
     #[test]

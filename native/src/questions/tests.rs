@@ -6,7 +6,7 @@ use crate::{
     testing::{choose_all, click, focused, keys, place, reads, settle, stage},
     text::links,
 };
-use gpui_kit::{Entity, ParentElement, Styled, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, ParentElement, Styled, TestAppContext, VisualTestContext, div, px};
 use serde_json::value::RawValue;
 use std::cell::{Cell, RefCell};
 
@@ -65,12 +65,12 @@ fn open(more: Value, cx: &mut TestAppContext) -> Window_<'_> {
             last: true,
             read_only: false,
         };
-        let pieces = pieces(&of, cx);
-        let drawn: Vec<_> = pieces
-            .iter()
-            .map(|piece| (piece.draw)(window, cx))
-            .collect();
-        div().w(px(600.)).children(drawn).into_any_element()
+        let asked = asked(&of, cx).into_iter().map(|asked| asked.card);
+        let pieces: Vec<Piece> = asked.chain(others(&of, cx)).collect();
+        let drawn = pieces.iter().map(|piece| (piece.draw)(window, cx));
+        let drawn: Vec<_> = drawn.collect();
+        let page = crate::kit::page(cx);
+        page.put(div().w(px(600.)).children(drawn)).into_any_element()
     });
     Window_ { staged, shows, cx }
 }
@@ -145,6 +145,20 @@ impl Window_<'_> {
         }
     }
 
+    /// What the message box is told of what waits.
+    fn waiting<R>(
+        &mut self,
+        ask: impl FnOnce(&Waiting, &mut Window, &mut App) -> R,
+    ) -> Option<R> {
+        let chat = self.chat();
+        let told = self.cx.update(|window, cx| {
+            let waiting = waiting(&chat, &"chat".into(), cx)?;
+            Some(ask(&waiting, window, cx))
+        });
+        settle(self.cx);
+        told
+    }
+
     fn answers(&self) -> Vec<Value> {
         self.staged.asked("answer_question")
     }
@@ -165,54 +179,45 @@ fn three_questions() -> Value {
     ])
 }
 
+/// The values an answer was sent with, a question after the other.
+fn values(answer: &Value) -> Vec<Value> {
+    let answers = answer["answer"]["answers"].as_array().unwrap().iter();
+    answers.map(|own| own["values"].clone()).collect()
+}
+
 #[gpui_kit::test]
-fn questions_are_answered_one_after_another(cx: &mut TestAppContext) {
+fn questions_are_answered_together_and_nothing_goes_before_send(cx: &mut TestAppContext) {
     let mut window = open(json!({}), cx);
     window.asks(three_questions());
-    window.is_read("Question 1 of 3");
-    window.is_read("Choose one.");
-    assert!(!window.has("back"));
+    window.is_read("Choose a format");
+    window.is_read("Which sections?");
+    window.is_read("0 of 3 answered");
+    // One of a question that takes one answer stands for the others, and is let go of again.
     window.click("option-1");
     window.click("option-0");
-    window.is_read("Question 1: Format, answered");
-    // The next one has the keyboard, whose question is read.
-    window.click("send");
-    window.is_read("Question 2 of 3");
-    window.is_read("Choose any that apply.");
-    assert!(window.answers().is_empty(), "going on sends nothing");
     window.click("option-0");
-    window.click("option-1");
-    window.click("text");
+    window.is_read("0 of 3 answered");
+    window.click("option-0");
+    window.click("1/option-0");
+    window.click("1/option-1");
+    window.click("1/text");
     window.cx.simulate_input("Closing thoughts");
     settle(window.cx);
+    window.is_read("2 of 3 answered");
     window.click("send");
-    window.is_read("Question 3 of 3");
-    window.is_read("Answer all questions to send.");
-    window.click("send");
-    assert!(
-        window.answers().is_empty(),
-        "nothing goes without every answer"
-    );
-    window.click("text");
-    window
-        .cx
-        .simulate_input("Keep literal <script> and $(text)");
-    // Enter writes a line there, and neither goes on nor sends.
-    keys("enter", window.cx);
+    assert!(window.answers().is_empty(), "nothing goes without every answer");
+    window.click("2/text");
+    window.cx.simulate_input("Keep literal <script> and $(text)");
+    // Enter sends there, once all have an answer, and with Shift it begins another line.
+    keys("shift-enter", window.cx);
     window.cx.simulate_input("Second line");
     settle(window.cx);
-    window.is_read("Question 3 of 3");
-    // Back through what was answered, which is as it was left.
-    window.click("back");
-    window.click("back");
-    window.is_read("Question 1 of 3");
+    assert!(!window.reads("3 of 3 answered"), "that is told by Send alone");
+    // An answer can be another until then.
     window.click("text");
     window.cx.simulate_input("Custom format");
     settle(window.cx);
-    window.is_read("Question 1: Format, answered");
     window.click("option-1");
-    window.click("step-3");
-
     window
         .staged
         .answers("answer_question", |_| Err("Computer offline.".into()));
@@ -221,8 +226,8 @@ fn questions_are_answered_one_after_another(cx: &mut TestAppContext) {
     window
         .staged
         .answers("answer_question", |_| Ok(Value::Null));
-    window.click("send");
-    assert!(place(&format!("question/{ASKED}"), window.cx).is_none());
+    window.click("2/text");
+    keys("enter", window.cx);
     let sent = window.answers();
     assert_eq!(sent.len(), 2);
     assert_eq!(
@@ -236,11 +241,14 @@ fn questions_are_answered_one_after_another(cx: &mut TestAppContext) {
             ],
         } })
     );
-    // It stays away, whichever way the reply goes on.
-    window.leaves_and_returns();
-    assert!(!window.has("send"));
-    window.ends("complete");
-    assert!(!window.reads("Questions no longer awaiting answers"));
+    // From then on it says what was answered, whichever way the reply goes on.
+    for ended in [false, true] {
+        if ended {
+            window.ends("complete");
+        }
+        assert!(!window.has("send"));
+        window.is_read("Intro, Examples, Closing thoughts");
+    }
 }
 
 #[gpui_kit::test]
@@ -248,32 +256,60 @@ fn the_keyboard_answers_a_question(cx: &mut TestAppContext) {
     let mut window = open(json!({}), cx);
     window.asks(three_questions());
     let on = |part: &str| Some(format!("question/{ASKED}/{part}"));
-    // Tab goes past the steps to the choice, which the arrows change.
-    keys("tab tab tab tab", window.cx);
-    assert_eq!(focused(window.cx), on("option-0"));
-    keys("space down", window.cx);
-    assert_eq!(focused(window.cx), on("option-1"));
-    // Enter goes on, as it does in a page's form, to the next question's own words.
-    keys("enter", window.cx);
-    window.is_read("Question 2 of 3");
-    assert_eq!(focused(window.cx), on("legend"));
-    keys("tab space tab space", window.cx);
-    // A number chooses its option, or lets go of it, wherever nothing is typed.
-    keys("1", window.cx);
-    window.click("send");
     keys("tab", window.cx);
+    assert_eq!(focused(window.cx), on("option-0"));
+    keys("tab space", window.cx);
+    keys("tab tab space tab space tab", window.cx);
     window.cx.simulate_input("1 more");
     settle(window.cx);
-    window.click("send");
-    let answer = window.answers().remove(0)["answer"]["answers"].clone();
-    assert_eq!(
-        answer,
-        json!([
-            { "id": "format", "values": ["Detailed"] },
-            { "id": "sections", "values": ["Examples"] },
-            { "id": "__proto__", "values": ["1 more"] },
-        ])
-    );
+    window.is_read("2 of 3 answered");
+    keys("tab", window.cx);
+    window.cx.simulate_input("None");
+    keys("enter", window.cx);
+    let answer = window.answers().remove(0);
+    let expected = [json!(["Detailed"]), json!(["Intro", "Examples", "1 more"]), json!(["None"])];
+    assert_eq!(values(&answer), expected);
+}
+
+#[gpui_kit::test]
+fn the_message_box_answers_what_waits(cx: &mut TestAppContext) {
+    let mut window = open(json!({}), cx);
+    assert!(window.waiting(|_, _, _| ()).is_none());
+    window.asks(three_questions());
+    let digit = |digit: usize| move |waiting: &Waiting, window: &mut Window, cx: &mut App| {
+        waiting.digit(digit, window, cx)
+    };
+    // The numbers choose in the first question without an answer, and go on to the next by themselves.
+    assert_eq!(window.waiting(digit(3)), Some(false));
+    assert_eq!(window.waiting(digit(2)), Some(true));
+    assert_eq!(window.waiting(digit(1)), Some(true));
+    window.is_read("2 of 3 answered");
+    // Nothing goes before all have one: Enter goes on to what is open, which has no options.
+    assert_eq!(window.waiting(|waiting, _, cx| waiting.enter(cx)), Some(true));
+    assert_eq!(window.waiting(digit(1)), Some(false));
+    assert!(window.answers().is_empty());
+    // Words written there answer what is open, and leave the rest as it is.
+    window.waiting(|waiting, _, cx| waiting.says(" Be brief. ", cx));
+    let answer = window.answers().remove(0);
+    let expected = [json!(["Detailed"]), json!(["Intro"]), json!(["Be brief."])];
+    assert_eq!(values(&answer), expected);
+    assert!(window.waiting(|_, _, _| ()).is_none(), "it is answered");
+}
+
+#[gpui_kit::test]
+fn an_answer_can_go_as_it_is_pressed(cx: &mut TestAppContext) {
+    let mut window = open(json!({}), cx);
+    window.cx.update(|_, cx| crate::look::set("acts.answers", "once", cx));
+    let two: Vec<Value> = three_questions().as_array().unwrap()[..2].to_vec();
+    window.asks(two.into());
+    window.click("option-1");
+    assert!(window.answers().is_empty(), "another has no answer yet");
+    // One that takes several waits for Send.
+    window.click("1/option-0");
+    assert!(window.answers().is_empty());
+    window.click("option-0");
+    let expected = [json!(["Brief"]), json!(["Intro"])];
+    assert_eq!(values(&window.answers()[0]), expected);
 }
 
 #[gpui_kit::test]
@@ -282,37 +318,30 @@ fn an_answer_begun_is_there_when_its_chat_is_shown_again(cx: &mut TestAppContext
     let two: Vec<Value> = three_questions().as_array().unwrap()[..2].to_vec();
     window.asks(two.into());
     window.click("option-1");
-    window.click("send");
-    window.click("option-0");
-    window.click("text");
+    window.click("1/option-0");
+    window.click("1/text");
     window.cx.simulate_input("Closing thoughts");
     settle(window.cx);
     window.leaves_and_returns();
-    window.is_read("Question 2 of 2");
     // A copy of the reply that came by sync leaves it too.
     window.change(|_| ());
     window.click("send");
-    let answer = window.answers().remove(0)["answer"]["answers"].clone();
-    assert_eq!(
-        answer,
-        json!([
-            { "id": "format", "values": ["Detailed"] },
-            { "id": "sections", "values": ["Intro", "Closing thoughts"] },
-        ])
-    );
+    let expected = [json!(["Detailed"]), json!(["Intro", "Closing thoughts"])];
+    assert_eq!(values(&window.answers()[0]), expected);
 }
 
 #[gpui_kit::test]
-fn questions_are_skipped_whole_and_close_with_their_reply(cx: &mut TestAppContext) {
+fn what_is_left_to_the_agent_says_so_and_what_ends_unanswered_too(cx: &mut TestAppContext) {
     let mut window = open(json!({}), cx);
     window.asks(three_questions());
+    window.is_read("Decide yourself");
     window.click("option-0");
-    window.click("skip");
-    assert_eq!(
-        window.answers()[0]["answer"],
-        json!({ "requestId": ASKED, "skipped": true, "answers": [] })
-    );
+    window.is_read("Decide the rest yourself");
+    window.click("leave");
+    let expected = [json!(["Brief"]), json!(["Up to you"]), json!(["Up to you"])];
+    assert_eq!(values(&window.answers()[0]), expected);
     assert!(!window.has("send"));
+    window.is_read("Up to you");
 
     let another = "00000000-0000-4000-8000-0000000000a2";
     window.says(json!({ "kind": "question", "question": {
@@ -320,15 +349,10 @@ fn questions_are_skipped_whole_and_close_with_their_reply(cx: &mut TestAppContex
     } }));
     click(&format!("question/{another}/option-0"), window.cx);
     window.ends("cancelled");
-    window.is_read("Questions no longer awaiting answers");
+    window.is_read("No answer");
     window.is_read("Which sections?");
     assert!(place(&format!("question/{another}/send"), window.cx).is_none());
     assert_eq!(window.answers().len(), 1);
-    // They fold away, and stay so while the chat is left.
-    click(&format!("question/{another}/asked"), window.cx);
-    assert!(!window.reads("Which sections?"));
-    window.leaves_and_returns();
-    assert!(!window.reads("Which sections?"));
 }
 
 #[gpui_kit::test]
@@ -348,13 +372,10 @@ fn a_question_shows_as_it_is_written_and_is_answered_in_place(cx: &mut TestAppCo
     window.says(draft(2, "Which theme do", json!([])));
     window.is_read("Which theme do");
     window.says(draft(3, "Which theme do you prefer?", options.clone()));
-    window.is_read("Dark, Easy on the eyes");
     // Nothing in it answers yet, by the pointer or the keyboard.
     let card = "question/toolu_ask";
     click(&format!("{card}/option-0"), window.cx);
-    click(&format!("{card}/skip"), window.cx);
-    keys("tab", window.cx);
-    assert_eq!(focused(window.cx), None);
+    click(&format!("{card}/leave"), window.cx);
     assert!(window.answers().is_empty());
     let before = place(card, window.cx).unwrap();
     // The recorded question takes its place, where it stands.
@@ -483,11 +504,9 @@ fn an_mcp_form_sends_what_was_entered_as_it_is_typed(cx: &mut TestAppContext) {
     window.press("Name");
     window.cx.simulate_input("A");
     settle(window.cx);
-    window.press("Seat");
-    window.press("Seat/options/false");
-    window.press("Meal");
-    window.press("Meal/options/veg");
-    window.press("Extras/Tea");
+    window.press("Seat/false");
+    window.press("Meal/veg");
+    window.press("Extras/tea");
     window.press("send");
     window.is_read("Check Name and its input limits.");
     window.press("Name");
@@ -499,9 +518,9 @@ fn an_mcp_form_sends_what_was_entered_as_it_is_typed(cx: &mut TestAppContext) {
     keys("up down", window.cx);
     // Left and shown again, everything is as it was, and what is let go stays so.
     window.leaves_and_returns();
-    window.press("Extras/clear");
+    window.press("Extras/tea");
     window.leaves_and_returns();
-    window.press("Extras/Water");
+    window.press("Extras/water");
     window.press("send");
     assert_eq!(
         window.sent(),
@@ -509,12 +528,12 @@ fn an_mcp_form_sends_what_was_entered_as_it_is_typed(cx: &mut TestAppContext) {
             "Name": "Ada", "Guests": 5, "Seat": false, "Meal": "veg", "Extras": ["water"],
         } })]
     );
-    window.is_read("Booking server · MCP request response sent");
+    window.is_read("Booking server, request answered");
     window.says(
         json!({ "kind": "elicitation", "elicitation": { "id": FORM, "runId": RUN,
         "revision": 2, "status": "accepted", "mode": "form", "serverName": "Booking server" } }),
     );
-    window.is_read("Booking server · MCP request accepted");
+    window.is_read("Booking server, request accepted");
 }
 
 #[gpui_kit::test]
@@ -547,9 +566,9 @@ fn an_mcp_request_that_fails_keeps_what_was_entered(cx: &mut TestAppContext) {
         json!({ "kind": "elicitation", "elicitation": { "id": FORM, "runId": RUN,
         "revision": 2, "status": "cancelled", "mode": "form", "serverName": "Booking server" } }),
     );
-    window.is_read("Booking server · MCP request cancelled");
+    window.is_read("Booking server, request cancelled");
     window.ends("cancelled");
-    window.is_read("Booking server · MCP request cancelled");
+    window.is_read("Booking server, request cancelled");
 }
 
 #[gpui_kit::test]
@@ -565,14 +584,15 @@ fn an_mcp_page_opens_only_as_asked_and_is_answered_apart(cx: &mut TestAppContext
         })));
     });
     window.is_asked("url");
-    window.press("continue");
-    assert!(window.sent().is_empty(), "not before its page was opened");
+    let goes_on = |window: &mut Window_| {
+        place(&format!("elicitation/{FORM}/continue"), window.cx).is_some()
+    };
+    assert!(!goes_on(&mut window), "not before its page was opened");
     assert!(opened.borrow().is_empty());
     // One that did not open was not seen.
     window.press("open");
     window.is_read("Could not open the page. Try again.");
-    window.press("continue");
-    assert!(window.sent().is_empty());
+    assert!(!goes_on(&mut window));
     opens.set(true);
     window.press("open");
     assert!(!window.reads("Could not open the page. Try again."));
@@ -608,9 +628,8 @@ fn plan_mode_changes_only_as_the_user_decides(cx: &mut TestAppContext) {
     window.is_read("Claude wants to enter plan mode.");
     assert!(window.answers().is_empty());
     click("plan/enter/approve", window.cx);
-    window.is_read("Plan mode entry approved.");
+    window.is_read("Plan mode");
     window.asks_about_a_plan("exit", "exit");
-    window.is_read("Approve this plan and let Claude implement it?");
     window
         .staged
         .answers("answer_question", |_| Err("Computer offline.".into()));
@@ -619,19 +638,41 @@ fn plan_mode_changes_only_as_the_user_decides(cx: &mut TestAppContext) {
     window
         .staged
         .answers("answer_question", |_| Ok(Value::Null));
-    click("plan/exit/decline", window.cx);
-    window.is_read("Plan-mode change declined.");
+    click("plan/exit/approve", window.cx);
+    window.is_read("Plan approved: add a greeting");
+    // Its text is there again as one asks for it.
+    assert!(!window.reads("Add a greeting."));
+    click("plan/exit/decided", window.cx);
+    window.is_read("Add a greeting.");
     let decided: Vec<Value> = window
         .answers()
         .iter()
-        .map(|sent| sent["answer"]["answers"][0]["values"][0].clone())
+        .map(|sent| sent["answer"]["answers"][0]["values"].clone())
         .collect();
-    assert_eq!(decided, ["Approve", "Approve", "Decline"]);
+    assert_eq!(decided, [json!(["Approve"]), json!(["Approve"]), json!(["Approve"])]);
     // One nobody decided closes with its reply.
     window.asks_about_a_plan("late", "exit");
     window.ends("cancelled");
-    window.is_read("Plan approval is no longer available.");
+    window.is_read("Plan without an answer: add a greeting");
     assert!(place("plan/late/approve", window.cx).is_none());
+}
+
+#[gpui_kit::test]
+fn a_plan_goes_back_with_what_is_written_in_the_message_box(cx: &mut TestAppContext) {
+    let mut window = open(json!({}), cx);
+    window.asks_about_a_plan("exit", "exit");
+    assert_eq!(window.waiting(|waiting, _, _| waiting.is_plan()), Some(true));
+    // An empty box sends nothing by itself.
+    assert_eq!(window.waiting(|waiting, _, cx| waiting.enter(cx)), Some(false));
+    click("plan/exit/change", window.cx);
+    assert_eq!(window.waiting(|waiting, _, cx| waiting.is_changing(cx)), Some(true));
+    window.waiting(|waiting, _, cx| waiting.stop_changing(cx));
+    assert_eq!(window.waiting(|waiting, _, cx| waiting.is_changing(cx)), Some(false));
+    assert!(window.answers().is_empty());
+    window.waiting(|waiting, _, cx| waiting.says(" Greet twice. ", cx));
+    window.is_read("Plan sent back: add a greeting");
+    let sent = &window.answers()[0]["answer"]["answers"][0];
+    assert_eq!(sent["values"], json!(["Decline", "Greet twice."]));
 }
 
 #[gpui_kit::test]
@@ -644,7 +685,7 @@ fn a_finished_codex_plan_offers_to_implement_it(cx: &mut TestAppContext) {
     };
     let offer = "implement/reply";
     window.says(proposes(1, "Draft", false));
-    window.is_read("Drafting plan…");
+    window.is_read("Writing…");
     assert!(place(offer, window.cx).is_none());
     window.says(proposes(2, "Add a greeting.", true));
     window.says(proposes(3, "Late draft", false));
@@ -660,7 +701,7 @@ fn a_finished_codex_plan_offers_to_implement_it(cx: &mut TestAppContext) {
         workspace.update(cx, |workspace, cx| workspace.refresh("chat", cx));
     });
     settle(window.cx);
-    window.is_read("Implement this plan?");
+    assert!(place(offer, window.cx).is_some());
     // A plan in Build mode, one of Claude's and one cut off offer nothing.
     for (at, change) in [
         |chat: &mut Chat| {

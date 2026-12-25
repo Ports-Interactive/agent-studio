@@ -2,6 +2,9 @@
 //! them, by its name, its path or the places one goes to most.
 mod dialog;
 mod paths;
+mod places;
+
+pub use places::{choose_place, computer_choice, places};
 
 use crate::{
     history,
@@ -88,25 +91,20 @@ fn open(
     nav.update(cx, |nav, cx| nav.open(NAME, dialog, cx));
 }
 
-/// The environments of the computer `view`, as the pickers name one, whose folders a chat may work
-/// in: its own, and on Windows, which runs the CLIs of its distributions, theirs
-/// (`computerFolderEnvironments`).
+/// The environments whose folders a chat may work in: those of the computer `view`, then those of every
+/// other one that answers now.
 fn environments(cx: &App, view: &str) -> Vec<Environment> {
-    let fleet = &cx.model().workspace.read(cx).settings().fleet;
+    let model = cx.model();
+    let fleet = &model.workspace.read(cx).settings().fleet;
+    let accounts = model.accounts.read(cx);
     let views = fleet.computer_views();
-    let own = views.iter().find(|computer| computer.id == view);
-    let own = own.map_or(&[][..], |computer| &computer.environments);
-    let offered = |place: &&Environment| {
-        own.iter().any(|own| {
-            own.id == place.id
-                || (own.platform == "windows"
-                    && place.platform == "wsl"
-                    && place.discovered_on.as_ref() == Some(&own.id)
-                    && place.computer_id == own.computer_id)
-        })
-    };
-    let places = fleet.environments.iter();
-    places.filter(offered).cloned().collect()
+    let (own, others): (Vec<_>, Vec<_>) = views.into_iter().partition(|own| own.id == view);
+    let places = own.into_iter().chain(others).flat_map(|computer| {
+        let own = computer.id == view;
+        computer.environments.into_iter().map(move |place| (own, place))
+    });
+    let answers = places.filter(|(own, place)| *own || accounts.is_online(&place.id, cx));
+    answers.map(|(_, place)| place).collect()
 }
 
 /// Opens the dialog for the new chat the window shows, on its computer.
@@ -123,17 +121,6 @@ pub fn browse(window: &mut Window, cx: &mut App) {
     };
     let account = settings.connection_id.as_ref();
     let account = account.and_then(|id| index.fleet.connection(id));
-    // The computer's own CLIs run what is chosen, wherever on it that is.
-    let runs = match (&location, account) {
-        (Some(location), _) => Some(location.execution().clone()),
-        (None, account) => account.map(|account| account.environment_id.clone()),
-    };
-    let mut own = view.environments.iter();
-    let runs = own
-        .clone()
-        .find(|place| Some(&place.id) == runs.as_ref())
-        .or_else(|| own.next())
-        .map(|place| place.id.clone());
     let from = location.or_else(|| {
         Some(Location {
             computer_id: view.computer_id.clone(),
@@ -141,12 +128,17 @@ pub fn browse(window: &mut Window, cx: &mut App) {
             ..Location::default()
         })
     });
-    let recent = crate::model::places::known(
-        &index.fleet,
-        &index.preferences,
-        workspace.rows(),
-        &computer,
-    );
+    let views = index.fleet.computer_views();
+    let recent = views.iter().flat_map(|view| {
+        let known = crate::model::places::known(
+            &index.fleet,
+            &index.preferences,
+            workspace.rows(),
+            &view.id,
+        );
+        known.into_iter()
+    });
+    let recent = recent.collect();
     let ask = FolderAsk {
         computer: view.name.clone(),
         environments: environments(cx, &computer),
@@ -157,7 +149,8 @@ pub fn browse(window: &mut Window, cx: &mut App) {
             Task::ready(Ok(()))
         }),
     };
-    open(ask, runs, recent, window, cx);
+    // Each computer runs what is chosen on it by itself.
+    open(ask, None, recent, window, cx);
 }
 
 /// Those of `recent` that are folders of `environment`, each once, by its name and its path.

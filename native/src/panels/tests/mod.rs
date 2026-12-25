@@ -40,7 +40,8 @@ fn cards(
         last: true,
         read_only: false,
     };
-    let mut all = pieces(&of, cx);
+    let made = super::cards(&of, cx).into_iter();
+    let mut all: Vec<crate::chat::Piece> = made.map(|(_, piece)| piece).collect();
     let records = of.read(cx).map(|message| message.artifacts.clone());
     for record in records.into_iter().flatten() {
         all.extend(card(&of, &record.id, cx));

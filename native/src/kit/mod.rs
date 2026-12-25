@@ -38,7 +38,7 @@ pub use marks::{
 };
 pub use menu::{Item, Menu, MenuAt, close_menu, item, menu, menu_at, menu_here, open_menu};
 pub use name::name;
-pub use over::{Over, Toast, over, tell, tell_with};
+pub use over::{Over, Toast, copy, over, tell, tell_with};
 pub use pick::{Choice, Pick, pick};
 pub use rich::{marked, rich, rich_marked};
 pub use scroll::{ScrollsBy, scrolled, scrolled_by, scrolled_with, sideways};

@@ -20,7 +20,7 @@ fn the_keyboard_completes_a_skill_that_goes_as_what_it_is(cx: &mut TestAppContex
     stand.click("message");
     stand.types("/test");
     assert_eq!(stand.options().unwrap(), ["/test-skill"]);
-    assert!(stand.shows("suggestions/popover"));
+    assert!(stand.shows("offers"));
     stand.press("tab");
     assert_eq!(stand.text(), "/test-skill ");
     assert_eq!(stand.options(), None);
@@ -38,14 +38,15 @@ fn the_arrows_move_through_the_list_and_escape_closes_it(cx: &mut TestAppContext
     stand.click("message");
     stand.types("/");
     let all = stand.options().unwrap();
-    assert!(all.len() > 10 && all[0] == "/help", "{all:?}");
+    assert!(all.len() > 10 && all[0] == "/new" && all[2] == "/plan", "{all:?}");
     stand.press("up");
     stand.press("down");
     stand.press("down");
+    stand.press("down");
     stand.press("tab");
-    // The second of them is /new, which begins another chat.
-    assert_eq!(all[1], "/new");
+    // The third of them has the message plan first.
     assert_eq!(stand.text(), "");
+    assert!(stand.shows("chip/plan"));
     stand.types("/");
     stand.press("escape");
     assert_eq!(stand.options(), None);
@@ -70,11 +71,8 @@ fn going_back_to_the_field_opens_the_list_again(cx: &mut TestAppContext) {
     assert_eq!((stand.text().as_str(), stand.options()), ("/mod", None));
     // One of the list's options is chosen by a click.
     stand.click("message");
-    let list = place("suggestions/popover", stand.cx).unwrap();
-    let option = gpui_kit::point(list.center().x, list.top() + px(48.));
-    stand.cx.simulate_click(option, Default::default());
-    settle(stand.cx);
-    assert!(stand.shows("model/popover"));
+    stand.click("offer//model");
+    assert!(stand.shows("engine-menu"));
     assert_eq!(stand.text(), "");
 }
 
@@ -84,7 +82,7 @@ fn an_app_s_own_command_leaves_the_rest_of_the_draft(cx: &mut TestAppContext) {
     stand.fill("/model keep this draft");
     stand.click("send");
     assert_eq!(stand.text(), "keep this draft");
-    assert!(stand.shows("model/popover"));
+    assert!(stand.shows("engine-menu"));
     stand.press("escape");
     // One nobody knows stays, says so, and makes no chat.
     stand.fill("/unknown-command argument");

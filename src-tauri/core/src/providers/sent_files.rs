@@ -17,16 +17,19 @@ pub const NAME: &str = "send_files";
 /// compare_files, which it holds back: their descriptions (`GUIDANCE`, `COMPARE_GUIDANCE`) say
 /// the rest (requested 2026-12-17: "Reduce Agent Studio's injected instructions, removing duplication and loading specialized guidance when relevant").
 pub const POINTER: &str = "To show the user an image, a 3D model, a table, a document, a video or audio that exists on the computer running this conversation, call send_files (Claude: mcp__agent_studio__send_files).";
-pub const COMPARE_POINTER: &str = "To compare images or 3D models side by side, call compare_files (Claude: mcp__agent_studio__compare_files).";
+/// It names the user first: until 2026-12-24 it began "To compare images", and agents that wanted to
+/// look at two pictures themselves showed them to the user instead, 27 of the 32 groups of files that
+/// no reply had placed.
+pub const COMPARE_POINTER: &str = "To show the user images or 3D models side by side, call compare_files (Claude: mcp__agent_studio__compare_files).";
 /// The comparison variant: two or more files side by side, which the reader turns, pans and
 /// zooms one at a time or all together.
 pub const COMPARE_NAME: &str = "compare_files";
 /// The longest file name a reply shows.
 const MAX_NAME: usize = 120;
 
-pub const GUIDANCE: &str = "To show the user an image, a 3D model, a table, a document, a video or audio that exists on the computer running this conversation, call the send_files tool (Claude: mcp__agent_studio__send_files) with a stable id, the absolute paths in files, and an optional one-line caption. Those three field names are exact: a call that renames one is refused. Use it for a render, a screenshot, a chart, a diagram, a model, a data table, a written report, a recording or a sound the user should see or hear now, instead of only naming its path; skip routine working files. After a successful call, put <!-- files:ID --> on its own line between blank lines where the files belong in your final answer, replacing ID with the submitted id; each group appears once, and reusing an id replaces that group. PNG, JPEG, GIF and WebP images, glTF, GLB, OBJ, STL and FBX models, CSV, TSV and XLSX tables, Markdown documents (.md), MP4, WebM and MOV videos, and MP3, M4A, AAC, WAV, FLAC, Ogg (Vorbis or Opus) and WebM audio are shown whatever their size, in as many files and groups as the reply needs: a table as a sheet the reader scrolls through, every worksheet of a workbook included, a document rendered as formatted text, and a video or audio in a player. A model opens in a viewer the reader can turn and zoom, and animations inside it play there; a device that cannot load a model shows eight views rendered from it. Send a model at its full detail: never decimate, simplify, shrink its textures or compress it for the viewer, whatever its size. Send a self-contained file: a .glb rather than a .gltf that loads separate buffers, without Draco, meshopt or Basis compression, which the viewer cannot decode (export an uncompressed copy of a model that uses one), and expect OBJ, STL and FBX to appear untextured when their textures are separate files beside them. Paths must be absolute on that computer; other files, unreadable paths and Markdown image links are not displayed. The reader's window loads each file from that computer when it opens the reply.";
+pub const GUIDANCE: &str = "To show the user an image, a 3D model, a table, a document, a video or audio that exists on the computer running this conversation, call the send_files tool (Claude: mcp__agent_studio__send_files) with a stable id, the absolute paths in files, and an optional one-line caption. Those three field names are exact: a call that renames one is refused. Use it for a render, a screenshot, a chart, a diagram, a model, a data table, a written report, a recording or a sound the user should see or hear now, instead of only naming its path; skip routine working files. Only the user sees them: to look at a file yourself, as when you check your own work, open it with your own tools instead. After a successful call, put <!-- files:ID --> on its own line between blank lines where the files belong in your final answer, replacing ID with the submitted id. A message you write on the way can place them too, but it folds away with your work once you finish, as do files that no text places: what the user should still see then belongs in the final answer, which takes it over. Each group appears once, and reusing an id replaces that group. PNG, JPEG, GIF and WebP images, glTF, GLB, OBJ, STL and FBX models, CSV, TSV and XLSX tables, Markdown documents (.md), MP4, WebM and MOV videos, and MP3, M4A, AAC, WAV, FLAC, Ogg (Vorbis or Opus) and WebM audio are shown whatever their size, in as many files and groups as the reply needs: a table as a sheet the reader scrolls through, every worksheet of a workbook included, a document rendered as formatted text, and a video or audio in a player. A model opens in a viewer the reader can turn and zoom, and animations inside it play there; a device that cannot load a model shows eight views rendered from it. Send a model at its full detail: never decimate, simplify, shrink its textures or compress it for the viewer, whatever its size. Send a self-contained file: a .glb rather than a .gltf that loads separate buffers, without Draco, meshopt or Basis compression, which the viewer cannot decode (export an uncompressed copy of a model that uses one), and expect OBJ, STL and FBX to appear untextured when their textures are separate files beside them. Paths must be absolute on that computer; other files, unreadable paths and Markdown image links are not displayed. The reader's window loads each file from that computer when it opens the reply.";
 
-pub const COMPARE_GUIDANCE: &str = "To compare images or 3D models side by side (not tables, documents, videos or audio, which send_files shows), call compare_files (Claude: mcp__agent_studio__compare_files) with a stable id, two or more absolute paths in files in the order to show them, optional labels (one short single-line label per file, in the same order, such as Before and After) and an optional one-line caption; those four field names are exact. Use it for before and after, variants, or a reference beside a result: the reader sees the files as panes side by side, in Free mode, where each pane turns, pans and zooms on its own, or Synced, where the models keep one rotation, position and zoom and the images one zoom and position. Files are checked and shown as send_files shows them, and <!-- files:ID --> places the comparison in your final answer the same way; a comparison and a send_files group share their ids.";
+pub const COMPARE_GUIDANCE: &str = "To show the user images or 3D models side by side (not tables, documents, videos or audio, which send_files shows), call compare_files (Claude: mcp__agent_studio__compare_files) with a stable id, two or more absolute paths in files in the order to show them, optional labels (one short single-line label per file, in the same order, such as Before and After) and an optional one-line caption; those four field names are exact. Use it for before and after, variants, or a reference beside a result the user should compare. Only the user sees them: to compare files yourself, open each with your own tools instead. The reader sees the files as panes side by side, in Free mode, where each pane turns, pans and zooms on its own, or Synced, where the models keep one rotation, position and zoom and the images one zoom and position. Files are checked and shown as send_files shows them, and <!-- files:ID --> places the comparison in your final answer the same way; a comparison and a send_files group share their ids.";
 
 /// One shown file, as the saved reply records it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -593,7 +596,12 @@ impl FileSender {
             return None;
         }
         let tool = Tool::named(p["tool"].as_str()?)?;
-        let call = format!("{}-{}", tool.name(), value["id"]);
+        // The call by the name its record has (`codex:<thread>:<call>`), as a Claude call's id, by
+        // which a window finds where in the work the files were sent (src/lib/shown-places.ts).
+        let call = match p["callId"].as_str().filter(|id| !id.is_empty()) {
+            Some(id) => id.to_owned(),
+            None => format!("{}-{}", tool.name(), value["id"]),
+        };
         let result = if !root.is_empty()
             && p["threadId"] == root
             && super::codex_chat::own_namespace(&p["namespace"])
@@ -734,15 +742,15 @@ fn outcome(record: &SentFiles, rejected: &[String]) -> String {
     let noun = if count == 1 { "file is" } else { "files are" };
     let mut text = if record.compare {
         format!(
-            "{count} files are shown side by side for comparison. Place <!-- files:{} --> on its own line between blank lines in your final answer, where the comparison belongs in the explanation. Do not repeat the paths as Markdown image links.",
+            "{count} files are shown to the user side by side. Place <!-- files:{} --> on its own line between blank lines in your final answer, where the comparison belongs in the explanation: until then it stands in your work, which folds away once you finish. Do not repeat the paths as Markdown image links.",
             record.id
         )
     } else {
         format!(
-            "{count} {noun} shown to the user. Place <!-- files:{} --> on its own line between blank lines in your final answer, where the {} belong{} in the explanation. Do not repeat the paths as Markdown image links.",
+            "{count} {noun} shown to the user. Place <!-- files:{} --> on its own line between blank lines in your final answer, where {} in the explanation: until then {} in your work, which folds away once you finish. Do not repeat the paths as Markdown image links.",
             record.id,
-            if count == 1 { "file" } else { "files" },
-            if count == 1 { "s" } else { "" }
+            if count == 1 { "the file belongs" } else { "the files belong" },
+            if count == 1 { "it stands" } else { "they stand" }
         )
     };
     if !rejected.is_empty() {
@@ -968,7 +976,10 @@ mod tests {
             .submit(&input, Tool::Compare, "call", &staging)
             .await
             .unwrap();
-        assert!(text.contains("2 files are shown side by side"), "{text}");
+        assert!(
+            text.contains("2 files are shown to the user side by side"),
+            "{text}"
+        );
         assert!(text.contains("<!-- files:ab -->"), "{text}");
         assert!(text.contains("missing.png"), "{text}");
         let record = sender.latest("ab").unwrap();
@@ -1198,16 +1209,24 @@ mod tests {
 
         // Codex: the parent thread's call, under its own call id.
         let mut sender = FileSender::default();
-        let call = json!({"id":9,"method":"item/tool/call","params":{"threadId":"root","tool":COMPARE_NAME,"namespace":null,"arguments":{"id":"ab","files":[before, after],"labels":["Before","After"]}}});
+        let call = json!({"id":9,"method":"item/tool/call","params":{"threadId":"root","turnId":"t","callId":"exec-9","tool":COMPARE_NAME,"namespace":null,"arguments":{"id":"ab","files":[before, after],"labels":["Before","After"]}}});
         let (response, event) = sender.codex(&call, "root", &staging).await.unwrap();
         assert_eq!(response["result"]["success"], true, "{response}");
         let Some(RunEvent::SentFiles { sent_files }) = event else {
             panic!("the comparison is published at once");
         };
         assert!(sent_files.compare);
-        assert_eq!(sent_files.tool_id, "compare_files-9");
+        assert_eq!(sent_files.tool_id, "exec-9");
         assert_eq!(sent_files.files[1].label.as_deref(), Some("After"));
         assert!(sender.has_files());
+        // One whose request names no call keeps the request's own id.
+        let mut unnamed = call.clone();
+        unnamed["params"]["callId"] = Value::Null;
+        let (_, event) = sender.codex(&unnamed, "root", &staging).await.unwrap();
+        let Some(RunEvent::SentFiles { sent_files }) = event else {
+            panic!("the comparison is published at once");
+        };
+        assert_eq!(sent_files.tool_id, "compare_files-9");
     }
 
     #[tokio::test]
@@ -1298,6 +1317,13 @@ mod tests {
         assert_eq!(codex_compare_tool()["deferLoading"], false);
         assert!(COMPARE_GUIDANCE.contains("mcp__agent_studio__compare_files"));
         assert!(COMPARE_GUIDANCE.contains("<!-- files:ID -->"));
+        // Whoever reads only the first words of either knows whom it shows files to.
+        for text in [GUIDANCE, COMPARE_GUIDANCE, POINTER, COMPARE_POINTER] {
+            assert!(text.starts_with("To show the user "), "{text}");
+        }
+        for text in [GUIDANCE, COMPARE_GUIDANCE] {
+            assert!(text.contains("Only the user sees them"), "{text}");
+        }
     }
 
     #[tokio::test]

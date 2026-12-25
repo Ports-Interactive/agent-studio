@@ -11,10 +11,8 @@ mod icons;
 mod ink;
 mod marks;
 mod overlays;
-mod panels;
 mod pickers;
 mod prose;
-mod questions;
 mod reservations;
 mod resources;
 mod screens;
@@ -26,7 +24,6 @@ pub mod viewers;
 pub mod web;
 mod work;
 mod workflows;
-mod worktrees;
 
 use crate::shot::Shot;
 use agent_studio_native::{
@@ -41,10 +38,10 @@ use gpui_kit::{
     AnyElement, App, AppContext, Entity, Global, IntoElement, ParentElement, Render, Styled,
     Window, div, px,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// The app the scene plays, for the steps that have it tell something.
-pub struct Staging(#[allow(dead_code, reason = "only pictures have such steps")] pub Staged);
+pub struct Staging(#[allow(dead_code, reason = "the speed check tells it nothing")] pub Staged);
 
 impl Global for Staging {}
 
@@ -85,6 +82,7 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
     let now = now.unwrap_or(NOW);
     let workspace = shot.workspace.clone().unwrap_or_else(|| json!({}));
     settings::Played::stand_in(&workspace["answers"], cx);
+    let told = workspace["told"].clone();
     let images = workspace["images"].clone();
     let staged = Model::stage(workspace, now, cx);
     cx.set_global(Staging(staged.clone()));
@@ -98,6 +96,9 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
             let file = std::fs::read(web::samples().join(format!("{name}.png")));
             Ok(json!(file.map_err(|error| error.to_string())?))
         });
+    }
+    if told.is_object() {
+        answers(told, &staged);
     }
     if shot.workspace.is_none() {
         return open(&shot.scene, window, cx);
@@ -127,6 +128,38 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
     let draw: Draw =
         Box::new(move |_, _| div().size_full().child(shell.clone()).into_any_element());
     Some(cx.new(|_| Scene(draw)))
+}
+
+/// Has the sample world answer what the message box asks its computers: their folders, the branches of
+/// their repositories, an agent's commands and the files of a project.
+fn answers(told: Value, staged: &Staged) {
+    let of = told.clone();
+    staged.answers("list_folders", move |asked| {
+        let path = asked["path"].as_str().unwrap_or_default();
+        let environment = &of["folders"][asked["environmentId"].as_str().unwrap_or_default()];
+        let first = if environment.get("C:").is_some() { "C:\\Projects" } else { "/home/me" };
+        let first = if environment.get(first).is_some() { first } else { "/srv" };
+        let path = if path.is_empty() { first } else { path };
+        let none = json!({ "path": path, "entries": [] });
+        Ok(environment.get(path).cloned().unwrap_or(none))
+    });
+    let of = told.clone();
+    staged.answers("manage_repository", move |asked| {
+        let path = asked["request"]["path"].as_str().unwrap_or_default();
+        Ok(of["repositories"][path].clone())
+    });
+    let of = told.clone();
+    staged.answers("read_context", move |asked| {
+        let provider = asked["provider"].as_str().unwrap_or("claude");
+        Ok(json!({ "provider": provider, "entries": [], "commands": of["commands"] }))
+    });
+    staged.answers("search_mentions", move |asked| {
+        let query = asked["query"].as_str().unwrap_or_default().to_lowercase();
+        let all = told["mentions"].as_array().cloned().unwrap_or_default();
+        let holds = |own: &Value| own["name"].as_str().is_some_and(|name| name.to_lowercase().contains(&query));
+        let found: Vec<Value> = all.into_iter().filter(holds).collect();
+        Ok(json!({ "entries": found }))
+    });
 }
 
 /// When a scene that names no time takes place: 2026-12-22, 15:00 UTC.
@@ -188,17 +221,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
             let canvases = workflows::canvases(window, cx);
             Box::new(move |_, cx| workflows::draw(&canvases, cx))
         }
-        "questions" => {
-            questions::open(cx);
-            Box::new(questions::draw_questions)
-        }
-        "plans" => {
-            questions::open_plans(cx);
-            Box::new(questions::draw_plans)
-        }
-        "requests" => {
-            questions::open_requests(cx);
-            Box::new(questions::draw_requests)
         }
         "screen" | "screen-states" => {
             if name == "screen" {
@@ -206,10 +228,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
             }
             let state = screens::open(name, window, cx);
             Box::new(move |window, cx| screens::draw(&state, window, cx))
-        }
-        "pages" => {
-            panels::open(cx);
-            Box::new(panels::draw_cards)
         }
         "images" | "files" | "compared" | "media" | "broken" | "reading" | "far" | "photo" => {
             let state = viewers::State::new(name, cx);
@@ -288,11 +306,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
             let state = cx.new(web::State::new);
             cx.set_global(web::Shown(state.clone()));
             Box::new(move |window, cx| web::draw(&state, window, cx))
-        }
-        name if worktrees::SCENES.contains(&name) => {
-            worktrees::open(name, NOW, cx);
-            let name = name.to_owned();
-            Box::new(move |window, cx| worktrees::draw(&name, window, cx))
         }
         name => prose::open(name, cx)?,
     };

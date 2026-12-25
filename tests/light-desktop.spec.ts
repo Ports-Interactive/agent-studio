@@ -155,6 +155,7 @@ async function desktop(page: Page) {
               );
             case 'read_saved_chats':
               w.asked.whole.push(...args.ids);
+              await w.arrival;
               return bytes(args.ids.map((id: string) => store.chats.get(id) ?? null));
             case 'save_workspace':
             case 'save_workspace_patch':
@@ -519,6 +520,62 @@ test('a window that loads again asks the files what changed, and compares nothin
     expect(host.requests.filter((r) => r.endsWith(' v1/state'))).toEqual([]);
     expect(work(await host.files())).toBe(recorded);
     expect(work(await host.relayChats())).toBe(recorded);
+  } finally {
+    await host.close();
+  }
+});
+
+test('what a reply showed on the way waits for its work, which its chat reads as it opens', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const host = await desktop(page);
+  try {
+    const chat = (host.workspace.conversations as Chat[]).find((c) => c.title === 'Saved chat 9')!;
+    const reply = chat.messages.at(-1);
+    const sent = (id: string) => ({
+      id,
+      revision: 1,
+      runId: reply.runId,
+      toolId: `toolu_${id}`,
+      caption: `Sent as ${id}`,
+      files: [{ index: 0, name: `${id}.png`, mediaType: 'image/png', bytes: 90, width: 8, height: 6 }],
+    });
+    const call = (id: string) => ({
+      type: 'activity',
+      text: 'Using send_files',
+      tool: {
+        id: `claude:toolu_${id}`,
+        revision: 1,
+        category: 'tool',
+        name: 'mcp__agent_studio__send_files',
+        status: 'complete',
+        facts: [],
+        sources: [],
+        agents: [],
+      },
+    });
+    reply.sentFiles = [sent('sketch'), sent('final')];
+    reply.blocks.at(-1).text = 'Both are done.\n\n<!-- files:final -->';
+    reply.blocks = [call('sketch'), ...reply.blocks.slice(0, -1), call('final'), reply.blocks.at(-1)];
+    await settle(page, host.requests);
+    const shown = (id: string) => page.getByText(`Sent as ${id}`, { exact: true });
+    const history = page.locator('summary', { hasText: 'Work history' });
+    await page.evaluate(() => {
+      const w = window as any;
+      w.arrival = new Promise((done) => (w.arrive = done));
+    });
+    await page.getByRole('tab', { name: /^History/ }).click();
+    await page.locator('.conversation-item', { hasText: 'Saved chat 9' }).click();
+    await expect(shown('final')).toBeVisible();
+    await expect(shown('sketch')).toHaveCount(0);
+    await expect(history).toHaveCount(0);
+    await page.evaluate(() => (window as any).arrive());
+    await expect(history).toHaveCount(1);
+    await expect(shown('sketch')).toHaveCount(0);
+    await history.click();
+    await expect(shown('sketch')).toBeVisible();
+    await expect(shown('final')).toHaveCount(1);
   } finally {
     await host.close();
   }

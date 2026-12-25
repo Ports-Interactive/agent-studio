@@ -30,7 +30,7 @@ pub enum MarkerKind {
     Files,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct Marker {
     pub kind: MarkerKind,
     pub id: SharedString,
@@ -48,12 +48,29 @@ impl Marker {
             _ => return None,
         };
         let is_id = |b: u8| b.is_ascii_alphanumeric() || b"_-".contains(&b);
-        let is_whole = (1..=80).contains(&id.len()) && id.bytes().all(is_id);
+        let is_whole = !id.is_empty() && id.bytes().all(is_id);
         is_whole.then(|| Self {
             kind,
             id: id.to_owned().into(),
         })
     }
+
+    fn of(token: &Token) -> Option<Self> {
+        match &token.kind {
+            Kind::Html(html) => Self::read(html),
+            _ => None,
+        }
+    }
+}
+
+/// The markers that stand alone between the blocks of `source`, in their order: those a [`Document`] of
+/// it has, without the rest of it.
+pub fn markers_in(source: &str) -> Vec<Marker> {
+    if !source.contains("<!-- ") {
+        return Vec::new();
+    }
+    let tokens = marked::lex_on(&marked::normal(source), &mut Links::new());
+    tokens.iter().filter_map(Marker::of).collect()
 }
 
 /// A place between two blocks from which a text can be read again: where it stands in the text,
@@ -102,14 +119,10 @@ impl Read {
                 own
             })
             .collect();
-        let marker = |token: &Token| match &token.kind {
-            Kind::Html(html) => Marker::read(html),
-            _ => None,
-        };
         let mut from = 0;
         for end in 0..=tokens.len() {
             let placed = match tokens.get(end) {
-                Some(token) => match marker(token) {
+                Some(token) => match Marker::of(token) {
                     Some(marker) => Some(marker),
                     None => continue,
                 },
@@ -576,11 +589,16 @@ mod tests {
 
     #[test]
     fn markers_stand_between_the_blocks_of_a_text() {
-        let document = read(
-            "Before.\n\n<!-- visualize:chart_1 -->\n\nBetween.\n\n<!-- artifact:page -->\n\n\
+        let source = "Before.\n\n<!-- visualize:chart_1 -->\n\nBetween.\n\n<!-- artifact:page -->\n\n\
              <!-- files:a-b -->\n\nAfter.\n\n    <!-- files:code -->\n\n> <!-- files:quoted -->\n\n\
-             <!-- other:x -->\n\n<!-- files:not one -->",
-        );
+             <!-- other:x -->\n\n<!-- files:not one -->";
+        let document = read(source);
+        // Asked for alone, they are the same.
+        let own = document.markers.iter().map(|(_, marker)| marker.clone());
+        assert_eq!(markers_in(source), own.collect::<Vec<_>>());
+        let long = format!("One.\r\n\r\n<!-- files:{} -->\r\n", "a".repeat(120));
+        assert_eq!(markers_in(&long)[0].id.len(), 120);
+        assert_eq!(markers_in("Nothing <!-- here -->."), []);
         let markers: Vec<_> = document
             .markers
             .iter()

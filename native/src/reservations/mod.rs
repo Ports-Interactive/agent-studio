@@ -6,7 +6,6 @@
 //! A running reply ends with `pieces`, the first of which stands in place of the row of the call
 //! `takes_row` names, and its heading says `live_label` in place of Responding.
 mod active;
-mod active_card;
 mod drawn;
 mod gauge;
 pub mod history;
@@ -118,7 +117,7 @@ pub fn cards(
     name: &'static str,
     now: &reservations::Snapshot,
     chat: &str,
-    cx: &App,
+    cx: &mut App,
 ) -> Vec<AnyElement> {
     reply::cards(name, now, chat, cx)
 }

@@ -9,6 +9,23 @@ use std::sync::{
     atomic::{AtomicIsize, Ordering},
 };
 
+/// Shows the folder at `path` in the system's file manager.
+pub fn reveal(path: &str, cx: &mut gpui_kit::App) {
+    let program = match () {
+        () if cfg!(windows) => "explorer.exe",
+        () if cfg!(target_os = "macos") => "open",
+        () => "xdg-open",
+    };
+    let path = std::path::PathBuf::from(path);
+    if !path.is_dir() {
+        return crate::kit::tell("The folder is not there.", cx);
+    }
+    // It answers as it likes, and ends by itself.
+    if std::process::Command::new(program).arg(&path).spawn().is_err() {
+        crate::kit::tell("The folder could not be shown.", cx);
+    }
+}
+
 /// Something another thread, another launch or the system asks the window for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ask {

@@ -98,9 +98,11 @@ fn phase(reservation: &Reservation) -> &'static str {
 
 /// What the measurement holding the computer means for other chats now.
 fn state(reservation: &Reservation) -> String {
-    let held = match reservation.scope {
-        Scope::Gpu => "Other chats' games, editors and browser tests wait",
-        Scope::Computer => "Other chats' new commands and tool calls wait",
+    let held = match (reservation.scope, reservation.phase) {
+        (Scope::Gpu, _) => "Other chats' games, editors and browser tests wait",
+        // What may end before the work it waits for runs on until then.
+        (Scope::Computer, Phase::Draining) => "Other chats' new heavy work waits",
+        (Scope::Computer, _) => "Other chats' new commands and tool calls wait",
     };
     match (reservation.phase, reservation.holds_at) {
         (Phase::Open, _) => {

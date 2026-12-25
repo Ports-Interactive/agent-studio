@@ -89,6 +89,35 @@ pub fn open(target: Target, at: MenuAt, window: &mut Window, cx: &mut App) {
     at.label("Who answers").above().open(holds, window, cx);
 }
 
+/// The family a model is of, by its name: `Fable` of `Fable 5.5`.
+fn family(name: &str) -> &str {
+    name.split(' ').next().unwrap_or(name)
+}
+
+/// Opens the models of the chat's account that are of another family than its own, as a limit of one model
+/// alone offers.
+pub fn pick_model(press: &kit::Press, window: &mut Window, cx: &mut App) {
+    let holds = |_: &mut Window, cx: &mut App| {
+        let target = Target::Next;
+        let settings = target.settings(cx).unwrap_or_default();
+        let listed = Target::models(&settings, cx);
+        let own = plain_name(&selected_model_name(&settings.model, &listed));
+        let others = listed.iter().filter(|model| !model.id.is_empty());
+        let others = others.map(|model| (model.id.clone(), plain_name(&model.name)));
+        let others = others.filter(|(_, name)| family(name) != family(&own));
+        let entry = |(id, name): (SharedString, SharedString)| {
+            let mark = print(&ModelMark::of(settings.provider, &name), 17., None);
+            let target = target.clone();
+            kit::item(name).before(mark).press(move |_, cx| {
+                target.choose_model(&id, cx);
+                super::focus(cx);
+            })
+        };
+        others.map(|other| entry(other).into()).collect::<Vec<Child>>()
+    };
+    kit::menu("pick", press).label("Model").ends().open(holds, window, cx);
+}
+
 /// The models of the account, each by its print.
 fn models(target: &Target, settings: &ChatSettings, models: &[ModelInfo]) -> El {
     let offered = model_choices(models, &settings.model).into_iter();

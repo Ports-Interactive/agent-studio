@@ -298,6 +298,7 @@ fn every_mark_has_its_drawing() {
         Workflow,
         Chat,
         Chart,
+        TimeReport,
         Screen,
         Artifact,
         Compare,

@@ -2,21 +2,19 @@
 //! that of what it has under way, at the end of its live work, where a reader who follows the chat
 //! sees them, and what its heading says meanwhile.
 use super::{
-    active::{self, Active, active},
-    active_card::ActiveCard,
+    active::{self, Active, active, turn_note},
     hold::{self, Hold, hold},
-    hold_card::HoldCard,
     title,
+    words::{plain, sentence, short_label},
 };
 use crate::{
     chat::{Of, Piece},
+    frame,
+    kit::{El, el, soft, time},
     model::{ActivityStatus, HasModel, Message},
 };
 use gpui_kit::{App, IntoElement, SharedString};
-use std::{
-    hash::{DefaultHasher, Hash, Hasher},
-    rc::Rc,
-};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// What a running reply waits for and has under way here.
 #[derive(Default)]
@@ -78,39 +76,102 @@ fn version(of: &impl std::fmt::Debug) -> u64 {
     hasher.finish()
 }
 
-/// What a running reply waits for or has under way on this computer, at the end of its live work.
-/// While its agent waits in a call, the first of them stands in place of that call's row
-/// (`takes_row`).
+/// What a running reply waits for on this computer, and what it holds of it: that others wait for a
+/// measurement or a turn of its own. What it builds and runs its step says.
 pub fn pieces(of: &Of, cx: &mut App) -> Vec<Piece> {
     let shown = Shown::of(of, cx);
-    let hold = shown.hold.map(|hold| {
+    let held = shown.under_way.into_iter().filter(|item| match item.kind {
+        active::Kind::Measuring | active::Kind::Train | active::Kind::Turn => true,
+        active::Kind::Build | active::Kind::Tests | active::Kind::Game => false,
+    });
+    let held = held.map(|item| {
+        let key = of.key(format_args!("holds/{}", item.id));
+        let name = key.clone();
+        Piece::new(key, version(&item), move |_, cx| {
+            holds(&name, &item, cx).into_any_element()
+        })
+    });
+    let mut pieces: Vec<Piece> = held.collect();
+    pieces.extend(shown.hold.map(|hold| {
         let key = of.key("hold");
-        let (id, own, hold) = (key.clone(), of.chat_id.clone(), Rc::new(hold));
-        Piece::new(key, version(&hold), move |_, _| {
-            HoldCard {
-                id: id.clone().into(),
-                hold: hold.clone(),
-                own: own.clone(),
-            }
-            .into_any_element()
+        let (name, own) = (key.clone(), of.chat_id.clone());
+        Piece::new(key, version(&hold), move |_, cx| {
+            waits(&name, &hold, &own, cx).into_any_element()
         })
+    }));
+    pieces
+}
+
+/// Opens what runs on this computer, and what waits there.
+fn what_runs(name: &SharedString) -> El {
+    let button = soft("What runs").key(format!("{name}/what-runs"));
+    button.press(|_, _, cx| frame::go_usage("computer", cx))
+}
+
+/// What it waits for: why, what for, and who holds that up.
+fn waits(name: &SharedString, hold: &Hold, own: &SharedString, cx: &mut App) -> El {
+    let what = hold.facts.iter().find(|fact| fact.wide);
+    let place = hold.facts.iter().find(|fact| fact.label == "Place");
+    let holder = hold.holder.as_ref().map(|holder| {
+        let who = title(&holder.chat, cx);
+        match holder.purpose.is_empty() {
+            true => format!("{who} {}", holder.does),
+            false => format!("{who} {}: {}", holder.does, plain(&holder.purpose)),
+        }
     });
-    let under_way = (!shown.under_way.is_empty()).then(|| {
-        let key = of.key("under-way");
-        let (id, items) = (key.clone(), Rc::new(shown.under_way));
-        Piece::new(key, version(&items), move |_, _| {
-            ActiveCard {
-                id: id.clone().into(),
-                items: items.clone(),
-            }
-            .into_any_element()
-        })
+    let work = hold.work.first().map(|work| {
+        let who = work.chat.as_ref().filter(|chat| *chat != own);
+        let does = plain(&short_label(&work.label));
+        match who {
+            Some(chat) => format!("{}: {does}", title(chat, cx)),
+            None => does,
+        }
     });
-    let pieces = match shown.call {
-        Some(_) => [hold, under_way],
-        None => [under_way, hold],
+    let waited = holder.or(work).or(place.map(|place| match &*place.value {
+        "First" | "Next" => "The first in line".to_owned(),
+        value => format!("{value} in line"),
+    }));
+    let note = hold.turn.as_ref().and_then(|turn| turn_note(turn, cx.clock()));
+    let small = |text: String| el("small").child(text);
+    let since = hold.since.map(|at| (cx.clock() - at).max(0) as f64 / 1000.);
+    let light = match hold.ready {
+        true => el("i.light.work"),
+        false => el("i.light.wait"),
     };
-    pieces.into_iter().flatten().collect()
+    el("div.hold")
+        .key(name.clone())
+        .role("status")
+        .child(light)
+        .child(
+            el("span")
+                .child(el("b").child(hold.heading.clone()))
+                .children(what.map(|what| el("code").child(plain(&short_label(&what.value)))))
+                .children(waited.map(small))
+                .children(hold.reason.as_ref().map(|reason| small(plain(reason))))
+                .children(note.map(|note| small(sentence(&note)))),
+        )
+        .children(since.map(|since| el("time").child(time(since))))
+        .child(what_runs(name))
+}
+
+/// What it holds that others wait for.
+fn holds(name: &SharedString, item: &Active, cx: &mut App) -> El {
+    let since = item.since.map(|at| (cx.clock() - at).max(0) as f64 / 1000.);
+    let purpose = item.purpose.as_ref().filter(|purpose| !purpose.is_empty());
+    let note = item.turn.as_ref().and_then(|turn| turn_note(turn, cx.clock()));
+    let small = |text: String| el("small").child(text);
+    el("div.hold")
+        .key(name.clone())
+        .role("status")
+        .child(el("i.light.work"))
+        .child(
+            el("span")
+                .child(el("b").child(item.heading.clone()))
+                .children(purpose.map(|purpose| small(plain(purpose))))
+                .children(note.map(|note| small(sentence(&note)))),
+        )
+        .children(since.map(|since| el("time").child(time(since))))
+        .child(what_runs(name))
 }
 
 /// What `super::cards` answers.
@@ -119,25 +180,16 @@ pub(super) fn cards(
     name: &'static str,
     now: &crate::model::reservations::Snapshot,
     chat: &str,
-    cx: &App,
+    cx: &mut App,
 ) -> Vec<gpui_kit::AnyElement> {
-    let hold = hold(now, chat, &|id| title(id, cx)).map(|hold| {
-        HoldCard {
-            id: name.into(),
-            hold: Rc::new(hold),
-            own: chat.to_owned().into(),
-        }
-        .into_any_element()
-    });
-    let items = active(now, chat);
-    let under_way = (!items.is_empty()).then(|| {
-        ActiveCard {
-            id: name.into(),
-            items: Rc::new(items),
-        }
-        .into_any_element()
-    });
-    [hold, under_way].into_iter().flatten().collect()
+    let hold = hold(now, chat, &|id| title(id, cx));
+    let (name, own) = (SharedString::from(name), SharedString::from(chat.to_owned()));
+    let mut drawn: Vec<gpui_kit::AnyElement> = active(now, chat)
+        .iter()
+        .map(|item| holds(&format!("{name}/{}", item.id).into(), item, cx).into_any_element())
+        .collect();
+    drawn.extend(hold.map(|hold| waits(&name, &hold, &own, cx).into_any_element()));
+    drawn
 }
 
 /// The call of a running reply whose row the first of `pieces` takes the place of, where one does:

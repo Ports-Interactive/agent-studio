@@ -12,12 +12,11 @@
 //! otherwise calls `changed`.
 mod ahead;
 mod answer;
-mod banners;
-mod bubble;
 pub mod column;
-mod days;
+pub mod days;
 mod find;
 mod folders;
+mod head;
 mod instructions;
 mod list;
 #[cfg(test)]
@@ -26,28 +25,25 @@ mod message;
 mod notes;
 mod page;
 pub mod parts;
-mod pulse;
-mod quiet;
-mod readable;
 mod recall;
-mod reply;
 mod seen_end;
 mod start;
 mod started;
-mod stopped;
+pub mod story;
+mod strip;
 mod structured;
 mod switches;
 #[cfg(test)]
 mod tests;
-mod toolbar;
 
+pub use answer::placed;
+pub use story::agent_work;
 #[cfg(test)]
 pub use find::held as search_held;
 pub use find::{Find, FindNext, FindPrevious, open as open_find};
 pub use folders::{FolderAsk, ask_for_folder, choose_place, computer_choice};
 pub use instructions::show as show_instructions;
 pub use list::{beside, follow};
-pub use message::collapsed;
 pub use notes::open_chat;
 pub use page::{Card, ChatPage};
 
@@ -56,9 +52,15 @@ use crate::{
     text::{Blocks, Passage, Said},
     ui::made_of,
 };
-use gpui_kit::{AnyElement, App, Entity, IntoElement as _, SharedString, Window, div};
+use gpui_kit::{
+    AnyElement, App, BorrowAppContext as _, Entity, Global, IntoElement as _, ParentElement as _, SharedString, Styled as _,
+    Window, div, px,
+};
 use recall::Recalls;
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, OnceCell},
+    rc::Rc,
+};
 
 /// Draws something afresh with every frame.
 pub type Draw = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -77,6 +79,12 @@ enum Says {
     Blocks(Blocks),
 }
 
+/// What a piece stands within: a number for it, worked out as it is first asked for.
+struct Stands {
+    of: Box<dyn Fn() -> u64>,
+    known: OnceCell<u64>,
+}
+
 /// One piece of the chat's column.
 #[derive(Clone)]
 pub struct Piece {
@@ -88,11 +96,37 @@ pub struct Piece {
     /// Which of all the pieces ever made it is: one made again captures what it is drawn from anew,
     /// of which its version need not tell all (`told_whole`).
     made: u64,
+    /// Words of an answer, which stand together with those before and after them.
+    words: bool,
+    /// What it stands within, worked out once it is drawn, and by which it is drawn again too.
+    stands: Option<Rc<Stands>>,
     /// The room it asks for above and below (`margins`).
     margins: [f32; 2],
     /// How far below itself it may draw (`reaches`).
     reach: f32,
     says: Option<Says>,
+    /// The message whose pointed reader sees more of it (`shows_more`).
+    points: Option<SharedString>,
+}
+
+/// The message the pointer rests on, of the chat the window shows.
+#[derive(Default)]
+struct Pointed(Option<SharedString>);
+
+impl Global for Pointed {}
+
+/// Whether the pointer rests on the message `id`, on any of its pieces.
+fn is_pointed(id: &str, cx: &App) -> bool {
+    let pointed = cx.try_global::<Pointed>();
+    pointed.is_some_and(|own| own.0.as_deref() == Some(id))
+}
+
+/// The pointer rests on the message `id` now, or on none: whether that is another than before.
+fn point_at(id: Option<SharedString>, cx: &mut App) -> bool {
+    let pointed = cx.default_global::<Pointed>();
+    let moved = pointed.0 != id;
+    pointed.0 = id;
+    moved
 }
 
 impl Piece {
@@ -104,13 +138,22 @@ impl Piece {
         thread_local!(static MADE: Cell<u64> = const { Cell::new(0) });
         Self {
             made: MADE.replace(MADE.get() + 1),
+            stands: None,
+            words: false,
             key: key.into(),
             version,
             draw: Rc::new(draw),
             margins: [0.; 2],
             reach: 0.,
             says: None,
+            points: None,
         }
+    }
+
+    /// It shows more while the pointer rests on the message `id`, whichever of its pieces that is on.
+    fn shows_more(mut self, id: SharedString) -> Self {
+        self.points = Some(id);
+        self
     }
 
     /// What it shows as text that can be chosen, one for each element that draws some, in the order
@@ -121,11 +164,19 @@ impl Piece {
         self
     }
 
+    /// A number for all it is drawn from beside entities.
+    fn made(&self) -> u64 {
+        match &self.stands {
+            Some(stands) => made_of((self.made, *stands.known.get_or_init(&stands.of))),
+            None => self.made,
+        }
+    }
+
     /// What stands for the pieces of `blocks` where a message is only gone through.
     fn passing(blocks: Blocks) -> Self {
         let mut piece = Self::new(blocks.name().clone(), 0, |_, _| div().into_any_element());
         piece.says = Some(Says::Blocks(blocks));
-        piece
+        piece.words()
     }
 
     /// What it says, unless that is nothing.
@@ -139,6 +190,12 @@ impl Piece {
         }
     }
 
+    /// It is words of an answer.
+    fn words(mut self) -> Self {
+        self.words = true;
+        self
+    }
+
     /// Its key and its version tell all that it is drawn from beside entities, so that one made again
     /// stays as it was drawn while they are the same: the blocks of an answer that goes on being
     /// written, of which each word changes the last alone.
@@ -147,11 +204,40 @@ impl Piece {
         self
     }
 
+    /// It as `draw` draws it, in all else what it was.
+    pub fn drawn_by(self, draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) -> Self {
+        let made = Self::new(self.key.clone(), self.version, draw);
+        Self {
+            made: made.made,
+            draw: made.draw,
+            ..self
+        }
+    }
+
     /// The room it asks for above and below itself, as a block's margins in CSS: between two pieces of
     /// a reply the larger of the two that meet counts, and not their sum.
     pub fn margins(mut self, above: f32, below: f32) -> Self {
         self.margins = [above, below];
         self
+    }
+
+    /// The room it asks for around itself, of which the pieces beside it share nothing: `above` and
+    /// `below` in place of the first of its margins and the last.
+    pub fn inset(self, above: f32, below: f32) -> Self {
+        let [over, under] = self.margins;
+        let draw = self.draw.clone();
+        let margins = [
+            if above > 0. { 0. } else { over },
+            if below > 0. { 0. } else { under },
+        ];
+        let version = made_of((self.version, above.to_bits(), below.to_bits()));
+        let mut piece = self.drawn_by(move |window, cx| {
+            let drawn = draw(window, cx);
+            let room = div().w_full().pt(px(above)).pb(px(below));
+            room.child(drawn).into_any_element()
+        });
+        (piece.margins, piece.version) = (margins, version);
+        piece
     }
 
     /// It may draw as far as `below` under itself, beside what follows, and is drawn for as long as that
@@ -224,4 +310,17 @@ pub fn open_connections(connection: Option<SharedString>, cx: &mut App) {
         nav.highlighted = connection;
         nav.go(Place::Connections, cx);
     });
+}
+
+/// Shows the entry of the reply `of` that began last before `at`, in milliseconds into it.
+fn go_to_moment(of: &Of, at: u64, cx: &mut App) {
+    let list = page::shown(cx).and_then(|page| page.read(cx).messages.clone());
+    if let Some(list) = list {
+        list.update(cx, |list, cx| list.go_to_moment(of, at, cx));
+    }
+}
+
+/// The chip of the pull request of the chat `row`, in its head.
+fn pulls(_: &crate::model::Row, _: &mut App) -> Option<crate::kit::El> {
+    None
 }

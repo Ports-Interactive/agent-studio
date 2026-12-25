@@ -119,8 +119,9 @@ fn stops_of(of: &Of, set: &Set, cx: &App) -> Vec<Stop> {
 }
 
 impl Among {
-    /// Every place it steps to, in order.
-    fn stops(&self, cx: &mut App) -> Vec<Stop> {
+    /// Every place it steps to, in order: what folded away with the work of its reply is none, but
+    /// where `all` are asked for.
+    fn stops(&self, all: bool, cx: &mut App) -> Vec<Stop> {
         let of = match self {
             Self::Chat(of) => of,
             Self::These(images) => {
@@ -143,7 +144,9 @@ impl Among {
                 ..of.clone()
             };
             for set in sets(&of, cx) {
-                stops.extend(stops_of(&of, &set, cx));
+                if all || set.is_in_sight(&of, cx) {
+                    stops.extend(stops_of(&of, &set, cx));
+                }
             }
         }
         stops
@@ -175,13 +178,20 @@ pub struct FileViewer {
     hears: Vec<Subscription>,
 }
 
-/// Opens the file `key` of a chat's large: `of` is any of its messages.
+/// Opens the file `key` of a chat's large: `of` is any of its messages. One that folded away with the
+/// work of its reply opens alone.
 pub fn open(of: &Of, key: &SharedString, cx: &mut App) {
     let among = Among::Chat(of.clone());
-    let stops = among.stops(cx);
-    let at = stops.iter().position(|stop| stop.key == *key);
-    if let Some(at) = at {
-        show(among, stops, at, cx);
+    let own = |stops: Vec<Stop>| {
+        let at = stops.iter().position(|stop| stop.key == *key)?;
+        Some((stops, at))
+    };
+    if let Some((stops, at)) = own(among.stops(false, cx)) {
+        return show(among, stops, at, cx);
+    }
+    let folded = own(among.stops(true, cx)).map(|(mut stops, at)| vec![stops.swap_remove(at)]);
+    if let Some(alone) = folded {
+        show(among, alone, 0, cx);
     }
 }
 
@@ -208,7 +218,7 @@ pub fn open_place(of: &Of, group: &str, place: usize, cx: &mut App) {
 /// Opens the image `at` of `images` large, which are stepped through alone.
 pub fn open_these(images: Vec<Pictured>, at: usize, cx: &mut App) {
     let among = Among::These(Rc::new(images));
-    let stops = among.stops(cx);
+    let stops = among.stops(false, cx);
     show(among, stops, at, cx);
 }
 
@@ -273,12 +283,19 @@ impl FileViewer {
     }
 
     /// The chat changed, as when a reply shows another file: a picture stays on show until the reader
-    /// closes it, and any other file goes with its card.
+    /// closes it, and any other file for as long as the chat has it, though it folds away with the work
+    /// of its reply.
     fn follow(&mut self, cx: &mut Context<Self>) {
-        self.stops = self.among.stops(cx);
+        self.stops = self.among.stops(false, cx);
         match self.at() {
             Some(at) => self.shown = self.stops[at].clone(),
-            None if self.picture.is_none() => cx.defer(close),
+            None if self.picture.is_none() => {
+                let mut all = self.among.stops(true, cx).into_iter();
+                match all.find(|stop| stop.key == self.shown.key) {
+                    Some(folded) => self.shown = folded,
+                    None => cx.defer(close),
+                }
+            }
             None => {}
         }
         cx.notify();

@@ -5,6 +5,8 @@
 //! program of its own rather than an example, which would draw at every change as GPUI's tests do,
 //! and not as the app does.
 #[cfg(windows)]
+mod carried;
+#[cfg(windows)]
 mod checks;
 #[cfg(windows)]
 mod files;

@@ -10,6 +10,7 @@
 //! compaction.
 mod above;
 mod area;
+mod asked;
 mod assist;
 mod balance;
 mod commands;
@@ -188,9 +189,17 @@ pub fn toggle_plan(cx: &mut App) -> bool {
 
 /// Writes a letter that was typed elsewhere at the end of what the message box of the chat shown
 /// holds, and has the keyboard there from then on. Answers whether there is one.
-pub fn write_on(letter: &str, _: &mut Window, cx: &mut App) -> bool {
+pub fn write_on(letter: &str, window: &mut Window, cx: &mut App) -> bool {
     if view::shown(cx).composer.is_none() {
         return false;
+    }
+    let composer = view::shown(cx).composer.clone();
+    let composer = composer.and_then(|(_, composer)| composer.upgrade());
+    let presses = |composer: gpui_kit::Entity<Composer>| {
+        composer.update(cx, |composer, cx| composer.presses_option(letter, window, cx))
+    };
+    if composer.is_some_and(presses) {
+        return true;
     }
     let letter = letter.to_owned();
     with_shown(
@@ -233,7 +242,7 @@ pub fn pick_run(id: &SharedString, press: &Press, window: &mut Window, cx: &mut 
     engine::open(engine::Target::Run(id.clone()), at, window, cx);
 }
 
-pub use engine::{beside, faces};
+pub use engine::{beside, faces, pick_model};
 
 /// Opens the menu of who answers the chat the window shows.
 pub fn pick_account(cx: &mut App) {

@@ -7,28 +7,19 @@
 //! opened lies outside them (opened.rs). The chat asks for a message's pieces again once
 //! `Message::changes` or `generation` moved.
 pub mod action;
-mod body;
+mod agent;
 pub mod changes;
 pub mod command;
 pub mod compaction;
-mod diff;
-mod entries;
-mod folding;
 mod footer;
 mod kept;
-mod lane;
+pub mod lane;
 mod links;
 mod marks;
-#[cfg(test)]
-mod measures;
-mod moves;
 mod opened;
 pub mod outcome;
-mod outputs;
-mod pieces;
+pub mod outputs;
 pub mod plan;
-mod result;
-mod rows;
 pub mod subagents;
 pub mod tally;
 #[cfg(test)]
@@ -37,18 +28,19 @@ pub mod timeline;
 pub mod times;
 pub mod visual;
 
+pub use agent::agent_part;
 pub use changes::{Edited, edited};
-pub use footer::{compaction_row, footer, lists_whole_chat};
-pub use kept::{gone_through, let_go};
+pub use footer::{Aside, agents, asides, edited_by};
+pub use kept::{gone_through, let_go, work as worked_out};
 pub use marks::drawing;
 #[cfg(test)]
 pub use opened::open_everything;
 pub use opened::{arrived, generation, opened};
-pub use pieces::{conversation, pieces, pieces_of, version};
+pub use links::{failing, open as open_link};
 
 use crate::{
     chat::Of,
-    model::{ActivityStatus, Block, HasModel, Tool, background::RunKind},
+    model::{ActivityStatus, Block, HasModel, Tool, background::RunKind, limits::limit_of},
 };
 use gpui_kit::{App, SharedString};
 use timeline::Timeline;
@@ -59,6 +51,26 @@ pub fn timeline_of<R>(of: &Of, cx: &mut App, read: impl FnOnce(&Timeline) -> R) 
     let work = kept::work(of, cx)?;
     let work = work.borrow();
     Some(read(&work.timeline))
+}
+
+/// Whether what stands in the block `at` of the work of the message `of` is about shows there: the work
+/// of a reply that runs does, and that of one that ended or told its user what came of it while its
+/// Work history is open.
+pub fn in_sight(of: &Of, at: usize, cx: &mut App) -> bool {
+    let part = timeline_of(of, cx, |timeline| {
+        let (part, _) = timeline.place_of(at)?;
+        let part = timeline.parts.get(part)?;
+        Some((part.key.clone(), part.told.is_some()))
+    });
+    let (Some((part, told)), Some(message)) = (part.flatten(), of.read(cx)) else {
+        return false;
+    };
+    if message.is_running() && !told {
+        return true;
+    }
+    let limited = limit_of(message).is_some();
+    let place = format!("{part}/history");
+    opened::left(&of.message, &place, "history", cx).unwrap_or(limited)
 }
 
 /// What a call that runs does now, in a few words (`liveAction` in src/lib/activity-groups.ts): its

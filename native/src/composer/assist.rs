@@ -350,6 +350,14 @@ impl Assist {
         }
     }
 
+    /// Whether `text` begins with a command that is offered.
+    pub fn names_command(&self, text: &str) -> bool {
+        let token = commands::token(text);
+        token.is_some_and(|token| {
+            self.commands().iter().any(|own| own.name.strip_prefix('/') == Some(token))
+        })
+    }
+
     fn commands(&self) -> Vec<Command> {
         let seen = &self.seen;
         let given = self.given.as_deref().filter(|_| seen.available);

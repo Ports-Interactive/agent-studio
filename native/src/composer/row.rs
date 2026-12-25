@@ -111,7 +111,9 @@ impl Composer {
     /// after it. What is sent to a reply in Persistent mode reaches it either way.
     fn steer_button(&self, cx: &mut Context<Self>) -> Option<El> {
         let running = self.standing.as_ref()?.running.as_ref()?;
-        if running.persistent || !self.has_content() && !self.is_steering() {
+        let writes = self.has_content() || self.is_steering();
+        // What is written answers a reply that waits for its user.
+        if running.persistent || !writes || self.answers(cx) {
             return None;
         }
         let steering = self.is_steering();
@@ -155,6 +157,9 @@ impl Composer {
             let usable = self.can_send(cx) && self.has_content() && !waits;
             return ("Send", "Send", usable);
         };
+        if !running.stopping && self.answers(cx) {
+            return ("Send", "Send", !self.is_answering());
+        }
         if self.stops_reply() {
             return match running.stopping {
                 true => ("Stop", "Stops…", false),

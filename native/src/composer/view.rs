@@ -3,6 +3,7 @@
 //! is in area.rs, above.rs, row.rs, engine/, offers.rs and limits.rs, what changes the text in
 //! writing.rs, and what sending does in sending.rs.
 use super::{
+    asked::{Answering, Asks},
     assist::Assist,
     balance::{self, Balance},
     drafts::{
@@ -92,6 +93,9 @@ pub struct Composer {
     pub(super) takes_back: Option<QueuedMessage>,
     /// The queued message that is on its way to the running reply.
     pub(super) steering_queued: Option<SharedString>,
+    /// What its running reply waits for, and the words that go as an answer to that.
+    pub(super) asks: Option<Asks>,
+    pub(super) answering: Option<Answering>,
 }
 
 /// The composer the window shows, for what the rest of the window asks of it.
@@ -229,6 +233,8 @@ impl Composer {
             offered: ScrollHandle::new(),
             takes_back: None,
             steering_queued: None,
+            asks: None,
+            answering: None,
         };
         composer.follow(window, cx);
         composer
@@ -314,7 +320,9 @@ impl Composer {
     /// Its chat says something new many times a second while a reply runs, and the box is drawn again
     /// only for what of it shows here.
     fn read_chat(&mut self, cx: &mut Context<Self>) {
-        let chat = self.chat.as_ref().map(|chat| chat.read(cx));
+        let chat = self.chat.clone();
+        self.read_asked(chat.as_ref(), cx);
+        let chat = chat.as_ref().map(|chat| chat.read(cx));
         let goal = chat.and_then(|chat| standing::goal(chat)).cloned();
         let of = self.standing.as_ref();
         let of = of.and_then(|own| Some((own.chat.clone()?, own.settings.clone())));

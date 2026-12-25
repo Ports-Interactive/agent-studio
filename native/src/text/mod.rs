@@ -43,7 +43,7 @@ mod unit;
 pub use answer::{Segment, TextBlock, segments};
 pub use breaks::line_breaks;
 pub use choosing::{Piece, Region, copy, piece, region};
-pub use document::{Marker, MarkerKind, Passing, let_go};
+pub use document::{Marker, MarkerKind, Passing, let_go, markers_in};
 pub use found::{Ends, Found, Hit, InRegion, ends, lies};
 pub use plain::{Selectable, selectable};
 pub use said::{Blocks, Passage, Said};
@@ -89,6 +89,7 @@ enum Tone {
     Answer,
     Comment,
     Reasoning,
+    Card,
 }
 
 /// `source`, Markdown, as a reply's answer shows it (`.prose`). It takes the width it is given.
@@ -98,6 +99,8 @@ pub struct Markdown {
     source: SharedString,
     /// One block of a text it draws instead.
     block: Option<TextBlock>,
+    /// Whether nothing falls together with that above and below its text (`apart`).
+    apart: [bool; 2],
     tone: Tone,
     artifacts: Artifacts,
     inert: bool,
@@ -109,6 +112,7 @@ pub fn markdown(id: impl Into<ElementId>, source: impl Into<SharedString>) -> Ma
         id: id.into(),
         source: source.into(),
         block: None,
+        apart: [false; 2],
         tone: Tone::default(),
         artifacts: Artifacts::default(),
         inert: false,
@@ -129,9 +133,22 @@ impl Markdown {
         self
     }
 
+    /// As the words of a card, in the interface's letters, whose headings are as large as they are.
+    pub fn card(mut self) -> Self {
+        self.tone = Tone::Card;
+        self
+    }
+
     /// Shows the artifacts it holds as cards, or, by default, as code.
     pub fn artifacts(mut self, artifacts: Artifacts) -> Self {
         self.artifacts = artifacts;
+        self
+    }
+
+    /// Keeps the margin that the block a text begins with has within, as of a list's item, `above` it,
+    /// and that of the one it ends with `below`: there is no larger one there to fall together with.
+    pub fn apart(mut self, above: bool, below: bool) -> Self {
+        self.apart = [above, below];
         self
     }
 
@@ -167,7 +184,7 @@ impl Tone {
     fn color(self, look: &Tokens) -> Hsla {
         match self {
             Self::Answer => look.text_prose,
-            Self::Comment => look.text_secondary,
+            Self::Comment | Self::Card => look.text_secondary,
             Self::Reasoning => look.text_muted,
         }
     }
@@ -175,7 +192,8 @@ impl Tone {
     fn size(self, look: &Tokens) -> Pixels {
         match self {
             Self::Reasoning => look.chat_px(13.),
-            _ => look.chat_size,
+            Self::Card => look.text_base,
+            Self::Answer | Self::Comment => look.chat_size,
         }
     }
 }
@@ -234,7 +252,10 @@ impl RenderOnce for Markdown {
             notes: Told(cx.new(|_| layout::Notes::new())),
             reads: None,
         });
-        let sheet = Sheet::new(&look, self.tone.size(&look));
+        let sheet = match self.tone {
+            Tone::Card => Sheet::of_card(&look),
+            tone => Sheet::new(&look, tone.size(&look)),
+        };
         let (above, below) = match &self.block {
             Some(block) => {
                 let own = &block.parts[block.number];
@@ -245,11 +266,16 @@ impl RenderOnce for Markdown {
                 let (above, below) =
                     page::around(&block.parts, &(block.number..block.number + 1), &sheet);
                 // The margin of what a text begins or ends with, as of a list's item, falls together
-                // with the larger room a chat keeps around the text.
+                // with the larger room a chat keeps around the text, but for one that stands apart.
                 let is_last = block.number + 1 == block.parts.len();
+                let [over, under] = self.apart;
                 (
-                    if block.is_first() { Unit::ZERO } else { above },
-                    if is_last { Unit::ZERO } else { below },
+                    if block.is_first() && !over {
+                        Unit::ZERO
+                    } else {
+                        above
+                    },
+                    if is_last && !under { Unit::ZERO } else { below },
                 )
             }
             None => {

@@ -250,7 +250,7 @@ impl Messages for Says {
         if let Some(text) = about.task.clone() {
             pieces.push(self.piece("task", 0., text.len() as u64, move |cx| task(&text, cx)));
         }
-        let work = work::conversation(&self.of, &self.agent, cx);
+        let work = crate::chat::agent_work(&self.of, &self.agent, cx);
         let divided = !work.is_empty();
         if divided && !pieces.is_empty() {
             pieces.push(self.piece("gap", GAP, 0, |_| div().into_any_element()));

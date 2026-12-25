@@ -6,8 +6,10 @@
 //! window, whose workflow engine answers it through `answer_workflow_call`, as an answered
 //! question reaches its run. The tools an agent starts other chats with (`chat_calls`) take the
 //! same way, and so does a `chat_message` for a chat that is not replying, which the reservations'
-//! broker cannot hand it (`Session::for_idle_chat`).
+//! broker cannot hand it (`Session::for_idle_chat`), and the one that reads where time went
+//! (`time_report`), which the app alone answers.
 use super::chat_calls;
+use crate::time_report::tool as time_report;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -47,7 +49,10 @@ pub const DYNAMIC: [&str; 13] = [
     "dynamic_complete",
 ];
 pub fn known(name: &str) -> bool {
-    GENERAL.contains(&name) || DYNAMIC.contains(&name) || chat_calls::NAMES.contains(&name)
+    GENERAL.contains(&name)
+        || DYNAMIC.contains(&name)
+        || chat_calls::NAMES.contains(&name)
+        || name == time_report::NAME
 }
 /// A call that answers only once what it waits for has ended, which the window holds: a
 /// workflow_status with wait for its run, a chat_wait for chats its agent started.
@@ -175,6 +180,7 @@ pub fn tools(enabled: bool, orchestrator: bool) -> Vec<Value> {
             "folder":{"type":"object","description":"The project's folder: computer (id or name) and its absolute path.","properties":{"computer":{"type":"string"},"path":{"type":"string"}},"required":["path"],"additionalProperties":false},
             "orchestrator":agent_choice()
         }), &["goal"]),
+        time_report::definition(),
     ];
     if orchestrator {
         list.extend([
@@ -466,7 +472,9 @@ impl Session {
     }
     fn allowed(&self, name: &str) -> bool {
         let orchestrates = self.context.as_ref().is_some_and(|c| c.mission.is_some());
-        GENERAL.contains(&name) || (DYNAMIC.contains(&name) == orchestrates)
+        GENERAL.contains(&name)
+            || name == time_report::NAME
+            || (DYNAMIC.contains(&name) == orchestrates)
     }
     /// Whether a `chat_message` names a chat that is not replying on this computer: the window
     /// hands it to one its agent started, as that chat's next message, and refuses any other.
@@ -755,13 +763,15 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         // A chat starts other chats itself; an orchestrator starts its agents as its workflow's.
+        // Both read where time went.
+        let general = [&GENERAL[..], &[time_report::NAME]].concat();
         assert_eq!(
             names(tools(true, false)),
-            [&GENERAL[..], &chat_calls::NAMES[..]].concat()
+            [&general[..], &chat_calls::NAMES[..]].concat()
         );
         assert_eq!(
             names(tools(true, true)),
-            [&GENERAL[..], &DYNAMIC[..]].concat()
+            [&general[..], &DYNAMIC[..]].concat()
         );
         let save = tools(true, false)[2]["description"]
             .as_str()

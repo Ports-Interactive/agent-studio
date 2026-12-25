@@ -62,7 +62,7 @@ async fn the_window_opens_once_other_chats_commands_finish() {
         Some(5.0),
     );
     assert!(
-        text.starts_with("Reserved: from now on other chats' commands and MCP tool calls wait"),
+        text.starts_with("Reserved: from now on other chats' builds, tests, games, long commands and MCP tool calls wait, and every new command but light ones"),
         "{text}"
     );
     assert!(
@@ -415,6 +415,7 @@ fn held_time_goes_to_what_kept_the_window_closed() {
         until: Some(at(until)),
     };
     let reservation = Reservation {
+        agent: None,
         id: "pc-1".into(),
         conversation: "bench".into(),
         run_id: "run".into(),
@@ -982,7 +983,7 @@ fn reading(
     }
 }
 /// Eight cores, one build at a time, and room for it.
-fn eight_cores() -> Option<machine::Reading> {
+pub(super) fn eight_cores() -> Option<machine::Reading> {
     Some(reading(Instant::now(), 0, 8, 32 << 30, vec![]))
 }
 /// Thirty-two cores with little memory left.
@@ -1271,6 +1272,8 @@ async fn idle_work_never_keeps_a_window_closed_and_stays_out_of_its_measurement(
     let now = Instant::now();
     let earlier = now.checked_sub(Duration::from_secs(12)).unwrap_or(now);
     read_work(&broker, "x", 0.0, earlier, now);
+    // As long as it has run.
+    broker.lock().began.clear();
     let status = broker.status("bench", None);
     assert!(
         status.contains("`npm run dev` (idle, so a reservation's window does not wait for it)"),
@@ -1615,6 +1618,959 @@ async fn the_holder_hears_what_its_closed_window_waits_for_and_may_wait_again() 
     assert!(quiet_wait.is_err(), "{quiet_wait:?}");
 }
 
+/// What Claude Code prints of one message of `parent`'s agent (the chat's own without one) that
+/// asks for `pc_wait` and then runs `command` as call `id`, which it holds back until the wait
+/// ends: the command's record, then the same once the wait ended.
+fn queued_behind_a_wait(
+    parent: Option<&str>,
+    id: &str,
+    command: &str,
+) -> (ToolActivity, ToolActivity) {
+    let mut decoder = ToolDecoder::default();
+    if parent.is_none() {
+        // A sub-agent's messages come whole, with no line for their beginning.
+        decoder.decode("claude", &json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"msg"}}}));
+    }
+    let mut call = |id: &str, name: &str, input: Value| {
+        decoder.decode("claude", &json!({"type":"assistant","parent_tool_use_id":parent,"message":{"id":"msg","content":[{"type":"tool_use","id":id,"name":name,"input":input}]}}))
+    };
+    call("wait", "mcp__agent_studio__pc_wait", json!({}));
+    let queued = call(id, "Bash", json!({"command":command}));
+    let released = decoder.decode("claude", &json!({"type":"user","parent_tool_use_id":parent,"message":{"content":[{"type":"tool_result","tool_use_id":"wait","content":"A build slot is free."}]}}));
+    let of = |records: Vec<ToolActivity>| {
+        let id = format!("claude:{id}");
+        records.into_iter().rfind(|tool| tool.id == id).unwrap()
+    };
+    let (queued, released) = (of(queued), of(released));
+    assert!(queued.waiting && !released.waiting);
+    assert_eq!(
+        (queued.status.as_str(), released.status.as_str()),
+        ("running", "running")
+    );
+    (queued, released)
+}
+
+/// Found on 2026-12-22: agents sent `pc_wait` and their build in one message, and Claude Code,
+/// which runs a message's calls in order, reported the build at once. It counted as running, so it
+/// held the slot its own wait waited for, and no build of this computer started for two hours.
+#[tokio::test]
+async fn a_build_queued_behind_its_own_wait_takes_no_slot() {
+    for parent in [None, Some("launch")] {
+        let broker = broker_with(vec![], None);
+        broker.read_with(eight_cores);
+        broker.run_started("run-ui", "ui");
+        let (build, built) = command("build", "cargo build --release");
+        broker.tool("run-ui", &build);
+        broker.run_started("run-art", "art");
+        assert!(broker
+            .gate("art", "cargo test", Some("claude:first"), "pc_wait")
+            .is_some());
+        let (queued, released) = queued_behind_a_wait(parent, "again", "cargo test");
+        broker.tool("run-art", &queued);
+        let works = broker.snapshot().works;
+        assert_eq!(works.len(), 1, "only the build that runs is under way");
+        let waiting = {
+            let broker = broker.clone();
+            tokio::spawn(async move { broker.wait("art", &CancellationToken::new(), &quiet).await })
+        };
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert!(!waiting.is_finished());
+        broker.tool("run-ui", &built);
+        let free = tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("the slot comes though the build is queued")
+            .unwrap()
+            .unwrap();
+        assert!(free.starts_with("A build slot is free"), "{free}");
+        // Then it begins, and takes the slot kept for it.
+        broker.tool("run-art", &released);
+        assert!(broker
+            .gate("art", "cargo test", Some("claude:again"), "pc_wait")
+            .is_none());
+        assert_eq!(broker.snapshot().works[0].conversation_id, "art");
+    }
+}
+
+/// The same evening a commit queued behind its chat's `pc_wait` kept a measurement's window closed
+/// for 31 minutes, while that wait waited for the measurement to end and 18 chats with it.
+#[tokio::test]
+async fn a_command_queued_behind_its_own_wait_keeps_no_window_closed() {
+    let broker = broker_with(vec![], None);
+    broker.run_started("run-ui", "ui");
+    let (build, built) = command("build", "cargo build --release");
+    broker.tool("run-ui", &build);
+    broker.reserve("run-bench", "bench", "Frame timing", None);
+    assert!(broker
+        .gate("ui", "npm test", Some("claude:first"), "pc_wait")
+        .is_some());
+    let (queued, _) = queued_behind_a_wait(None, "again", "npm test");
+    broker.tool("run-ui", &queued);
+    broker.tool("run-ui", &built);
+    let first = &broker.snapshot().reservations[0];
+    assert_eq!(first.phase, "open", "waits for {:?}", first.waiting_for);
+}
+
+/// `agent`, a sub-agent of `chat`.
+fn sub<'a>(chat: &'a str, agent: &'a str) -> Asker<'a> {
+    Asker {
+        chat,
+        agent: Some(agent),
+    }
+}
+/// Asks the gate to start `command` for `asker`, as its call `call`.
+fn asks(broker: &Broker, asker: Asker, command: &str, call: &str) -> Option<Refusal> {
+    broker.start(&Start {
+        asker,
+        command,
+        folders: &[],
+        call: Some(call),
+        wait: "pc_wait",
+        brief: false,
+    })
+}
+
+/// A chat's sub-agents shared one place in line until 2026-12-24: a slot that came told them all,
+/// and in a month one in five was refused again after its wait had said that a slot was free.
+#[tokio::test]
+async fn each_agent_of_a_chat_waits_in_a_place_of_its_own_and_a_slot_wakes_one() {
+    let broker = broker_with(vec![], None);
+    broker.read_with(eight_cores);
+    broker.run_started("run-ui", "ui");
+    let (build, built) = command("build", "cargo build --release");
+    broker.tool("run-ui", &build);
+    broker.run_started("run-art", "art");
+    let (one, two) = (sub("art", "one"), sub("art", "two"));
+    let first = asks(&broker, one, "cargo test", "claude:1").unwrap();
+    let second = asks(&broker, two, "cargo check", "claude:2").unwrap();
+    let own = asks(&broker, "art".into(), "cargo clippy", "claude:3").unwrap();
+    assert!(
+        own.reason.contains("2 builds wait their turns before it"),
+        "{}",
+        own.reason
+    );
+    let places = [first.place, second.place, own.place];
+    assert!(places.iter().all(Option::is_some) && places[0] != places[1]);
+    // One that asks again keeps its place, ahead of the others.
+    let again = asks(&broker, one, "cargo test", "claude:4").unwrap();
+    assert_eq!(again.place, first.place);
+    let line: Vec<String> = broker
+        .snapshot()
+        .slots
+        .iter()
+        .map(|s| s.label.clone())
+        .collect();
+    assert_eq!(line, ["`cargo test`", "`cargo check`", "`cargo clippy`"]);
+    let ids: HashSet<String> = broker.snapshot().slots.into_iter().map(|s| s.id).collect();
+    assert_eq!(ids.len(), 3);
+    // The slot that comes ends the wait of the first in line alone.
+    let waits = |agent: Option<&'static str>| {
+        let broker = broker.clone();
+        tokio::spawn(async move {
+            let asker = Asker { chat: "art", agent };
+            broker.wait(asker, &CancellationToken::new(), &quiet).await
+        })
+    };
+    let (first, second, own) = (waits(Some("one")), waits(Some("two")), waits(None));
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    broker.tool("run-ui", &built);
+    let free = tokio::time::timeout(Duration::from_secs(5), first).await;
+    let free = free.unwrap().unwrap().unwrap();
+    assert!(
+        free.starts_with("A build slot is free for you after"),
+        "{free}"
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!second.is_finished() && !own.is_finished());
+    // It is that agent's own: another's build does not take it.
+    assert!(asks(&broker, two, "cargo check", "claude:5").is_some());
+    assert!(asks(&broker, one, "cargo test", "claude:6").is_none());
+    assert_eq!(broker.snapshot().slots.len(), 2);
+    second.abort();
+    own.abort();
+}
+
+#[tokio::test]
+async fn a_sub_agent_s_build_waits_for_no_turn_its_chat_is_in_line_for() {
+    let broker = broker_with(vec![], None);
+    broker.read_with(eight_cores);
+    broker.run_started("run-ui", "ui");
+    broker.run_started("run-art", "art");
+    let (build, built) = command("build", "cargo build --release");
+    broker.tool("run-ui", &build);
+    for (run, chat) in [("run-ui", "ui"), ("run-art", "art")] {
+        broker.take_turn(run, chat, "main", "the landing of my/game", true, "Push");
+    }
+    assert!(asks(&broker, sub("art", "one"), "cargo test", "claude:1").is_some());
+    let waits = |agent: Option<&'static str>| {
+        let broker = broker.clone();
+        tokio::spawn(async move {
+            let asker = Asker { chat: "art", agent };
+            broker.wait(asker, &CancellationToken::new(), &quiet).await
+        })
+    };
+    let (own, its) = (waits(None), waits(Some("one")));
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    broker.tool("run-ui", &built);
+    let free = tokio::time::timeout(Duration::from_secs(5), its).await;
+    let free = free.unwrap().unwrap().unwrap();
+    assert!(free.starts_with("A build slot is free for you"), "{free}");
+    assert!(!own.is_finished(), "its chat's turn has not come");
+    own.abort();
+}
+
+#[tokio::test]
+async fn a_sub_agent_hears_of_the_slot_kept_for_it_and_its_chat_s_own_agent_does_not() {
+    let broker = broker_with(vec![], None);
+    broker.read_with(eight_cores);
+    broker.run_started("run-ui", "ui");
+    let (build, built) = command("build", "cargo build --release");
+    broker.tool("run-ui", &build);
+    broker.run_started("run-art", "art");
+    let one = sub("art", "one");
+    assert!(asks(&broker, one, "cargo test", "claude:1").is_some());
+    broker
+        .message("ui", "art", "How far are you?", false)
+        .unwrap();
+    broker.tool("run-ui", &built);
+    let kept = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(news) = broker.deliver(one) {
+                break news;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    let kept = kept.await.unwrap();
+    assert!(
+        kept.starts_with("Agent Studio: A build slot is free for you: run your build now."),
+        "{kept}"
+    );
+    // What another chat wrote is for the chat's own agent, which hears of no slot of its own.
+    assert!(!kept.contains("How far are you?"), "{kept}");
+    let own = broker.deliver("art").unwrap();
+    assert!(
+        own.contains("How far are you?") && !own.contains("slot"),
+        "{own}"
+    );
+}
+
+#[tokio::test]
+async fn the_work_of_each_agent_holds_its_own_memory_and_only_a_lone_one_teaches_its_kind() {
+    let folder = tempfile::tempdir().unwrap();
+    let history = folder.path().join("reservations").join("history.jsonl");
+    let broker = broker_with(vec![], Some(history));
+    broker.read_with(roomy);
+    let kinds = ["cargo test", "cargo check"].map(|c| format!("{c} in github.com/me/game"));
+    for (kind, took) in kinds.iter().zip([4u64 << 30, 2 << 30]) {
+        broker.lock().peaks.insert(kind.clone(), vec![took]);
+    }
+    let granting = |bytes: u64, kind: &str| Granting {
+        weight: builds::Weight::Build,
+        bytes,
+        waited: Duration::ZERO,
+        signature: Some(kind.into()),
+        base: Some(1 << 30),
+    };
+    let (one, two) = (sub("art", "one"), sub("art", "two"));
+    let file = grant_file(folder.path(), "art");
+    let read = || -> Value { serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap() };
+    let began = Instant::now();
+    {
+        let mut state = broker.lock();
+        broker.hold_grant(&mut state, one, granting(6 << 30, &kinds[0]), began);
+        broker.hold_grant(&mut state, two, granting(3 << 30, &kinds[1]), began);
+        // What both will take is not free, and the chat's build scripts read the newest.
+        assert_eq!(available(&state, roomy().as_ref(), None), Some(31 << 30));
+        assert_eq!(read()["bytes"], 3u64 << 30);
+        // The second ends while the first builds on: its memory is free at once, though the chat's
+        // compilers run, and what it took nobody can tell.
+        state.grants[1].ended = true;
+        state.grants[1].peak = 9 << 30;
+        state.grants[1].compiled = true;
+        let compiler = machine::Process {
+            pid: 20,
+            parent: 10,
+            name: "rustc.exe".into(),
+            cpu_ms: 0,
+            memory: 5 << 30,
+            private: 5 << 30,
+            began: 20,
+            system: false,
+        };
+        let cargo = machine::Process {
+            pid: 10,
+            parent: 1,
+            name: "cargo.exe".into(),
+            memory: 0,
+            private: 0,
+            began: 10,
+            ..compiler.clone()
+        };
+        let reading = reading(began, 0, 32, 40 << 30, vec![cargo, compiler]);
+        let members = jobs::Members {
+            chats: HashMap::from([(10, "art".to_string()), (20, "art".to_string())]),
+            ..Default::default()
+        };
+        let owners = machine::Owners::new(&reading, &members, 999);
+        let later = began + builds::RAMP;
+        assert!(broker.settle_grants(&mut state, Some(&reading), Some(&owners), later));
+        assert_eq!(state.grants.len(), 1);
+        assert_eq!(state.peaks[&kinds[1]], [2 << 30]);
+        assert_eq!(read()["bytes"], 6u64 << 30);
+        // The first holds on until its compilers stop, and no longer: they were seen.
+        state.grants[0].ended = true;
+        assert!(!broker.settle_grants(&mut state, Some(&reading), Some(&owners), later));
+        assert!(broker.settle_grants(&mut state, None, None, began));
+        assert_eq!(state.peaks[&kinds[0]], [4 << 30]);
+    }
+    assert!(!file.exists());
+}
+
+/// An agent's build right after its last one found that one's memory still set aside, and started
+/// with room for one compiler.
+#[tokio::test]
+async fn an_agent_s_next_build_has_the_memory_its_last_one_held() {
+    let broker = broker_with(vec![], None);
+    broker.read_with(roomy);
+    broker.run_started("run-ui", "ui");
+    let unreal = r".\Tools\Build.ps1 -Target Bluevox";
+    for id in ["one", "two"] {
+        let (build, built) = command(id, unreal);
+        broker.tool("run-ui", &build);
+        assert!(broker
+            .gate("ui", unreal, Some(&build.id), "pc_wait")
+            .is_none());
+        assert_eq!(held_by(&broker.lock(), "ui").bytes, builds::GRANT_MOST);
+        broker.tool("run-ui", &built);
+        assert_eq!(broker.snapshot().grants.len(), 1);
+    }
+}
+
+/// The second of two builds of one chat counted what the first had taken as its chat's own from
+/// before it: once the first ended, what the second took was hidden, and its whole grant was set
+/// aside beside the memory it used already.
+#[tokio::test]
+async fn what_an_agent_s_work_takes_counts_from_before_its_chat_s_other_work() {
+    let broker = broker_with(vec![], None);
+    let granting = |base: u64| Granting {
+        weight: builds::Weight::Build,
+        bytes: 6 << 30,
+        waited: Duration::ZERO,
+        signature: None,
+        base: Some(base << 30),
+    };
+    let mut state = broker.lock();
+    let now = Instant::now();
+    broker.hold_grant(&mut state, sub("art", "one"), granting(1), now);
+    broker.hold_grant(&mut state, sub("ui", "one"), granting(3), now);
+    broker.hold_grant(&mut state, sub("art", "two"), granting(7), now);
+    let bases: Vec<Option<u64>> = state.grants.iter().map(|g| g.base).collect();
+    assert_eq!(bases, [Some(1 << 30), Some(3 << 30), Some(1 << 30)]);
+}
+
+#[tokio::test]
+async fn a_place_in_line_is_held_for_a_while_and_given_up_with_its_call() {
+    let broker = broker_with(vec![], None);
+    broker.read_with(eight_cores);
+    broker.run_started("run-ui", "ui");
+    let (build, built) = command("build", "cargo build --release");
+    broker.tool("run-ui", &build);
+    broker.run_started("run-art", "art");
+    let (test, _) = command("test", "cargo test");
+    broker.tool("run-art", &test);
+    let refused = asks(&broker, "art".into(), "cargo test", &test.id).unwrap();
+    let place = refused.place.unwrap();
+    // Held, it counts as no build that runs: it would wait for itself.
+    assert_eq!(under_way(&broker).len(), 1);
+    let from = Instant::now();
+    assert!(broker.room(place, Duration::from_millis(60)).await);
+    assert!(from.elapsed() >= Duration::from_millis(60));
+    // Asked again, it still waits, in its place and as it was reported.
+    let again = asks(&broker, "art".into(), "cargo test", &test.id).unwrap();
+    assert_eq!(again.place, Some(place));
+    // Once there is a slot it begins as the call it was reported as, with how long it waited.
+    let held = {
+        let broker = broker.clone();
+        tokio::spawn(async move { broker.room(place, Duration::from_secs(60)).await })
+    };
+    broker.tool("run-ui", &built);
+    tokio::time::timeout(Duration::from_secs(5), held)
+        .await
+        .expect("the slot comes")
+        .unwrap();
+    assert!(asks(&broker, "art".into(), "cargo test", &test.id).is_none());
+    let works = broker.snapshot().works;
+    assert_eq!(works.len(), 1);
+    assert_eq!(
+        (works[0].conversation_id.as_str(), works[0].label.as_str()),
+        ("art", "`cargo test`")
+    );
+    assert!(works[0].bytes.is_some());
+    // A call given up leaves the line, and a wait at a place that is gone ends.
+    broker.run_started("run-bench", "bench");
+    let other = asks(&broker, "bench".into(), "cargo check", "claude:9").unwrap();
+    let place = other.place.unwrap();
+    broker.give_up(place, false);
+    assert!(broker.snapshot().slots.is_empty());
+    assert!(!broker.room(place, Duration::from_secs(60)).await);
+}
+
+/// Codex runs the command of a hook that ran out of its time, and a build of its that started so
+/// counted for nothing: it took no slot, and a window opened beside it.
+#[tokio::test]
+async fn a_build_whose_question_ran_out_of_time_counts_as_it_runs_all_the_same() {
+    for reported_before in [true, false] {
+        let broker = broker_with(vec![], None);
+        broker.read_with(eight_cores);
+        broker.run_started("run-ui", "ui");
+        let (build, built) = command("build", "cargo build --release");
+        broker.tool("run-ui", &build);
+        broker.run_started("run-art", "art");
+        let (test, tested) = command("test", "cargo test");
+        if reported_before {
+            broker.tool("run-art", &test);
+        }
+        let refused = asks(&broker, "art".into(), "cargo test", &test.id).unwrap();
+        broker.give_up(refused.place.unwrap(), true);
+        assert!(broker.snapshot().slots.is_empty());
+        broker.tool("run-art", &test);
+        broker.tool("run-ui", &built);
+        assert_eq!(
+            under_way(&broker)
+                .iter()
+                .map(|work| work.0.as_str())
+                .collect::<Vec<_>>(),
+            ["art"]
+        );
+        broker.run_started("run-bench", "bench");
+        broker.reserve("run-bench", "bench", "Frame timing", None);
+        assert_eq!(broker.snapshot().reservations[0].phase, "draining");
+        broker.tool("run-art", &tested);
+        assert_eq!(broker.snapshot().reservations[0].phase, "open");
+    }
+}
+
+/// On 2026-12-22 a measuring chat asked for a build with four others in line, which its own window
+/// held: it waited behind them until it gave its measurement up, while 19 chats waited for it.
+#[tokio::test]
+async fn a_measuring_chat_builds_whatever_waits_in_line_before_it() {
+    let broker = broker_with(vec![], None);
+    broker.read_with(eight_cores);
+    broker.run_started("run-ui", "ui");
+    let (build, built) = command("build", "cargo build --release");
+    broker.tool("run-ui", &build);
+    for (run, chat) in [("run-art", "art"), ("run-x", "x")] {
+        broker.run_started(run, chat);
+        assert!(asks(
+            &broker,
+            chat.into(),
+            "cargo test",
+            &format!("claude:{chat}")
+        )
+        .is_some());
+    }
+    broker.run_started("run-bench", "bench");
+    broker.reserve("run-bench", "bench", "Benchmark", None);
+    // The slot that comes is kept for none of those its window holds.
+    broker.tool("run-ui", &built);
+    let kept = |broker: &Broker| -> Vec<(String, bool)> {
+        let slots = broker.snapshot().slots;
+        slots
+            .into_iter()
+            .map(|s| (s.conversation_id, s.granted))
+            .collect()
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let waiting = |art: bool| vec![("art".to_string(), art), ("x".to_string(), false)];
+    assert_eq!(kept(&broker), waiting(false));
+    assert_eq!(broker.snapshot().reservations[0].phase, "open");
+    let (bench, benched) = command("bench", "cargo bench");
+    broker.tool("run-bench", &bench);
+    assert!(asks(&broker, "bench".into(), "cargo bench", &bench.id).is_none());
+    // Its next one waits for its own alone.
+    broker.lock().last_build = None;
+    let again = asks(&broker, "bench".into(), "cargo build", "claude:again").unwrap();
+    assert!(!again.reason.contains("before it"), "{}", again.reason);
+    broker.tool("run-bench", &benched);
+    let place = again.place.unwrap();
+    let came = broker.room(place, Duration::from_secs(5));
+    assert!(tokio::time::timeout(Duration::from_secs(5), came)
+        .await
+        .unwrap());
+    assert!(asks(&broker, "bench".into(), "cargo build", "claude:again").is_none());
+    // Once it ends, the first in line is the first again.
+    broker.release("bench");
+    broker.run_ended("run-bench");
+    broker.lock().grants.clear();
+    broker.regrant();
+    let first = tokio::time::timeout(Duration::from_secs(5), async {
+        while kept(&broker) != waiting(true) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    assert!(first.await.is_ok(), "{:?}", kept(&broker));
+}
+
+/// A slot kept as a measurement begins to hold its chat waits for nobody: that chat has its place
+/// again once it may build.
+#[tokio::test]
+async fn a_slot_kept_for_a_chat_a_measurement_holds_is_given_back_and_its_place_stays() {
+    let broker = broker_with(vec![], None);
+    broker.read_with(eight_cores);
+    broker.run_started("run-ui", "ui");
+    let (build, built) = command("build", "cargo build --release");
+    broker.tool("run-ui", &build);
+    broker.run_started("run-art", "art");
+    assert!(asks(&broker, "art".into(), "cargo test", "claude:1").is_some());
+    broker.tool("run-ui", &built);
+    let kept = || broker.snapshot().slots[0].granted;
+    let came = tokio::time::timeout(Duration::from_secs(5), async {
+        while !kept() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    came.await.unwrap();
+    broker.run_started("run-bench", "bench");
+    broker.reserve("run-bench", "bench", "Benchmark", None);
+    let mut state = broker.lock();
+    assert!(Broker::grant_slots(
+        &mut state,
+        0,
+        Some(40 << 30),
+        8,
+        Instant::now()
+    ));
+    assert_eq!(
+        (
+            state.slots.len(),
+            state.slots[0].granted,
+            state.slots[0].bytes
+        ),
+        (1, None, 0)
+    );
+}
+
+/// A build held at the gate waited out its two minutes behind a measurement that had begun to hold
+/// it, before its agent heard of that.
+#[tokio::test]
+async fn a_held_build_hears_at_once_of_a_measurement_that_holds_it() {
+    let broker = broker_with(vec![], None);
+    broker.read_with(eight_cores);
+    broker.run_started("run-ui", "ui");
+    let (build, _) = command("build", "cargo build --release");
+    broker.tool("run-ui", &build);
+    broker.run_started("run-art", "art");
+    let refused = asks(&broker, "art".into(), "cargo test", "claude:1").unwrap();
+    let place = refused.place.unwrap();
+    let held = {
+        let broker = broker.clone();
+        tokio::spawn(async move { broker.room(place, Duration::from_secs(60)).await })
+    };
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(!held.is_finished());
+    broker.run_started("run-bench", "bench");
+    broker.reserve("run-bench", "bench", "Benchmark", None);
+    let ended = tokio::time::timeout(Duration::from_secs(5), held).await;
+    assert!(ended.unwrap().unwrap(), "its place is still there");
+    let told = asks(&broker, "art".into(), "cargo test", "claude:1").unwrap();
+    assert!(
+        told.reason
+            .contains("reserved this computer for a performance measurement"),
+        "{}",
+        told.reason
+    );
+    assert_eq!(told.place, None);
+}
+
+/// A sub-agent waited for its build as its chat's turn came, and nobody told the chat's own agent,
+/// which held it without knowing.
+#[tokio::test]
+async fn what_comes_for_a_chat_reaches_its_own_agent_whatever_its_sub_agents_wait_for() {
+    let broker = broker_with(vec![], None);
+    broker.read_with(eight_cores);
+    broker.run_started("run-ui", "ui");
+    broker.run_started("run-art", "art");
+    let (build, _) = command("build", "cargo build --release");
+    broker.tool("run-ui", &build);
+    for (run, chat) in [("run-ui", "ui"), ("run-art", "art")] {
+        broker.take_turn(run, chat, "main", "the landing of my/game", true, "Push");
+    }
+    let waits = |agent: &'static str| {
+        let broker = broker.clone();
+        tokio::spawn(async move {
+            let asker = sub("art", agent);
+            broker.wait(asker, &CancellationToken::new(), &quiet).await
+        })
+    };
+    // One waits for its own build, the other for what its chat waits for.
+    assert!(asks(&broker, sub("art", "one"), "cargo test", "claude:1").is_some());
+    let (builds, lands) = (waits("one"), waits("two"));
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(broker.deliver("art").is_none());
+    broker.release_turns("ui", Some("main")).unwrap();
+    let told = tokio::time::timeout(Duration::from_secs(5), lands).await;
+    let told = told.unwrap().unwrap().unwrap();
+    assert!(told.starts_with("Your turn came after"), "{told}");
+    assert!(!builds.is_finished());
+    let own = broker.deliver("art").expect("its own agent hears it");
+    assert!(own.contains("Your turn came: this chat holds"), "{own}");
+    assert!(broker.deliver("art").is_none(), "once");
+    builds.abort();
+}
+
+/// A chat that had been thinking counted as idle in the second its test run began, and the window
+/// opened beside it.
+#[tokio::test]
+async fn a_call_is_idle_by_what_was_read_since_it_began_alone() {
+    let broker = lulling(vec![], None);
+    broker.run_started("run-ui", "ui");
+    let t0 = Instant::now();
+    let at = |s: u64| t0 + Duration::from_secs(s);
+    let earlier = t0.checked_sub(Duration::from_secs(20)).unwrap_or(t0);
+    read_work(&broker, "ui", 0.0, earlier, t0);
+    let (tests, _) = command("tests", "npm test");
+    broker.tool("run-ui", &tests);
+    broker.run_started("run-bench", "bench");
+    broker.reserve("run-bench", "bench", "Frame timing", None);
+    assert_eq!(broker.snapshot().reservations[0].phase, "lull");
+    // It is judged by its own readings, ten seconds of them.
+    for second in [2, 4, 6, 8] {
+        read_work(&broker, "ui", 0.0, at(second - 2), at(second));
+        settle_at(&broker, at(second));
+    }
+    assert_eq!(broker.snapshot().reservations[0].phase, "lull");
+    for second in [10, 12] {
+        read_work(&broker, "ui", 0.0, at(second - 2), at(second));
+    }
+    settle_at(&broker, at(12));
+    assert_eq!(broker.snapshot().reservations[0].phase, "open");
+}
+
+/// Two moments in which a window opened beside a build that began: one held for nearly as long as a
+/// call must run to be called idle, and one the gate still looked for room for.
+#[tokio::test]
+async fn no_window_opens_beside_a_build_that_begins() {
+    let broker = broker_with(vec![], None);
+    broker.read_with(eight_cores);
+    let reported = Instant::now()
+        .checked_sub(Duration::from_secs(9))
+        .unwrap_or_else(Instant::now);
+    {
+        let mut state = broker.lock();
+        state.began.insert("claude:held".into(), reported);
+        began(&mut state, "claude:held");
+        assert!(state.began["claude:held"] > reported, "from when it began");
+    }
+    broker.run_started("run-bench", "bench");
+    broker.reserve("run-bench", "bench", "Benchmark", None);
+    broker.run_started("run-art", "art");
+    let start = Start {
+        asker: "art".into(),
+        command: "cargo test",
+        folders: &[],
+        call: Some("claude:1"),
+        wait: "pc_wait",
+        brief: false,
+    };
+    // It had asked just before the window opened.
+    let found = broker.slot(&start, "cargo test", builds::Weight::Build, false, None);
+    assert!(found.is_err());
+    assert!(broker.snapshot().slots.is_empty() && broker.snapshot().grants.is_empty());
+}
+
+/// Work that kept a window closed, paused and went on counted as begun after it: brief commands
+/// waited for the rest of it.
+#[tokio::test]
+async fn work_that_paused_is_as_old_as_it_was() {
+    let broker = broker_with(vec![], None);
+    broker.run_started("run-ui", "ui");
+    let (suite, _) = command("suite", "npm run verify");
+    broker.tool("run-ui", &suite);
+    broker.run_started("run-x", "x");
+    let (cook, cooked) = command("cook", "node cook.mjs");
+    broker.tool("run-x", &cook);
+    broker.run_started("run-bench", "bench");
+    broker.reserve("run-bench", "bench", "Frame timing", None);
+    broker.run_started("run-art", "art");
+    let t0 = Instant::now();
+    let at = |s: u64| t0 + Duration::from_secs(s);
+    let older = || broker.lock().queue[0].waits_for_older_work();
+    for second in (2..=14).step_by(2) {
+        read_work(&broker, "ui", 0.0, at(second - 2), at(second));
+        settle_at(&broker, at(second));
+    }
+    assert!(older(), "the other one runs on");
+    read_work(&broker, "ui", 2.0, at(14), at(16));
+    settle_at(&broker, at(16));
+    broker.tool("run-x", &cooked);
+    assert!(older());
+    let brief = Start {
+        asker: "art".into(),
+        command: "node patch.mjs",
+        folders: &[],
+        call: Some("claude:1"),
+        wait: "pc_wait",
+        brief: true,
+    };
+    assert!(broker.start(&brief).is_none());
+}
+
+/// A build was refused, its agent went on with tests that had room, and those took the build's place
+/// with them; what waited in one place was then taken for the other kind.
+#[tokio::test]
+async fn an_agent_s_builds_and_runs_wait_in_places_of_their_own() {
+    let broker = broker_with(vec![], None);
+    broker.read_with(eight_cores);
+    broker.run_started("run-ui", "ui");
+    let (build, built) = command("build", "cargo build --release");
+    broker.tool("run-ui", &build);
+    for (run, chat) in [("run-art", "art"), ("run-x", "x")] {
+        broker.run_started(run, chat);
+    }
+    let suite = "pwsh -File Tools/Run-Tests.ps1";
+    let art = || Asker::from("art");
+    let first = asks(&broker, art(), "cargo test", "claude:1").unwrap();
+    assert!(asks(&broker, "x".into(), "cargo check", "claude:x").is_some());
+    // The tests have room beside them, and leave the build its place.
+    assert!(asks(&broker, art(), suite, "claude:2").is_none());
+    let line = |broker: &Broker| -> Vec<(String, &'static str)> {
+        let slots = broker.snapshot().slots;
+        slots
+            .into_iter()
+            .map(|slot| (slot.conversation_id, slot.weight))
+            .collect()
+    };
+    assert_eq!(
+        line(&broker),
+        [("art".into(), "build"), ("x".into(), "build")]
+    );
+    // Without room they wait in a place of their own, and its wait hears of whichever comes.
+    broker.read_with(little_memory);
+    let run = asks(&broker, art(), suite, "claude:3").unwrap();
+    assert_ne!(run.place, first.place);
+    assert!(
+        run.reason.starts_with("This run did not start"),
+        "{}",
+        run.reason
+    );
+    assert_eq!(line(&broker).len(), 3);
+    assert_eq!(line(&broker)[2], ("art".into(), "run"));
+    let waits = {
+        let broker = broker.clone();
+        tokio::spawn(async move { broker.wait("art", &CancellationToken::new(), &quiet).await })
+    };
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    broker.lock().slots[2].granted = Some(Instant::now());
+    broker.version.send_modify(|version| *version += 1);
+    let came = tokio::time::timeout(Duration::from_secs(5), waits).await;
+    let came = came.unwrap().unwrap().unwrap();
+    assert!(
+        came.starts_with("Room for your game or test run is free"),
+        "{came}"
+    );
+    // A build takes no room kept for a run.
+    assert!(asks(&broker, art(), "cargo test", "claude:4").is_some());
+    assert!(broker.lock().slots[2].granted.is_some());
+    broker.tool("run-ui", &built);
+}
+
+/// A build refused for a slot beside a measurement of GPU work alone, which holds no build, waited
+/// for that measurement to end: its slot came and went unused.
+#[tokio::test]
+async fn a_build_waits_for_its_slot_beside_a_measurement_of_gpu_work_alone() {
+    let broker = broker_with(vec![], None);
+    broker.read_with(eight_cores);
+    broker.run_started("run-ui", "ui");
+    let (build, built) = command("build", "cargo build --release");
+    broker.tool("run-ui", &build);
+    broker.run_started("run-bench", "bench");
+    broker.reserve_scoped("run-bench", "bench", "What a pass costs", None, Scope::Gpu);
+    assert_eq!(broker.snapshot().reservations[0].phase, "open");
+    broker.run_started("run-art", "art");
+    assert!(asks(&broker, "art".into(), "cargo test", "claude:1").is_some());
+    let waits = {
+        let broker = broker.clone();
+        tokio::spawn(async move { broker.wait("art", &CancellationToken::new(), &quiet).await })
+    };
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    broker.tool("run-ui", &built);
+    let came = tokio::time::timeout(Duration::from_secs(5), waits).await;
+    let came = came.expect("its slot comes").unwrap().unwrap();
+    assert!(came.starts_with("A build slot is free for you"), "{came}");
+    // What draws waits for it still.
+    let game = asks(
+        &broker,
+        "ui".into(),
+        "UnrealEditor.exe game.uproject -game",
+        "claude:2",
+    );
+    assert!(game
+        .unwrap()
+        .reason
+        .contains("reserved this computer's GPU"));
+    let waits = {
+        let broker = broker.clone();
+        tokio::spawn(async move { broker.wait("ui", &CancellationToken::new(), &quiet).await })
+    };
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert!(!waits.is_finished());
+    waits.abort();
+}
+
+/// A sub-agent that measures hears that its window opened, and its chat's own agent does not: it was
+/// told to measure at once and release, in the middle of the other's measurement.
+#[tokio::test]
+async fn what_an_agent_asked_for_is_told_to_it_and_to_its_chat_s_own_once_it_ended() {
+    let broker = broker_with(vec![], None);
+    broker.run_started("run-art", "art");
+    let bench = sub("art", "bench");
+    broker.reserve("run-art", bench, "Benchmark", None);
+    let opened = broker.wait(bench, &CancellationToken::new(), &quiet).await;
+    assert!(opened.unwrap().starts_with("The window is open"));
+    assert!(broker.deliver("art").is_none());
+    broker.release("art").unwrap();
+    // With no wait running as it opens, the one that asked hears it with its next call.
+    let opens = |broker: &Arc<Broker>| {
+        broker.reserve("run-art", bench, "Benchmark", None);
+        assert!(broker.snapshot().reservations[0].opened_at.is_some());
+        broker.lock().queue[0].told = None;
+    };
+    opens(&broker);
+    assert!(broker.deliver("art").is_none());
+    let told = broker.deliver(bench).expect("the one that asked");
+    assert!(told.contains("The window of your reservation"), "{told}");
+    broker.release("art").unwrap();
+    // One that is gone without a word leaves it to its chat's own agent after a while.
+    opens(&broker);
+    let while_ago = Instant::now().checked_sub(UNHEARD).unwrap();
+    broker.lock().queue[0].opened = Some(while_ago);
+    let told = broker.deliver("art").expect("its chat's own agent");
+    assert!(told.contains("The window of your reservation"), "{told}");
+    broker.release("art").unwrap();
+    // One that ends before its turn comes leaves it to its chat's own agent.
+    broker.run_started("run-ui", "ui");
+    broker.take_turn(
+        "run-ui",
+        "ui",
+        "main",
+        "the landing of my/game",
+        true,
+        "Push",
+    );
+    broker.take_turn(
+        "run-art",
+        bench,
+        "main",
+        "the landing of my/game",
+        true,
+        "Push",
+    );
+    broker.agent_ended(bench);
+    broker.release_turns("ui", Some("main")).unwrap();
+    let told = broker.deliver("art").expect("its chat's own agent hears");
+    assert!(told.contains("Your turn came"), "{told}");
+}
+
+/// Until 2026-12-24 a measurement held every command from the moment its wait for a lull ran out:
+/// a third of the time it kept chats waiting passed before its window opened.
+#[tokio::test]
+async fn until_older_work_ends_a_measurement_holds_only_what_would_delay_it() {
+    let broker = broker_with(vec![], None);
+    broker.run_started("run-ui", "ui");
+    let (suite, passed) = command("suite", "npm run verify");
+    broker.tool("run-ui", &suite);
+    broker.run_started("run-bench", "bench");
+    broker.reserve("run-bench", "bench", "Frame timing", None);
+    broker.run_started("run-art", "art");
+    let asked = |command: &str, call: &str, brief: bool| {
+        broker
+            .start(&Start {
+                asker: "art".into(),
+                command,
+                folders: &[],
+                call: Some(call),
+                wait: "pc_wait",
+                brief,
+            })
+            .map(|refusal| refusal.reason)
+    };
+    // The suite keeps the window closed whatever else starts meanwhile, if that ends sooner.
+    assert!(asked("node patch.mjs && git commit -am x", "claude:1", true).is_none());
+    // What builds, tests an engine or draws waits, as does what its agent gave more time.
+    for heavy in [
+        "cargo check",
+        "pwsh -File Tools/Run-Tests.ps1",
+        "npx playwright test",
+    ] {
+        let reason = asked(heavy, "claude:2", true).unwrap();
+        assert!(
+            reason.contains("other chats' builds, tests, games, long commands and MCP tool calls wait until it ends")
+                && reason.contains("commands that neither build, test nor draw still run for now"),
+            "{reason}"
+        );
+    }
+    assert!(asked("node soak.mjs", "claude:3", false).is_some());
+    assert!(broker
+        .gate_call("art", "unreal-mcp", "execute_python", None, "pc_wait")
+        .is_some());
+    let status = broker.status("art", None);
+    assert!(
+        status.contains("Other chats' builds, tests, games, long commands and MCP tool calls wait until it ends"),
+        "{status}"
+    );
+    // A brief command that runs as the older work ends keeps the window closed until it ends, and
+    // no other begins.
+    let (patch, patched) = command("patch", "node patch.mjs");
+    broker.tool("run-art", &patch);
+    broker.tool("run-ui", &passed);
+    assert_eq!(broker.snapshot().reservations[0].phase, "draining");
+    let reason = asked("node other.mjs", "claude:4", true).unwrap();
+    assert!(
+        reason.contains("other chats' commands and MCP tool calls wait until it ends")
+            && reason.contains("light commands such as git status, ls and rg still run"),
+        "{reason}"
+    );
+    broker.tool("run-art", &patched);
+    assert_eq!(broker.snapshot().reservations[0].phase, "open");
+    assert!(asked("node other.mjs", "claude:5", true).is_some());
+    assert!(asked("sed -n 1,40p notes.md", "claude:6", true).is_none());
+}
+
+#[tokio::test]
+async fn a_build_new_in_its_repository_is_sized_by_the_same_command_elsewhere() {
+    let folder = tempfile::tempdir().unwrap();
+    // A clone without a remote is a repository of its own, whose builds none has measured.
+    let clone = folder.path().join("clone");
+    std::fs::create_dir_all(clone.join(".git")).unwrap();
+    let broker = broker_with(vec![], None);
+    broker.read_with(roomy);
+    let took: Vec<u64> = [1u64, 1, 2, 2, 2, 2, 2, 2, 2, 4, 20]
+        .map(|gb| gb << 30)
+        .into();
+    {
+        let mut state = broker.lock();
+        for (i, took) in took.chunks(3).enumerate() {
+            state
+                .peaks
+                .insert(format!("cargo test in github.com/me/{i}"), took.to_vec());
+        }
+        state
+            .peaks
+            .insert("cargo build in github.com/me/0".into(), vec![9 << 30]);
+    }
+    broker.run_started("run-ui", "ui");
+    assert!(broker
+        .gate_in("ui", "cargo test", &[clone.as_path()], None, "pc_wait")
+        .is_none());
+    assert_eq!(held_by(&broker.lock(), "ui").bytes, (5 << 30) + (512 << 20));
+    // One other build tells too little of its kind: it is granted as before.
+    broker.run_started("run-art", "art");
+    assert!(broker
+        .gate_in("art", "cargo build", &[clone.as_path()], None, "pc_wait")
+        .is_none());
+    assert_eq!(held_by(&broker.lock(), "art").bytes, builds::GRANT_MOST);
+}
+
 #[tokio::test]
 async fn a_build_waits_for_a_slot_and_takes_the_one_its_turn_brings() {
     let broker = broker_with(vec![], None);
@@ -1645,7 +2601,7 @@ async fn a_build_waits_for_a_slot_and_takes_the_one_its_turn_brings() {
     broker.run_started("run-bench", "bench");
     let behind = broker.gate("bench", "cargo test", None, "pc_wait").unwrap();
     assert!(
-        behind.contains("1 chat's build waits its turn before it"),
+        behind.contains("1 build waits its turn before it"),
         "{behind}"
     );
     let waiting: Vec<String> = broker
@@ -1673,7 +2629,7 @@ async fn a_build_waits_for_a_slot_and_takes_the_one_its_turn_brings() {
         .unwrap()
         .unwrap();
     assert!(
-        free.starts_with("A build slot is free for this chat after"),
+        free.starts_with("A build slot is free for you after"),
         "{free}"
     );
     assert_eq!(*told.lock().unwrap(), [None, Some("slot"), None]);
@@ -2323,8 +3279,9 @@ async fn every_build_a_chat_runs_side_by_side_shows() {
         works.iter().map(|w| w.label.as_str()).collect::<Vec<_>>(),
         ["`cargo check`", "`cargo test -p view`"]
     );
-    // Its chat holds one grant, the last one's.
-    assert!(works[0].bytes.is_none() && works[1].bytes.is_some());
+    // Each holds the memory it was granted: until 2026-12-24 the second build of a chat let go of
+    // the first one's, which other chats' builds then started on.
+    assert!(works[0].bytes.is_some() && works[1].bytes.is_some());
     broker.tool("run-ui", &checked);
     assert_eq!(
         under_way(&broker),
@@ -2445,15 +3402,93 @@ async fn what_a_taken_over_reply_waited_for_stays_its_chat_s_and_lets_go_of_its_
     // The build holds its memory until it ends, then for the rest of its half minute at most.
     let later = Instant::now() + builds::RAMP;
     assert!(!broker.settle_grants(&mut broker.lock(), None, None, later));
+    // A chat whose reply ended holds it on, and so does what its next reply asks for.
+    broker.run_ended("run-2");
+    assert_eq!(weights(), ["build"]);
+    broker.run_started("run-3", "ui");
+    assert!(broker
+        .gate("ui", "cargo check", Some("claude:check"), "pc_wait")
+        .is_none());
+    let on = |state: &State| {
+        let mut on = state.grants.iter();
+        on.any(|g| g.call.as_ref() == Some(&build.id))
+    };
+    assert!(on(&broker.lock()));
+    broker.end_grants(&mut broker.lock(), |g| {
+        g.asked.as_deref() == Some("claude:check")
+    });
+    broker.run_started("run-2", "ui");
+    broker.run_ended("run-3");
     running(&[&tests]);
-    assert_eq!(weights(), ["run"]);
     assert!(broker.settle_grants(&mut broker.lock(), None, None, later));
+    assert!(weights().is_empty(), "its chat's reply had ended meanwhile");
     // Reported again by the reply that goes on, it shows once.
     broker.tool("run-2", &tests);
     assert_eq!(weights(), ["run"]);
     // Left running once its chat no longer replies, it is no work of its chat's.
     broker.run_ended("run-2");
     assert!(weights().is_empty());
+}
+
+/// A build a reply left in the background compiles on beside the next reply's, and what it built
+/// may run on for hours, as `cargo run` left open for its user does: that holds no memory of a build.
+#[tokio::test]
+async fn a_build_left_running_holds_its_memory_while_it_compiles_and_no_longer() {
+    let left: Arc<Mutex<Vec<BackgroundWork>>> = Arc::default();
+    let background = left.clone();
+    let broker = Broker::new(
+        Box::new(|_| {}),
+        Box::new(|_| None),
+        Box::new(move || background.lock().unwrap().clone()),
+        None,
+    );
+    broker.read_with(roomy);
+    broker.run_started("run-1", "ui");
+    let (app, _) = command("app", "cargo run -p app");
+    broker.tool("run-1", &app);
+    assert!(asks(&broker, "ui".into(), "cargo run -p app", &app.id).is_none());
+    left.lock().unwrap().push(BackgroundWork {
+        conversation: "ui".into(),
+        id: app.id.clone(),
+        label: "left".into(),
+    });
+    broker.changed();
+    broker.run_ended("run-1");
+    // The next reply builds as well: the first one's grant is not given up for it.
+    broker.run_started("run-2", "ui");
+    let (check, _) = command("check", "cargo check");
+    broker.tool("run-2", &check);
+    assert!(asks(&broker, "ui".into(), "cargo check", &check.id).is_none());
+    let process = |pid: u32, parent: u32, name: &str| machine::Process {
+        pid,
+        parent,
+        name: name.into(),
+        cpu_ms: 0,
+        memory: 1 << 30,
+        private: 1 << 30,
+        began: 20,
+        system: false,
+    };
+    let began = Instant::now();
+    let later = began + builds::RAMP;
+    let members = jobs::Members {
+        chats: HashMap::from([(10, "ui".to_string()), (20, "ui".to_string())]),
+        ..Default::default()
+    };
+    let settle = |processes: Vec<machine::Process>| {
+        let reading = reading(began, 0, 32, 40 << 30, processes);
+        let owners = machine::Owners::new(&reading, &members, 999);
+        let mut state = broker.lock();
+        broker.settle_grants(&mut state, Some(&reading), Some(&owners), later);
+        let calls = state.grants.iter().filter_map(|g| g.call.clone());
+        calls.collect::<Vec<String>>()
+    };
+    let compiles = vec![process(10, 1, "cargo.exe"), process(20, 10, "rustc.exe")];
+    assert_eq!(settle(compiles), [app.id.clone(), check.id.clone()]);
+    // It has compiled and runs: its CLI lists it on, and its memory is free.
+    let runs = vec![process(10, 1, "cargo.exe"), process(20, 10, "app.exe")];
+    assert_eq!(settle(runs), vec![check.id.clone()]);
+    assert_eq!(broker.lock().left.len(), 1);
 }
 
 #[tokio::test]
@@ -2623,11 +3658,16 @@ async fn a_chat_in_line_for_its_turn_waits_for_its_turn_while_another_measures()
 fn grant_of(weight: builds::Weight, bytes: u64, ago: Duration, signature: Option<&str>) -> Grant {
     let now = Instant::now();
     Grant {
+        id: 0,
+        conversation: String::new(),
+        agent: None,
+        alone: true,
         weight,
         bytes,
         at: now.checked_sub(ago).unwrap_or(now),
         at_ms: epoch_ms(),
         waited: Duration::ZERO,
+        asked: None,
         call: None,
         ended: false,
         train: false,
@@ -2637,6 +3677,20 @@ fn grant_of(weight: builds::Weight, bytes: u64, ago: Duration, signature: Option
         peak: 0,
         label: None,
     }
+}
+
+/// Has `chat`'s work hold `grant`, in place of what it held.
+fn hold_for(state: &mut State, chat: &str, grant: Grant) {
+    state.grants.retain(|g| g.conversation != chat);
+    state.grants.push(Grant {
+        conversation: chat.into(),
+        ..grant
+    });
+}
+/// What `chat`'s newest work holds.
+fn held_by<'a>(state: &'a State, chat: &str) -> &'a Grant {
+    let newest = state.grants.iter().rfind(|g| g.conversation == chat);
+    newest.unwrap_or_else(|| panic!("{chat} holds nothing"))
 }
 
 /// Thirty-two cores with five gigabytes free.
@@ -2661,8 +3715,9 @@ async fn a_run_needs_what_runs_of_its_kind_took_at_their_most_and_each_run_s_pea
             .peaks
             .insert("run-tests -filter".into(), vec![2 << 30]);
         // Another chat's work holds memory, so a run needs room of its own.
-        state.grants.insert(
-            "bench".into(),
+        hold_for(
+            &mut state,
+            "bench",
             grant_of(builds::Weight::Build, 0, Duration::ZERO, None),
         );
     }
@@ -2675,9 +3730,9 @@ async fn a_run_needs_what_runs_of_its_kind_took_at_their_most_and_each_run_s_pea
             "pc_wait"
         )
         .is_none());
-    assert_eq!(broker.lock().grants["ui"].bytes, 3 << 30);
+    assert_eq!(held_by(&broker.lock(), "ui").bytes, 3 << 30);
     assert_eq!(
-        broker.lock().grants["ui"].signature.as_deref(),
+        held_by(&broker.lock(), "ui").signature.as_deref(),
         Some("run-tests -filter")
     );
     // A kind of run never measured still asks for 8 GB, and only 2 GB are left beside the first.
@@ -2706,8 +3761,8 @@ async fn a_run_needs_what_runs_of_its_kind_took_at_their_most_and_each_run_s_pea
             Some("run-tests -filter"),
         );
         ran.peak = 6 << 30;
-        state.grants.insert("ui".into(), ran);
-        broker.end_grant(&mut state, "ui");
+        hold_for(&mut state, "ui", ran);
+        broker.end_grants(&mut state, |g| g.conversation == "ui");
         assert_eq!(state.peaks["run-tests -filter"], [2 << 30, 6 << 30]);
         // One that ended at once was never read, and counts for nothing.
         let mut short = grant_of(
@@ -2717,8 +3772,8 @@ async fn a_run_needs_what_runs_of_its_kind_took_at_their_most_and_each_run_s_pea
             Some("run-editor"),
         );
         short.peak = 1 << 30;
-        state.grants.insert("ui".into(), short);
-        broker.end_grant(&mut state, "ui");
+        hold_for(&mut state, "ui", short);
+        broker.end_grants(&mut state, |g| g.conversation == "ui");
         assert!(!state.peaks.contains_key("run-editor"));
     }
     let saved: HashMap<String, Vec<u64>> =
@@ -2739,8 +3794,9 @@ async fn a_build_short_of_room_for_two_compilers_waits_a_while_and_its_wait_is_k
     assert!(broker.gate("ui", "cargo build", None, "pc_wait").is_none());
     broker.lock().grants.clear();
     // Beside other chats' work holding memory, one compiler's room makes it wait for a second.
-    broker.lock().grants.insert(
-        "bench".into(),
+    hold_for(
+        &mut broker.lock(),
+        "bench",
         grant_of(builds::Weight::Run, 0, Duration::ZERO, None),
     );
     broker.run_started("run-ui", "ui");
@@ -2825,7 +3881,7 @@ async fn a_build_of_a_measured_kind_asks_what_its_kind_took_and_starts_beside_ot
         .is_none());
     {
         let state = broker.lock();
-        let grant = &state.grants["art"];
+        let grant = held_by(&state, "art");
         assert_eq!(
             (grant.bytes, grant.signature.as_deref()),
             (builds::GRANT_MOST, Some(kind))
@@ -2855,7 +3911,7 @@ async fn a_build_of_a_measured_kind_asks_what_its_kind_took_and_starts_beside_ot
     broker.tool("run-art", &cargo);
     {
         let state = broker.lock();
-        let grant = &state.grants["art"];
+        let grant = held_by(&state, "art");
         assert_eq!(
             (grant.bytes, grant.signature.as_deref()),
             (need, Some(kind))
@@ -2865,7 +3921,7 @@ async fn a_build_of_a_measured_kind_asks_what_its_kind_took_and_starts_beside_ot
     // So an Unreal build of another chat starts beside it at once, granted the rest.
     broker.run_started("run-ui", "ui");
     assert!(broker.gate("ui", unreal, None, "pc_wait").is_none());
-    assert_eq!(broker.lock().grants["ui"].bytes, builds::GRANT_MOST);
+    assert_eq!(held_by(&broker.lock(), "ui").bytes, builds::GRANT_MOST);
     // And beside an Unreal build that just began, one starts at once on what it needs.
     let broker = broker_with(vec![], None);
     broker.read_with(twenty_free);
@@ -2883,7 +3939,7 @@ async fn a_build_of_a_measured_kind_asks_what_its_kind_took_and_starts_beside_ot
     assert!(broker
         .gate_in("art", "cargo build", &[main.as_path()], None, "pc_wait")
         .is_none());
-    assert_eq!(broker.lock().grants["art"].bytes, need);
+    assert_eq!(held_by(&broker.lock(), "art").bytes, need);
     // Unless what it needs is not free: then it waits, told what builds of its kind took.
     broker.lock().peaks.insert(
         "cargo test in github.com/simpx-tech/bluevox".into(),
@@ -2895,7 +3951,7 @@ async fn a_build_of_a_measured_kind_asks_what_its_kind_took_and_starts_beside_ot
         .unwrap();
     assert!(
         reason.contains(
-            "a build needs 5.5 GB of free memory (commit), from what builds of its kind (`cargo test in github.com/simpx-tech/bluevox`) took at their most, and 640 MB is free"
+            "a build needs 5.5 GB of free memory (commit), from what builds of its kind (`cargo test in github.com/simpx-tech/bluevox`) took lately, and 640 MB is free"
         ),
         "{reason}"
     );
@@ -2917,7 +3973,7 @@ async fn a_build_of_a_measured_kind_asks_what_its_kind_took_and_starts_beside_ot
             None,
             Instant::now() + builds::RAMP,
         );
-        assert!(!state.grants.contains_key("ui"));
+        assert!(state.grants.iter().all(|g| g.conversation != "ui"));
         let kept = &state.slots[0];
         assert!(kept.granted.is_some() && kept.sized);
         assert_eq!(kept.bytes, 11 << 29);
@@ -2925,7 +3981,7 @@ async fn a_build_of_a_measured_kind_asks_what_its_kind_took_and_starts_beside_ot
     assert!(broker
         .gate_in("bench", "cargo test", &[main.as_path()], None, "pc_wait")
         .is_none());
-    assert_eq!(broker.lock().grants["bench"].bytes, 11 << 29);
+    assert_eq!(held_by(&broker.lock(), "bench").bytes, 11 << 29);
     // A build's peak is kept once its chat's compilers were seen: one inside WSL, whose
     // compilers this computer does not see, or one that compiled nothing would teach its kind
     // to ask too little.
@@ -2937,8 +3993,8 @@ async fn a_build_of_a_measured_kind_asks_what_its_kind_took_and_starts_beside_ot
         Some(kind),
     );
     unseen.peak = 200 << 20;
-    state.grants.insert("art".into(), unseen);
-    broker.end_grant(&mut state, "art");
+    hold_for(&mut state, "art", unseen);
+    broker.end_grants(&mut state, |g| g.conversation == "art");
     assert_eq!(state.peaks[kind], [1 << 30, 3 << 29]);
     let mut seen = grant_of(
         builds::Weight::Build,
@@ -2948,8 +4004,8 @@ async fn a_build_of_a_measured_kind_asks_what_its_kind_took_and_starts_beside_ot
     );
     seen.peak = 5 << 30;
     seen.compiled = true;
-    state.grants.insert("art".into(), seen);
-    broker.end_grant(&mut state, "art");
+    hold_for(&mut state, "art", seen);
+    broker.end_grants(&mut state, |g| g.conversation == "art");
     assert_eq!(state.peaks[kind], [1 << 30, 3 << 29, 5 << 30]);
 }
 
@@ -2964,7 +4020,7 @@ async fn a_grant_counts_as_taken_only_what_its_chat_uses_beyond_what_it_used_as_
     );
     // Its chat's CLI used 3 GB as its build began.
     grant.base = Some(3 << 30);
-    broker.lock().grants.insert("art".into(), grant);
+    hold_for(&mut broker.lock(), "art", grant);
     let members = jobs::Members {
         chats: HashMap::from([(10, "art".to_string())]),
         ..Default::default()
@@ -3406,9 +4462,9 @@ async fn a_chat_begun_in_the_main_checkout_lands_the_worktree_it_works_in() {
         }
         json!({"type":"control_request","request_id":"hook-1","request":{"subtype":"hook_callback","callback_id":"studio-pc-gate","input":input,"tool_use_id":"toolu_1"}})
     };
-    let allowed = session.gate(&hook(&worktrees[0], None)).unwrap();
+    let allowed = session.answers(&hook(&worktrees[0], None)).unwrap();
     assert_eq!(allowed["response"]["response"], json!({}));
-    session.gate(&hook(&main, Some("agent-1"))).unwrap();
+    session.answers(&hook(&main, Some("agent-1"))).unwrap();
     session
         .claude(&land_call(json!({"purpose":"Fed rivers"})))
         .unwrap();
@@ -3637,7 +4693,7 @@ async fn a_workflow_s_build_waits_for_a_slot_holds_its_grant_and_gives_up_its_wa
     );
     drop(ticket);
     // Its grant ends with its work, as a chat's does.
-    assert!(broker.lock().grants["workflow:run-2:job-1"].ended);
+    assert!(held_by(&broker.lock(), "workflow:run-2:job-1").ended);
     assert!(broker.snapshot().works.is_empty());
     // One stopped while it waits leaves the line.
     broker.run_started("run-art", "art");
@@ -4044,7 +5100,7 @@ async fn a_chat_that_does_not_wait_hears_its_window_and_its_turn_with_its_next_c
     broker.tool("run-ui", &build);
     let reserved = broker.reserve("run-bench", "bench", "Benchmark of chunk meshing", None);
     assert!(reserved.starts_with("Reserved: from now on"), "{reserved}");
-    let away = broker.went_on_status("bench");
+    let away = broker.went_on_status("bench".into());
     assert!(
         away.starts_with("Your window has not opened yet: call pc_wait again to wait for it. Meanwhile your reservation holds other chats' new commands and MCP tool calls"),
         "{away}"
@@ -4142,7 +5198,7 @@ async fn a_chat_that_does_not_wait_hears_a_slot_kept_for_it_with_its_next_call()
     let kept = next_messages(&broker, "art").await;
     assert!(
         kept.starts_with(
-            "Agent Studio: A build slot is free for this chat: run your build now. The slot waits"
+            "Agent Studio: A build slot is free for you: run your build now. The slot waits"
         ),
         "{kept}"
     );

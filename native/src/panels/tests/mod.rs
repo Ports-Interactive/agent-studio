@@ -431,3 +431,30 @@ fn what_a_reply_makes_on_another_computer_opens_too(cx: &mut TestAppContext) {
     comes(&mut window, "complete", 2, "Annual report");
     assert!(!window.is_shown("panel"));
 }
+
+/// A file is read beside its chat, opened as large as the window from there, and saved.
+#[gpui_kit::test]
+fn a_file_beside_its_chat_is_opened_large_and_saved(cx: &mut TestAppContext) {
+    let file = json!({ "index": 0, "name": "notes.md", "mediaType": "text/markdown", "bytes": 12 });
+    let group = json!({ "id": "notes", "revision": 1, "runId": "run-one", "toolId": "call",
+        "files": [file] });
+    let one = crate::panel::tests::reply("one", json!({ "laterSentFiles": [group] }));
+    let mut window = open(json!([one]), cx);
+    window.staged.answers("read_tool_output_document", |_| {
+        Ok(json!({ "text": "Tides turn.", "bytes": 12, "complete": true }))
+    });
+    window
+        .staged
+        .answers("read_tool_output_file", |_| Err("It is gone.".into()));
+    window.click("tab/Results");
+    window.click("made/one/notes/0");
+    window.is_seen("Tides turn.");
+    window.is_told("a file beside its chat");
+    window.click("page/save");
+    window.is_seen("It was not saved: It is gone.");
+    window.click("page/large");
+    assert!(window.is_shown("file-viewer"));
+    window.is_told("the file as large as the window");
+    keys("escape", window.cx);
+    window.shows("notes.md");
+}

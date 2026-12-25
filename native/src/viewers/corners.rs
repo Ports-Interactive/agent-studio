@@ -14,6 +14,12 @@ struct Drawn(HashMap<([u32; 2], [u8; 4], usize), Arc<RenderImage>>);
 
 impl Global for Drawn {}
 
+/// How wide a line of a pixel is as a page draws it: a whole number of the display's.
+pub fn hair(window: &Window) -> Pixels {
+    let scale = window.scale_factor();
+    px(scale.floor().max(1.) / scale)
+}
+
 /// The corner `which` of a box rounded by `radius` of the display's pixels, all of it that lies outside
 /// the curve in `color`, blue first: outside that of its border, where it has one `border` wide.
 fn corner(radius: f32, border: f32, color: [u8; 4], which: usize) -> RenderImage {
@@ -114,10 +120,4 @@ mod tests {
             assert_eq!(&bytes[..3], [10, 20, 30]);
         }
     }
-}
-
-/// How wide a line of a pixel is as a page draws it: a whole number of the display's.
-pub fn hair(window: &Window) -> Pixels {
-    let scale = window.scale_factor();
-    px(scale.floor().max(1.) / scale)
 }

@@ -201,7 +201,7 @@ impl Line {
         let spent = message.time_spent.as_ref();
         let mut at = 0.;
         if let Some(timeline) = spent.and_then(|spent| spent.timeline.as_ref()) {
-            for run in timeline.runs.chunks_exact(2) {
+            for run in timeline.runs.as_chunks::<2>().0 {
                 let kind = timeline.kinds.get(run[0] as usize);
                 let family = kind.map_or(Family::Unknown, |kind| Kind::of(kind).family());
                 let to = at + run[1] as f64;

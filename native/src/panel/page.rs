@@ -300,6 +300,14 @@ pub fn inside(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<Ins
     ) = (&viewer, Beside::of(at))
     {
         let id = of.id.clone();
+        let saves = {
+            let (id, message, group) = (id.clone(), message.clone(), group.clone());
+            el("button.soft")
+                .key("page/save")
+                .child(icon("download", 14.))
+                .child("Save")
+                .press(move |_, _, cx| viewers::save_file(&id, &message, &group, place, cx))
+        };
         let large = el("button.soft")
             .key("page/large")
             .child(icon("maximize-2", 14.))
@@ -307,7 +315,8 @@ pub fn inside(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<Ins
             .press(move |_, _, cx| viewers::open_file(&id, &message, &group, place, cx));
         let acts = el("div.acts")
             .style("padding:10px 14px 14px;margin:0")
-            .child(large);
+            .child(large)
+            .child(saves);
         children.push(acts.into());
     }
     Some(Inside {

@@ -184,6 +184,19 @@ pub fn open_file(
     }
 }
 
+/// Saves the same file where a browser would.
+pub fn save_file(
+    chat: &SharedString,
+    message: &SharedString,
+    group: &SharedString,
+    place: usize,
+    cx: &mut App,
+) {
+    if let Some(of) = of(chat, message, cx) {
+        viewer::save_place(&of, group, place, cx);
+    }
+}
+
 /// The same file at full size, for the panel beside its chat to hold: the whole of whatever room it is
 /// given. None where there is no such file.
 pub fn beside(

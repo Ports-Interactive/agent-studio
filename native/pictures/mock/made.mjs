@@ -40,7 +40,7 @@ const MEDIA = { table: 'text/csv', document: 'text/markdown', model: 'model/gltf
 
 /** Adds that to the workspace. `of` tells what the rest of the world knows: ids, times and models. */
 export function madeOf(world, { id, iso, now, timeOf, MODEL }) {
-  const images = [], files = [];
+  const images = [], files = [], tables = [];
   const projects = new Map(world.PROJECTS.map((own) => [own.id, own]));
   /** A changed file with as many lines as the page says it has. */
   const patch = (own) => {
@@ -69,6 +69,10 @@ export function madeOf(world, { id, iso, now, timeOf, MODEL }) {
       if (!mediaType) continue;
       const text = own.rows?.map((row) => row.map(cell).join(',')).join('\n') ?? own.text?.join('\n\n');
       const bytes = text ? Buffer.byteLength(text) : { model: 2202010, sound: 705644 }[own.kind];
+      if (own.rows) {
+        const lengths = own.rows[0].map((_, at) => Math.max(...own.rows.map((row) => row[at].length)));
+        tables.push([{ toolId: `sent-${name}` }, { sheets: [{ name: 'Table', rows: own.rows.length, columns: lengths.length, firstRow: 1 }], lengths, rows: own.rows }]);
+      }
       if (text) files.push([{ toolId: `sent-${name}` }, { mediaType, data: Buffer.from(text).toString('base64'), bytes }]);
       group(name, [{ index: 0, name: own.name.replace('.xlsx', '.csv'), mediaType, bytes }]);
     }
@@ -171,6 +175,7 @@ export function madeOf(world, { id, iso, now, timeOf, MODEL }) {
       ] },
       manage_plugins: { plugins: world.PLUGINS.map(([name, version, enabled]) => ({ id: name, name, version, enabled, scope: '' })), details: [], message: '' },
       read_tool_output_image: { $by: images }, read_tool_output_file: { $by: files },
+      read_tool_output_table: { $by: tables },
       read_context: { provider: 'claude', model: 'opus', checkedAt: now - 60e3, execution: 'Windows', folder: '', profile: '', entries: inventory() },
     };
   };

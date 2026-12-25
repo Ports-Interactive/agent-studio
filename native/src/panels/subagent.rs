@@ -324,7 +324,7 @@ fn says(about: &About, connection: Option<&SharedString>, cx: &mut App) -> El {
     let parts = [
         about.reasoning.as_ref().map(ToString::to_string),
         ran.map(|ran| time(ran as f64 / 1000.)),
-        Some(many(about.calls, "call", "calls")).filter(|_| about.calls > 0),
+        (about.calls > 0).then(|| many(about.calls, "call", "calls")),
         about
             .parent
             .as_ref()

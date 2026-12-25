@@ -256,7 +256,9 @@ async fn running() -> Vec<String> {
     // It writes UTF-16.
     let units: Vec<u16> = output
         .stdout
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
         .collect();
     let text = String::from_utf16_lossy(&units);
@@ -662,7 +664,7 @@ pub async fn manage(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::git, *};
 
     #[test]
     fn a_remote_names_its_repository_however_it_is_written() {

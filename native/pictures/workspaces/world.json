@@ -80008,6 +80008,104 @@
     ]
    ]
   },
+  "read_tool_output_table": {
+   "$by": [
+    [
+     {
+      "toolId": "sent-stations"
+     },
+     {
+      "sheets": [
+       {
+        "name": "Table",
+        "rows": 4,
+        "columns": 4,
+        "firstRow": 1
+       }
+      ],
+      "lengths": [
+       13,
+       5,
+       5,
+       5
+      ],
+      "rows": [
+       [
+        "Station",
+        "High",
+        "Low",
+        "Range"
+       ],
+       [
+        "Porto Novo",
+        "04:12",
+        "10:21",
+        "2.4 m"
+       ],
+       [
+        "Ilha do Farol",
+        "04:31",
+        "10:44",
+        "1.9 m"
+       ],
+       [
+        "Barra Grande",
+        "05:02",
+        "11:13",
+        "3.1 m"
+       ]
+      ]
+     }
+    ],
+    [
+     {
+      "toolId": "sent-islands"
+     },
+     {
+      "sheets": [
+       {
+        "name": "Table",
+        "rows": 5,
+        "columns": 3,
+        "firstRow": 1
+       }
+      ],
+      "lengths": [
+       15,
+       17,
+       7
+      ],
+      "rows": [
+       [
+        "Name",
+        "English",
+        "Sources"
+       ],
+       [
+        "Ilha do Farol",
+        "Lighthouse Island",
+        "3"
+       ],
+       [
+        "Ilha das Garças",
+        "Heron Island",
+        "2"
+       ],
+       [
+        "Pedra Alta",
+        "High Rock",
+        "3"
+       ],
+       [
+        "Ilha Rasa",
+        "Shallow Island",
+        "1"
+       ]
+      ]
+     }
+    ]
+   ]
+  },
   "read_context": {
    "provider": "claude",
    "model": "opus",

@@ -31,7 +31,10 @@ type Written = Rc<[(SharedString, SharedString)]>;
 /// What was found in the text of each reply, by how often that has changed. Reading it again with every
 /// frame would take as long as the whole chat's text.
 #[derive(Default)]
-pub struct Shows(RefCell<HashMap<SharedString, ((u64, usize), Written)>>);
+pub struct Shows(RefCell<HashMap<SharedString, Known>>);
+
+/// How often a reply had changed and how many blocks it had, and what was found in it then.
+type Known = ((u64, usize), Written);
 
 impl Shows {
     fn written(&self, message: &Message) -> Written {

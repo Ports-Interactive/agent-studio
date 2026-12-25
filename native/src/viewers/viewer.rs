@@ -220,6 +220,40 @@ pub fn open_place(of: &Of, group: &str, place: usize, cx: &mut App) {
     open(of, &key, cx);
 }
 
+/// Saves the file `shown` as `name` where a browser would.
+fn save(of: &Of, shown: &Shown, name: SharedString, cx: &mut App) {
+    let kept = Kept::of_shown(of, shown, cx);
+    let call = match super::shown::kind(&kept.file) {
+        FileKind::Model => "read_tool_output_model",
+        FileKind::Image => "read_tool_output_image",
+        _ => "read_tool_output_file",
+    };
+    let read = kept.bytes(call, cx);
+    cx.spawn(async move |cx| {
+        let read = read.await.map(|(bytes, _)| bytes);
+        cx.update(|cx| save_file(name, read, cx));
+    })
+    .detach();
+}
+
+/// The same for the file at `place` of the group `group` of a message.
+pub fn save_place(of: &Of, group: &str, place: usize, cx: &mut App) {
+    let held = of.read(cx).and_then(|message| {
+        let groups = message.files().into_iter();
+        groups
+            .filter(|own| place < own.files.len())
+            .find(|own| own.id == group)
+            .cloned()
+    });
+    if let Some(shown) = held.map(|group| Shown {
+        group: Rc::new(group),
+        at: place,
+    }) {
+        let name = shown.file().name.clone();
+        save(of, &shown, name, cx);
+    }
+}
+
 /// Opens the image `at` of `images` large, which are stepped through alone.
 pub fn open_these(images: Vec<Pictured>, at: usize, cx: &mut App) {
     let among = Among::These(Rc::new(images));
@@ -427,17 +461,7 @@ impl FileViewer {
         let At::File(of, shown) = &self.shown.at else {
             return;
         };
-        let kept = Kept::of_shown(of, shown, cx);
-        let call = match super::shown::kind(&kept.file) {
-            FileKind::Model => "read_tool_output_model",
-            _ => "read_tool_output_file",
-        };
-        let read = kept.bytes(call, cx);
-        cx.spawn(async move |cx| {
-            let read = read.await.map(|(bytes, _)| bytes);
-            cx.update(|cx| save_file(name, read, cx));
-        })
-        .detach();
+        save(of, shown, name, cx);
     }
 
     /// What can be done with a picture: to see more or less of it, and all of it again.

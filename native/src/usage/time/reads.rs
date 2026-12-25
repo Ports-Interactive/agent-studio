@@ -100,11 +100,8 @@ impl Reads {
         }
         self.going = true;
         self.reads = cx.spawn(async move |this, cx| {
-            loop {
-                match this.update(cx, |this, cx| this.read_a_while(cx)) {
-                    Ok(true) => cx.background_executor().timer(PAUSE).await,
-                    _ => break,
-                }
+            while let Ok(true) = this.update(cx, |this, cx| this.read_a_while(cx)) {
+                cx.background_executor().timer(PAUSE).await;
             }
         });
     }

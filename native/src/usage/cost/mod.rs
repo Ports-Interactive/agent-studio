@@ -1,5 +1,6 @@
 //! The cost report (docs/USAGE.md, Cost report): what every account and model spent and when, in
 //! dollars and in points of each limit.
+mod charts;
 pub mod choices;
 pub mod clock;
 pub mod colors;

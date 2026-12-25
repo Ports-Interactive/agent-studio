@@ -22,6 +22,13 @@
 /* The programs of one that uses this computer, and an hour that takes less than it normally does. */
 .as .programs > .under { min-height: 26px; padding-left: 24px; } .as .programs > button.under { color: var(--text-muted); }
 .as .heat i.under { background: color-mix(in srgb, var(--pace-steady) calc(var(--v) * 100%), var(--surface-2)); }
+/* The hours of the day over those of the week, above and below a line where they are compared with what is normal;
+   and the column or the hour the arrow keys came to, with what it says beside it. */
+.as .columns.by-hour { position: relative; gap: 2px; height: auto; padding: 14px 0 6px 36px; } .as .columns.by-hour > div > span { width: 72%; }
+.as .columns > .middle { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 6px; height: 0; } .as .columns > .middle::after { content: ''; flex: 1; height: 1px; background: var(--border-strong); }
+.as .columns > .at { position: relative; align-self: stretch; align-content: end; border-radius: var(--r1); background: var(--hover); }
+.as .heat > i.at { position: relative; font-style: normal; outline: 2px solid var(--text); outline-offset: 1px; }
+.as .at > .k-tip { left: 100%; } .as .at > .k-tip.left { left: 0; }
 /* The points of a list, which a browser draws beside its lines by itself. */
 .as :is(.news, .d-list) > li { position: relative; }
 .as :is(.news, .d-list) > li::before { content: ''; position: absolute; top: 7px; left: -14px; width: 5px; height: 5px; border-radius: 99px; background: currentColor; }

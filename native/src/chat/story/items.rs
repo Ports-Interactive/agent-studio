@@ -8,7 +8,7 @@ use crate::{
     work::{
         command,
         tally::Kind,
-        timeline::{Entry, Part, tool_at},
+        timeline::{Entry, Part, shows_user, tool_at},
         visual::{Mark, visual},
     },
 };
@@ -90,6 +90,8 @@ pub enum What {
     Group(Rc<[usize]>),
     /// Where the context was compacted, by its place in the message.
     Compaction(usize),
+    /// What calls sent the user, by its place among what the work shows (`work::timeline::Places`).
+    Sent(usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -132,6 +134,11 @@ fn keeps_plan(tool: &Tool) -> bool {
     )
 }
 
+/// Whether a call showed the user something, which stands where it was sent or where a text places it.
+fn is_shown(tool: &Tool) -> bool {
+    tool.status == ActivityStatus::Complete && shows_user(tool)
+}
+
 /// The one file an edit changed.
 fn edited(tool: &Tool) -> Option<&SharedString> {
     tool.path.as_ref().filter(|path| !path.is_empty())
@@ -150,7 +157,7 @@ pub fn items(message: &Message, part: &Part, shows: Shows, thoughts: Thoughts) -
                     let Some(tool) = tool_at(message, *at) else {
                         continue;
                     };
-                    if reads && keeps_plan(tool) {
+                    if reads && (keeps_plan(tool) || is_shown(tool)) {
                         continue;
                     }
                     call(message, *at, tool, reads, &mut items, &mut open);
@@ -162,6 +169,7 @@ pub fn items(message: &Message, part: &Part, shows: Shows, thoughts: Thoughts) -
             Entry::Reasoning(at) => (What::Thought(*at), group.stamp),
             Entry::Comment(at) | Entry::Said(at) => (What::Said(*at), group.stamp),
             Entry::Note(at) => (What::Note(*at), group.stamp),
+            Entry::Shown(stand) => (What::Sent(*stand), group.stamp),
             Entry::Compaction(at) => {
                 let moved = message.compactions[*at].revision;
                 (

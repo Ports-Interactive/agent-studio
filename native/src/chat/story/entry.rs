@@ -107,6 +107,8 @@ fn draw(
         What::Looks(calls) if calls.len() > 1 => looks(lane, calls, section, window, cx),
         What::Looks(calls) | What::Step(calls) => steps(lane, calls, section, window, cx),
         What::Group(calls) => group(lane, calls, section, window, cx),
+        // What it shows has entries of its own (`stretch::entries`).
+        What::Sent(_) => section,
     }
 }
 
@@ -387,7 +389,7 @@ fn said(lane: &Rc<Lane>, what: &What, cx: &mut App) -> Vec<Said> {
             let text = text.unwrap_or_default();
             return vec![Said::markdown(&text, Artifacts::Code, cx)];
         }
-        What::Note(_) | What::Compaction(_) => return Vec::new(),
+        What::Note(_) | What::Compaction(_) | What::Sent(_) => return Vec::new(),
         What::Looks(calls) | What::Step(calls) | What::Group(calls) => calls,
     };
     let told: Vec<Told> = lane.message(cx).map_or(Vec::new(), |message| {

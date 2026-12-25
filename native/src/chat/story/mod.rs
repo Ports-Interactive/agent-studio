@@ -5,6 +5,7 @@
 //! a card at the end says what it does now.
 mod after;
 mod came;
+mod cards;
 mod code;
 mod entry;
 mod fold;
@@ -36,10 +37,10 @@ use crate::{
         arranged::{Folds, Marks, Work as Shows},
     },
     model::{HasModel, Message, limits, names},
-    panels, questions, reservations,
     ui::{ModelMark, made_of},
     work::{self, lane::Lane},
 };
+use cards::Cards;
 use entry::card;
 use gpui_kit::{App, SharedString, Window};
 use std::rc::Rc;
@@ -80,7 +81,9 @@ pub fn reply(of: &Of, at: usize, cx: &mut App) -> Option<Around> {
         });
     }
     let mut story = around(move || if reads { el("div.story") } else { el("div") });
-    let mut shown = answer::Shown::default();
+    let mut shown = answer::Shown::beside(&divided.places);
+    let works = divided.parts.iter().any(|part| part.works) && own.chat.work != Shows::Line;
+    let mut cards = Cards::of(of, works, cx);
     story.extend(switched(of, at, cx));
     story.extend(who(of, cx));
     story.extend(mismatch(of, cx));
@@ -92,17 +95,19 @@ pub fn reply(of: &Of, at: usize, cx: &mut App) -> Option<Around> {
         }
         let lane = Lane::reading(of, &work, part.key.clone(), running && last);
         if running && last {
-            trail(of, part, &lane, &divided.answer, &mut shown, &mut story, cx);
+            let cards = std::mem::take(&mut cards);
+            trail(of, part, &lane, &divided.answer, &mut shown, cards, &mut story, cx);
         } else {
-            past(part, &lane, &mut story, cx);
+            past(part, &lane, &mut cards, &mut story, cx);
             let mut outs = around(|| el("div.outs"));
             if let Some(told) = &part.told {
                 let key = format!("told/{}", told.id);
-                let said = answer::told(of, &key, &told.text, &mut shown, cx);
+                let said = answer::told(of, &key, told, last, &mut shown, cx);
                 outs.extend(prose(said, true));
             }
             if last {
-                outs = ended(of, &divided.answer, &mut shown, outs, cx);
+                let cards = std::mem::take(&mut cards);
+                outs = ended(of, &divided.answer, &mut shown, cards, outs, cx);
             }
             story.push(outs);
         }
@@ -204,12 +209,14 @@ fn prose(pieces: Vec<Piece>, free: bool) -> Vec<Node> {
 }
 
 /// The work of the part of the reply that runs, with its answer as that comes, and what it does now.
+#[allow(clippy::too_many_arguments, reason = "each says one thing of the reply")]
 fn trail(
     of: &Of,
     part: &Part,
     lane: &Rc<Lane>,
     answer: &SharedString,
     shown: &mut answer::Shown,
+    mut cards: Cards,
     story: &mut Around,
     cx: &mut App,
 ) {
@@ -221,9 +228,6 @@ fn trail(
     // read.
     let answer = if waits { SharedString::default() } else { whole_words(answer) };
     let said = answer::pieces(of, &answer, shown, cx);
-    let mut cards: Vec<Piece> = questions::pieces(of, cx);
-    cards.extend(reservations::pieces(of, cx));
-    cards.extend(panels::pieces(of, cx));
     let answers = !said.is_empty();
     let head = live::head(of, lane, &stretches, answers, cx);
     let mut own_trail = match reads {
@@ -231,13 +235,10 @@ fn trail(
         false => around(|| el("div.steps")),
     };
     for stretch in stretches {
-        for leaf in stretch::entries(lane, stretch, cx) {
-            own_trail.push(leaf);
-        }
+        own_trail.extend(stretch::entries(lane, stretch, &mut cards, cx));
     }
     own_trail.extend(prose(said, false));
-    own_trail.extend(cards.into_iter().map(|piece| card(piece, false)));
-    own_trail.extend(started::cards(of, false, cx));
+    own_trail.extend(cards.rest());
     own_trail.extend(head);
     story.push(own_trail);
 }
@@ -254,7 +255,7 @@ fn whole_words(text: &SharedString) -> SharedString {
 }
 
 /// The work of a part that is over, folded under its heading.
-fn past(part: &Part, lane: &Rc<Lane>, story: &mut Around, cx: &mut App) {
+fn past(part: &Part, lane: &Rc<Lane>, cards: &mut Cards, story: &mut Around, cx: &mut App) {
     let own = cx.own();
     if !part.works || own.chat.work == Shows::Line {
         return;
@@ -288,9 +289,7 @@ fn past(part: &Part, lane: &Rc<Lane>, story: &mut Around, cx: &mut App) {
             false => around(|| el("div.past-in")),
         };
         for stretch in stretch::stretches(lane, part, cx) {
-            for leaf in stretch::entries(lane, stretch, cx) {
-                trail.push(leaf);
-            }
+            trail.extend(stretch::entries(lane, stretch, cards, cx));
         }
         past.push(trail);
         let closes = lane.clone();
@@ -324,21 +323,16 @@ fn ended(
     of: &Of,
     answer: &SharedString,
     shown: &mut answer::Shown,
+    cards: Cards,
     mut outs: Around,
     cx: &mut App,
 ) -> Around {
     let said = answer::pieces(of, answer, shown, cx);
     outs.extend(prose(said, true));
     let within = |own: Node| around(|| el("div")).child(own);
-    let asked = questions::pieces(of, cx).into_iter();
-    outs.extend(asked.map(|piece| within(card(piece, true).into())));
     let stopped = stops::stopped(of, cx);
     outs.extend(stopped.map(|own| within(entry::placed(own, true).into())));
-    let mut cards = reservations::pieces(of, cx);
-    cards.extend(panels::pieces(of, cx));
-    outs.extend(cards.into_iter().map(|piece| within(card(piece, true).into())));
-    let started = started::cards(of, true, cx).into_iter();
-    outs.extend(started.map(|own| within(own.into())));
+    outs.extend(cards.rest().into_iter().map(within));
     outs
 }
 

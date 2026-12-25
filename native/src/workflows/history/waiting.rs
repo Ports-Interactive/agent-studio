@@ -91,7 +91,6 @@ fn sends(run: &SharedString) -> Send {
 
 /// What the chats of the run's agents wait on, from their running replies.
 fn asking(run: &Run, cx: &App) -> Vec<Asking> {
-    let around = cx.look().text_sm;
     let at_work = run
         .agents
         .iter()
@@ -127,7 +126,6 @@ fn asking(run: &Run, cx: &App) -> Vec<Asking> {
                     connection: connection.or_else(|| own.clone()),
                     running: true,
                     send: None,
-                    around,
                 },
                 questions,
                 forms,
@@ -266,8 +264,8 @@ fn question(
     } else {
         16.
     };
-    let card = questions::ask(asker, asked, window, cx)?;
-    Some(apart(card, room))
+    let card = questions::ask(asker, asked, window, cx);
+    Some(apart(card.into_any_element(), room))
 }
 
 /// What an agent waits on, under its name and the way to its chat.
@@ -301,7 +299,7 @@ fn asks(asking: &Asking, window: &mut Window, cx: &mut App) -> AnyElement {
     }
     for form in &asking.forms {
         let form = questions::elicit(&asking.asker, form, window, cx);
-        cards.push(apart(form, 14.));
+        cards.push(apart(form.into_any_element(), 14.));
     }
     div()
         .flex()
@@ -329,7 +327,6 @@ pub fn waiting(
         connection: None,
         running: active,
         send: Some(sends(&history.id)),
-        around: look.text_sm,
     };
     let mut cards: Vec<AnyElement> = Vec::new();
     for asked in run.questions.iter().filter(|asked| asked.pending()) {

@@ -64,7 +64,7 @@ impl Holds {
             .collect();
         if let Some(waited) = tool.wait_ms.filter(|waited| *waited >= 1000) {
             let waited = format::elapsed(waited as i64);
-            facts.push(("Waited for earlier calls".into(), waited.into()));
+            facts.push(("Waited to start".into(), waited.into()));
         }
         let parent = tool.parent_id.as_ref().filter(|parent| !parent.is_empty());
         let parent = parent.filter(|parent| Some(*parent) != lane.agent.as_ref());
@@ -167,7 +167,7 @@ pub fn body(
         add(quiet(aside.into()));
     }
     if holds.waits {
-        add(quiet("Starts once earlier calls end.".into()));
+        add(quiet("Starts when its turn comes.".into()));
     }
     parts.extend(facts(lane, tool, holds.facts, &look, window));
     if let Some(files) = holds.edit {

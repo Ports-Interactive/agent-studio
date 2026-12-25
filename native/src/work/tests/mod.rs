@@ -3,6 +3,7 @@
 mod footer;
 mod live;
 mod results;
+mod shown;
 
 use crate::{
     chat::ChatPage,
@@ -89,6 +90,8 @@ struct Shown<'a> {
     cx: &'a mut VisualTestContext,
     /// What the reply reported, which the app records of it.
     reported: Vec<Value>,
+    /// The files it showed.
+    sent: Vec<Value>,
 }
 
 fn open(messages: Vec<Value>, cx: &mut TestAppContext) -> Shown<'_> {
@@ -146,6 +149,7 @@ fn open(messages: Vec<Value>, cx: &mut TestAppContext) -> Shown<'_> {
         app,
         cx,
         reported: Vec::new(),
+        sent: Vec::new(),
     }
 }
 
@@ -171,6 +175,7 @@ impl Shown<'_> {
             "text" => answer(event["text"].as_str().unwrap_or_default()),
             "progress" => json!({ "type": "activity", "text": event["text"],
                 "progress": { "id": event["id"], "revision": event["revision"] } }),
+            "sentfiles" => return self.sent.push(event["sentFiles"].clone()),
             _ => return,
         };
         let same = |known: &&mut Value| {
@@ -185,7 +190,11 @@ impl Shown<'_> {
     }
 
     fn ends(&mut self, status: &str) {
-        self.app.records(RUN, json!({ "blocks": self.reported }));
+        let mut record = json!({ "blocks": self.reported });
+        if !self.sent.is_empty() {
+            record["sentFiles"] = json!(self.sent);
+        }
+        self.app.records(RUN, record);
         self.app.ends(RUN, status);
         settle(self.cx);
     }

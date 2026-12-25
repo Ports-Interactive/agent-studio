@@ -45,7 +45,7 @@ use gpui_kit::{
 use serde_json::json;
 
 /// The app the scene plays, for the steps that have it tell something.
-pub struct Staging(#[allow(dead_code, reason = "only pictures have such steps")] pub Staged);
+pub struct Staging(#[allow(dead_code, reason = "the speed check tells it nothing")] pub Staged);
 
 impl Global for Staging {}
 

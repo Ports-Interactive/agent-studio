@@ -43,7 +43,9 @@ const described = (group: ReturnType<typeof groupActivityEntries>[number]) =>
       ? `compaction ${group.compaction.id}`
       : group.kind === 'tools'
         ? group.tools.map((t) => t.id).join(',')
-        : group.entry.text;
+        : group.kind === 'shown'
+          ? `shown ${group.id}`
+          : group.entry.text;
 
 describe('activity groups', () => {
   it('keeps comments as boundaries and group identities stable across tool revisions and appends', () => {
@@ -620,6 +622,18 @@ describe('activity groups', () => {
     });
     const run = tool('run', { name: 'Run a workflow', operation: 'workflow', status: 'complete' });
     expect(liveAction(run, 'complete').verb).toBe('Started a workflow run');
+  });
+
+  it('says that an agent reads where time went, with the icon of the report', () => {
+    const read = tool('read', { name: 'Read the time report', operation: 'timeReport' });
+    expect(liveAction(read, 'running')).toEqual({
+      icon: 'timeReport',
+      verb: 'Reading the time report',
+    });
+    expect(liveAction(read, 'complete').verb).toBe('Read the time report');
+    const list = tool('list', { name: 'List chats with their time', operation: 'timeReport' });
+    expect(liveAction(list, 'complete').verb).toBe('Listed chats with their time');
+    expect(activityGroupSummary([read, list], 'complete').label).toBe('Used 2 tools');
   });
 
   it('shows an older reply’s activity limit as a note after its calls, not as a call', () => {

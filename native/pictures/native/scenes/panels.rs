@@ -226,8 +226,8 @@ pub fn draw_cards(_: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         let placed = panels::card(&of, "dashboard", cx);
         let placed = placed.map(|piece| named(piece).margins(14., 14.));
         // The cards that follow an answer stand 16px beneath it.
-        let follow = panels::pieces(&of, cx).into_iter();
-        let follow = follow.map(|piece| named(piece).margins(16., 0.));
+        let follow = panels::cards(&of, cx).into_iter();
+        let follow = follow.map(|(_, piece)| named(piece).margins(16., 0.));
         let pieces: Vec<_> = placed.into_iter().chain(follow).collect();
         let pieces = pieces.into_iter();
         pieces.map(|piece| (piece.draw)(window, cx)).collect()

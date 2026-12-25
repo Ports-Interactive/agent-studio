@@ -1,14 +1,16 @@
 //! The work of a reply under the steps of its plan. What is done folds: by its reader's press, or while
 //! the reply runs by what has gone out of sight.
 use super::{
-    entry::{Shows, entry},
+    cards::Cards,
+    entry::{Shows, card, entry},
     fold,
-    items::{self, Item, Stretch, What, chapters, summed},
+    items::{self, Item, Stretch, What, chapters, summed, words},
+    prose,
     step::sign,
-    tree::{Leaf, leaf},
+    tree::{Node, leaf},
 };
 use crate::{
-    chat::parts::Part,
+    chat::{answer, parts::Part},
     kit::{el, icon, time},
     look::HasLook,
     ui::made_of,
@@ -46,8 +48,14 @@ fn calls(items: &[Item]) -> Vec<usize> {
     calls.collect()
 }
 
-/// The entries of one stretch of a reply's work, open or folded to what it came to.
-pub fn entries(lane: &Rc<Lane>, stretch: Stretch, cx: &App) -> Vec<Leaf> {
+/// The entries of one stretch of a reply's work, open or folded to what it came to, with those of
+/// `cards` that its calls made.
+pub fn entries(
+    lane: &Rc<Lane>,
+    stretch: Stretch,
+    cards: &mut Cards,
+    cx: &mut App,
+) -> Vec<Node> {
     let Stretch { key, head, items } = stretch;
     let folded = fold::folded(lane, &key, items.len(), cx);
     // What still waits stays in sight.
@@ -60,7 +68,11 @@ pub fn entries(lane: &Rc<Lane>, stretch: Stretch, cx: &App) -> Vec<Leaf> {
     let sum = lane.message(cx).map(|message| summed(message, &calls(&gone)));
     let sum = SharedString::from(sum.unwrap_or_default());
     let name = fold::name(&key);
-    let mut leaves = Vec::new();
+    let mut leaves: Vec<Node> = Vec::new();
+    // Those of what is folded are folded with it.
+    for call in calls(&gone) {
+        drop(card_of(lane, call, cards, cx));
+    }
     if let Some(head) = head {
         let took = head.to.map(|to| (to - head.from) as f64 / 1000.);
         let version = made_of((&head.title, over, all, all.then_some(&sum), took.map(f64::to_bits)));
@@ -91,7 +103,8 @@ pub fn entries(lane: &Rc<Lane>, stretch: Stretch, cx: &App) -> Vec<Leaf> {
                     .child(el("time").child(time(took.unwrap_or(0.).max(1.))));
                 own.child(head.press(move |_, _, cx| fold::set(&lane, &name, all, cx)))
             })
-            .told_whole(),
+            .told_whole()
+            .into(),
         );
     }
     if !all && !gone.is_empty() {
@@ -121,14 +134,62 @@ pub fn entries(lane: &Rc<Lane>, stretch: Stretch, cx: &App) -> Vec<Leaf> {
                         .child(head.press(move |_, _, cx| fold::set(&lane, &name, true, cx)))
                 },
             )
-            .told_whole(),
+            .told_whole()
+            .into(),
         );
     }
     for (_, item) in &kept {
+        let own = match &item.what {
+            What::Sent(stand) => Some(sent(lane, *stand, cx)),
+            What::Said(at) => placing(lane, item, *at, cx),
+            What::Step(calls) => match calls[..] {
+                [call] => card_of(lane, call, cards, cx),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(own) = own {
+            leaves.extend(own);
+            continue;
+        }
         let going = goes_on(lane, item, cx);
-        leaves.push(entry(lane, item, Shows { free: false, going }, cx));
+        leaves.push(entry(lane, item, Shows { free: false, going }, cx).into());
+        if let What::Group(calls) = &item.what {
+            let made = calls.iter().filter_map(|call| card_of(lane, *call, cards, cx));
+            leaves.extend(made.flatten());
+        }
     }
     leaves
+}
+
+/// The card that the call at `at` made, in place of its line.
+fn card_of(lane: &Lane, at: usize, cards: &mut Cards, cx: &App) -> Option<Vec<Node>> {
+    cards.take(tool_at(lane.message(cx)?, at)?)
+}
+
+/// What the calls of the stand at `stand` sent the user.
+fn sent(lane: &Lane, stand: usize, cx: &mut App) -> Vec<Node> {
+    let markers = {
+        let work = lane.work.borrow();
+        let stand = work.timeline.places.stands.get(stand);
+        stand.map(|stand| stand.markers.clone()).unwrap_or_default()
+    };
+    let pieces = markers.iter().flat_map(|marker| answer::placed(&lane.of, marker, cx));
+    pieces.map(|piece| card(piece, false).into()).collect()
+}
+
+/// What the agent said at the block `at`, where that places something.
+fn placing(lane: &Lane, item: &Item, at: usize, cx: &mut App) -> Option<Vec<Node>> {
+    if lane.agent.is_some() {
+        return None;
+    }
+    let markers = {
+        let work = lane.work.borrow();
+        work.timeline.places.of_comment(at)?.to_vec()
+    };
+    let text = words(lane.message(cx)?, at);
+    let pieces = answer::commented(&lane.of, &item.key, &text, &markers, cx);
+    Some(prose(pieces, false))
 }
 
 /// Whether an entry is what the agent is still at: the last thing it thinks or says.

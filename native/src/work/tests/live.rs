@@ -146,16 +146,16 @@ fn a_call_held_back_says_so_then_times_itself_alone(cx: &mut TestAppContext) {
     ]);
     assert_eq!(shown.rows()[1], "Waiting to view s2.jpg Waiting");
     shown.click(&row("tool:look"));
-    assert!(shown.reads("Starts once earlier calls end."));
+    assert!(shown.reads("Starts when its turn comes."));
     shown.says(vec![
         draw(json!({ "revision": 2, "status": "complete", "elapsedMs": 275_000 })),
         look(json!({ "revision": 2, "elapsedMs": 276_000, "waitMs": 274_800 })),
     ]);
     assert_eq!(shown.rows()[1], "Viewing s2.jpg 1s Running");
-    assert!(!shown.reads("Starts once earlier calls end."));
+    assert!(!shown.reads("Starts when its turn comes."));
     shown.says(vec![look(json!({ "revision": 3, "status": "complete",
         "elapsedMs": 276_300, "waitMs": 274_800 }))]);
-    assert!(shown.reads("Waited for earlier calls"));
+    assert!(shown.reads("Waited to start"));
     assert!(shown.reads("4m 34s"));
 }
 

@@ -75,6 +75,31 @@ fn chat(id: &str, status: &str, long: usize) -> Value {
     })
 }
 
+/// Has the reply of `chat` send `sent` comparisons on its way, all through its work. A comment places
+/// every second of them, and the others stand below their calls.
+fn sends(chat: &mut Value, sent: usize) {
+    let reply = &mut chat["messages"][1];
+    let groups = (0..sent).map(|number| {
+        let (id, at) = (format!("pair-{number}"), number * (BLOCKS / sent));
+        reply["blocks"][at] = json!({ "type": "activity", "text": "compare_files", "tool": {
+            "id": format!("claude:{id}"), "name": "mcp__agent_studio__compare_files", "revision": 1,
+            "category": "tool", "status": "complete" } });
+        if number % 2 == 1 {
+            let text = format!("Round {number}:\n\n<!-- files:{id} -->\n\nThe next one begins.");
+            reply["blocks"][at + 1] = json!({ "type": "activity", "text": text,
+                "progress": { "id": format!("round-{number}"), "revision": 1 } });
+        }
+        let file = |index: usize| {
+            json!({ "index": index, "name": format!("{id}-{index}.png"), "mediaType": "image/png",
+                "bytes": 4000, "width": 960, "height": 640 })
+        };
+        json!({ "id": id, "revision": 1, "runId": RUN, "toolId": id, "compare": true,
+            "caption": format!("Round {number}"), "files": [file(0), file(1)] })
+    });
+    let groups: Vec<Value> = groups.collect();
+    reply["sentFiles"] = groups.into();
+}
+
 fn of(id: &str, bench: &mut Bench) -> Of {
     let id = SharedString::from(id.to_owned());
     let chat = bench.update(|_, cx| {
@@ -123,11 +148,14 @@ fn reports(
     times
 }
 
-fn runs(long: usize) {
-    println!("— {BLOCKS} blocks, {long} calls to a group");
+fn runs(long: usize, sent: usize) {
+    println!("— {BLOCKS} blocks, {long} calls to a group, {sent} comparisons sent on the way");
     let live = json!([{ "runId": RUN, "conversationId": "long", "ended": false }]);
-    let workspace = json!({ "conversations": [chat("long", "running", long)],
-        "answers": { "live_runs": live } });
+    let mut chat = chat("long", "running", long);
+    if sent > 0 {
+        sends(&mut chat, sent);
+    }
+    let workspace = json!({ "conversations": [chat], "answers": { "live_runs": live } });
     let mut bench = Bench::open(workspace, Place::NewChat);
     bench.frames(10);
     let of = of("long", &mut bench);
@@ -158,8 +186,9 @@ fn runs(long: usize) {
 #[test]
 #[ignore = "measures frames, whose numbers are the computer's"]
 fn a_running_reply_of_15000_blocks() {
-    runs(12);
-    runs(BLOCKS);
+    runs(12, 0);
+    runs(12, 40);
+    runs(BLOCKS, 0);
 }
 
 #[test]

@@ -17,15 +17,16 @@ use super::{
     timeline::{Calls, Entry, Group, NESTED, tool_at},
 };
 use crate::{
-    chat::{Draw, Of, Piece},
+    chat::{self, Draw, Of, Piece},
     model::{Category, Message, Tool, limits::limit_of},
     reservations,
-    text::Said,
+    text::{self, Artifacts, Said, Segment, TextBlock},
 };
 use gpui_kit::{
     AnyElement, App, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
 };
 use std::{
+    collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
 };
@@ -33,6 +34,10 @@ use std::{
 /// The room above a group, and above a row of one.
 const GROUPS: f32 = 8.;
 const ROWS: f32 = 2.;
+/// How much more there is above what the work shows its user (`.shown-entry`), and what is left below
+/// it beside the room of the next group: 14 in all, as in an answer.
+const SHOWN_ABOVE: f32 = 4.;
+const SHOWN_BELOW: f32 = 6.;
 /// The rooms around some work: above it only while its reply runs.
 const ABOVE: f32 = 10.;
 const BELOW: f32 = 14.;
@@ -102,6 +107,11 @@ pub fn pieces_of(of: &Of, part: &str, cx: &mut App) -> Vec<Piece> {
     }
     let live = running && !told;
     let lane = Lane::new(of, &work, name, live, None);
+    let is_open = live || lane.left("history", cx).unwrap_or(limited);
+    let shown = match is_open {
+        true => shown_in(&lane, at, cx),
+        false => HashMap::new(),
+    };
     if empty {
         if live {
             // What comes first comes as what follows does.
@@ -117,12 +127,13 @@ pub fn pieces_of(of: &Of, part: &str, cx: &mut App) -> Vec<Piece> {
             above: 0.,
             last,
             hold,
+            shown,
         };
         let mut pieces = groups.pieces(&lane, None, cx);
         pieces.extend(links::failure(&lane, cx));
         return around(pieces, ABOVE);
     }
-    let open = lane.left("history", cx).unwrap_or(limited);
+    let open = is_open;
     let status = of.read(cx).map(|message| message.status as u8);
     let heading = lane.piece(
         "history",
@@ -136,6 +147,7 @@ pub fn pieces_of(of: &Of, part: &str, cx: &mut App) -> Vec<Piece> {
             above: GROUPS,
             last: false,
             hold: None,
+            shown,
         };
         pieces.extend(groups.pieces(&lane, None, cx));
         pieces.push(lane.piece("collapse", 0, |lane, window, cx| {
@@ -186,6 +198,7 @@ pub fn conversation(of: &Of, agent: &SharedString, cx: &mut App) -> Vec<Piece> {
         above: if live { ABOVE } else { 0. },
         last: true,
         hold: None,
+        shown: HashMap::new(),
     };
     let mut pieces = shows.pieces(&lane, Some(groups), cx);
     pieces.extend(links::failure(&lane, cx));
@@ -239,6 +252,73 @@ fn hold(lane: &Lane, cx: &mut App) -> Option<(usize, Piece)> {
     Some((call, card))
 }
 
+/// Something of a group that shows the user more than words: files and visuals, and what a comment says
+/// between those it places.
+enum Shows {
+    Words(Vec<TextBlock>, Artifacts),
+    Placed(Vec<Piece>),
+}
+
+/// What the groups of the part at `part` show of what the agent sent the user on the way, by their
+/// places: what stands below calls, and the comments that place something, divided there.
+fn shown_in(lane: &Rc<Lane>, part: usize, cx: &mut App) -> HashMap<usize, Vec<Shows>> {
+    let (places, groups) = {
+        let work = lane.work.borrow();
+        let places = &work.timeline.places;
+        if places.in_work().next().is_none() {
+            return HashMap::new();
+        }
+        let groups = work.timeline.parts[part].groups.iter().enumerate();
+        let groups: Vec<_> = groups
+            .filter(|(_, group)| match group.entry {
+                Entry::Comment(at) => places.of_comment(at).is_some(),
+                Entry::Shown(_) => true,
+                _ => false,
+            })
+            .map(|(number, group)| (number, group.entry.clone()))
+            .collect();
+        (places.clone(), groups)
+    };
+    let mut shown = HashMap::new();
+    for (number, entry) in groups {
+        let mut shows = Vec::new();
+        match entry {
+            Entry::Shown(stand) => {
+                let markers = &places.stands[stand].markers;
+                let placed = markers.iter().flat_map(|it| chat::placed(&lane.of, it, cx));
+                shows.push(Shows::Placed(placed.collect()));
+            }
+            Entry::Comment(at) => {
+                let own = places.of_comment(at).unwrap_or_default();
+                let Some((source, artifacts)) = entries::commented(lane, at, cx) else {
+                    continue;
+                };
+                let segments = text::segments(&source, artifacts, |it| own.contains(it), cx);
+                for segment in segments {
+                    match (segment, shows.last_mut()) {
+                        (Segment::Text(block), Some(Shows::Words(words, _))) => words.push(block),
+                        (Segment::Text(block), _) => {
+                            shows.push(Shows::Words(vec![block], artifacts))
+                        }
+                        (Segment::Placed(marker), last) => {
+                            let placed = chat::placed(&lane.of, &marker, cx);
+                            match last {
+                                Some(Shows::Placed(pieces)) => pieces.extend(placed),
+                                _ => shows.push(Shows::Placed(placed)),
+                            }
+                        }
+                        // Only an answer is ever long enough to be gone through apart.
+                        (Segment::Passed(_), _) => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        shown.insert(number, shows);
+    }
+    shown
+}
+
 /// The groups of some work, as they show.
 struct Groups {
     /// Which part of a reply they are.
@@ -248,6 +328,8 @@ struct Groups {
     /// Nothing of the work follows them: the latest call of the last keeps its row.
     last: bool,
     hold: Option<(usize, Piece)>,
+    /// What some of them show the user, by their places (`shown_in`).
+    shown: HashMap<usize, Vec<Shows>>,
 }
 
 impl Groups {
@@ -300,7 +382,10 @@ impl Groups {
         made.truncate(groups.len());
         let mut pieces = Vec::new();
         let mut first = true;
+        // Whether what shows right above is something for the user, below which its own room lies.
+        let mut below_shown = false;
         for (at, group) in groups.iter().enumerate() {
+            let shows = self.shown.get(&at).map(Vec::as_slice);
             let moves = match &group.entry {
                 // Its revision is the marker's own, and the reply counts none for it.
                 Entry::Compaction(at) => message.compactions[*at].revision,
@@ -314,7 +399,8 @@ impl Groups {
             let is_last = latest == Some(at);
             let stands = (group.stamp, moves, generation, is_last, first, held);
             let made_of = version((&group.key, stands, message.status as u8));
-            if made.get(at).is_none_or(|known| known.of != made_of) {
+            // Files say by themselves when they are to be drawn anew, which moves nothing here.
+            if shows.is_some() || made.get(at).is_none_or(|known| known.of != made_of) {
                 let above = if first { self.above } else { GROUPS };
                 let maker = Maker {
                     lane,
@@ -324,10 +410,11 @@ impl Groups {
                     generation,
                     before: made.get(at).map_or(&[][..], |made| &made.pieces),
                 };
-                let new = Made {
-                    of: made_of,
-                    ..maker.group(group, work, holds, cx)
+                let own = match shows {
+                    Some(shows) => maker.shown(group, shows, below_shown),
+                    None => maker.group(group, work, holds, cx),
                 };
+                let new = Made { of: made_of, ..own };
                 if follows {
                     let before = made.get(at).map_or(&[][..], |made| &made.rows);
                     work.moves.changed(&group.key, before, &new.rows, now);
@@ -339,6 +426,9 @@ impl Groups {
             }
             let own = &made[at].pieces;
             first &= own.is_empty();
+            if !own.is_empty() {
+                below_shown = matches!(shows.and_then(<[_]>::last), Some(Shows::Placed(_)));
+            }
             pieces.extend(own.iter().cloned());
         }
         work.made.insert(lane.made(), made);
@@ -379,6 +469,8 @@ impl Maker<'_, '_> {
                 let made_of = version((revision, self.message.status as u8));
                 (made_of, entries::of(*at, entries::compaction))
             }
+            // What it shows has pieces of its own (`shown`).
+            Entry::Shown(_) => return Made::default(),
         };
         let above = self.above;
         let draw = move |lane: &Rc<Lane>, window: &mut Window, cx: &mut App| {
@@ -406,6 +498,87 @@ impl Maker<'_, '_> {
             rows: vec![row],
             ..Made::default()
         }
+    }
+
+    /// A group that shows the user something, each piece of that a row as calls have them while the
+    /// reply runs, and the words of its comment above, between and below. It follows `below_shown`
+    /// another such.
+    fn shown(&self, group: &Group, shows: &[Shows], mut below_shown: bool) -> Made {
+        let mut made = Made::default();
+        let mut above = self.above;
+        for (place, shows) in shows.iter().enumerate() {
+            match shows {
+                Shows::Words(blocks, artifacts) => {
+                    // The first words are the row the comment had before it placed anything.
+                    let name: SharedString = match place {
+                        0 => group.key.clone(),
+                        _ => format!("{}/{}", group.key, blocks[0].key()).into(),
+                    };
+                    let versions: Vec<u64> = blocks.iter().map(TextBlock::version).collect();
+                    let version = version((versions, above.to_bits()));
+                    let (lane, key) = (self.lane.clone(), self.lane.key(&name));
+                    let (own, artifacts) = (blocks.clone(), *artifacts);
+                    let id = key.clone();
+                    let draw = move |_: &mut Window, _: &mut App| {
+                        let words = entries::words(&lane, &id, &own, artifacts);
+                        div().w_full().pt(px(above)).child(words).into_any_element()
+                    };
+                    let said = blocks.clone();
+                    let piece = Piece::new(key, version, draw);
+                    let piece = piece.says(move |_| said.iter().map(TextBlock::said).collect());
+                    self.shows(&mut made, group, piece, name);
+                    // They stay as they were drawn while the reply reports other things.
+                    let words = made.pieces.pop().map(Piece::told_whole);
+                    made.pieces.extend(words);
+                    below_shown = false;
+                }
+                Shows::Placed(pieces) if pieces.is_empty() => continue,
+                Shows::Placed(pieces) => {
+                    let above = match below_shown {
+                        // They share the room that each would have.
+                        true => above,
+                        false => above + SHOWN_ABOVE,
+                    };
+                    let count = pieces.len();
+                    for (at, piece) in pieces.iter().enumerate() {
+                        let above = if at == 0 { above } else { 0. };
+                        let below = if at + 1 == count { SHOWN_BELOW } else { 0. };
+                        let piece = piece.clone().inset(above, below);
+                        let name = piece.key.clone();
+                        self.shows(&mut made, group, piece, name);
+                    }
+                    below_shown = true;
+                }
+            }
+            above = GROUPS;
+        }
+        made
+    }
+
+    /// Adds `piece` to what was made of a group, as the row `name` of it while the reply runs, and as
+    /// what Work history opens with otherwise.
+    fn shows(&self, made: &mut Made, group: &Group, piece: Piece, name: SharedString) {
+        let draw = piece.draw.clone();
+        if !self.lane.live {
+            let lane = self.lane.clone();
+            made.pieces.push(piece.drawn_by(move |window, cx| {
+                let drawn = draw(window, cx);
+                moves::revealed(lane.opened_at("history", cx), drawn, window, cx)
+            }));
+            return;
+        }
+        let row = Row {
+            key: piece.key.clone(),
+            name,
+            sums: false,
+            draw,
+        };
+        let first = made.rows.is_empty();
+        let moving = self.moving(group, &row, first, piece.version);
+        made.rows.push(row);
+        let draw = moving.draw;
+        made.pieces
+            .push(piece.drawn_by(move |window, cx| draw(window, cx)));
     }
 
     /// A row of a group while its reply runs, as a piece. The `first` one has those that fold away

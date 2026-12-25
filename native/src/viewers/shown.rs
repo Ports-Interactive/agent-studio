@@ -4,9 +4,11 @@
 use crate::{
     format,
     model::{Block, FileKind, Message, SentFile, SentFiles, file_kind},
+    text::{Marker, MarkerKind},
+    work::timeline::{Places, answer},
 };
 use gpui_kit::SharedString;
-use std::{ops::Range, rc::Rc};
+use std::{borrow::Cow, ops::Range, rc::Rc};
 
 pub fn kind(file: &SentFile) -> FileKind {
     file_kind(&file.media_type)
@@ -239,7 +241,7 @@ fn marker(line: &str) -> Option<(&str, &str)> {
     let (kind, id) = inner.split_once(':')?;
     let named = matches!(kind, "visualize" | "artifact" | "files");
     let letters = |letter: u8| letter.is_ascii_alphanumeric() || matches!(letter, b'_' | b'-');
-    (named && (1..=80).contains(&id.len()) && id.bytes().all(letters)).then_some((kind, id))
+    (named && !id.is_empty() && id.bytes().all(letters)).then_some((kind, id))
 }
 
 /// What a text holds that decides which files stand together.
@@ -312,81 +314,149 @@ pub fn joined(message: &Message, ids: &[SharedString]) -> Vec<Vec<SharedString>>
     joined
 }
 
-/// Every group of files a reply shows, in the order it shows them: where the messages its agent sent
-/// the user and then its answer place them, and those no marker places after that (`replyContent` in
-/// src/lib/markdown.ts).
-pub fn placed(message: &Message) -> Vec<Vec<SharedString>> {
-    let files = message.files();
-    if files.is_empty() {
-        return Vec::new();
+/// Groups of files that stand together, by their ids.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Together {
+    pub ids: Vec<SharedString>,
+    /// The comment that places them in the reply's work, or the call they stand below there, by its
+    /// block: none in its answer and in a message to its user.
+    pub within: Option<usize>,
+}
+
+/// Goes through what a reply shows, in the order it shows it.
+struct Placing<'a> {
+    message: &'a Message,
+    files: Vec<&'a SentFiles>,
+    seen: Vec<SharedString>,
+    placed: Vec<Together>,
+}
+
+impl Placing<'_> {
+    /// These stand one right after another, but for those that stood before.
+    fn stand(&mut self, ids: &mut Vec<SharedString>, within: Option<usize>) {
+        ids.retain(|id| !self.seen.contains(id));
+        self.seen.extend(ids.iter().cloned());
+        let together = joined(self.message, ids).into_iter();
+        self.placed
+            .extend(together.map(|ids| Together { ids, within }));
+        ids.clear();
     }
-    let told = message.interim.iter().filter_map(|sent| {
-        message.blocks.iter().find_map(|block| match block {
-            Block::Activity(activity) => {
-                let named = activity
-                    .progress
-                    .as_ref()
-                    .is_some_and(|it| it.id == sent.id);
-                named.then(|| activity.text.to_string())
-            }
-            _ => None,
-        })
-    });
-    let structured = message
-        .settings
-        .as_ref()
-        .is_some_and(|settings| settings.output_schema.is_some());
-    let answer = if structured {
-        String::new()
-    } else {
-        message.text()
-    };
-    let mut placed: Vec<Vec<SharedString>> = Vec::new();
-    let mut seen: Vec<SharedString> = Vec::new();
-    let place = |together: Vec<SharedString>, placed: &mut Vec<Vec<SharedString>>| {
-        placed.extend(joined(message, &together));
-    };
-    let texts: Vec<String> = told.chain([answer]).collect();
-    for (at, text) in texts.iter().enumerate() {
+
+    /// The files that `text` places, of those `own` has where it says so. Answers with those at its
+    /// end, which what follows it may join.
+    fn text(
+        &mut self,
+        text: &str,
+        own: Option<&[Marker]>,
+        within: Option<usize>,
+    ) -> Vec<SharedString> {
         let mut together: Vec<SharedString> = Vec::new();
         for part in parts(text) {
             match part {
                 Part::Files(id) => {
-                    let known = files.iter().find(|group| group.id == *id);
-                    if let Some(group) = known
-                        && !seen.contains(&group.id)
+                    let of_own =
+                        own.is_none_or(|own| own.iter().any(|marker| is_files(marker, id)));
+                    let known = self.files.iter().find(|group| group.id == *id);
+                    if let Some(group) = known.filter(|_| of_own)
+                        && !together.contains(&group.id)
                     {
-                        seen.push(group.id.clone());
                         together.push(group.id.clone());
                     }
                 }
-                Part::Other => place(std::mem::take(&mut together), &mut placed),
+                Part::Other => self.stand(&mut together, within),
             }
         }
-        if at + 1 == texts.len() {
-            // Visuals and pages no marker places come before the files none does.
-            let marked = |kind: &str, id: &str| {
-                let marker = format!("<!-- {kind}:{id} -->");
-                texts.iter().any(|text| text.contains(&marker))
-            };
-            let mut visuals = message.visualizations.iter();
-            let mut pages = message.artifacts.iter();
-            if visuals.any(|visual| !marked("visualize", &visual.id))
-                || pages.any(|page| !marked("artifact", &page.id))
-            {
-                place(std::mem::take(&mut together), &mut placed);
-            }
-            let rest = files.iter().filter(|group| !seen.contains(&group.id));
-            together.extend(rest.map(|group| group.id.clone()));
-        }
-        place(together, &mut placed);
+        together
     }
-    placed
+}
+
+fn is_files(marker: &Marker, id: &str) -> bool {
+    marker.kind == MarkerKind::Files && marker.id == id
+}
+
+fn files_of(markers: &[Marker]) -> impl Iterator<Item = SharedString> + '_ {
+    let files = markers.iter().filter(|it| it.kind == MarkerKind::Files);
+    files.map(|marker| marker.id.clone())
+}
+
+/// Every group of files a reply shows, in the order it shows them: in its work and in the messages its
+/// agent sent the user, where `places` has them, and with its answer the others, those that no marker
+/// of it places after its prose (`replyContent` in src/lib/markdown.ts).
+pub fn placed(message: &Message, places: &Places) -> Vec<Together> {
+    let files = message.files();
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let mut placing = Placing {
+        message,
+        files,
+        seen: Vec::new(),
+        placed: Vec::new(),
+    };
+    // What the messages to the user say, which may place visuals and pages too.
+    let mut told: Vec<&str> = Vec::new();
+    let nothing = message.interim.is_empty() && *places == Places::default();
+    let blocks = if nothing { &[][..] } else { &message.blocks };
+    for (at, block) in blocks.iter().enumerate() {
+        let Block::Activity(activity) = block else {
+            continue;
+        };
+        if let Some(progress) = &activity.progress {
+            let is_told = message.interim.iter().any(|sent| sent.id == progress.id);
+            if is_told || places.report == Some(at) {
+                told.push(&activity.text);
+                let mut together = placing.text(&activity.text, None, None);
+                together.extend(files_of(
+                    places.messages.get(&at).map_or(&[], Vec::as_slice),
+                ));
+                placing.stand(&mut together, None);
+            } else if let Some(own) = places.of_comment(at) {
+                let mut together = placing.text(&activity.text, Some(own), Some(at));
+                placing.stand(&mut together, Some(at));
+            }
+        }
+        let stand = places.stands.iter().find(|stand| stand.after == at);
+        if let Some(stand) = stand {
+            let mut together = files_of(&stand.markers).collect();
+            placing.stand(&mut together, Some(at));
+        }
+    }
+
+    let settings = message.settings.as_ref();
+    let structured = settings.is_some_and(|settings| settings.output_schema.is_some());
+    let answer = match structured {
+        true => Cow::Borrowed(""),
+        false => answer(message),
+    };
+    let mut together = placing.text(&answer, None, None);
+    // Visuals and pages that show nowhere else come before the files that do not.
+    let marked = |kind: MarkerKind, name: &str, id: &SharedString| {
+        let marker = format!("<!-- {name}:{id} -->");
+        let mut texts = told.iter().copied().chain([answer.as_ref()]);
+        texts.any(|text| text.contains(&marker))
+            || places
+                .in_work()
+                .chain(places.messages.values().flatten())
+                .any(|placed| placed.kind == kind && placed.id == *id)
+    };
+    let mut visuals = message.visualizations.iter();
+    let mut pages = message.artifacts.iter();
+    if visuals.any(|visual| !marked(MarkerKind::Visual, "visualize", &visual.id))
+        || pages.any(|page| !marked(MarkerKind::Artifact, "artifact", &page.id))
+    {
+        placing.stand(&mut together, None);
+    }
+    let rest = placing.files.iter().map(|group| group.id.clone());
+    let rest: Vec<SharedString> = rest.filter(|id| !together.contains(id)).collect();
+    together.extend(rest);
+    placing.stand(&mut together, None);
+    placing.placed
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::work::timeline::Timeline;
     use serde_json::json;
 
     fn image(index: u64, size: Option<(u32, u32)>, label: Option<&str>) -> SentFile {
@@ -546,6 +616,12 @@ mod tests {
         message
     }
 
+    /// What stands together, wherever that is.
+    fn together(message: &Message) -> Vec<Vec<SharedString>> {
+        let placed = placed(message, &Timeline::of(message).places).into_iter();
+        placed.map(|together| together.ids).collect()
+    }
+
     fn lone(id: &str) -> SentFiles {
         group(id, vec![image(0, None, None)])
     }
@@ -554,7 +630,7 @@ mod tests {
     fn files_stand_where_their_markers_do_and_single_images_join() {
         let three = || vec![lone("a"), lone("b"), lone("c")];
         let place = |answer: &str| {
-            let placed = placed(&reply(answer, three()));
+            let placed = together(&reply(answer, three()));
             let names = |ids: Vec<SharedString>| ids.iter().map(ToString::to_string).collect();
             placed.into_iter().map(names).collect::<Vec<Vec<String>>>()
         };
@@ -577,7 +653,7 @@ mod tests {
         let several = group("several", vec![image(0, None, None), image(1, None, None)]);
         let figure = group("figure", vec![model()]);
         let mixed = vec![lone("a"), several, lone("b"), figure, lone("c")];
-        assert_eq!(placed(&reply("", mixed)).len(), 5);
+        assert_eq!(together(&reply("", mixed)).len(), 5);
     }
 
     #[test]
@@ -589,6 +665,53 @@ mod tests {
             .blocks
             .insert(0, serde_json::from_value(told).unwrap());
         message.interim = vec![serde_json::from_value(json!({ "id": "p" })).unwrap()];
-        assert_eq!(placed(&message), [[SharedString::from("b")], ["a".into()]]);
+        assert_eq!(
+            together(&message),
+            [[SharedString::from("b")], ["a".into()]]
+        );
+    }
+
+    /// The pictures that a running agent sent on the way stand in its work, each run of them where the
+    /// reply has it, and those of a call of its own never join them.
+    #[test]
+    fn what_shows_in_the_work_stands_together_there() {
+        let sends = |id: &str| {
+            json!({ "type": "activity", "text": "send_files", "tool": { "id": format!("claude:{id}"),
+                "name": "mcp__agent_studio__send_files", "revision": 1, "category": "tool",
+                "status": "complete" } })
+        };
+        let said = |id: &str, text: &str| json!({ "type": "activity", "text": text, "progress": { "id": id, "revision": 1 } });
+        let mut groups: Vec<_> = ["a", "b", "c", "d", "e"].map(lone).into();
+        for group in &mut groups {
+            group.tool_id = group.id.clone();
+        }
+        let mut message = reply("Done.", groups);
+        message.blocks = [
+            sends("a"),
+            sends("b"),
+            said("p1", "It goes on."),
+            sends("c"),
+            sends("d"),
+            said(
+                "p2",
+                "Both:\n\n<!-- files:d -->\n\n<!-- files:c -->\n\nBeside.\n\n<!-- files:a -->",
+            ),
+            sends("e"),
+            json!({ "type": "markdown", "text": "Done." }),
+        ]
+        .map(|block| serde_json::from_value(block).unwrap())
+        .into();
+        let places = Timeline::of(&message).places;
+        let placed: Vec<_> = placed(&message, &places)
+            .into_iter()
+            .map(|it| (it.ids.join(" "), it.within))
+            .collect();
+        let expected = [
+            ("b", Some(1)),
+            ("d c", Some(5)),
+            ("a", Some(5)),
+            ("e", None),
+        ];
+        assert_eq!(placed, expected.map(|(ids, at)| (ids.to_owned(), at)));
     }
 }

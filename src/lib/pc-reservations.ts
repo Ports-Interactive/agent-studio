@@ -66,6 +66,8 @@ export function pcTurnNote(turn: PcTurn, now: number): string | undefined {
 const pcWeightSchema = z.enum(['build', 'light', 'run']).catch('build');
 /** A chat's build waiting for a slot beside the builds running, or its game or test run for room. */
 export const pcSlotSchema = z.object({
+  /** Its place in line, of which each agent of a chat has its own. */
+  id: z.string().optional(),
   conversationId: z.string(),
   label: z.string(),
   weight: pcWeightSchema,
@@ -533,18 +535,16 @@ export function pcHold(
     const work: PcWork[] = slot.granted
       ? []
       : memory
-        ? (snapshot.grants ?? [])
-            .filter((grant) => grant.conversationId !== conversationId)
-            .map((grant) => ({
-              conversationId: grant.conversationId,
-              label:
-                grant.label ??
-                { build: 'A build', light: 'A build of a few files', run: 'A game or test run' }[
-                  grant.weight
-                ],
-              since: grant.since,
-              bytes: grant.bytes,
-            }))
+        ? (snapshot.grants ?? []).map((grant) => ({
+            conversationId: grant.conversationId,
+            label:
+              grant.label ??
+              { build: 'A build', light: 'A build of a few files', run: 'A game or test run' }[
+                grant.weight
+              ],
+            since: grant.since,
+            bytes: grant.bytes,
+          }))
         : (builds?.running ?? []).map((build) => ({
             conversationId: build.conversationId,
             label: build.label,

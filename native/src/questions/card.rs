@@ -4,7 +4,7 @@
 //! it can be answered. Answered, it is a line for each question.
 use super::{Asker, answers::Begun, form::QuestionForm};
 use crate::{
-    kit::{Child, El, el, go, typed_area},
+    kit::{Child, El, Press, el, go, typed_area},
     look::{HasLook, arranged::Answers},
     model::{Question, QuestionAnswer, QuestionItem},
 };
@@ -139,7 +139,9 @@ fn open(request: &Question, live: Option<&Live>, window: &mut Window, cx: &mut A
     let send = go(if busy { "Sending…" } else { "Send" })
         .key(part("send"))
         .disabled(!ready || busy)
-        .press_if(live.cloned().map(|live| move |_: &_, _: &mut Window, cx: &mut App| live.send(cx)));
+        .press_if(live.cloned().map(|live| {
+            move |_: &Press, _: &mut Window, cx: &mut App| live.send(cx)
+        }));
     let told = match live {
         None => Some("Writing…".to_owned()),
         Some(_) if count > 1 && !ready => Some(format!("{answered} of {count} answered")),
@@ -153,9 +155,9 @@ fn open(request: &Question, live: Option<&Live>, window: &mut Window, cx: &mut A
         .key(part("leave"))
         .disabled(busy || live.is_none())
         .child(leaves)
-        .press_if(
-            live.cloned().map(|live| move |_: &_, _: &mut Window, cx: &mut App| live.leave(cx)),
-        );
+        .press_if(live.cloned().map(|live| {
+            move |_: &Press, _: &mut Window, cx: &mut App| live.leave(cx)
+        }));
     el("div.ask")
         .key(id.clone())
         .attr("data-ask", "")
@@ -211,7 +213,9 @@ fn ask(
                 el("kbd").class_if(!now, "off_").children(digit)
             }))
             .press_if(presses.map(|live| {
-                move |_: &_, window: &mut Window, cx: &mut App| live.press(at, number, window, cx)
+                move |_: &Press, window: &mut Window, cx: &mut App| {
+                    live.press(at, number, window, cx);
+                }
             }))
     });
     let options: Vec<El> = options.collect();

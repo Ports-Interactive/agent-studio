@@ -1,9 +1,6 @@
 //! The chats a reply's agent started, as cards under what it said: each opens its chat and says how it
 //! stands meanwhile.
-use super::{
-    entry::placed,
-    tree::{Around, leaf},
-};
+use super::tree::{Leaf, leaf};
 use crate::{
     chat::{Of, notes::open_chat},
     format,
@@ -46,13 +43,13 @@ fn started_by(of: &Of, cx: &App) -> Vec<SharedString> {
 }
 
 /// A card for each chat the reply started.
-pub fn cards(of: &Of, free: bool, cx: &App) -> Vec<Around> {
+pub fn cards(of: &Of, cx: &App) -> Vec<Leaf> {
     let own = started_by(of, cx).into_iter().map(|id| {
         let key = of.key(format_args!("started/{id}"));
         let name = key.clone();
-        placed(leaf(key, made_of(&id), || el("button.card"), move |card, _, cx| {
+        leaf(key, made_of(&id), || el("button.card"), move |card, _, cx| {
             draw(&id, card.key(name.clone()), cx)
-        }), free)
+        })
     });
     own.collect()
 }

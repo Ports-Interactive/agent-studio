@@ -49,7 +49,7 @@ pub use pieces::{conversation, pieces, pieces_of, version};
 
 use crate::{
     chat::Of,
-    model::{ActivityStatus, Block, HasModel, Tool, background::RunKind},
+    model::{ActivityStatus, Block, HasModel, Tool, background::RunKind, limits::limit_of},
 };
 use gpui_kit::{App, SharedString};
 use timeline::Timeline;
@@ -60,6 +60,26 @@ pub fn timeline_of<R>(of: &Of, cx: &mut App, read: impl FnOnce(&Timeline) -> R) 
     let work = kept::work(of, cx)?;
     let work = work.borrow();
     Some(read(&work.timeline))
+}
+
+/// Whether what stands in the block `at` of the work of the message `of` is about shows there: the work
+/// of a reply that runs does, and that of one that ended or told its user what came of it while its
+/// Work history is open.
+pub fn in_sight(of: &Of, at: usize, cx: &mut App) -> bool {
+    let part = timeline_of(of, cx, |timeline| {
+        let (part, _) = timeline.place_of(at)?;
+        let part = timeline.parts.get(part)?;
+        Some((part.key.clone(), part.told.is_some()))
+    });
+    let (Some((part, told)), Some(message)) = (part.flatten(), of.read(cx)) else {
+        return false;
+    };
+    if message.is_running() && !told {
+        return true;
+    }
+    let limited = limit_of(message).is_some();
+    let place = format!("{part}/history");
+    opened::left(&of.message, &place, "history", cx).unwrap_or(limited)
 }
 
 /// What a call that runs does now, in a few words (`liveAction` in src/lib/activity-groups.ts): its

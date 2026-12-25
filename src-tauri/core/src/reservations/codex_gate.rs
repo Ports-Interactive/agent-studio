@@ -32,8 +32,27 @@ pub const GATE_ARG: &str = "--pc-gate";
 /// app-server, whose hooks inherit them.
 const PIPE_ENV: &str = "AGENT_STUDIO_PC_PIPE";
 const CHAT_ENV: &str = "AGENT_STUDIO_PC_CHAT";
-/// How long Codex waits for the gate, which answers at once.
+/// How long Codex waits for the gate, which answers at once unless it holds the command (`HOLD`).
 const TIMEOUT_SECONDS: u64 = 30;
+/// How long the gate holds a build or a run that only waits for a slot or for room before it refuses
+/// it, as Claude's does for longer (`tools::HOLD`). Codex's models run commands from script cells,
+/// which hand back after 30 seconds while they run: past that a held command would have its agent
+/// ask after it again and again, where a refusal sends it to `pc_wait`, which waits without a request.
+/// Short of `TIMEOUT_SECONDS` by what the hook takes to start on a busy computer, through a shell,
+/// since Codex runs the command of a hook that ran out of time.
+#[cfg(any(windows, test))]
+const HOLD: std::time::Duration = std::time::Duration::from_secs(20);
+/// How long a check of an installed Codex has the gate hold one instead: longer than Codex waits.
+#[cfg(test)]
+pub(crate) static LONGER: OnceLock<std::time::Duration> = OnceLock::new();
+#[cfg(windows)]
+fn hold() -> std::time::Duration {
+    #[cfg(test)]
+    if let Some(longer) = LONGER.get() {
+        return *longer;
+    }
+    HOLD
+}
 
 /// The named pipe this app answers the gate on.
 static PIPE: OnceLock<String> = OnceLock::new();
@@ -186,6 +205,20 @@ pub struct Launch {
     pub env: Vec<(&'static str, String)>,
 }
 
+/// The program Codex runs as the gate: this one (`gate_main`).
+#[cfg(not(test))]
+fn gate_program() -> Option<std::path::PathBuf> {
+    std::env::current_exe().ok()
+}
+/// A test's program is no gate: the checks of an installed Codex have the server's, which
+/// `cargo build -p agent-studio-server` makes beside it.
+#[cfg(test)]
+fn gate_program() -> Option<std::path::PathBuf> {
+    let program = std::env::current_exe().ok()?;
+    let server = program.parent()?.with_file_name("agent-studio-server.exe");
+    server.is_file().then_some(server)
+}
+
 /// The gate for a Codex chat with tools, on Windows or in one of its WSL distributions, or None
 /// where it cannot run: another system, no pipe, or a Codex that did not report the gate's trust.
 pub async fn launch(
@@ -197,7 +230,7 @@ pub async fn launch(
         return None;
     }
     let pipe = PIPE.get()?.clone();
-    let program = std::env::current_exe().ok()?;
+    let program = gate_program()?;
     let mut env = vec![(PIPE_ENV, pipe), (CHAT_ENV, conversation.to_string())];
     let command = match &exe.wsl {
         None => hook_command(&program),
@@ -414,26 +447,49 @@ async fn answer(
     pipe: tokio::net::windows::named_pipe::NamedPipeServer,
     broker: &super::Broker,
 ) -> std::io::Result<()> {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     let (read, mut write) = tokio::io::split(pipe);
     let mut line = String::new();
-    BufReader::new(read).read_line(&mut line).await?;
+    let mut read = BufReader::new(read);
+    read.read_line(&mut line).await?;
     let request: Value = serde_json::from_str(&line).unwrap_or_default();
     let reply = match (request["chat"].as_str(), request["command"].as_str()) {
         (Some(chat), Some(command)) => {
-            let deny = decide(
+            let thread = request["thread"].as_str();
+            let agent = broker.sub_agent(chat, thread);
+            let asker = super::Asker { chat, agent };
+            let refusal = decide(
                 broker,
-                chat,
+                asker,
                 request["tool"].as_str().unwrap_or_default(),
                 command,
                 request["cwd"].as_str(),
                 request["call"].as_str(),
             );
-            // A sub-agent works in a thread of its own: messages wait for the chat's own agent.
-            let messages = request["thread"]
-                .as_str()
-                .filter(|thread| broker.main_thread(chat, thread))
-                .and_then(|_| broker.deliver(chat));
+            let deny = match refusal {
+                Some((
+                    shell,
+                    refusal @ super::Refusal {
+                        place: Some(place), ..
+                    },
+                )) => {
+                    let mut end = [0u8; 1];
+                    tokio::select! {
+                        refusal = shell.held(broker, refusal, hold()) => refusal.map(|r| r.reason),
+                        // Codex ended the hook. Where it took too long to start, its command
+                        // runs all the same; where its turn was stopped, its end follows.
+                        _ = read.read(&mut end) => {
+                            broker.give_up(place, true);
+                            return Ok(());
+                        }
+                    }
+                }
+                refusal => refusal.map(|(_, refusal)| refusal.reason),
+            };
+            // Messages wait for the chat's own agent; a sub-agent hears what came for its own work.
+            let messages = thread
+                .filter(|thread| agent.is_some() || broker.main_thread(chat, thread))
+                .and_then(|_| broker.deliver(asker));
             match (deny, messages) {
                 (Some(deny), Some(messages)) => json!({"deny": format!("{deny}\n\n{messages}")}),
                 (Some(deny), None) => json!({"deny": deny}),
@@ -447,27 +503,40 @@ async fn answer(
     write.flush().await
 }
 
-/// Whether `chat` must wait to call the hook's `tool`: an MCP server's tool, or else the shell
-/// with `command`, run in `cwd`, whose repository sizes a build. Agent Studio's own tools,
+/// Whether `asker` must wait to call the hook's `tool`, and why: an MCP server's tool, or else the
+/// shell with `command`, run in `cwd`, whose repository sizes a build. Agent Studio's own tools,
 /// pc_wait among them, answer for themselves.
 #[cfg(any(windows, test))]
 fn decide(
     broker: &super::Broker,
-    chat: &str,
+    asker: super::Asker,
     tool: &str,
     command: &str,
     cwd: Option<&str>,
     call: Option<&str>,
-) -> Option<String> {
-    match crate::protocol::activity::mcp_tool(tool) {
-        Some((server, called)) => broker.gate_call(chat, server, called, call, "pc_wait"),
+) -> Option<(super::tools::Shell, super::Refusal)> {
+    let cwd = cwd.map(str::trim).filter(|cwd| !cwd.is_empty());
+    let shell = super::tools::Shell {
+        chat: asker.chat.into(),
+        agent: asker.agent.map(String::from),
+        command: command.into(),
+        folders: cwd.map(Into::into).into_iter().collect(),
+        call: call.map(String::from),
+        wait: "pc_wait",
+        // Codex's hook tells neither how long its command may take nor whether its agent waits.
+        brief: false,
+    };
+    let refusal = match crate::protocol::activity::mcp_tool(tool) {
+        Some((server, called)) => broker
+            .gate_call(asker.chat, server, called, call, shell.wait)
+            .map(|reason| super::Refusal {
+                reason,
+                place: None,
+            }),
         None if tool.starts_with("mcp__") => None,
-        None => {
-            let cwd = cwd.map(str::trim).filter(|cwd| !cwd.is_empty());
-            let folders: Vec<&Path> = cwd.map(Path::new).into_iter().collect();
-            broker.gate_in(chat, command, &folders, call, "pc_wait")
-        }
-    }
+        None => shell.ask(broker),
+    };
+    refusal.map(|refusal| (shell, refusal))
 }
 
 /// What the app answers the gate.
@@ -756,7 +825,9 @@ mod tests {
             None,
         );
         broker.reserve("run-bench", "bench", "Benchmark", None);
-        let deny = |tool: &str, command: &str| decide(&broker, "ui", tool, command, None, None);
+        let deny = |tool: &str, command: &str| {
+            decide(&broker, "ui".into(), tool, command, None, None).map(|(_, r)| r.reason)
+        };
         let reason = deny("mcp__unreal-mcp__execute_python", "").unwrap();
         assert!(reason.starts_with("This tool call did not run"), "{reason}");
         assert!(reason.contains("Call pc_wait"), "{reason}");
@@ -893,6 +964,96 @@ mod tests {
             probe(&exe, data.path(), &folder, &command).await.unwrap(),
             trust
         );
+    }
+
+    /// Until 2026-12-24 a build that waited a few seconds for a slot was refused, and its agent
+    /// waited in pc_wait and ran it again.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn the_pipe_holds_a_build_until_there_is_a_slot_or_its_hook_ends() {
+        use crate::protocol::activity::ToolDecoder;
+        let broker = super::super::Broker::new(
+            Box::new(|_| {}),
+            Box::new(|_| None),
+            Box::new(Vec::new),
+            None,
+        );
+        broker.read_with(super::super::tests::eight_cores);
+        let name = format!(
+            r"\\.\pipe\agent-studio-pc-test-{}",
+            uuid::Uuid::new_v4().simple()
+        );
+        let (ready, accepting) = tokio::sync::oneshot::channel();
+        tokio::spawn({
+            let (name, broker) = (name.clone(), broker.clone());
+            async move { listen(&name, broker, Some(ready)).await }
+        });
+        accepting.await.unwrap();
+        broker.run_started("run-ui", "ui");
+        let mut decoder = ToolDecoder::default();
+        let mut line = |value: Value| decoder.decode("claude", &value).pop().unwrap();
+        let build = line(
+            json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"b","name":"Bash","input":{"command":"cargo build"}}]}}),
+        );
+        let built = line(
+            json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b","content":"done"}]}}),
+        );
+        broker.tool("run-ui", &build);
+        // The chat's own agent works in thread t, and a sub-agent of it in another.
+        broker.run_started("run-art", "art");
+        broker.attach("run-art", "art", None);
+        broker.thread("run-art", "t");
+        let ask_in = |thread: &'static str| {
+            let name = name.clone();
+            crate::panics::spawn_blocking_tokio(move || {
+                let question = Question {
+                    tool: "Bash",
+                    command: "cargo test",
+                    cwd: None,
+                    call: None,
+                    thread: Some(thread),
+                };
+                ask(&name, "art", &question)
+            })
+        };
+        let in_line = |count: usize| {
+            let broker = broker.clone();
+            async move {
+                for _ in 0..500 {
+                    if broker.snapshot().slots.len() == count {
+                        return;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+                panic!("{} in line, not {count}", broker.snapshot().slots.len());
+            }
+        };
+        let own = ask_in("t");
+        in_line(1).await;
+        let other = ask_in("sub");
+        in_line(2).await;
+        // A hook Codex ends takes its command's place along.
+        {
+            use std::io::Write;
+            let mut hook = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&name)
+                .unwrap();
+            writeln!(hook, "{}", json!({"chat":"bench","command":"cargo check"})).unwrap();
+            in_line(3).await;
+        }
+        in_line(2).await;
+        assert!(!own.is_finished() && !other.is_finished());
+        broker.tool("run-ui", &built);
+        assert_eq!(own.await.unwrap(), Reply::default());
+        in_line(1).await;
+        assert!(!other.is_finished());
+        // Its chat's reply ends with the other still in line: that one is told, and asks no more.
+        broker.run_ended("run-art");
+        let refused = other.await.unwrap().deny.unwrap();
+        assert!(refused.starts_with("This build did not run"), "{refused}");
+        assert!(broker.snapshot().slots.is_empty());
     }
 
     #[cfg(windows)]

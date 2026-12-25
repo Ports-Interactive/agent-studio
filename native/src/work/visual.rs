@@ -74,6 +74,7 @@ pub enum Mark {
     Workflow,
     Chat,
     Chart,
+    TimeReport,
     Screen,
     Artifact,
     Compare,
@@ -143,6 +144,7 @@ impl Mark {
             Self::Workflow => "workflow",
             Self::Chat => "messages-square",
             Self::Chart => "chart-column",
+            Self::TimeReport => "chart-no-axes-gantt",
             Self::Screen => "layout-dashboard",
             Self::Artifact => "panels-top-left",
             Self::Compare => "columns-2",
@@ -355,6 +357,8 @@ fn of_agents(tool: &Tool) -> Option<Visual> {
         "rest" => detailed(Mark::Rest),
         "listAgents" => detailed(Mark::Directory),
         "toolSearch" => named(Mark::ToolSearch).detail(tool.query.clone()),
+        // Where the time of a chat went, as its agent reads it.
+        "timeReport" => named(Mark::TimeReport),
         operation => match tool.name.as_ref() {
             "Wait for background tasks" => named(Mark::WaitTasks),
             "TodoWrite" | "TaskCreate" | "TaskUpdate" | "studio_update_plan" | "EnterPlanMode"

@@ -29,9 +29,10 @@ The user wrote, with a picture of a reply of three hours that had two comparison
 - Cost of an event, as time of the page's thread, before and after at the same moment, three times, in development mode, for a reply of 1,522 calls and texts with 11 groups of files: 49.4 and 49.9 ms on average, and 43.5 and 44.6 for each word of a comment that places one.
 - The new words, tried on three moments of real chats at which an agent had compared pictures for itself, four times each with Opus: with the old ones it showed the user files in 4 of 12, with the new ones in 2 of 12, all of them placed in the answer. That is too few to prove anything.
 - Tests: `shown-places.test.ts` (the rule; the native window of 2.0 has the same cases), `tests/shown-places.spec.ts` in Edge and WebKit, of which 4 of the first 5 fail on the code before, and one test each in `viewer-light-chats.spec.ts` (the built Viewer on a real relay) and `light-desktop.spec.ts`, which fail without their part.
+- Real agents: Codex and Claude, each with its own CLI, showed a comparison when asked to, whose files name the call as its record does, by which a window finds where they were sent (`installed_codex_compares_two_files_side_by_side` and its twin for Claude, opt-in).
 - Checks: `npm run check`; 1,750 unit tests; all 858 browser tests in Edge and WebKit, of which five ran out of time beside other chats' builds and passed alone, and one is that above, and on the final code again the 157 of the views concerned; 422 tests of the core's providers, Clippy with warnings denied and `cargo fmt --check`.
 - Mine to choose, and not confirmed by the user: what no text places folds away with Work history once the reply ended; of several comments that mark one thing the last has it; where the answer shows nothing, the last comment that did stays in sight; images Codex drew stay with the answer.
-- Not exercised: the installed app, a real phone, and agents at work with the new guidance.
+- Not exercised: the installed app, a real phone, and agents at long work with the new guidance.
 
 ## A VPS that follows the betas — 2026-12-24
 

@@ -106,13 +106,20 @@ async fn run_when(theater: &Theater, what: &str, done: impl Fn(&Value) -> bool) 
     );
 }
 
+/// A schedule that is due now, and not again for days: one of every minute ran twice where a minute
+/// turned while its test ran.
+fn due_now() -> Value {
+    let minutes = 10_000;
+    let since = super::js::iso(now() - minutes * 60_000);
+    json!({
+        "trigger": "schedule",
+        "schedules": [{"id": "every", "every": "minutes", "interval": minutes, "since": since}],
+    })
+}
+
 #[tokio::test]
 async fn a_scheduled_workflow_runs_from_start_to_end_with_no_window() {
-    let since = super::js::iso(now() - 10 * 60_000);
-    let start = json!({
-        "trigger": "schedule",
-        "schedules": [{"id": "every", "every": "minutes", "interval": 1, "since": since}],
-    });
+    let start = due_now();
     let mut theater = with_workflow(start, &[]);
     // Nothing but the app: no window starts, ever.
     super::keep_running(&theater.app);
@@ -149,11 +156,7 @@ async fn a_scheduled_workflow_runs_from_start_to_end_with_no_window() {
 
 #[tokio::test]
 async fn a_relay_s_store_takes_this_computer_s_workflows_and_their_runs() {
-    let since = super::js::iso(now() - 10 * 60_000);
-    let start = json!({
-        "trigger": "schedule",
-        "schedules": [{"id": "every", "every": "minutes", "interval": 1, "since": since}],
-    });
+    let start = due_now();
     let mut theater = with_workflow(start, &[]);
     let relay = TestRelay::start().await;
     let kept = tempfile::tempdir().unwrap();

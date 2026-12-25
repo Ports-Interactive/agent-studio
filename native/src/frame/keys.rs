@@ -180,7 +180,7 @@ fn run(does: Does, window: &mut Window, cx: &mut App) -> bool {
         New => composer::new_chat(Start::default(), cx),
         Now => model.nav.update(cx, |nav, cx| nav.go(Place::Now, cx)),
         Panel if chat.is_some() => toggle_panel(window, cx),
-        Find if chat.is_some() => crate::chat::find(cx),
+        Find if chat.is_some() => crate::chat::open_find(cx),
         Plan => return composer::toggle_plan(cx),
         Next => sidebar::step(true, cx),
         Prev => sidebar::step(false, cx),

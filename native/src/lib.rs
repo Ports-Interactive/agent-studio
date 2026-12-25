@@ -24,6 +24,7 @@ pub mod kit;
 pub mod look;
 pub mod model;
 pub mod motion;
+pub mod palette;
 pub mod panels;
 pub mod pictures;
 pub mod questions;

@@ -16,13 +16,14 @@ use std::{
 };
 
 /// The window's sheets, in the order they come.
-const SHEETS: [&str; 6] = [
+const SHEETS: [&str; 7] = [
     include_str!("../../look/app.css"),
     include_str!("../../look/parts.css"),
     include_str!("../../look/history.css"),
     include_str!("../../look/made.css"),
     include_str!("../../look/flows.css"),
     include_str!("../../look/pixels.css"),
+    include_str!("../../look/window.css"),
 ];
 
 thread_local! {

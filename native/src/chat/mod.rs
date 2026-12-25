@@ -43,7 +43,7 @@ mod welcome;
 
 #[cfg(test)]
 pub use find::held as search_held;
-pub use find::{Find, FindNext, FindPrevious};
+pub use find::{Find, FindNext, FindPrevious, open as open_find};
 pub use folders::{FolderAsk, ask_for_folder};
 pub use instructions::show as show_instructions;
 pub use list::{beside, follow};

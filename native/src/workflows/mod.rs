@@ -239,6 +239,15 @@ pub fn title(id: &str, cx: &App) -> SharedString {
     title.unwrap_or_default().into()
 }
 
+/// The icon of the workflow or run `id`: a target for one that works a goal out as it goes.
+pub fn icon_of(id: &str, cx: &App) -> &'static str {
+    let known = listed(cx).into_iter().chain(running(cx));
+    match { known }.any(|own| own.id == id && own.dynamic) {
+        true => "target",
+        false => "workflow",
+    }
+}
+
 /// What the window calls the workflow or run `id`.
 pub fn name(id: &str, cx: &App) -> SharedString {
     Some(title(id, cx))

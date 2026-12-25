@@ -269,13 +269,15 @@ fn unread_dot(look: &Tokens) -> impl IntoElement + use<> {
 }
 
 /// What a chat uses, as its row marks it.
-struct Used {
-    mark: ModelMark,
-    account: Option<Hsla>,
-    label: String,
+pub struct Used {
+    pub mark: ModelMark,
+    /// The color of its account, and its model and account in words.
+    pub account: Option<Hsla>,
+    pub label: String,
 }
 
-fn used(row: &Row, voice: &Row, cx: &App) -> Used {
+/// What the chat `row` uses, whose messages `voice` holds.
+pub fn used(row: &Row, voice: &Row, cx: &App) -> Used {
     let uses = Uses::of(&row.settings, voice);
     of_account(&uses.model, uses.provider, uses.connection.as_deref(), cx)
 }

@@ -144,8 +144,12 @@ impl Opened<'_> {
     /// Shows the meters as Settings → Appearance has them.
     fn shows_as(&mut self, style: &'static str) {
         self.cx.update(|_, cx| {
-            look::change(cx, false, |settings| {
-                settings.resource_meters = style.into()
+            let shows = style != "off";
+            look::change(cx, |own| {
+                own.foot.retain(|piece| piece != "meters");
+                if shows {
+                    own.foot.push("meters".into());
+                }
             });
         });
         settle(self.cx);

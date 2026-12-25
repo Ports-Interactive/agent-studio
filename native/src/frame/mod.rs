@@ -370,6 +370,35 @@ pub fn go_setting(page: impl Into<SharedString>, cx: &mut App) {
     model.nav.update(cx, |nav, cx| nav.go(Place::Settings, cx));
 }
 
+/// Opens Customize, on the part of the window or the half of it that is named, or puts it away where
+/// neither is.
+pub fn customize(part: &str, cx: &mut App) {
+    let frame = cx.model().frame.clone();
+    frame.update(cx, |frame, cx| {
+        if frame.edit.is_some() && part.is_empty() {
+            frame.edit = None;
+            frame.picking = false;
+            return cx.notify();
+        }
+        let edit = frame.edit.get_or_insert(Edit {
+            look: true,
+            tab: "looks".into(),
+            part: "sidebar".into(),
+            beside: false,
+        });
+        match part {
+            "" => {}
+            "do" => edit.look = false,
+            part => {
+                edit.look = true;
+                edit.tab = "parts".into();
+                edit.part = part.to_owned().into();
+            }
+        }
+        cx.notify();
+    });
+}
+
 /// Goes to `place` from a list: in a tab of its own where one asks for that.
 pub fn go(place: Place, apart: bool, cx: &mut App) {
     let nav = cx.model().nav.clone();

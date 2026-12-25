@@ -79,6 +79,11 @@ fn ask(ask: Ask, cx: &mut App) {
     }
 }
 
+/// Opens the search of the chat shown, as its key does.
+pub fn open(cx: &mut App) {
+    ask(Ask::Open, cx);
+}
+
 /// The words looked for last, which the next search begins with.
 #[derive(Default)]
 struct LastWords(SharedString);

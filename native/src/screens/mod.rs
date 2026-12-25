@@ -53,6 +53,17 @@ pub fn kept(environment: &str, cx: &App) -> Vec<(SharedString, SharedString)> {
         .collect()
 }
 
+/// Every screen there is, each with its computer, its id and its name.
+pub fn known(cx: &App) -> Vec<(SharedString, SharedString, SharedString)> {
+    let model = crate::model::HasModel::model(cx);
+    let environments = &model.workspace.read(cx).settings().fleet.environments;
+    let all = environments.iter().flat_map(|on| {
+        let own = kept(&on.id, cx).into_iter();
+        own.map(|(id, name)| (on.id.clone(), id, name))
+    });
+    all.collect()
+}
+
 /// What the screen `id` is called, and nothing where no computer told of it.
 pub fn title(id: &str, cx: &App) -> SharedString {
     let shelves = Shelves::get(cx).map(|shelves| shelves.read(cx));

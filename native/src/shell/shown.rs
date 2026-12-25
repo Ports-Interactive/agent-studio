@@ -6,14 +6,14 @@
 //! window goes by the next place already, so a press there would be that one's.
 use crate::{
     chat::ChatPage,
-    connections,
+    connections, frame,
     look::HasLook,
     model::{Chat, HasModel, Phase as Opened, Place, Reading},
     motion::entering,
     screens, settings, sidebar,
     ui::{
-        Button, bar_room, error_banner, faded, hairline, icon, layered, measured, notice, spinner,
-        title_bar,
+        Button, TextStyles as _, bar_room, error_banner, faded, icon, layered, measured, notice,
+        spinner,
     },
     usage, workflows,
 };
@@ -30,9 +30,7 @@ const STANDS: Duration = Duration::from_millis(250);
 /// How wide what scrolls in a page is, beside its scrollbar, for what goes by that before it is laid
 /// out.
 pub fn page_width(window: &Window, cx: &App) -> Pixels {
-    let look = cx.look();
-    let around = (px(12.) + hairline(&look)) * 2. + bar_room(window);
-    window.viewport_size().width - sidebar::width(window, cx) - around
+    px(frame::page_wide(window, cx)) - bar_room(window)
 }
 
 pub struct Shown {
@@ -153,7 +151,8 @@ impl Shown {
         Some(match place {
             Place::NewChat | Place::Chat(_) | Place::Workflow(_) => return None,
             Place::Connections => connections::page(window, cx),
-            Place::Settings => settings::page(window, cx),
+            // Its page is on its way (docs/REVAMP.md).
+            Place::Now | Place::Settings => settings::page(window, cx),
             Place::Usage => usage::cost_report(window, cx),
             Place::Screen { environment, id } => {
                 screens::page(environment.clone(), id.clone(), window, cx)
@@ -182,9 +181,10 @@ impl Shown {
             Place::Chat(id) => workflows::title_around(Some(id), cx)
                 .or_else(|| workspace.row(id).map(|row| row.title.clone()))
                 .unwrap_or_default(),
+            Place::Now => "Now".into(),
             Place::Connections => "Connections".into(),
             Place::Settings => "Settings".into(),
-            Place::Usage => "Cost report".into(),
+            Place::Usage => "Usage".into(),
             Place::Workflow(id) => workflows::name(id, cx),
             Place::Screen { id, .. } => screens::title(id, cx),
         }
@@ -245,13 +245,6 @@ impl Shown {
             .flex_col()
             .flex_1()
             .min_h(px(0.))
-            .mx(px(12.))
-            .mb(px(12.))
-            .border_1()
-            .border_color(look.border)
-            .rounded(look.radius_xl)
-            .bg(look.bg)
-            .shadow(look.shadow_md.clone())
             .overflow_hidden()
             .child(page);
         // A page puts what scrolls in it on a layer by itself, and the sidebar's list all that comes
@@ -304,10 +297,10 @@ impl Render for Shown {
             self.card(&place, within, window, cx)
         };
         let whole = div()
+            .interface_text(&look)
             .flex()
             .flex_col()
             .size_full()
-            .child(title_bar(self.title.clone()))
             .children(self.banners(cx))
             .child(shown);
         measured(format!("shown {place:?}"), whole)

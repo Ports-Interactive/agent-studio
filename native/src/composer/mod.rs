@@ -40,7 +40,7 @@ pub use unshared::{follow_queues, sends_behind};
 pub use view::Composer;
 
 use crate::{
-    model::{HasModel, Place, Start},
+    model::{HasModel, How, Place, Start},
     worktrees,
 };
 use drafts::{
@@ -134,6 +134,51 @@ pub fn new_chat(start: Start, cx: &mut App) {
     if placed {
         focus(cx);
     }
+}
+
+/// Opens a new chat in a tab of its own, beside the one that shows.
+pub fn new_chat_in_tab(start: Start, cx: &mut App) {
+    let nav = cx.model().nav.clone();
+    let apart = How {
+        apart: true,
+        ..How::default()
+    };
+    nav.update(cx, |nav, cx| nav.go_as(Place::NewChat, apart, cx));
+    new_chat(start, cx);
+}
+
+/// Has the next message plan first, or no longer. Answers whether the window shows a chat.
+pub fn toggle_plan(cx: &mut App) -> bool {
+    let shows = view::shown(cx).composer.is_some();
+    with_shown(
+        |composer, _, cx| {
+            composer.change(
+                |settings| {
+                    let plans = settings.plan_mode == Some(true);
+                    settings.plan_mode = Some(!plans);
+                },
+                cx,
+            );
+        },
+        cx,
+    );
+    shows
+}
+
+/// Writes a letter that was typed elsewhere at the end of what the message box of the chat shown
+/// holds, and has the keyboard there from then on. Answers whether there is one.
+pub fn write_on(letter: &str, _: &mut Window, cx: &mut App) -> bool {
+    if view::shown(cx).composer.is_none() {
+        return false;
+    }
+    let letter = letter.to_owned();
+    with_shown(
+        move |composer, window, cx| {
+            composer.rewrite(|held| format!("{held}{letter}"), window, cx);
+        },
+        cx,
+    );
+    true
 }
 
 /// Empties the new chat `id` that was never sent, which then leaves the sidebar. The one the window

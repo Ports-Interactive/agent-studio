@@ -8,7 +8,7 @@ use crate::{
     look::{self, HasLook, arranged::SideKind},
     model::{HasModel, Place, Start, Tab},
     screens, sidebar,
-    ui::{Drags as _, ModelMark},
+    ui::Drags as _,
     workflows,
 };
 use gpui_kit::{
@@ -25,7 +25,7 @@ struct Shows {
     end: Option<Child>,
 }
 
-fn shows(place: &Place, window: &mut Window, cx: &mut App) -> Shows {
+fn shows(place: &Place, cx: &mut App) -> Shows {
     let plain = |name: &str, own: &str| Shows {
         mark: icon(own, 15.).into(),
         name: name.to_owned().into(),
@@ -38,12 +38,12 @@ fn shows(place: &Place, window: &mut Window, cx: &mut App) -> Shows {
                 return plain("Gone", "message-circle");
             };
             let account = cx.own().row.account;
-            let used = sidebar::uses(&row, cx);
+            let used = sidebar::used(&row, &row, cx);
             let mark = match sidebar::is_comparison(id, cx) {
                 true => icon("columns-3", 15.),
-                false => print(&used.mark, 16., used.color.filter(|_| account)),
+                false => print(&used.mark, 16., used.account.filter(|_| account)),
             };
-            let end = sidebar::light(id, window, cx);
+            let end = sidebar::light_of(id, cx).draw();
             Shows {
                 mark: mark.into(),
                 name: row.title.clone(),
@@ -53,7 +53,7 @@ fn shows(place: &Place, window: &mut Window, cx: &mut App) -> Shows {
         Place::Workflow(id) => Shows {
             mark: icon(workflows::icon_of(id, cx), 15.).into(),
             name: workflows::name(id, cx),
-            end: sidebar::flow_light(id, cx).map(Into::into),
+            end: sidebar::flow_light_of(id, cx).draw().map(Into::into),
         },
         Place::Screen { id, .. } => Shows {
             mark: icon("layout-dashboard", 15.).into(),
@@ -100,8 +100,8 @@ impl TopTabs {
         nav.update(cx, |nav, cx| nav.close_tab(id, cx));
     }
 
-    fn tab(&self, tab: &Tab, on: bool, window: &mut Window, cx: &mut Context<Self>) -> El {
-        let Shows { mark, name, end } = shows(&tab.place, window, cx);
+    fn tab(&self, tab: &Tab, on: bool, cx: &mut Context<Self>) -> El {
+        let Shows { mark, name, end } = shows(&tab.place, cx);
         let (id, place) = (tab.id, tab.place.clone());
         let opens = place.clone();
         let own = cx.weak_entity();
@@ -314,7 +314,7 @@ impl Render for TopTabs {
         }
         let drawn: Vec<El> = tabs
             .iter()
-            .map(|tab| self.tab(tab, tab.id == now, window, cx))
+            .map(|tab| self.tab(tab, tab.id == now, cx))
             .collect();
         let new = ib("plus", format!("New chat ({})", frame::keys::of(frame::keys::Does::New, cx)))
             .key("new-tab")

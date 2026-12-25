@@ -17,6 +17,7 @@ mod flights;
 mod foot;
 mod groups;
 mod headings;
+mod lights;
 mod lines;
 mod list;
 mod mail;
@@ -26,7 +27,6 @@ mod opening;
 mod order;
 mod pins;
 mod reorder;
-mod resizer;
 mod rows;
 mod sessions;
 mod shutdown;
@@ -41,6 +41,10 @@ mod wire;
 
 pub use actions::{can_archive, dismiss, end_snooze, go_on, pin, pinned, snoozed, stay};
 pub use deletion::{ask_to_delete, delete_chats};
+pub use lights::{
+    Light, State as LightState, next_that_needs, of as light_of, of_flow as flow_light_of, step,
+};
+pub use rows::{Used, used};
 pub use opening::begin;
 pub use snoozes::Standing as Snoozed;
 pub use watch::look_again;
@@ -49,7 +53,7 @@ use crate::{
     composer,
     look::HasLook,
     model::{HasModel, Start},
-    ui::{draws, kept, layered, measured},
+    ui::{TextStyles as _, draws, kept, layered, measured},
 };
 use flights::Flights;
 use gpui_kit::{
@@ -57,8 +61,6 @@ use gpui_kit::{
     Render, SharedString, StyleRefinement, Styled, Window, actions, div, prelude::*, px,
 };
 use list::List;
-use resizer::Resizer;
-pub use resizer::width;
 use state::{ModeChanged, Scope, lists};
 use std::{cell::RefCell, rc::Rc};
 use top::Top;
@@ -144,13 +146,19 @@ pub struct Sidebar {
     top: Entity<Top>,
     list: Entity<List>,
     flights: Entity<Flights>,
-    resizer: Entity<Resizer>,
 }
 
 /// What the list of the window's sidebar says of itself.
 struct OnScreen(flights::Shared);
 
 impl Global for OnScreen {}
+
+/// Whether the chat `id` is a comparison's, which its first run stands for.
+pub fn is_comparison(id: &SharedString, cx: &App) -> bool {
+    let comparisons = &cx.model().workspace.read(cx).settings().comparisons;
+    let mut runs = comparisons.iter().flat_map(|own| &own.runs);
+    runs.any(|run| run.conversation_id == *id)
+}
 
 /// Whether the list has more than its room shows at once: a browser then draws what comes after it,
 /// as the chat does, on a layer (`ui::layered`).
@@ -193,7 +201,6 @@ impl Sidebar {
             list,
             stage: stage.clone(),
             flights: cx.new(|cx| Flights::new(&stage, cx)),
-            resizer: cx.new(|cx| Resizer::new(window, cx)),
         }
     }
 }
@@ -202,9 +209,7 @@ impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         draws("sidebar");
         let look = cx.look();
-        let width = self
-            .resizer
-            .update(cx, |resizer, cx| resizer.width(window, cx));
+        let width = crate::frame::lay(window, cx).side.max(crate::frame::RAIL);
         // Within the room at either side.
         let inner = px(width - 20.);
         self.top.update(cx, |top, _| top.width = inner);
@@ -232,6 +237,7 @@ impl Render for Sidebar {
             "sidebar",
             div()
                 .id("sidebar")
+                .interface_text(&look)
                 .relative()
                 .flex()
                 .flex_col()
@@ -251,8 +257,7 @@ impl Render for Sidebar {
                         .child(list),
                 )
                 .child(foot)
-                .child(self.flights.clone())
-                .child(self.resizer.clone()),
+                .child(self.flights.clone()),
         )
     }
 }

@@ -122,12 +122,19 @@ impl Peeks {
         let settings = model.workspace.read(cx).settings().clone();
         let fleet = &settings.fleet;
         let place = row.location.as_ref().filter(|own| own.has_folder());
-        let folder = place.map_or("No folder".into(), |own| folder_name(&own.path));
+        let folder = place.map_or("No folder", |own| folder_name(&own.path));
         let on = row.location.as_ref().map(|own| fleet.computer_of(own));
-        let here = model.workspace.read(cx).installation().map(|own| own.computer_id.clone());
+        let here = model
+            .workspace
+            .read(cx)
+            .installation()
+            .map(|own| own.computer_id.clone());
         let views = fleet.computer_views();
         let computer = match on.filter(|on| Some(on) != here.as_ref()) {
-            Some(on) => views.iter().find(|view| view.id == on).map(|view| view.name.clone()),
+            Some(on) => views
+                .iter()
+                .find(|view| view.id == on)
+                .map(|view| view.name.clone()),
             None => None,
         };
         let computer = computer.unwrap_or("This computer".into());
@@ -137,17 +144,20 @@ impl Peeks {
         let name = account.map(|own| own.name.clone()).unwrap_or_default();
         let limit = usage::tightest(&row, cx);
         let context = usage::context_line(&row);
-        let pair = |term: El, says: SharedString| {
-            el("div").child(term).child(el("dd").child(says))
-        };
-        let dot = used.account.map(|color| el("i.dot").style(format!("background:{}", css(color))));
+        let pair = |term: El, says: SharedString| el("div").child(term).child(el("dd").child(says));
+        let dot = used
+            .account
+            .map(|color| el("i.dot").style(format!("background:{}", css(color))));
         let list = el("dl")
             .child(pair(el("dt").child(SharedString::from(folder)), computer))
             .child(pair(
                 el("dt").children(dot).child(format!(" {name}")),
                 limit.unwrap_or_default(),
             ))
-            .child(pair(el("dt").child(usage::model_line(&row)), context.unwrap_or_default()));
+            .child(pair(
+                el("dt").child(usage::model_line(&row)),
+                context.unwrap_or_default(),
+            ));
         Some(
             el("div.peek")
                 .key("peek")
@@ -163,7 +173,9 @@ impl Peeks {
 impl Render for Peeks {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let right = cx.own().side.at == look::arranged::Edge::Right;
-        let whole = el("div").key("peek-place").style("position:absolute;inset:0");
+        let whole = el("div")
+            .key("peek-place")
+            .style("position:absolute;inset:0");
         let shown = self.shows.clone();
         let Some((own, row)) = shown.and_then(|(chat, row)| Some((Self::draw(&chat, window, cx)?, row)))
         else {

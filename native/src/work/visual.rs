@@ -4,14 +4,14 @@ mod files;
 #[cfg(test)]
 mod tests;
 
-pub use files::{file_language, file_mark};
+pub use files::file_language;
 use files::{is_code, is_image};
 
 use super::{changes::relative_path, command};
 use crate::model::{Category, Tool};
 use gpui_kit::SharedString;
 
-/// What a call's icon says it does, or a file's of what it holds (ToolIcon.svelte).
+/// What a call's icon says it does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mark {
     Git,
@@ -42,19 +42,6 @@ pub enum Mark {
     Edit,
     NewFile,
     Notebook,
-    Component,
-    Markup,
-    Style,
-    Data,
-    Config,
-    Shell,
-    Database,
-    Spreadsheet,
-    Font,
-    Archive,
-    Lock,
-    Media,
-    Binary,
     FindFiles,
     Grep,
     Web,
@@ -79,7 +66,6 @@ pub enum Mark {
     Artifact,
     Compare,
     Hook,
-    Background,
     Rest,
     Tool,
 }
@@ -114,19 +100,6 @@ impl Mark {
             Self::Image => "image",
             Self::NewFile => "file-plus",
             Self::Notebook => "notebook-pen",
-            Self::Component => "component",
-            Self::Markup => "code-xml",
-            Self::Style => "palette",
-            Self::Data => "braces",
-            Self::Config => "file-cog",
-            Self::Shell => "file-terminal",
-            Self::Database => "database",
-            Self::Spreadsheet => "file-spreadsheet",
-            Self::Font => "type",
-            Self::Archive => "file-archive",
-            Self::Lock => "file-lock",
-            Self::Media => "film",
-            Self::Binary => "binary",
             Self::FindFiles => "folder-search",
             Self::Web => "globe",
             Self::Page => "link",
@@ -149,7 +122,6 @@ impl Mark {
             Self::Artifact => "panels-top-left",
             Self::Compare => "columns-2",
             Self::Hook => "webhook",
-            Self::Background => "layers",
             Self::Rest => "moon",
             Self::Tool => "wrench",
         }

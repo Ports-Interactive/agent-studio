@@ -9,10 +9,10 @@ use super::{
     timeline::{NESTED, tool_at},
 };
 use crate::{
-    chat::{Of, Piece},
+    chat::Of,
     model::{Agent, Message, Status, Tool},
 };
-use gpui_kit::{AnyElement, App, FocusHandle, SharedString, Window};
+use gpui_kit::{App, FocusHandle, SharedString};
 use std::{
     borrow::Cow,
     cell::{Cell, RefCell},
@@ -36,32 +36,8 @@ pub struct Lane {
 }
 
 impl Lane {
-    pub fn new(
-        of: &Of,
-        work: &Rc<RefCell<Work>>,
-        name: SharedString,
-        live: bool,
-        agent: Option<SharedString>,
-    ) -> Rc<Self> {
-        let view = if live { "live" } else { "history" };
-        Rc::new(Self {
-            of: of.clone(),
-            work: work.clone(),
-            opens: format!("{name}/{view}").into(),
-            name,
-            live,
-            agent,
-            place: Cell::new(usize::MAX),
-        })
-    }
-
     /// The lane of a reply as it is read: what its reader opened stays so as it ends.
-    pub fn reading(
-        of: &Of,
-        work: &Rc<RefCell<Work>>,
-        name: SharedString,
-        live: bool,
-    ) -> Rc<Self> {
+    pub fn reading(of: &Of, work: &Rc<RefCell<Work>>, name: SharedString, live: bool) -> Rc<Self> {
         Rc::new(Self {
             of: of.clone(),
             work: work.clone(),
@@ -195,19 +171,6 @@ impl Lane {
     /// The name of a piece of it among all of the chat's.
     pub fn key(&self, part: impl std::fmt::Display) -> SharedString {
         self.of.key(format_args!("work/{}/{part}", self.name))
-    }
-
-    /// A piece of it, which `draw` draws.
-    pub fn piece(
-        self: &Rc<Self>,
-        part: impl std::fmt::Display,
-        version: u64,
-        draw: impl Fn(&Rc<Self>, &mut Window, &mut App) -> AnyElement + 'static,
-    ) -> Piece {
-        let lane = self.clone();
-        Piece::new(self.key(part), version, move |window, cx| {
-            draw(&lane, window, cx)
-        })
     }
 }
 

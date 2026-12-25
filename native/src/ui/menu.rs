@@ -46,19 +46,8 @@ impl Item {
         }
     }
 
-    /// Destroys something.
-    pub fn danger(mut self) -> Self {
-        self.danger = true;
-        self
-    }
-
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
-        self
-    }
-
-    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
-        self.hint = Some(hint.into());
         self
     }
 }

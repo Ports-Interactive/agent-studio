@@ -377,7 +377,10 @@ pub fn silent_from(left: Pixels, cx: &mut VisualTestContext) -> Vec<String> {
         };
         !text.contains(char::is_alphanumeric) || told.iter().any(within)
     };
-    let drawn = drawn.into_iter().filter(|(_, at)| at.left() >= left).map(|(text, _)| text);
+    let drawn = drawn
+        .into_iter()
+        .filter(|(_, at)| at.left() >= left)
+        .map(|(text, _)| text);
     drawn.filter(|text| !is_told(text)).collect()
 }
 
@@ -450,6 +453,9 @@ fn told_nodes(cx: &mut VisualTestContext) -> Vec<(String, serde_json::Value)> {
                 line = format!("{line} {text}");
             }
         }
+        // Text is what it holds: Windows calls one that has a label alone nothing.
+        let called = aria["role"] == "Label" && aria["label"].is_string();
+        assert!(!called, "{line} is read out as nothing");
         lines.push((line, node.clone()));
         for child in node["children"].as_array().into_iter().flatten() {
             walk(child.as_str().unwrap_or_default(), nodes, lines);

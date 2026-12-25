@@ -1,9 +1,6 @@
 //! The line of a step: what it did and to what, what it changed, how it went and how long it took. A
 //! press on it opens all there is of the step.
-use super::{
-    code,
-    items::Sort,
-};
+use super::{code, items::Sort};
 use crate::{
     kit::{El, Press, el, icon, many, nums, time},
     model::{ActivityStatus, FilePatch, Message, Tool},
@@ -17,7 +14,10 @@ use gpui_kit::{App, SharedString, Window};
 use std::rc::Rc;
 
 /// Opens or closes `name` in the lane.
-pub fn flips(lane: &Rc<Lane>, name: &SharedString) -> impl Fn(&Press, &mut Window, &mut App) + use<> {
+pub fn flips(
+    lane: &Rc<Lane>,
+    name: &SharedString,
+) -> impl Fn(&Press, &mut Window, &mut App) + use<> {
     let (lane, name) = (lane.clone(), name.clone());
     move |_, _, cx| {
         let open = !lane.is_open(&name, cx);
@@ -174,11 +174,17 @@ impl Told {
         let summary = self.tool.output.as_ref()?;
         match self.sort {
             Sort::Read if summary.lines > 0 && !self.outcome.failed() => {
-                let fact = self.tool.facts.iter().find(|fact| fact.label == "Start line");
-                let from = fact.and_then(|fact| fact.value.parse::<u64>().ok()).unwrap_or(1);
+                let fact = self
+                    .tool
+                    .facts
+                    .iter()
+                    .find(|fact| fact.label == "Start line");
+                let from = fact
+                    .and_then(|fact| fact.value.parse::<u64>().ok())
+                    .unwrap_or(1);
                 Some(match summary.lines {
                     1 => from.to_string(),
-                    lines => format!("{from}–{}", from + lines as u64 - 1),
+                    lines => format!("{from}–{}", from + lines - 1),
                 })
             }
             Sort::Find if self.outcome == Outcome::Complete => {
@@ -203,10 +209,11 @@ pub fn line(told: &Told, all: &[&Tool], lane: &Lane, message: &Message, open: bo
     let what = match (&told.why, &told.what) {
         (Some(why), Some(command)) => {
             let own = el("code").child(command.clone());
-            what.child(el("b").child(why.clone())).child(match &told.hint {
-                Some(hint) => own.title(hint.clone()),
-                None => own,
-            })
+            what.child(el("b").child(why.clone()))
+                .child(match &told.hint {
+                    Some(hint) => own.title(hint.clone()),
+                    None => own,
+                })
         }
         (_, own) => what
             .child(el("span").child(told.verb.clone()))
@@ -252,10 +259,7 @@ fn last_time(lane: &Lane, message: &Message, tool: &Tool, cx: &App) -> Option<u6
     let same = |own: &&Tool| {
         own.id != tool.id
             && own.command.as_ref() == Some(command)
-            && matches!(
-                own.status,
-                ActivityStatus::Complete | ActivityStatus::Error
-            )
+            && matches!(own.status, ActivityStatus::Complete | ActivityStatus::Error)
             && own.own_elapsed().is_some_and(|took| took > 1000)
     };
     let messages = &lane.of.chat.read(cx).messages;

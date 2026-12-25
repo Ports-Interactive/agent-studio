@@ -489,11 +489,6 @@ impl Usage {
         cx.notify();
     }
 
-    /// Shows what is known of the open chat's limits, in the side panel.
-    pub fn show(&mut self, _: bool, cx: &mut Context<Self>) {
-        cx.defer(super::expand);
-    }
-
     /// A cost report shows: it is worked out at once, and each minute until it is `closed`.
     pub fn reports(&mut self, cx: &mut Context<Self>) {
         self.reports += 1;

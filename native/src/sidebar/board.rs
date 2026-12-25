@@ -426,16 +426,6 @@ impl Board {
             _ => &self.groups.active,
         }
     }
-
-    /// How many runs in progress work for no other: those the Workflow tab counts.
-    pub fn in_progress(&self) -> usize {
-        self.places.roots.len()
-    }
-
-    /// Whether a run waits for the user to answer something.
-    pub fn asks(&self) -> bool {
-        self.listed.values().any(|run| run.asks)
-    }
 }
 
 /// Where the lists show a chat.

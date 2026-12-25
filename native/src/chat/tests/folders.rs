@@ -189,7 +189,6 @@ fn a_folder_asked_for_elsewhere_shows_why_it_could_not_be_taken(cx: &mut TestApp
     let taken = Rc::new(RefCell::new(Vec::new()));
     let took = taken.clone();
     let ask = FolderAsk {
-        computer: "Desktop".into(),
         environments,
         from: None,
         choose: Rc::new(move |location, _| {

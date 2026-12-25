@@ -115,10 +115,3 @@ pub fn runs(language: &str, code: &str) -> Vec<Run> {
         paint: Paint::default(),
     }]
 }
-
-/// Makes ready what coloring `language` takes, which takes a moment the first time.
-pub fn prepare(language: &str) {
-    if let Some(grammar) = grammar::grammar(language) {
-        grammar.prepare();
-    }
-}

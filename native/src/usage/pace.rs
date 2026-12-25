@@ -9,11 +9,8 @@ use super::{
 };
 use crate::{
     format::Millis,
-    look::Tokens,
     model::accounts::{LimitWindow, UsageSnapshot},
 };
-use gpui_kit::Hsla;
-
 const DAY: f64 = 86_400_000.;
 const HOUR: f64 = 3_600_000.;
 /// How far beside even use a limit shorter than a day still is on track, in points.
@@ -30,16 +27,6 @@ pub enum Tone {
 }
 
 impl Tone {
-    pub fn color(self, look: &Tokens) -> Hsla {
-        match self {
-            Self::Good => look.pace_good,
-            Self::Steady => look.pace_steady,
-            Self::Watch => look.pace_watch,
-            Self::Danger => look.pace_danger,
-            Self::Muted => look.pace_muted,
-        }
-    }
-
     /// Whether what it tells of needs the user's attention.
     pub fn warns(self) -> bool {
         matches!(self, Self::Watch | Self::Danger)
@@ -73,16 +60,6 @@ impl State {
             Self::Ahead => Tone::Watch,
             Self::Exhausted => Tone::Danger,
             Self::Unknown => Tone::Muted,
-        }
-    }
-
-    /// The arrow that tells it.
-    pub fn arrow(self) -> &'static str {
-        match self {
-            Self::Below => "trending-down",
-            Self::OnTrack => "move-right",
-            Self::Ahead | Self::Exhausted => "trending-up",
-            Self::Unknown => "minus",
         }
     }
 }
@@ -136,11 +113,6 @@ impl Pace {
 
     pub fn tone(&self) -> Tone {
         self.state.tone()
-    }
-
-    /// Its hover, which says more than its arrow.
-    pub fn describe(&self) -> String {
-        format!("{} {}", self.detail, self.advice)
     }
 }
 

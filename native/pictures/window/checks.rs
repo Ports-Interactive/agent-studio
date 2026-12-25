@@ -11,7 +11,10 @@ use agent_studio_native::{
 };
 use anyhow::{Result, ensure};
 use gpui_kit::{App, AsyncApp, Entity, Window, WindowAppearance, point, px};
-use std::time::{Duration, Instant};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 use windows_sys::Win32::UI::{
     Input::KeyboardAndMouse::{VK_CONTROL, VK_OEM_PLUS, VK_SHIFT, VK_TAB},
     WindowsAndMessaging::{IDC_ARROW, IDC_HAND, IDC_IBEAM, LoadCursorW},
@@ -25,12 +28,16 @@ pub fn is_asked(name: &str, named: &[String]) -> bool {
 pub async fn run(
     named: &[String],
     say: &impl Fn(&str),
+    folder: &Path,
     scale: f32,
     cx: &mut AsyncApp,
 ) -> Result<()> {
     let is_asked = |name: &str| is_asked(name, named);
     if is_asked("frame") {
         the_frame_follows_the_look(say, scale, cx).await?;
+    }
+    if is_asked("whole") {
+        crate::whole::the_window_works(say, folder, scale, cx).await?;
     }
     if is_asked("colors") {
         colors_match(say, scale, cx).await?;

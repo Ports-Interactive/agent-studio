@@ -21,20 +21,17 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 struct Shown {
     hold: Option<Hold>,
     under_way: Vec<Active>,
-    /// Its agent's call that waits (`pc_wait`), whose row a card takes.
-    call: Option<SharedString>,
     /// It waits for nothing but its branch's arrival.
     arrives: bool,
 }
 
-/// The call of the reply's own agent that waits on this computer now.
-fn waiting_call(reply: &Message) -> Option<SharedString> {
-    let call = reply.tools().rfind(|tool| {
+/// Whether a call of the reply's own agent waits on this computer now (`pc_wait`).
+fn waits_here(reply: &Message) -> bool {
+    reply.tools().any(|tool| {
         tool.status == ActivityStatus::Running
             && tool.parent_id.is_none()
             && (tool.operation.as_deref() == Some("pcWait") || tool.name == "Wait for the computer")
-    })?;
-    Some(call.id.clone())
+    })
 }
 
 impl Shown {
@@ -52,16 +49,12 @@ impl Shown {
         let rides = under_way
             .iter()
             .any(|item| item.kind == active::Kind::Train);
-        let call = (hold.is_some() || rides)
-            .then(|| waiting_call(reply))
-            .flatten();
+        let calls = (hold.is_some() || rides) && waits_here(reply);
         // A chat whose own measurement waits for its window waits only while its agent does: before
         // that it may still build what it measures.
-        let hold = hold.filter(|hold| hold.kind != hold::Kind::Window || call.is_some());
-        let arrives = hold.is_none() && call.is_some() && rides;
+        let hold = hold.filter(|hold| hold.kind != hold::Kind::Window || calls);
+        let arrives = hold.is_none() && calls && rides;
         Self {
-            // A call that waits for neither keeps its row.
-            call: call.filter(|_| hold.is_some() || arrives),
             hold,
             under_way,
             arrives,
@@ -131,7 +124,10 @@ fn waits(name: &SharedString, hold: &Hold, own: &SharedString, cx: &mut App) -> 
         "First" | "Next" => "The first in line".to_owned(),
         value => format!("{value} in line"),
     }));
-    let note = hold.turn.as_ref().and_then(|turn| turn_note(turn, cx.clock()));
+    let note = hold
+        .turn
+        .as_ref()
+        .and_then(|turn| turn_note(turn, cx.clock()));
     let small = |text: String| el("small").child(text);
     let since = hold.since.map(|at| (cx.clock() - at).max(0) as f64 / 1000.);
     let light = match hold.ready {
@@ -159,7 +155,10 @@ fn waits(name: &SharedString, hold: &Hold, own: &SharedString, cx: &mut App) -> 
 fn holds(name: &SharedString, item: &Active, cx: &mut App) -> El {
     let since = item.since.map(|at| (cx.clock() - at).max(0) as f64 / 1000.);
     let purpose = item.purpose.as_ref().filter(|purpose| !purpose.is_empty());
-    let note = item.turn.as_ref().and_then(|turn| turn_note(turn, cx.clock()));
+    let note = item
+        .turn
+        .as_ref()
+        .and_then(|turn| turn_note(turn, cx.clock()));
     let small = |text: String| el("small").child(text);
     el("div.hold")
         .key(name.clone())
@@ -173,12 +172,6 @@ fn holds(name: &SharedString, item: &Active, cx: &mut App) -> El {
         )
         .children(since.map(|since| el("time").child(time(since))))
         .child(what_runs(name))
-}
-
-/// The call of a running reply whose row the first of `pieces` takes the place of, where one does:
-/// `work` leaves that row out and puts the piece there, and the others at the end.
-pub fn takes_row(of: &Of, cx: &App) -> Option<SharedString> {
-    Shown::of(of, cx).call
 }
 
 /// What a running reply's heading says in place of Responding, unless it waits for its user.

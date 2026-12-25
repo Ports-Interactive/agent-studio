@@ -11,6 +11,7 @@ use agent_studio_native::{
     chat::{FolderAsk, ask_for_folder},
     context, format, frame, look,
     model::{HasModel, Model, Place, staged::Staged},
+    panels,
     settings::Played,
     shell::Shell,
     ui, usage, web,
@@ -272,7 +273,9 @@ impl Pages {
         self.stage.rest(300, cx).await;
         let place = cx.update(|cx| cx.global::<ui::Measures>().0.get("panel/in").copied());
         let place = place.context("nothing opened")?.center();
-        let told = self.wheel_at([place.x.as_f32(), place.y.as_f32()], part, cx).await;
+        let told = self
+            .wheel_at([place.x.as_f32(), place.y.as_f32()], part, cx)
+            .await;
         cx.update(|cx| panels::close(&chat, cx));
         self.stage.rest(400, cx).await;
         told
@@ -309,7 +312,6 @@ fn folders(window: &mut Window, cx: &mut App) {
     let fleet = &cx.model().workspace.read(cx).settings().fleet;
     let environments = fleet.environments.iter().take(1).cloned().collect();
     let ask = FolderAsk {
-        computer: "Desktop".into(),
         environments,
         from: None,
         choose: Rc::new(|_, _| gpui_kit::Task::ready(Ok(()))),

@@ -23,9 +23,8 @@ mod time;
 mod work;
 
 pub use page::{Where as PageWhere, result_name, result_page, view as page_view};
-pub use pull::{checks as pull_checks, mark as pull_mark};
 pub use pulls::{Pull, Pulls, State as PullState};
-pub use time::{Line, bar as time_bar, scale_of, split};
+pub use time::{Line, bar as time_bar, scale_of};
 
 use crate::{
     composer, customize,
@@ -211,12 +210,6 @@ pub fn pull_of(chat: &str, cx: &App) -> Option<Rc<Pull>> {
 pub fn open_pull(chat: &SharedString, url: &SharedString, cx: &mut App) {
     panels::show(chat, Tab::Results, Some(At::of("pr", url.clone())), cx);
     Pulls::of(cx).update(cx, |pulls, cx| pulls.look(cx));
-}
-
-/// Shows what a reply of the chat changed, its last one that changed something where none is named.
-pub fn show_changes(chat: &SharedString, reply: Option<&SharedString>, cx: &mut App) {
-    let at = reply.map(|reply| At::of("reply", reply.clone()));
-    panels::show(chat, Tab::Changes, at, cx);
 }
 
 /// Shows where the time of the chat went and what it cost, with that of the reply, or of its last one.
@@ -503,9 +496,8 @@ impl Render for View {
         crate::ui::draws("panel");
         crate::ui::counts_on_the_model(cx);
         let whole = "width:100%;height:100%";
-        let empty = || {
-            customize::part(el("aside.panel").key("panel"), "panel", 0, true).style(whole)
-        };
+        let empty =
+            || customize::part(el("aside.panel").key("panel"), "panel", 0, true).style(whole);
         let Some((id, over)) = stands(window, cx) else {
             return empty();
         };

@@ -23,8 +23,14 @@ pub(super) fn seek(field: &Entity<InputState>) -> El {
     el("label.seek")
         .key("seek")
         .child(icon("search", 14.))
-        .child(el("input").key("find-in-history").child(typed(field, "Find in history")))
+        .child(
+            el("input")
+                .key("find-in-history")
+                .child(typed(field, "Find in history")),
+        )
 }
+
+type Begins = Rc<dyn Fn(&mut App)>;
 
 /// A heading: what folds what is under it, and what can be done with that.
 pub(super) struct Heading {
@@ -33,7 +39,7 @@ pub(super) struct Heading {
     pub note: Option<SharedString>,
     pub folded: bool,
     /// Begins a chat there.
-    pub plus: Option<Rc<dyn Fn(&mut App)>>,
+    pub plus: Option<Begins>,
 }
 
 impl Heading {
@@ -65,7 +71,9 @@ impl Heading {
         fold: impl Fn(bool, &mut App) + 'static,
     ) -> El {
         let folded = self.folded;
-        let turn = icon("chevron-right", 13.).class("turn").class_if(!folded, "down");
+        let turn = icon("chevron-right", 13.)
+            .class("turn")
+            .class_if(!folded, "down");
         let face = el("button.fold")
             .key(key.clone())
             .focused_by(&held.clone().tab_stop(true))
@@ -113,7 +121,11 @@ pub(super) fn day(first: bool, heading: El) -> El {
 
 /// How many chats a section holds.
 pub(super) fn count(section: &Section) -> usize {
-    section.folders.iter().map(|folder| folder.chats.len()).sum()
+    section
+        .folders
+        .iter()
+        .map(|folder| folder.chats.len())
+        .sum()
 }
 
 /// The heading of a folder: its icon, its name, and the computer it is on where that is not this one.

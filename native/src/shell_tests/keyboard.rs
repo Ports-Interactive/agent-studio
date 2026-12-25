@@ -86,7 +86,7 @@ fn every_control_of_a_chat_says_what_it_is() {
 
 #[test]
 fn every_control_of_a_new_chat_says_what_it_is() {
-    says_what_it_is("composer", None);
+    says_what_it_is("world", None);
 }
 
 /// The pages the design's sample world shows.
@@ -120,8 +120,8 @@ fn every_control_of_screens_says_what_it_is() {
 /// A chat's name in a card may break over two of its lines, and stays one control.
 #[gpui_kit::test]
 fn the_keyboard_comes_to_a_name_once_however_many_lines_it_takes(cx: &mut TestAppContext) {
-    let chat = "00000000-0000-4000-8000-000000000001";
-    let (_, cx) = scene("sidebar-measuring", Some(chat), cx);
+    let chat = "00000000-0000-4000-8000-000000000021";
+    let (_, cx) = scene("world", Some(chat), cx);
     // As narrow as the sidebar is by itself.
     cx.simulate_resize(size(px(260.), px(720.)));
     settle(cx);
@@ -198,17 +198,23 @@ fn every_control_is_used_or_says_that_it_cannot() {
     let work = Some("00000000-0000-4000-8000-000000000502");
     let windows = [
         ("work", work),
-        ("composer", None),
+        ("world", None),
         ("screens", None),
         ("workflows", Some(WORKFLOW)),
     ];
-    for (app, place) in windows.into_iter().chain(PAGES.map(|page| ("world", Some(page)))) {
+    for (app, place) in windows
+        .into_iter()
+        .chain(PAGES.map(|page| ("world", Some(page))))
+    {
         let mut cx = TestAppContext::single();
         let (_, cx) = scene(app, place, &mut cx);
         assert_eq!(testing::dead(cx), [""; 0], "{app}");
         if app == "work" {
             let off = testing::disabled(cx);
-            assert!(off.iter().any(|line| line.starts_with("Button Send")), "{off:#?}");
+            assert!(
+                off.iter().any(|line| line.starts_with("Button Send")),
+                "{off:#?}"
+            );
         }
     }
 }

@@ -9,7 +9,7 @@ use crate::{
     model::{ActivityStatus, FileChanges, FilePatch, Hunk, Message},
 };
 use gpui_kit::SharedString;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ChangeKind {
@@ -27,15 +27,6 @@ impl ChangeKind {
             "deleted" => Self::Deleted,
             "renamed" => Self::Renamed,
             _ => Self::Modified,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Added => "Added",
-            Self::Modified => "Edited",
-            Self::Deleted => "Deleted",
-            Self::Renamed => "Renamed",
         }
     }
 }
@@ -101,10 +92,6 @@ fn is_windows(path: &str) -> bool {
     has_drive(path) || path.starts_with("//")
 }
 
-fn is_absolute(path: &str) -> bool {
-    path.starts_with('/') || has_drive(path)
-}
-
 /// `path` within `base`, or whole where it lies elsewhere (`relativeFilePath`).
 pub fn relative_path(path: &str, base: Option<&str>) -> String {
     let path = slashed(path);
@@ -131,43 +118,6 @@ pub fn path_key(path: &str) -> String {
     } else {
         path
     }
-}
-
-/// The project's folder, or else the one that several absolute paths share (`fileChangeBase`). The
-/// root of a file alone is never guessed.
-pub fn shared_folder<'a>(
-    paths: impl Iterator<Item = &'a str>,
-    project: Option<&str>,
-) -> Option<String> {
-    if let Some(project) = project.filter(|project| !project.is_empty()) {
-        return Some(slashed(project).trim_end_matches('/').to_owned());
-    }
-    let mut seen = HashSet::new();
-    let mut paths = paths.map(slashed).filter(|path| seen.insert(path.clone()));
-    let first = paths.next().filter(|path| is_absolute(path))?;
-    let windows = is_windows(&first);
-    let folders = |path: &str| -> Vec<String> {
-        let mut parts: Vec<String> = path.split('/').map(str::to_owned).collect();
-        parts.pop();
-        parts
-    };
-    let mut shared = folders(&first);
-    let mut several = false;
-    for path in paths {
-        several = true;
-        if !is_absolute(&path) || is_windows(&path) != windows {
-            return None;
-        }
-        let same = |(a, b): &(&String, &String)| {
-            a == b || (windows && a.to_lowercase() == b.to_lowercase())
-        };
-        let other = folders(&path);
-        let length = shared.iter().zip(&other).take_while(same).count();
-        shared.truncate(length);
-    }
-    // A drive, a root or a share alone tells nothing.
-    let least = if first.starts_with("//") { 5 } else { 2 };
-    (several && shared.len() >= least).then(|| shared.join("/"))
 }
 
 /// The folder of a slashed path in which an agent keeps its memory, if it lies in one: Claude's
@@ -229,24 +179,6 @@ pub fn is_memory(path: &str) -> bool {
     memory_folder(&path).is_some()
         || name.eq_ignore_ascii_case("claude.md")
         || name.eq_ignore_ascii_case("claude.local.md")
-}
-
-/// A changed file's path as its row shows it (`changedFilePath`): one of a memory folder within that
-/// folder, any other within `base`.
-pub fn shown_path(path: &str, base: Option<&str>) -> String {
-    let path = slashed(path);
-    match memory_folder(&path) {
-        Some(folder) => path[folder.len() + 1..].to_owned(),
-        None => relative_path(&path, base),
-    }
-}
-
-/// The folder Files edited and Memories show their paths within (`changeBase`): the project's, or the
-/// one that the paths outside memory folders share.
-pub fn base<'a>(files: impl Iterator<Item = &'a Changed>, project: Option<&str>) -> Option<String> {
-    let paths = files.filter(|file| memory_folder(&slashed(&file.path)).is_none());
-    let paths = paths.flat_map(|file| file.previous.as_deref().into_iter().chain([&*file.path]));
-    shared_folder(paths, project)
 }
 
 // ── What edits come to ──────────────────────────────────────────────────
@@ -460,9 +392,13 @@ impl Followed<'_> {
             let next = next.map_or(usize::MAX, |next| place(next.old_start, next.old_lines));
             let after: Vec<Line> = (end..(end + AROUND).min(next)).map_while(known).collect();
             let mut lines = Vec::with_capacity(before.len() + hunk.lines.len() + after.len());
-            before.iter().for_each(|line| encoded(' ', *line, &mut lines));
+            before
+                .iter()
+                .for_each(|line| encoded(' ', *line, &mut lines));
             lines.extend(hunk.lines.iter().cloned());
-            after.iter().for_each(|line| encoded(' ', *line, &mut lines));
+            after
+                .iter()
+                .for_each(|line| encoded(' ', *line, &mut lines));
             let same = (before.len() + after.len()) as u64;
             let from = old - before.len();
             match all.last_mut().filter(|_| from == told) {
@@ -651,18 +587,6 @@ impl Changes {
             recorded: self.recorded,
         };
         (of(files), of(memory))
-    }
-
-    /// Lines added to and removed from the files that were there before.
-    pub fn counts(&self) -> (u64, u64) {
-        let there = self
-            .files
-            .iter()
-            .filter(|file| file.kind != ChangeKind::Added);
-        there.fold((0, 0), |(added, removed), file| {
-            let (more, fewer) = file.counts.unwrap_or_default();
-            (added + more, removed + fewer)
-        })
     }
 }
 

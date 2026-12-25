@@ -6,6 +6,8 @@ use gpui_kit::{
 };
 use std::rc::Rc;
 
+type Chooses<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
+
 /// From how many on a list has a field to find by.
 const LONG: usize = 9;
 
@@ -41,7 +43,7 @@ pub struct Pick<T> {
     icon: Option<&'static str>,
     wide: bool,
     off: bool,
-    choose: Rc<dyn Fn(T, &mut Window, &mut App)>,
+    choose: Chooses<T>,
 }
 
 /// What chooses one of `list`, called `label`.
@@ -103,9 +105,8 @@ impl<T: Clone + PartialEq + 'static> Pick<T> {
             .child(el("span").child(name))
             .child(icon("chevron-down", 13.))
             .press(move |press, window, cx| {
-                let finds = (list.len() > LONG).then(|| {
-                    cx.new(|cx| InputState::new(window, cx).placeholder("Find"))
-                });
+                let finds = (list.len() > LONG)
+                    .then(|| cx.new(|cx| InputState::new(window, cx).placeholder("Find")));
                 let (value, list, choose) = (value.clone(), list.clone(), choose.clone());
                 let label_of = label.clone();
                 let own = menu("pick", press).label(label.clone());
@@ -114,12 +115,20 @@ impl<T: Clone + PartialEq + 'static> Pick<T> {
                     None => own,
                 };
                 own.open(
-                        move |window, cx| {
-                            entries(&label_of, &value, &list, finds.as_ref(), &choose, window, cx)
-                        },
-                        window,
-                        cx,
-                    );
+                    move |window, cx| {
+                        entries(
+                            &label_of,
+                            &value,
+                            &list,
+                            finds.as_ref(),
+                            &choose,
+                            window,
+                            cx,
+                        )
+                    },
+                    window,
+                    cx,
+                );
             })
     }
 }
@@ -130,13 +139,15 @@ fn entries<T: Clone + PartialEq + 'static>(
     value: &T,
     list: &[Choice<T>],
     finds: Option<&Entity<InputState>>,
-    choose: &Rc<dyn Fn(T, &mut Window, &mut App)>,
+    choose: &Chooses<T>,
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<Child> {
     let sought = finds.map(|finds| finds.read(cx).value().to_lowercase());
     let sought = sought.unwrap_or_default();
-    let found = list.iter().filter(|own| own.name.to_lowercase().contains(&sought));
+    let found = list
+        .iter()
+        .filter(|own| own.name.to_lowercase().contains(&sought));
     let found: Vec<Item> = found
         .map(|own| {
             let (to, choose) = (own.own.clone(), choose.clone());
@@ -156,6 +167,9 @@ fn entries<T: Clone + PartialEq + 'static>(
         .children(none.then(|| el("p.none").child("Nothing found.")));
     let entries = super::scrolled("pick-list", entries, window, cx);
     let field = finds.map(|finds| field(finds, "Find").class("menu-find"));
-    field.map(Into::into).into_iter().chain([entries.into()]).collect()
+    field
+        .map(Into::into)
+        .into_iter()
+        .chain([entries.into()])
+        .collect()
 }
-

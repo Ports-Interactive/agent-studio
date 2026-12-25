@@ -4,7 +4,6 @@
 mod shown;
 
 use self::shown::Shown;
-pub use self::shown::page_width;
 #[cfg(test)]
 use crate::chat::ChatPage;
 use crate::{
@@ -152,7 +151,12 @@ impl Render for Shell {
         customize::note_fit(fit);
         let (deep, drawer, editing, picking) = {
             let frame = cx.model().frame.read(cx);
-            (frame.deep, frame.drawer, frame.edit.is_some(), frame.picking)
+            (
+                frame.deep,
+                frame.drawer,
+                frame.edit.is_some(),
+                frame.picking,
+            )
         };
         let phone = fit.phone();
         let shows_side = match phone {
@@ -174,7 +178,8 @@ impl Render for Shell {
         });
         // Beside the page, or over the foot of a narrow window, which it is no part of there.
         let low = editing && fit.slim();
-        let studio = |shows: bool| shows.then(|| Child::Any(self.studio.clone().into_any_element()));
+        let studio =
+            |shows: bool| shows.then(|| Child::Any(self.studio.clone().into_any_element()));
         let win = el("div.win")
             .key("win")
             .class_if(!shows_side, "no-side")
@@ -211,7 +216,11 @@ impl Render for Shell {
             }))
             .child(win)
             .children(studio(low));
-        let page = if editing { page.put(self.over.clone()) } else { page };
+        let page = if editing {
+            page.put(self.over.clone())
+        } else {
+            page
+        };
         let page = over.into_iter().fold(page, El::put);
         page.put(sidebar::peeks(cx))
             .put(kit::over(cx))

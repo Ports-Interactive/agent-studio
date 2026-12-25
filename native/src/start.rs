@@ -6,8 +6,7 @@ use crate::{
     assets::Assets,
     autostart::BACKGROUND,
     client::Client,
-    composer,
-    customize,
+    composer, customize,
     desktop::Desktop,
     frame,
     identity::{self, IDENTIFIER},
@@ -198,7 +197,6 @@ fn begin(
     Studio::start(
         Parts {
             core: core.clone(),
-            client,
             desktop,
             tray,
             updates: updates.clone(),

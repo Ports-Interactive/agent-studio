@@ -468,12 +468,10 @@ pub(super) mod tests {
             turn_note(&turn, now).as_deref(),
             Some("its work used no CPU for 12 min")
         );
-        assert!(turn.is_stalled());
         turn.kept_until = Some(now + 4 * 60_000);
         assert_eq!(
             turn_note(&turn, now).as_deref(),
             Some("its reply ended: kept for its next reply, 4 min left")
         );
-        assert!(!turn.is_stalled());
     }
 }

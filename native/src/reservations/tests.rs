@@ -420,7 +420,7 @@ fn a_running_reply_tells_what_it_waits_for_and_then_what_it_runs(cx: &mut TestAp
     };
     assert_eq!(marks(&mut opened), []);
 
-    // Another chat reserved the computer: the card takes the row of the call that waits.
+    // Another chat reserved the computer: a card says so of the call that waits.
     let reserved = json!({
         "id": "pc-1", "conversationId": "gone", "purpose": "Frame timing", "phase": "draining",
         "askedAt": NOW, "held": 1,
@@ -433,10 +433,6 @@ fn a_running_reply_tells_what_it_waits_for_and_then_what_it_runs(cx: &mut TestAp
             "label": "Run the tests `npm test`" }],
     }));
     assert_eq!(opened.cards(), ["art-reply/hold"]);
-    assert_eq!(
-        opened.reply(|of, cx| takes_row(of, cx)),
-        Some("wait".into())
-    );
     let live = opened.reply(|of, cx| live_label(of, cx)).unwrap();
     assert_eq!(
         (live.says.as_ref(), live.sign),
@@ -481,8 +477,6 @@ fn a_running_reply_tells_what_it_waits_for_and_then_what_it_runs(cx: &mut TestAp
     }));
     // What it builds its step says.
     assert_eq!(opened.cards(), [""; 0]);
-    // The call that waits is no longer of it, and keeps its row.
-    assert_eq!(opened.reply(|of, cx| takes_row(of, cx)), None);
     assert_eq!(opened.reply(|of, cx| live_label(of, cx)), None);
     assert_eq!(marks(&mut opened)[0].0, MarkKind::Build);
 

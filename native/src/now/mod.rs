@@ -5,7 +5,7 @@ mod feed;
 mod tests;
 mod tile;
 
-pub use feed::{Feed, News, Of, feed};
+pub use feed::{News, Of, feed};
 
 use crate::{
     customize,

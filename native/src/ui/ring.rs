@@ -32,12 +32,6 @@ pub struct Ringed {
 }
 
 impl Ringed {
-    /// For a control whose corners are not all alike: the ring is as sharp where it is.
-    pub fn corners(mut self, corners: Corners<Pixels>) -> Self {
-        self.corners = Some(corners);
-        self
-    }
-
     /// How far out of the control the ring starts, or inside it below zero.
     pub fn offset(mut self, offset: Pixels) -> Self {
         self.offset = offset;
@@ -62,12 +56,6 @@ pub fn shows_focus(focus: &FocusHandle, window: &Window) -> bool {
 struct Came(Option<FocusHandle>);
 
 impl Global for Came {}
-
-/// `focus` takes the keyboard next without coming into view for it: its reader has the pointer on what
-/// shows, which stays under it.
-pub fn stays_out_of_view(focus: &FocusHandle, cx: &mut App) {
-    cx.set_global(Came(Some(focus.clone())));
-}
 
 impl Ringed {
     /// What takes the keyboard out of sight comes into view, once, as in a browser: whatever a press

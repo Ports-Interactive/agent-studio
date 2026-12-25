@@ -240,14 +240,6 @@ pub struct Lies {
     pub below: Pixels,
 }
 
-impl Lies {
-    /// A number that stands for it.
-    pub fn key(self) -> u64 {
-        let lengths = [self.widest, self.aside, self.above, self.below];
-        made_of(lengths.map(|length| length.as_f32().to_bits()))
-    }
-}
-
 /// The column named `id`, over the chat `messages` answers for. `live` says a reply of it runs.
 pub fn column(
     id: impl Into<ElementId>,
@@ -402,7 +394,10 @@ pub(super) fn row_content(
     cx: &mut App,
 ) -> text::Piece {
     let (draw, (chat, told)) = (piece.draw.clone(), but_words.unzip());
-    let more = piece.points.as_ref().is_some_and(|message| is_pointed(message, cx));
+    let more = piece
+        .points
+        .as_ref()
+        .is_some_and(|message| is_pointed(message, cx));
     let row = kept_but_for(
         "row",
         row_id(&piece.key),

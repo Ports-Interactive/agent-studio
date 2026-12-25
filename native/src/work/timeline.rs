@@ -9,8 +9,8 @@ mod said;
 #[cfg(test)]
 mod tests;
 
-pub use places::{Places, Stand, shows_user};
-pub use said::{LIMIT_NOTE, answer, note};
+pub use places::{Places, shows_user};
+pub use said::{answer, note};
 
 use crate::{
     model::{
@@ -238,6 +238,7 @@ pub enum Followed {
 }
 
 impl Timeline {
+    #[cfg(test)]
     pub fn of(message: &Message) -> Self {
         let mut timeline = Self::default();
         timeline.follow(message);

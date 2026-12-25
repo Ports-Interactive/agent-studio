@@ -570,7 +570,7 @@ impl El {
         window: &Window,
     ) {
         let given = self.focus.is_some();
-        let path = self.placed.as_ref().map_or(0, |placed| placed.path);
+        let placed = self.placed.clone();
         let press = self.press.take();
         let presses = press.is_some() && !self.points;
         if let (Some(focus), false) = (&focus, given) {
@@ -599,9 +599,8 @@ impl El {
         let tells = alone.then(|| self.tells()).flatten();
         if let Some(text) = tells.clone().or(says.clone().filter(|_| alone)) {
             self.hushes = tells.is_some();
-            let _ = By(self.interactivity())
-                .role(gpui_kit::accesskit::Role::Label)
-                .aria_label(text);
+            let _ = By(self.interactivity()).role(gpui_kit::accesskit::Role::Label);
+            is_called(self.interactivity(), text);
             self.says = None;
             if self.title.is_none() {
                 return;
@@ -616,10 +615,10 @@ impl El {
                 let _ = By(own).aria_disabled(true);
             }
             if let Some(says) = says {
-                let _ = By(own).aria_label(says);
+                is_called(own, says);
             }
             if let (Some(press), Some(touch), true) = (press, touch, usable) {
-                hear(own, touch, path, press);
+                hear(own, touch, placed, press);
             }
             if let Some(title) = self.title.take() {
                 if (called || alone) && listens && says_other(own, &title) {
@@ -631,7 +630,7 @@ impl El {
                 });
             }
         } else if let Some(says) = self.says.take() {
-            let _ = By(self.interactivity()).aria_label(says);
+            is_called(self.interactivity(), says);
         }
     }
 
@@ -731,6 +730,15 @@ fn says_other(own: &Interactivity, title: &str) -> bool {
     let mut node = gpui_kit::accesskit::Node::new(gpui_kit::accesskit::Role::Button);
     own.write_a11y_info(&mut node);
     node.label().is_some_and(|label| label != title)
+}
+
+/// Has assistive technology call `own` so. Text is what it holds rather than what it is called, and one of a
+/// label alone is read out as nothing.
+fn is_called(own: &mut Interactivity, says: SharedString) {
+    let _ = match own.a11y_role() {
+        Some(gpui_kit::accesskit::Role::Label) => By(own).aria_value(says),
+        _ => By(own).aria_label(says),
+    };
 }
 
 /// Whether something of this role is called by the text in it, which is told of with it.

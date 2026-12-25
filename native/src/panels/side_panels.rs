@@ -193,18 +193,6 @@ impl SidePanels {
         self.viewers.get(chat).into_iter().flat_map(HashMap::values)
     }
 
-    /// The web page that shows in the side panel.
-    #[cfg(any(feature = "pictures", feature = "checks"))]
-    pub fn page(&self, cx: &App) -> Option<Entity<crate::web::WebPage>> {
-        let chat = self.on_screen.as_ref()?;
-        let at = cx.model().frame.read(cx).panel(chat, cx).at?;
-        match self.known(chat, &at)? {
-            Viewer::Artifact(viewer) => Some(viewer.read(cx).page.clone()),
-            Viewer::Page(viewer) => Some(viewer.read(cx).web.clone()),
-            Viewer::File(_) | Viewer::Agent(_) => None,
-        }
-    }
-
     fn follow_changes(&mut self, _: Entity<Workspace>, told: &Told, cx: &mut Context<Self>) {
         match told {
             Told::Taken(ids) => {

@@ -17,7 +17,6 @@ mod footer;
 mod kept;
 pub mod lane;
 mod links;
-mod marks;
 mod opened;
 pub mod outcome;
 pub mod outputs;
@@ -27,24 +26,24 @@ pub mod tally;
 #[cfg(test)]
 mod tests;
 pub mod timeline;
-pub mod times;
 pub mod visual;
 
 pub use agent::agent_part;
-pub use changes::{Edited, edited};
+pub use changes::edited;
 pub use doing::doing_now;
 pub use ends::{can_end, end};
-pub use footer::{Aside, Parted, agents, asides, edited_by, edited_in};
+pub use footer::{Parted, agents, asides, edited_by, edited_in};
 pub use kept::{gone_through, let_go, work as worked_out};
-pub use marks::drawing;
+pub use links::{failing, open as open_link};
 #[cfg(test)]
 pub use opened::open_everything;
 pub use opened::{arrived, generation, opened};
-pub use links::{failing, open as open_link};
 
 use crate::{
     chat::Of,
-    model::{ActivityStatus, Agent, Block, HasModel, Message, Tool, background::RunKind, limits::limit_of},
+    model::{
+        ActivityStatus, Agent, Block, HasModel, Message, Tool, background::RunKind, limits::limit_of,
+    },
 };
 use gpui_kit::{App, SharedString};
 use timeline::Timeline;

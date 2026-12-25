@@ -20,17 +20,13 @@ mod tests;
 pub use cards::{Made, artifact_card, card, cards, writing_card};
 pub use side_panels::{SidePanels, Viewer, whole};
 
-#[cfg(any(feature = "pictures", feature = "checks"))]
-use crate::web::WebPage;
 use crate::{
     frame::{self, At, show_in_panel},
     look::arranged::Tab,
     model::{HasModel, Place},
     viewers,
 };
-#[cfg(any(feature = "pictures", feature = "checks"))]
-use gpui_kit::Entity;
-use gpui_kit::{AnyElement, App, Context, IntoElement, SharedString, Window};
+use gpui_kit::{App, SharedString};
 
 /// Something that opens beside a chat.
 #[derive(Clone, Debug, PartialEq)]
@@ -235,55 +231,14 @@ pub fn is_open(chat: &str, what: &Beside, cx: &App) -> bool {
             .is_some_and(|at| (at.kind, &at.id) == (own.kind, &own.id))
 }
 
-/// Whether the side panel stands beside the chat `chat` now, which has less room at its sides then.
-pub fn docked(chat: &str, cx: &App) -> bool {
-    let slim = SidePanels::get(cx).is_some_and(|sides| sides.read(cx).slim);
-    let shown = cx
-        .model()
-        .nav
-        .read(cx)
-        .chat()
-        .is_some_and(|shown| *shown == chat);
-    !slim && shown && cx.model().frame.read(cx).panel(chat, cx).open
-}
-
 /// The chat `chat` was rewound, or its rewind taken back: its pages go as it changes.
 pub fn rewound(chat: &SharedString, cx: &mut App) {
     let sides = SidePanels::of(cx);
     sides.update(cx, |sides, cx| sides.rewound(chat, cx));
 }
 
-/// The page shown beside the chat of the window.
-#[cfg(any(feature = "pictures", feature = "checks"))]
-pub fn page_beside(cx: &App) -> Option<Entity<WebPage>> {
-    SidePanels::get(cx)?.read(cx).page(cx)
-}
-
 /// Begins again with nothing open, over the app a picture stages.
 #[cfg(any(test, feature = "pictures", feature = "checks"))]
 pub fn begin(cx: &mut App) {
     SidePanels::begin(cx);
-}
-
-/// What the chat's page laid its panel out with, before the window did (`panel::beside`). Nothing of it
-/// is left but its name, for the page that is being ported.
-pub struct Panels;
-
-impl Panels {
-    pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
-        SidePanels::of(cx);
-        Self
-    }
-
-    pub fn fill(&mut self, _: bool, _: &mut Context<Self>) {}
-}
-
-/// The chat's own card: the side panel stands beside it by itself.
-pub fn beside(
-    _: &gpui_kit::Entity<Panels>,
-    card: impl IntoElement,
-    _: &mut Window,
-    _: &mut App,
-) -> AnyElement {
-    card.into_any_element()
 }

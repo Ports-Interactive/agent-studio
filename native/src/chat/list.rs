@@ -15,7 +15,7 @@ use crate::{
     kit::{El, Press, el, icon, soft},
     look::{
         HasLook, Tokens,
-        arranged::{Follow, Motion},
+        arranged::Follow,
     },
     model::{Block, Chat, HasModel, Message, Reading},
     questions,
@@ -31,6 +31,7 @@ use gpui_kit::{
 };
 use std::{
     cell::Cell,
+    collections::HashSet,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
     time::Duration,
@@ -136,7 +137,7 @@ impl MessageList {
             loop {
                 cx.background_executor().timer(DAYS).await;
                 let turned = list.update(cx, |list: &mut Self, cx| {
-                    let today = format::start_of_day(cx.model().clock.read(cx).now());
+                    let today = format::start_of_day(cx.now());
                     if std::mem::replace(&mut list.today, today) != today {
                         cx.notify();
                     }
@@ -166,7 +167,7 @@ impl MessageList {
             handle,
             lies,
             begins,
-            today: format::start_of_day(cx.model().clock.read(cx).now()),
+            today: format::start_of_day(cx.now()),
             look: cx.look(),
             slow: false,
             finder: None,
@@ -208,19 +209,12 @@ impl MessageList {
         chat.reading == Reading::Whole && chat.messages.is_empty()
     }
 
-    /// Where its messages lie from now on.
-    pub fn lie(&mut self, lies: Lies) {
-        self.lies = lies;
-    }
-
-    /// Where they lie, which whoever keeps the view as it was drawn goes by too.
-    pub fn lies(&self) -> Lies {
-        self.lies
-    }
-
-    /// There is more of it than fits.
-    pub fn scrolls(&self) -> bool {
-        self.handle.with(|column| column.scrolls())
+    /// The pieces of it that show now, by their keys.
+    pub fn keys_on_screen(&self) -> HashSet<SharedString> {
+        self.handle.with(|column| {
+            let shown = column.shown().iter();
+            shown.map(|(at, _)| column.piece(*at).key.clone()).collect()
+        })
     }
 
     /// Its reader is at its end, or it follows that.
@@ -456,10 +450,9 @@ impl MessageList {
 /// How a chat goes on by itself, as its user has it.
 fn follows(cx: &App) -> Follows {
     let own = cx.own();
-    let still = own.motion == Motion::Off || cx.reduce_motion();
     match own.acts.follow {
         Follow::Off => Follows::Off,
-        _ if still => Follows::AtOnce,
+        _ if cx.reduce_motion() => Follows::AtOnce,
         Follow::End => Follows::End,
         Follow::Page => Follows::Page,
     }

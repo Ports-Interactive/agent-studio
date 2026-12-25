@@ -1,14 +1,13 @@
-//! Settings (docs/MIGRATION-2.0.md, ticket 13), in the order of 1.x's page (SettingsPage.svelte): how the
-//! interface looks on this device, what the app does on this computer, what chats start with, and
-//! what the workspace holds. Each card is a view of its own, which draws itself again alone.
+//! Settings: a list of pages, with a field to find one by, and the page that is chosen. Each part of a
+//! page is a view of its own, which draws itself again alone.
 mod about;
 mod app_updates;
 mod auto_compact;
 mod background;
 mod changelog;
 mod cli_updates;
-mod idle_compact;
 mod instructions;
+mod look;
 mod new_chats;
 mod notifications;
 mod own;
@@ -22,126 +21,210 @@ mod workspace_data;
 mod worktrees;
 
 pub use app_updates::AppUpdates;
-pub use auto_compact::{AutoCompactPicker, auto_compact_picker};
+pub use new_chats::{include, takes_new_chats};
+pub use notifications::{Tells, tells_of};
 pub use own::own_window;
 pub use parts::looks_again;
 #[cfg(any(test, feature = "pictures", feature = "checks"))]
 pub use played::Played;
 
 use crate::{
-    administration,
-    look::HasLook,
+    administration, connections, frame,
+    kit::{Child, El, el, icon, scrolled_by, standing, typed},
     model::HasModel,
-    shell::page_width,
-    ui::{container_width_of, draws, hairline, measured, scroll_box},
+    palette::SETTINGS,
+    ui::{container_width_of, draws, made_of},
 };
 use gpui_kit::{
-    AnyView, App, AppContext as _, Context, IntoElement, ParentElement, Pixels, Render, Styled,
-    Window, div, px,
+    AnyView, App, AppContext as _, Context, ElementId, Entity, IntoElement, Pixels, Render,
+    ScrollHandle, SharedString, Window,
+    base::input::{InputEvent, InputState},
+    px,
 };
+use std::collections::HashMap;
 
-/// Everything the page shows, each card by its name.
+/// A part of a page, by its name.
+type Part = (&'static str, AnyView);
+
+/// How wide what a page holds is at most (`.settings .narrow`).
+const WIDEST: f32 = 620.;
+
+/// Everything the page shows.
 pub struct Settings {
-    cards: Vec<(&'static str, AnyView)>,
+    find: Entity<InputState>,
+    /// The pages that were shown, each with how far it is scrolled.
+    pages: HashMap<&'static str, (Vec<Part>, ScrollHandle)>,
 }
-
-/// The card the private workspaces of a relay come before.
-const DATA: &str = "workspace-data";
 
 /// The page, as the window goes to it.
 pub fn page(window: &mut Window, cx: &mut App) -> AnyView {
-    let cards: Vec<(&'static str, AnyView)> = vec![
-        (
+    cx.new(|cx| Settings::new(window, cx)).into()
+}
+
+/// The parts of the page `id`.
+fn parts_of(id: &str, window: &mut Window, cx: &mut App) -> Vec<Part> {
+    match id {
+        "agents" => vec![
+            ("new-chats", new_chats::NewChats::new(cx).into()),
+            ("compaction", auto_compact::Compaction::new(cx).into()),
+            ("instructions", instructions::Both::new(window, cx).into()),
+        ],
+        "look" => vec![("look", look::Looks::new(cx).into())],
+        "alerts" => vec![(
             "notifications",
             notifications::Notifications::new(window, cx).into(),
-        ),
-        ("background", background::Background::new(cx).into()),
-        ("reservations", reservations::Reservations::new(cx).into()),
-        ("worktrees", worktrees::Worktrees::new(cx).into()),
-        ("updates", AppUpdates::new(cx).into()),
-        ("cli-updates", cli_updates::CliUpdates::new(cx).into()),
-        ("new-chats", new_chats::NewChats::new(window, cx).into()),
-        (
-            "claude-instructions",
-            instructions::Instructions::new(instructions::Of::Claude, window, cx).into(),
-        ),
-        (
-            "codex-instructions",
-            instructions::Instructions::new(instructions::Of::Codex, window, cx).into(),
-        ),
-        ("auto-compact", auto_compact::AutoCompact::new(cx).into()),
-        ("idle-compact", idle_compact::IdleCompact::new(cx).into()),
-        (DATA, workspace_data::WorkspaceData::new(cx).into()),
-        ("about", about::About::new(cx).into()),
-    ];
-    cx.new(|_| Settings { cards }).into()
+        )],
+        "computer" => vec![
+            ("background", background::Background::new(cx).into()),
+            ("reservations", reservations::Reservations::new(cx).into()),
+            ("worktrees", worktrees::Worktrees::new(cx).into()),
+            ("updates", AppUpdates::new(cx).into()),
+            ("cli-updates", cli_updates::CliUpdates::new(cx).into()),
+        ],
+        "data" => vec![
+            ("sync", connections::sync(cx)),
+            (
+                "workspace-data",
+                workspace_data::WorkspaceData::new(cx).into(),
+            ),
+        ],
+        "about" => vec![("about", about::About::new(cx).into())],
+        _ => vec![("accounts", connections::accounts(window, cx))],
+    }
 }
 
-/// The room at the sides of the cards, of which a narrow window leaves them more.
-fn beside(window: &Window) -> Pixels {
-    px(match window.viewport_size().width.as_f32() {
-        wide if wide <= 650. => 18.,
-        wide if wide <= 1190. => 28.,
-        _ => 40.,
-    })
+/// The pages whose name or words hold `sought`.
+fn found(sought: &str) -> Vec<&'static (&'static str, &'static str, &'static str, &'static str)> {
+    let sought = sought.trim().to_lowercase();
+    let holds = |text: &str| text.to_lowercase().contains(&sought);
+    let all = SETTINGS.iter();
+    all.filter(|(_, name, _, words)| holds(name) || holds(words))
+        .collect()
 }
 
-/// How wide the cards are in a page `wide`.
-fn cards_in(wide: Pixels, window: &Window, cx: &App) -> Pixels {
-    wide.min(cx.look().page_px(800.)) - beside(window) * 2.
-}
+impl Settings {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let frame = cx.model().frame.clone();
+        cx.observe(&frame, |_, _, cx| cx.notify()).detach();
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder("Find a setting"));
+        cx.subscribe(&find, |_, find, told, cx| {
+            if !matches!(told, InputEvent::Change) {
+                return;
+            }
+            // The first that is found shows, where the one that shows is none of them.
+            let found = found(&find.read(cx).value());
+            let now = Self::now(cx);
+            if let Some((first, ..)) = found.first()
+                && !found.iter().any(|(id, ..)| *id == now)
+            {
+                frame::go_setting(*first, cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        let mut page = Self {
+            find,
+            pages: HashMap::new(),
+        };
+        // What it shows first asks for that at once.
+        page.page(window, cx);
+        page
+    }
 
-/// How wide what a card holds is about to be, before it is laid out.
-fn card_room(window: &Window, cx: &App) -> Pixels {
-    let edge = px(if window.viewport_size().width <= px(650.) {
-        16.
-    } else {
-        20.
-    });
-    let card = cards_in(page_width(window, cx), window, cx);
-    card - (edge + hairline(&cx.look())) * 2.
+    fn now(cx: &App) -> &'static str {
+        let chosen = &cx.model().frame.read(cx).setting;
+        let known = SETTINGS.iter().find(|(id, ..)| *id == chosen.as_ref());
+        known.map_or("accounts", |(id, ..)| id)
+    }
+
+    /// The page that shows, made as it does for the first time.
+    fn page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (Vec<Part>, ScrollHandle) {
+        let now = Self::now(cx);
+        let made = self
+            .pages
+            .entry(now)
+            .or_insert_with(|| (parts_of(now, window, cx), ScrollHandle::new()));
+        made.clone()
+    }
+
+    fn list(&self, now: &str, cx: &App) -> El {
+        let found = found(&self.find.read(cx).value());
+        let none = found
+            .is_empty()
+            .then(|| el("p.none").child("Nothing found."));
+        let entries = found.into_iter().map(|(id, name, glyph, _)| {
+            el("button")
+                .key(SharedString::from(format!("setting/{id}")))
+                .class_if(*id == now, "on")
+                .selected(*id == now)
+                .child(icon(glyph, 16.))
+                .child(*name)
+                .press(move |_, _, cx| frame::go_setting(*id, cx))
+        });
+        el("nav")
+            .says("Settings")
+            .child(
+                el("input.field")
+                    .key("find-setting")
+                    .child(typed(&self.find, "Find a setting")),
+            )
+            .children(entries)
+            .children(none)
+    }
+
+    /// A part of the page, `width` wide, moved as it was drawn while that scrolls, and drawn again as
+    /// itself or the settings change: the chats beside those do all the time.
+    fn slides((name, view): Part, width: Pixels, cx: &App) -> Child {
+        let workspace = cx.model().workspace.clone();
+        let settings = workspace.read(cx).settings().number();
+        let of = made_of((settings, standing(cx)));
+        let part = view.kept(width, of).named(name).slides();
+        Child::Any(part.but_for([workspace.entity_id()]).into_any_element())
+    }
 }
 
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         draws("settings");
-        let look = cx.look();
-        let expected = page_width(window, cx);
-        let (wide, measures) = container_width_of(&"settings".into(), expected, window, cx);
-        let width = cards_in(wide, window, cx);
-        // Each is moved as it was drawn while the page scrolls, and drawn again as itself or the
-        // settings change: the chats beside those do all the time.
-        let workspace = cx.model().workspace.clone();
-        let settings = workspace.read(cx).settings().number();
-        let slides = |name: &'static str, card: AnyView| {
-            let card = card.kept(width, settings).named(name).slides();
-            measured(name, card.but_for([workspace.entity_id()])).into_any_element()
-        };
-        let mut cards = Vec::new();
-        for (name, card) in &self.cards {
-            if *name == DATA
-                && let Some(card) = administration::card(window, cx)
-            {
-                cards.push(slides("administration", card));
-            }
-            cards.push(slides(name, card.clone()));
+        let now = Self::now(cx);
+        let (mut parts, scroll) = self.page(window, cx);
+        if now == "data"
+            && let Some(card) = administration::card(window, cx)
+        {
+            parts.push(("administration", card));
         }
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .w_full()
-            .max_w(look.page_px(800.))
-            .mx_auto()
-            .px(beside(window))
-            .pt(px(36.))
-            .pb(px(32.))
-            .children(cards);
-        let content = div().relative().w_full().child(measures).child(content);
-        scroll_box("page")
-            .shows_through()
-            .flex_1()
-            .min_h(px(0.))
-            .child(content)
+        // Beside the list of pages, or under it on a phone.
+        let phone = frame::Fit::of(window).phone();
+        let expected = frame::page_wide(window, cx) - if phone { 28. } else { 280. };
+        let id = ElementId::from("settings");
+        let (wide, measures) = container_width_of(&id, px(expected), window, cx);
+        let wide = wide.min(px(WIDEST));
+        let name = SETTINGS
+            .iter()
+            .find(|(id, ..)| *id == now)
+            .map_or("", |own| own.1);
+        let parts: Vec<Child> = parts
+            .into_iter()
+            .map(|part| Self::slides(part, wide, cx))
+            .collect();
+        let column = el("div.narrow")
+            .key(SharedString::from(format!("setting/{now}/page")))
+            .child(el("h3").child(name))
+            .children(parts);
+        let column = el("div").put(measures).child(column);
+        let page = el("div.page.settings")
+            .child(self.list(now, cx))
+            .child(column);
+        let scrolls = SharedString::from(format!("settings/{now}/scroll"));
+        el("div.view")
+            .key("settings")
+            .child(frame::page_head(
+                "Settings",
+                Some("settings"),
+                Vec::new(),
+                window,
+                cx,
+            ))
+            .child(scrolled_by(scrolls, &scroll, page, window, cx))
     }
 }

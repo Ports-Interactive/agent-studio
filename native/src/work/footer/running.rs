@@ -3,10 +3,9 @@
 use crate::{
     chat::Of,
     format,
-    model::{HasModel, Status, Tool, background::RunKind},
+    model::{HasModel, Tool, background::RunKind},
     work::{
         kept,
-        lane::Lane,
         subagents::{Running, is_carried, running, taken_over},
         timeline::tool_at,
     },
@@ -26,6 +25,12 @@ pub struct Aside {
 }
 
 impl Aside {
+    /// How long it has run by `now`, where that was measured.
+    pub fn ran(&self, now: i64) -> Option<i64> {
+        let past = self.since.map_or(0, |since| (now - since).max(0));
+        self.elapsed.map(|elapsed| elapsed + past)
+    }
+
     /// A call's, by what it told of itself: its command stays out of sight.
     fn of(tool: &Tool) -> Self {
         let monitor = tool.operation.as_deref() == Some("monitor");

@@ -1,6 +1,5 @@
-//! An image opened large (ViewedImage.svelte): the whole window is its stage, under the controls that
-//! float at the window's foot.
-use super::zoomable::{Zoomable, zoom_bar};
+//! An image opened large (ViewedImage.svelte): the whole window is its stage.
+use super::zoomable::Zoomable;
 use crate::{
     look::HasLook,
     motion::fading,
@@ -27,16 +26,6 @@ pub fn viewed(image: &Entity<Zoomable>, window: &mut Window, cx: &mut App) -> An
         ),
         (false, Some(error)) => Some(failed(image, error, window, cx)),
     };
-    let bar = there.then(|| {
-        div()
-            .absolute()
-            .left_0()
-            .right_0()
-            .bottom(px(16.))
-            .flex()
-            .justify_center()
-            .child(zoom_bar(image, window, cx))
-    });
     div()
         .size_full()
         .relative()
@@ -52,7 +41,6 @@ pub fn viewed(image: &Entity<Zoomable>, window: &mut Window, cx: &mut App) -> An
                 .sized(look.text_sm, &look)
                 .child(words)
         }))
-        .children(bar)
         .into_any_element()
 }
 

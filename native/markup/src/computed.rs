@@ -263,6 +263,8 @@ pub struct Computed {
     pub brightness: f32,
     pub shape: Option<Outline>,
     pub clip: Option<Outline>,
+    /// Its corners are cut out square rather than round.
+    pub notched: bool,
     /// Shown in cells.
     pub cells: Option<Cells>,
     /// How much of what goes around in it is left clear in its middle, as a share of its radius.
@@ -435,6 +437,7 @@ pub fn compute(said: &[&Declaration], around: Option<&Computed>, setting: &Setti
         brightness: 1.,
         shape: None,
         clip: None,
+        notched: false,
         cells: None,
         hollow: 0.,
         cut: None,
@@ -1119,6 +1122,7 @@ impl Computed {
         };
         self.shape = outline(Shape);
         self.clip = outline(ClipPath);
+        self.notched = of(CornerShape).is_some_and(|text| text.trim() == "notch");
         if let Some(mask) = of(Mask) {
             let mut cells = Cells::default();
             for layer in split(&mask, ',') {

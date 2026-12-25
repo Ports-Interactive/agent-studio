@@ -1,6 +1,9 @@
 //! The alerts of runs, which this device shows once each.
 use super::Flows;
-use crate::format::{self, Millis};
+use crate::{
+    format::{self, Millis},
+    settings::{Tells, tells_of},
+};
 use agent_studio_core::workflows::model::{Alert, AlertKind, Summary};
 use gpui_kit::{AppContext as _, Context};
 use serde_json::{Value, json};
@@ -26,7 +29,7 @@ impl Flows {
             let at = format::parse(&alert.at);
             let recent = at.is_some_and(|at| at > self.now(cx) - ALERT_AGE);
             let in_view = cx.active_window().is_some() && self.shows(&summary.id, cx);
-            if !recent || in_view {
+            if !recent || in_view || !tells_of(Tells::Workflows, cx) {
                 continue;
             }
             let body = match alert.kind {

@@ -1,5 +1,5 @@
 //! A dialog that asks for a name, and stays with why where that is refused.
-use super::{cancel, dialog, el, field, go, open_dialog, shut_dialog};
+use super::{cancel, dialog, error, field, go, open_dialog, shut_dialog};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, Focusable as _, IntoElement, Render, SharedString,
     Subscription, Task, Window,
@@ -118,17 +118,13 @@ impl Render for Asking {
             .key("name/yes")
             .disabled(self.busy || self.written(cx).is_empty())
             .press(move |_, window, cx| own.update(cx, |own, cx| own.give(window, cx)));
-        let error = self.error.clone();
         dialog(NAME, self.name.title.clone())
             .size("small")
             .busy(self.busy)
             .first(&self.field.focus_handle(cx))
             .on_close(close)
             .child(field(&self.field, self.name.title.clone()))
-            .children(error.map(|error| {
-                let line = el("p.error").role("alert").says(error.clone());
-                line.child(error)
-            }))
+            .children(self.error.clone().map(error))
             .foot(cancel("Cancel", close))
             .foot(yes)
             .draw(window, cx)

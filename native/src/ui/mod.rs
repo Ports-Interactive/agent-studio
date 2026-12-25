@@ -76,7 +76,7 @@ pub use code::CodeStyles;
 pub use code_lines::{
     Code, CodeLines, Line, Lines, Numbers, Set, code_leading, code_lines, longest, syntax_color,
 };
-pub use color_picker::{ColorPicker, color_picker};
+pub use color_picker::{ColorPicker, color_body, color_picker};
 pub use cover::{Cover, cover};
 pub use cut::{Cut, cut};
 pub use dialog::{
@@ -127,7 +127,6 @@ pub use report::{
     QuietButton, Report, quiet_button, report, report_part, report_room, report_slides,
     report_width,
 };
-pub(crate) use ring::outline_length;
 pub use ring::{Ringed, ringed, shows_focus, stays_out_of_view};
 pub use rows::{Rows, rows};
 pub(crate) use scroll::{bring_into_view, of_text as scrolls_text};

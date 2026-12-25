@@ -2,7 +2,8 @@
 //! to, and a bar of buttons its reader made up of the pieces there are.
 use super::{open_chat, open_find};
 use crate::{
-    comparisons, composer, format,
+    comparisons, composer,
+    customize::{self, Bar},
     frame::{self, At, Fit, keys, to_list, window_keys},
     history,
     kit::{El, Press, el, folder_icon, ib, icon, item, menu, menu_here, typed},
@@ -10,7 +11,7 @@ use crate::{
     model::{HasModel, Row, Start},
     sidebar,
     ui::Drags as _,
-    workflows,
+    workflows, worktrees,
 };
 use gpui_kit::{
     App, AppContext as _, Entity, SharedString, Subscription, Window,
@@ -79,9 +80,11 @@ fn named(kept: bool, cx: &mut App) {
     }
     let workspace = cx.model().workspace.clone();
     workspace.update(cx, |workspace, cx| {
+        // It keeps its place in the lists, and no agent that is naming it takes the name away.
         let change = |raw: &mut serde_json::Map<String, Value>| {
             raw.insert("title".into(), name.clone().into());
-            raw.insert("updatedAt".into(), format::iso(format::now()).into());
+            raw.insert("titleStatus".into(), "generated".into());
+            raw.remove("titleSource");
         };
         workspace.change_chat(&done.chat, change, cx);
     });
@@ -289,19 +292,16 @@ fn drawn(
     };
     // Its runs have branches, times and a side panel of their own.
     let of_all = |name: &&String| runs.is_none() || matches!(name.as_str(), "archive" | "more");
-    let own: Vec<El> = list
-        .iter()
-        .filter(of_all)
-        .filter_map(|name| piece(name, row, window, cx))
-        .collect();
-    let pieces: Vec<El> = runs.into_iter().flatten().chain(own).collect();
-    el("header.head")
-        .key("chat/head")
-        .attr("data-part", "header")
+    let own = list.iter().filter(of_all);
+    let own: Vec<_> = own.map(|name| (name.clone(), piece(name, row, window, cx))).collect();
+    let runs = runs.into_iter().flatten().map(|own| ("run".to_owned(), Some(own)));
+    let bar = customize::bar(Bar::Head, runs.chain(own).collect(), cx);
+    let whole = el("header.head").key("chat/head");
+    customize::part(whole, "header", 0, true)
         .drags_window()
         .children((!tabbed).then(|| to_list(window, cx)).flatten())
         .child(title)
-        .child(el("div.bar").attr("data-bar", "head").children(pieces))
+        .child(bar)
         .children((!tabbed).then(|| window_keys(window)).flatten())
         .on_mouse_down(gpui_kit::MouseButton::Right, move |event, window, cx| {
             let id = id.clone();
@@ -314,18 +314,14 @@ fn drawn(
 }
 
 /// What it belongs to: its branch, the chat that started it, the workflow or the comparison it is of.
-fn chips(row: &Row, cx: &App) -> Vec<El> {
+fn chips(row: &Row, cx: &mut App) -> Vec<El> {
     let chip = |key: &'static str, mark: &str, words: SharedString| {
         el("button.branch-chip")
             .key(key)
             .child(icon(mark, 13.))
             .child(el("span").child(words))
     };
-    let mut chips = Vec::new();
-    if let Some(worktree) = &row.worktree {
-        let own = chip("branch", "folder-git-2", worktree.branch.clone());
-        chips.push(own.title(format!("Worktree, on {}", worktree.branch)));
-    }
+    let mut chips: Vec<El> = worktrees::chip(row, cx).into_iter().collect();
     let run = workflows::run_of(&row.id, cx);
     if let Some(run) = run.filter(|_| !workflows::read_only(&row.id, cx)) {
         let (id, mark) = (run.id.clone(), if run.dynamic { "target" } else { "workflow" });

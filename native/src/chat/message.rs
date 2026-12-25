@@ -1,13 +1,8 @@
 //! A message of the chat as pieces of its column: the day it begins, then what its kind shows
 //! (story/).
 use super::{Of, Piece, days::day_at, story};
-use crate::{
-    format::Millis,
-    look::Tokens,
-    model::{HasModel, Role},
-    ui::account_color,
-};
-use gpui_kit::{App, Hsla};
+use crate::{format::Millis, model::Role};
+use gpui_kit::App;
 
 /// The pieces of the message `of`, which is the chat's at `at`. Its days are named from `today`, and
 /// left out without it.
@@ -29,15 +24,4 @@ pub fn pieces(of: &Of, at: usize, today: Option<Millis>, cx: &mut App) -> Vec<Pi
         },
     }
     column.pieces([at > 0, !of.last])
-}
-
-/// The color of the account `connection` signs in to.
-pub fn color_of(connection: &str, look: &Tokens, cx: &App) -> Hsla {
-    let settings = cx.model().workspace.read(cx).settings();
-    let account = settings.fleet.account_of(connection).map(|it| &it.id);
-    let color = account.and_then(|id| {
-        let mut colors = settings.account_colors.iter();
-        colors.find(|color| color.account_id == *id)
-    });
-    account_color(color.map(|color| color.color.as_ref()), look)
 }

@@ -58,18 +58,20 @@ pub struct Changed {
     folded: Vec<bool>,
 }
 
-/// What each of the lines lies under: a folder under its heading, a chat under its folder, and what
+/// What each of the lines lies under: a folder under its session, a chat under its folder, and what
 /// works for a chat under its row.
 fn over(lines: &[Placed]) -> Vec<Option<usize>> {
     let (mut heading, mut folder, mut row) = (None, None, None);
-    let lines = lines.iter().enumerate();
-    let over = lines.map(|(at, placed)| match &placed.line {
+    let all = lines.iter().enumerate();
+    let over = all.map(|(at, placed)| match &placed.line {
         Line::Pins | Line::Section(_) | Line::Whole(_) | Line::Doing(_) | Line::All => {
             (heading, folder) = (Some(at), None);
             None
         }
         Line::Folder(..) => {
             folder = Some(at);
+            // Only a session holds folders: they stand beneath the pinned chats, not under those.
+            heading = heading.filter(|at: &usize| matches!(lines[*at].line, Line::Section(_)));
             heading
         }
         line if line.is_under() => row,

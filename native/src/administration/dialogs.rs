@@ -4,22 +4,14 @@ use super::{
     Administration, NAME, Step,
     relay::{Change, Role},
 };
-use crate::{
-    look::HasLook,
-    ui::{
-        Button, Choice, CodeStyles, Kind, TextStyles, dialog, dialog_actions, dialog_error,
-        dialog_text, field, hairline, icon, measured, picker, selectable,
-    },
+use crate::kit::{
+    self, Child, Choice, Dialog, El, cancel, dialog, el, field, go, opt, pick, soft, switch,
 };
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Div, Entity, FontWeight,
-    HighlightStyle, IntoElement, ParentElement, Render, SharedString, Styled, StyledText, Window,
+    AppContext as _, ClipboardItem, Context, Entity, Focusable as _, IntoElement, Render,
+    SharedString, Window,
     base::input::{InputEvent, InputState},
-    div,
-    prelude::*,
-    px,
 };
-use std::rc::Rc;
 
 /// The dialog, for as long as the administrator is in it.
 pub(super) struct Dialogs {
@@ -34,27 +26,18 @@ impl Dialogs {
 }
 
 /// A sentence with a name in it that stands out.
-fn naming(before: &str, name: &str, after: &str, cx: &App) -> Div {
-    let bold = HighlightStyle {
-        color: Some(cx.look().text),
-        font_weight: Some(FontWeight(600.)),
-        ..HighlightStyle::default()
-    };
-    let named = before.len()..before.len() + name.len();
-    let text = StyledText::new(format!("{before}{name}{after}")).with_highlights([(named, bold)]);
-    dialog_text(cx).child(text)
-}
-
-/// Fields and what is said of them, one under another.
-fn stack(gap: f32) -> Div {
-    div().flex().flex_col().gap(px(gap))
+fn naming(before: &'static str, name: &SharedString, after: &'static str) -> El {
+    el("p")
+        .child(before)
+        .child(el("b").child(name.clone()))
+        .child(after)
 }
 
 impl Administration {
     fn name_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         let begins = self.begins.take();
         let name = self.name.get_or_insert_with(|| {
-            let name = cx.new(|cx| InputState::new(window, cx));
+            let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
             cx.subscribe(&name, |this, _, event, cx| match event {
                 InputEvent::PressEnter { .. } => this.save(cx),
                 _ => cx.notify(),
@@ -71,196 +54,160 @@ impl Administration {
         name
     }
 
+    /// What a press does with it.
+    fn does(
+        cx: &Context<Self>,
+        act: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> impl Fn(&kit::Press, &mut Window, &mut gpui_kit::App) + 'static {
+        let own = cx.weak_entity();
+        move |_, _, cx| {
+            let _ = own.update(cx, |own, cx| act(own, cx));
+        }
+    }
+
     /// The form of a workspace, new or known.
-    fn form(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (&'static str, Div) {
-        let look = cx.look();
+    fn form(&mut self, shell: Dialog, window: &mut Window, cx: &mut Context<Self>) -> Dialog {
         let creates = self.step == Some(Step::Create);
-        let labelled = |label: &'static str, field: AnyElement| {
-            stack(7.)
-                .min_w(px(0.))
-                .sized(look.text_sm, &look)
-                .weight(500.)
-                .text_color(look.text_secondary)
-                .child(label)
-                .child(field)
-        };
         let name = self.name_field(window, cx);
-        let name = field("administration/name", "Workspace name", &name)
-            .labelled()
-            .into_any_element();
-        let mut form = stack(18.).child(labelled("Workspace name", name));
+        let mut form: Vec<Child> = vec![
+            el("label.f")
+                .child(el("span").child("Name"))
+                .child(field(&name, "Name").key("administration/name"))
+                .into(),
+        ];
         if let Some(workspace) = self.chosen().cloned().filter(|_| !creates) {
             let own = self.selected == self.own();
-            let roles = [Role::Member, Role::Admin];
-            let roles = roles.map(|role| Choice::new(role.id(), role.name()));
-            let choose = cx.processor(|this: &mut Self, id: SharedString, _, cx| {
-                this.role = if id == Role::Admin.id() {
-                    Role::Admin
-                } else {
-                    Role::Member
-                };
+            let roles = [Role::Admin, Role::Member];
+            let roles = roles.map(|role| Choice::new(role, role.name())).into();
+            let choose = cx.processor(|this: &mut Self, role, _, cx| {
+                this.role = role;
                 cx.notify();
             });
-            let role = picker(
-                "administration/role",
-                "Workspace role",
-                Rc::new(roles.into()),
-                self.role.id(),
-            )
-            .field()
-            .disabled(self.busy || !workspace.enabled || own)
-            .on_change(move |id, window, cx| choose(id.clone(), window, cx));
+            let picks = pick("Role", self.role, roles, choose)
+                .off(self.busy || !workspace.enabled || own)
+                .draw();
+            let why = own.then(|| "Make another one administrator first".into());
+            form.push(opt("Role", why, vec![picks.key("administration/role").into()]).into());
             let kept = self.keeps_its_key();
-            let rotate = Button::new("administration/rotate", "Rotate key")
+            let why: Option<SharedString> = kept.then(|| match &*self.selected == super::OWNER {
+                true => "Kept in the server’s own configuration".into(),
+                false => "Hand the administration over first".into(),
+            });
+            let rotate = soft("Make a new one")
+                .key("administration/rotate")
                 .disabled(!self.can_change() || kept)
-                .on_click(cx.listener(|this, _, _, cx| this.go(Step::Rotate, cx)));
-            let disable = Button::new("administration/disable", "Disable workspace")
-                .kind(Kind::Text)
-                .disabled(!self.can_change() || kept || !workspace.enabled)
-                .on_click(cx.listener(|this, _, _, cx| this.go(Step::Disable, cx)));
-            let why = match &*self.selected == super::OWNER {
-                true => "Its key is managed in the server configuration.",
-                false => "Transfer administration first.",
-            };
-            let line = |says: &'static str| dialog_text(cx).w_full().child(says);
-            form = form
-                .child(labelled("Role", role.into_any_element()))
-                .when(own, |this| {
-                    this.child(line(
-                        "To transfer administration, manage another workspace.",
-                    ))
-                })
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(12.))
-                        .pt(px(16.))
-                        .border_t_1()
-                        .border_color(look.border)
-                        .when(kept, |this| this.child(line(why)))
-                        .child(rotate)
-                        .child(disable)
-                        .when(!workspace.enabled, |this| {
-                            this.child(line("Rotate its key to enable it again."))
-                        }),
+                .press(Self::does(cx, |this, cx| this.go(Step::Rotate, cx)));
+            form.push(opt("Key", why, vec![rotate.into()]).into());
+            if !kept {
+                let own = cx.weak_entity();
+                // One that is closed opens with a new key, since its old one is gone.
+                let may = move |may: bool, _: &mut Window, cx: &mut gpui_kit::App| {
+                    let step = if may { Step::Rotate } else { Step::Disable };
+                    let _ = own.update(cx, |this, cx| this.go(step, cx));
+                };
+                let may = switch(
+                    "May sign in",
+                    None,
+                    workspace.enabled,
+                    self.can_change(),
+                    may,
                 );
+                form.push(may.key("administration/may-sign-in").into());
+            }
         }
         let saves = match (self.busy, creates) {
-            (true, _) => "Saving…",
-            (false, true) => "Create workspace",
-            (false, false) => "Save changes",
+            (true, _) => "Saves…",
+            (false, true) => "Create",
+            (false, false) => "Save",
         };
-        let cancel = Button::new("administration/cancel", "Cancel")
-            .disabled(self.busy)
-            .on_click(cx.listener(|this, _, _, cx| this.leave(cx)));
-        let save = Button::new("administration/save", saves)
-            .kind(Kind::Primary)
+        let save = go(saves)
+            .key("administration/save")
             .disabled(!self.can_change() || self.written(cx).is_empty())
-            .on_click(cx.listener(|this, _, _, cx| this.save(cx)));
-        let title = if creates {
-            "Create workspace"
-        } else {
-            "Manage workspace"
-        };
-        let form = form.child(dialog_actions(cx).child(cancel).child(save));
-        (title, form)
+            .press(Self::does(cx, |this, cx| this.save(cx)));
+        let own = cx.weak_entity();
+        let leaves = cancel("Cancel", move |_, cx| {
+            let _ = own.update(cx, |own, cx| own.leave(cx));
+        });
+        let shell = shell.first(&name.focus_handle(cx)).children(form);
+        shell.foot(leaves.disabled(self.busy)).foot(save)
     }
 
     /// The new key, to be copied now or never.
-    fn key(&mut self, cx: &mut Context<Self>) -> Div {
-        let look = cx.look();
+    fn key(&mut self, shell: Dialog, cx: &mut Context<Self>) -> Dialog {
         let Some(issued) = &self.issued else {
-            return div();
+            return shell;
         };
-        let after = " is ready. Copy its key now; it won’t be shown again.";
-        let ready = naming("", &issued.workspace, after, cx);
         let key = issued.key.clone();
         let copied = key.clone();
-        let copy = Button::new("administration/copy", "Copy key")
-            .leading(icon("copy", 15.))
-            .on_click(cx.listener(move |this, _, _, cx| {
+        let own = cx.weak_entity();
+        let copy = soft(if self.copied { "Copied" } else { "Copy" })
+            .key("administration/copy")
+            .press(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()));
-                this.copied = true;
-                cx.notify();
-            }));
-        let done = Button::new("administration/done", "Done")
-            .kind(Kind::Primary)
-            .on_click(cx.listener(|this, _, _, cx| this.leave(cx)));
-        let size = look.code_px(12.);
-        let shown = div()
-            .min_h(size * (1.6 * 3.) + px(16.) + hairline(&look) * 2.)
-            .px(px(11.))
-            .py(px(8.))
-            .border_1()
-            .border_color(look.border_strong)
-            .rounded(look.radius_md)
-            .bg(look.input_bg)
-            .code(size, &look)
-            .leading(1.6)
-            .text_color(look.text)
-            .child(selectable("administration/key", key));
-        stack(16.)
-            .child(ready)
+                let _ = own.update(cx, |own, cx| {
+                    own.copied = true;
+                    cx.notify();
+                });
+            });
+        let done = go("Done")
+            .key("administration/done")
+            .press(Self::does(cx, |this, cx| this.leave(cx)));
+        shell
+            .child(el("p").child("It is shown this once. Whoever has it can open the workspace."))
             .child(
-                stack(7.)
-                    .sized(look.text_sm, &look)
-                    .weight(500.)
-                    .text_color(look.text_secondary)
-                    .child("New workspace key")
-                    .child(measured("administration/key/box", shown)),
+                el("code.key")
+                    .key("administration/key")
+                    .says(key.clone())
+                    .child(key),
             )
-            .when(self.copied, |this| {
-                this.child(dialog_text(cx).child("Key copied."))
-            })
-            .child(dialog_actions(cx).child(copy).child(done))
+            .foot(copy)
+            .foot(done)
     }
 
     /// What is asked before a change that cannot be taken back alone.
-    fn confirms(&mut self, step: Step, cx: &mut Context<Self>) -> (&'static str, Div) {
+    fn confirms(&mut self, step: Step, shell: Dialog, cx: &mut Context<Self>) -> Dialog {
         let name = self.chosen().map(|workspace| workspace.name.clone());
         let name = name.unwrap_or_default();
-        let (title, does, asks) = match step {
+        let (does, asks) = match step {
             Step::Transfer => {
                 let name = self.written(cx);
-                let after = "? Your current workspace will become a member.";
-                let asks = naming("Transfer administration to ", &name, after, cx);
-                ("Transfer administration", "Transfer administration", asks)
+                (
+                    "Hand it over",
+                    naming(
+                        "",
+                        &name,
+                        " administers from then on. This workspace becomes a member.",
+                    ),
+                )
             }
             Step::Rotate => {
-                let after = "? Its devices must pair again.";
-                let asks = naming("Replace the key for ", &name, after, cx);
-                ("Rotate workspace key", "Rotate key", asks)
+                let after = " get a new key? Its devices sign in again with it.";
+                ("Make a new key", naming("Should ", &name, after))
             }
             _ => {
-                let after = "? Its devices disconnect; saved chats and settings are kept.";
-                let asks = naming("Disable access to ", &name, after, cx);
-                ("Disable workspace", "Disable workspace", asks)
+                let after = "? Its devices disconnect. Its chats and settings stay.";
+                ("Close it", naming("Close ", &name, after))
             }
         };
-        let back = Button::new("administration/back", "Back")
-            .disabled(self.busy)
-            .on_click(cx.listener(|this, _, _, cx| this.go(Step::Manage, cx)));
-        let confirm = Button::new(
-            "administration/confirm",
-            if self.busy { "Saving…" } else { does },
-        )
-        .kind(Kind::Primary)
-        .disabled(!self.can_change())
-        .on_click(cx.listener(move |this, _, _, cx| {
-            let id = this.selected.clone();
-            match step {
-                Step::Transfer => this.save(cx),
-                Step::Rotate if !this.keeps_its_key() => this.change(Change::Rotate(id), cx),
-                Step::Disable if !this.keeps_its_key() => this.change(Change::Disable(id), cx),
-                _ => {}
-            }
-        }));
-        let asks = stack(16.).child(asks);
-        (
-            title,
-            asks.child(dialog_actions(cx).child(back).child(confirm)),
-        )
+        let confirm = go(if self.busy { "Saves…" } else { does })
+            .class_if(step == Step::Disable, "danger")
+            .key("administration/confirm")
+            .disabled(!self.can_change())
+            .press(Self::does(cx, move |this, cx| {
+                let id = this.selected.clone();
+                match step {
+                    Step::Transfer => this.save(cx),
+                    Step::Rotate if !this.keeps_its_key() => this.change(Change::Rotate(id), cx),
+                    Step::Disable if !this.keeps_its_key() => this.change(Change::Disable(id), cx),
+                    _ => {}
+                }
+            }));
+        let own = cx.weak_entity();
+        let back = cancel("Back", move |_, cx| {
+            let _ = own.update(cx, |own, cx| own.go(Step::Manage, cx));
+        });
+        let back = back.key("administration/back").disabled(self.busy);
+        shell.child(asks).foot(back).foot(confirm)
     }
 }
 
@@ -268,23 +215,47 @@ impl Render for Dialogs {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.of.update(cx, |this, cx| {
             let step = this.step.unwrap_or(Step::Create);
-            let (title, content) = match step {
-                Step::Create | Step::Manage => this.form(window, cx),
-                Step::Key => ("Workspace key", this.key(cx)),
-                step => this.confirms(step, cx),
+            let name = this
+                .chosen()
+                .map(|own| own.name.clone())
+                .unwrap_or_default();
+            let title: SharedString = match step {
+                Step::Create => "New workspace".into(),
+                Step::Manage => name,
+                Step::Key => {
+                    let issued = this.issued.as_ref().map(|own| own.workspace.clone());
+                    format!("Key of {}", issued.unwrap_or_default()).into()
+                }
+                Step::Transfer => "Hand the administration over?".into(),
+                Step::Rotate => "Make a new key?".into(),
+                Step::Disable => format!("Close {name}?").into(),
             };
-            let close = cx.processor(move |this: &mut Administration, _: (), _, cx| match step {
-                Step::Transfer | Step::Rotate | Step::Disable => this.go(Step::Manage, cx),
-                _ => this.leave(cx),
-            });
-            let error = this.error.clone();
-            let warned = this.warned(cx);
-            dialog(NAME, title)
+            let own = cx.weak_entity();
+            let close = move |_: &mut Window, cx: &mut gpui_kit::App| {
+                let _ = own.update(cx, |this, cx| match step {
+                    Step::Transfer | Step::Rotate | Step::Disable => this.go(Step::Manage, cx),
+                    _ => this.leave(cx),
+                });
+            };
+            let shell = dialog(NAME, title)
+                .size("small")
                 .busy(this.busy)
-                .on_close(move |window, cx| close((), window, cx))
-                .children(error.map(|error| dialog_error(error, cx)))
-                .children(warned.map(|warned| div().mb(px(16.)).child(warned)))
-                .child(content)
+                .on_close(close);
+            let shell = match step {
+                Step::Create | Step::Manage => this.form(shell, window, cx),
+                Step::Key => this.key(shell, cx),
+                step => this.confirms(step, shell, cx),
+            };
+            let error = this.error.clone().map(|error| {
+                el("p.error")
+                    .key(SharedString::from(format!("alert: {error}")))
+                    .role("alert")
+                    .child(error)
+            });
+            shell
+                .children(error)
+                .children(this.warned(cx))
+                .draw(window, cx)
         })
     }
 }

@@ -1,86 +1,42 @@
-//! What the dialogs of this page share: a form's rows, a field under its name, and the work a form
-//! waits for (`dialog :global(form)` and its labels in ConnectionDialog.svelte).
-use crate::{
-    look::HasLook,
-    model::HasModel,
-    ui::{TextStyles, field},
-};
+//! What the dialogs of the accounts and the computers share: a field under its name, and the work a form
+//! waits for.
+use crate::kit::{self, El, el, field};
 use gpui_kit::{
-    App, AppContext as _, Context, Div, ElementId, Entity, IntoElement, ParentElement, Render,
-    SharedString, Styled, Window,
+    App, AppContext as _, Context, Entity, Render, SharedString, Window,
     base::input::{InputEvent, InputState},
-    div,
-    prelude::*,
-    px,
 };
 
-/// The name the dialogs of this page open under: one takes the place of another.
-const DIALOG: &str = "connections";
-
-/// Opens `dialog` over the window, in place of the one that is open.
-pub fn open_dialog<V: Render>(dialog: Entity<V>, cx: &mut App) {
-    let nav = cx.model().nav.clone();
-    nav.update(cx, |nav, cx| nav.open(DIALOG, dialog, cx));
+/// Opens `dialog` over the window under the name `id`.
+pub fn open_dialog<V: Render>(
+    id: &'static str,
+    dialog: Entity<V>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    kit::open_dialog(id, dialog, window, cx);
 }
 
-pub fn close_dialog(cx: &mut App) {
-    let nav = cx.model().nav.clone();
-    nav.update(cx, |nav, cx| nav.close(DIALOG, cx));
-}
-
-/// The rows of a form.
-pub fn form() -> Div {
-    div().flex().flex_col().gap(px(18.))
-}
-
-/// A control under its name.
-pub fn labelled(name: impl IntoElement, control: impl IntoElement, cx: &App) -> Div {
-    let look = cx.look();
-    div()
-        .flex()
-        .flex_col()
-        .min_w(px(0.))
-        .gap(px(7.))
-        .sized(look.text_sm, &look)
-        .weight(500.)
-        .text_color(look.text_secondary)
-        .child(name)
-        .child(control)
-}
-
-/// A field under its name, which puts the keyboard in it when pressed, as a page's label does.
-/// Assistive technology calls it `said`.
-pub fn text_row(
-    id: impl Into<ElementId>,
-    name: &'static str,
-    said: &'static str,
-    state: &Entity<InputState>,
-    disabled: bool,
-    cx: &App,
-) -> Div {
-    let id = id.into();
-    let pressed = state.clone();
-    let name = div()
-        .id((id.clone(), "name"))
-        .on_click(move |_, window, cx| {
-            if !disabled {
-                pressed.update(cx, |field, cx| field.focus(window, cx));
-            }
-        })
-        .child(name);
-    let field = field(id, said, state).labelled().disabled(disabled);
-    labelled(name, field, cx)
+/// A field under its name.
+pub fn named(name: &'static str, key: &'static str, state: &Entity<InputState>) -> El {
+    el("label.f")
+        .child(el("span").child(name))
+        .child(field(state, name).key(key))
 }
 
 /// A field that holds `text`, whose Enter does what the form's main button does.
 pub fn text_state<F: 'static>(
     text: impl Into<SharedString>,
+    hint: impl Into<SharedString>,
     submit: fn(&mut F, &mut Window, &mut Context<F>),
     window: &mut Window,
     cx: &mut Context<F>,
 ) -> Entity<InputState> {
-    let text = text.into();
-    let field = cx.new(|cx| InputState::new(window, cx).default_value(text));
+    let (text, hint) = (text.into(), hint.into());
+    let field = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(hint)
+            .default_value(text)
+    });
     cx.subscribe_in(
         &field,
         window,
@@ -92,6 +48,14 @@ pub fn text_state<F: 'static>(
     )
     .detach();
     field
+}
+
+/// What went wrong, in a line of a dialog.
+pub fn trouble(error: &SharedString) -> El {
+    el("p.error")
+        .key(SharedString::from(format!("alert: {error}")))
+        .role("alert")
+        .child(error.clone())
 }
 
 /// Names one after another as English lists them, `Intl.ListFormat('en')`.

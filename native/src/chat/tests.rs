@@ -517,11 +517,6 @@ impl Shown<'_> {
             (settings, folder.unwrap_or_default())
         })
     }
-
-    fn notice(&mut self) -> Option<SharedString> {
-        let model = self.model();
-        model.nav.read_with(self.cx, |nav, _| nav.notice().cloned())
-    }
 }
 
 /// The card of a chat an agent started opens it, and its line over the toolbar leads back.

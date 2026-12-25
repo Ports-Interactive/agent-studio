@@ -132,7 +132,13 @@ fn draw(
             let folded = is_folded(&own, cx);
             let begins = scope == Scope::Active;
             let heading = headings::folder(&folder, folded, &of, None, begins, cx);
-            let heading = heading.draw(&key, &held, headings::folds(own));
+            // The click that ends a drag folds nothing.
+            let (fold, dragged) = (headings::folds(own), list.clone());
+            let heading = heading.draw(&key, &held, move |folded, cx| {
+                if !dragged.read(cx).was_dragged() {
+                    fold(folded, cx);
+                }
+            });
             let heading = match begins {
                 true => headings::moves(heading, &key, list),
                 false => heading,

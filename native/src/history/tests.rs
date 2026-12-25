@@ -1,6 +1,7 @@
 //! Rewinding a chat, copying it and taking back its files, over a staged app.
 use super::{fork, is_busy, rewind, undo_files, undo_rewind};
 use crate::{
+    look,
     model::{HasModel, Model, Place, staged::Staged},
     testing::{click, keys, place, settle, stage_over},
 };
@@ -45,7 +46,10 @@ fn staged(messages: Vec<Value>, cx: &mut TestAppContext) -> Staged {
             "messages": messages,
         }],
     });
-    let staged = cx.update(|cx| Model::stage(workspace, 0, cx));
+    let staged = cx.update(|cx| {
+        look::init(&Default::default(), None, cx);
+        Model::stage(workspace, 0, cx)
+    });
     staged.answers("release_conversation", |_| Ok(Value::Null));
     cx.run_until_parked();
     go(Place::Chat(CHAT.into()), cx);
@@ -158,8 +162,7 @@ fn the_command_asks_which_of_your_messages_it_is(cx: &mut TestAppContext) {
     settle(cx);
     cx.update(|_, cx| rewind(&chat(), None, cx));
     settle(cx);
-    click("rewind/message", cx);
-    click("rewind/message/options/u1", cx);
+    click("rewind/to/u1", cx);
     click("rewind/confirm", cx);
     assert!(ids(&staged.chat(CHAT).unwrap()["messages"]).is_empty());
     cx.update(|_, cx| {
@@ -176,7 +179,7 @@ fn a_rewind_that_cannot_be_saved_leaves_the_chat_and_says_why(cx: &mut TestAppCo
     settle(cx);
     staged.answers("read_saved_chats", |_| Err("The disk is full.".into()));
     click("rewind/confirm", cx);
-    assert!(place("dialog-error", cx).is_some() || place("rewind", cx).is_some());
+    assert!(place("rewind", cx).is_some(), "it says why");
     assert!(staged.asked("release_conversation").is_empty());
     keys("escape", cx);
     assert!(place("rewind", cx).is_none());

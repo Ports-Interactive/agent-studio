@@ -17,7 +17,6 @@ use super::{
 use crate::{
     model::{Chat, HasModel},
     text::{Artifacts, Ends, Found, Hit, Passing, Sought},
-    window::with_ctrl,
     work,
 };
 use gpui_kit::{
@@ -33,7 +32,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-actions!(chat, [Find, FindNext, FindPrevious]);
+actions!(chat, [FindNext, FindPrevious]);
 
 /// How long the text of messages is taken at a time, and how long the window has to itself between.
 const AT_A_TIME: Duration = Duration::from_millis(2);
@@ -48,17 +47,16 @@ struct Bound;
 
 impl Global for Bound {}
 
-/// The keys of it, which work whatever the window has the keyboard on, a web page too.
+/// The keys that go from one place to the next, which work whatever the window has the keyboard on, a web
+/// page too. The one that opens it is the window's (`frame::keys`).
 pub fn bind_keys(cx: &mut App) {
     if cx.has_global::<Bound>() {
         return;
     }
     cx.set_global(Bound);
-    cx.on_action(|_: &Find, cx| ask(Ask::Open, cx));
     cx.on_action(|_: &FindNext, cx| ask(Ask::Go(Way::On), cx));
     cx.on_action(|_: &FindPrevious, cx| ask(Ask::Go(Way::Back), cx));
     cx.bind_keys([
-        KeyBinding::new(with_ctrl!("f"), Find, None),
         KeyBinding::new("f3", FindNext, None),
         KeyBinding::new("shift-f3", FindPrevious, None),
     ]);

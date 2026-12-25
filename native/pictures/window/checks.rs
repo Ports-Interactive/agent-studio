@@ -6,7 +6,7 @@ use crate::{
     window::Stage,
 };
 use agent_studio_native::{
-    look::{self, HasLook, Mode, appearance::Preference},
+    look::{self, HasLook, Mode},
     web::{Content, Phase, Source, WebPage},
 };
 use anyhow::{Result, ensure};
@@ -67,31 +67,28 @@ async fn the_frame_follows_the_look(
 ) -> Result<()> {
     let stage = Stage::open("colors", [400., 300.], scale, cx).await?;
     let system = cx.update(|cx| {
-        look::set("mode", Preference::System.text(), cx);
+        look::set("mode", "system", cx);
         cx.window_appearance() == WindowAppearance::Dark
     });
     for (preference, dark) in [
-        (Preference::Light, false),
-        (Preference::Dark, true),
-        (Preference::System, system),
-        (Preference::Light, false),
+        ("light", false),
+        ("dark", true),
+        ("system", system),
+        ("light", false),
     ] {
-        cx.update(|cx| look::set("mode", preference.text(), cx));
+        cx.update(|cx| look::set("mode", preference, cx));
         stage.rest(400, cx).await;
         let is_dark = stage.is_framed_dark()?;
-        ensure!(
-            is_dark == dark,
-            "under {preference:?} it is dark: {is_dark}"
-        );
+        ensure!(is_dark == dark, "under {preference} it is dark: {is_dark}");
         let mode = cx.update(|cx| cx.look().mode);
-        ensure!((mode == Mode::Dark) == dark, "{preference:?} is {mode:?}");
+        ensure!((mode == Mode::Dark) == dark, "{preference} is {mode:?}");
     }
     let another = Stage::open("colors", [400., 300.], scale, cx).await?;
     ensure!(!another.is_framed_dark()?, "a new window is dark");
     say("ok - the frame of a window follows the look, and the system under System");
     another.close(cx).await;
     stage.close(cx).await;
-    cx.update(|cx| look::set("mode", Preference::Dark.text(), cx));
+    cx.update(|cx| look::set("mode", "dark", cx));
     Ok(())
 }
 

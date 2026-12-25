@@ -34,7 +34,7 @@ impl Composer {
             "time" => frame::show_in_panel(Tab::Work, Some(At::new("time")), cx),
             "usage" => frame::go_usage("limits", cx),
             "costs" => frame::go_usage("costs", cx),
-            "connections" => go(Place::Connections, cx),
+            "connections" => frame::go_setting("accounts", cx),
             "settings" => go(Place::Settings, cx),
             "screens" => sidebar::show_screens(cx),
             "rewind" => {

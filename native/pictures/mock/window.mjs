@@ -14,6 +14,8 @@ import process from 'node:process';
 const here = fileURLToPath(new URL('.', import.meta.url));
 const world = JSON.parse(readFileSync(join(here, '../workspaces/world.json'), 'utf8'));
 const chat = (name) => world.names[name];
+const account = (name, provider) => world.fleet.accounts.find((own) => own.name === name && own.provider === provider).id;
+const computer = (name) => world.fleet.computers.find((own) => own.name === name).id;
 /** A workflow or a run of one, opened as its row opens it once the store is read. */
 const flow = (name) => `workflow:${world.names.flows[name]}`;
 const screen = (title) => ['click', `screen:${world.screens.list.find((own) => own.title === title).id}`];
@@ -25,6 +27,10 @@ const comparison = {
   id: 'compared', createdAt: compared[0].createdAt, at: compared[0].createdAt, isolation: 'worktree', location: compared[0].location, picked: compared[0].id,
   runs: compared.map((one, at) => ({ conversationId: one.id, branch: `compare/${at + 1}` })),
 };
+/** What the replies of the chat pictured most wrote and started. */
+const replies = world.conversations.find((one) => one.id === chat('tide')).messages.filter((one) => one.role === 'assistant');
+const wrote = replies.find((one) => one.artifacts?.length);
+const helper = (name) => replies.flatMap((one) => one.blocks).flatMap((block) => block.tool?.agents ?? []).find((agent) => agent.name === name)?.id;
 const waits = (id, text) => ({ id, conversationId: chat('tide'), text, from: '', at: world.now });
 /** The pictures one sent, as the app keeps each by its hash. */
 const pictured = (names) =>
@@ -76,11 +82,63 @@ const PLACES = {
   runs: [compared[0].id],
   queue: [chat('tide'), ['click', 'message'], ['type', 'Take the wind of the station']],
   images: [null, ['click', 'plus'], ['click', 'menu/Images']],
+  looks: [chat('tide'), ['customize', '']],
+  colors: [chat('tide'), ['customize', ''], ['click', 'tab/Colors']],
+  letters: [chat('tide'), ['customize', ''], ['click', 'tab/Letters']],
+  shape: [chat('tide'), ['customize', ''], ['click', 'tab/Shape']],
+  behavior: [chat('tide'), ['customize', 'do']],
+  messages: [chat('tide'), ['customize', 'messages']],
+  sidebar: [chat('tide'), ['customize', 'sidebar']],
+  box: [chat('tide'), ['customize', 'composer']],
+  pick: [chat('tide'), ['customize', ''], ['click', 'customize/pick'], ['hover', 'message']],
+  arrange: [chat('tide'), ['customize', 'composer'], ['click', 'tray/attach'], ['click', 'tray/templates'], ['away']],
+  heads: [chat('tide'), ['customize', 'header']],
+  own: [chat('tide'), ['customize', ''], ['click', 'tab/Colors'], ['click', 'theme/nord'], ['click', 'accent/Orange'], ['away'], ['wheel', 'customize/body', 40]],
+  color: [chat('tide'), ['customize', ''], ['click', 'tab/Colors'], ['click', 'color/accent']],
+  keys: [chat('tide'), ['customize', 'do'], ['wheel', 'customize/body', 60]],
   now: ['now'],
   usage: ['usage'],
-  settings: ['settings'],
+  costs: ['usage/costs'],
+  time: ['usage/time'],
+  computer: ['usage/computer'],
+  settings: ['settings/accounts'],
+  agents: ['settings/agents'],
+  looks: ['settings/look'],
+  alerts: ['settings/alerts'],
+  machine: ['settings/computer'],
+  data: ['settings/data'],
+  about: ['settings/about'],
+  account: ['settings/accounts', ['click', 'account/' + account('harbor.keeper.dev', 'claude')]],
+  signed: ['settings/accounts', ['click', `cell/${account('harbor.keeper.dev', 'claude')}/${computer('Desktop')}`]],
+  signin: ['settings/accounts', ['click', `cell/${account('Northwind', 'claude')}/${computer('Desktop')}`]],
+  addaccount: ['settings/accounts', ['click', 'add-account']],
+  addcomputer: ['settings/accounts', ['click', 'add-computer']],
+  pair: ['settings/data', ['click', 'leave'], ['click', 'sure/yes'], ['click', 'set-up-sync']],
+  leave: ['settings/data', ['click', 'leave']],
+  import: ['settings/data', ['click', 'import']],
+  space: ['settings/data', ['click', 'administration/space 1/manage']],
+  limits: ['usage/limits', ['click', 'limits/' + account('harbor.keeper.dev', 'claude')]],
+  record: ['usage/computer', ['click', 'record/0']],
   palette: [chat('tide'), ['key', 'Ctrl+K']],
   menu: [chat('tide'), ['click', 'head/more']],
+  ended: [chat('forecast')],
+  changes: [chat('tide'), ['click', 'tab/Changes']],
+  results: [chat('tide'), ['click', 'tab/Results']],
+  details: [chat('tide'), ['click', 'tab/Details']],
+  pr: [chat('tide'), ['click', 'pull/209']],
+  map: [chat('tide'), ['click', 'tab/Changes'], ['click', 'changes/map']],
+  'tile-time': [chat('tide'), ['click', 'tile/time']],
+  'tile-context': [chat('tide'), ['click', 'tile/context']],
+  'tile-limits': [chat('tide'), ['click', 'tile/limits']],
+  agent: [chat('tide'), ['click', `crew/agent:${replies.at(-1).id}:${helper('Gaps in the wind')}`]],
+  crew: [chat('tide'), ['wheel', 'tile/time', 20], ['click', 'crew/more'], ['wheel', 'crew/more', -20]],
+  page: [chat('tide'), ['click', 'tab/Results'], ['click', `made/made/${wrote.id}/notes`]],
+  source: [chat('tide'), ['click', 'tab/Results'], ['click', `made/made/${wrote.id}/notes`], ['click', 'tab/Source']],
+  viewer: [chat('tide'), ['click', 'tab/Results'], ['click', `made/${replies[0].id}/${replies[0].laterSentFiles[0].id}/0`]],
+  table: [chat('tide'), ['click', 'tab/Results'], ['click', `made/${wrote.id}/${wrote.laterSentFiles[1].id}/0`]],
+  file: [chat('tide'), ['click', 'tab/Changes'], ['click', 'file/src/lib/TideChart.svelte/whole']],
+  servers: [chat('tide'), ['click', 'tab/Details'], ['click', 'reads/Servers']],
+  skills: [chat('tide'), ['click', 'tab/Details'], ['click', 'reads/Skills']],
 };
 const [out, places = 'chat', look, size = '1294x860'] = process.argv.slice(2);
 const looks = JSON.parse(readFileSync(join(here, 'looks.json'), 'utf8'));

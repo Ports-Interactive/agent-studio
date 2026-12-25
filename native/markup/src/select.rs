@@ -288,7 +288,9 @@ impl Reader {
         let inside = inside.unwrap_or_default();
         match name {
             "is" | "where" | "matches" | "-webkit-any" => {
-                let list = self.list(inside);
+                // What a rule draws beside an element is none of what `:is()` takes.
+                let mut list = self.list(inside);
+                list.retain(|one| one.beside.is_none());
                 if name != "where" {
                     *weight += heaviest(&list);
                 }

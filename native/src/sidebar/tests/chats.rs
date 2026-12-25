@@ -31,32 +31,35 @@ fn a_row_moves_its_chat_to_history_and_leaves_the_open_one(cx: &mut TestAppConte
     // Its agent's process closes with it.
     let closed = staged.asked("release_conversation");
     assert_eq!(closed[0]["conversationId"], "second");
-    click("tab-history", cx);
+    click("list/history", cx);
     assert_eq!(rows(cx), ["second"]);
-    assert!(
-        !has("chat:second/archive", cx),
-        "one in History has nowhere to go"
-    );
+    assert!(!has("chat:second/archive", cx), "it is there");
+    // It is brought back the same way.
+    point_at("chat:second", cx);
+    click("chat:second/back", cx);
+    assert_eq!(rows(cx), [""; 0]);
+    click("list/chats", cx);
+    assert_eq!(rows(cx), ["second", "first", "third"]);
 }
 
 #[gpui_kit::test]
 fn the_keyboard_goes_on_to_the_row_in_the_place_of_one_that_left(cx: &mut TestAppContext) {
     let (_, cx) = three(cx);
-    click("tab-active", cx);
-    // The list itself, the computer with its button, the folder with its, and the rows.
+    click("list/chats", cx);
+    // The list itself, the folder with its button, and the rows.
     tab_to("chat:second", cx);
     keys("tab", cx);
     assert_eq!(focused(cx).as_deref(), Some("chat:second/archive"));
     keys("enter", cx);
     assert_eq!(rows(cx), ["first", "third"]);
     assert_eq!(focused(cx).as_deref(), Some("chat:third"));
-    // The last one leaves the keyboard to the one above it, and then to the tab.
+    // The last one leaves the keyboard to the one above it, and then to the tab of the list.
     keys("tab enter", cx);
     assert_eq!(focused(cx).as_deref(), Some("chat:first"));
     keys("tab enter", cx);
     assert_eq!(rows(cx), [""; 0]);
-    assert_eq!(focused(cx).as_deref(), Some("tab-active"));
-    assert_eq!(shown(cx), None, "the open chat gave way to a new one");
+    assert_eq!(focused(cx).as_deref(), Some("list/chats"));
+    assert_eq!(place_of(cx), Place::Now, "no chat is left to show");
 }
 
 #[gpui_kit::test]
@@ -71,34 +74,54 @@ fn an_open_chat_gives_way_to_the_next_in_its_folder(cx: &mut TestAppContext) {
     point_at("chat:older", cx);
     click("chat:older/archive", cx);
     assert_eq!(shown(cx).as_deref(), Some("newer"));
-    // The folder's last leaves a new chat in it.
+    // The folder's last gives way to the first there is, and is back where it was at a press.
     point_at("chat:newer", cx);
     click("chat:newer/archive", cx);
-    assert_eq!(shown(cx), None);
-    let location = cx.update(|_, cx| cx.model().next.read(cx).location(cx));
-    assert_eq!(location.unwrap().path, STUDIO);
+    assert_eq!(shown(cx).as_deref(), Some("tools"));
     assert_eq!(rows(cx), ["tools"]);
+    undo(cx);
+    assert_eq!(shown(cx).as_deref(), Some("newer"));
+    assert_eq!(rows(cx), ["newer", "tools"]);
 }
 
 #[gpui_kit::test]
-fn while_searching_the_next_match_opens_first(cx: &mut TestAppContext) {
+fn what_shows_after_a_chat_is_put_away_is_its_reader_s_to_say(cx: &mut TestAppContext) {
+    let (_, cx) = three(cx);
+    let ways = [("new", Place::NewChat), ("now", Place::Now)];
+    for (way, to) in ways {
+        cx.update(|_, cx| look::set("do.away", way, cx));
+        cx.update(|_, cx| go(Place::Chat("first".into()), cx));
+        settle(cx);
+        point_at("chat:first", cx);
+        click("chat:first/archive", cx);
+        assert_eq!(place_of(cx), to, "{way}");
+        if to == Place::NewChat {
+            let location = cx.update(|_, cx| cx.model().next.read(cx).location(cx));
+            assert_eq!(location.unwrap().path, STUDIO, "in its folder");
+        }
+        undo(cx);
+        assert_eq!(rows(cx), ["first", "second", "third"]);
+        assert_eq!(shown(cx).as_deref(), Some("first"));
+    }
+    // One that does not show leaves the window where it is.
+    point_at("chat:third", cx);
+    click("chat:third/archive", cx);
+    assert_eq!(shown(cx).as_deref(), Some("first"));
+}
+
+#[gpui_kit::test]
+fn what_is_looked_for_in_history_says_nothing_of_the_next_chat(cx: &mut TestAppContext) {
     let chats = vec![
         chat("list", "Deploy checklist", "14:00", json!({})),
         chat("other", "Unrelated", "13:00", json!({})),
         chat("notes", "Deploy notes", "12:00", json!({})),
+        chat("old", "Deploy again", "11:00", json!({ "archived": true })),
     ];
     let (_, cx) = open(workspace(chats, json!({})), "list", cx);
-    click("search", cx);
-    cx.simulate_input("deploy");
+    seek("deploy", cx);
+    assert_eq!(rows(cx), ["old"]);
+    cx.update(|_, cx| super::super::archive(&"list".into(), cx));
     settle(cx);
-    let archive = |id: &'static str, cx: &mut VisualTestContext| {
-        cx.update(|_, cx| super::super::archive(&id.into(), cx));
-        settle(cx);
-    };
-    archive("list", cx);
-    assert_eq!(shown(cx).as_deref(), Some("notes"));
-    // The only match left falls back to the next chat outside the search.
-    archive("notes", cx);
     assert_eq!(shown(cx).as_deref(), Some("other"));
 }
 
@@ -122,22 +145,29 @@ fn a_running_chat_stays_in_active(cx: &mut TestAppContext) {
 fn a_chat_snoozed_from_its_menu_waits_in_history(cx: &mut TestAppContext) {
     let (staged, cx) = three(cx);
     ask_menu("chat:second", cx);
-    assert_eq!(read("chat-menu/snooze", cx).unwrap()["role"], "MenuItem");
-    click("chat-menu/snooze", cx);
-    assert!(!has("chat-menu", cx));
+    assert_eq!(read("menu/Snooze", cx).unwrap()["role"], "MenuItem");
+    click("menu/Snooze", cx);
+    assert!(!has("menu", cx));
     assert_eq!(shown(cx).as_deref(), Some("first"));
     assert_eq!(rows(cx), ["first", "third"]);
     assert_eq!(saved(&staged, "snoozes"), ["second"]);
     let snooze = staged.settings()["snoozes"][0].clone();
     assert_eq!(snooze["lastMessageId"], "second-said");
     assert_eq!(snooze["at"], NOW);
-    // Nothing waits atop Active in this session; its row in History says what it is.
+    // It is taken back as one moved there is.
+    undo(cx);
+    assert_eq!(rows(cx), ["first", "second", "third"]);
+    assert_eq!(saved(&staged, "snoozes"), [""; 0]);
+    ask_menu("chat:second", cx);
+    click("menu/Snooze", cx);
+    // Nothing is back in this session; its row in History says what it is.
     assert_eq!(of_kind("card:", cx), [""; 0]);
-    click("tab-history", cx);
+    click("list/history", cx);
     assert_eq!(label("chat:second", cx), "Second chat, snoozed");
-    // The same item ends it, and the keyboard stays on the row.
-    click("chat:second", cx);
-    keys("shift-f10 down enter", cx);
+    // Another entry of the same menu ends it, and the keyboard stays on the row.
+    tab_to("chat:second", cx);
+    keys("shift-f10", cx);
+    choose("Do not snooze", cx);
     assert_eq!(saved(&staged, "snoozes"), [""; 0]);
     assert_eq!(label("chat:second", cx), "Second chat");
     assert_eq!(focused(cx).as_deref(), Some("chat:second"));
@@ -168,24 +198,16 @@ fn due(cx: &mut TestAppContext) -> (Staged, &mut VisualTestContext) {
 fn a_snoozed_chat_waits_atop_active_once_the_app_started_again(cx: &mut TestAppContext) {
     let (staged, cx) = due(cx);
     let shown_first = lines(cx);
-    assert_eq!(
-        shown_first[..4],
-        ["title:Snoozed", "card:one", "card:two", "card:three"]
-    );
-    assert_eq!(label("card:one/open", cx), "Open");
+    assert_eq!(shown_first[..3], ["card:one", "card:two", "card:three"]);
+    assert_eq!(label("card:one/open", cx), "First snoozed, snoozed until now");
     assert_eq!(label("card:one/again", cx), "Snooze again");
-    assert_eq!(label("card:one/close", cx), "Close");
+    assert_eq!(label("card:one/close", cx), "Leave it in History");
     // It opens where it is: its card stays, marked as the open chat's, and so does the tab.
     click("card:one/open", cx);
     assert_eq!(shown(cx).as_deref(), Some("one"));
     assert_eq!(of_kind("card:", cx).len(), 3);
     assert_eq!(kept(cx, |lists| lists.scope().id()), "active");
-    // A search keeps the cards it matches.
-    click("search", cx);
-    cx.simulate_input("second");
-    settle(cx);
-    assert_eq!(of_kind("card:", cx), ["two"]);
-    click("clear-search", cx);
+    point_at("card:two", cx);
     click("card:two/again", cx);
     assert_eq!(of_kind("card:", cx), ["one", "three"]);
     let snoozes = staged.settings()["snoozes"].as_array().cloned().unwrap();
@@ -198,7 +220,7 @@ fn a_snoozed_chat_waits_atop_active_once_the_app_started_again(cx: &mut TestAppC
 #[gpui_kit::test]
 fn cards_keep_the_keyboard_as_each_is_handled(cx: &mut TestAppContext) {
     let (staged, cx) = due(cx);
-    click("tab-active", cx);
+    click("list/chats", cx);
     tab_to("card:one/close", cx);
     keys("enter", cx);
     assert_eq!(focused(cx).as_deref(), Some("card:two/open"));
@@ -224,8 +246,9 @@ fn a_chat_let_go_of_by_its_limit_goes_on_or_is_dismissed(cx: &mut TestAppContext
     };
     let chats = vec![limited("one", "Translate"), limited("two", "Summarize")];
     let (staged, cx) = open(workspace(chats, json!({})), "", cx);
-    assert_eq!(lines(cx), ["title:Reset", "card:one", "card:two"]);
-    click("tab-active", cx);
+    assert_eq!(lines(cx), ["card:one", "card:two"]);
+    assert_eq!(label("card:one/open", cx), "Translate, its limit has reset");
+    click("list/chats", cx);
     tab_to("card:two/dismiss", cx);
     keys("enter", cx);
     assert_eq!(of_kind("card:", cx), ["one"]);
@@ -246,26 +269,26 @@ fn a_chat_let_go_of_by_its_limit_goes_on_or_is_dismissed(cx: &mut TestAppContext
 fn a_pinned_chat_leads_its_tab_and_keeps_the_keyboard(cx: &mut TestAppContext) {
     let (staged, cx) = three(cx);
     ask_menu("chat:third", cx);
-    click("chat-menu/pin", cx);
-    assert_eq!(lines(cx)[..2], ["title:Pinned", "chat:third"]);
+    click("menu/Pin", cx);
+    assert_eq!(lines(cx)[..2], ["pins", "chat:third"]);
     assert_eq!(rows(cx), ["third", "first", "second"]);
     assert_eq!(saved(&staged, "pins"), ["third"]);
-    assert_eq!(label("tab-active", cx), "Active 3");
     // The one pinned last leads, and the keyboard follows its row there and back.
-    click("chat:second", cx);
-    let choose = |cx: &mut VisualTestContext| keys("shift-f10 down down enter", cx);
-    choose(cx);
+    tab_to("chat:second", cx);
+    keys("shift-f10", cx);
+    choose("Pin", cx);
     assert_eq!(rows(cx), ["second", "third", "first"]);
     assert_eq!(focused(cx).as_deref(), Some("chat:second"));
-    choose(cx);
+    keys("shift-f10", cx);
+    choose("Unpin", cx);
     assert_eq!(rows(cx), ["third", "first", "second"]);
     assert_eq!(focused(cx).as_deref(), Some("chat:second"));
     // One moved to History stays pinned there.
     point_at("chat:third", cx);
     click("chat:third/archive", cx);
     assert_eq!(rows(cx), ["first", "second"]);
-    click("tab-history", cx);
-    assert_eq!(lines(cx), ["title:Pinned", "chat:third"]);
+    click("list/history", cx);
+    assert_eq!(lines(cx), ["pins", "chat:third"]);
 }
 
 #[gpui_kit::test]
@@ -284,7 +307,7 @@ fn a_chat_is_deleted_once_it_is_confirmed(cx: &mut TestAppContext) {
         })
     });
     ask_menu("chat:busy", cx);
-    click("chat-menu/delete", cx);
+    click("menu/Delete", cx);
     assert!(has("delete-chat", cx));
     // Cancel has the keyboard, so that a key pressed by chance keeps the chat.
     keys("enter", cx);
@@ -301,7 +324,7 @@ fn a_chat_is_deleted_once_it_is_confirmed(cx: &mut TestAppContext) {
         Ok(Value::Null)
     });
     ask_menu("chat:busy", cx);
-    click("chat-menu/delete", cx);
+    click("menu/Delete", cx);
     click("delete-confirm", cx);
     assert!(!has("delete-chat", cx));
     assert_eq!(rows(cx), ["open"]);
@@ -319,6 +342,31 @@ fn a_chat_is_deleted_once_it_is_confirmed(cx: &mut TestAppContext) {
         "remove",
         "its worktree goes with it: {ops:?}"
     );
+}
+
+#[gpui_kit::test]
+fn a_chat_is_deleted_without_a_question_where_its_reader_wants_none(cx: &mut TestAppContext) {
+    let worktree =
+        json!({ "worktree": { "id": "w", "folder": STUDIO, "branch": "agent-studio/x" } });
+    let chats = vec![
+        chat("mine", "Rework it", "14:30", worktree),
+        chat("open", "Open chat", "13:00", json!({})),
+        chat("other", "Another", "12:00", json!({})),
+    ];
+    let (staged, cx) = open(workspace(chats, json!({})), "open", cx);
+    let held = json!({ "files": 2, "commits": 0, "kept": true });
+    staged.answers("manage_repository", move |_| Ok(held.clone()));
+    cx.update(|_, cx| look::set("do.ask", false, cx));
+    ask_menu("chat:open", cx);
+    click("menu/Delete", cx);
+    assert!(!has("delete-chat", cx));
+    assert!(staged.chat("open").is_none());
+    assert_eq!(shown(cx).as_deref(), Some("other"), "the next of its folder shows");
+    // What a worktree holds would be lost: that is asked all the same.
+    ask_menu("chat:mine", cx);
+    click("menu/Delete", cx);
+    assert!(has("delete-chat", cx));
+    assert!(staged.chat("mine").is_some());
 }
 
 #[gpui_kit::test]
@@ -347,7 +395,7 @@ fn a_chat_whose_deletion_cannot_be_saved_stays_as_it_was(cx: &mut TestAppContext
     };
     staged.answers("change_workspace", |_| Err("The disk is full.".into()));
     ask_menu("chat:mine", cx);
-    click("chat-menu/delete", cx);
+    click("menu/Delete", cx);
     click("delete-confirm", cx);
     assert!(has("delete-chat", cx), "it says why");
     let mut left = rows(cx);
@@ -399,7 +447,7 @@ fn a_message_brings_a_chat_back_to_active(cx: &mut TestAppContext) {
     assert_eq!(rows(cx), ["away", "other"]);
     assert_eq!(kept(cx, |lists| lists.scope().id()), "active");
     // Used again, it is snoozed no more.
-    assert_eq!(label("chat:away", cx), "Release notes");
+    assert_eq!(label("chat:away", cx), "Release notes, working");
     assert_eq!(staged.chat("away").unwrap()["archived"], false);
 }
 
@@ -438,7 +486,7 @@ fn a_reply_that_takes_its_time_to_stop_is_waited_for(cx: &mut TestAppContext) {
     ];
     let (staged, cx) = open(workspace(chats, json!({})), "open", cx);
     ask_menu("chat:busy", cx);
-    click("chat-menu/delete", cx);
+    click("menu/Delete", cx);
     click("delete-confirm", cx);
     // The app gives an agent's process 20 seconds.
     for _ in 0..180 {
@@ -461,14 +509,11 @@ fn a_comparison_is_deleted_whole(cx: &mut TestAppContext) {
         Err("It is in use.".into())
     });
     ask_menu("chat:a", cx);
-    click("chat-menu/delete", cx);
+    click("menu/Delete", cx);
     click("delete-confirm", cx);
     assert_eq!(rows(cx), ["c"]);
-    assert_eq!(
-        shown(cx),
-        None,
-        "the run that was read gave way to a new chat"
-    );
+    let next = Some("c".into());
+    assert_eq!(shown(cx), next, "the run that was read gave way to the next chat");
     assert!(staged.chat("b").is_none());
     assert_eq!(staged.settings()["comparisons"], json!([]));
     assert_eq!(staged.asked("remove_comparison_worktrees").len(), 1);
@@ -494,7 +539,7 @@ fn chats_that_go_along_with_a_workflow_leave_what_nobody_saw(cx: &mut TestAppCon
     cx.update(|_, cx| super::super::delete_chats(&["worker".into()], cx));
     settle(cx);
     assert_eq!(rows(cx), ["other"]);
-    assert_eq!(shown(cx), None);
+    assert_eq!(shown(cx), Some("other".into()));
     // Its worktree goes only where it holds nothing.
     let asked = staged.asked("manage_repository");
     let mut requests = asked.iter().map(|asked| &asked["request"]);
@@ -521,16 +566,17 @@ fn a_draft_is_discarded_by_its_button_or_from_its_menu(cx: &mut TestAppContext) 
     settle(cx);
     assert_eq!(of_kind("draft:", cx), ["a", "b"]);
     assert_eq!(label("draft:a", cx), "Unsent draft: Water the plants");
-    assert_eq!(label("tab-active", cx), "Active 3", "a draft is no chat");
+    assert_eq!(rows(cx).len(), 3, "a draft is no chat");
     click("draft:b", cx);
     assert_eq!(shown(cx), None);
+    assert_eq!(of_kind("draft:", cx), ["a", "b"], "it stays as it is opened");
     assert_eq!(read("draft:b", cx).unwrap()["selected"], true);
     // Its button discards it at once, and its menu asks first.
     point_at("draft:a", cx);
     click("draft:a/archive", cx);
     assert_eq!(of_kind("draft:", cx), ["b"]);
     ask_menu("draft:b", cx);
-    click("chat-menu/discard", cx);
+    click("menu/Discard draft", cx);
     assert!(has("delete-chat", cx));
     click("delete-confirm", cx);
     assert_eq!(of_kind("draft:", cx), [""; 0]);

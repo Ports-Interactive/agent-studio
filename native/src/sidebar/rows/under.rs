@@ -5,6 +5,7 @@ use super::{
     peeked, print_of, runs, used,
 };
 use crate::{
+    customize,
     kit::{El, el, icon},
     look::HasLook,
     model::{HasModel, Row, WorkingAgent},
@@ -14,10 +15,9 @@ use crate::{
 };
 use gpui_kit::{App, FocusHandle, SharedString, StatefulInteractiveElement as _};
 
-fn sub(current: bool) -> El {
-    el("div.row.sub")
-        .attr("data-part", "row")
-        .class_if(current, "on")
+fn sub(id: &str, current: bool) -> El {
+    let own = el("div.row.sub").class_if(current, "on");
+    customize::part(own, "row", customize::of(id), current)
 }
 
 /// A sub-agent at work for a chat's running reply, by the reply that runs it and its own id.
@@ -30,7 +30,7 @@ pub(in crate::sidebar) fn agent(
 ) -> El {
     let model = cx.model().clone();
     let workspace = model.workspace.read(cx);
-    let now = model.clock.read(cx).now();
+    let now = cx.now();
     let found: Option<(Row, WorkingAgent, SharedString)> = workspace.row(chat).and_then(|row| {
         let board = of.shown.board.borrow();
         let voice = board.compared.voice(row, |id| workspace.row(id), now);
@@ -39,7 +39,7 @@ pub(in crate::sidebar) fn agent(
         Some((row.clone(), agent.clone(), voice.id.clone()))
     });
     let Some((row, agent, of_chat)) = found else {
-        return sub(false);
+        return sub(id, false);
     };
     let own = cx.own();
     let beside = Beside::Subagent {
@@ -61,6 +61,7 @@ pub(in crate::sidebar) fn agent(
         .key(SharedString::from(format!("agent:{chat}:{message}:{id}")))
         .says(agent.name.clone())
         .aria_description(says)
+        .aria_selected(current)
         .child(mark)
         .child(named(agent.name.clone(), None))
         .child(el("span.end").children(time).child(el("i.light.work")))
@@ -68,7 +69,7 @@ pub(in crate::sidebar) fn agent(
             actions::open(&of_chat, cx);
             panels::open(&of_chat, beside.clone(), cx);
         });
-    sub(current).child(face)
+    sub(id, current).child(face)
 }
 
 /// A chat under another: one its agent started, or one of a run it works for.
@@ -80,7 +81,7 @@ fn chat_under(
     cx: &mut App,
 ) -> El {
     let Some(row) = cx.model().workspace.read(cx).row(id).cloned() else {
-        return sub(false);
+        return sub(id, false);
     };
     let own = cx.own();
     let light = lights::of(id, cx);
@@ -99,6 +100,7 @@ fn chat_under(
         .key(SharedString::from(format!("{kind}:{id}")))
         .says(says)
         .aria_description(used.label.clone())
+        .aria_selected(current)
         .child(print_of(&used, 15., own.row.account))
         .child(named(row.title.clone(), None))
         .child(el("span.end").children(time).children(light.draw()))
@@ -118,7 +120,7 @@ fn chat_under(
             actions::archive(&own, cx);
         })
     });
-    let whole = sub(current).child(face).children(away);
+    let whole = sub(id, current).child(face).children(away);
     let whole = match kind {
         "started" => answers(whole, Of::Started(id.clone()), of),
         _ => whole,
@@ -167,5 +169,5 @@ pub(in crate::sidebar) fn waiting_run(
         .child(named(run.title.clone(), None))
         .child(el("span.end").children(time).children(light.draw()))
         .press(move |_, _, cx| open_run(&opened, cx));
-    sub(workflows::shows(&run.id, cx)).child(face)
+    sub(&run.id, workflows::shows(&run.id, cx)).child(face)
 }

@@ -95,7 +95,7 @@ fn drawn(
                     (shown, extra)
                 }
             };
-            let title = format!("{name} · {detail}");
+            let title = format!("{name}, {detail}");
             let name = name_of(&id);
             let caption = caption(
                 part(&id, "caption"),

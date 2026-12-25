@@ -3,18 +3,18 @@
 //! moves it among the others.
 use super::{Fit, window_keys};
 use crate::{
-    composer, frame,
-    kit::{Child, El, el, ib, icon, item, menu_here, print},
+    composer, customize, frame,
+    kit::{Child, El, el, ib, icon, item, menu_here, print, standing},
     look::{self, HasLook, arranged::SideKind},
     model::{HasModel, Place, Start, Tab},
-    screens, sidebar,
-    ui::Drags as _,
+    panel, screens, sidebar,
+    ui::{Drags as _, made_of},
     workflows,
 };
 use gpui_kit::{
-    App, Bounds, Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Render, ScrollHandle, SharedString, Styled as _, Window,
-    canvas, px,
+    App, Bounds, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, ScrollHandle, SharedString,
+    StyleRefinement, Styled as _, Window, canvas, px,
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -66,6 +66,7 @@ fn shows(place: &Place, cx: &mut App) -> Shows {
                 .unwrap_or("Screen".into()),
             end: screens::works(id, cx).then(|| el("i.light.work").into()),
         },
+        Place::Result { chat, id } => plain(&panel::result_name(chat, id, cx), "app-window"),
         Place::NewChat => {
             let next = cx.model().next.read(cx);
             let title = next.scratch().filter(|draft| draft.filled).map(|draft| draft.title.clone());
@@ -74,7 +75,6 @@ fn shows(place: &Place, cx: &mut App) -> Shows {
         Place::Now => plain("Now", "inbox"),
         Place::Usage => plain("Usage", "chart-column"),
         Place::Settings => plain("Settings", "settings"),
-        Place::Connections => plain("Accounts", "plug"),
     }
 }
 
@@ -157,8 +157,9 @@ impl TopTabs {
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |tabs, event: &MouseDownEvent, _, _| {
+                cx.listener(move |tabs, event: &MouseDownEvent, _, cx| {
                     tabs.held = Some((id, event.position.x, false));
+                    cx.notify();
                 }),
             )
             .on_mouse_down(MouseButton::Middle, |_, window, cx| {
@@ -305,6 +306,19 @@ pub fn to_list(window: &Window, cx: &App) -> Option<El> {
     })
 }
 
+impl TopTabs {
+    /// The bar they stand in, in which they are drawn again only as something of them changes.
+    pub fn bar(own: &Entity<Self>, window: &Window, cx: &App) -> El {
+        let fills = StyleRefinement::default().flex().flex_1().h_full().min_w(px(0.));
+        let fit = Fit::of(window);
+        let of = (standing(cx), fit.wide.to_bits(), fit.high.to_bits(), window.is_maximized());
+        let of = made_of(of);
+        customize::part(el("div.toptabs").key("tabs"), "tabs", 0, true)
+            .drags_window()
+            .put(own.clone().cached_while(fills, of))
+    }
+}
+
 impl Render for TopTabs {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::ui::draws("tabs");
@@ -329,10 +343,7 @@ impl Render for TopTabs {
                 composer::new_chat_in_tab(Start::default(), cx);
             });
         let own = el("div.tt").role("tablist").says("Open").scrolls(&self.scroll);
-        el("div.toptabs")
-            .key("tabs")
-            .attr("data-part", "tabs")
-            .drags_window()
+        el("div.toptabs-in")
             .children(to_list(window, cx))
             .child(own.children(drawn).child(new))
             .child(el("span.gap"))

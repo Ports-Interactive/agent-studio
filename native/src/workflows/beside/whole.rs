@@ -102,7 +102,7 @@ fn start_row(node: &Node, editor: &Entity<Editor>, cx: &App) -> El {
     let schedules = times::schedules_of(&config);
     let is_clock = kind == TriggerKind::Schedule;
     let on = !is_clock || schedules.iter().any(|schedule| schedule.enabled);
-    let at = cx.model().clock.read(cx).now();
+    let at = cx.now();
     let next = (is_clock && on).then(|| {
         let next = times::next_times(&schedules, times::hours_of(&config).as_ref(), at, 1);
         match next.first() {

@@ -51,8 +51,6 @@ macro_rules! with_ctrl {
     };
 }
 
-pub(crate) use with_ctrl;
-
 /// How large the window opens and how small it may be, as 1.x's (src-tauri/tauri.conf.json).
 const SIZE: (f32, f32) = (1380., 900.);
 const SMALLEST: (f32, f32) = (840., 640.);
@@ -161,7 +159,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(with_ctrl!("="), ZoomIn, None),
         KeyBinding::new(with_ctrl!("+"), ZoomIn, None),
         KeyBinding::new(with_ctrl!("-"), ZoomOut, None),
-        KeyBinding::new(with_ctrl!("0"), ZoomReset, None),
+        // Its key without Shift leads to Now, and Windows tells of what Shift makes of it.
+        KeyBinding::new(with_ctrl!("shift-0"), ZoomReset, None),
+        KeyBinding::new(with_ctrl!(")"), ZoomReset, None),
     ]);
 }
 

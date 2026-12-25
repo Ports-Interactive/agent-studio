@@ -393,11 +393,13 @@ fn write_content(path: &Path, content: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+/// Takes back what the reply `run` edited, or with `commit` off tells which files it would. The chat works
+/// in one of the places `scopes` names, or did before it moved to a worktree of it.
 pub fn apply(
     data: &Path,
     conversation: &str,
     run: &str,
-    scope: &crate::providers::sessions::Fingerprint,
+    scopes: &[crate::providers::sessions::Fingerprint],
     commit: bool,
 ) -> Result<Preview, String> {
     uuid::Uuid::parse_str(conversation).map_err(|_| "Invalid conversation id")?;
@@ -405,7 +407,8 @@ pub fn apply(
     let path = data.join("undo").join(format!("{run}.json"));
     let bytes = read(&path)?.ok_or("No complete Undo checkpoint is available on this computer for that response. Older responses, private files, shell edits, and incomplete diffs cannot be undone here.")?;
     let mut record: Record = serde_json::from_str(&bytes).map_err(|_| "Invalid Undo checkpoint")?;
-    if record.conversation != conversation || record.run != run || !scope.matches(&record.scope) {
+    let here = scopes.iter().any(|scope| scope.matches(&record.scope));
+    if record.conversation != conversation || record.run != run || !here {
         return Err("Undo checkpoint belongs to a different conversation or computer".into());
     }
     if record.files.is_empty() {
@@ -534,7 +537,7 @@ mod tests {
                 patch("b.txt", "before", "after"),
             ],
         );
-        let preview = apply(dir.path(), &conversation, &run, &place("project"), false).unwrap();
+        let preview = apply(dir.path(), &conversation, &run, &[place("project")], false).unwrap();
         assert_eq!(preview.files.len(), 2);
         assert_eq!(
             std::fs::read_to_string(project.join("a.txt")).unwrap(),
@@ -542,7 +545,7 @@ mod tests {
         );
         std::fs::write(project.join("b.txt"), "user edit\n").unwrap();
         assert!(
-            apply(dir.path(), &conversation, &run, &place("project"), true)
+            apply(dir.path(), &conversation, &run, &[place("project")], true)
                 .unwrap_err()
                 .contains("changed")
         );
@@ -551,17 +554,17 @@ mod tests {
             "after\n"
         );
         std::fs::write(project.join("b.txt"), "after\n").unwrap();
-        assert!(apply(dir.path(), &conversation, &run, &place("other"), true).is_err());
+        assert!(apply(dir.path(), &conversation, &run, &[place("other")], true).is_err());
         assert!(apply(
             dir.path(),
             &uuid::Uuid::new_v4().to_string(),
             &run,
-            &place("project"),
+            &[place("project")],
             true
         )
         .is_err());
         assert!(
-            apply(dir.path(), &conversation, &run, &place("project"), true)
+            apply(dir.path(), &conversation, &run, &[place("project")], true)
                 .unwrap()
                 .undone
         );
@@ -571,7 +574,7 @@ mod tests {
         );
         std::fs::write(project.join("a.txt"), "later user work").unwrap();
         assert!(
-            apply(dir.path(), &conversation, &run, &place("project"), true)
+            apply(dir.path(), &conversation, &run, &[place("project")], true)
                 .unwrap()
                 .undone
         );
@@ -625,7 +628,7 @@ mod tests {
                 patch("renamed.txt", "middle", "final"),
             ],
         );
-        apply(dir.path(), &conversation, &run, &place("project"), true).unwrap();
+        apply(dir.path(), &conversation, &run, &[place("project")], true).unwrap();
         assert!(!project.join("new.txt").exists());
         assert!(!project.join("renamed.txt").exists());
         assert_eq!(
@@ -674,7 +677,7 @@ mod tests {
             patches.push(patch(&format!("f{index}.txt"), "before", "after"));
         }
         record(dir.path(), &conversation, &run, patches);
-        let preview = apply(dir.path(), &conversation, &run, &place("project"), true).unwrap();
+        let preview = apply(dir.path(), &conversation, &run, &[place("project")], true).unwrap();
         assert_eq!(preview.files.len(), 41);
         assert_eq!(
             std::fs::read_to_string(project.join("large.txt")).unwrap(),
@@ -703,7 +706,7 @@ mod tests {
         save(&path, &r).unwrap();
         std::fs::write(project.join("a.txt"), "before\n").unwrap();
         assert!(
-            apply(dir.path(), &conversation, &run, &place("project"), true)
+            apply(dir.path(), &conversation, &run, &[place("project")], true)
                 .unwrap()
                 .undone
         );

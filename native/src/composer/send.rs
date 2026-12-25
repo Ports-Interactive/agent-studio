@@ -567,6 +567,22 @@ pub fn continue_after_limit(chat: &SharedString, cx: &mut App) {
     }
 }
 
+/// Sends `text` for a button beside the chat, whose composer keeps what it holds: behind the reply that
+/// runs, where one does.
+pub fn say(chat: &SharedString, text: &str, cx: &mut App) {
+    let row = cx.model().workspace.read(cx).row(chat);
+    let runs = row.is_some_and(|row| row.running().is_some());
+    let post = Post::of(text);
+    match runs {
+        false => send_alone(chat, post, cx),
+        true => {
+            if let Err(why) = queue(chat, post, cx) {
+                tell(why, cx);
+            }
+        }
+    }
+}
+
 /// Implements the plan the chat's latest reply proposed, in Build mode from this message on.
 pub fn implement_plan(chat: &SharedString, cx: &mut App) {
     let workspace = cx.model().workspace.clone();

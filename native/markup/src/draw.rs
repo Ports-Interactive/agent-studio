@@ -1009,3 +1009,42 @@ pub(crate) fn sized(drawing: &Drawing, style: &mut gpui_kit::StyleRefinement) {
         style.aspect_ratio = Some(wide / high);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        el,
+        motion::tests::{passes, window},
+        svg,
+    };
+    use gpui_kit::TestAppContext;
+    use std::{cell::RefCell, rc::Rc};
+
+    /// The same picture in the same size is one mask, in whatever color and wherever it stands: one that
+    /// is rasterized for each place would flicker in as that comes into view.
+    #[gpui_kit::test]
+    fn a_picture_is_the_same_wherever_it_stands(cx: &mut TestAppContext) {
+        const RING: &str = r#"<svg viewBox="0 0 8 8" fill="none" stroke="currentColor"><path d="M1 1h6v6h-6z"/></svg>"#;
+        let names = Rc::new(RefCell::new(Vec::new()));
+        let cx = window(
+            || {
+                let ring = |color: &str| el("p").style(format!("color: {color}")).child(svg(RING));
+                let faint = el("p").style("stroke-width: 3").child(svg(RING));
+                el("div").child(ring("#ff0000")).child(el("div").child(ring("#00ff00"))).child(faint)
+            },
+            cx,
+        );
+        passes(cx, 0);
+        cx.update(|_, cx| {
+            let page = cx.global::<crate::Page>();
+            let drawn = page.drawn.by.borrow();
+            let shown = drawn.values();
+            names.borrow_mut().extend(shown.map(|shown| shown.name.clone()));
+        });
+        let mut names = names.take();
+        assert_eq!(names.len(), 3);
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), 2, "{names:?}");
+    }
+}

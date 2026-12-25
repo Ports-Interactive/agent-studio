@@ -55,6 +55,11 @@ struct Opened<'a> {
 
 fn open(chats: Vec<Value>, cx: &mut TestAppContext) -> Opened<'_> {
     let status = json!({ "installed": true, "auth": "ready" });
+    let runs = chats.iter().filter(|chat| chat["messages"][1]["status"] == "running");
+    let live = runs.map(|chat| {
+        json!({ "runId": chat["messages"][1]["runId"], "conversationId": chat["id"] })
+    });
+    let live: Vec<Value> = live.collect();
     let workspace = json!({
         "installation": { "id": "win", "computerId": "pc", "name": "Desktop", "platform": "windows" },
         "fleet": {
@@ -73,6 +78,7 @@ fn open(chats: Vec<Value>, cx: &mut TestAppContext) -> Opened<'_> {
             "lastProvider": "claude",
             "recentLocations": [{ "computerId": "pc", "environmentId": "win", "path": STUDIO }],
         },
+        "answers": { "live_runs": live },
         "conversations": chats,
         "accounts": { "statuses": { "c1": status } },
     });
@@ -98,7 +104,10 @@ fn open(chats: Vec<Value>, cx: &mut TestAppContext) -> Opened<'_> {
             kit::el("p").key("start").child(preparing.status).children(stop)
         });
         let note = kit::el("div.start-note").children(starts(cx));
-        let whole = kit::page(cx).child(note).children(said);
+        let row = cx.model().nav.read(cx).chat().cloned();
+        let row = row.and_then(|id| cx.model().workspace.read(cx).row(&id).cloned());
+        let head = kit::el("header").children(row.and_then(|row| chip(&row, cx)));
+        let whole = kit::page(cx).child(head).child(note).children(said);
         let whole = whole.child(kit::soft("After").key("after").press(|_, _, _| {}));
         over.into_iter().fold(whole, |whole, over| whole.put(over)).into_any_element()
     });
@@ -585,4 +594,65 @@ fn a_mention_s_file_is_the_worktree_s() {
     };
     let moved = moved_mentions(&[mention], STUDIO, r"C:\data\read-1a2b3c");
     assert_eq!(moved[0].path, r"C:\data\read-1a2b3c\src\other.ts");
+}
+
+#[gpui_kit::test]
+fn a_chat_s_branch_stands_in_its_head_and_is_changed_there(cx: &mut TestAppContext) {
+    let chats = vec![
+        chat("one", STUDIO, None, false),
+        chat("busy", STUDIO, None, true),
+        chat("tree", r"C:\data\tree", Some("tree"), false),
+    ];
+    let mut app = open(chats, cx);
+    let shows = |id: &str, app: &mut Opened| {
+        let place = Place::Chat(id.to_owned().into());
+        app.cx.update(|_, cx| {
+            let nav = cx.model().nav.clone();
+            nav.update(cx, |nav, cx| nav.go(place, cx));
+        });
+        settle(app.cx);
+    };
+    let on = |branch: &str| {
+        let mut on = repository();
+        on["current"] = branch.into();
+        json!({ "branches": on })
+    };
+    // The repository's main branch says nothing of itself. The folder is looked at once.
+    let before = app.calls("branches").len();
+    shows("one", &mut app);
+    assert!(!app.shows("branch"));
+    assert_eq!(app.calls("branches").len(), before + 1);
+    settle(app.cx);
+    assert_eq!(app.calls("branches").len(), before + 1);
+    // Another does, once a reply that put the folder on it ended.
+    answers(&app.staged, on("develop"));
+    app.staged.ends("busy-run", "complete");
+    shows("busy", &mut app);
+    assert!(app.shows("branch"));
+    // It can go on in a worktree of its own, which its next message works in.
+    app.click("branch");
+    app.click("menu/Move to a worktree");
+    let made = &app.calls("create")[0];
+    assert_eq!((&made["id"], &made["path"], &made["name"]), (&json!("busy"), &json!(STUDIO), &json!("chat-busy")));
+    let moved = app.staged.chat("busy").unwrap();
+    assert_eq!(moved["location"]["path"], r"C:\data\chat-busy-1a2b3c");
+    assert_eq!(moved["worktree"]["folder"], STUDIO);
+    assert_eq!(moved["worktree"]["branch"], "agent-studio/chat-busy-1a2b3c");
+    app.click("branch");
+    assert!(!app.shows("menu/Move to a worktree"), "it is in one");
+    app.click("menu/main");
+    assert!(app.shows("switch-branch"), "every chat of the folder is told of first");
+    answers(&app.staged, on("main"));
+    app.click("switch");
+    assert_eq!(app.calls("switch")[0]["branch"], "main");
+    assert!(!app.shows("branch"));
+    // A worktree always says so, and another branch can be begun in it.
+    shows("tree", &mut app);
+    app.click("branch");
+    app.cx.simulate_input("night colors");
+    settle(app.cx);
+    answers(&app.staged, on("night-colors"));
+    app.click("menu/New branch “night colors”");
+    let begun = &app.calls("branch")[0];
+    assert_eq!((&begun["path"], &begun["name"]), (&json!(r"C:\data\tree"), &json!("night-colors")));
 }

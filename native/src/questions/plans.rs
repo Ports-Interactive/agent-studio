@@ -6,7 +6,10 @@ use crate::{
     chat::Of,
     composer,
     kit::{El, el, go, icon, soft},
-    model::{PlanApproval, ProposedPlan, Question, QuestionAnswer, QuestionValues},
+    model::{
+        HasModel, Place, PlanApproval, ProposedPlan, Question, QuestionAnswer, QuestionValues,
+    },
+    sidebar,
     text::{Artifacts, Said, markdown},
 };
 use gpui_kit::{App, Context, Entity, SharedString, Window};
@@ -208,7 +211,7 @@ pub fn approval(
             decision.update(cx, |decision, cx| decision.send(&asker, &id, value, None, cx));
         })
     };
-    let changes = decision.clone();
+    let (changes, chat) = (decision.clone(), asker.chat.clone());
     let other = match enters {
         true => decides(soft("Decline"), "decline", DECLINE),
         // The message box takes what should change.
@@ -217,7 +220,7 @@ pub fn approval(
             .disabled(busy)
             .press(move |_, _, cx| {
                 changes.update(cx, |decision, cx| decision.change(true, cx));
-                composer::focus(cx);
+                write_to(&chat, cx);
             }),
         false => decides(soft("Keep planning"), "decline", DECLINE),
     };
@@ -232,6 +235,14 @@ pub fn approval(
         .child(el("div.acts").child(decides(yes, "approve", APPROVE)).child(other))
 }
 
+/// Has the message box of `chat` take what should change, wherever that was asked for: Now is no chat.
+fn write_to(chat: &SharedString, cx: &mut App) {
+    if *cx.model().nav.read(cx).place() != Place::Chat(chat.clone()) {
+        sidebar::open(chat, cx);
+    }
+    composer::focus(cx);
+}
+
 /// A plan the reply `of` proposes, as far as it is written, with what implements it where it `asks`.
 pub fn proposed(of: &Of, plan: &ProposedPlan, running: bool, asks: bool) -> El {
     let key = super::name("proposal", &of.key(&plan.id));
@@ -241,13 +252,13 @@ pub fn proposed(of: &Of, plan: &ProposedPlan, running: bool, asks: bool) -> El {
         _ => Some("The plan was not completed."),
     };
     let short = plan.truncated.then_some("Only part of this plan was kept.");
-    let chat = of.chat_id.clone();
+    let (chat, written) = (of.chat_id.clone(), of.chat_id.clone());
     let acts = asks.then(|| {
         let yes = go("Approve").key(super::name("implement", &of.message));
         let change = soft("Change it").key(format!("{key}/change"));
         el("div.acts")
             .child(yes.press(move |_, _: &mut Window, cx| composer::implement_plan(&chat, cx)))
-            .child(change.press(|_, _, cx| composer::focus(cx)))
+            .child(change.press(move |_, _, cx| write_to(&written, cx)))
     });
     el("div.ask")
         .key(key.clone())

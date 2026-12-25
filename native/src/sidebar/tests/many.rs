@@ -35,8 +35,7 @@ fn many(cx: &mut TestAppContext) -> (Staged, &mut VisualTestContext) {
 #[gpui_kit::test]
 fn only_the_lines_near_the_screen_are_drawn(cx: &mut TestAppContext) {
     let (staged, cx) = many(cx);
-    click("tab-history", cx);
-    assert_eq!(label("tab-history", cx), "History 2960");
+    click("list/history", cx);
     let drawn = rows(cx).len();
     assert!((10..60).contains(&drawn), "{drawn} rows are drawn");
     // A reply that streams works no group out again.
@@ -111,7 +110,7 @@ fn how_long_it_takes(cx: &mut TestAppContext) {
     }
     let each = looked.as_secs_f64() * 1000. / 20.;
     println!("what waits, finished and alerts: {each:.2} ms");
-    for tab in ["tab-active", "tab-history"] {
+    for tab in ["list/chats", "list/history"] {
         click(tab, cx);
         time(&format!("a frame of the whole window, {tab}"), 50, || {
             cx.update(|window, cx| {

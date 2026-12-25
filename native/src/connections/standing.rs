@@ -106,12 +106,29 @@ impl<'a> Standing<'a> {
     pub fn computers(&self) -> Vec<ComputerView> {
         let own = self.own_computer();
         let mut computers = self.fleet.computer_views();
+        // This one with its distributions, then the others.
         computers.sort_by(|a, b| {
-            let is_own = |view: &ComputerView| Some(&view.id) == own;
+            let stands = |view: &ComputerView| match own {
+                Some(own) if view.id == *own => 0,
+                Some(own) if view.computer_id == *own => 1,
+                _ => 2,
+            };
             let names = || format::by_name(&a.name, &b.name);
-            is_own(b).cmp(&is_own(a)).then_with(names)
+            stands(a).cmp(&stands(b)).then_with(names)
         });
         computers
+    }
+
+    /// What stands for the computer `view`: a server, as Linux is, or a computer of a desk.
+    pub fn icon(&self, view: &ComputerView) -> &'static str {
+        let linux = view
+            .environments
+            .iter()
+            .any(|place| place.platform == "linux");
+        match view.wsl || linux || self.is_server(view) {
+            true => "server",
+            false => "laptop",
+        }
     }
 
     pub fn computer(&self, id: &str) -> Option<ComputerView> {
@@ -342,7 +359,7 @@ impl<'a> Standing<'a> {
             (other.id.clone(), name)
         });
         let own = [
-            (COMPUTER.into(), "This computer’s CLI context".into()),
+            (COMPUTER.into(), "This computer’s context".into()),
             (ALONE.into(), "This account only".into()),
         ];
         own.into_iter().chain(named).collect()

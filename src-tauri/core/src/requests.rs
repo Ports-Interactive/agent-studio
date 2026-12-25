@@ -433,8 +433,14 @@ async fn undo(
         app.state::<pool::Pool>().release(chat).await;
     }
     let preview = profiles::scope(profile, async {
-        let scope = providers::sessions::location_scope(provider, location.as_ref())?;
-        undo::apply(&root, chat, run, &scope, commit)
+        let at = location.as_ref();
+        let mut scopes = vec![providers::sessions::location_scope(provider, at)?];
+        // What it edited before it moved to a worktree is in the folder that was made from.
+        let before = at.and_then(|at| crate::worktrees::chats::made_from(&root, at));
+        if let Some(before) = before {
+            scopes.push(providers::sessions::location_scope(provider, Some(&before))?);
+        }
+        undo::apply(&root, chat, run, &scopes, commit)
     })
     .await?;
     if preview.undone {

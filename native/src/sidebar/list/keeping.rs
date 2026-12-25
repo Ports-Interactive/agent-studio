@@ -20,7 +20,6 @@ use crate::{
         state::{Mode, Scope, lists},
         watch::watch,
     },
-    ui::marks_move,
 };
 use gpui_kit::{
     App, Context, Hitbox, HitboxBehavior, IntoElement, MouseExitEvent, MouseMoveEvent, Pixels,
@@ -431,7 +430,7 @@ impl List {
             }
         };
         let model = cx.model().clone();
-        let now = model.clock.read(cx).now();
+        let now = cx.now();
         let watch = watch(cx).read(cx);
         let workspace = model.workspace.read(cx);
         let lists = known.read(cx);
@@ -469,7 +468,6 @@ impl List {
             flow: Rc::new(layout.lines),
             flow_height: layout.height,
             keys: Rc::new(keys),
-            folds: Rc::new(layout.folds),
             scope,
             board: board.clone(),
             lines: Rc::default(),
@@ -637,7 +635,7 @@ impl List {
         view: View,
         cx: &mut Context<Self>,
     ) {
-        let slides = marks_move(cx).then(|| {
+        let slides = (!cx.reduce_motion()).then(|| {
             let now = in_sight(flow, &lies.tops, lies.past, view);
             let before: Vec<Seen> = shows.iter().map(|(seen, _)| *seen).collect();
             let much = |line: usize| {

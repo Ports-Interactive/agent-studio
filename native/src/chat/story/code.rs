@@ -215,6 +215,7 @@ impl Printed {
     }
 
     /// How many lines stand above those that show.
+    #[cfg(test)]
     pub fn hidden(&self) -> usize {
         self.from
     }

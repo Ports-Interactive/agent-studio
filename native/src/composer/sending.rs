@@ -486,7 +486,8 @@ impl Composer {
             self.clear(window, cx);
         }
         if shown {
-            nav.update(cx, |nav, cx| nav.go(place, cx));
+            // Its tab is that one's from now on.
+            nav.update(cx, |nav, cx| nav.becomes(place, cx));
         }
         if !stays {
             drafts.update(cx, |drafts, cx| drafts.drop_scratch(&scratch.id, cx));

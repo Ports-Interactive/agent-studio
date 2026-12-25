@@ -20,7 +20,7 @@ pub fn many(count: usize, one: &str, more: &str) -> String {
 /// Dollars to the cent below a hundred, and whole from there on.
 pub fn dollars(value: f64) -> String {
     match value < 100. {
-        true => format!("${}", format::english(value, 2)),
+        true => format!("${value:.2}"),
         false => format!("${}", format::count(value.round() as i64)),
     }
 }

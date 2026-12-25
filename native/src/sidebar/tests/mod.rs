@@ -203,6 +203,16 @@ fn go(place: Place, cx: &mut gpui_kit::App) {
     nav.update(cx, |nav, cx| nav.go(place, cx));
 }
 
+/// Where the window is.
+fn place_of(cx: &mut VisualTestContext) -> Place {
+    cx.update(|_, cx| cx.model().nav.read(cx).place().clone())
+}
+
+/// Presses Undo in what was told last.
+fn undo(cx: &mut VisualTestContext) {
+    testing::click("toast-way", cx);
+}
+
 /// The chat the window shows.
 fn shown(cx: &mut VisualTestContext) -> Option<String> {
     cx.update(|_, cx| cx.model().nav.read(cx).chat().map(ToString::to_string))
@@ -213,12 +223,13 @@ fn kept<R>(cx: &mut VisualTestContext, read: impl FnOnce(&Lists) -> R) -> R {
     cx.update(|_, cx| read(lists(cx).read(cx)))
 }
 
-/// The lines of the list from its top, by the names pictures know them by.
+/// The lines of the list from its top, by the names pictures know them by, and each chat that is back.
 fn lines(cx: &mut VisualTestContext) -> Vec<String> {
-    const LINES: [&str; 12] = [
-        "title:",
+    const LINES: [&str; 14] = [
+        "pins",
+        "all",
+        "doing:",
         "card:",
-        "run:",
         "section:",
         "folder:",
         "draft:",
@@ -228,9 +239,10 @@ fn lines(cx: &mut VisualTestContext) -> Vec<String> {
         "started:",
         "worker:",
         "waiting:",
+        "new-workflow",
     ];
-    const PARTS: [&str; 9] = [
-        "/archive", "/fold", "/new", "/open", "/again", "/close", "/go-on", "/dismiss", "/mail",
+    const PARTS: [&str; 8] = [
+        "/archive", "/back", "/new", "/open", "/again", "/close", "/go-on", "/dismiss",
     ];
     place("", cx);
     let measures = cx.update(|_, cx| cx.global::<Measures>().0.clone());
@@ -261,22 +273,12 @@ fn rows(cx: &mut VisualTestContext) -> Vec<String> {
     of_kind("chat:", cx)
 }
 
-/// The id of the element `name`, whose parts are named after what holds them.
-fn element(name: &str) -> String {
-    match name.rsplit_once('/') {
-        Some((whole, part)) if !name.starts_with("folder:") && !name.starts_with("section:") => {
-            format!("NamedChild({}, {part:?})", element(whole))
-        }
-        _ => format!("Name({name:?})"),
-    }
-}
-
 /// What assistive technology reads of the element `name`, or nothing where there is none.
 fn read(name: &str, cx: &mut VisualTestContext) -> Option<Value> {
     place("", cx);
     let tree = cx.update(|window, _| window.debug_a11y_tree_json())?;
     let tree: Value = serde_json::from_str(&tree).unwrap();
-    let name = element(name);
+    let name = format!("Name({name:?})");
     let nodes = tree["nodes"].as_object()?;
     let found = nodes
         .values()
@@ -293,6 +295,33 @@ fn label(name: &str, cx: &mut VisualTestContext) -> String {
 /// Whether the element is there.
 fn has(name: &str, cx: &mut VisualTestContext) -> bool {
     place(name, cx).is_some()
+}
+
+/// Has the foot hold a button for each thing there is one of.
+fn has_all(cx: &mut VisualTestContext) {
+    let all = json!(["usage", "accounts", "settings", "power"]);
+    cx.update(|_, cx| look::set("foot", all, cx));
+    settle(cx);
+}
+
+/// Looks for `words` in History, as its reader writes them there.
+fn seek(words: &str, cx: &mut VisualTestContext) {
+    testing::click("list/history", cx);
+    testing::click("find-in-history", cx);
+    cx.simulate_input(words);
+    settle(cx);
+}
+
+/// Goes to the entry `name` of the menu that is open by the keyboard, and presses it.
+fn choose(name: &str, cx: &mut VisualTestContext) {
+    let name = format!("menu/{name}");
+    for _ in 0..30 {
+        if testing::focused(cx).as_ref() == Some(&name) {
+            return testing::keys("enter", cx);
+        }
+        testing::keys("down", cx);
+    }
+    panic!("the menu has no {name}");
 }
 
 /// Presses the right button on what `name` names.

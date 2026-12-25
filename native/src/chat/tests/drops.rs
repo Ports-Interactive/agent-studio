@@ -70,13 +70,13 @@ fn dropped_text_goes_where_it_is_dropped_or_into_the_message(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn a_field_of_one_line_takes_text_as_one(cx: &mut TestAppContext) {
-    let mut shown = open(pictured(), Place::Chat(id(201).into()), cx);
+    let mut shown = open(pictured(), Place::NewChat, cx);
     shown.cx.update(|window, cx| crate::chat::show_instructions(window, cx));
     settle(shown.cx);
-    let field = "instructions/fallback";
-    assert!(shown.drags(text("sonnet,\nhaiku"), field));
+    let field = "instructions/budget";
+    assert!(shown.drags(text("32000,\nor so"), field));
     shown.drops(field);
-    assert!(shown.reads("TextInput Fallback models sonnet, haiku"));
+    assert!(shown.reads("TextInput Tokens it may think 32000, or so"));
     // Nothing of the chat takes what is dragged over the dialog before it.
     assert!(!shown.drags(text("lost"), "instructions/save"));
     shown.drops("instructions/save");

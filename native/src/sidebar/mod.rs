@@ -31,45 +31,50 @@ mod reorder;
 mod rows;
 mod sessions;
 mod shutdown;
-mod signs;
 mod snoozes;
 mod state;
 mod subchats;
 mod top;
 mod watch;
-mod wire;
 
-pub use actions::{bring_back, can_archive, dismiss, end_snooze, go_on, pin, pinned, snoozed, stay};
+pub use actions::{
+    bring_back, can_archive, dismiss, end_snooze, go_on, open, pin, pinned, snoozed, stay,
+};
 pub use deletion::{ask_to_delete, delete_chats};
 pub use lights::{
-    Light, State as LightState, next_that_needs, of as light_of, of_flow as flow_light_of, step,
+    Light, active_chats, State as LightState, next_that_needs, of as light_of, of_flow as flow_light_of, step,
 };
 pub use lines::Standing;
 pub use menus::of_chat as chat_menu;
 pub use rows::{Used, used};
+pub use shutdown::shutdown;
 pub use opening::begin;
+pub use peek::peeks;
 pub use snoozes::Standing as Snoozed;
 pub use watch::look_again;
 
 use crate::{
-    composer,
+    composer, customize,
     frame::{self, Fit, RAIL},
-    kit::{El, el, ib, kept, scrolled},
+    kit::{El, el, ib, kept, scrolled, standing},
     look::{HasLook, arranged::SideKind},
-    model::{HasModel, Start},
+    model::HasModel,
     ui::{Drags as _, draws},
 };
 use flights::Flights;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, Global, InteractiveElement as _, IntoElement,
-    KeyBinding, Render, SharedString, Window, actions, px,
+    App, AppContext as _, Context, Entity, FocusHandle, Global, InteractiveElement as _,
+    IntoElement, Render, SharedString, StyleRefinement, Styled as _, Window, px,
 };
 use list::List;
 use state::{Scope, lists};
 use std::{cell::RefCell, rc::Rc};
 pub use top::{brand, list_of, lit};
 
-actions!(sidebar, [NewConversation]);
+/// Has the list `list` stand in the sidebar.
+pub fn show_list(list: crate::look::arranged::List, cx: &mut App) {
+    lists(cx).update(cx, |lists, cx| lists.show_list(list, cx));
+}
 
 /// The icons models chose for folders.
 pub fn folder_icons(cx: &mut App) -> crate::model::folder_icons::FolderIcons {
@@ -87,6 +92,13 @@ pub fn archive(id: &SharedString, cx: &mut App) -> bool {
         composer::focus(cx);
     }
     moved
+}
+
+/// The chat `id` that shows is gone, with these, as another device deleted them: the first of the list
+/// takes its place.
+pub fn leaves(id: &SharedString, gone: &[SharedString], cx: &mut App) {
+    let next = actions::next_after(id, gone, cx);
+    actions::give_way(&crate::model::Place::Chat(id.clone()), next, cx);
 }
 
 /// Snoozes the open chat `id` until the app starts again, as its toolbar's button does: one of Active
@@ -126,34 +138,10 @@ pub fn pending_watch(cx: &mut App) -> Entity<watch::Watch> {
     watch::watch(cx)
 }
 
-/// The keys of the sidebar are bound once.
-struct Bound;
-
-impl Global for Bound {}
-
-fn bind_keys(cx: &mut App) {
-    if cx.has_global::<Bound>() {
-        return;
-    }
-    cx.set_global(Bound);
-    cx.on_action(|_: &NewConversation, cx| {
-        // A dialog over the window is answered first.
-        let model = cx.model();
-        let covered = model.nav.read(cx).over().next().is_some();
-        if model.workspace.read(cx).is_ready() && !covered {
-            composer::new_chat(Start::default(), cx);
-        }
-    });
-    let key = if cfg!(target_os = "macos") {
-        "cmd-n"
-    } else {
-        "ctrl-n"
-    };
-    cx.bind_keys([KeyBinding::new(key, NewConversation, None)]);
-}
-
 pub struct Sidebar {
     stage: flights::Shared,
+    /// The tab of the list that shows.
+    tab: FocusHandle,
     list: Entity<List>,
     flights: Entity<Flights>,
 }
@@ -179,7 +167,6 @@ pub fn scrolls(cx: &App) -> bool {
 
 impl Sidebar {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        bind_keys(cx);
         let stage = Rc::new(RefCell::new(flights::Stage::default()));
         cx.set_global(OnScreen(stage.clone()));
         let tab = cx.focus_handle();
@@ -200,6 +187,7 @@ impl Sidebar {
         .detach();
         Self {
             list,
+            tab,
             stage: stage.clone(),
             flights: cx.new(|cx| Flights::new(&stage, cx)),
         }
@@ -207,6 +195,7 @@ impl Sidebar {
 
     /// The prints alone, one below another, with what the list has at its top and its foot.
     fn rail(&self, window: &mut Window, cx: &mut Context<Self>) -> El {
+        self.stage.borrow_mut().pegs.clear();
         let shown = cx.model().nav.read(cx).chat().cloned();
         let pegs: Vec<El> = lights::active_chats(cx)
             .into_iter()
@@ -214,14 +203,19 @@ impl Sidebar {
                 let row = cx.model().workspace.read(cx).row(&id)?.clone();
                 let used = used(&row, &row, cx);
                 let light = lights::of(&id, cx).draw();
-                Some(rows::peg(&id, row.title.clone(), &used, light, shown.as_ref() == Some(&id)))
+                let on = shown.as_ref() == Some(&id);
+                let peg = rows::peg(&id, row.title.clone(), &used, light, on);
+                let stage = self.stage.clone();
+                Some(peg.lies(move |bounds, _, _| {
+                    stage.borrow_mut().pegs.insert(id.clone(), bounds);
+                }))
             })
             .collect();
         let on = *cx.model().nav.read(cx).place() == crate::model::Place::Settings;
+        let stage = self.stage.clone();
         let list = el("div.scroll").child(el("div.rows").children(pegs));
-        el("aside.side.rail")
-            .key("sidebar")
-            .attr("data-part", "sidebar")
+        let list = list.lies(move |bounds, _, _| stage.borrow_mut().rail = Some(bounds));
+        self.lies(customize::part(el("aside.side.rail"), "sidebar", 0, true))
             .drags_window()
             .child(top::logo())
             .child(top::find_button(cx))
@@ -243,6 +237,15 @@ impl Sidebar {
                         nav.update(cx, |nav, cx| nav.toggle(crate::model::Place::Settings, cx));
                     }),
             )
+            .still(self.flights.clone())
+            .still(top::pending(cx))
+    }
+
+    /// The sidebar itself, which notes where it lies.
+    fn lies(&self, own: El) -> El {
+        let stage = self.stage.clone();
+        own.key("sidebar")
+            .lies(move |bounds, _, _| stage.borrow_mut().side = bounds)
     }
 }
 
@@ -254,6 +257,7 @@ impl Render for Sidebar {
         if own.side.kind == SideKind::Rail && !phone {
             return self.rail(window, cx);
         }
+        self.stage.borrow_mut().rail = None;
         let inner = px(frame::lay(window, cx).side.max(RAIL));
         let foot = kept(
             "sidebar/foot",
@@ -264,18 +268,19 @@ impl Render for Sidebar {
             window,
             cx,
         );
-        let list = self.list.clone();
-        el("aside.side")
-            .key("sidebar")
-            .attr("data-part", "sidebar")
+        // Drawn again only as what is in it changes, not with what is around it.
+        let fills = StyleRefinement::default().w_full().flex_1().min_h(px(0.));
+        let list = self.list.clone().cached_while(fills, standing(cx));
+        self.lies(customize::part(el("aside.side"), "sidebar", 0, true))
             .class_if(own.side.kind == SideKind::Hidden && !phone, "drawer")
             .child(top::top(cx))
             .children(own.side.lights.then(|| top::fleet(cx)))
-            .child(top::row_of_lists(cx))
+            .child(top::row_of_lists(&self.tab, cx))
             .put(list)
             .children(foot::update(window, cx))
             .child(foot)
             .still(self.flights.clone())
+            .still(top::pending(cx))
     }
 }
 

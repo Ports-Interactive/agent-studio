@@ -8,40 +8,53 @@ use crate::{
     usage,
 };
 use gpui_kit::{
-    App, AppContext as _, Bounds, Context, Global, IntoElement, Pixels, Render, SharedString, Task,
-    Window, point, px,
+    App, AppContext as _, Bounds, Context, Entity, Global, IntoElement, Pixels, Render,
+    SharedString, Task, Window, point, px,
 };
 use std::time::Duration;
 
-const PEEK: &str = "peek";
 /// How long the pointer rests on a row before its chat is told of, and on the next one while one is.
 const RESTS: Duration = Duration::from_millis(520);
 const NEXT: Duration = Duration::from_millis(90);
 /// How long it stays once the pointer left.
 const LEAVES: Duration = Duration::from_millis(60);
 
-/// What is about to show, or to go.
+/// The look that shows, over the window, which hears of nothing else.
 #[derive(Default)]
-struct Waits(Option<Task<()>>);
-
-impl Global for Waits {}
-
-struct Peek {
-    chat: SharedString,
-    row: Bounds<Pixels>,
+pub struct Peeks {
+    /// The chat, and where its row lies.
+    shows: Option<(SharedString, Bounds<Pixels>)>,
+    /// What is about to show, or to go.
+    waits: Option<Task<()>>,
 }
 
-fn is_open(cx: &App) -> bool {
-    cx.model().nav.read(cx).is_open(PEEK)
+struct Shared(Entity<Peeks>);
+
+impl Global for Shared {}
+
+pub fn peeks(cx: &mut App) -> Entity<Peeks> {
+    if let Some(Shared(peeks)) = cx.try_global::<Shared>() {
+        return peeks.clone();
+    }
+    let model = cx.model().clone();
+    let peeks = cx.new(|cx| {
+        // It says what the chat does now.
+        cx.observe(&model.workspace, Peeks::again).detach();
+        cx.observe(&model.clock, Peeks::again).detach();
+        Peeks::default()
+    });
+    cx.set_global(Shared(peeks.clone()));
+    peeks
 }
 
 /// Puts it away.
 pub(super) fn shut(cx: &mut App) {
-    cx.default_global::<Waits>().0 = None;
-    if is_open(cx) {
-        let nav = cx.model().nav.clone();
-        nav.update(cx, |nav, cx| nav.close(PEEK, cx));
-    }
+    peeks(cx).update(cx, |peeks, cx| {
+        peeks.waits = None;
+        if peeks.shows.take().is_some() {
+            cx.notify();
+        }
+    });
 }
 
 /// The pointer came to rest on the row of a chat, which lies at `row`, or left it.
@@ -52,13 +65,15 @@ pub(super) fn hovers(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let peeks = peeks(cx);
+    let is_open = peeks.read(cx).shows.is_some();
     if !on {
-        if is_open(cx) || cx.default_global::<Waits>().0.is_some() {
+        if is_open || peeks.read(cx).waits.is_some() {
             let leaves = cx.spawn(async move |cx| {
                 cx.background_executor().timer(LEAVES).await;
                 cx.update(shut);
             });
-            cx.default_global::<Waits>().0 = Some(leaves);
+            peeks.update(cx, |peeks, _| peeks.waits = Some(leaves));
         }
         return;
     }
@@ -66,29 +81,36 @@ pub(super) fn hovers(
     if !look::acts(cx).peek || frame.picking || kit::open_menu(cx).is_some() {
         return;
     }
-    let rests = if is_open(cx) { NEXT } else { RESTS };
-    let chat = chat.clone();
+    let rests = if is_open { NEXT } else { RESTS };
+    let (chat, own) = (chat.clone(), peeks.downgrade());
     let shows = window.spawn(cx, async move |cx| {
         cx.background_executor().timer(rests).await;
         let _ = cx.update(|_, cx| {
             if kit::open_menu(cx).is_some() {
                 return;
             }
-            let view = cx.new(|_| Peek { chat, row });
-            let nav = cx.model().nav.clone();
-            nav.update(cx, |nav, cx| nav.open(PEEK, view, cx));
+            let _ = own.update(cx, |peeks, cx| {
+                peeks.shows = Some((chat, row));
+                cx.notify();
+            });
         });
     });
-    cx.default_global::<Waits>().0 = Some(shows);
+    peeks.update(cx, |peeks, _| peeks.waits = Some(shows));
 }
 
-impl Peek {
-    fn draw(&self, cx: &mut App) -> Option<El> {
+impl Peeks {
+    fn again<T>(&mut self, _: Entity<T>, cx: &mut Context<Self>) {
+        if self.shows.is_some() {
+            cx.notify();
+        }
+    }
+
+    fn draw(chat: &SharedString, cx: &mut App) -> Option<El> {
         let model = cx.model().clone();
-        let row = model.workspace.read(cx).row(&self.chat)?.clone();
-        let light = lights::of(&self.chat, cx);
+        let row = model.workspace.read(cx).row(chat)?.clone();
+        let light = lights::of(chat, cx);
         let used = used(&row, &row, cx);
-        let does = crate::work::doing_now(&self.chat, cx);
+        let does = crate::work::doing_now(chat, cx);
         let does = does.unwrap_or_else(|| match light.why.is_empty() {
             true => "Quiet".into(),
             false => light.why.clone(),
@@ -142,14 +164,15 @@ impl Peek {
     }
 }
 
-impl Render for Peek {
+impl Render for Peeks {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let right = cx.own().side.at == look::arranged::Edge::Right;
         let whole = el("div").key("peek-place").style("position:absolute;inset:0");
-        let Some(own) = self.draw(cx) else {
+        let shown = self.shows.clone();
+        let Some((own, row)) = shown.and_then(|(chat, row)| Some((Self::draw(&chat, cx)?, row)))
+        else {
             return whole;
         };
-        let row = self.row;
         whole.child(afloat(own, move |own, whole| {
             let (after, before) = (row.right() + px(10.), row.left() - own.width - px(10.));
             let fits = !right && after + own.width < whole.width;

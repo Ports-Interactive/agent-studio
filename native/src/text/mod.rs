@@ -90,6 +90,7 @@ enum Tone {
     Comment,
     Reasoning,
     Card,
+    Panel,
 }
 
 /// `source`, Markdown, as a reply's answer shows it (`.prose`). It takes the width it is given.
@@ -136,6 +137,12 @@ impl Markdown {
     /// As the words of a card, in the interface's letters, whose headings are as large as they are.
     pub fn card(mut self) -> Self {
         self.tone = Tone::Card;
+        self
+    }
+
+    /// As a card's words, as plain as the rest of what they stand in.
+    pub fn plain(mut self) -> Self {
+        self.tone = Tone::Panel;
         self
     }
 
@@ -186,13 +193,14 @@ impl Tone {
             Self::Answer => look.text_prose,
             Self::Comment | Self::Card => look.text_secondary,
             Self::Reasoning => look.text_muted,
+            Self::Panel => look.text,
         }
     }
 
     fn size(self, look: &Tokens) -> Pixels {
         match self {
             Self::Reasoning => look.chat_px(13.),
-            Self::Card => look.text_base,
+            Self::Card | Self::Panel => look.text_base,
             Self::Answer | Self::Comment => look.chat_size,
         }
     }
@@ -254,6 +262,7 @@ impl RenderOnce for Markdown {
         });
         let sheet = match self.tone {
             Tone::Card => Sheet::of_card(&look),
+            Tone::Panel => Sheet::of_panel(&look),
             tone => Sheet::new(&look, tone.size(&look)),
         };
         let (above, below) = match &self.block {

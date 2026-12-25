@@ -10,17 +10,7 @@ use crate::{
     model::{Model, Told},
 };
 use gpui_kit::{App, AppContext as _, Entity, Global, SharedString};
-use std::{
-    collections::{HashMap, HashSet},
-    time::Instant,
-};
-
-/// Whether something is open, and since when it is so.
-#[derive(Clone, Copy)]
-struct Stands {
-    open: bool,
-    since: Instant,
-}
+use std::collections::HashMap;
 
 /// What is open of one message.
 #[derive(Default)]
@@ -31,9 +21,7 @@ struct Left {
     arrived: u64,
     /// Whether each thing is open, by the part of the message it is in and its name there. What
     /// was closed stays known: a Work history can begin open.
-    open: HashMap<SharedString, HashMap<SharedString, Stands>>,
-    /// Which of several things a part of it shows.
-    shows: HashMap<SharedString, (SharedString, Instant)>,
+    open: HashMap<SharedString, HashMap<SharedString, bool>>,
 }
 
 #[derive(Default)]
@@ -85,44 +73,9 @@ pub fn arrived(id: &str, cx: &App) -> u64 {
     known(id, cx).map_or(0, |left| left.arrived)
 }
 
-fn stands(message: &str, part: &str, name: &str, cx: &App) -> Option<Stands> {
-    known(message, cx)?.open.get(part)?.get(name).copied()
-}
-
 /// Whether the reader left `name` open in the part `part` of a message, if they ever touched it.
 pub fn left(message: &str, part: &str, name: &str, cx: &App) -> Option<bool> {
-    stands(message, part, name, cx).map(|stands| stands.open)
-}
-
-/// When the reader opened `name` in the part `part` of a message, if it is open.
-pub fn since(message: &str, part: &str, name: &str, cx: &App) -> Option<Instant> {
-    let stands = stands(message, part, name, cx).filter(|stands| stands.open);
-    stands.map(|stands| stands.since)
-}
-
-pub fn is_open(message: &str, part: &str, name: &str, cx: &App) -> bool {
-    left(message, part, name, cx) == Some(true)
-}
-
-/// What is open in the part `part` of a message of all whose names begin with `kind`, by the rest
-/// of their names.
-pub fn open_of(message: &str, part: &str, kind: &str, cx: &App) -> HashSet<SharedString> {
-    let part = known(message, cx).and_then(|left| left.open.get(part));
-    let names = part.into_iter().flatten().filter(|(_, stands)| stands.open);
-    let of = names.filter_map(|(name, _)| name.strip_prefix(kind));
-    of.map(|rest| rest.to_owned().into()).collect()
-}
-
-/// What the part `part` of a message shows, where the reader chose it.
-pub fn shows(message: &str, part: &str, cx: &App) -> Option<SharedString> {
-    let (shows, _) = known(message, cx)?.shows.get(part)?;
-    Some(shows.clone())
-}
-
-/// When they chose it.
-pub fn shows_since(message: &str, part: &str, cx: &App) -> Option<Instant> {
-    let (_, since) = known(message, cx)?.shows.get(part)?;
-    Some(*since)
+    known(message, cx)?.open.get(part)?.get(name).copied()
 }
 
 fn change(of: &Of, cx: &mut App, change: impl FnOnce(&mut Left)) {
@@ -137,23 +90,9 @@ fn change(of: &Of, cx: &mut App, change: impl FnOnce(&mut Left)) {
 }
 
 pub fn set_open(of: &Of, part: &SharedString, name: &SharedString, open: bool, cx: &mut App) {
-    let since = cx.background_executor().now();
     change(of, cx, |left| {
         let names = left.open.entry(part.clone()).or_default();
-        names.insert(name.clone(), Stands { open, since });
-    });
-}
-
-/// Shows `what` in the part `part` of a message, or nothing.
-pub fn show(of: &Of, part: &SharedString, what: Option<SharedString>, cx: &mut App) {
-    let since = cx.background_executor().now();
-    change(of, cx, |left| match what {
-        Some(what) => {
-            left.shows.insert(part.clone(), (what, since));
-        }
-        None => {
-            left.shows.remove(part);
-        }
+        names.insert(name.clone(), open);
     });
 }
 
@@ -208,25 +147,19 @@ mod tests {
             let (part, name) = ("history".into(), "tools:a".into());
             assert_eq!(left("reply", "history", "tools:a", cx), None);
             set_open(&of, &part, &name, true, cx);
-            assert!(is_open("reply", "history", "tools:a", cx));
-            assert!(open_of("reply", "history", "tools:", cx).contains("a"));
-            assert!(open_of("reply", "live", "tools:", cx).is_empty());
-            assert!(since("reply", "history", "tools:a", cx).is_some());
-            assert!(!is_open("reply", "live", "tools:a", cx));
+            assert_eq!(left("reply", "history", "tools:a", cx), Some(true));
+            assert_eq!(left("reply", "live", "tools:a", cx), None);
             assert_eq!((generation("reply", cx), generation("other", cx)), (1, 0));
             set_open(&of, &part, &name, false, cx);
             assert_eq!(left("reply", "history", "tools:a", cx), Some(false));
-            assert_eq!(since("reply", "history", "tools:a", cx), None);
-            show(&of, &"footer".into(), Some("files".into()), cx);
-            assert_eq!(shows("reply", "footer", cx).as_deref(), Some("files"));
             moved(&of, cx);
-            assert_eq!(generation("reply", cx), 4);
+            assert_eq!((generation("reply", cx), arrived("reply", cx)), (3, 1));
             let workspace = cx.model().workspace.clone();
             workspace.update(cx, |workspace, cx| {
                 workspace.remove_chats(&["chat".into()], cx)
             });
         });
         cx.run_until_parked();
-        cx.update(|cx| assert_eq!(shows("reply", "footer", cx), None));
+        cx.update(|cx| assert_eq!(left("reply", "history", "tools:a", cx), None));
     }
 }

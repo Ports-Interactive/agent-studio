@@ -6,14 +6,21 @@ use std::cell::Cell;
 
 #[gpui_kit::test]
 fn a_chat_is_renamed_in_its_head(cx: &mut TestAppContext) {
-    let mut shown = open(json!({ "conversations": [long("one", 1)] }), Place::Chat("one".into()), cx);
+    let mut chat = long("one", 1);
+    chat["titleStatus"] = "pending".into();
+    let used = chat["updatedAt"].clone();
+    let mut shown = open(json!({ "conversations": [chat] }), Place::Chat("one".into()), cx);
     click("name", shown.cx);
     assert!(shown.place("naming").is_some());
     choose_all(shown.cx);
     shown.cx.simulate_input("The tide");
     keys("enter", shown.cx);
     assert!(shown.place("naming").is_none());
-    assert_eq!(shown.app.chat("one").unwrap()["title"], "The tide");
+    let named = shown.app.chat("one").unwrap();
+    assert_eq!(named["title"], "The tide");
+    // No agent names it any more, and it keeps its place among the others.
+    assert_eq!(named["titleStatus"], "generated");
+    assert_eq!(named["updatedAt"], used);
     // Escape leaves it as it was, and so does an empty name.
     click("name", shown.cx);
     choose_all(shown.cx);

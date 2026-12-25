@@ -662,6 +662,10 @@ fn scroll_to(bounds: Bounds<Pixels>, mut around: Vec<Around>, cx: &mut App) -> B
             }
             let (past, most) = reach(&handle, axis);
             let to = (past + by).clamp(px(0.), most);
+            // What is at its end already is no reason to draw the window again.
+            if to == past {
+                continue;
+            }
             bounds.origin = bounds.origin.apply_along(axis, |place| place - (to - past));
             scroller.update(cx, |scroller, cx| {
                 scroller.glides[at(axis)] = None;

@@ -1,19 +1,17 @@
 //! A sub-agent's conversation (SubagentPanel.svelte): the task it was given, its messages among its own
 //! calls, the sub-agents it started and what it came to. It follows its reply as that runs, and stays
 //! where its reader left it while its chat is away or it is closed.
-use super::{SidePanels, frame::Room};
 use crate::{
     chat::{
         Of, Piece,
         column::{Handle, Lies, Messages, column},
     },
-    look::{HasLook, Tokens},
+    format,
+    kit::{Child, El, el, icon, many, print, time},
+    look::HasLook,
     model::{ActivityStatus, Chat, HasModel, Message, Provider, Status},
     text::markdown,
-    ui::{
-        Button, Hinted, MarkShape, ModelMark, TextStyles, aloud, bar_room, icon, layered, measured,
-        model_mark, spinner,
-    },
+    ui::{ModelMark, layered, measured},
     work::{
         self,
         outcome::{self, Outcome},
@@ -21,9 +19,8 @@ use crate::{
     },
 };
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Div, Entity, FocusHandle, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, Window,
-    base::ScrollbarHandle, div, prelude::*, px, relative,
+    AnyElement, App, AppContext as _, Entity, IntoElement, ParentElement, Pixels, SharedString,
+    Styled, Window, base::ScrollbarHandle, div, px,
 };
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
@@ -41,8 +38,6 @@ pub struct Conversation {
     pub agent: SharedString,
     /// Where its reader is, once it was shown.
     column: Option<Handle>,
-    /// What closes it, which has the keyboard as it opens.
-    pub close: FocusHandle,
 }
 
 impl Conversation {
@@ -52,12 +47,11 @@ impl Conversation {
         agent: SharedString,
         cx: &mut App,
     ) -> Entity<Self> {
-        cx.new(|cx| Self {
+        cx.new(|_| Self {
             chat: chat.clone(),
             message,
             agent,
             column: None,
-            close: cx.focus_handle(),
         })
     }
 
@@ -99,13 +93,15 @@ impl Conversation {
 
 /// What the panel says of its sub-agent.
 struct About {
-    name: SharedString,
     parent: Option<SharedString>,
     model: Option<(SharedString, ModelMark)>,
     reasoning: Option<SharedString>,
     calls: usize,
     live: bool,
     outcome: Outcome,
+    /// When it began, and how long it ran, where that is known.
+    began: Option<format::Millis>,
+    took: Option<format::Millis>,
     task: Option<SharedString>,
     truncated: bool,
     interrupted: bool,
@@ -132,7 +128,6 @@ impl About {
         });
         let result = (!live).then(|| subagents::result(agent)).flatten();
         Some(Self {
-            name: agent.name.clone(),
             parent: subagents::delegating(holder, agent).map(|parent| parent.name.clone()),
             model,
             reasoning: runs.reasoning,
@@ -142,6 +137,10 @@ impl About {
                 .count(),
             live,
             outcome: outcome::of_agent(agent, reply),
+            began: format::parse(&message.created_at)
+                .zip(agent.start_ms)
+                .map(|(began, start)| began + start as format::Millis),
+            took: agent.elapsed_ms.map(|took| took as format::Millis),
             task: agent.task.clone().filter(|task| !task.is_empty()),
             truncated: agent.messages_truncated == Some(true),
             interrupted: subagents::is_interrupted(agent),
@@ -150,18 +149,11 @@ impl About {
     }
 }
 
-/// How the sub-agent stands, in the panel's own words.
-fn says(outcome: Outcome) -> &'static str {
-    match outcome {
-        Outcome::Background => "Running in the background",
-        outcome => outcome.label(),
-    }
-}
-
+/// Its conversation, `wide` wide, in a column that scrolls by itself.
 pub fn draw(
     conversation: &Entity<Conversation>,
-    room: Room,
-    window: &mut Window,
+    wide: Pixels,
+    _: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
     let own = conversation.read(cx);
@@ -175,39 +167,25 @@ pub fn draw(
         message,
         read_only: false,
     };
-    let about = About::read(of.read(cx)?, &agent, work::is_carried(&of, cx))?;
-    let head = header(conversation, &about, cx);
-    let live = about.live;
+    let live = About::read(of.read(cx)?, &agent, work::is_carried(&of, cx))?.live;
     let handle = conversation.update(cx, |own, _| own.column(live));
     let says = Rc::new(Says {
         of,
         agent: agent.clone(),
     });
     let lies = Lies {
-        widest: room.width,
-        aside: px(20.),
-        above: px(16.),
-        below: px(24.),
+        widest: wide,
+        aside: px(14.),
+        above: px(12.),
+        below: px(22.),
     };
-    // The scrollbar takes room of its own only while there is one.
-    let fits = handle.content_size().height <= handle.viewport_bounds().size.height;
-    let aside = if fits { -bar_room(window) } else { px(0.) };
+    // Its scrollbar lies over it and takes no room.
+    let _ = handle.content_size();
     let id = SharedString::from(format!("{ID}/{agent}"));
-    Some(
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(head)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .mr(aside)
-                    .child(layered(column(id, &handle, says, lies, live))),
-            )
-            .into_any_element(),
-    )
+    let column = div()
+        .size_full()
+        .child(layered(column(id, &handle, says, lies, live)));
+    Some(column.into_any_element())
 }
 
 /// The conversation as its column asks for it.
@@ -247,12 +225,26 @@ impl Messages for Says {
         };
         let mut pieces: Vec<Piece> = Vec::new();
         let above = |pieces: &[Piece]| if pieces.is_empty() { 0. } else { GAP };
+        let (of, agent) = (self.of.clone(), self.agent.clone());
+        let color = of
+            .read(cx)
+            .and_then(|message| message.settings.as_ref()?.connection_id.clone());
+        pieces.push(self.piece("about", 0., about.calls as u64, move |cx| {
+            let carried = work::is_carried(&of, cx);
+            let about = of
+                .read(cx)
+                .and_then(|own| About::read(own, &agent, carried));
+            match about {
+                Some(about) => says(&about, color.as_ref(), cx).into_any_element(),
+                None => div().into_any_element(),
+            }
+        }));
         if let Some(text) = about.task.clone() {
-            pieces.push(self.piece("task", 0., text.len() as u64, move |cx| task(&text, cx)));
+            pieces.push(self.piece("task", 9., text.len() as u64, move |_| task(&text)));
         }
         let work = crate::chat::agent_work(&self.of, &self.agent, cx);
         let divided = !work.is_empty();
-        if divided && !pieces.is_empty() {
+        if divided {
             pieces.push(self.piece("gap", GAP, 0, |_| div().into_any_element()));
         }
         pieces.extend(work);
@@ -270,19 +262,19 @@ impl Messages for Says {
         for (at, (_, text)) in notes.iter().enumerate().filter(|(_, (is, _))| *is) {
             let text = *text;
             let above = above(&pieces);
-            pieces.push(self.piece(&format!("note-{at}"), above, 0, move |cx| note(text, cx)));
+            pieces.push(self.piece(&format!("note-{at}"), above, 0, move |_| note(text)));
         }
         if let Some(text) = about.result.clone() {
             let key = self.key("answer");
             let version = (text.len() as u64) << 1 | u64::from(divided);
             let above = above(&pieces);
-            pieces.push(self.piece("result", above, version, move |cx| {
-                result(key.clone(), &text, divided, cx)
+            pieces.push(self.piece("result", above, version, move |_| {
+                result(key.clone(), &text)
             }));
         } else if !about.live {
             let text = "No result was reported for this sub-agent.";
             let above = above(&pieces);
-            pieces.push(self.piece("no-result", above, 0, move |cx| note(text, cx)));
+            pieces.push(self.piece("no-result", above, 0, move |_| note(text)));
         }
         pieces
     }
@@ -299,7 +291,7 @@ impl Says {
         part: &str,
         above: f32,
         version: u64,
-        draw: impl Fn(&App) -> AnyElement + 'static,
+        draw: impl Fn(&mut App) -> AnyElement + 'static,
     ) -> Piece {
         Piece::new(self.key(part), version, move |_, cx| {
             div().pt(px(above)).child(draw(cx)).into_any_element()
@@ -307,188 +299,70 @@ impl Says {
     }
 }
 
-/// The task the sub-agent was given, as the message that began it.
-fn task(text: &SharedString, cx: &App) -> AnyElement {
+/// What it is: its model, how hard that thinks, how long it ran, and how it ended.
+fn says(about: &About, connection: Option<&SharedString>, cx: &mut App) -> El {
     let look = cx.look();
-    let radius = look.bubble_radius;
-    let bubble = div()
-        .min_w(px(0.))
-        .max_w(look.chat_px(560.))
-        .px(px(15.))
-        .py(px(10.))
-        .rounded_tl(radius.top_left)
-        .rounded_tr(radius.top_right)
-        .rounded_br(radius.bottom_right)
-        .rounded_bl(radius.bottom_left)
-        .border_1()
-        .border_color(look.bubble_border)
-        .bg(look.bubble_bg)
-        .font(look.chat.font(FontWeight(400.)))
-        .text_size(look.chat_px(13.))
-        .leading(look.leading_prose - 0.1)
-        .text_color(look.bubble_text)
-        .child(aloud(text.clone()));
-    div()
-        .id("task")
-        .role(Role::Region)
-        .aria_label("Task")
-        .flex()
-        .flex_col()
-        .items_end()
-        .gap(px(4.))
-        .pb(px(8.))
-        .child(
-            div()
-                .sized(look.text_xs, &look)
-                .weight(500.)
-                .text_color(look.text_muted)
-                .child(aloud("Task")),
-        )
-        // It leaves some of the panel's width free, however long it is.
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .w(relative(0.92))
-                .child(measured(SharedString::from(format!("{ID}/task")), bubble)),
-        )
-        .into_any_element()
-}
-
-fn note(text: &'static str, cx: &App) -> AnyElement {
-    let look = cx.look();
-    div()
-        .py(px(4.))
-        .text_size(look.text_xs)
-        .leading(look.leading_normal)
-        .text_color(look.text_muted)
-        .child(aloud(text))
-        .into_any_element()
-}
-
-/// What the sub-agent came to, `divided` from what it said and did before.
-fn result(key: SharedString, text: &SharedString, divided: bool, cx: &App) -> AnyElement {
-    let look = cx.look();
-    div()
-        .id("result")
-        .role(Role::Region)
-        .aria_label("Result")
-        .when(divided, |this| {
-            this.pt(px(14.)).border_t_1().border_color(look.border)
-        })
-        .child(measured(
-            SharedString::from(format!("{ID}/result")),
-            markdown(key, text.clone()),
-        ))
-        .into_any_element()
-}
-
-/// Its model's mark, as a reply's avatar shows the model that ran it, its name, and how it stands.
-fn header(conversation: &Entity<Conversation>, about: &About, cx: &App) -> Div {
-    let look: Rc<Tokens> = cx.look();
-    let own = conversation.read(cx);
-    let mark = match &about.model {
-        Some((_, mark)) => div()
-            .flex()
-            .flex_none()
-            .min_h(px(32.))
-            .child(model_mark(mark.clone(), MarkShape::Tile).side(px(32.))),
-        None => div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(32.))
-            .rounded(look.radius_md)
-            .bg(look.surface_2)
-            .child(icon("bot", 18.).color(look.text_secondary)),
+    let settings = cx.model().workspace.read(cx).settings();
+    let account = connection.and_then(|id| settings.fleet.connection(id));
+    let account = account.map(|own| own.account_id.clone());
+    let account = account.map(|id| crate::ui::account_color(settings.account_color(&id), &look));
+    let mark: Child = match &about.model {
+        Some((_, mark)) => print(mark, 28., account).into(),
+        None => icon("bot", 28.).into(),
     };
-    let color = match about.outcome {
-        _ if about.live => look.accent_text,
-        outcome if outcome.failed() => look.danger,
-        _ => look.text_muted,
+    let ran = match about.live {
+        true => about.began.map(|began| (cx.clock() - began).max(0)),
+        false => about.took,
     };
-    let sign = match about.outcome {
-        _ if about.live => spinner(13., color, cx),
-        Outcome::Complete => icon("check", 13.).color(color).into_any_element(),
-        Outcome::Left => icon("layers", 13.).color(color).into_any_element(),
-        _ => icon("circle-alert", 13.).color(color).into_any_element(),
+    let ended = about.began.zip(about.took).filter(|_| !about.live);
+    let now = cx.now();
+    let word = match about.outcome {
+        _ if about.live => None,
+        Outcome::Complete => None,
+        outcome => Some(outcome.label().to_owned()),
     };
-    let row = |gap: f32| div().flex().flex_none().items_center().gap(px(gap));
-    let calls = match about.calls {
-        1 => "1 call".to_owned(),
-        calls => format!("{calls} calls"),
-    };
-    let from = match &about.parent {
-        Some(parent) => format!("Delegated by {parent}"),
-        None => "Sub-agent".to_owned(),
-    };
-    let meta = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_x(px(12.))
-        .gap_y(px(2.))
-        .mt(px(3.))
-        .text_size(look.text_xs)
-        .leading(look.leading_normal)
-        .text_color(look.text_muted)
-        .child(
-            row(5.)
-                .text_color(color)
-                .child(sign)
-                .child(aloud(says(about.outcome))),
-        )
-        .children(about.model.as_ref().map(|(name, _)| aloud(name.clone())))
-        .children(about.reasoning.as_ref().map(|level| {
-            row(4.)
-                .id("reasoning")
-                .role(Role::Label)
-                .aria_label(format!("Reasoning {level}"))
-                .hint("Reasoning")
-                .child(icon("brain", 13.).color(look.text_muted))
-                .child(level.clone())
-        }))
-        .child(aloud(from))
-        .child(aloud(calls));
-    let chat = own.chat.clone();
-    let close = Button::icon(
-        SharedString::from(format!("{ID}/close")),
-        icon("x", 19.),
-        "Close sub-agent",
+    let parts = [
+        about.reasoning.as_ref().map(ToString::to_string),
+        ran.map(|ran| time(ran as f64 / 1000.)),
+        (about.calls > 0).then(|| many(about.calls, "call", "calls")),
+        about
+            .parent
+            .as_ref()
+            .map(|parent| format!("started by {parent}")),
+        word,
+        ended.map(|(began, took)| crate::panel::ago(began + took, now).to_lowercase()),
+    ];
+    let small: Vec<String> = parts.into_iter().flatten().collect();
+    let name = about
+        .model
+        .as_ref()
+        .map_or("Sub-agent".into(), |(name, _)| name.clone());
+    el("div.sub-agent").child(mark).child(
+        el("div")
+            .child(el("b").child(name))
+            .child(el("small").child(small.join(", "))),
     )
-    .track_focus(&own.close)
-    .on_click(move |_, _, cx| close(&chat, cx));
-    div()
-        .flex()
-        .flex_none()
-        .items_start()
-        .gap(px(12.))
-        .pt(px(14.))
-        .pr(px(14.))
-        .pb(px(12.))
-        .pl(px(20.))
-        .border_b_1()
-        .border_color(look.border)
-        .child(measured(SharedString::from(format!("{ID}/mark")), mark))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .child(
-                    div()
-                        .text_size(look.text_lg)
-                        .leading(look.leading_tight)
-                        .weight(600.)
-                        .letter_spacing(look.tracking_tight, &look)
-                        .child(aloud(about.name.clone())),
-                )
-                .child(measured(SharedString::from(format!("{ID}/meta")), meta)),
-        )
-        .child(close)
 }
 
-/// Closes the sub-agent the chat `chat` shows.
-pub fn close(chat: &SharedString, cx: &mut App) {
-    SidePanels::of(cx).update(cx, |sides, cx| sides.close_subagent(chat, cx));
+/// The task the sub-agent was given, as the message that began it.
+fn task(text: &SharedString) -> AnyElement {
+    let bubble = el("div.mine.bubble")
+        .role("region")
+        .says("Task")
+        .child(el("p").child(text.clone()));
+    let row = el("div.mine-row").key("task").child(bubble);
+    measured(SharedString::from(format!("{ID}/task")), row).into_any_element()
+}
+
+fn note(text: &'static str) -> AnyElement {
+    // Within another, by which assistive technology is told of it.
+    el("div")
+        .child(el("p.none").key(text).child(text))
+        .into_any_element()
+}
+
+/// What the sub-agent came to.
+fn result(key: SharedString, text: &SharedString) -> AnyElement {
+    let result = div().pt(px(8.)).child(markdown(key, text.clone()));
+    measured(SharedString::from(format!("{ID}/result")), result).into_any_element()
 }

@@ -123,9 +123,16 @@ impl Shown<'_> {
         panic!("the search never ends");
     }
 
+    /// Opens the search, as its key does in the window.
+    fn opens(&mut self) {
+        self.cx.update(|_, cx| super::super::open_find(cx));
+        self.cx.run_until_parked();
+        settle(self.cx);
+    }
+
     /// Looks for `words`, as someone who presses Ctrl+F and writes them.
     fn look_for(&mut self, words: &str) {
-        keys("ctrl-f", self.cx);
+        self.opens();
         self.cx.simulate_input(words);
         self.finish();
     }
@@ -236,7 +243,8 @@ fn a_very_long_chat_is_searched(cx: &mut TestAppContext) {
     let milliseconds = |took: Duration| took.as_secs_f64() * 1000.;
     super::super::search_held();
     let began = std::time::Instant::now();
-    shown.cx.simulate_keystrokes("ctrl-f");
+    shown.cx.update(|_, cx| super::super::open_find(cx));
+    shown.cx.run_until_parked();
     let opened = milliseconds(began.elapsed());
     assert!(shown.finder().is_some());
     shown.cx.simulate_input("lines");
@@ -255,7 +263,7 @@ fn a_very_long_chat_is_searched(cx: &mut TestAppContext) {
 fn a_key_pressed_before_the_words_are_found_counts(cx: &mut TestAppContext) {
     let workspace = json!({ "conversations": [long("one", 200)] });
     let mut shown = open(workspace, Place::Chat("one".into()), cx);
-    keys("ctrl-f", shown.cx);
+    shown.opens();
     shown.cx.simulate_input("question 2");
     shown
         .cx
@@ -291,11 +299,14 @@ fn f3_goes_on_with_the_last_words_once_the_bar_is_closed(cx: &mut TestAppContext
 fn a_dialog_over_the_chat_keeps_the_keys_to_itself(cx: &mut TestAppContext) {
     let workspace = json!({ "conversations": [long("one", 2)] });
     let mut shown = open(workspace, Place::Chat("one".into()), cx);
-    shown.cx.update(|window, cx| crate::chat::show_instructions(window, cx));
+    let sure = crate::kit::sure("Undo the changes?", "Undo");
+    shown.cx.update(|window, cx| sure.ask(|_, _| {}, window, cx));
     settle(shown.cx);
-    keys("ctrl-f f3", shown.cx);
+    shown.opens();
+    keys("f3", shown.cx);
     assert!(shown.finder().is_none());
-    keys("escape ctrl-f", shown.cx);
+    keys("escape", shown.cx);
+    shown.opens();
     assert!(shown.finder().is_some());
 }
 
@@ -405,7 +416,7 @@ fn the_bar_opens_on_what_is_chosen_or_the_last_words(cx: &mut TestAppContext) {
     // Going to another chat closes it.
     shown.go(Place::Chat("two".into()));
     assert!(shown.finder().is_none());
-    shown.press("ctrl-f");
+    shown.opens();
     assert_eq!(shown.count().as_deref(), Some("1 of 1"), "the last words");
     assert_eq!(shown.at().0, "two-a1/answer/text:0:0");
     // They are chosen, so that what is written takes their place.
@@ -414,7 +425,7 @@ fn the_bar_opens_on_what_is_chosen_or_the_last_words(cx: &mut TestAppContext) {
     assert_eq!(shown.count().as_deref(), Some("3 of 3"));
     shown.press("escape");
     // The match stays chosen, and is what the next search begins with.
-    shown.press("ctrl-f");
+    shown.opens();
     let words = reads(shown.cx);
     assert!(
         words.iter().any(|line| line == "TextInput Find in chat Question"),

@@ -7,7 +7,9 @@ use crate::{
     model::{HasModel, Place, Start},
     sidebar, ui,
 };
-use gpui_kit::{App, KeyDownEvent, Keystroke, SharedString, Window};
+use gpui_kit::{
+    Action, App, Global, KeyBinding, KeyDownEvent, Keystroke, NoAction, SharedString, Window,
+};
 use std::cell::RefCell;
 
 /// Something a key does.
@@ -88,11 +90,16 @@ impl Does {
     }
 }
 
-/// The key that does this now, as it is written: `Ctrl K`.
-pub fn of(does: Does, cx: &App) -> SharedString {
+/// The key that does this now, as it is kept: `Ctrl K`.
+fn kept(does: Does, cx: &App) -> String {
     let own = cx.own();
     let own = own.keys.get(does.id()).cloned();
-    let key = own.unwrap_or_else(|| does.first().to_owned());
+    own.unwrap_or_else(|| does.first().to_owned())
+}
+
+/// The key that does this now, as it is written.
+pub fn of(does: Does, cx: &App) -> SharedString {
+    let key = kept(does, cx);
     match cfg!(target_os = "macos") {
         true => key.replace("Ctrl ", "\u{2318} ").replace("Alt ", "\u{2325} ").into(),
         false => key.into(),
@@ -125,9 +132,82 @@ pub fn said(key: &Keystroke) -> Option<String> {
 
 /// Whether `key` is the one that does this now.
 pub fn is(does: Does, key: &Keystroke, cx: &App) -> bool {
-    let own = cx.own();
-    let own = own.keys.get(does.id()).map_or(does.first(), String::as_str);
-    said(key).is_some_and(|told| told == own)
+    said(key).is_some_and(|told| told == kept(does, cx))
+}
+
+/// A key of the window was pressed, whatever has the keyboard, a web page too (src/web/page.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Action)]
+#[action(namespace = window, no_json)]
+pub struct Pressed(Does);
+
+impl Pressed {
+    /// Whether it was the up arrow or the down one with Alt, which moves a row that has the keyboard.
+    pub fn moves_up(self, cx: &App) -> Option<bool> {
+        match kept(self.0, cx).as_str() {
+            "Alt \u{2191}" => Some(true),
+            "Alt \u{2193}" => Some(false),
+            _ => None,
+        }
+    }
+}
+
+/// The keys that are bound now.
+#[derive(Default)]
+struct Bound(Vec<(Does, String)>);
+
+impl Global for Bound {}
+
+/// A key as GPUI has it, `ctrl-k` for `Ctrl K`.
+fn bound(key: &str) -> String {
+    let parts = key.split(' ').map(|part| match part {
+        "Ctrl" if cfg!(target_os = "macos") => "cmd".to_owned(),
+        "\u{2191}" => "up".to_owned(),
+        "\u{2193}" => "down".to_owned(),
+        "\u{2190}" => "left".to_owned(),
+        "\u{2192}" => "right".to_owned(),
+        own => own.to_lowercase(),
+    });
+    parts.collect::<Vec<_>>().join("-")
+}
+
+/// Has the window hear the keys as they are now, once the look or what it does has changed.
+pub fn follow(cx: &mut App) {
+    let now: Vec<_> = Does::ALL.into_iter().map(|does| (does, kept(does, cx))).collect();
+    let before = std::mem::replace(&mut cx.default_global::<Bound>().0, now.clone());
+    if before == now {
+        return;
+    }
+    if before.is_empty() {
+        // Where nothing in the window has the keyboard, nothing in it hears of an action either.
+        cx.on_action(|pressed: &Pressed, cx| {
+            cx.propagate();
+            let (pressed, window) = (*pressed, cx.active_window());
+            cx.defer(move |cx| {
+                let Some(window) = window else { return };
+                let _ = window.update(cx, |_, window, cx| {
+                    if window.focused(cx).is_none() {
+                        act(pressed.0, window, cx);
+                    }
+                });
+            });
+        });
+    }
+    let bind = |key: &str, action: Box<dyn Action>, cx: &App| {
+        KeyBinding::load(&bound(key), action, None, false, None, cx).ok()
+    };
+    let gone = before.iter().filter(|(_, key)| now.iter().all(|(_, own)| own != key));
+    let gone = gone.filter_map(|(_, key)| bind(key, Box::new(NoAction {}), cx));
+    let came = now.iter().filter(|own| !before.contains(own));
+    let came = came.filter_map(|(does, key)| bind(key, Box::new(Pressed(*does)), cx));
+    let all: Vec<KeyBinding> = gone.chain(came).collect();
+    cx.bind_keys(all);
+}
+
+/// Does what the key is for, or leaves it to whatever else hears it.
+pub fn heard(pressed: &Pressed, window: &mut Window, cx: &mut App) {
+    if HEARS.with_borrow(Option::is_some) || !act(pressed.0, window, cx) {
+        cx.propagate();
+    }
 }
 
 /// What hears the next press of keys in place of what it does, as Customize while it is given a key.
@@ -179,6 +259,15 @@ fn escaped(window: &mut Window, cx: &mut App) -> bool {
     lies_over
 }
 
+/// Does it, unless something lies over the window that is answered first, or its chats are not read yet.
+fn act(does: Does, window: &mut Window, cx: &mut App) -> bool {
+    let covered = cx.model().nav.read(cx).over().next().is_some();
+    if covered && !(does == Search && crate::palette::is_open(cx)) {
+        return false;
+    }
+    cx.model().workspace.read(cx).is_ready() && run(does, window, cx)
+}
+
 fn run(does: Does, window: &mut Window, cx: &mut App) -> bool {
     let model = cx.model().clone();
     let chat = model.nav.read(cx).chat().cloned();
@@ -210,8 +299,8 @@ fn run(does: Does, window: &mut Window, cx: &mut App) -> bool {
     true
 }
 
-/// A key was pressed in the window, before what has the keyboard hears it. Answers whether that did
-/// what a key of the window does.
+/// A key was pressed in the window that is none of its own, before what has the keyboard hears it.
+/// Answers whether that did something.
 pub fn pressed(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
     let key = &event.keystroke;
     let told = said(key);
@@ -223,28 +312,17 @@ pub fn pressed(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool 
         return true;
     }
     let Some(told) = told else { return false };
-    let does = Does::ALL.into_iter().find(|does| {
-        let own = cx.own();
-        let own = own.keys.get(does.id());
-        own.map_or(does.first(), String::as_str) == told
-    });
     let covered = cx.model().nav.read(cx).over().next().is_some();
     // Alt with a digit chooses a project for a new chat.
     let starts = *cx.model().nav.read(cx).place() == Place::NewChat && !covered;
-    if starts && does.is_none()
+    let is_free = |cx: &App| Does::ALL.into_iter().all(|does| kept(does, cx) != told);
+    if starts && is_free(cx)
         && let Some(at) = told.strip_prefix("Alt ").and_then(|key| key.parse::<usize>().ok())
         && at > 0
     {
         return crate::chat::choose_place(at - 1, cx);
     }
-    match does {
-        Some(Search) if !covered || crate::palette::is_open(cx) => {
-            crate::palette::toggle(window, cx);
-            true
-        }
-        Some(does) if !covered => run(does, window, cx),
-        _ => false,
-    }
+    false
 }
 
 /// A key nothing in the window used: Escape puts away what lies over the page, and what is written

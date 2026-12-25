@@ -2,6 +2,7 @@
 //! pieces there are.
 use super::shutdown::shutdown;
 use crate::{
+    customize::{self, Bar},
     frame,
     kit::{El, el, ib, icon},
     look::HasLook,
@@ -15,9 +16,9 @@ use gpui_kit::{App, Context, SharedString, Window};
 /// The bar at the foot.
 pub fn foot(window: &mut Window, cx: &mut App) -> El {
     let own = cx.own();
-    let pieces: Vec<El> = own.foot.iter().filter_map(|piece| draw(piece, window, cx)).collect();
-    let bar = el("div.bar").attr("data-bar", "foot").children(pieces);
-    el("footer.foot").key("tools").attr("data-part", "footer").child(bar)
+    let pieces = own.foot.iter().map(|piece| (piece.clone(), draw(piece, window, cx))).collect();
+    let bar = customize::bar(Bar::Foot, pieces, cx);
+    customize::part(el("footer.foot").key("tools"), "footer", 0, true).child(bar)
 }
 
 /// The button of the page `of`, which leads back to the chat while its page shows.
@@ -42,7 +43,15 @@ fn draw(piece: &str, window: &mut Window, cx: &mut App) -> Option<El> {
             .key("gauge")
             .press(|_, _, cx| frame::go_usage("computer", cx)),
         "usage" => page("costs", "chart-column", "Usage", Place::Usage, cx),
-        "accounts" => page("connections", "plug", "Accounts", Place::Connections, cx),
+        "accounts" => {
+            let model = cx.model();
+            let on = *model.nav.read(cx).place() == Place::Settings
+                && model.frame.read(cx).setting == "accounts";
+            ib("plug", "Accounts")
+                .key("connections")
+                .class_if(on, "is-on")
+                .press(|_, _, cx| frame::go_setting("accounts", cx))
+        }
         "settings" => page("settings", "settings", "Settings", Place::Settings, cx),
         "time" => ib("clock", "Time and cost")
             .key("time")

@@ -6,7 +6,8 @@ use super::{
     pool::Pool,
 };
 use crate::{
-    chat::{Find, FindNext, FindPrevious},
+    chat::{FindNext, FindPrevious},
+    frame::keys,
     look::{self, Arranged, HasLook, appearance, arranged::Motion, themes::Theme, vars},
     pictures::Picture,
     window::{ReloadWindow, ZoomIn, ZoomOut, ZoomReset},
@@ -349,6 +350,11 @@ impl WebPage {
         &self.entry
     }
 
+    /// Its last picture, for what shows it small elsewhere.
+    pub fn last_picture(&self) -> Option<Arc<Picture>> {
+        self.still.as_ref()?.picture.clone()
+    }
+
     /// Its last picture, while that is what shows.
     pub(super) fn still(&self) -> Option<Arc<Picture>> {
         let live = self.phase == Phase::Shown && !self.covered;
@@ -636,7 +642,7 @@ impl WebPage {
                 view.reserve_action::<ZoomIn>();
                 view.reserve_action::<ZoomOut>();
                 view.reserve_action::<ZoomReset>();
-                view.reserve_action::<Find>();
+                view.reserve_action::<keys::Pressed>();
                 view.reserve_action::<FindNext>();
                 view.reserve_action::<FindPrevious>();
                 self.view = Some(view);

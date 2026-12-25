@@ -1,133 +1,183 @@
-// The samples made with the kit (../samples/{road,parts,late}.html) beside the same drawn by the design's own
-// page: both by Edge at the same size, the samples in the views' page as a window's web view holds them
-// (native/web/dist, which `node scripts/native-web.mjs` builds), told a look as the window tells it.
-//
-//   node native/pictures/mock/made.mjs <out folder> [road,parts,late] [look,…]
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import process from 'node:process';
-import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
-import { openAt, servePage } from './dump.mjs';
+// What the side panel shows of the design's sample chats: what each reply changed and made, what it used, its pull
+// requests, the files of its project, and what its model reads.
 
-const here = (path) => fileURLToPath(new URL(path, import.meta.url));
-/** Where the design's page shows what each sample is a port of, what of it, and what is done there. */
-const MADE = {
-  road: { kind: 'screen', place: 'screens', size: [1294, 1180], of: '.screen-page' },
-  parts: { kind: 'screen', place: 'screens', size: [1294, 1540], then: 'go("screen", { screen: "parts" })', of: '.screen-page' },
-  // Opened large, with the spaces it has in a chat, which keeps 7 pixels beside it for what scrolls.
-  late: {
-    kind: 'visual',
-    place: 'chat',
-    size: [1294, 860],
-    then: `dialog('visual', { v: 'late' });
-      document.head.append(Object.assign(document.createElement('style'), { textContent: '.as .dialog .visual .v-in { gap: 12px }' }))`,
-    of: '.dialog .v-in',
-    on: '--surface-overlay',
-    beside: 7,
-  },
-};
-
-/** What the window tells its pages of a look (`look_of` in native/src/web/page.rs). */
-const told = ([names, on]) => {
-  const [cfg, values] = [own, varsOf(own)];
-  const kept = (family) => (/^Geist/.test(family) ? '' : /Saira|Chakra|Quantico/.test(family) ? family : `${family} Variable`);
-  const mode = modeOf(cfg);
+/** What the page holds of that. Read in the page. */
+export const made = () => {
+  const land = Object.fromEntries(PROJECTS.map((own) => [own.id, landOf(own.id)]));
   return {
-    appearance: JSON.stringify({
-      version: 1,
-      themes: { dark: cfg.dark.theme, light: cfg.light.theme },
-      fonts: { interface: kept(fontOf(cfg)), chat: kept(cfg.chatFont || fontOf(cfg)), code: kept(codeFontOf(cfg)) },
-      sizes: { interface: cfg.text, chat: cfg.chatText, code: cfg.codeText + 1.5 },
-      ligatures: cfg.ligatures,
-      corners: CORNERS[cfg.corners],
-    }),
-    mode,
-    surface: values[on],
-    own: {
-      values: Object.fromEntries(names.filter((name) => values[name] !== undefined).map((name) => [name, String(values[name])])),
-      pixels: cfg.game >= 1,
-      lines: cfg.lines,
-      still: cfg.motion === 'off',
-    },
+    LAND: land,
+    TEXTS: Object.fromEntries(land.tidepool.map(([path, lines]) => [path, fileLines(path, lines)])),
+    LINES: Object.fromEntries(CHATS.flatMap((chat) => chat.changes).map((own) => [own.path, { from: own.fresh ? 1 : lineOf(own.path), fill: fileLines(own.path, 240) }])),
+    COMMITS: Object.fromEntries(Object.values(PRS).flatMap((own) => own.commits).map((name) => [name, ((seedOf(name) * 7919) >>> 0).toString(16).slice(0, 7)])),
+    SOURCE, READS, SERVERS, PLUGINS,
   };
 };
 
-/** A policy as the source that gives it to a page says it. */
-async function policy(file, name) {
-  const source = await readFile(here(`../../../${file}`), 'utf8');
-  return new RegExp(`const ${name}: &str = "([^"]*)"`).exec(source)[1];
-}
+/** The pictures the chats have made, each as the page draws it. Read in the page. */
+export const draws = async () => {
+  const box = document.body.appendChild(document.createElement('div')), all = {};
+  for (const [name, own] of Object.entries(RESULTS)) {
+    if (own.kind !== 'picture' || own.chart) continue;
+    render(html`<${Drawn} id=${name} />`, box);
+    const svg = box.querySelector('svg'), [width, height] = own.size.split(' × ').map((side) => +side * 0.8);
+    svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    svg.setAttribute('width', width);
+    svg.setAttribute('height', height);
+    const image = new Image();
+    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.outerHTML)}`;
+    await image.decode();
+    const canvas = Object.assign(document.createElement('canvas'), { width, height });
+    canvas.getContext('2d').drawImage(image, 0, 0, width, height);
+    all[name] = { width, height, data: canvas.toDataURL('image/png').split(',')[1] };
+    render(null, box);
+  }
+  box.remove();
+  return all;
+};
 
-/** Opens the views' page as a web view of the window does, at its addresses and under its policies. */
-async function openView(context, width, height) {
-  const page = await context.newPage();
-  const session = await context.newCDPSession(page);
-  await session.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: false });
-  page.on('pageerror', (error) => console.log('sample', String(error).slice(0, 400)));
-  page.on('console', (said) => said.type() === 'error' && console.log('sample', said.text().slice(0, 400)));
-  const [own, sandbox] = await Promise.all([policy('native/src/web/files.rs', 'POLICY'), policy('src-tauri/core/src/artifacts.rs', 'FRAME_CSP')]);
-  const serve = (address, policy, file) =>
-    page.route(`${address}**`, (route) =>
-      route.fulfill({ path: here(file(new URL(route.request().url()).pathname)), headers: { 'Content-Security-Policy': policy } }),
-    );
-  await serve('http://studio-app.localhost/', own, (path) => `../../web/dist${path === '/' ? '/index.html' : path}`);
-  await serve('http://studio-artifact.localhost/', sandbox, () => '../../../src/lib/artifact-preview.html');
-  await page.addInitScript(() => {
-    if (window !== top) return;
-    const heard = [];
-    window.said = [];
-    window.chrome.webview = {
-      postMessage: (message) => window.said.push(message),
-      addEventListener: (_, hear) => heard.push(hear),
-    };
-    window.tellPage = (data) => heard.forEach((hear) => hear({ data }));
-  });
-  await page.goto('http://studio-app.localhost/');
-  await page.waitForFunction(() => window.said.some(({ type }) => type === 'ready'));
-  return page;
-}
+const FAMILIES = { model: 'thinking', tools: 'commands', hold: 'held', rest: 'compaction' };
+const MEDIA = { table: 'text/csv', document: 'text/markdown', model: 'model/gltf-binary', sound: 'audio/wav' };
 
-async function main() {
-  const [out, only, looks] = process.argv.slice(2);
-  const named = { studio: null, ...JSON.parse(await readFile(new URL('looks.json', import.meta.url))) };
-  await mkdir(out, { recursive: true });
-  const design = await servePage(here('page'));
-  const styles = await Promise.all(['kit.css', 'pixels.css'].map((file) => readFile(here(`../../../src/lib/kit/${file}`), 'utf8')));
-  const names = [...new Set([...styles.join('').matchAll(/var\(--k-([a-z0-9-]+)/g)].map(([, name]) => `--${name}`))];
-  const args = ['--force-color-profile=srgb', '--force-device-scale-factor=1.5'];
-  const browser = await chromium.launch({ channel: 'msedge', args });
-  for (const name of only ? only.split(',') : Object.keys(MADE))
-    for (const look of looks ? looks.split(',') : ['studio', 'pixels', 'paper', 'control']) {
-      const { kind, place, size, then, of, on = '--bg', beside = 0 } = MADE[name];
-      const context = await browser.newContext({ viewport: null, colorScheme: 'dark', reducedMotion: 'reduce', locale: 'en-US' });
-      const page = await context.newPage();
-      const session = await context.newCDPSession(page);
-      await session.send('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: 0, mobile: false });
-      await openAt(page, design.address, { place, look: named[look], size });
-      if (then) await page.evaluate(then);
-      await page.waitForTimeout(500);
-      const shows = page.locator(of).first();
-      await shows.scrollIntoViewIfNeeded();
-      const box = await shows.boundingBox();
-      const clip = { x: box.x, y: box.y, width: Math.round(box.width) - beside, height: Math.round(box.height) };
-      await writeFile(join(out, `${name}.${look}.design.png`), await page.screenshot({ clip }));
-      const shown = await page.evaluate(told, [names, on]);
-      const view = await openView(context, clip.width, clip.height);
-      const source = await readFile(here(`../samples/${name}.html`), 'utf8');
-      const content =
-        kind === 'visual'
-          ? { kind, source, height: null }
-          : { kind, source, screen: { id: name, title: name }, values: {}, shell: 'powershell' };
-      await view.evaluate(([content, look]) => tellPage({ type: 'show', turn: 1, page: content, look }), [content, shown]);
-      await view.waitForFunction(() => window.said.some(({ type }) => type === 'shown'));
-      await view.waitForTimeout(700);
-      const heights = await view.evaluate(() => window.said.filter(({ type }) => type === 'height').map(({ height }) => height));
-      await writeFile(join(out, `${name}.${look}.sample.png`), await view.screenshot());
-      console.log(name, look, `${clip.width}x${clip.height}`, heights.length ? `as high as ${heights.at(-1)}` : '');
-      await context.close();
+/** Adds that to the workspace. `of` tells what the rest of the world knows: ids, times and models. */
+export function madeOf(world, { id, iso, now, timeOf, MODEL }) {
+  const images = [], files = [], tables = [];
+  const projects = new Map(world.PROJECTS.map((own) => [own.id, own]));
+  /** A changed file with as many lines as the page says it has. */
+  const patch = (own) => {
+    const { from, fill } = world.LINES[own.path];
+    const lines = [...(own.lines ?? [])];
+    const count = (sign) => lines.filter((line) => line[0] === sign).length;
+    for (let at = 40; count('+') < own.add; at++) lines.push(`+${fill[at % fill.length]}`);
+    for (let at = 90; count('-') < own.del; at++) lines.unshift(`-${fill[at % fill.length]}`);
+    const [added, removed] = [count('+'), count('-')], same = lines.length - added - removed;
+    return { path: own.path, kind: own.fresh ? 'added' : 'modified', hunks: [{ oldStart: own.fresh ? 0 : from, oldLines: same + removed, newStart: from, newLines: same + added, lines }] };
+  };
+  /** What a reply sent: its pictures, and each other file on its own. */
+  const sent = (names, runId) => {
+    const groups = [], group = (name, own) => groups.push({ id: id(`group ${name}`), revision: 1, runId, toolId: `sent-${name}`, files: own });
+    const pictures = names.filter((name) => world.DRAWN[name]);
+    if (pictures.length) {
+      group(pictures[0], pictures.map((name, index) => {
+        const { width, height, data } = world.DRAWN[name], own = world.RESULTS[name], bytes = Math.round(data.length * 0.75);
+        images.push([{ toolId: `sent-${pictures[0]}`, index }, { mediaType: 'image/png', data, bytes }]);
+        return { index, name: `${own.name}.png`, label: own.name, mediaType: 'image/png', bytes, width, height };
+      }));
     }
-  await browser.close();
-  design.close();
+    const cell = (own) => (/[",]/.test(own) ? `"${own.replaceAll('"', '""')}"` : own);
+    for (const name of names) {
+      const own = world.RESULTS[name], mediaType = MEDIA[own?.kind];
+      if (!mediaType) continue;
+      const text = own.rows?.map((row) => row.map(cell).join(',')).join('\n') ?? own.text?.join('\n\n');
+      const bytes = text ? Buffer.byteLength(text) : { model: 2202010, sound: 705644 }[own.kind];
+      if (own.rows) {
+        const lengths = own.rows[0].map((_, at) => Math.max(...own.rows.map((row) => row[at].length)));
+        tables.push([{ toolId: `sent-${name}` }, { sheets: [{ name: 'Table', rows: own.rows.length, columns: lengths.length, firstRow: 1 }], lengths, rows: own.rows }]);
+      }
+      if (text) files.push([{ toolId: `sent-${name}` }, { mediaType, data: Buffer.from(text).toString('base64'), bytes }]);
+      group(name, [{ index: 0, name: own.name.replace('.xlsx', '.csv'), mediaType, bytes }]);
+    }
+    return groups;
+  };
+  /** A reply with what it changed, made and used beside what it said. */
+  const reply = (message, entry, chat) => {
+    const replies = chat.log.filter((own) => own.k === 'reply'), nth = replies.indexOf(entry);
+    const { runId } = message;
+    // What it changed, by the call that did.
+    const calls = entry.parts.filter((part) => part.k === 'work').flatMap((part) => part.calls);
+    const edits = chat.changes.filter((own) => own.reply === nth && !own.undone).map((own) => ({
+      id: calls.findLast((call) => call.t === 'edit' && call.what === own.path)?.id ?? `edit ${own.path}`, files: [patch(own)],
+    }));
+    if (chat.changes.length) message.fileChanges = { revision: 1, edits };
+    // What it made. What the chat has of no reply is of the last that ended.
+    const namesOf = (own) => own.parts.filter((part) => part.k === 'made').flatMap((part) => part.ids);
+    const told = replies.flatMap(namesOf), ended = replies.findLast((own) => own.end);
+    const names = [...namesOf(entry), ...(entry === ended ? chat.made.filter((name) => !told.includes(name)) : [])];
+    const pages = names.filter((name) => world.RESULTS[name]?.kind === 'page');
+    if (pages.length) message.artifacts = pages.map((name) => ({ id: name, revision: world.RESULTS[name].v, title: world.RESULTS[name].name, language: 'html', source: (world.SOURCE[name] ?? world.SOURCE.notes).join('\n') }));
+    const groups = sent(names, runId);
+    if (groups.length) message.laterSentFiles = groups;
+    // Its sub-agents, with what each said and found.
+    const crew = chat.crew.filter((own) => own.reply === entry.id);
+    for (const block of message.blocks) {
+      if (block.tool?.category !== 'agent' || !crew.length) continue;
+      block.tool.agents = crew.map((own) => {
+        const on = own.t < own.secs, steps = own.steps.slice(0, Math.floor((own.t / own.secs) * own.steps.length) + 1);
+        return {
+          id: own.id, name: own.name, status: on ? 'running' : 'complete', task: own.asked, startMs: block.tool.startMs, elapsedMs: Math.round(own.t * 1000), model: world.MODELS[own.m].name, reasoning: 'high',
+          messages: steps.map((text, at) => ({ id: `${own.id}-${at}`, text, complete: !on || at < steps.length - 1 })), ...(on ? {} : { result: own.found }),
+        };
+      });
+    }
+    // Its time by who spent it, as the page shares that of the chat out, and what it used.
+    const took = entry.end?.took ?? chat.since ?? 48, all = Object.values(chat.spent).reduce((sum, own) => sum + own, 0) || 1;
+    if (message.timeSpent) for (const [family, own] of Object.entries(chat.spent)) if (own) message.timeSpent.spent[FAMILIES[family]] = Math.round((own / all) * took * 1000);
+    const counted = replies.reduce((sum, own) => sum + (own.end?.cost ?? 0), 0);
+    const cost = (entry.end?.cost ?? chat.run?.cost ?? 0) + (nth === 0 && entry.end ? Math.max(0, chat.cost - counted) : 0);
+    const tokens = nth === replies.length - 1 ? chat.ctx * 1000 : 40e3;
+    message.usage = {
+      revision: 1, scope: 'reply', model: MODEL[entry.m ?? chat.m], input: Math.round(tokens * 9), cachedInput: Math.round(tokens * 8.2), output: Math.round(took * 60),
+      contextInput: Math.round(tokens), contextWindow: 1e6, compactWindow: 400e3, compactAt: 368e3, costUsd: cost, costFrom: 0,
+    };
+    return message;
+  };
+  const pull = (own) => {
+    const project = world.CHATS.find((chat) => chat.id === own.chat)?.p ?? 'tidepool';
+    const standing = { ok: 'passed', run: 'runs', wait: 'waits', bad: 'failed' };
+    const ended = own.state === 'open' ? undefined : timeOf(own.when, now - 17.5 * 3600e3);
+    const began = (ended ?? now) - 600e3;
+    return {
+      url: `https://github.com/harborkeeper/${project}/pull/${own.id}`, number: own.id, title: own.title, body: own.body, state: own.state, draft: false, branch: own.branch, into: own.into,
+      added: own.add, removed: own.del, files: 3, createdAt: iso(began), ...(ended ? { endedAt: iso(ended) } : {}), conflicts: false,
+      checks: own.checks.map(([name, state, took]) => ({ name, standing: standing[state], ...(state === 'wait' ? {} : { began: iso(state === 'run' ? now - 12e3 : began) }), ...(state === 'ok' || state === 'bad' ? { ended: iso(began + took * 1000) } : {}) })),
+      commits: own.commits.map((title) => ({ id: world.COMMITS[title], title })), notes: own.notes.map(([by, text]) => ({ by, text, at: iso(began + 300e3) })),
+    };
+  };
+  /** Each of the project's files as its text stands now, with what the chats changed in it. */
+  const texts = () => Object.entries(world.TEXTS).map(([path, lines]) => {
+    const own = world.CHATS.flatMap((chat) => chat.changes).find((one) => one.path === path);
+    if (!own) return [path, lines];
+    const [hunk] = patch(own).hunks, stands = hunk.lines.filter((line) => line[0] !== '-').map((line) => line.slice(1));
+    const all = lines.concat(Array(Math.max(0, hunk.newStart - 1 - lines.length)).fill(''));
+    all.splice(hunk.newStart - 1, stands.length, ...stands);
+    return [path, all];
+  });
+  const inventory = () => {
+    const bytes = (text) => Math.round(parseFloat(text) * (text.includes('KB') ? 1024 : 1));
+    const entry = (kind, name, scope, more = {}) => ({ name, path: `C:\\Users\\me\\.claude\\${kind}\\${name}`, kind, scope, status: 'reported', detail: '', ...more });
+    const sized = (size) => ({ bytes: bytes(size), chars: bytes(size) });
+    return [
+      ...world.READS.Instructions.map(([name, scope, size]) => entry('instructions', name, scope, sized(size))),
+      ...world.SKILLS.map(([name, scope, about, on]) => entry('skills', name, scope, { detail: about, status: on ? 'reported' : 'disabled' })),
+      ...world.SERVERS.map(([name, scope, state]) => entry('mcps', name, scope, { status: state === 'Connected' ? 'connected' : 'needsAuth' })),
+      ...world.READS.Memories.map(([name, about, size]) => entry('memories', name, 'Project', { detail: about, ...sized(size) })),
+      ...world.READS.Hooks.map(([when, name, scope]) => entry('hooks', name, scope, { detail: when })),
+    ];
+  };
+  /** What the app answers about it. */
+  const answers = (conversations) => {
+    const pulls = Object.values(world.PRS).filter((own) => world.CHATS.some((chat) => chat.prs.includes(own.id)));
+    return {
+      background_work: world.CHATS.filter((own) => own.back.length).map((own) => {
+        const last = own.log.findLast((entry) => entry.k === 'reply');
+        return { conversationId: id(own.id), monitored: false, runs: own.back.map((run) => ({ id: run.id, runId: id(`run ${last?.id}`), kind: 'command', label: run.name, elapsedMs: Math.round(run.t * 1000) })) };
+      }),
+      manage_pulls: { $by: [
+        ...world.CHATS.filter((own) => own.p).map((own) => [
+          { request: { op: 'list', path: projects.get(own.p).path, since: conversations.find((one) => one.id === id(own.id)).createdAt } },
+          { branch: own.branch, pulls: pulls.filter((one) => own.prs.includes(one.id)).map(pull) },
+        ]),
+        [{ request: { op: 'list' } }, { branch: 'main', pulls: [] }],
+        ...pulls.map((own) => [{ request: { op: 'files', url: pull(own).url } }, (world.CHATS.find((chat) => chat.id === own.chat)?.changes ?? []).slice(0, 6).map((one) => ({ ...patch(one), added: one.add, removed: one.del }))]),
+      ] },
+      read_project: { $by: [
+        ...texts().map(([file, lines]) => [{ request: { op: 'read', file } }, lines.join('\n')]),
+        ...world.PROJECTS.map((own) => [{ request: { path: own.path } }, world.LAND[own.id]]),
+      ] },
+      manage_plugins: { plugins: world.PLUGINS.map(([name, version, enabled]) => ({ id: name, name, version, enabled, scope: '' })), details: [], message: '' },
+      read_tool_output_image: { $by: images }, read_tool_output_file: { $by: files },
+      read_tool_output_table: { $by: tables },
+      read_context: { provider: 'claude', model: 'opus', checkedAt: now - 60e3, execution: 'Windows', folder: '', profile: '', entries: inventory() },
+    };
+  };
+  return { reply, answers };
 }
-if (process.argv[1]?.endsWith('made.mjs')) await main();

@@ -12,13 +12,14 @@ use crate::{
     history,
     kit::{El, copy, el, ib, icon, print},
     look::{HasLook, arranged::Mine},
-    model::{HasModel, Image, Message, Sender, started},
+    model::{HasModel, Image, Message, Row, Sender, Tool, started},
     sidebar,
     text::{Said, markdown, selectable},
     ui::made_of,
     viewers,
 };
 use gpui_kit::{App, SharedString, Window};
+use serde_json::Value;
 
 /// The images `ids` names among those of the message, or all of them.
 fn images(of: &Of, ids: Option<&[SharedString]>, cx: &App) -> Vec<Image> {
@@ -211,6 +212,30 @@ pub fn mail(
         .child(icon(mark, 15.))
         .child(el("span").child(head).child(words))
         .children(known.and_then(|(_, chat)| print_of(&chat, 17., cx)))
+}
+
+/// What the agent wrote to another chat by the call `tool`: nothing where what it sent is not known.
+pub fn sent(of: &Of, tool: &Tool, cx: &App) -> Option<Leaf> {
+    /// Chats are named by the beginning of their ids too, as agents are told of them.
+    const SHORT: usize = 8;
+    let input: Value = serde_json::from_str(tool.input.as_ref()?).ok()?;
+    let text = SharedString::from(input["message"].as_str()?.trim().to_owned());
+    let named = input["chat"].as_str()?.trim();
+    let workspace = cx.model().workspace.read(cx);
+    let is_it = |row: &&Row| {
+        let begins = named.len() >= SHORT && row.id.starts_with(named);
+        row.title == named || row.id == named || begins
+    };
+    let to = workspace.rows().find(is_it).map(|row| row.id.clone());
+    let name = SharedString::from(named.to_owned());
+    let (id, said) = (of.key(format_args!("sent/{}", tool.id)), text.clone());
+    let version = made_of((&text, &to));
+    let words = SharedString::from(format!("{id}/words"));
+    let draw = move |row: El, _: &mut Window, cx: &mut App| {
+        mail("out", to.clone(), name.clone(), text.clone(), words.clone(), row, cx)
+    };
+    let own = leaf(id, version, || el("div.mail"), draw);
+    Some(own.says(move |cx| vec![Said::markdown(&said, Default::default(), cx)]))
 }
 
 fn letter(

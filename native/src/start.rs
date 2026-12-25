@@ -7,7 +7,9 @@ use crate::{
     autostart::BACKGROUND,
     client::Client,
     composer,
+    customize,
     desktop::Desktop,
+    frame,
     identity::{self, IDENTIFIER},
     instance, look,
     model::{HasModel, Model},
@@ -164,6 +166,7 @@ fn begin(
     // Active begins empty with each start of the app, once its chats are read.
     let ready = sidebar::begin(cx);
     composer::follow_queues(cx);
+    customize::begin(cx);
     let (changed, mut heard) = mpsc::unbounded();
     let updates = Updates::new(&core, move |status| {
         let _ = changed.unbounded_send(status);
@@ -235,6 +238,7 @@ fn begin(
         // limits that reset, workflows.
         if ready.await.is_ok() {
             mark("the chats");
+            cx.update(frame::open_again);
             if let Err(error) = server::go_on_for_window(&started) {
                 eprintln!("{error}");
             }

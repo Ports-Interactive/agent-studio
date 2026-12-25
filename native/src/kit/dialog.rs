@@ -8,9 +8,9 @@ use crate::{
     web,
 };
 use gpui_kit::{
-    AnyView, App, AppContext as _, Bounds, Context, ElementId, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
-    Render, SharedString, Styled as _, Window, canvas,
+    AnyView, App, AppContext as _, Bounds, Context, ElementId, FocusHandle, HitboxBehavior,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    Pixels, Render, SharedString, Styled as _, Window, canvas,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -18,7 +18,7 @@ type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Goes on to the next place for the keyboard within `focus`, or to the one before, and around at its
 /// end.
-pub(super) fn go_around(focus: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
+fn go_around(focus: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
     let mut seen: Vec<FocusHandle> = Vec::new();
     loop {
         match back {
@@ -32,6 +32,30 @@ pub(super) fn go_around(focus: &FocusHandle, back: bool, window: &mut Window, cx
             return;
         }
         seen.push(now);
+    }
+}
+
+/// Keeps Tab within `own`, whose place for the keyboard `focus` is: the window goes by the order of all
+/// that is drawn before a key is heard by what has the keyboard.
+pub fn holds_tab(own: El, focus: &FocusHandle, cx: &App) -> El {
+    let ways = [("root::Tab", false), ("root::TabPrev", true)].into_iter();
+    ways.fold(own, |own, (name, back)| match cx.build_action(name, None) {
+        Ok(action) => {
+            let focus = focus.clone();
+            own.on_boxed_action(&*action, move |_, window, cx| {
+                go_around(&focus, back, window, cx);
+            })
+        }
+        Err(_) => own,
+    })
+}
+
+/// Goes on to the next place for the keyboard, or `back` to the one before, as Tab does, for what takes
+/// that key itself.
+pub fn goes_on(back: bool, window: &mut Window, cx: &mut App) {
+    let name = if back { "root::TabPrev" } else { "root::Tab" };
+    if let Ok(tab) = cx.build_action(name, None) {
+        window.dispatch_action(tab, cx);
     }
 }
 
@@ -133,22 +157,19 @@ impl Dialog {
     }
 
     pub fn draw(self, window: &mut Window, cx: &mut App) -> El {
-        let Standing { focus, .. } =
+        let Standing { focus, topmost, .. } =
             ui::stands_with(&self.id, self.first.as_ref(), window, cx);
         web::look_behind(window, cx);
         let shut = self.close.clone().filter(|_| !self.busy);
         let lies = Rc::new(Cell::new(Bounds::<Pixels>::default()));
-        let (own, around) = (lies.clone(), focus.clone());
+        let own = lies.clone();
         let escapes = shut.clone();
         let keys = move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
-            match event.keystroke.key.as_str() {
-                "escape" => {
-                    if let Some(shut) = &escapes {
-                        shut(window, cx);
-                    }
-                }
-                "tab" => go_around(&around, event.keystroke.modifiers.shift, window, cx),
-                _ => return,
+            if event.keystroke.key != "escape" {
+                return;
+            }
+            if let Some(shut) = &escapes {
+                shut(window, cx);
             }
             cx.stop_propagation();
         };
@@ -161,7 +182,10 @@ impl Dialog {
             })
         };
         let header = el("header")
-            .children(self.back.map(|back| leads("arrow-left", "Back", Some(back))))
+            .children(self.back.map(|back| {
+                let named = format!("{}/back", ui::name_of(&self.id));
+                leads("arrow-left", "Back", Some(back)).key(SharedString::from(named))
+            }))
             .child(el("h2").child(self.title.clone()))
             .children(self.head)
             .children((!self.quiet).then(|| {
@@ -181,7 +205,7 @@ impl Dialog {
             Some(class) => panel.class(class),
             None => panel,
         };
-        let panel = panel
+        let panel = holds_tab(panel, &focus, cx)
             .key(self.id.clone())
             .role("dialog")
             .says(self.title)
@@ -191,20 +215,24 @@ impl Dialog {
             .child(header)
             .child(body)
             .children(foot);
-        // A press beside it closes it, one that only ends there does not.
-        let beside = shut.filter(|_| !self.quiet).map(|shut| {
+        // A press beside it closes it: one that only ends there does not, nor one on what lies over it, as
+        // a menu that reaches out of it or a line that tells what was done.
+        let beside = shut.filter(|_| !self.quiet && topmost).map(|shut| {
             canvas(
-                |_, _, _| {},
-                move |_, _, window, _| {
+                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                move |_, veil, window, _| {
                     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                         let left = phase.bubble() && event.button == MouseButton::Left;
-                        if left && !lies.get().contains(&event.position) {
+                        let within =
+                            lies.get().contains(&event.position) || !veil.is_hovered(window);
+                        if left && !within && super::menu::open_menu(cx).is_none() {
                             shut(window, cx);
                         }
                     });
                 },
             )
             .absolute()
+            .inset_0()
         });
         let veil = el("div.veil.center").occlude();
         let veil = beside.into_iter().fold(veil, El::beneath);
@@ -218,7 +246,10 @@ pub fn go(name: impl Into<SharedString>) -> El {
 }
 
 /// The button that closes a dialog and does nothing else.
-pub fn cancel(name: impl Into<SharedString>, close: impl Fn(&mut Window, &mut App) + 'static) -> El {
+pub fn cancel(
+    name: impl Into<SharedString>,
+    close: impl Fn(&mut Window, &mut App) + 'static,
+) -> El {
     el("button.soft")
         .child(name.into())
         .press(move |_, window, cx| close(window, cx))
@@ -317,7 +348,9 @@ impl Render for Sure {
                     run(window, cx);
                 }
             });
-        let mut dialog = dialog(SURE, self.title.clone()).size("small").on_close(close);
+        let mut dialog = dialog(SURE, self.title.clone())
+            .size("small")
+            .on_close(close);
         let mut yes = yes;
         if let Some(first) = &self.first {
             yes = yes.focused_by(first);
@@ -336,7 +369,7 @@ impl Render for Sure {
         dialog
             .children(text)
             .children(list)
-            .foot(cancel(self.no.clone(), close))
+            .foot(cancel(self.no.clone(), close).key("sure/no"))
             .foot(yes)
             .draw(window, cx)
     }

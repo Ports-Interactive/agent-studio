@@ -5,8 +5,8 @@ use crate::{
         lines::{Line, chat_key},
         state::acts_on,
     },
-    ui::stays_out_of_view,
 };
+use agent_studio_markup::stays_out_of_view;
 use gpui_kit::{App, Context, SharedString, Window};
 use std::rc::Rc;
 
@@ -95,7 +95,7 @@ impl List {
         };
         window.defer(cx, move |window, cx| {
             if !reveal {
-                stays_out_of_view(&handle, cx);
+                stays_out_of_view(&handle, window, cx);
             }
             handle.focus(window, cx);
         });

@@ -26,6 +26,8 @@ struct Kept {
     scroll: ScrollHandle,
     rows: Vec<Row>,
     guess: Pixels,
+    /// The row that comes into view with the next frame.
+    goes: Option<usize>,
 }
 
 /// What a list of rows keeps between frames.
@@ -39,7 +41,13 @@ impl Rows {
             scroll: ScrollHandle::new(),
             rows: Vec::new(),
             guess: px(guess),
+            goes: None,
         })))
+    }
+
+    /// Brings the row `at` into view, a third of the way down it.
+    pub fn show(&self, at: usize) {
+        self.0.borrow_mut().goes = Some(at);
     }
 
     /// Lists the rows of these keys from now on. Those it had keep their heights, and one that shares
@@ -187,9 +195,27 @@ impl Element for Column {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (scroll, count) = {
-            let kept = self.rows.0.borrow();
-            (kept.scroll.clone(), kept.rows.len())
+        let (scroll, count, goes) = {
+            let mut kept = self.rows.0.borrow_mut();
+            let view = kept.scroll.bounds().size.height;
+            // Not before the box knows how high it is.
+            let goes = if view > px(0.) { kept.goes.take() } else { None };
+            let goes = goes.map(|to| {
+                let above = kept.rows[..to.min(kept.rows.len())].iter();
+                let above = above.fold(px(0.), |sum, row| sum + row.height);
+                (above - view * 0.3).max(px(0.)).min((bounds.size.height - view).max(px(0.)))
+            });
+            (kept.scroll.clone(), kept.rows.len(), goes)
+        };
+        let bounds = match goes {
+            // What it scrolls lies elsewhere from this frame on.
+            Some(to) => {
+                let was = scroll.offset();
+                scroll.set_offset(point(was.x, -to));
+                window.request_animation_frame();
+                Bounds::new(bounds.origin + point(px(0.), -to - was.y), bounds.size)
+            }
+            None => bounds,
         };
         let view = scroll.bounds();
         let (top, end) = (

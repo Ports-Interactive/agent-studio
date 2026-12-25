@@ -13,9 +13,10 @@ use super::{
 use crate::{
     comparisons,
     composer::{self, Composer},
-    frame,
+    customize, frame,
     kit::{El, el, icon, standing},
-    model::{Chat, HasModel, Place, Start, Told, replies::Sends},
+    model::{Chat, HasModel, Place, Told, replies::Sends},
+    sidebar,
     ui::draws,
     workflows,
 };
@@ -82,8 +83,13 @@ impl ChatPage {
                     .messages
                     .as_ref()
                     .map(|list| list.read(cx).id().clone());
-                if shown.is_some_and(|shown| gone.contains(&shown)) {
-                    composer::new_chat(Start::default(), cx);
+                // One deleted here gives way as that is done. What is being written in one another
+                // device deleted goes on in a new chat, which the message box opens.
+                let here = |id: &SharedString| cx.model().workspace.read(cx).deleted_here(id);
+                if let Some(shown) = shown.filter(|id| gone.contains(id) && !here(id))
+                    && composer::is_empty(cx)
+                {
+                    sidebar::leaves(&shown, gone, cx);
                 }
             }),
         ];
@@ -273,7 +279,7 @@ impl ChatPage {
             let chat = chat.read(cx);
             return el("div.below").child(column.child(self.owned(chat, cx)));
         }
-        let strip = super::strip::strip(chat, window, cx);
+        let strip = super::strip::strip(chat, self.messages.as_ref(), window, cx);
         let wide = frame::column_wide(frame::page_wide(window, cx), window, cx);
         let below = composer::below(wide, window, cx);
         el("div.below").child(column.children(strip).children(below))
@@ -330,7 +336,7 @@ impl Render for ChatPage {
             Some(messages) => {
                 let filling = StyleRefinement::default().size_full();
                 let own = el("div.chat.pages").key("messages/box");
-                own.put(messages.clone().cached_while(filling, standing(cx)))
+                customize::part(own, "messages", 0, true).put(messages.clone().cached_while(filling, standing(cx)))
             }
             // It is being read.
             None => el("div.chat").key("messages/box"),

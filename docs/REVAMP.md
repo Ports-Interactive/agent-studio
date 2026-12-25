@@ -49,6 +49,8 @@ native/pictures/mock/all-looks.sh                        # every look that was d
   look goes by is a class of the parent.
 - What an entity of its own draws takes its look from where it stands: a kept view has to be drawn again
   as that changes (`kit::kept`, `kit::kept_but_for`, `kit::sliding`, which see to it).
+- Text is told to assistive technology wherever it stands, unless what it is in is called by it: a button, a
+  heading, a cell. What has a `title` or `says` is told of by that.
 - Text that is chosen, markdown and code are the app's own (`src/text`), set with the look's letters.
 
 ## How a part of the window is written
@@ -80,6 +82,9 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
   needs a `.key` if it answers anything.
 - `kit::icon(name, size)` has the page's 182 icons in lines and in pixels, and falls back to
   `native/assets/icons`. `kit::print(&ModelMark, size, account color)`. `kit::css(color)` writes a color.
+- `kit::slides(name, id, width, of, Self::part, window, cx)` is a part of a page that scrolls, moved as it was
+  drawn and drawn again only as what it reads or `of` changes; `slides_but_for` where the page that scrolls and
+  the part are one entity. It is made as it is laid out, so a rule of `@container` reaches it.
 - `kit::scrolled(id, el, window, cx)` scrolls an element whose sheet says `overflow: auto`;
   `scrolled_by` with a handle of one's own; `sideways`.
 - `kit::field(&InputState, label)`, `kit::area(&TextareaState, label, rows)`, and `typed`/`typed_area` for a
@@ -93,6 +98,14 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
 - `cx.own()` is the arrangement (`look/arranged.rs`): how a part looks and what it does goes by it
   (`own.chat.work`, `own.acts.follow`, …). `look::set("chat.width", "wide", cx)` changes one value,
   `look::change`, and `look::begin` with `look::drift` while something is dragged; all of it can be undone.
+- `look::chosen(cx)` is the reader's own arrangement, whatever `cx.own()` shows in its place while "Hold for the
+  original" is held. `look::learn` has it be as something else keeps it, which Undo does not take back, and
+  `look::on_change` hears of every change.
+- What the picker of Customize can choose is told by `customize::part(el, "row", customize::of(&id), on)`: which
+  part (`PARTS` in `customize/choices.rs`), which of several, and whether it is the one that shows. A bar whose
+  buttons its reader arranges is drawn by `customize::bar(Bar::Head, buttons, cx)`, each button under its name
+  in `customize/bars.rs`, or none where it has nothing to do. `customize::{Looks, keep_look, copy_look, paste}`
+  are the looks, for Settings as well.
 - The page's words stay: names, titles and messages are the user's own choice after five rounds. Where the
   app has something the page has not, it is written in the same bare way, or left out of sight where the
   page's table of places (`WHERE` in the artifact's `places.js`, copied below) says so.
@@ -108,8 +121,8 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
 
 `shell.rs` lays the window out, `frame/` holds what stands where, `Nav` (`model/nav.rs`) which place shows.
 
-- `Place`: `NewChat`, `Chat(id)`, `Now`, `Usage`, `Settings`, `Workflow(id)`, `Screen`; `Connections` until
-  Settings has its accounts. `nav.go(place)` shows one in the tab that is looked into in passing,
+- `Place`: `NewChat`, `Chat(id)`, `Now`, `Usage`, `Settings`, `Workflow(id)`, `Screen`. The accounts and
+  computers are a page of Settings (`frame::go_setting("accounts", cx)`). `nav.go(place)` shows one in the tab that is looked into in passing,
   `nav.go_as(place, How { apart, keep }, cx)` in one of its own, `nav.keep(cx)` has the tab stay once
   something was done there, `nav.becomes(place, cx)` turns a new chat's tab into the chat's,
   `nav.turns(place, cx)` shows another face of what the tab holds, as a workflow does with the chat that makes it.
@@ -118,7 +131,8 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
 - `cx.model().frame` (`Frame`): `panel(chat, cx)`, `change_panel`, `shows_panel`, `naming`, `sheet`, `drawer`,
   `deep`, `edit`, `picking`, `usage`, `setting`. `frame::show_in_panel(Tab::Work, Some(At::of("agent", id)), cx)`
   opens the side panel on something; `At::kind` names what stands in it (`time`, `context`, `limits`,
-  `agent`, `reads`, `file`, `visual`, `result`, `pr`).
+  `agent`, `reads`, `file`, `visual`, `result`, `pr`; `reply` and `memories` name the reply whose changes
+  show). `panels::open(&chat, Beside::…, cx)` opens a page, a file or a sub-agent by its message.
 - `Fit::of(window)`: `phone()` below 640, `slim()` below 900. `frame::lay(window, cx)` tells how wide the
   sidebar, the right side and the page are before they are laid out; `frame::page_wide`.
 - `frame::keys`: what each key does and how it is written (`keys::of(Does::New, cx)`).
@@ -131,6 +145,8 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
 | Rule | Why |
 |---|---|
 | `.tt-tab` has `max-width: 212px` | The layout library takes what is in a box for its largest size, where a browser takes its `flex-basis` |
+| `.news > li`, `.d-list > li` have a `::before` of their own (`window.css`) | A browser draws the points of a list by itself |
+| `.mx-row` has as many columns as there are computers (`--n`, `window.css`) | The page has its three |
 
 ## Decisions
 
@@ -158,7 +174,7 @@ user's words on each round decide where the two differ. For the window:
   (`cargo build --example pictures --features pictures`). Look at both pictures at full size. A place that is
   not in `PLACES` of `window.mjs` is one line there: where the window opens and what is pressed.
 - Screens and visuals are web content made with the kit of `src/lib/kit` (docs/SCREENS.md, The kit), which has the
-  parts of the page's `made.js` and `made.css` under the same names. `node native/pictures/mock/made.mjs <out>` pictures
+  parts of the page's `made.js` and `made.css` under the same names. `node native/pictures/mock/samples.mjs <out>` pictures
   the samples made with it (`native/pictures/samples/{road,parts,late}.html`), in the views' page as the window holds
   it, beside the same of the design's page, in as many looks as are named.
 - What a part does is held by tests in `src/<part>/tests`, which press, type and read as a user does
@@ -184,8 +200,8 @@ area under [State](#state). Nothing is pushed.
 | Sidebar, tabs, frame | `side.js`, `pages.js` (App, Palette) | `frame/`, `shell/`, `sidebar/`, `palette.rs` |
 | Chat | `chat.js` (Chat, its cards), `history.js`, `side.js` (Head) | `chat/`, `work/`, `questions/`, `text/` |
 | Message box and new chat | `chat.js` (Composer, engine, limits, Start), `dialogs.js` | `composer/`, `worktrees/`, `comparisons/`, `chat/start.rs`, `chat/folders/` |
-| Side panel | `panel.js` | `panels/`, `viewers/`, `context/`, `usage/time/`, `usage/panel/` |
-| Usage, Settings, Now | `pages.js`, `dialogs.js` (accounts, computers) | `usage/cost/`, `resources/`, `reservations/window`, `settings/`, `connections/`, `administration/`, `now/` |
+| Side panel | `panel.js` | `panel/`, `panels/`, `viewers/`, `context/`, `usage/time/`, `usage/panel/` |
+| Usage, Settings, Now | `pages.js`, `dialogs.js` (accounts, computers) | `now/`, `usage/page/`, `usage/cost/`, `resources/`, `reservations/page.rs`, `settings/`, `connections/`, `administration/`, `history/import_dialog/` |
 | Customize | `studio.js`, `look.js` | `customize/`, `look/` |
 | Workflows and screens | `flows.js`, `steps.js`, `screens.js`, `made.js` | `workflows/`, `screens/`, `native/web/` |
 
@@ -198,9 +214,9 @@ area under [State](#state). Nothing is pushed.
 | The kit (`kit/`), the frame, the tabs, the keys, the field that finds everything | done, to be finished with the areas |
 | The sidebar | drawn as designed; its tests are being brought along |
 | Chat | to do |
-| Message box and new chat | done; a comparison waits for the time bar of the side panel and the head of the chat |
-| Side panel | to do |
-| Usage, Settings, Now | to do |
-| Customize | to do |
+| Message box and new chat | done |
+| Side panel | done: `panel/` holds the tabs and what opens inside, `panels/` the pages, files and sub-agents of each chat, `viewers/viewer.rs` one file as large as the window |
+| Usage, Settings, Now, the dialogs of accounts and computers | done, with their tests |
+| Customize | done |
 | Workflows and screens | to do |
 

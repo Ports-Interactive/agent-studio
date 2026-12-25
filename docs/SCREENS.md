@@ -30,7 +30,7 @@ A page is made of parts (2026-12-25): cards on a grid of twelve columns, numbers
 - `src/lib/kit.ts` writes the look into the page as `--k-…` values: from Settings → Appearance in 1.x and the Viewer, and from the window's own arrangement in 2.0, which its page is told (`look_of` in `native/src/web/page.rs`), with `kit/pixels.css` where it is drawn in pixels. An open screen takes another look as it stands, and in 2.0 so does a visual made with the kit.
 - Every rule weighs one class, so a page's own class wins over the kit's and its reset of everything (`* { margin: 0 }`) does not. The kit reaches only a page that names some of it (`usesKit`), so nothing of it can touch one saved before.
 
-What agents read of it is one text in the descriptions of `save_screen` and `visualize` (`page_kit!` in `src-tauri/core/src/screens/tools.rs`), which a test holds to the parts there are. `native/pictures/samples/{road,parts,late}.html` are the design's own pages made with it, and `node native/pictures/mock/made.mjs <out>` pictures each beside the design's.
+What agents read of it is one text in the descriptions of `save_screen` and `visualize` (`page_kit!` in `src-tauri/core/src/screens/tools.rs`), which a test holds to the parts there are. `native/pictures/samples/{road,parts,late}.html` are the design's own pages made with it, and `node native/pictures/mock/samples.mjs <out>` pictures each beside the design's.
 
 The page reaches Agent Studio only through the global `studio` object:
 

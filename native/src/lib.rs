@@ -11,6 +11,7 @@ pub mod comparisons;
 pub mod composer;
 pub mod connections;
 pub mod context;
+pub mod customize;
 pub mod desktop;
 #[cfg(test)]
 mod drawn_tests;
@@ -24,7 +25,9 @@ pub mod kit;
 pub mod look;
 pub mod model;
 pub mod motion;
+pub mod now;
 pub mod palette;
+pub mod panel;
 pub mod panels;
 pub mod pictures;
 pub mod questions;

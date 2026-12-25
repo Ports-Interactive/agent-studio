@@ -1,15 +1,15 @@
 //! What a running reply does now: a last line under its work where none of its entries says it, or, where
 //! the work is summed up, a card with a look inside the step.
 use super::{
-    came,
-    items::{Sort, Stretch, What},
-    step::Told,
+    glance,
+    items::{Stretch, What},
+    step::{Told, counts},
     tree::{Leaf, leaf},
 };
 use crate::{
     chat::Of,
-    format,
-    kit::{El, el, icon, nums, time},
+    customize, format,
+    kit::{El, el, icon, many, nums, time},
     look::{
         HasLook,
         arranged::{Live, Work as Shows},
@@ -17,7 +17,13 @@ use crate::{
     model::{HasModel, StepStatus, Tool},
     reservations::{self, LiveSign},
     ui::made_of,
-    work::{self, action, lane::Lane, outcome::Outcome, timeline::tool_at},
+    work::{
+        self, action,
+        lane::Lane,
+        outcome::Outcome,
+        plan::{self, Step},
+        timeline::tool_at,
+    },
 };
 use gpui_kit::{App, SharedString, Window};
 use std::rc::Rc;
@@ -156,6 +162,11 @@ pub fn head(
     )
 }
 
+/// What it does now as a part of the window by itself.
+fn apart(own: El) -> El {
+    customize::part(own.role("region").says("Working"), "live", 0, true)
+}
+
 /// How long something goes on that began at `since`.
 fn passed(since: Option<i64>, cx: &mut App) -> Option<El> {
     let passed = (cx.clock() - since?).max(0) as f64 / 1000.;
@@ -168,7 +179,7 @@ fn as_line(of: &Of, does: Does) -> Leaf {
     let draw = move |own: El, _: &mut Window, cx: &mut App| {
         own.child(el("div.live-in").child(step(&does, None, cx)))
     };
-    leaf(of.key("now"), version, || el("section.live.as-line"), draw).told_whole()
+    leaf(of.key("now"), version, || apart(el("section.live.as-line")), draw).told_whole()
 }
 
 fn step(does: &Does, changed: Option<(usize, usize)>, cx: &mut App) -> El {
@@ -183,47 +194,90 @@ fn step(does: &Does, changed: Option<(usize, usize)>, cx: &mut App) -> El {
         .children(passed(does.since, cx))
 }
 
+/// What goes on beside the step it is at: the agents that help it, and its work in the background.
+fn beside(of: &Of, cx: &mut App) -> Option<String> {
+    let rows = cx.model().workspace.read(cx).rows();
+    let chats = rows.filter(|row| {
+        let by = row.started_by.as_ref();
+        by.is_some_and(|by| by.chat_id == of.chat_id) && row.running().is_some()
+    });
+    let helps = chats.count() + work::agents(of, cx).len();
+    let aside = work::asides(of, cx).len();
+    let helps = (helps > 0).then(|| many(helps, "agent", "agents"));
+    let aside = (aside > 0).then(|| format!("{aside} in the background"));
+    let all: Vec<String> = helps.into_iter().chain(aside).collect();
+    (!all.is_empty()).then(|| all.join(", "))
+}
+
+/// How many of its last calls are looked through for something to see.
+const BEFORE: usize = 12;
+
+/// What there is to see of what it does: of its call, else the steps of its plan around the one it is
+/// at, else what it saw last. True where that is over.
+fn look(does: &Does, lane: &Rc<Lane>, steps: &[Step], cx: &mut App) -> Option<(El, bool)> {
+    let told = |at: usize, cx: &mut App| {
+        let message = lane.message(cx)?;
+        let told = Told::of(lane, message, at, cx)?;
+        glance::glance(lane, &told, cx)
+    };
+    let own = match does.call {
+        Some(at) => told(at, cx),
+        None => glance::plan(steps),
+    };
+    if let Some(own) = own {
+        return Some((own, false));
+    }
+    let before: Vec<usize> = {
+        let work = lane.work.borrow();
+        let calls = work.timeline.calls.iter().rev().copied();
+        calls.filter(|at| Some(*at) != does.call).take(BEFORE).collect()
+    };
+    let last = before.into_iter().find_map(|at| told(at, cx))?;
+    Some((last, true))
+}
+
 /// Said once, and moving: the step with a look inside it, the plan, and who helps.
-fn card(of: &Of, lane: &Rc<Lane>, does: Does, cx: &App) -> Leaf {
+fn card(of: &Of, lane: &Rc<Lane>, does: Does, cx: &mut App) -> Leaf {
     let changes = of.read(cx).map_or(0, |message| message.changes);
     let generation = work::generation(&of.message, cx);
-    let version = made_of((&does.verb, &does.what, does.since, changes, generation));
+    let more = beside(of, cx);
+    let version = made_of((&does.verb, &does.what, does.since, changes, generation, &more));
     let (of, lane) = (of.clone(), lane.clone());
-    leaf(of.key("now"), version, || el("section.live"), move |own, window, cx| {
-        // The step it is at, or the one before while it thinks.
-        let last = does.call.or_else(|| lane.work.borrow().timeline.calls.last().copied());
-        let told = last.and_then(|at| {
-            let message = lane.message(cx)?;
-            Told::of(&lane, message, at, cx)
-        });
-        let past = does.call.is_none();
-        let look = told.map(|told| {
-            let look = el("div.look-in").class_if(past, "past");
-            match told.sort {
-                Sort::Read | Sort::Other | Sort::Agents => look,
-                _ => look.children(came::came(&lane, &told, false, window, cx)),
-            }
-        });
-        let plan = of.read(cx).and_then(|message| message.plan.clone());
-        let plan = plan.map(|plan| {
+    leaf(of.key("now"), version, || apart(el("section.live")), move |own, _, cx| {
+        let steps = of.read(cx).and_then(plan::steps).unwrap_or_default();
+        let look = look(&does, &lane, &steps, cx);
+        let look = look.map(|(look, past)| el("div.look-in").class_if(past, "past").child(look));
+        let plan = (!steps.is_empty() || more.is_some()).then(|| {
             let class = |status: StepStatus| match status {
                 StepStatus::Complete => "done",
                 StepStatus::Running => "now",
                 _ => "",
             };
-            let steps = plan.steps.iter();
-            let parts = steps.map(|step| el("i").class_if(true, class(step.status)));
-            let now = plan.steps.iter().find(|step| step.status == StepStatus::Running);
+            let parts = steps.iter().map(|step| match class(step.status) {
+                "" => el("i"),
+                class => el("i").class_if(true, class),
+            });
+            let now = steps.iter().find(|step| step.status == StepStatus::Running);
+            let segs = (!steps.is_empty()).then(|| {
+                el("span.segs").children(parts.collect::<Vec<_>>())
+            });
             el("button.plan")
                 .key(of.key("now/plan"))
-                .child(el("span.segs").children(parts.collect::<Vec<_>>()))
+                .children(segs)
                 .children(now.map(|now| el("span").child(now.title.clone())))
+                .children(more.clone().map(|more| el("span.more").child(more)))
                 .press(|_, _, cx| {
                     crate::frame::show_in_panel(crate::look::arranged::Tab::Work, None, cx);
                 })
         });
+        let changed = does.call.and_then(|at| {
+            let work = lane.work.borrow();
+            let message = lane.message(cx)?;
+            let edit = work.edit(message, &tool_at(message, at)?.id)?;
+            Some(counts(edit.files.iter()))
+        });
         let inside = el("div.live-in")
-            .child(step(&does, None, cx))
+            .child(step(&does, changed, cx))
             .children(look)
             .children(plan);
         own.child(inside)

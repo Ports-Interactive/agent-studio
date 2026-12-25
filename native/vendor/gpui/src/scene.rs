@@ -839,6 +839,7 @@ impl Primitive {
         let bounds = match &mut self {
             Primitive::Shadow(shadow) => {
                 shadow.shape_bounds.origin += by;
+                shadow.cut_bounds.origin += by;
                 &mut shadow.bounds
             }
             Primitive::Quad(quad) => &mut quad.bounds,

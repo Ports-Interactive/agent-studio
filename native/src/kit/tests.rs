@@ -56,16 +56,31 @@ fn a_menu_goes_by_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
                 menu("chat", press).label("Chat").open(
                     move |_, _| {
                         vec![
-                            item("Rename").icon("pencil").press(tells(&told, "rename")).into(),
-                            item("Pin").icon("pin").off(true).press(tells(&told, "pin")).into(),
-                            item("Delete").icon("trash").danger().press(tells(&told, "delete")).into(),
+                            item("Rename")
+                                .icon("pencil")
+                                .press(tells(&told, "rename"))
+                                .into(),
+                            item("Pin")
+                                .icon("pin")
+                                .off(true)
+                                .press(tells(&told, "pin"))
+                                .into(),
+                            item("Delete")
+                                .icon("trash")
+                                .danger()
+                                .press(tells(&told, "delete"))
+                                .into(),
                         ]
                     },
                     window,
                     cx,
                 );
             };
-            vec![el("div").child(soft("More").key("more").press(opens)).into()]
+            vec![
+                el("div")
+                    .child(soft("More").key("more").press(opens))
+                    .into(),
+            ]
         },
         cx,
     );
@@ -160,8 +175,15 @@ fn a_question_has_the_keyboard_until_it_is_answered(cx: &mut TestAppContext) {
     );
     click("delete", cx);
     let read = reads(cx);
-    assert!(read.iter().any(|line| line == "Dialog Delete this chat?"), "{read:#?}");
-    assert!(read.iter().any(|line| line.contains("It is gone from every device.")), "{read:#?}");
+    assert!(
+        read.iter().any(|line| line == "Dialog Delete this chat?"),
+        "{read:#?}"
+    );
+    assert!(
+        read.iter()
+            .any(|line| line.contains("It is gone from every device.")),
+        "{read:#?}"
+    );
     // Tab stays in it: past its last place for the keyboard comes the first.
     keys("tab", cx);
     assert_eq!(focused(cx).as_deref(), Some("sure/close"));
@@ -178,14 +200,86 @@ fn a_question_has_the_keyboard_until_it_is_answered(cx: &mut TestAppContext) {
     assert!(told.take().is_empty());
 }
 
+/// A press beside a dialog closes it alone, and one on a menu that reaches out of it does not.
+#[gpui_kit::test]
+fn a_press_beside_a_dialog_closes_the_one_on_top(cx: &mut TestAppContext) {
+    struct Asks(Told);
+    impl gpui_kit::Render for Asks {
+        fn render(
+            &mut self,
+            window: &mut gpui_kit::Window,
+            cx: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            let told = self.0.clone();
+            let list = (0..12)
+                .map(|at| Choice::new(at, format!("Branch {at}")))
+                .collect();
+            let picks = pick("Branch", 0, list, move |to: i32, _, _| {
+                told.borrow_mut().push(to.to_string());
+            });
+            dialog("asks", "Which branch?")
+                .size("small")
+                .on_close(|_, cx| shut_dialog("asks", cx))
+                .child(picks.draw().key("branch"))
+                .child(soft("Drop it").key("drop").press(|_, window, cx| {
+                    sure("Drop the branch?", "Drop").ask(|_, _| {}, window, cx);
+                }))
+                .draw(window, cx)
+        }
+    }
+    let (told, cx) = window(
+        |told, _, _| {
+            let told = told.clone();
+            let opens = soft("Ask").key("ask").press(move |_, window, cx| {
+                let asks = cx.new(|_| Asks(told.clone()));
+                open_dialog("asks", asks, window, cx);
+            });
+            vec![el("div").child(opens).into()]
+        },
+        cx,
+    );
+    click("ask", cx);
+    click("branch", cx);
+    let (dialog, entry) = (
+        place("asks", cx).unwrap(),
+        place("menu/Branch 9", cx).unwrap(),
+    );
+    assert!(
+        entry.top() > dialog.bottom(),
+        "{entry:?} is within {dialog:?}"
+    );
+    click("menu/Branch 9", cx);
+    assert_eq!(told.take(), ["9"]);
+    assert!(place("asks", cx).is_some());
+    click("drop", cx);
+    let beside = |cx: &mut VisualTestContext| {
+        cx.simulate_mouse_down(
+            point(px(4.), px(690.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        settle(cx);
+    };
+    beside(cx);
+    assert!(place("sure", cx).is_none() && place("asks", cx).is_some());
+    beside(cx);
+    assert!(place("asks", cx).is_none());
+}
+
 #[gpui_kit::test]
 fn a_switch_answers_on_its_words_and_by_the_keyboard(cx: &mut TestAppContext) {
     let (told, cx) = window(
         |told, _, _| {
             let told = told.clone();
-            let own = switch("Chime", Some("Once a chat is done".into()), false, true, move |on, _, _| {
-                told.borrow_mut().push(on.to_string());
-            });
+            let own = switch(
+                "Chime",
+                Some("Once a chat is done".into()),
+                false,
+                true,
+                move |on, _, _| {
+                    told.borrow_mut().push(on.to_string());
+                },
+            );
             vec![el("div").child(own.key("chime")).into()]
         },
         cx,
@@ -195,7 +289,10 @@ fn a_switch_answers_on_its_words_and_by_the_keyboard(cx: &mut TestAppContext) {
     keys("tab space", cx);
     assert_eq!(told.take(), ["true"]);
     let read = reads(cx);
-    assert!(read.iter().any(|line| line.starts_with("CheckBox Chime")), "{read:#?}");
+    assert!(
+        read.iter().any(|line| line.starts_with("CheckBox Chime")),
+        "{read:#?}"
+    );
 }
 
 #[gpui_kit::test]
@@ -211,12 +308,17 @@ fn an_edge_that_is_dragged_is_one_step_of_undo(cx: &mut TestAppContext) {
         },
         cx,
     );
-    let width = |cx: &mut VisualTestContext| cx.update(|_, cx| crate::look::HasLook::own(cx).panel.width);
+    let width =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| crate::look::HasLook::own(cx).panel.width);
     let edge = place("grip/side panel", cx).unwrap().center();
     cx.simulate_mouse_down(edge, MouseButton::Left, Modifiers::default());
     settle(cx);
     for by in [2., 20., 50.] {
-        cx.simulate_mouse_move(edge + point(px(by), px(0.)), MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(
+            edge + point(px(by), px(0.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
         settle(cx);
     }
     cx.simulate_mouse_up(edge, MouseButton::Left, Modifiers::default());
@@ -238,7 +340,9 @@ fn a_field_is_typed_in_and_a_long_list_found_in(cx: &mut TestAppContext) {
                 .get_or_insert_with(|| cx.new(|cx| InputState::new(window, cx)))
                 .clone();
             let told = told.clone();
-            let list = (0..20).map(|at| Choice::new(at, format!("Branch {at}"))).collect();
+            let list = (0..20)
+                .map(|at| Choice::new(at, format!("Branch {at}")))
+                .collect();
             let picks = pick("Branch", 3, list, move |to, _, _| {
                 told.borrow_mut().push(to.to_string());
             });
@@ -255,7 +359,10 @@ fn a_field_is_typed_in_and_a_long_list_found_in(cx: &mut TestAppContext) {
     cx.simulate_input("Tide");
     settle(cx);
     let value = state.borrow().clone().unwrap();
-    assert_eq!(cx.update(|_, cx| value.read(cx).value().to_string()), "Tide");
+    assert_eq!(
+        cx.update(|_, cx| value.read(cx).value().to_string()),
+        "Tide"
+    );
     click("branch", cx);
     keys("escape", cx);
     click("branch", cx);
@@ -278,9 +385,21 @@ fn text_is_marked_and_written_as_an_answer_writes_it() {
         };
         parts.into_iter().map(tag).collect()
     };
-    assert_eq!(tags(rich("Run `npm test` **now**, then")), ["Run ", "code: npm test", " ", "b: now", ", then"]);
+    assert_eq!(
+        tags(rich("Run `npm test` **now**, then")),
+        ["Run ", "code: npm test", " ", "b: now", ", then"]
+    );
     assert_eq!(tags(rich("One being `writ")), ["One being ", "code: writ"]);
-    assert_eq!(tags(marked("Tide and tide", "TIDE")), ["mark: Tide", " and ", "mark: tide"]);
-    assert_eq!((time(59.9), time(184.), time(7500.)), ("59s".into(), "3m 04s".into(), "2h 5m".into()));
-    assert_eq!((tokens(850.), tokens(12_480.), tokens(1_240_000.)), ("850".into(), "12.5K".into(), "1.2M".into()));
+    assert_eq!(
+        tags(marked("Tide and tide", "TIDE")),
+        ["mark: Tide", " and ", "mark: tide"]
+    );
+    assert_eq!(
+        (time(59.9), time(184.), time(7500.)),
+        ("59s".into(), "3m 04s".into(), "2h 5m".into())
+    );
+    assert_eq!(
+        (tokens(850.), tokens(12_480.), tokens(1_240_000.)),
+        ("850".into(), "12.5K".into(), "1.2M".into())
+    );
 }

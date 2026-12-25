@@ -21,6 +21,7 @@ use crate::{
         names::reply_model_name,
         settings::{Comparison, ComparisonRun},
     },
+    panel::{Line, scale_of, time_bar},
     ui::ModelMark,
 };
 use gpui_kit::{
@@ -300,11 +301,24 @@ impl Grid {
         Some(list)
     }
 
-    /// The column of a run: what it is and came to, what it said, and what can be done with it.
+    /// The time of a run's last reply.
+    fn line(column: &Column, cx: &mut App) -> Option<Line> {
+        let chat = column.chat.as_ref()?;
+        let now = if chat.read(cx).running().is_some() { cx.clock() } else { 0 };
+        let messages = &chat.read(cx).messages;
+        let reply = messages.iter().rev().find(|message| message.is_reply())?;
+        Some(Line::of(reply, now))
+    }
+
+    /// The column of a run: what it is and came to, what it said, and what can be done with it. The time
+    /// of all of them is told on lines `scale` milliseconds long.
+    #[allow(clippy::too_many_arguments, reason = "each says one thing of the column")]
     fn column(
         &mut self,
         at: usize,
         column: Column,
+        line: Option<Line>,
+        scale: f64,
         comparison: &Comparison,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -392,6 +406,9 @@ impl Grid {
             .class_if(picked, "picked")
             .child(header)
             .children(self.facts(&column, cx))
+            .children(line.map(|line| {
+                time_bar(key("-time"), &line).scale(scale).tall().draw(window, cx)
+            }))
             .child(said)
             .child(el("footer").children(opens).children(applies))
     }
@@ -406,10 +423,18 @@ impl Render for Grid {
         };
         let columns = self.columns(&comparison, cx);
         let lead = columns.first().and_then(|column| column.chat.clone());
+        // One scale for all, so that one sees at a glance who took how long, and with what.
+        let lines: Vec<Option<Line>> = columns.iter().map(|own| Self::line(own, cx)).collect();
+        let longest = lines.iter().flatten().fold(20_000., |most: f64, line| most.max(line.took));
+        let short = [30_000., 45_000.].into_iter().find(|scale| *scale >= longest);
+        let scale = short.unwrap_or_else(|| scale_of(longest / 1.04));
         let drawn: Vec<El> = columns
             .into_iter()
+            .zip(lines)
             .enumerate()
-            .map(|(at, column)| self.column(at, column, &comparison, window, cx))
+            .map(|(at, (column, line))| {
+                self.column(at, column, line, scale, &comparison, window, cx)
+            })
             .collect();
         let task = self.task(lead.as_ref(), cx);
         let columns = el("div.compare-cols").key("comparison-runs").children(drawn);

@@ -4,7 +4,7 @@
 //! end while a Monitor it armed goes on watching, and what that reports begins a turn of the CLI's
 //! own: until that is over its chat has not finished, though its reply completed.
 use super::{
-    Accounts, Clock, Event, NativeWorkflows, Tool,
+    Accounts, Event, HasModel as _, NativeWorkflows, Tool,
     accounts::Presence,
     workspace::{Told, Workspace},
 };
@@ -110,7 +110,6 @@ struct Word {
 
 pub struct Background {
     workspace: Entity<Workspace>,
-    clock: Entity<Clock>,
     hosts: HashMap<SharedString, Host>,
     own: HashMap<SharedString, OwnTurns>,
     words: HashMap<SharedString, Word>,
@@ -125,7 +124,6 @@ impl Background {
         client: &Client,
         workspace: &Entity<Workspace>,
         accounts: &Entity<Accounts>,
-        clock: &Entity<Clock>,
         cx: &mut App,
     ) -> Entity<Self> {
         let listed = client.call::<Vec<Snapshot>>("background_work", json!({}));
@@ -167,7 +165,6 @@ impl Background {
             .detach();
             Self {
                 workspace: workspace.clone(),
-                clock: clock.clone(),
                 hosts: HashMap::new(),
                 own: HashMap::new(),
                 words: HashMap::new(),
@@ -214,7 +211,7 @@ impl Background {
         } else {
             let host = Host {
                 runs: snapshot.runs,
-                at: self.clock.read(cx).now(),
+                at: cx.now(),
                 monitored,
             };
             self.hosts.insert(chat.clone(), host);

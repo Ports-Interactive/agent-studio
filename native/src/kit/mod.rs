@@ -18,6 +18,7 @@ mod pick;
 mod prints;
 mod rich;
 mod scroll;
+mod slider;
 #[cfg(test)]
 mod tests;
 mod words;
@@ -27,14 +28,13 @@ pub use agent_studio_markup::{
     Child, Computed, El, Hooks, Ink, Name, Placed, Press, around, el, el_of, notes, standing,
     stands_as, svg,
 };
-pub use dialog::{Dialog, Sure, cancel, dialog, go, open_dialog, shut_dialog, sure};
+pub use dialog::{Dialog, Sure, cancel, dialog, go, goes_on, holds_tab, open_dialog, shut_dialog, sure};
 pub use drawings::{folder_icon, has_icon, icon, print};
 pub use field::{area, field, typed, typed_area};
-pub(crate) use field::as_high;
-pub use grip::{Grip, grip};
-pub use kept::{kept, kept_but_for, sliding};
+pub use grip::{Grip, grip, grip_held};
+pub use kept::{kept, kept_but_for, slides, slides_but_for, sliding};
 pub use marks::{
-    Tone, css, danger, dot, figure, ib, ib_of, meter, nums, opt, press_row, soft, switch, tabs,
+    Tone, css, danger, dot, error, figure, ib, ib_of, meter, nums, opt, press_row, soft, switch, tabs,
     tone,
 };
 pub use menu::{Item, Menu, MenuAt, close_menu, item, menu, menu_at, menu_here, open_menu};
@@ -43,6 +43,7 @@ pub use over::{Over, Toast, copy, over, tell, tell_with};
 pub use pick::{Choice, Pick, pick};
 pub use rich::{marked, rich, rich_marked};
 pub use scroll::{ScrollsBy, scrolled, scrolled_by, scrolled_with, sideways};
+pub use slider::{follows, slider};
 pub use words::{dollars, many, minus, time, tokens};
 
 use crate::{
@@ -55,7 +56,6 @@ use gpui_kit::{App, Bounds, ElementId, Pixels, SharedString};
 /// those.
 pub fn page(cx: &App) -> El {
     let own = cx.own();
-    let still = own.motion == crate::look::arranged::Motion::Off || cx.reduce_motion();
     el("div.as")
         .key("window")
         .class_if(own.is_pixels(), "px")
@@ -70,7 +70,7 @@ pub fn page(cx: &App) -> El {
         .attr("data-lines", own.lines.word())
         .attr("data-frame", own.frame.word())
         .attr("data-density", own.density.word())
-        .attr("data-motion", if still { "off" } else { "calm" })
+        .attr("data-motion", if cx.reduce_motion() { "off" } else { "calm" })
         .attr("data-side", own.side.at.word())
         .attr("data-panel", own.panel.at.word())
 }

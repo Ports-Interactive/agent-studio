@@ -5,16 +5,14 @@
 //! after another. What stands is the last frame of its card, which nothing draws again: all else in the
 //! window goes by the next place already, so a press there would be that one's.
 use crate::{
-    chat::ChatPage,
-    connections, frame,
+    chat::{self, ChatPage},
+    frame,
+    kit::{El, el, ib, icon, soft},
     look::HasLook,
     model::{Chat, HasModel, Phase as Opened, Place, Reading},
     motion::entering,
-    screens, settings, sidebar,
-    ui::{
-        Button, TextStyles as _, bar_room, error_banner, faded, icon, layered, measured, notice,
-        spinner,
-    },
+    now, panel, screens, settings, sidebar,
+    ui::{TextStyles as _, bar_room, faded, layered, measured},
     usage, workflows,
 };
 use gpui_kit::{
@@ -123,11 +121,16 @@ impl Shown {
                 _late: late,
             });
         }
-        let is_read = |chat: &Entity<Chat>| chat.read(cx).reading != Reading::Reading;
-        let came = self.goes.as_ref().is_none_or(|goes| {
-            goes.late
-                || (goes.chat.as_ref().is_none_or(is_read) && !cx.model().nav.read(cx).awaits())
-        });
+        let came = match &self.goes {
+            Some(goes) if !goes.late => {
+                let chat = goes.chat.clone();
+                let is_read = |chat: &Entity<Chat>| chat.read(cx).reading != Reading::Reading;
+                chat.as_ref().is_none_or(is_read)
+                    && !cx.model().nav.read(cx).awaits()
+                    && !chat.is_some_and(|chat| chat::awaits(&chat, cx))
+            }
+            _ => true,
+        };
         if came || self.place.is_none() {
             self.place = Some(place.clone());
             // The page that stood goes with its place, and what that showed.
@@ -150,13 +153,13 @@ impl Shown {
         }
         Some(match place {
             Place::NewChat | Place::Chat(_) | Place::Workflow(_) => return None,
-            Place::Connections => connections::page(window, cx),
-            // Its page is on its way (docs/REVAMP.md).
-            Place::Now | Place::Settings => settings::page(window, cx),
-            Place::Usage => usage::cost_report(window, cx),
+            Place::Now => now::page(window, cx),
+            Place::Settings => settings::page(window, cx),
+            Place::Usage => usage::page(window, cx),
             Place::Screen { environment, id } => {
                 screens::page(environment.clone(), id.clone(), window, cx)
             }
+            Place::Result { chat, id } => panel::result_page(chat, id, cx),
         })
     }
 
@@ -182,36 +185,45 @@ impl Shown {
                 .or_else(|| workspace.row(id).map(|row| row.title.clone()))
                 .unwrap_or_default(),
             Place::Now => "Now".into(),
-            Place::Connections => "Connections".into(),
             Place::Settings => "Settings".into(),
             Place::Usage => "Usage".into(),
             Place::Workflow(id) => workflows::name(id, cx),
             Place::Screen { id, .. } => screens::title(id, cx),
+            Place::Result { chat, id } => panel::result_name(chat, id, cx),
         }
     }
 
-    /// What the window has to say above what it shows.
-    fn banners(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// What the window has to say above what it shows: what is wrong until it no longer is, and what was
+    /// told until that is put away.
+    fn banners(&self, cx: &mut Context<Self>) -> Vec<El> {
+        let line = |says: SharedString, bad: bool| {
+            let mark = icon(if bad { "circle-alert" } else { "info" }, 15.);
+            el("div.told")
+                .class_if(bad, "bad")
+                .role(if bad { "alert" } else { "status" })
+                .says(says.clone())
+                .child(mark)
+                .child(el("span").child(says))
+                .child(el("span.gap"))
+        };
         let model = cx.model().clone();
         let workspace = model.workspace.read(cx);
         let mut banners = Vec::new();
         if let Opened::Failed(error) = workspace.phase() {
-            let again = Button::new("open-again", "Try again").on_click(cx.listener({
-                let workspace = model.workspace.clone();
-                move |_, _, _, cx| workspace.update(cx, |workspace, cx| workspace.open(cx))
-            }));
+            let again = model.workspace.clone();
+            let again = soft("Try again").class("small").key("open-again").press(
+                move |_, _, cx| again.update(cx, |workspace, cx| workspace.open(cx)),
+            );
             let said = format!("Could not load your workspace. {error}");
-            banners.push(error_banner(said, Some(again), cx).into_any_element());
+            banners.push(line(said.into(), true).child(again));
         }
-        if let Some(trouble) = workspace.trouble.clone() {
-            banners.push(error_banner(trouble, None, cx).into_any_element());
-        }
+        banners.extend(workspace.trouble.clone().map(|trouble| line(trouble, true)));
         if let Some(told) = model.nav.read(cx).notice().cloned() {
             let nav = model.nav.clone();
-            let dismiss = Button::icon("dismiss-notice", icon("x", 16.), "Dismiss notification")
-                .side(cx.look().control_sm)
-                .on_click(move |_, _, cx| nav.update(cx, |nav, cx| nav.dismiss(cx)));
-            banners.push(notice(told, Some(dismiss.into_any_element()), cx).into_any_element());
+            let away = ib("x", "Dismiss")
+                .key("dismiss-notice")
+                .press(move |_, _, cx| nav.update(cx, |nav, cx| nav.dismiss(cx)));
+            banners.push(line(told, false).child(away));
         }
         banners
     }
@@ -274,7 +286,7 @@ impl Render for Shown {
                 .flex_1()
                 .items_center()
                 .justify_center()
-                .child(spinner(18., look.text_faint, cx))
+                .child(el("i.light.work"))
                 .into_any_element()
         } else {
             if !stands {

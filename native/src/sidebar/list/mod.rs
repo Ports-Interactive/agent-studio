@@ -18,6 +18,7 @@ use super::{
     watch::watch,
 };
 use crate::{
+    frame::keys::Pressed,
     kit::{self, ScrollsBy, el, scrolled_with},
     look::{HasLook, Tokens, arranged},
     model::{HasModel, Model},
@@ -54,9 +55,6 @@ pub struct Shown {
     flow_height: f32,
     /// What each is known by.
     keys: Rc<Vec<SharedString>>,
-    /// The rows with others under them, by `chat:`, `run:` or `workflow:` and their id, and whether
-    /// those are folded away.
-    folds: Rc<HashMap<SharedString, bool>>,
 }
 
 impl Shown {
@@ -74,23 +72,6 @@ impl Shown {
     /// How far a line stands in from the list's edge: a row under another does that by itself.
     pub fn left_of(&self, _: &Placed) -> f32 {
         0.
-    }
-
-    fn folds(&self, kind: &str, id: &str) -> Option<bool> {
-        self.folds.get(format!("{kind}:{id}").as_str()).copied()
-    }
-
-    /// Whether something lies under the row of the chat, and whether it is folded away.
-    pub fn nested(&self, id: &str) -> Option<bool> {
-        self.folds("chat", id)
-    }
-
-    pub fn under_run(&self, id: &str) -> Option<bool> {
-        self.folds("run", id)
-    }
-
-    pub fn under_workflow(&self, id: &str) -> Option<bool> {
-        self.folds("workflow", id)
     }
 
     fn key(&self, at: usize) -> SharedString {
@@ -205,7 +186,6 @@ impl List {
                 flow: Rc::default(),
                 flow_height: 0.,
                 keys: Rc::default(),
-                folds: Rc::default(),
             }),
             handles: HashMap::new(),
             focused: None,
@@ -412,16 +392,18 @@ impl List {
         if !held.alt || held.control || held.platform || held.shift {
             return false;
         }
-        let up = match event.keystroke.key.as_str() {
-            "up" => true,
-            "down" => false,
-            _ => return false,
-        };
-        if !Self::can_move(cx) || self.drag.is_some() {
-            return true;
+        match event.keystroke.key.as_str() {
+            "up" => self.moves(key, true, cx),
+            "down" => self.moves(key, false, cx),
+            _ => false,
         }
+    }
+
+    /// Moves the line's item one place up or down within its list. Answers whether it is an item of one,
+    /// though it may be at its end.
+    fn moves(&mut self, key: &SharedString, up: bool, cx: &mut Context<Self>) -> bool {
         let Some(at) = self.shown.find(key) else {
-            return true;
+            return false;
         };
         let items = {
             let board = self.shown.board.borrow();
@@ -429,8 +411,11 @@ impl List {
             lines::items_of(&self.shown.lines, at, group)
         };
         let Some((space, items, index)) = items else {
-            return true;
+            return false;
         };
+        if !Self::can_move(cx) || self.drag.is_some() {
+            return true;
+        }
         let to = if up {
             index.checked_sub(1)
         } else {
@@ -588,7 +573,10 @@ impl Render for List {
         let is_lines = (mode, scope) != (Mode::Agent, Scope::Screens);
         let overflows = self.keeps.scrolls().filter(|_| is_lines);
         let content = match is_lines {
-            false => screens::tree(window, cx),
+            false => {
+                self.stage.borrow_mut().laid = None;
+                screens::tree(window, cx)
+            }
             true => Lines {
                 list: cx.entity(),
                 shown: self.shown.clone(),
@@ -597,10 +585,21 @@ impl Render for List {
             .into_any_element(),
         };
         let name = lists.read(cx).list().word();
-        let rows = el("div.rows").key(name).put(content);
+        let rows = el("div.rows").key(name).track_focus(&self.panel).put(content);
+        // It is a view of its own, laid out in the room the sidebar has for it.
         let scroll = el("div.scroll")
+            .key("list")
+            // The room beneath its last line is one of the lines' own.
+            .style("width:100%;height:100%;padding-bottom:0")
             .role("tabpanel")
-            .says(list_name(lists.read(cx).list()));
+            .says(list_name(lists.read(cx).list()))
+            // On a row the keys that lead to the next chat move that instead.
+            .on_action(cx.listener(|list, pressed: &Pressed, _, cx| {
+                let row = pressed.moves_up(cx).zip(list.focused.clone());
+                if !row.is_some_and(|(up, key)| list.moves(&key, up, cx)) {
+                    cx.propagate();
+                }
+            }));
         let by = ScrollsBy {
             handle: Some(self.scroll.clone()),
             drifts: Some(Rc::new(self.keeps.drifts())),

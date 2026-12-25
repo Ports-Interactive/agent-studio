@@ -37,23 +37,25 @@ mod switches;
 mod tests;
 
 pub use answer::placed;
+pub use days::said_at;
 pub use story::agent_work;
 #[cfg(test)]
 pub use find::held as search_held;
-pub use find::{Find, FindNext, FindPrevious, open as open_find};
+pub use find::{FindNext, FindPrevious, open as open_find};
 pub use folders::{FolderAsk, ask_for_folder, choose_place, computer_choice};
 pub use instructions::show as show_instructions;
+pub use story::awaits;
 pub use list::{beside, follow};
 pub use notes::open_chat;
 pub use page::{Card, ChatPage};
 
 use crate::{
-    model::{Chat, HasModel, Message, Place},
+    model::{Chat, HasModel, Message},
     text::{Blocks, Passage, Said},
     ui::made_of,
 };
 use gpui_kit::{
-    AnyElement, App, BorrowAppContext as _, Entity, Global, IntoElement as _, ParentElement as _, SharedString, Styled as _,
+    AnyElement, App, Entity, Global, IntoElement as _, ParentElement as _, SharedString, Styled as _,
     Window, div, px,
 };
 use recall::Recalls;
@@ -102,8 +104,6 @@ pub struct Piece {
     stands: Option<Rc<Stands>>,
     /// The room it asks for above and below (`margins`).
     margins: [f32; 2],
-    /// How far below itself it may draw (`reaches`).
-    reach: f32,
     says: Option<Says>,
     /// The message whose pointed reader sees more of it (`shows_more`).
     points: Option<SharedString>,
@@ -144,7 +144,6 @@ impl Piece {
             version,
             draw: Rc::new(draw),
             margins: [0.; 2],
-            reach: 0.,
             says: None,
             points: None,
         }
@@ -239,13 +238,6 @@ impl Piece {
         (piece.margins, piece.version) = (margins, version);
         piece
     }
-
-    /// It may draw as far as `below` under itself, beside what follows, and is drawn for as long as that
-    /// shows.
-    fn reaches(mut self, below: f32) -> Self {
-        self.reach = below;
-        self
-    }
 }
 
 /// The message whose pieces are made, and what of its chat they tell.
@@ -303,17 +295,15 @@ pub fn pick_account(cx: &mut App) {
     crate::composer::pick_account(cx);
 }
 
-/// Opens Connections, at the account of `connection` where one is named.
+/// Opens the page of the accounts, at that of `connection` where one is named.
 pub fn open_connections(connection: Option<SharedString>, cx: &mut App) {
     let nav = cx.model().nav.clone();
-    nav.update(cx, |nav, cx| {
-        nav.highlighted = connection;
-        nav.go(Place::Connections, cx);
-    });
+    nav.update(cx, |nav, _| nav.highlighted = connection);
+    crate::frame::go_setting("accounts", cx);
 }
 
 /// Shows the entry of the reply `of` that began last before `at`, in milliseconds into it.
-fn go_to_moment(of: &Of, at: u64, cx: &mut App) {
+pub fn go_to_moment(of: &Of, at: u64, cx: &mut App) {
     let list = page::shown(cx).and_then(|page| page.read(cx).messages.clone());
     if let Some(list) = list {
         list.update(cx, |list, cx| list.go_to_moment(of, at, cx));
@@ -321,6 +311,6 @@ fn go_to_moment(of: &Of, at: u64, cx: &mut App) {
 }
 
 /// The chip of the pull request of the chat `row`, in its head.
-fn pulls(_: &crate::model::Row, _: &mut App) -> Option<crate::kit::El> {
-    None
+fn pulls(row: &crate::model::Row, cx: &mut App) -> Option<crate::kit::El> {
+    crate::panel::pulls::chip(row, cx)
 }

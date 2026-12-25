@@ -171,7 +171,7 @@ impl Element for Ringed {
 }
 
 /// A length of an outline as a browser has it: in whole pixels of the display, cut towards none.
-pub(crate) fn outline_length(length: Pixels, window: &Window) -> Pixels {
+fn outline_length(length: Pixels, window: &Window) -> Pixels {
     let scale = window.scale_factor();
     px((length.as_f32() * scale).trunc() / scale)
 }

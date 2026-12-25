@@ -12,11 +12,13 @@ pub use tabs::{TopTabs, to_list};
 pub use window_keys::window_keys;
 
 use crate::{
+    composer,
     look::{
         self, HasLook,
-        arranged::{Arranged, Edge, List, PanelAt, PanelOf, SideKind, Tab},
+        arranged::{Edge, PanelAt, PanelOf, SideKind, Start, Tab},
     },
     model::{Device, HasModel, How, Nav, Place},
+    sidebar,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Window};
 use std::collections::HashMap;
@@ -109,7 +111,6 @@ pub struct Edit {
 
 #[derive(Default)]
 pub struct Frame {
-    list: Option<List>,
     /// On a phone the page shows, rather than the list.
     pub deep: bool,
     /// The list lies over the page, where nothing stands at the side.
@@ -128,11 +129,15 @@ pub struct Frame {
     pub setting: SharedString,
     /// Where the window was as it last went somewhere.
     last: Option<Place>,
+    /// The tabs of the last time, until they are open again.
+    pub(crate) before: Option<String>,
 }
 
 impl Frame {
     pub fn new(nav: &Entity<Nav>, device: &Entity<Device>, cx: &mut App) -> Entity<Self> {
+        let before = device.read(cx).get(TABS).map(str::to_owned);
         let frame = cx.new(|_| Self {
+            before,
             deep: true,
             usage: "limits".into(),
             setting: "accounts".into(),
@@ -141,11 +146,7 @@ impl Frame {
         let (own, kept) = (frame.downgrade(), device.downgrade());
         cx.observe(nav, move |nav, cx| {
             let tabs = nav.read(cx).write_tabs();
-            let _ = kept.update(cx, |device, cx| {
-                if device.get(TABS) != Some(&tabs) {
-                    device.set(TABS, Some(tabs), cx);
-                }
-            });
+            let _ = kept.update(cx, |device, cx| device.set(TABS, Some(tabs), cx));
             // Going somewhere puts away what lay over the page.
             let _ = own.update(cx, |frame, cx| {
                 let place = nav.read(cx).place();
@@ -161,19 +162,6 @@ impl Frame {
         })
         .detach();
         frame
-    }
-
-    /// The list that stands at the side: the one chosen, else the first there is.
-    pub fn list(&self, own: &Arranged) -> List {
-        let first = own.lists.first().copied().unwrap_or(List::Chats);
-        self.list
-            .filter(|list| own.lists.contains(list))
-            .unwrap_or(first)
-    }
-
-    pub fn show_list(&mut self, list: List, cx: &mut Context<Self>) {
-        self.list = Some(list);
-        cx.notify();
     }
 
     fn key(chat: &str, cx: &App) -> SharedString {
@@ -365,44 +353,80 @@ pub fn toggle_panel(window: &Window, cx: &mut App) {
 }
 
 /// Goes to a page of Usage: `limits`, `costs`, `time` or `computer`.
-pub fn go_usage(page: &'static str, cx: &mut App) {
+pub fn go_usage(page: impl Into<SharedString>, cx: &mut App) {
     let model = cx.model().clone();
-    model.frame.update(cx, |frame, _| frame.usage = page.into());
+    let page = page.into();
+    model.frame.update(cx, |frame, cx| {
+        frame.usage = page;
+        cx.notify();
+    });
     model.nav.update(cx, |nav, cx| nav.go(Place::Usage, cx));
 }
 
 /// Goes to a page of Settings by its name.
 pub fn go_setting(page: impl Into<SharedString>, cx: &mut App) {
     let model = cx.model().clone();
-    model.frame.update(cx, |frame, _| frame.setting = page.into());
+    let page = page.into();
+    model.frame.update(cx, |frame, cx| {
+        frame.setting = page;
+        cx.notify();
+    });
     model.nav.update(cx, |nav, cx| nav.go(Place::Settings, cx));
+}
+
+/// Opens the tabs of the last time again, once the chats are read, on what the app is to open on.
+/// Whoever went somewhere or wrote something meanwhile stays there.
+pub fn open_again(cx: &mut App) {
+    let model = cx.model().clone();
+    let before = model.frame.update(cx, |frame, _| frame.before.take());
+    let went = !model.nav.read(cx).is_new() || !composer::is_empty(cx);
+    let stays = went.then(|| model.nav.read(cx).place().clone());
+    let workspace = model.workspace.clone();
+    let shown = model.nav.update(cx, |nav, cx| {
+        let chats: Vec<SharedString> = {
+            let rows = workspace.read(cx).rows();
+            rows.map(|row| row.id.clone()).collect()
+        };
+        let there = |place: &Place| match place {
+            Place::Chat(id) => chats.contains(id),
+            _ => true,
+        };
+        nav.read_tabs(&before?, there, cx)
+    });
+    let to = match look::acts(cx).start {
+        _ if stays.is_some() => stays.clone().unwrap_or(Place::NewChat),
+        Start::Last => {
+            let first = || sidebar::active_chats(cx).into_iter().next().map(Place::Chat);
+            shown.or_else(first).unwrap_or(Place::NewChat)
+        }
+        Start::New => Place::NewChat,
+        Start::Now => Place::Now,
+    };
+    let writes = stays.is_none() && matches!(to, Place::Chat(_) | Place::NewChat);
+    model.nav.update(cx, |nav, cx| nav.go(to, cx));
+    if writes {
+        composer::focus(cx);
+    }
 }
 
 /// Opens Customize, on the part of the window or the half of it that is named, or puts it away where
 /// neither is.
 pub fn customize(part: &str, cx: &mut App) {
     let frame = cx.model().frame.clone();
+    let open = frame.read(cx).edit.is_some();
+    match part {
+        "" if open => return crate::customize::close(cx),
+        "" | "do" => {}
+        part => return crate::customize::choose(part, cx),
+    }
     frame.update(cx, |frame, cx| {
-        if frame.edit.is_some() && part.is_empty() {
-            frame.edit = None;
-            frame.picking = false;
-            return cx.notify();
-        }
         let edit = frame.edit.get_or_insert(Edit {
             look: true,
             tab: "looks".into(),
             part: "sidebar".into(),
             beside: false,
         });
-        match part {
-            "" => {}
-            "do" => edit.look = false,
-            part => {
-                edit.look = true;
-                edit.tab = "parts".into();
-                edit.part = part.to_owned().into();
-            }
-        }
+        edit.look = part != "do";
         cx.notify();
     });
 }

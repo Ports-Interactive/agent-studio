@@ -48,10 +48,22 @@ pub struct Changed {
     pub previous: Option<SharedString>,
     pub kind: ChangeKind,
     pub hunks: Vec<Hunk>,
+    /// The same with the lines around them, as far as its edits told of these.
+    pub around: Vec<Hunk>,
     /// Lines added and removed, where they are known.
     pub counts: Option<(u64, u64)>,
     /// Why there is no diff of it.
     pub unavailable: Option<&'static str>,
+}
+
+impl Changed {
+    /// What changed with what stands around it.
+    pub fn shown(&self) -> &[Hunk] {
+        match self.around.is_empty() {
+            true => &self.hunks,
+            false => &self.around,
+        }
+    }
 }
 
 /// What some replies did to files (`ChangeSummary`).
@@ -422,6 +434,61 @@ impl<'a> Followed<'a> {
     }
 }
 
+/// How many lines show around a change, as Git has it.
+const AROUND: usize = 3;
+
+impl Followed<'_> {
+    /// `hunks` with the lines that stand around each, where some edit told of them. Those that touch are
+    /// one.
+    fn around(&self, hunks: &[Hunk]) -> Vec<Hunk> {
+        // An empty side names the line it follows.
+        let place = |start: u64, lines: u64| (start - u64::from(lines > 0)) as usize;
+        let mut all: Vec<Hunk> = Vec::new();
+        // The line after the last one told of, in the file as it was.
+        let mut told = 0;
+        for (at, hunk) in hunks.iter().enumerate() {
+            let old = place(hunk.old_start, hunk.old_lines);
+            let new = place(hunk.new_start, hunk.new_lines);
+            let known = |at: usize| self.original.get(&at).copied();
+            let mut before: Vec<Line> = (old.saturating_sub(AROUND).max(told)..old)
+                .rev()
+                .map_while(known)
+                .collect();
+            before.reverse();
+            let end = old + hunk.old_lines as usize;
+            let next = hunks.get(at + 1);
+            let next = next.map_or(usize::MAX, |next| place(next.old_start, next.old_lines));
+            let after: Vec<Line> = (end..(end + AROUND).min(next)).map_while(known).collect();
+            let mut lines = Vec::with_capacity(before.len() + hunk.lines.len() + after.len());
+            before.iter().for_each(|line| encoded(' ', *line, &mut lines));
+            lines.extend(hunk.lines.iter().cloned());
+            after.iter().for_each(|line| encoded(' ', *line, &mut lines));
+            let same = (before.len() + after.len()) as u64;
+            let from = old - before.len();
+            match all.last_mut().filter(|_| from == told) {
+                Some(last) => {
+                    last.old_lines += hunk.old_lines + same;
+                    last.new_lines += hunk.new_lines + same;
+                    last.lines.extend(lines);
+                }
+                None => {
+                    let start = |at: usize, lines: u64| (at + usize::from(lines > 0)) as u64;
+                    let (old_lines, new_lines) = (hunk.old_lines + same, hunk.new_lines + same);
+                    all.push(Hunk {
+                        old_start: start(from, old_lines),
+                        old_lines,
+                        new_start: start(new - before.len(), new_lines),
+                        new_lines,
+                        lines,
+                    });
+                }
+            }
+            told = end + after.len();
+        }
+        all
+    }
+}
+
 /// What the edits of one file come to together (`combine`), or none where they left it as it was.
 fn combined(steps: &[Step]) -> Option<Changed> {
     let (first, last) = (steps.first()?.patch, steps.last()?.patch);
@@ -462,6 +529,7 @@ fn combined(steps: &[Step]) -> Option<Changed> {
     let sum = |lines: fn(&Hunk) -> u64| hunks.iter().map(lines).sum();
     Some(Changed {
         counts: Some((sum(|hunk| hunk.new_lines), sum(|hunk| hunk.old_lines))),
+        around: followed.around(&hunks),
         hunks,
         ..file
     })

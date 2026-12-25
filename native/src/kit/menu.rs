@@ -329,7 +329,10 @@ impl From<Item> for Child {
         };
         let on = item.on == Some(true);
         let (press, stays) = (item.press, item.stays);
-        let own = own.says(item.name.clone());
+        let own = own.says(match &item.note {
+            Some(note) => format!("{}, {note}", item.name).into(),
+            None => item.name.clone(),
+        });
         let own = match item.whole {
             Some(whole) => own.children(whole),
             None => own
@@ -431,11 +434,6 @@ impl Menu {
             "up" => around(at.map_or(count - 1, |at| at + count - 1), true).find(|at| names[*at].1),
             "home" if !writes => around(0, false).find(|at| names[*at].1),
             "end" if !writes => around(count - 1, true).find(|at| names[*at].1),
-            "tab" => {
-                // Tab stays within the menu, as with a dialog.
-                super::dialog::go_around(&self.focus, key.modifiers.shift, window, cx);
-                return cx.stop_propagation();
-            }
             letter if !writes && letter.chars().count() == 1 && !key.modifiers.modified() => {
                 around(at.map_or(0, |at| at + 1), false).find(|at| {
                     let (name, usable, _) = &names[*at];
@@ -500,6 +498,8 @@ impl Render for Menu {
             None => own,
         };
         let own = super::scrolled("menu-scroll", own, window, cx).track_focus(&self.focus);
+        // Tab stays within the menu, as with a dialog.
+        let own = super::holds_tab(own, &self.focus, cx);
         el("div")
             .key("menu-place")
             .style("position:absolute;inset:0")

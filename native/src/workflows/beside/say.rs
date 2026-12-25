@@ -17,7 +17,7 @@ use gpui_kit::{
         IndentInline, InlineToken, InputAccessibility, InputContent, InputEvent, InputState,
         OutdentInline, Textarea, TextareaState,
     },
-    div, px,
+    canvas, div, px,
 };
 use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
@@ -342,7 +342,17 @@ impl RenderOnce for Field {
                 });
                 open_values(&step, at.label("Value"), Some(path), choose, Some(drop), window, cx);
             });
-        let high = crate::kit::as_high(&self.text, taken, window, cx);
+        // How its text breaks is known once it was laid out this wide: as high as that has it then.
+        let breaks = self.text.clone();
+        let high = canvas(
+            move |_, window, cx| {
+                if breaks.read(cx).display_map().wrap_row_count() != taken {
+                    window.defer(cx, move |_, cx| breaks.update(cx, |_, cx| cx.notify()));
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute();
         div()
             .id((self.id.clone(), "field"))
             .takes_text(&self.text)

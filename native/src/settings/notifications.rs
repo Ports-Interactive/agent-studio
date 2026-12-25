@@ -1,20 +1,71 @@
-//! DesktopNotifications.svelte: whether this computer shows alerts for chats, and with the chime. The
-//! app keeps both and shows a test as it shows any alert (the core's notifications.rs).
-use super::parts::{actions, alert, checkbox_line, first, looks_again, state, status, then};
+//! Whether this computer tells of chats, with the chime, and of which. The app keeps whether it does and
+//! shows a test as it shows any alert (the core's notifications.rs); of what it tells is this device's.
+use super::parts::{alert, first, looks_again, section, then};
 use crate::{
+    kit::{El, el, soft, switch, tell},
     model::{HasModel, new_id},
-    ui::{Button, Kind, card, checkbox},
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, SharedString, Task,
-    Window,
+    App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Task, Window,
 };
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Map, Value, json};
 use std::time::Duration;
 
-/// How often the card asks again, since an alert that could not show says so there.
+/// How often the page asks again, since an alert that could not show says so there.
 const AGAIN: Duration = Duration::from_secs(5);
+/// Where this device keeps what it does not tell of.
+const KEPT: &str = "agent-studio.alerts";
+
+/// What an alert can be of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tells {
+    Asks,
+    Ends,
+    Workflows,
+}
+
+impl Tells {
+    const ALL: [Self; 3] = [Self::Asks, Self::Ends, Self::Workflows];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Asks => "asks",
+            Self::Ends => "ends",
+            Self::Workflows => "workflows",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Asks => "A chat needs me",
+            Self::Ends => "A reply has finished",
+            Self::Workflows => "A workflow needs me",
+        }
+    }
+}
+
+fn kept(cx: &App) -> Map<String, Value> {
+    let text = cx.model().device.read(cx).get(KEPT);
+    let kept = text.and_then(|text| serde_json::from_str(text).ok());
+    kept.unwrap_or_default()
+}
+
+/// Whether this device tells of `what`: it does until that was turned off.
+pub fn tells_of(what: Tells, cx: &App) -> bool {
+    kept(cx).get(what.id()) != Some(&Value::Bool(false))
+}
+
+fn tell_of(what: Tells, on: bool, cx: &mut App) {
+    let mut kept = kept(cx);
+    match on {
+        true => kept.remove(what.id()),
+        false => kept.insert(what.id().into(), false.into()),
+    };
+    let kept = (!kept.is_empty()).then(|| Value::Object(kept).to_string());
+    let device = cx.model().device.clone();
+    device.update(cx, |device, cx| device.set(KEPT, kept, cx));
+}
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,7 +80,6 @@ pub(super) struct Notifications {
     settings: Option<Settings>,
     busy: bool,
     error: Option<SharedString>,
-    said: Option<&'static str>,
     /// Moves on with each change, so that a reading begun before it is not taken.
     revision: u64,
     _rounds: Task<()>,
@@ -45,7 +95,6 @@ impl Notifications {
                 settings: None,
                 busy: false,
                 error: None,
-                said: None,
                 revision: 0,
                 _rounds: rounds,
             }
@@ -83,7 +132,6 @@ impl Notifications {
         self.revision += 1;
         self.busy = true;
         self.error = None;
-        self.said = None;
         cx.notify();
     }
 
@@ -111,22 +159,38 @@ impl Notifications {
             let read = client.call::<Settings>("desktop_notification_settings", json!({}));
             read.await
         };
-        then(cx, work, |card, came, _| {
+        then(cx, work, |card, came, cx| {
             card.busy = false;
             match came {
                 Ok(settings) => {
                     card.settings = Some(settings);
-                    card.said = Some("Test sent. Check your desktop notifications.");
+                    tell("A test is on its way.", cx);
                 }
                 Err(error) => card.error = Some(error.into()),
             }
         });
     }
+
+    fn of_what(cx: &mut Context<Self>) -> Vec<El> {
+        let switches = Tells::ALL.map(|what| {
+            let own = cx.weak_entity();
+            let on = tells_of(what, cx);
+            switch(what.name(), None, on, true, move |on, _, cx| {
+                tell_of(what, on, cx);
+                let _ = own.update(cx, |_, cx| cx.notify());
+            })
+            .key(SharedString::from(format!("tells/{}", what.id())))
+        });
+        [el("h4").child("When")]
+            .into_iter()
+            .chain(switches)
+            .collect()
+    }
 }
 
 impl Render for Notifications {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let card = card("bell", "Notifications");
+        let section = section("notifications");
         let error = self.error.clone();
         let Some(Settings {
             enabled,
@@ -134,41 +198,28 @@ impl Render for Notifications {
             last_error,
         }) = self.settings.clone()
         else {
-            return card.children(error.map(|error| alert(error, cx)));
+            return section.children(error.map(alert));
         };
-        let stands = if enabled {
-            "Enabled on this computer"
-        } else {
-            "Off on this computer"
-        };
-        let chime = checkbox("chime", "Play the Agent Studio chime", sound)
-            .disabled(self.busy)
-            .on_change(cx.processor(move |card: &mut Self, sound, _, cx| {
-                card.change(enabled, sound, cx);
-            }));
-        let row = if enabled {
-            let test = Button::new("test", "Send test notification")
-                .disabled(self.busy)
-                .on_click(cx.listener(|card, _, _, cx| card.test(cx)));
-            let disable = Button::new("disable", "Disable notifications")
-                .kind(Kind::Text)
-                .disabled(self.busy)
-                .on_click(cx.listener(move |card, _, _, cx| card.change(false, sound, cx)));
-            actions(14.).child(test).child(disable)
-        } else {
-            let label = match self.busy {
-                true => "Enabling…",
-                false => "Enable notifications",
-            };
-            let enable = Button::new("enable", label)
-                .disabled(self.busy)
-                .on_click(cx.listener(move |card, _, _, cx| card.change(true, sound, cx)));
-            actions(14.).child(enable)
-        };
-        card.child(state(stands, cx))
-            .child(checkbox_line(chime))
-            .child(row)
-            .children(error.or(last_error).map(|error| alert(error, cx)))
-            .children(self.said.map(|said| status(said, cx)))
+        let tells = cx.processor(move |card: &mut Self, enabled, _, cx| {
+            card.change(enabled, sound, cx);
+        });
+        let chimes = cx.processor(move |card: &mut Self, sound, _, cx| {
+            card.change(enabled, sound, cx);
+        });
+        let test = cx.weak_entity();
+        let test = soft("Send a test")
+            .key("test")
+            .disabled(self.busy || !enabled)
+            .press(move |_, _, cx| {
+                let _ = test.update(cx, |card, cx| card.test(cx));
+            });
+        section
+            .child(
+                switch("Tell me on this computer", None, enabled, !self.busy, tells).key("tells"),
+            )
+            .child(switch("Play the chime", None, sound, !self.busy, chimes).key("chime"))
+            .children(Self::of_what(cx))
+            .child(el("div.acts").child(test))
+            .children(error.or(last_error).map(alert))
     }
 }

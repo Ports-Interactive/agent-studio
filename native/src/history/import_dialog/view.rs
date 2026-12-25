@@ -3,437 +3,285 @@
 use super::{ImportDialog, NAME, account_name, cause, counted, open_chat, when};
 use crate::{
     history::{close, imports::Listed},
-    look::HasLook,
-    model::{HasModel, folder_name},
-    ui::{
-        Button, Hinted, Kind, TextStyles, Width, checkbox, dialog, dialog_actions, dialog_text,
-        faded, field, icon, measured, picker, provider_color, provider_glyph, provider_tile, rows,
-        scroll_box, selectable, spinner,
+    kit::{
+        self, Child, Choice, El, cancel, dialog, el, field, go, ib, many, pick, print, soft,
+        switch, tabs,
     },
+    look::HasLook,
+    model::{HasModel, Provider, folder_name},
+    ui::{ModelMark, account_color, rows},
 };
 use agent_studio_core::sends::places;
 use gpui_kit::{
-    AnyElement, Context, IntoElement, ParentElement, Render, Role, SharedString, Styled, Window,
-    div, prelude::*, px,
+    Context, Focusable as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Window, div, px,
 };
 
-/// How much of a chat shows that is here already.
-const HERE: f32 = 0.72;
+/// How far the chats lie from one another, as whatever else a dialog holds does.
+const BETWEEN: f32 = 11.;
 
 impl ImportDialog {
-    /// The search, the account, and which chats are listed.
-    fn toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let look = cx.look();
-        let query = self.query(window, cx);
-        // Its sign stands nearer to the edge than a field's words do.
-        let sign = icon("search", 15.).color(look.text_muted);
-        let search = field("import/search", "Search chats", &query)
-            .before(div().ml(px(-2.)).child(sign))
-            .clears()
-            .labelled();
-        let choose = cx.processor(|dialog: &mut Self, account, _, cx| {
+    /// The agent, the account, and which chats are listed.
+    fn toolbar(&mut self, cx: &mut Context<Self>) -> El {
+        let agents = vec![
+            (None, SharedString::from("All"), None),
+            (Some(Provider::Claude), "Claude Code".into(), None),
+            (Some(Provider::Codex), "Codex".into(), None),
+        ];
+        let agent = cx.processor(|dialog: &mut Self, agent, _, cx| {
+            dialog.agent = agent;
+            dialog.arrange(cx);
+        });
+        let account = cx.processor(|dialog: &mut Self, account, _, cx| {
             dialog.account = account;
             dialog.arrange(cx);
         });
-        let account = picker(
-            "import/account",
-            "Account",
-            self.accounts.clone(),
-            self.account.clone(),
-        )
-        .field()
-        .disabled(self.chats.is_empty())
-        .on_change(move |id, window, cx| choose(id.clone(), window, cx));
+        let accounts = self.accounts.iter().map(|own| {
+            let choice = Choice::new(own.id.clone(), own.name.clone());
+            match own.detail.clone() {
+                Some(detail) => choice.note(detail),
+                None => choice,
+            }
+        });
+        let accounts = pick("Account", self.account.clone(), accounts.collect(), account)
+            .off(self.chats.is_empty())
+            .draw();
+        el("div.f-top")
+            .child(tabs("Agent", &self.agent, agents, agent))
+            .child(accounts.key("import/account"))
+    }
+
+    /// The search, and reading everything again.
+    fn finds(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<El> {
+        let query = self.query(window, cx);
         let studio = cx.processor(|dialog: &mut Self, shows, _, cx| {
             dialog.shows_studio = shows;
             dialog.arrange(cx);
         });
-        let own = "Show chats Agent Studio started";
-        let again = Button::icon(
-            "import/again",
-            icon("refresh-cw", 16.),
-            "Read the chats again",
-        )
-        .disabled(self.progress.is_some() || self.loading)
-        .on_click(cx.listener(|dialog, _, _, cx| dialog.load(cx)));
-        div()
-            .flex()
-            .flex_none()
-            .flex_wrap()
-            .items_center()
-            .gap(px(10.))
-            .child(
-                div()
-                    .flex_grow(1.)
-                    .flex_basis(look.text_px(220.))
-                    .min_w(px(0.))
-                    .child(search),
-            )
-            .child(
-                div()
-                    .flex_basis(look.text_px(240.))
-                    .min_w(px(180.))
-                    .child(account),
-            )
-            .child(
-                checkbox("import/studio", own, self.shows_studio)
-                    .text(look.text_sm)
-                    .apart(px(7.))
-                    .on_change(studio),
-            )
-            .child(again)
-    }
-
-    /// Choosing all that shows, and how much that is.
-    fn head(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let look = cx.look();
-        let choosable = self.choosable();
-        let mut chosen = choosable.iter().map(|key| self.selected.contains(key));
-        let all = !choosable.is_empty() && chosen.clone().all(|chosen| chosen);
-        let some = chosen.any(|chosen| chosen);
-        let choose = cx.processor(|dialog: &mut Self, all, _, cx| dialog.choose_all(all, cx));
-        let every = checkbox("import/all", "Select all shown", all)
-            .mixed(some && !all)
-            .text(look.text_sm)
-            .colored(look.text_secondary)
-            .apart(px(7.))
-            .disabled(self.progress.is_some() || choosable.is_empty())
-            .on_change(choose);
+        let own = cx.weak_entity();
+        let again = ib("refresh-cw", "Read them again")
+            .key("import/again")
+            .disabled(self.progress.is_some() || self.loading)
+            .press(move |_, _, cx| {
+                let _ = own.update(cx, |dialog, cx| dialog.load(cx));
+            });
         let says = match (self.loading, self.reading) {
-            (true, 0) => "Reading chats on this computer…".into(),
-            (true, 1) => "Reading chats on this computer (1 place left)…".into(),
-            (true, left) => format!("Reading chats on this computer ({left} places left)…"),
+            (true, 0 | 1) => "Reads the chats of this computer…".into(),
+            (true, left) => format!("Reads the chats of this computer, {left} places left…"),
             (false, _) => counted(self.shown.len()),
         };
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_between()
-            .gap(px(12.))
-            .px(px(10.))
-            .child(every)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .sized(look.text_sm, &look)
-                    .text_color(look.text_muted)
-                    .whitespace_nowrap()
-                    .when(self.loading, |this| {
-                        this.child(spinner(14., look.text_muted, cx))
-                    })
-                    .child(says),
-            )
+        let shows = switch("Those started here", None, self.shows_studio, true, studio);
+        vec![
+            field(&query, "Find a chat").key("import/search"),
+            el("div.f-top").child(el("small").child(says)).child(
+                el("span.acts")
+                    .child(shows.key("import/studio"))
+                    .child(again),
+            ),
+        ]
     }
 
-    /// What is said of a chat beneath its title, a dot between each two.
-    fn details(&self, chat: &Listed, cx: &Context<Self>) -> impl IntoElement + use<> {
+    /// The listed chat `chat`, the `at`th that shows.
+    fn row(&self, chat: &Listed, at: usize, cx: &mut Context<Self>) -> El {
+        let busy = self.progress.is_some();
+        let holds = self.conversation_of(chat);
+        let usable = !busy && self.can_choose(chat);
+        let chosen = self.selected.contains(&chat.key) || holds.is_some();
+        let id = |part: &str| SharedString::from(format!("import/{}/{part}", chat.key));
+        let toggles = {
+            let (own, key) = (cx.weak_entity(), chat.key.clone());
+            move |cx: &mut gpui_kit::App| {
+                let _ = own.update(cx, |dialog, cx| dialog.choose(&key, !chosen, cx));
+            }
+        };
         let look = cx.look();
+        let settings = cx.model().workspace.read(cx).settings();
+        let account = chat.connection_id.as_deref();
+        let account = account.and_then(|id| settings.fleet.connection(id));
+        let account =
+            account.map(|own| account_color(settings.account_color(&own.account_id), &look));
+        let model = chat.model.as_deref().unwrap_or_default();
+        // A print goes by the name a model is called by.
+        let model = places::model_name(model);
+        let mark = print(&ModelMark::of(chat.provider, &model), 17., account);
         let folder = match folder_name(&chat.path) {
             "" => "No folder".into(),
             folder => folder.to_owned(),
         };
-        let fleet = &cx.model().workspace.read(cx).settings().fleet;
-        let account = (self.account == super::ALL).then(|| account_name(chat, fleet).to_string());
+        let from = Some(chat.origin.name(chat.provider).to_owned());
+        let whose =
+            (self.account == super::ALL).then(|| account_name(chat, &settings.fleet).to_string());
         let model = chat.model.as_deref().map(places::model_name);
         let archived = chat.archived.then(|| "Archived".to_owned());
-        let origin = chat.origin.name(chat.provider).to_owned();
-        let more = [Some(origin), account, model, archived];
-        let faint = look.text_faint;
-        let more = more.into_iter().flatten().map(|said| {
-            div()
-                .flex()
-                .child(div().mx(px(6.)).text_color(faint).child("·"))
-                .child(said)
-        });
-        div()
-            .flex()
-            .flex_wrap()
-            .gap_y(px(2.))
-            .min_w(px(0.))
-            .sized(look.text_sm, &look)
-            .text_color(look.text_muted)
-            .whitespace_nowrap()
-            .child(
-                div()
-                    .id(SharedString::from(format!("import/{}/folder", chat.key)))
-                    .hint(chat.path.clone())
-                    .child(folder),
-            )
-            .children(more)
-    }
-
-    /// The listed chat `chat`, the `at`th that shows.
-    fn row(&self, chat: &Listed, at: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let look = cx.look();
-        let busy = self.progress.is_some();
-        let holds = self.conversation_of(chat);
-        let id = |part: &str| SharedString::from(format!("import/{}/{part}", chat.key));
-        let key = chat.key.clone();
-        let choose = cx.processor(move |dialog: &mut Self, chosen, _, cx| {
-            dialog.choose(&key, chosen, cx);
-        });
-        let chooses = checkbox(
-            id("chosen"),
-            format!("Import {}", chat.title),
-            self.selected.contains(&chat.key),
-        )
-        .bare()
-        .disabled(busy || !self.can_choose(chat))
-        .on_change(choose);
-        let glyph = provider_glyph(chat.provider);
-        let color = provider_color(chat.provider);
-        let title = div()
-            .id(id("title"))
-            .sized(look.text_base, &look)
-            .weight(500.)
-            .text_color(look.text)
-            .truncate()
-            .child(chat.title.clone())
-            .when_some(chat.preview.clone(), |this, preview| this.hint(preview));
         let warns = chat.unavailable.as_ref().filter(|_| holds.is_none());
-        let warns = warns.map(|why| {
-            let read = match chat.location {
-                Some(_) => " It can still be imported to read.",
-                None => "",
-            };
-            // Its middle on the first line's.
-            let lower = look.text_px(8.) - look.control_px(6.);
-            div()
-                .flex()
-                .items_start()
-                .gap(px(5.))
-                .sized(look.text_sm, &look)
-                .text_color(look.warning)
-                .child(
-                    div()
-                        .flex_none()
-                        .mt(lower)
-                        .child(icon("triangle-alert", 12.).color(look.warning)),
-                )
-                .child(div().flex_1().min_w(px(0.)).child(format!("{why}{read}")))
+        let warns = warns.map(|why| match chat.location {
+            Some(_) => format!("{why} It can still be brought in to read."),
+            None => why.to_string(),
         });
-        let here = holds.clone().map(|holds| {
-            let taken = chat.imported || self.imported.contains_key(&chat.key);
-            let open = Button::new(id("open"), "Open")
-                .kind(Kind::Text)
-                .says(format!("Open {}", chat.title))
+        let hint = [
+            Some(chat.path.to_string()),
+            from,
+            whose,
+            model,
+            archived,
+            chat.preview.as_ref().map(ToString::to_string),
+        ];
+        let hint = hint.into_iter().flatten().filter(|part| !part.is_empty());
+        let hint = hint.collect::<Vec<_>>().join("\n");
+        let under = warns.unwrap_or(folder);
+        let end = match &holds {
+            Some(_) if chat.imported || self.imported.contains_key(&chat.key) => {
+                "In History".into()
+            }
+            Some(_) => "Started here".into(),
+            None => when(chat, cx.now()),
+        };
+        let by_box = toggles.clone();
+        let input = el("input")
+            .attr("type", "checkbox")
+            .key(id("chosen"))
+            .role("checkbox")
+            .checked(chosen)
+            .aria(chosen)
+            .says(format!("Bring in {}", chat.title))
+            .disabled(!usable)
+            .press(move |_, _, cx| {
+                cx.stop_propagation();
+                by_box(cx);
+            });
+        let open = holds.map(|holds| {
+            soft("Open")
+                .class("small")
+                .key(id("open"))
                 .disabled(busy)
-                .on_click(move |_, _, cx| open_chat(holds.clone(), cx));
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(8.))
-                .sized(look.text_sm, &look)
-                .text_color(look.text_secondary)
-                .whitespace_nowrap()
-                .child(if taken { "Imported" } else { "In Agent Studio" })
-                .child(open)
+                .press(move |_, _, cx| open_chat(holds.clone(), cx))
         });
-        let hover = look.hover;
-        // Where nothing holds it yet, the room of saying so stays.
-        let here = div().flex_none().children(here);
-        let row = div()
-            .id(id("row"))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .px(px(10.))
-            .py(px(8.))
-            .rounded(look.radius_md)
-            .hover(move |this| this.bg(hover))
-            .child(div().flex_none().child(chooses))
-            .child(provider_tile([28., 15.], look.radius_sm, glyph, color, cx))
+        el("label.check-line")
+            .key(SharedString::from(format!("chat at {}", at + 1)))
+            .title(hint)
+            .child(input)
+            .child(mark)
             .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .flex_col()
-                    .min_w(px(0.))
-                    .gap(px(3.))
-                    .child(title)
-                    .child(self.details(chat, cx))
-                    .children(warns),
+                el("span.name")
+                    .child(el("span").child(chat.title.clone()))
+                    .child(el("small").child(under)),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .sized(look.text_sm, &look)
-                    .text_color(look.text_muted)
-                    .whitespace_nowrap()
-                    .child(when(chat, cx.model().clock.read(cx).now())),
-            )
-            .child(here);
-        let row = measured(format!("chat at {}", at + 1), row);
-        faded(row, if holds.is_some() { HERE } else { 1. })
+            .child(el("small").child(end))
+            .children(open)
+            .pointed(usable.then_some(
+                move |_: &kit::Press, _: &mut Window, cx: &mut gpui_kit::App| toggles(cx),
+            ))
     }
 
-    fn list(&self, cx: &mut Context<Self>) -> AnyElement {
-        let look = cx.look();
-        let framed = |this: gpui_kit::Div| {
-            this.border_1()
-                .border_color(look.border)
-                .rounded(look.radius_lg)
-                .bg(look.surface_sunken)
-        };
+    fn list(&self, cx: &mut Context<Self>) -> El {
         if self.shown.is_empty() {
             let says = match (self.loading, self.chats.is_empty()) {
                 (true, _) => "",
-                (false, true) => "No chats found on this computer.",
-                (false, false) => "No chats match.",
+                (false, true) => "No chats on this computer.",
+                (false, false) => "Nothing found.",
             };
-            return framed(div())
-                .flex_1()
-                .min_h(px(120.))
-                .px(px(16.))
-                .py(px(32.))
-                .text_center()
-                .text_color(look.text_muted)
-                .text_size(look.text_base)
-                .leading(look.leading_normal)
-                .child(says)
-                .into_any_element();
+            return el("div.f-list").child(el("p.none").child(says));
         }
         let (dialog, shown) = (cx.entity(), self.shown.clone());
-        let last = shown.len() - 1;
         let list = rows("import/list", &self.rows, move |at, _, cx| {
             dialog.update(cx, |dialog, cx| {
                 // One that has gone since is there no more with the next frame.
                 let chat = shown.get(at).and_then(|at| dialog.chats.get(*at));
                 let row = chat.cloned().map(|chat| dialog.row(&chat, at, cx));
-                div()
-                    .px(px(4.))
-                    .when(at == 0, |this| this.pt(px(4.)))
-                    .when(at == last, |this| this.pb(px(4.)))
-                    .children(row)
-                    .into_any_element()
+                div().pb(px(BETWEEN)).children(row).into_any_element()
             })
         });
-        framed(div())
-            .id("import/chats")
-            .role(Role::List)
-            .aria_label("Chats to import")
-            .flex()
-            .flex_1()
-            .flex_col()
-            .min_h(px(120.))
-            .overflow_hidden()
-            .child(list.flex_1().min_h(px(0.)))
-            .into_any_element()
+        el("div.f-list.long")
+            .role("list")
+            .says("Chats")
+            .put(list.flex_1().min_h(px(0.)))
     }
 
     /// What could not be read or imported, a line for each.
-    fn troubles(
-        &self,
-        name: &'static str,
-        lines: &[SharedString],
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        if lines.is_empty() {
-            return None;
-        }
-        let look = cx.look();
-        let lines = lines.iter().enumerate().map(|(at, line)| {
-            let id = SharedString::from(format!("{name}/{at}"));
-            div().child(selectable(id, cause(line).to_owned()))
-        });
-        let lines = div()
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .px(px(12.))
-            .py(px(9.))
-            .text_size(look.text_sm)
-            .leading(look.leading_normal)
-            .text_color(look.danger)
-            .children(lines);
-        let banner = scroll_box(name)
-            .flex_none()
-            .max_h(px(120.))
-            .border_1()
-            .border_color(look.danger_border)
-            .rounded(look.radius_md)
-            .bg(look.danger_soft)
-            .child(lines);
-        Some(measured(name, banner))
+    fn troubles(name: &'static str, lines: &[SharedString]) -> Option<El> {
+        let lines: Vec<El> = lines
+            .iter()
+            .map(|line| el("p.error").child(cause(line).to_owned()))
+            .collect();
+        (!lines.is_empty()).then(|| el("div").key(name).children(lines))
     }
 
-    fn actions(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let look = cx.look();
+    fn foot(&self, cx: &mut Context<Self>) -> Vec<Child> {
+        if let Some(progress) = self.progress {
+            let left = progress.of - progress.done;
+            let own = cx.weak_entity();
+            let stop = soft(if self.stopping {
+                "Stops…"
+            } else {
+                "Stop after this one"
+            })
+            .key("import/stop")
+            .disabled(self.stopping)
+            .press(move |_, _, cx| {
+                let _ = own.update(cx, |dialog, cx| {
+                    dialog.stopping = true;
+                    cx.notify();
+                });
+            });
+            let says = el("span").child(format!("{} left", many(left, "chat", "chats")));
+            return vec![
+                el("p.does").child(el("i.light.work")).child(says).into(),
+                el("span.gap").into(),
+                stop.into(),
+            ];
+        }
+        let choosable = self.choosable();
+        let all = !choosable.is_empty() && choosable.iter().all(|key| self.selected.contains(key));
+        let own = cx.weak_entity();
+        let every = soft(if all { "None" } else { "All" })
+            .key("import/all")
+            .disabled(choosable.is_empty())
+            .press(move |_, _, cx| {
+                let _ = own.update(cx, |dialog, cx| dialog.choose_all(!all, cx));
+            });
+        let own = cx.weak_entity();
         let count = self.selected.len();
-        let says = match self.progress {
-            Some(progress) => {
-                let at = (progress.done + 1).min(progress.of);
-                format!("Importing {at} of {}…", progress.of)
-            }
-            None => format!("Import {}", counted(count)),
+        let label = if count > 0 {
+            format!("Bring in {count}")
+        } else {
+            "Bring in".into()
         };
-        let ends = match self.progress {
-            Some(_) => {
-                let label = match self.stopping {
-                    true => "Stopping…",
-                    false => "Stop after this chat",
-                };
-                Button::new("import/stop", label)
-                    .disabled(self.stopping)
-                    .on_click(cx.listener(|dialog, _, _, cx| {
-                        dialog.stopping = true;
-                        cx.notify();
-                    }))
-            }
-            None => Button::new("import/close", "Close").on_click(|_, _, cx| close(NAME, cx)),
-        };
-        dialog_actions(cx)
-            .flex_none()
-            .children(self.summary.clone().map(|summary| {
-                div()
-                    .mr_auto()
-                    .self_center()
-                    .sized(look.text_sm, &look)
-                    .text_color(look.text_secondary)
-                    .child(summary)
-            }))
-            .child(ends)
-            .child(
-                Button::new("import/confirm", says)
-                    .kind(Kind::Primary)
-                    .disabled(self.progress.is_some() || count == 0)
-                    .on_click(cx.listener(|dialog, _, _, cx| dialog.import(cx))),
-            )
+        let run = go(label)
+            .key("import/confirm")
+            .disabled(count == 0)
+            .press(move |_, _, cx| {
+                let _ = own.update(cx, |dialog, cx| dialog.import(cx));
+            });
+        let summary = self.summary.clone().map(|says| el("small").child(says));
+        let close_it = cancel("Close", |_, cx| close(NAME, cx)).key("import/close");
+        let mut foot: Vec<Child> = vec![every.into()];
+        foot.extend(summary.map(Child::from));
+        foot.extend([el("span.gap").into(), close_it.into(), run.into()]);
+        foot
     }
 }
 
 impl Render for ImportDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = cx.look();
-        let truncated = self.truncated.then(|| {
-            dialog_text(cx)
-                .flex_none()
-                .text_size(look.text_sm)
-                .child("Showing the 5,000 most recent chats of each place.")
-        });
-        let (failures, errors) = (self.failures.clone(), self.errors.clone());
-        dialog(NAME, "Import chats")
-            .width(Width::Wide)
+        let truncated = self
+            .truncated
+            .then(|| el("p.d-note").child("The 5,000 most recent chats of each place are listed."));
+        let toolbar = self.toolbar(cx);
+        let finds = self.finds(window, cx);
+        let search = self.query(window, cx).focus_handle(cx);
+        let shell = dialog(NAME, "Bring chats in")
+            .first(&search)
             .busy(self.progress.is_some())
             .on_close(|_, cx| close(NAME, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .flex_col()
-                    .gap(px(12.))
-                    .min_h(px(0.))
-                    .child(self.toolbar(window, cx))
-                    .child(self.head(cx))
-                    .child(self.list(cx))
-                    .children(truncated)
-                    .children(self.troubles("import/failures", &failures, cx))
-                    .children(self.troubles("import/errors", &errors, cx))
-                    .child(self.actions(cx)),
-            )
+            .child(toolbar)
+            .children(finds)
+            .child(self.list(cx))
+            .children(truncated)
+            .children(Self::troubles("import/failures", &self.failures))
+            .children(Self::troubles("import/errors", &self.errors));
+        let foot = self.foot(cx);
+        foot.into_iter()
+            .fold(shell, |shell, part| shell.foot(part))
+            .draw(window, cx)
     }
 }

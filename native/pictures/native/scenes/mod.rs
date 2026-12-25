@@ -1,37 +1,19 @@
-//! The scenes, each laid out as the page of its name in ../page/scenes.
-mod administration;
-mod bars;
-mod buttons;
-mod cards;
-mod choices;
-mod colors;
-mod context;
-mod fields;
-mod history;
-mod icons;
-mod ink;
-mod marks;
-mod overlays;
-mod panels;
-mod pickers;
-mod prose;
-mod reservations;
-mod resources;
+//! The whole window over a workspace, as the design's page shows its sample world (../../mock), and what
+//! the checks in a window look at by itself: files, pictures, visuals and web pages.
 mod screens;
-mod scrolling;
-mod text;
-mod usage;
 pub mod viewers;
 pub mod web;
 mod workflows;
 
 use crate::shot::Shot;
 use agent_studio_native::{
-    format,
+    format, frame,
     look::{self, HasLook},
     model::{HasModel, Model, Place, staged::Staged},
+    now::{self, News, Of},
     settings,
     shell::Shell,
+    sidebar,
     ui::TextStyles,
 };
 use gpui_kit::{
@@ -83,7 +65,9 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
     let workspace = shot.workspace.clone().unwrap_or_else(|| json!({}));
     settings::Played::stand_in(&workspace["answers"], cx);
     let told = workspace["told"].clone();
+    let given = workspace["answers"]["read_context"].clone();
     let (images, screens) = (workspace["images"].clone(), workspace["screens"].clone());
+    let (feed, unread) = (workspace["feed"].clone(), workspace["unread"].clone());
     let staged = Model::stage(workspace, now, cx);
     cx.set_global(Staging(staged.clone()));
     if images.is_object() {
@@ -101,7 +85,7 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
         screens::answers(&staged, screens);
     }
     if told.is_object() {
-        answers(told, &staged);
+        answers(told, given, &staged);
     }
     if shot.workspace.is_none() {
         return open(&shot.scene, window, cx);
@@ -110,16 +94,24 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
     agent_studio_native::screens::begin(cx);
     let place = match shot.place.as_deref() {
         None => Place::NewChat,
-        Some("connections") => Place::Connections,
         Some("settings") => Place::Settings,
-        Some("costs" | "usage") => Place::Usage,
+        Some("usage") => Place::Usage,
         Some("now") => Place::Now,
-        Some(place) => match place.strip_prefix("workflow:") {
-            Some(id) => {
+        // A page of Usage or of Settings, as `usage/costs`.
+        Some(place) => match place.split_once(['/', ':']) {
+            Some(("usage", page)) => {
+                frame::go_usage(page.to_owned(), cx);
+                Place::Usage
+            }
+            Some(("settings", page)) => {
+                frame::go_setting(page.to_owned(), cx);
+                Place::Settings
+            }
+            Some(("workflow", id)) => {
                 workflows::open(id.to_owned(), cx);
                 Place::NewChat
             }
-            None => Place::Chat(place.to_owned().into()),
+            _ => Place::Chat(place.to_owned().into()),
         },
     };
     let nav = cx.model().nav.clone();
@@ -128,14 +120,28 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
         nav.highlighted = shot.highlight.clone().map(Into::into);
     });
     let shell = cx.new(|cx| Shell::new(window, cx));
+    let unread = serde_json::from_value(unread).unwrap_or_default();
+    let watch = sidebar::pending_watch(cx);
+    watch.update(cx, |watch, cx| watch.holds_unread(unread, cx));
+    let news = feed.as_array().into_iter().flatten();
+    let news = news.filter_map(|own| {
+        Some(News {
+            at: format::parse(own["at"].as_str()?)?,
+            icon: own["icon"].as_str()?.to_owned().leak(),
+            of: Of::Chat(own["chat"].as_str()?.to_owned().into()),
+            says: own["says"].as_str()?.to_owned().into(),
+        })
+    });
+    let news = news.collect();
+    now::feed(cx).update(cx, |feed, cx| feed.hold(news, cx));
     let draw: Draw =
         Box::new(move |_, _| div().size_full().child(shell.clone()).into_any_element());
     Some(cx.new(|_| Scene(draw)))
 }
 
 /// Has the sample world answer what the message box asks its computers: their folders, the branches of
-/// their repositories, an agent's commands and the files of a project.
-fn answers(told: Value, staged: &Staged) {
+/// their repositories, an agent's commands beside what else it is `given`, and the files of a project.
+fn answers(told: Value, given: Value, staged: &Staged) {
     let of = told.clone();
     staged.answers("list_folders", move |asked| {
         let path = asked["path"].as_str().unwrap_or_default();
@@ -153,8 +159,11 @@ fn answers(told: Value, staged: &Staged) {
     });
     let of = told.clone();
     staged.answers("read_context", move |asked| {
-        let provider = asked["provider"].as_str().unwrap_or("claude");
-        Ok(json!({ "provider": provider, "entries": [], "commands": of["commands"] }))
+        let mut given = given.as_object().cloned().unwrap_or_default();
+        given.entry("entries").or_insert_with(|| json!([]));
+        given.insert("provider".into(), asked["provider"].as_str().unwrap_or("claude").into());
+        given.insert("commands".into(), of["commands"].clone());
+        Ok(Value::Object(given))
     });
     staged.answers("search_mentions", move |asked| {
         let query = asked["query"].as_str().unwrap_or_default().to_lowercase();
@@ -170,70 +179,7 @@ const NOW: format::Millis = 1_797_951_600_000;
 
 pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scene>> {
     let draw: Draw = match name {
-        "buttons" => Box::new(buttons::draw),
-        "text" => Box::new(text::draw),
-        "usage-panel" => {
-            usage::stage(cx);
-            Box::new(usage::panel)
-        }
-        "usage-lists" => {
-            usage::stage(cx);
-            usage::read_all(cx);
-            Box::new(usage::lists)
-        }
-        "usage-time" | "usage-time-end" | "usage-time-short" => {
-            usage::stage_time(cx);
-            Box::new(usage::time)
-        }
-        "usage-time-card" => {
-            usage::stage_time(cx);
-            Box::new(usage::time_cards)
-        }
-        "choices" => {
-            let state = cx.new(|_| choices::State::new());
-            Box::new(move |window, cx| choices::draw(&state, window, cx))
-        }
-        "fields" => {
-            let state = cx.new(|cx| fields::State::new(window, cx));
-            Box::new(move |window, cx| fields::draw(&state, window, cx))
-        }
-        "pickers" => {
-            let state = cx.new(|_| pickers::State::new());
-            Box::new(move |window, cx| pickers::draw(&state, window, cx))
-        }
-        "marks" => {
-            let state = cx.new(|_| "week".into());
-            Box::new(move |window, cx| marks::draw(&state, window, cx))
-        }
-        "colors" => {
-            let state = cx.new(|_| colors::State::new());
-            Box::new(move |window, cx| colors::draw(&state, window, cx))
-        }
-        "overlays" => {
-            let state = cx.new(|_| overlays::State::default());
-            Box::new(move |window, cx| overlays::draw(&state, window, cx))
-        }
-        "scrolling" => {
-            let state = cx.new(|cx| scrolling::State::new(window, cx));
-            Box::new(move |window, cx| scrolling::draw(&state, window, cx))
-        }
-        "cards" => {
-            let cards = cards::open(cx);
-            Box::new(move |window, cx| cards::draw(&cards, window, cx))
-        }
-        "ink" => Box::new(ink::draw),
-        "icons" => Box::new(icons::draw),
-        "artifact" | "visual-large" | "claude-page" | "subagent" => {
-            cx.set_global(Ready(panels::is_shown));
-            let state = panels::open(name, window, cx);
-            Box::new(move |window, cx| panels::draw(&state, window, cx))
-        }
-        "pages" => {
-            let state = panels::open(name, window, cx);
-            Box::new(move |window, cx| panels::draw_cards(&state, window, cx))
-        }
-        "images" | "files" | "compared" | "viewer" | "media" | "broken" | "reading" | "far"
-        | "photo" => {
+        "images" | "files" | "compared" | "media" | "broken" | "reading" | "far" | "photo" => {
             let state = viewers::State::new(name, cx);
             Box::new(move |window, cx| viewers::draw(&state, window, cx))
         }
@@ -244,29 +190,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
         "attached" => {
             let state = viewers::State::new(name, cx);
             Box::new(move |_, cx| viewers::draw_attached(&state, cx))
-        }
-        "reservation-holds" => reservations::cards("holds", 2, [740., 310.], cx),
-        "reservation-actives" => reservations::cards("underWay", 3, [420., 390.], cx),
-        "reservation-marks" => Box::new(reservations::marks),
-        "reservation-gauge" => reservations::gauge(cx),
-        "reservations-now" | "reservations-end" => reservations::window("now", cx),
-        "reservations-past" => reservations::window("past", cx),
-        "reservations-empty" => reservations::window("empty", cx),
-        "bars" => bars::draw(cx),
-        "resource-meters" => resources::meters(cx),
-        "resources" => resources::window(cx),
-        name if name.starts_with("context") => {
-            context::open(name, cx);
-            Box::new(context::draw)
-        }
-        "rewind" | "undo-files" | "undone-files" | "undo-checking" | "undo-failed"
-        | "import-chats" | "import-reading" | "import-empty" => {
-            history::open(name, cx);
-            Box::new(history::draw)
-        }
-        "administration" => {
-            administration::open(cx);
-            Box::new(administration::draw)
         }
         "swatches" => {
             let state = cx.new(web::Swatches::new);
@@ -290,7 +213,7 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
             cx.set_global(web::Shown(state.clone()));
             Box::new(move |window, cx| web::draw(&state, window, cx))
         }
-        name => prose::open(name, cx)?,
+        _ => return None,
     };
     Some(cx.new(|_| Scene(draw)))
 }
@@ -299,25 +222,7 @@ pub fn none(cx: &mut App) -> Entity<Scene> {
     cx.new(|_| Scene(Box::new(|_, _| div().into_any_element())))
 }
 
-/// What an area opened over the window, which the shell would lay there.
-pub fn over(cx: &App) -> AnyElement {
-    let over = cx.model().nav.read(cx).over();
-    let over: Vec<_> = over.map(|(_, view)| view.clone()).collect();
-    div().size_full().children(over).into_any_element()
-}
-
-/// What a page's scene places with `position: absolute`.
+/// What a scene places with `position: absolute`.
 pub fn at(left: f32, top: f32) -> gpui_kit::Div {
     div().absolute().left(px(left)).top(px(top))
-}
-
-/// What a page's scene places with `position: absolute` and lays out in a row.
-pub fn row(top: f32, gap: f32) -> gpui_kit::Div {
-    div()
-        .absolute()
-        .left(px(24.))
-        .top(px(top))
-        .flex()
-        .items_center()
-        .gap(px(gap))
 }

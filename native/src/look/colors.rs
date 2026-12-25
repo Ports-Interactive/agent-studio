@@ -25,6 +25,20 @@ pub struct Oklch {
     pub h: f64,
 }
 
+/// Accents to start from, the app's own first, as bright or as deep as each look carries them.
+pub const ACCENTS: [(&str, [&str; 2]); 10] = [
+    ("Lime", ["#c4e88c", "#bde37c"]),
+    ("Green", ["#7cdd93", "#1b9247"]),
+    ("Teal", ["#5fd3cf", "#048c89"]),
+    ("Blue", ["#71b2fb", "#0075d2"]),
+    ("Violet", ["#aa94fd", "#7850da"]),
+    ("Pink", ["#f79cd0", "#cd3f9b"]),
+    ("Red", ["#fb8276", "#d73431"]),
+    ("Orange", ["#fca864", "#ce7005"]),
+    ("Yellow", ["#eed469", "#f2c94c"]),
+    ("Silver", ["#ced2db", "#33363d"]),
+];
+
 pub const WHITE: Rgb = Rgb::new(255.0, 255.0, 255.0);
 pub const BLACK: Rgb = Rgb::new(0.0, 0.0, 0.0);
 

@@ -125,7 +125,7 @@ pub struct El {
     goes_on: [bool; 2],
     /// What GPUI knows it by, the same from the first time that is asked: before it is placed for one no
     /// other lays out.
-    known: std::cell::OnceCell<ElementId>,
+    known: std::cell::OnceCell<Option<ElementId>>,
 }
 
 /// The sign `tag.class.class` writes.
@@ -425,7 +425,13 @@ impl El {
 
     /// Calls `lies` with where it is, each time it was laid out.
     pub fn lies(mut self, lies: impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static) -> Self {
-        self.lies = Some(Box::new(lies));
+        self.lies = Some(match self.lies.take() {
+            Some(before) => Box::new(move |bounds, window, cx| {
+                before(bounds, window, cx);
+                lies(bounds, window, cx);
+            }),
+            None => Box::new(lies),
+        });
         self
     }
 
@@ -587,11 +593,12 @@ impl El {
         });
         let says = says.or(self.title.clone());
         self.hushes = self.hushed || called || role.is_some_and(|_| self.says_all());
-        // Text that nothing around it is called by is told of by itself.
-        if listens && !self.hushes && role.is_none() && self.elsewhere.is_none()
-            && let Some(text) = self.tells()
-        {
-            self.hushes = true;
+        // Text that nothing around it is called by is told of by itself, and a mark without any by what
+        // it says.
+        let alone = listens && !self.hushes && role.is_none() && self.elsewhere.is_none();
+        let tells = alone.then(|| self.tells()).flatten();
+        if let Some(text) = tells.clone().or(says.clone().filter(|_| alone)) {
+            self.hushes = tells.is_some();
             let _ = By(self.interactivity())
                 .role(gpui_kit::accesskit::Role::Label)
                 .aria_label(text);
@@ -615,7 +622,7 @@ impl El {
                 hear(own, touch, path, press);
             }
             if let Some(title) = self.title.take() {
-                if called && listens && says_other(own, &title) {
+                if (called || alone) && listens && says_other(own, &title) {
                     let _ = By(own).aria_description(title.clone());
                 }
                 let _ = By(own).tooltip(move |window, cx| {
@@ -810,6 +817,8 @@ struct Kid {
     above: i32,
     /// The how manieth of its siblings it is, for what the window draws by itself.
     at: u32,
+    /// It is no element of the sheet's, such as a view.
+    foreign: bool,
 }
 
 impl Kid {
@@ -820,6 +829,7 @@ impl Kid {
             order: 0,
             above: 0,
             at: 0,
+            foreign: false,
         }
     }
 
@@ -832,14 +842,12 @@ impl Kid {
             order: computed.order,
             above: computed.above * 2 + i32::from(over),
             at: 0,
+            foreign: false,
         }
     }
 }
 
 pub struct Laid {
-    /// It stands in something the window draws by itself, which may have set text otherwise than the
-    /// element around that.
-    alone: bool,
     placed: Rc<Placed>,
     computed: Rc<Computed>,
     kids: Vec<Kid>,
@@ -850,6 +858,8 @@ pub struct Laid {
     /// The color those in it take from it, while that is on its way.
     tint: Option<(gpui_kit::Hsla, gpui_kit::Hsla)>,
     pulse: Option<gpui_kit::TimedTransformation>,
+    /// How text is set in it, for a view in it: one that is kept is drawn anew only as it is placed.
+    text: Option<gpui_kit::TextStyleRefinement>,
     ids: SmallVec<[LayoutId; 8]>,
 }
 
@@ -977,6 +987,7 @@ impl Sorting<'_> {
                 let at = pass_over();
                 self.kids.push(Kid {
                     at,
+                    foreign: true,
                     ..Kid::plain(element)
                 });
             }
@@ -1071,7 +1082,11 @@ fn changed(
     draw: impl FnOnce(&mut Window),
 ) {
     if computed.opacity <= 0. {
-        return;
+        // Nothing of it shows, and the keyboard and assistive technology find it there as in a browser.
+        let nothing = ContentMask {
+            bounds: Bounds::new(bounds.origin, gpui_kit::Size::default()),
+        };
+        return window.with_content_mask(Some(nothing), draw);
     }
     // What stands out of the box fades with it: its shadows, a hint.
     let around = bounds.dilate(px(64.));
@@ -1128,17 +1143,18 @@ impl Element for El {
     type PrepaintState = Spot;
 
     fn id(&self) -> Option<ElementId> {
-        // One with a key is known by that whether it answers the pointer or not, and so is what is in it.
-        if self.interactivity.is_none() && self.key.is_none() {
-            return None;
-        }
         let known = self.known.get_or_init(|| {
-            // One that no other lays out, as the outermost of a view, is the only one of that.
             let path = self.placed.as_ref().map(|placed| placed.path);
+            // One that no other lays out, as the outermost of a view, is the only one of that. Whether
+            // it answers or tells something is known only as it is placed. One with a key has those in
+            // it known by that too: they may be called as others elsewhere are.
+            if path.is_some() && self.key.is_none() {
+                self.interactivity.as_ref()?;
+            }
             let own = self.key.clone().or(path.map(ElementId::Integer));
-            own.unwrap_or(ElementId::Name("root".into()))
+            Some(own.unwrap_or(ElementId::Name("root".into())))
         });
-        Some(known.clone())
+        known.clone()
     }
 
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
@@ -1157,6 +1173,10 @@ impl Element for El {
         }
     }
 
+    fn a11y_bounds(&self, bounds: Bounds<Pixels>, laid: &Laid) -> Bounds<Pixels> {
+        bounds + moved(&laid.computed, bounds)
+    }
+
     fn request_layout(
         &mut self,
         id: Option<&GlobalElementId>,
@@ -1164,7 +1184,6 @@ impl Element for El {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Laid) {
-        let alone = self.placed.is_none();
         let placed = self.place(window, cx);
         let computed = placed.computed().clone();
         let kinds = self.kinds();
@@ -1232,9 +1251,9 @@ impl Element for El {
         let (to, own) = (target.letters.color, computed.letters.color);
         let tint = (to != own).then_some((to, own));
         let mut laid = Laid {
-            alone,
             tint,
             pulse: now.pulse,
+            text: None,
             ids: SmallVec::new(),
             placed: placed.clone(),
             computed: computed.clone(),
@@ -1281,7 +1300,12 @@ impl Element for El {
         if let Some(adjust) = self.adjust.take() {
             adjust(&mut refinement);
         }
-        if !alone && sets_nothing(&computed) {
+        if laid.kids.iter().any(|kid| kid.foreign) {
+            let mut text = refinement.text.clone();
+            text.color = Some(tinted(computed.letters.color));
+            laid.text = Some(text);
+        }
+        if !placed.in_view && sets_nothing(&computed) {
             refinement.text = Default::default();
         } else if tint.is_none() {
             refinement.text.color = Some(tinted(computed.letters.color));
@@ -1381,7 +1405,6 @@ impl Element for El {
             false => bounds.size,
         };
         let (tint, scrolled) = (laid.tint, self.scrolled);
-        let laid_as = (laid.alone, laid.tint);
         let mut draw = |offset: Point<Pixels>, window: &mut Window, cx: &mut App| {
             window.with_content_mask(mask, |window| {
                 in_tint(tint, || {
@@ -1394,8 +1417,11 @@ impl Element for El {
                             } else {
                                 by + offset - scrolled
                             };
-                            window.with_element_offset(offset, |window| {
-                                kid.element.prepaint(window, cx);
+                            let text = laid.text.clone().filter(|_| kid.foreign);
+                            window.with_text_style(text, |window| {
+                                window.with_element_offset(offset, |window| {
+                                    kid.element.prepaint(window, cx);
+                                });
                             });
                         }
                     })
@@ -1403,7 +1429,7 @@ impl Element for El {
             })
         };
         // As it was laid out with, for what the window draws in it by itself.
-        let text = written(&computed, laid_as);
+        let text = written(&computed, laid.tint);
         let hitbox = match &mut self.interactivity {
             Some(own) => own.prepaint(
                 id,
@@ -1454,7 +1480,6 @@ impl Element for El {
         let mask = clip(&computed, bounds, window.scale_factor());
         let round = mask.is_some().then(|| paint::radii(&computed, bounds));
         let (tint, pulse) = (laid.tint, laid.pulse);
-        let laid_as = (laid.alone, laid.tint);
         let seen = cut(&computed, bounds);
         let mut draw = |window: &mut Window, cx: &mut App| {
             window.with_content_mask(mask, |window| {
@@ -1469,7 +1494,7 @@ impl Element for El {
                 })
             })
         };
-        let text = written(&computed, laid_as);
+        let text = written(&computed, laid.tint);
         let interactivity = &mut self.interactivity;
         let shown = self.drawing.as_ref().zip(laid.shown.as_ref());
         let whole = |window: &mut Window| {
@@ -1512,7 +1537,8 @@ impl Element for El {
     }
 }
 
-/// Whether text in an element is set as it is around that, so that it says nothing of it.
+/// Whether text in an element is set as it is around that, so that it says nothing of it. What a view
+/// between the two sets is not known here.
 fn sets_nothing(computed: &Computed) -> bool {
     let around = around();
     let same = around.is_some_and(|around| {
@@ -1528,9 +1554,9 @@ fn sets_nothing(computed: &Computed) -> bool {
 /// How text in an element is set, for whatever draws some of its own in it.
 fn written(
     computed: &Computed,
-    (alone, tint): (bool, Option<(gpui_kit::Hsla, gpui_kit::Hsla)>),
+    tint: Option<(gpui_kit::Hsla, gpui_kit::Hsla)>,
 ) -> Option<gpui_kit::TextStyleRefinement> {
-    (alone || !sets_nothing(computed)).then(|| {
+    (!sets_nothing(computed)).then(|| {
         let mut text = computed.style.text.clone();
         if tint.is_none() {
             text.color = Some(tinted(computed.letters.color));

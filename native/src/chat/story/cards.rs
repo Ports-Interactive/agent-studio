@@ -3,12 +3,13 @@
 //! Once it ended what was asked stays in its work, and what it made follows its answer.
 use super::{
     entry::{card, placed},
-    started,
+    people, started,
     tree::Node,
 };
 use crate::{
     chat::Of,
     model::{ActivityStatus, Tool, asks_the_user},
+    panel::pulls::makes_one,
     panels::{self, Made},
     questions, reservations,
     work::visual::publishes_artifact,
@@ -22,9 +23,13 @@ enum Kind {
     Question,
     Plan,
     Chat,
+    /// What its agent wrote to another chat.
+    Mail,
     /// A page on claude.ai.
     Page,
     Screen,
+    /// A pull request.
+    Pull,
 }
 
 impl Kind {
@@ -38,14 +43,21 @@ impl Kind {
             name if asks_the_user(name) => Self::Question,
             "EnterPlanMode" | "ExitPlanMode" => Self::Plan,
             "chat_start" => Self::Chat,
+            "chat_message" => Self::Mail,
             "save_screen" => Self::Screen,
             _ if publishes_artifact(tool) => Self::Page,
+            _ if makes_one(tool) => Self::Pull,
             _ => return None,
         })
     }
 
     fn asks(self) -> bool {
         matches!(self, Self::Question | Self::Plan)
+    }
+
+    /// Whether it is a part of the work, which folds with that.
+    fn folds(self) -> bool {
+        self.asks() || self == Self::Mail
     }
 }
 
@@ -79,6 +91,17 @@ impl Cards {
             }
             cards.add(kind, own);
         }
+        if runs || shows {
+            let sent: Vec<Tool> = of.read(cx).map_or_else(Vec::new, |message| {
+                let sent = message.tools().filter(|tool| Kind::of(tool) == Some(Kind::Mail));
+                let sent = sent.filter(|tool| tool.status == ActivityStatus::Complete);
+                sent.cloned().collect()
+            });
+            // One that is not known keeps its line.
+            for own in sent.iter().filter_map(|tool| people::sent(of, tool, cx)) {
+                cards.add(Kind::Mail, vec![placed(own, false).into()]);
+            }
+        }
         let others = questions::others(of, cx);
         cards.writes = others.iter().any(|piece| piece.key.contains("/draft/"));
         let others = others.into_iter().map(|piece| card(piece, !runs).into());
@@ -86,6 +109,7 @@ impl Cards {
             let kind = match made {
                 Made::Page => Kind::Page,
                 Made::Screen => Kind::Screen,
+                Made::Pull => Kind::Pull,
             };
             (kind, card(piece, !runs).into())
         });
@@ -132,7 +156,7 @@ impl Cards {
     /// Those no call was met of, then what waits.
     pub fn rest(self) -> Vec<Node> {
         let folds = self.folds;
-        let left = self.by.into_iter().filter(|(kind, _)| !(folds && kind.asks()));
+        let left = self.by.into_iter().filter(|(kind, _)| !(folds && kind.folds()));
         let left = left.flat_map(|(_, own)| own).flatten();
         left.chain(self.end).collect()
     }

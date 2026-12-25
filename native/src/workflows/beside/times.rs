@@ -22,7 +22,7 @@ const HOUR: Millis = 3_600_000;
 const DAY: Millis = 24 * HOUR;
 
 pub fn now(cx: &App) -> String {
-    format::iso(cx.model().clock.read(cx).now())
+    format::iso(cx.now())
 }
 
 /// A schedule of its own, every day at nine, from `at` on.
@@ -228,7 +228,7 @@ pub fn schedules(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
     for (at, schedule) in all.iter().enumerate() {
         drawn.push(editor(step, at, schedule, alone, window, cx));
     }
-    let at = cx.model().clock.read(cx).now();
+    let at = cx.now();
     let next = next_times(&all, hours_of(&step.config).as_ref(), at, 3);
     let none = next.is_empty().then(|| {
         let chosen = all.iter().any(|own| own.every != Every::Weeks || !own.days.is_empty());

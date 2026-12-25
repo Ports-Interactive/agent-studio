@@ -8,6 +8,7 @@ pub use self::shown::page_width;
 #[cfg(test)]
 use crate::chat::ChatPage;
 use crate::{
+    customize::{self, Over, Studio},
     frame::{self, Fit, TopTabs, keys},
     kit::{self, Child, El, el, grip},
     look::{
@@ -15,7 +16,8 @@ use crate::{
         arranged::{Edge, SideKind},
     },
     model::HasModel,
-    sidebar::Sidebar,
+    now, panel,
+    sidebar::{self, Sidebar},
     usage, window as app_window,
 };
 use gpui_kit::{
@@ -32,6 +34,9 @@ pub struct Shell {
     sidebar: Entity<Sidebar>,
     tabs: Entity<TopTabs>,
     shown: Entity<Shown>,
+    studio: Entity<Studio>,
+    /// What Customize lays over the window.
+    over: Entity<Over>,
     focus: FocusHandle,
 }
 
@@ -43,8 +48,14 @@ impl Shell {
 
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         usage::start(cx);
+        keys::follow(cx);
+        now::feed(cx);
         let frame = cx.model().frame.clone();
-        cx.observe(&frame, |_, _, cx| cx.notify()).detach();
+        cx.observe(&frame, |_, _, cx| {
+            customize::follow(cx);
+            cx.notify();
+        })
+        .detach();
         cx.observe_window_activation(window, |_, window, cx| {
             let rounds = cx.model().rounds.clone();
             let active = window.is_window_active();
@@ -61,6 +72,8 @@ impl Shell {
             sidebar: cx.new(|cx| Sidebar::new(window, cx)),
             tabs: cx.new(TopTabs::new),
             shown: cx.new(|cx| Shown::new(window, cx)),
+            studio: cx.new(Studio::new),
+            over: cx.new(Over::new),
             focus: cx.focus_handle(),
         }
     }
@@ -134,7 +147,9 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::ui::draws("shell");
         look::follow(window, cx);
+        keys::follow(cx);
         let (fit, own) = (Fit::of(window), cx.own());
+        customize::note_fit(fit);
         let (deep, drawer, editing, picking) = {
             let frame = cx.model().frame.read(cx);
             (frame.deep, frame.drawer, frame.edit.is_some(), frame.picking)
@@ -150,18 +165,27 @@ impl Render for Shell {
         let side = shows_side.then(|| self.side(fit, window, cx));
         let sheet = (!phone || deep).then(|| {
             let main = el("main.main").key("main").put(self.shown.clone());
-            el("div.sheet").key("sheet").child(main)
+            let beside = panel::side_box(window, cx);
+            el("div.sheet")
+                .key("sheet")
+                .class_if(beside.is_some() && !fit.slim(), "with-panel")
+                .child(main)
+                .children(beside)
         });
+        // Beside the page, or over the foot of a narrow window, which it is no part of there.
+        let low = editing && fit.slim();
+        let studio = |shows: bool| shows.then(|| Child::Any(self.studio.clone().into_any_element()));
         let win = el("div.win")
             .key("win")
             .class_if(!shows_side, "no-side")
             .children(side)
-            .children(tabbed.then(|| Child::Any(self.tabs.clone().into_any_element())))
-            .children(sheet);
+            .children(tabbed.then(|| TopTabs::bar(&self.tabs, window, cx)))
+            .children(sheet)
+            .children(studio(editing && !low));
         let page = kit::page(cx)
             .attr_if(tabbed, "data-tabs")
             .attr_if(editing, "data-editing")
-            .attr_if(editing && fit.slim(), "data-low")
+            .attr_if(low, "data-low")
             .attr_if(picking, "data-picking")
             .attr_if(phone, "data-phone");
         let page = match phone {
@@ -170,6 +194,7 @@ impl Render for Shell {
         };
         let page = page
             .track_focus(&self.focus)
+            .on_action(keys::heard)
             .capture_key_down(|event: &KeyDownEvent, window, cx| {
                 if keys::pressed(event, window, cx) {
                     cx.stop_propagation();
@@ -184,8 +209,12 @@ impl Render for Shell {
                     cx.stop_propagation();
                 }
             }))
-            .child(win);
+            .child(win)
+            .children(studio(low));
+        let page = if editing { page.put(self.over.clone()) } else { page };
         let page = over.into_iter().fold(page, El::put);
-        page.put(kit::over(cx)).put(app_window::counts_input())
+        page.put(sidebar::peeks(cx))
+            .put(kit::over(cx))
+            .put(app_window::counts_input())
     }
 }

@@ -109,11 +109,11 @@ impl Found {
 /// The pages of Settings, by the name of each with the words it is found by.
 pub const SETTINGS: [(&str, &str, &str, &str); 7] = [
     ("accounts", "Accounts and computers", "plug", "connections sign in login wsl servers"),
-    ("agents", "Agents", "sparkles", "new chats instructions compact usage limits fast"),
-    ("look", "Look and behavior", "paintbrush", "appearance theme colors fonts customize"),
-    ("alerts", "Alerts", "bell", "notifications chime sound"),
-    ("computer", "This computer", "cpu", "tray worktrees reservations updates start"),
-    ("data", "Data and devices", "database", "import export sync relay workspaces pairing"),
+    ("agents", "Agents", "bot", "new chats instructions auto-compaction idle compaction least used"),
+    ("look", "Look and behavior", "paintbrush", "appearance theme colors fonts customize shortcuts"),
+    ("alerts", "Alerts", "bell", "notifications chime sound phone"),
+    ("computer", "This computer", "laptop", "background tray worktrees reservations updates start"),
+    ("data", "Sync and data", "refresh-cw", "import export relay workspaces administration pairing"),
     ("about", "About", "info", "version changelog license"),
 ];
 

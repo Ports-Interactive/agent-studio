@@ -12,14 +12,13 @@ use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
 /// The lists the sidebar orders: a folder's chats (the same order in Active and in every History
-/// session), the pinned chats, the folders (in Active under their computer and in History under
-/// their session) and the computers of Active.
+/// session), the pinned chats and the folders. That of the computers, which 1.x gives too, only says
+/// where the folders without a place of their own begin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Space {
     Chats,
     Pinned,
     Folders,
-    Computers,
 }
 
 impl Space {
@@ -28,7 +27,6 @@ impl Space {
             Self::Chats => "chats",
             Self::Pinned => "pinned",
             Self::Folders => "folders",
-            Self::Computers => "computers",
         }
     }
 }

@@ -1,11 +1,12 @@
 //! The cards a reply opens its pages and screens by (docs/REVAMP.md, Chat): what it made by its name, and
 //! what that is.
-use super::{Beside, SidePanels, found::Found, open, sides::Mode};
+use super::{Beside, SidePanels, found::Found, open, whole as held};
 use crate::{
     chat::{Of, Piece},
     format,
     kit::{El, Press, el, icon},
     model::{Block, HasModel, Message, Place, PublishedArtifact, ScreenCard},
+    panel::pulls,
     text::{
         artifacts::{Artifact, Fence, Language, of_message},
         marked::{Kind, lex},
@@ -13,7 +14,6 @@ use crate::{
     ui::made_of,
 };
 use gpui_kit::{AnyElement, App, ElementId, IntoElement, SharedString, Window};
-use std::rc::Rc;
 
 /// What a card opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +21,8 @@ pub enum Made {
     /// A page, on claude.ai or of the reply's own text.
     Page,
     Screen,
+    /// A pull request.
+    Pull,
 }
 
 /// The card of something called `title`, which is a `kind`.
@@ -44,17 +46,24 @@ fn written(key: impl Into<ElementId>, found: Found) -> El {
         Language::Svg => ("image", "Drawing"),
         _ => ("app-window", "Page"),
     };
-    let title = found.artifact.title.clone();
-    let found = Rc::new(found);
-    card_of(key, sign, &title, kind, move |_, _, cx| {
-        let Some(chat) = cx.model().nav.read(cx).chat().cloned() else {
-            return;
-        };
-        let sides = SidePanels::of(cx);
-        sides.update(cx, |sides, cx| {
-            sides.open_artifact(&chat, (*found).clone(), Mode::Panel, cx);
-        });
-    })
+    let (title, id) = (found.artifact.title.clone(), found.artifact.id.clone());
+    card_of(key, sign, &title, kind, move |_, _, cx| open_page(&id, cx))
+}
+
+/// Opens the page `id` of a reply beside the chat the window shows.
+fn open_page(id: &SharedString, cx: &mut App) {
+    let Some(chat) = cx.model().nav.read(cx).chat().cloned() else {
+        return;
+    };
+    let Some(messages) = held(&chat, cx) else {
+        return;
+    };
+    let mut messages = messages.read(cx).messages.iter().rev();
+    let holds = messages.find(|message| message.is_reply() && Found::of(message, id).is_some());
+    if let Some(message) = holds.map(|message| message.id.clone()) {
+        let id = id.clone();
+        open(&chat, Beside::Artifact { message, id }, cx);
+    }
 }
 
 /// The card of an artifact, as an answer shows one in place of its code: it opens it beside the chat the
@@ -84,24 +93,34 @@ pub fn card(of: &Of, id: &str, cx: &mut App) -> Option<Piece> {
     let revision = Found::shown(message, id)?.artifact.revision;
     let (of, id) = (of.clone(), SharedString::from(id.to_owned()));
     let key = of.key(format!("artifact/{id}"));
-    Some(Piece::new(key.clone(), revision.unwrap_or_default(), move |_, cx| {
-        let found = of.read(cx).and_then(|message| Found::shown(message, &id));
-        let card = found.map(|found| written(key.clone(), found));
-        card.unwrap_or_else(|| el("div")).into_any_element()
-    }))
+    Some(Piece::new(
+        key.clone(),
+        revision.unwrap_or_default(),
+        move |_, cx| {
+            let found = of.read(cx).and_then(|message| Found::shown(message, &id));
+            let card = found.map(|found| written(key.clone(), found));
+            card.unwrap_or_else(|| el("div")).into_any_element()
+        },
+    ))
 }
 
 /// The claude.ai artifact a reply published or opened: it opens beside the chat, in the window's own
 /// claude.ai session, or in the browser where the window shows no such pages.
 fn page_card(key: SharedString, of: &Of, page: &PublishedArtifact, in_window: bool) -> El {
     let (chat, message, opened) = (of.chat_id.clone(), of.message.clone(), page.clone());
-    card_of(key, "app-window", &page.title, "Page", move |_, _, cx| match in_window {
-        true => {
-            let (message, page) = (message.clone(), opened.clone());
-            open(&chat, Beside::Page { message, page }, cx);
-        }
-        false => cx.open_url(&opened.url),
-    })
+    card_of(
+        key,
+        "app-window",
+        &page.title,
+        "Page",
+        move |_, _, cx| match in_window {
+            true => {
+                let (message, id) = (message.clone(), opened.id.clone());
+                open(&chat, Beside::Page { message, id }, cx);
+            }
+            false => cx.open_url(&opened.url),
+        },
+    )
 }
 
 fn screen_card(key: SharedString, screen: &ScreenCard) -> El {
@@ -109,10 +128,16 @@ fn screen_card(key: SharedString, screen: &ScreenCard) -> El {
         environment: screen.environment_id.clone(),
         id: screen.id.clone(),
     };
-    card_of(key, "layout-dashboard", &screen.title, "Screen", move |_, _, cx| {
-        let nav = cx.model().nav.clone();
-        nav.update(cx, |nav, cx| nav.go(place.clone(), cx));
-    })
+    card_of(
+        key,
+        "layout-dashboard",
+        &screen.title,
+        "Screen",
+        move |_, _, cx| {
+            let nav = cx.model().nav.clone();
+            nav.update(cx, |nav, cx| nav.go(place.clone(), cx));
+        },
+    )
 }
 
 /// The artifacts that follow a reply's answer: those it shows as code, and those of its earlier
@@ -151,7 +176,7 @@ fn following(message: &Message) -> Vec<Artifact> {
     all
 }
 
-/// The cards of the pages and screens a reply made that its answer does not place itself.
+/// The cards of the pages, screens and pull requests a reply made that its answer does not place itself.
 pub fn cards(of: &Of, cx: &mut App) -> Vec<(Made, Piece)> {
     let Some(message) = of.read(cx) else {
         return Vec::new();
@@ -163,6 +188,13 @@ pub fn cards(of: &Of, cx: &mut App) -> Vec<(Made, Piece)> {
     };
     let (pages, screens) = (message.published_artifacts.clone(), message.screens.clone());
     let in_window = SidePanels::of(cx).read(cx).shows_sites;
+    let pulls = {
+        let chat = of.chat.clone();
+        let message = chat.read(cx).message(&of.message).cloned();
+        message.map_or(Vec::new(), |message| {
+            pulls::made_by(&of.chat_id, &message, cx)
+        })
+    };
     let mut cards = Vec::new();
     for page in pages {
         let key = of.key(format_args!("page/{}", page.id));
@@ -183,6 +215,18 @@ pub fn cards(of: &Of, cx: &mut App) -> Vec<(Made, Piece)> {
             Made::Screen,
             Piece::new(key, version, move |_, _| {
                 screen_card(name.clone(), &screen).into_any_element()
+            }),
+        ));
+    }
+    for pull in pulls {
+        let key = of.key(format_args!("pull/{}", pull.number));
+        let stands = (pull.stands(), pull.added, pull.removed);
+        let version = made_of((&pull.title, pull.number, stands));
+        let (name, chat) = (key.clone(), of.chat_id.clone());
+        cards.push((
+            Made::Pull,
+            Piece::new(key, version, move |_, _| {
+                pulls::card(name.clone(), &chat, &pull).into_any_element()
             }),
         ));
     }

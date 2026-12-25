@@ -58,7 +58,8 @@ impl Drawn {
         // The tests' own text system draws no letter.
         for (text, bounds) in window.drawn_texts() {
             // An account is asked again as its page shows, which says so.
-            let is_news = text == "Updating…" || text.starts_with("Checked ");
+            let news = ["Updating…", "Checking…"];
+            let is_news = news.contains(&&*text) || text.starts_with("Checked ");
             if !is_news && bounds.origin.x.as_f32() * window.scale_factor() >= left {
                 *marks.entry(format!("{text:?} at {bounds:?}")).or_default() += 1;
             }
@@ -259,10 +260,10 @@ fn a_place_shows_as_it_stays_from_its_first_frame(cx: &mut TestAppContext) {
     let chats: Vec<Place> = chats.map(|id| Place::Chat(id.into())).collect();
     let long = Place::Chat("long".into());
     let (_, cx) = open(full, Place::NewChat, cx);
-    let pages = [Place::Connections, Place::Settings, Place::Usage];
+    let pages = [Place::Now, Place::Settings, Place::Usage];
     let mut tour = Tour::new(cx);
     // The first time, its account says which models it has, and how much of its limits is left.
-    for place in chats.iter().chain([&long, &Place::Connections]) {
+    for place in chats.iter().chain([&long, &Place::Now]) {
         tour.goes(place);
     }
     tour.faults.clear();

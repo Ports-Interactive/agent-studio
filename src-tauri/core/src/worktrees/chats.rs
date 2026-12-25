@@ -34,6 +34,8 @@ pub enum Request {
         #[serde(default)]
         changes: Option<branches::Handling>,
     },
+    /// Makes a branch from where the folder is, and puts the folder on it.
+    Branch { path: String, name: String },
     /// Makes the worktree `id` of a folder from a branch or, for a folder on none, from its
     /// commit.
     Create {
@@ -213,6 +215,11 @@ pub async fn manage(
                 }
             }
             answer
+        }
+        Request::Branch { path, name } => {
+            folder(&path)?;
+            branches::begin(&place, &path, &name).await?;
+            serde_json::to_value(())
         }
         Request::Create {
             id,
@@ -696,6 +703,15 @@ pub async fn prune(app: crate::App, open: Vec<ChatLocation>) {
             let _ = remove(&records, &base, &record.environment_id, id, false, true).await;
         }
     }
+}
+
+/// The folder the worktree at `location` was made from: a chat that moved to it worked there before,
+/// and its session, its edits and what it asks for by path are known by that.
+pub fn made_from(data: &Path, location: &ChatLocation) -> Option<ChatLocation> {
+    let (_, record) = find(&data.join(FOLDER), &location.environment_id, &location.path)?;
+    let mut folder = location.clone();
+    folder.path = record.folder;
+    Some(folder)
 }
 
 /// What a reply learns when its chat works in a worktree, read from this computer's own record of
@@ -1347,6 +1363,13 @@ mod tests {
                 id: "i".into(),
                 path: "/p".into(),
                 branch: None,
+                name: "n".into()
+            }
+        );
+        assert_eq!(
+            parse(serde_json::json!({"op": "branch", "path": "/p", "name": "n"})).unwrap(),
+            Request::Branch {
+                path: "/p".into(),
                 name: "n".into()
             }
         );

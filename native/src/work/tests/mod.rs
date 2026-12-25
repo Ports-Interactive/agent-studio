@@ -12,7 +12,7 @@ use crate::{
     testing::{self, click, place, settle, stage},
 };
 use gpui_kit::{
-    AppContext as _, Entity, IntoElement, ParentElement, Pixels, Styled, TestAppContext,
+    AppContext as _, Entity, IntoElement, ParentElement, Styled, TestAppContext,
     VisualTestContext, div, px, size,
 };
 use serde_json::{Value, json};
@@ -206,43 +206,12 @@ impl Shown<'_> {
         settle(self.cx);
     }
 
-    /// The app tells of the work that goes on in the background.
-    fn tells(&mut self, payload: Value) {
-        self.hears("studio-background-work", payload);
-    }
-
-    /// The window hears `event` of its app.
-    fn hears(&mut self, event: &str, payload: Value) {
-        self.cx.update(|_, cx| {
-            let client = cx.model().client.clone();
-            client.tell(event, &payload, cx);
-        });
-        settle(self.cx);
-    }
-
-    /// So many seconds go by.
-    fn waits(&mut self, seconds: i64) {
-        self.cx.update(|_, cx| {
-            let clock = cx.model().clock.clone();
-            clock.update(cx, |clock, cx| clock.put(now() + seconds * 1000, cx));
-        });
-        settle(self.cx);
-    }
-
     fn click(&mut self, name: &str) {
         click(name, self.cx);
     }
 
     fn has(&mut self, name: &str) -> bool {
         place(name, self.cx).is_some()
-    }
-
-    /// Everything of `role` in the window, by what assistive technology reads of it.
-    fn all(&mut self, role: &str) -> Vec<String> {
-        let role = format!("{role} ");
-        let lines = testing::reads(self.cx);
-        let of = lines.iter().filter_map(|line| line.strip_prefix(&role));
-        of.map(str::to_owned).collect()
     }
 
     /// The entries of the last reply's work that show, from its beginning.

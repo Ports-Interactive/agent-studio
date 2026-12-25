@@ -333,13 +333,16 @@ impl Composer {
         }
     }
 
-    /// A chat the window shows that is gone, as one another device deleted, gives its place to a new
-    /// one, and no new chat to another.
+    /// A chat the window shows that another device deleted gives its place to a new one, where nothing
+    /// else took that, and no new chat to another. One deleted here gives way as that is done.
     fn replaces_gone(&mut self, cx: &mut Context<Self>) {
         let model = cx.model().clone();
         let chat = model.nav.read(cx).chat().cloned();
         let place = model.nav.read(cx).place().clone();
-        let gone = chat.is_some_and(|chat| model.workspace.read(cx).row(&chat).is_none());
+        let gone = chat.is_some_and(|chat| {
+            let workspace = model.workspace.read(cx);
+            workspace.row(&chat).is_none() && !workspace.deleted_here(&chat)
+        });
         let none = place == Place::NewChat && model.next.read(cx).scratch().is_none();
         if gone || none {
             let start = Start {

@@ -7,7 +7,7 @@ mod standing;
 mod swaps;
 
 use crate::{
-    format,
+    format, frame,
     identity::VERSION,
     model::{Model, Place, staged::Staged},
     settings::Played,
@@ -42,7 +42,7 @@ fn workspace(name: &str) -> Value {
 
 /// A chat of the folder atlas called after its id, whose last reply ended at `used` on the day the
 /// tests take place, with `more` in place of what it has.
-fn chat(id: &str, used: &str, more: Value) -> Value {
+pub fn chat(id: &str, used: &str, more: Value) -> Value {
     let at = format!("2026-12-22T{used}:00.000Z");
     let title = format!("{}{}", id[..1].to_uppercase(), &id[1..]);
     let mut chat = json!({
@@ -64,7 +64,7 @@ fn chat(id: &str, used: &str, more: Value) -> Value {
 }
 
 /// A workspace of these chats on one computer, with `more` beside them.
-fn chats_of(chats: Vec<Value>, more: Value) -> Value {
+pub fn chats_of(chats: Vec<Value>, more: Value) -> Value {
     let mut workspace = json!({
         "installation": { "id": "win", "computerId": "pc", "name": "Desktop",
             "platform": "windows" },
@@ -95,12 +95,20 @@ fn scene<'a>(
     let flow = place.and_then(|place| place.strip_prefix("workflow:"));
     let at = match place.filter(|_| flow.is_none()) {
         None => Place::NewChat,
-        Some("connections") => Place::Connections,
-        Some("settings") => Place::Settings,
-        Some("costs") => Place::Usage,
+        Some("now") => Place::Now,
+        Some(page) if page.starts_with("settings") => Place::Settings,
+        Some(page) if page.starts_with("usage") => Place::Usage,
         Some(chat) => Place::Chat(chat.to_owned().into()),
     };
     let (staged, cx) = open(workspace(app), at, cx);
+    // One of their pages, as `usage/costs`.
+    if let Some((of, page)) = place.and_then(|place| place.split_once('/')) {
+        cx.update(|_, cx| match of {
+            "settings" => frame::go_setting(page.to_owned(), cx),
+            _ => frame::go_usage(page.to_owned(), cx),
+        });
+        settle(cx);
+    }
     if let Some(flow) = flow {
         cx.update(|_, cx| match flow {
             "new" => workflows::new_chat(cx),
@@ -112,7 +120,7 @@ fn scene<'a>(
 }
 
 /// The window over `workspace`, showing `place`, while assistive technology reads it.
-fn open(
+pub fn open(
     workspace: Value,
     place: Place,
     cx: &mut TestAppContext,
@@ -135,6 +143,7 @@ fn open(
         shell.clone().into_any_element()
     });
     cx.simulate_resize(size(px(1200.), px(900.)));
+    cx.update(|window, _| window.activate_window());
     cx.simulate_accessibility_activation();
     settle(cx);
     (staged, cx)

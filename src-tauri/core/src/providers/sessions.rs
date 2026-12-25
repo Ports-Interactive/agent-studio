@@ -31,6 +31,8 @@ const FILES_UNDONE_NOTE: &str = "The user restored files to how they were at an 
 const REWOUND_NOTE: &str = "The user rewound this conversation to an earlier point. Files on disk were not reverted, so edits from the discarded turns may still be present; check git status or the diff before assuming file contents.";
 const FORKED_NOTE: &str = "This session is a fork of another conversation, resumed at this point of its transcript. The working tree may not match what the transcript implies (it can hold changes made after this point, or lack uncommitted ones); check git status or the diff before assuming file contents.";
 const FORK_FOLDER_NOTE: &str = "This fork works in a new folder of its own. Paths in earlier messages and tool results may name the folder of the chat it was forked from, whose files are not here.";
+/// What a session reads once whose chat moved to a worktree of the folder it worked in.
+const MOVED_NOTE: &str = "The user moved this conversation to a git worktree of its own, and it works there from now on. Paths in earlier messages and tool results name the folder it worked in before. Changes that were not committed stayed there: check git status here before relying on them.";
 /// What a session begun before 2026-11-19 reads once: Agent Studio's guidance asked it to
 /// delegate independent work to sub-agents until then (requested 2026-11-19: prefer one agent to
 /// sub-agents, and give neither agent an instruction to use them).
@@ -191,6 +193,11 @@ pub struct Session {
     transfer_from: Option<Record>,
     transfer_file: Option<Arc<tempfile::TempPath>>,
     pub transfer_path: Option<String>,
+    /// The folder the chat worked in when its session was bound, where it moved to a worktree of that
+    /// since: this reply forks the session into the worktree, as it does into another account.
+    moved_from: Option<crate::folders::ChatLocation>,
+    /// The folder a moved Codex thread goes on in, which it would otherwise take from where it was.
+    pub moved_to: Option<String>,
     /// The first reply of a chat imported from a CLI session, which forks that session.
     import: Option<crate::imports::Record>,
     /// The imported session is no longer on this computer, so the reply starts a new session
@@ -470,6 +477,25 @@ fn other_account(record: &Record, identity: &Identity) -> bool {
         && record.account != identity.account.text
 }
 
+/// The folder a binding was made in, where its chat moved to a worktree of that since, under any
+/// account. This computer's own record of the worktree says what it was made from, never the request.
+fn moved_from(
+    root: &Path,
+    record: &Record,
+    provider: &str,
+    location: Option<&crate::folders::ChatLocation>,
+) -> Result<Option<crate::folders::ChatLocation>, String> {
+    let from = root
+        .parent()
+        .zip(location)
+        .and_then(|(data, location)| crate::worktrees::chats::made_from(data, location));
+    let Some(from) = from.filter(|_| record.version >= 2) else {
+        return Ok(None);
+    };
+    let before = identity(provider, Some(&from))?;
+    Ok(before.location.matches(&record.location).then_some(from))
+}
+
 /// Records a file Undo for the conversation's native session, whose next reply is told of it. A
 /// conversation without a session has nothing to tell.
 pub fn note_files_undone(root: &Path, conversation: &str) -> Result<(), String> {
@@ -561,6 +587,9 @@ pub fn bound_id(
     if other_account(&record, &identity) {
         return Err("This conversation's native session belongs to its previously selected account. Send a message to start a session for the selected account.".into());
     }
+    if moved_from(root, &record, provider, location)?.is_some() {
+        return Err("This conversation's native session is still in the folder it worked in before. Send a message to go on in its worktree.".into());
+    }
     if record.scope != identity.scope.text {
         return Err(
             "The native session does not match this conversation's account, computer, and folder"
@@ -646,6 +675,7 @@ impl Session {
             return Err("This chat was imported for another agent.".into());
         }
         let mut switched_account = false;
+        let mut moved = None;
         let mut history_rewritten = false;
         // The history is what the session received, as a retried message's is.
         let mut repeats = false;
@@ -668,7 +698,10 @@ impl Session {
                 // A version 2 binding proves only the account changed. Version 1 bindings
                 // cannot tell an account switch from a moved chat, so they require the
                 // renderer's explicit account-switch request instead of guessing.
+                let provider = &request.agent.provider;
+                moved = moved_from(root, previous, provider, request.location.as_ref())?;
                 if !(other_account(previous, &identity)
+                    || moved.is_some()
                     || (previous.version == 1 && request.account_switch))
                 {
                     return Err("This conversation's native session belongs to a different account, computer, or folder. Start a new conversation there.".into());
@@ -732,6 +765,9 @@ impl Session {
         }
         if request.compact && history_rewritten {
             return Err("Send a message before compacting. After a rewind, the next reply starts a new native session.".into());
+        }
+        if request.compact && moved.is_some() {
+            return Err("Send a message in the worktree before compacting.".into());
         }
         if request.compact && (previous.is_none() || switched_account) {
             return Err("Send a message with this account first to establish its native session before compacting.".into());
@@ -832,6 +868,8 @@ impl Session {
             transfer_from,
             transfer_file: None,
             transfer_path: None,
+            moved_from: moved,
+            moved_to: None,
             import,
             import_missing: false,
             transcript_missing: false,
@@ -908,13 +946,15 @@ impl Session {
         }
         let provider = &request.agent.provider;
         let selected = crate::profiles::current();
-        let source = source_profile(app, request, &previous.scope)
+        let place = self.moved_from.as_ref().or(request.location.as_ref());
+        let source = source_profile(app, request, place, &previous.scope)
             .await?
             .ok_or("The previous account profile is unavailable. Reconnect it before transferring this chat; its saved history was preserved.")?;
         let target = crate::context::native_profile_root(provider).await?;
         // Accounts linked to the same Claude directory (`linking`) read the same transcripts: the
-        // chosen account continues the session where it is, and nothing is copied.
-        if provider == "claude" && same_directory(&source, &target) {
+        // chosen account continues the session where it is, and nothing is copied. Claude Code looks
+        // for a session by the folder it runs in, so one of another folder is given by its file.
+        if provider == "claude" && !self.moved() && same_directory(&source, &target) {
             self.record.id = previous.id.clone();
             self.resumed = true;
             self.instructions_changed = true;
@@ -950,7 +990,15 @@ impl Session {
         self.reservations_rule_changed = previous.before_reservations_rule();
         self.withdraw_sub_agents(previous.before_sub_agents_rule());
         self.unconfirmed_message = (!previous.received).then_some(previous.history.len() - 1);
+        if self.moved() {
+            self.notes.push(MOVED_NOTE);
+        }
         Ok(())
+    }
+
+    /// Whether the chat moved to a worktree of the folder its session was in.
+    pub fn moved(&self) -> bool {
+        self.moved_from.is_some()
     }
 
     /// Whether this reply's session starts as a fork made for a rewind or a forked chat.
@@ -983,7 +1031,8 @@ impl Session {
             let source = if record.scope == self.record.scope {
                 Some(target.clone())
             } else if provider == "claude" {
-                source_profile(app, request, &record.scope)
+                let place = self.moved_from.as_ref().or(request.location.as_ref());
+                source_profile(app, request, place, &record.scope)
                     .await
                     .ok()
                     .flatten()
@@ -1079,6 +1128,9 @@ impl Session {
         if cut.fork && request.location.is_none() {
             self.notes.push(FORK_FOLDER_NOTE);
         }
+        if self.moved() {
+            self.notes.push(MOVED_NOTE);
+        }
         self.withdraw_sub_agents(!record.sub_agents_rule);
         self.record.ancestors = record.lineage();
         self.record.turns = record.turns.clone();
@@ -1089,6 +1141,8 @@ impl Session {
     pub fn set_fork_folder(&mut self, cwd: Option<String>) {
         if let Some(fork) = self.native_fork.as_mut() {
             fork.cwd = cwd;
+        } else if self.moved() && self.transfer_path.is_some() {
+            self.moved_to = cwd;
         }
     }
 
@@ -1276,11 +1330,12 @@ impl Session {
     }
 }
 
-/// The directory of the account a binding's scope names, found in the host's own registry.
-/// `None` when no connection on this computer matches it.
+/// The directory of the account a binding's scope names, found in the host's own registry, for a chat
+/// in `location`. `None` when no connection on this computer matches it.
 async fn source_profile(
     app: &crate::App,
     request: &RunRequest,
+    location: Option<&crate::folders::ChatLocation>,
     scope: &str,
 ) -> Result<Option<PathBuf>, String> {
     let root = app
@@ -1306,7 +1361,7 @@ async fn source_profile(
         profile.folder_distribution = selected.folder_distribution.clone();
         for variant in source_variants(profile) {
             let matches = crate::profiles::scope(variant.clone(), async {
-                identity(provider, request.location.as_ref()).is_ok_and(|i| i.scope.matches(scope))
+                identity(provider, location).is_ok_and(|i| i.scope.matches(scope))
             })
             .await;
             if matches {
@@ -3641,7 +3696,9 @@ mod tests {
         crate::profiles::scope(profile(&second), async {
             let switched = Session::prepare(root.path(), &r).unwrap().unwrap();
             assert!(switched.switched_account && !switched.resumed);
-            let source = source_profile(&app, &r, &scope).await.unwrap();
+            let source = source_profile(&app, &r, r.location.as_ref(), &scope)
+                .await
+                .unwrap();
             assert_eq!(source, profile(&first).root);
             let error = bound_id(root.path(), &conversation, "claude", None).unwrap_err();
             assert!(error.contains("previously selected account"), "{error}");
@@ -3673,6 +3730,82 @@ mod tests {
         })
         .await;
     }
+    /// This computer's record of a worktree made from `folder` at `root`, in the app data `data`.
+    fn worktree(data: &Path, environment: &str, folder: &str, root: &str) {
+        let records = data.join("chat-worktrees");
+        std::fs::create_dir_all(&records).unwrap();
+        let record = json!({"version":1,"environmentId":environment,"folder":folder,"prefix":"","repository":format!("{folder}/.git"),"start":"0123456789abcdef","root":root,"branch":"agent-studio/fix"});
+        let file = records.join(format!("{}.json", uuid::Uuid::new_v4()));
+        std::fs::write(file, record.to_string()).unwrap();
+    }
+
+    /// A chat moved to a worktree of its folder goes on there with all its session holds, as under
+    /// another account, and one that says so of any other folder does not.
+    #[tokio::test]
+    async fn a_chat_moved_to_a_worktree_takes_its_session_along() {
+        for provider in ["claude", "codex"] {
+            let data = tempfile::tempdir().unwrap();
+            let app = crate::App::headless(data.path());
+            let here = crate::profiles::installation(&app).unwrap().id;
+            let [account, connection] =
+                std::array::from_fn(|_| uuid::Uuid::new_v4().to_string());
+            let fleet = json!({"accounts":[{"id":account,"provider":provider}],"connections":[{"id":connection,"environmentId":here,"accountId":account,"profile":"isolated","sharedContext":"none"}]});
+            let workspace = json!({"conversations":[],"fleet":fleet}).to_string();
+            std::fs::write(data.path().join("workspace.json"), workspace).unwrap();
+            let root = data.path().join("chat-runtime");
+            let place = |path: &str| -> Option<crate::folders::ChatLocation> {
+                Some(serde_json::from_value(json!({"computerId":here,"environmentId":here,"path":path})).unwrap())
+            };
+            worktree(data.path(), &here, "C:/work", "C:/trees/work/fix");
+            let mut r = request();
+            r.agent.provider = provider.into();
+            r.location = place("C:/work");
+            let conversation = r.conversation_id.clone().unwrap();
+            let own = crate::profiles::resolve(&app, provider, Some(&connection)).unwrap();
+            let store = own.root.clone().unwrap();
+            crate::profiles::scope(own, async {
+                let session = Session::prepare(&root, &r).unwrap().unwrap();
+                session.bind(session.id(), true).unwrap();
+                let first = session.id().to_owned();
+                drop(session);
+                if provider == "claude" {
+                    write_transcript(&store, &first, &[human("one", "Private request")]);
+                } else {
+                    let folder = store.join("sessions/2026/12/25");
+                    std::fs::create_dir_all(&folder).unwrap();
+                    let line = json!({"type":"session_meta","payload":{"id":first}});
+                    let file = folder.join(format!("rollout-2026-12-25-{first}.jsonl"));
+                    std::fs::write(file, format!("{line}\n")).unwrap();
+                }
+                r.messages.extend([message("assistant", "READY"), message("user", "Continue")]);
+                r.location = place("C:/other");
+                assert!(Session::prepare(&root, &r).is_err(), "a folder it was never in");
+                r.location = place("C:/trees/work/fix");
+                let asked = bound_id(&root, &conversation, provider, r.location.as_ref());
+                let error = asked.unwrap_err();
+                assert!(error.contains("worktree"), "{error}");
+                let mut moved = Session::prepare(&root, &r).unwrap().unwrap();
+                assert!(moved.moved() && moved.switched_account && !moved.resumed);
+                moved.prepare_transfer(&app, &r).await.unwrap();
+                assert!(moved.resumed && moved.transfer_path.is_some());
+                assert_eq!(moved.transfer_id(), Some(first.as_str()));
+                assert_ne!(moved.id(), first);
+                assert!(moved.notes.contains(&MOVED_NOTE));
+                moved.set_fork_folder(Some("C:/trees/work/fix".into()));
+                assert_eq!(moved.moved_to.as_deref(), Some("C:/trees/work/fix"));
+                let second = moved.id().to_owned();
+                moved.bind(&second, true).unwrap();
+                drop(moved);
+                // From then on it is a session of the worktree like any other.
+                r.messages.extend([message("assistant", "Again"), message("user", "More")]);
+                let resumed = Session::prepare(&root, &r).unwrap().unwrap();
+                assert!(resumed.resumed && !resumed.moved() && !resumed.switched_account);
+                assert_eq!(resumed.id(), second);
+            })
+            .await;
+        }
+    }
+
     #[tokio::test]
     async fn environment_and_folder_changes_cannot_resume_or_switch_each_other() {
         let root = tempfile::tempdir().unwrap();

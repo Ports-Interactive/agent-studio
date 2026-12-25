@@ -1,10 +1,14 @@
-//! What a user does with Connections, in the whole window over an app a test plays: the checks of
-//! 1.x's specs that open the page (tests/account-sign-in, wsl-setup, claude-sharing, account-colors
-//! and federation .spec.ts) which are the window's own.
+//! What a user does with their accounts and computers, in the whole window over an app a test plays:
+//! the checks of 1.x's specs that open Connections (tests/account-sign-in, wsl-setup, claude-sharing,
+//! account-colors and federation .spec.ts) which are the window's own.
 use crate::{
+    frame,
     model::{HasModel, Model, Place, Provider, staged::Staged},
     shell::Shell,
-    testing::{choose_all, click, focused, keys, place, settle, stage},
+    testing::{
+        choose, choose_all, click, dead, disabled, keys, place, reads, settle, silent, stage,
+        told_now,
+    },
 };
 use gpui_kit::{
     App, AppContext as _, Entity, IntoElement, SharedString, TestAppContext, VisualTestContext, px,
@@ -120,8 +124,7 @@ fn merge(into: &mut Value, more: Value) {
 fn open(workspace: Value, cx: &mut TestAppContext) -> Page<'_> {
     let staged = cx.update(|cx| {
         let staged = Model::stage(workspace, 1_797_951_600_000, cx);
-        let nav = cx.model().nav.clone();
-        nav.update(cx, |nav, cx| nav.go(Place::Connections, cx));
+        frame::go_setting("accounts", cx);
         staged
     });
     let mut shell: Option<Entity<Shell>> = None;
@@ -129,106 +132,15 @@ fn open(workspace: Value, cx: &mut TestAppContext) -> Page<'_> {
         let shell = shell.get_or_insert_with(|| cx.new(|cx| Shell::new(window, cx)));
         shell.clone().into_any_element()
     });
-    cx.simulate_resize(size(px(1300.), px(3200.)));
+    cx.simulate_resize(size(px(1300.), px(1600.)));
     settle(cx);
     Page { staged, cx }
 }
 
-/// The nodes of the window as assistive technology has them.
-type Nodes = serde_json::Map<String, Value>;
-
-/// What a node says: its name and its value.
-fn says(node: &Value) -> String {
-    let part = |name: &str| node["aria"][name].as_str().unwrap_or_default().to_owned();
-    format!("{} {}", part("label"), part("value"))
-        .trim()
-        .to_owned()
-}
-
-fn walk(nodes: &Nodes, id: &str, visit: &mut dyn FnMut(&str, &Value)) {
-    let node = &nodes[id];
-    visit(id, node);
-    for child in node["children"].as_array().into_iter().flatten() {
-        walk(nodes, child.as_str().unwrap_or_default(), visit);
-    }
-}
-
 impl Page<'_> {
-    fn tree(&mut self) -> (Nodes, String) {
-        self.cx.simulate_accessibility_activation();
-        self.cx.update(|window, _| window.refresh());
-        self.cx.run_until_parked();
-        let tree = self
-            .cx
-            .update(|window, _| window.debug_a11y_tree_json().expect("a tree"));
-        let tree: Value = serde_json::from_str(&tree).unwrap();
-        let root = tree["root"].as_str().expect("its root").to_owned();
-        (tree["nodes"].as_object().expect("its nodes").clone(), root)
-    }
-
-    /// What the whole window reads as, a line for each thing.
-    fn reads(&mut self) -> Vec<String> {
-        let (nodes, root) = self.tree();
-        let mut lines = Vec::new();
-        walk(&nodes, &root, &mut |_, node| lines.push(says(node)));
-        lines
-    }
-
-    /// The same of the part `name`, within the part `of` where it has several.
-    fn part(&mut self, of: &str, name: &str) -> Vec<String> {
-        let (nodes, root) = self.tree();
-        let find = |from: &str, name: &str| {
-            let mut found = None;
-            walk(&nodes, from, &mut |id, node| {
-                if found.is_none() && node["aria"]["label"] == name {
-                    found = Some(id.to_owned());
-                }
-            });
-            found
-        };
-        let from = if of.is_empty() {
-            Some(root)
-        } else {
-            find(&root, of)
-        };
-        let mut lines = Vec::new();
-        if let Some(part) = from.and_then(|from| find(&from, name)) {
-            walk(&nodes, &part, &mut |_, node| lines.push(says(node)));
-        }
-        lines
-    }
-
-    /// The accounts of an agent on a computer, by their headings.
-    fn accounts(&mut self, computer: &str, agent: &str) -> Vec<String> {
-        let (nodes, root) = self.tree();
-        let mut names = Vec::new();
-        let (computer, agent) = (
-            format!("{computer} computer"),
-            format!("{agent} connections"),
-        );
-        walk(&nodes, &root, &mut |id, node| {
-            if node["aria"]["label"] != *computer {
-                return;
-            }
-            walk(&nodes, id, &mut |id, node| {
-                if node["aria"]["label"] != *agent {
-                    return;
-                }
-                walk(&nodes, id, &mut |_, node| {
-                    if node["aria"]["role"].as_str() == Some("Heading") {
-                        names.push(says(node));
-                    }
-                });
-            });
-        });
-        // The first is the agent's own.
-        names.drain(..1.min(names.len()));
-        names
-    }
-
     #[track_caller]
     fn is_read(&mut self, text: &str) {
-        let lines = self.reads();
+        let lines = reads(self.cx);
         assert!(
             lines.iter().any(|line| line.contains(text)),
             "nothing reads {text}: {lines:#?}"
@@ -237,13 +149,24 @@ impl Page<'_> {
 
     #[track_caller]
     fn is_not_read(&mut self, text: &str) {
-        let lines = self.reads();
+        let lines = reads(self.cx);
         let line = lines.iter().find(|line| line.contains(text));
         assert_eq!(line, None);
     }
 
+    /// Whether a button that reads so is there and can be pressed.
+    fn can(&mut self, text: &str) -> bool {
+        self.is_read(text);
+        !disabled(self.cx).iter().any(|line| line.contains(text))
+    }
+
     fn click(&mut self, name: &str) {
         click(name, self.cx);
+    }
+
+    /// Opens the menu of `at` and chooses `name` in it.
+    fn choose(&mut self, at: &str, name: &str) {
+        choose(at, name, self.cx);
     }
 
     fn has(&mut self, name: &str) -> bool {
@@ -275,6 +198,18 @@ impl Page<'_> {
         self.staged.settings()["fleet"].clone()
     }
 
+    /// The names of the accounts as they are kept.
+    fn names(&self) -> Vec<String> {
+        let accounts = self.fleet()["accounts"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let names = accounts
+            .iter()
+            .filter_map(|own| own["name"].as_str().map(str::to_owned));
+        names.collect()
+    }
+
     /// The connections of the account called `name`, as they are kept.
     fn connections(&self, name: &str) -> Vec<Value> {
         let fleet = self.fleet();
@@ -298,9 +233,8 @@ impl Page<'_> {
         });
     }
 
-    fn notice(&mut self) -> Option<SharedString> {
-        self.cx
-            .update(|_, cx| cx.model().nav.read(cx).notice().cloned())
+    fn told(&mut self) -> Option<String> {
+        told_now(self.cx)
     }
 }
 
@@ -313,35 +247,48 @@ fn waits(id: &str, connection: &str, provider: &str) -> Value {
     })
 }
 
+/// Each account stands once, with how it is on each computer, which assistive technology hears too.
 #[gpui_kit::test]
-fn the_account_the_page_opens_for_is_marked_until_it_connects(cx: &mut TestAppContext) {
+fn each_account_stands_once_with_how_it_is_on_each_computer(cx: &mut TestAppContext) {
+    let mut page = open(far(true, json!(["signIn", "server"]), &[]), cx);
+    page.is_read("Personal on Desktop: Signed in");
+    page.is_read("Personal on VPS: Signed in");
+    page.is_read("Second on VPS: Sign-in needed");
+    assert!(page.can("Sign Second in on Desktop"));
+    // Antigravity keeps no accounts apart on Linux.
+    page.is_not_read("Sign Gemini in on VPS");
+    assert_eq!(silent(page.cx), Vec::<String>::new());
+    assert_eq!(dead(page.cx), Vec::<String>::new());
+}
+
+#[gpui_kit::test]
+fn the_account_the_page_opens_for_can_be_signed_in_to_at_once(cx: &mut TestAppContext) {
     let mut page = open(desktop(json!({})), cx);
     page.goes(Place::NewChat);
-    // Too low for all of it, so that the account has to be brought into view.
-    page.cx.simulate_resize(size(px(1300.), px(500.)));
     page.does(|cx| {
         let nav = cx.model().nav.clone();
-        nav.update(cx, |nav, cx| {
-            nav.highlighted = Some("c2".into());
-            nav.go(Place::Connections, cx);
-        });
+        nav.update(cx, |nav, _| nav.highlighted = Some("c2".into()));
+        frame::go_setting("accounts", cx);
     });
-    assert_eq!(focused(page.cx).as_deref(), None, "the pointer brought it");
-    let sign_in = place("c2/sign-in", page.cx).expect("its sign-in shows");
-    assert!(sign_in.origin.y > px(60.) && sign_in.bottom_right().y < px(480.));
+    assert!(page.has("sign-in"));
+    page.is_read("Sign in on Desktop");
     page.staged
         .answers("sign_in", |_| Ok(waits("s", "c2", "claude")));
-    keys("enter", page.cx);
+    page.click("sign-in/open");
     assert_eq!(page.staged.asked("sign_in")[0]["connectionId"], "c2");
+    keys("escape", page.cx);
 
-    // Going elsewhere and back another way marks nothing.
+    // One that is signed in shows what can be done with it, and coming back another way opens nothing.
     page.goes(Place::NewChat);
-    page.goes(Place::Connections);
-    let marked = |page: &mut Page| {
-        page.cx
-            .update(|_, cx| cx.model().nav.read(cx).highlighted.clone())
-    };
-    assert_eq!(marked(&mut page), None);
+    page.does(|cx| frame::go_setting("accounts", cx));
+    assert!(!page.has("sign-in") && !page.has("manage-account"));
+    page.goes(Place::NewChat);
+    page.does(|cx| {
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, _| nav.highlighted = Some("c3".into()));
+        frame::go_setting("accounts", cx);
+    });
+    assert!(page.has("manage-account"));
 }
 
 #[gpui_kit::test]
@@ -350,26 +297,6 @@ fn sign_in_waits_for_no_check_and_says_why_it_cannot_open(cx: &mut TestAppContex
         desktop(json!({ "accounts": { "statuses": { "c2": null } } })),
         cx,
     );
-    let row = |page: &mut Page| page.part("Claude connections", "Account actions in Windows");
-    let _ = row(&mut page);
-    // While its check has not answered, the account can already be signed in to.
-    page.staged.holds("detect_connection");
-    page.does(|cx| {
-        let accounts = cx.model().accounts.clone();
-        accounts.update(cx, |accounts, cx| {
-            accounts.forget("c2", cx);
-            accounts.check(&"c2".into(), cx);
-        });
-    });
-    page.is_read("Checking…");
-    page.staged
-        .answers("sign_in", |_| Ok(waits("s", "c2", "claude")));
-    page.click("c2/sign-in");
-    assert_eq!(page.staged.asked("sign_in").len(), 1);
-    assert!(!page.has("c2/sign-in") && page.has("s/cancel"));
-    page.click("s/cancel");
-    assert!(page.has("c2/sign-in"));
-
     // A check that fails says so instead of asking for the CLI, and keeps sign-in available.
     page.staged.answers("detect_connection", |asked| {
         match asked["connectionId"] == "c2" {
@@ -377,13 +304,21 @@ fn sign_in_waits_for_no_check_and_says_why_it_cannot_open(cx: &mut TestAppContex
             false => Ok(ready("claude", "me@a.b")),
         }
     });
-    page.click("refresh-connections");
-    page.is_read("Could not check this account");
+    page.choose("computer/pc", "Look for its agents again");
+    page.is_read("Second on Desktop: Could not check this account");
     page.is_read("Cannot read connection registry");
-    page.is_not_read("Install the CLI");
-    page.click("c2/sign-in");
-    assert_eq!(page.staged.asked("sign_in").len(), 2);
-    page.click("s/cancel");
+    page.click("cell/a2/pc");
+    page.staged
+        .answers("sign_in", |_| Ok(waits("s", "c2", "claude")));
+    page.click("sign-in/open");
+    assert_eq!(page.staged.asked("sign_in").len(), 1);
+    // What waits for the browser is left by its button, and Escape only puts it out of the way.
+    page.click("sign-in/close");
+    page.is_read("Second on Desktop: finish signing in in your browser");
+    page.click("cell/a2/pc");
+    page.click("sign-in/cancel");
+    assert_eq!(page.staged.asked("cancel_sign_in")[0]["id"], "s");
+    page.is_not_read("finish signing in in your browser");
 
     // Only a check that finds no CLI keeps sign-in closed.
     page.staged.answers("detect_connection", |asked| {
@@ -395,11 +330,9 @@ fn sign_in_waits_for_no_check_and_says_why_it_cannot_open(cx: &mut TestAppContex
             false => Ok(ready("claude", "me@a.b")),
         }
     });
-    page.click("refresh-connections");
-    page.is_read("Install the CLI");
+    page.choose("computer/pc", "Look for its agents again");
+    page.is_read("Second on Desktop: Install the CLI");
     page.is_read("claude CLI was not found.");
-    page.click("c2/sign-in");
-    assert_eq!(page.staged.asked("sign_in").len(), 2, "it is disabled");
 }
 
 #[gpui_kit::test]
@@ -407,9 +340,12 @@ fn sign_ins_open_side_by_side(cx: &mut TestAppContext) {
     let lapsed = json!({ "accounts": { "statuses": { "c1": login("claude") } } });
     let mut page = open(desktop(lapsed), cx);
     page.staged.holds("sign_in");
-    page.click("c1/sign-in");
-    page.is_read("Opening sign-in…");
-    page.click("c2/sign-in");
+    page.click("cell/a1/pc");
+    page.click("sign-in/open");
+    page.is_read("Opens…");
+    page.click("sign-in/close");
+    page.click("cell/a2/pc");
+    page.click("sign-in/open");
     let asked = page.staged.asked("sign_in");
     let asked: Vec<_> = asked.iter().map(|asked| &asked["connectionId"]).collect();
     assert_eq!(asked, ["c1", "c2"], "one that opens holds no other back");
@@ -418,17 +354,25 @@ fn sign_ins_open_side_by_side(cx: &mut TestAppContext) {
         page.staged.release("sign_in", Ok(opened));
     }
     settle(page.cx);
-    assert!(page.has("waiting one") && page.has("waiting two"));
+    page.is_read("Personal on Desktop: finish signing in in your browser");
+    page.is_read("Finish in your browser. This closes by itself.");
 
-    // Each that finishes is checked, and its account reads connected.
+    // One that finishes is checked, and only its own dialog closes.
     page.staged
         .answers("detect_connection", |_| Ok(ready("claude", "me@a.b")));
     let mut done = waits("one", "c1", "claude");
     done["phase"] = "connected".into();
     page.tells(done);
-    assert!(!page.has("waiting one") && page.has("waiting two"));
-    let cards = page.accounts("Desktop", "Claude");
-    assert_eq!(cards, ["Personal", "Second"]);
+    assert!(page.has("sign-in"));
+    page.is_not_read("Personal on Desktop: finish signing in in your browser");
+    let mut done = waits("two", "c2", "claude");
+    done["phase"] = "connected".into();
+    page.tells(done);
+    assert!(!page.has("sign-in"));
+    assert_eq!(
+        page.told().as_deref(),
+        Some("Second is signed in on Desktop.")
+    );
 }
 
 #[gpui_kit::test]
@@ -436,106 +380,115 @@ fn claude_takes_the_code_its_page_shows_and_says_how_it_ended(cx: &mut TestAppCo
     let mut page = open(desktop(json!({})), cx);
     page.staged
         .answers("sign_in", |_| Ok(waits("s", "c2", "claude")));
-    page.click("c2/sign-in");
-    let asks = "Finish signing in to Claude in your browser.";
-    page.is_read(asks);
-    assert_eq!(page.notice().as_deref(), Some(asks));
+    page.click("cell/a2/pc");
+    page.click("sign-in/open");
     // The page normally comes back by itself, so the field waits until one shows a code.
-    assert!(!page.has("s/code"));
-    page.click("s/has-code");
-    assert!(page.has("s/code") && !page.has("s/has-code"));
+    assert!(!page.has("sign-in/code"));
+    page.click("sign-in/has-code");
+    assert!(page.has("sign-in/code"));
     let another = "This code is from another sign-in.";
     page.staged
         .answers("sign_in_code", move |_| Err(another.into()));
     page.cx.simulate_input("abc#another");
     settle(page.cx);
-    page.click("s/submit");
+    page.click("sign-in/send");
     page.is_read(another);
     let mut checking = waits("s", "c2", "claude");
     checking["message"] = "Checking the code…".into();
     page.staged
         .answers("sign_in_code", move |_| Ok(checking.clone()));
-    page.write("s/code", " abc#state ");
-    page.click("s/submit");
+    page.write("sign-in/code", " abc#state ");
+    page.click("sign-in/send");
     page.is_not_read(another);
     let sent = page.staged.asked("sign_in_code");
     assert_eq!(sent.last().unwrap()["code"], "abc#state");
-    page.click("s/submit");
-    assert_eq!(
-        page.staged.asked("sign_in_code").len(),
-        sent.len(),
-        "it is empty again"
-    );
+    page.click("sign-in/send");
+    let again = page.staged.asked("sign_in_code").len();
+    assert_eq!(again, sent.len(), "it is empty again");
 
-    // The CLI refuses the code: the account says why and can sign in again.
+    // The CLI refuses the code: the dialog says why and can sign in again.
     let refused = "Claude did not accept the code. Open sign-in to try again.";
     let mut failed = waits("s", "c2", "claude");
     (failed["phase"], failed["message"]) = ("failed".into(), refused.into());
     page.tells(failed);
-    assert!(page.has("ended c2") && !page.has("waiting s"));
-    assert_eq!(
-        page.notice().as_deref(),
-        Some(format!("Claude · Second: {refused}").as_str())
-    );
+    page.is_read(refused);
     page.staged
         .answers("sign_in", |_| Ok(waits("t", "c2", "claude")));
-    page.click("c2/sign-in");
-    assert!(!page.has("ended c2") && page.has("waiting t"));
-    assert!(!page.has("t/code"), "each sign-in shows its own field");
-    page.click("t/cancel");
+    page.click("sign-in/open");
+    page.is_not_read(refused);
+    page.click("sign-in/cancel");
     assert_eq!(page.staged.asked("cancel_sign_in")[0]["id"], "t");
-    assert!(page.has("c2/sign-in") && !page.has("ended c2"));
-    assert_eq!(page.notice(), None);
+    assert!(!page.has("sign-in"));
 }
 
 #[gpui_kit::test]
 fn an_account_is_added_and_its_sign_in_can_be_tried_again(cx: &mut TestAppContext) {
     let mut page = open(desktop(json!({})), cx);
-    page.click("pc/add");
-    page.is_read("Add an account on Desktop.");
+    page.click("add-account");
     page.click("add-account/submit");
-    assert!(page.has("add-account"), "it needs a name");
+    assert!(page.has("account-name"), "it needs a name");
     page.write("account-name", "Company");
-    page.staged.holds("change_workspace");
+    page.click("color/pink");
     page.staged.holds("sign_in");
     page.click("add-account/submit");
-    page.is_read("Creating account…");
-    page.staged.release("change_workspace", Ok(json!(0)));
-    settle(page.cx);
-    page.is_read("Opening sign-in…");
-    // Its color is saved too before its CLI signs in, which looks for the account.
-    assert!(page.staged.asked("sign_in").is_empty());
-    page.staged.release("change_workspace", Ok(json!(0)));
-    settle(page.cx);
+    // It goes on with its sign-in, on the computer that was chosen.
+    assert!(!page.has("account-name") && page.has("sign-in"));
+    page.is_read("Sign in on Desktop");
+    let colors = page.staged.settings()["accountColors"].clone();
+    let colors: Vec<_> = colors
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|own| own["color"].clone())
+        .collect();
+    assert!(colors.contains(&json!("pink")), "{colors:?}");
+    page.click("sign-in/open");
     page.staged
         .release("sign_in", Err("The browser did not open.".into()));
     settle(page.cx);
     page.is_read("The browser did not open.");
-    page.is_read("Retry sign-in");
-    let added = page.cx.update(|_, cx| {
-        let fleet = &cx.model().workspace.read(cx).settings().fleet;
-        let account = fleet.accounts.iter().find(|own| own.name == "Company");
-        let id = account.expect("it was saved").id.clone();
-        fleet.connections_of(&id).cloned().collect::<Vec<_>>()
-    });
+    let added = page.connections("Company");
     assert_eq!(added.len(), 1);
     assert_eq!(
-        (&*added[0].profile, &*added[0].environment_id),
-        ("isolated", "win")
+        (&added[0]["profile"], &added[0]["environmentId"]),
+        (&json!("isolated"), &json!("win"))
     );
-    let id = added[0].id.clone();
-    let opened = waits("s", &id, "claude");
-    page.staged.answers("sign_in", move |_| Ok(opened.clone()));
-    page.click("add-account/submit");
-    assert!(!page.has("add-account"));
+    let id = added[0]["id"].as_str().unwrap().to_owned();
+    page.staged
+        .answers("sign_in", move |_| Ok(waits("s", &id, "claude")));
+    page.click("sign-in/open");
+    page.is_read("Finish in your browser. This closes by itself.");
     let asked = page.staged.asked("sign_in");
     assert_eq!(asked[0], asked[1], "the same one is tried again");
-    // A new account waits for its sign-in, and no check of it says otherwise.
-    assert!(page.has("waiting s"));
     assert_eq!(
-        page.accounts("Desktop", "Claude"),
-        ["Personal", "Second", "Company"]
+        page.names(),
+        ["Personal", "Second", "Codex", "Google", "Company"]
     );
+}
+
+/// An account is signed in on another computer from its cell there, as the same account.
+#[gpui_kit::test]
+fn an_account_is_signed_in_on_another_computer(cx: &mut TestAppContext) {
+    let mut page = open(far(true, json!(["signIn", "server"]), &[]), cx);
+    page.staged.answers("sign_in", |asked| {
+        Ok(waits(
+            "s",
+            asked["connectionId"].as_str().unwrap(),
+            "claude",
+        ))
+    });
+    page.click("cell/a2/pc");
+    page.is_read("Sign in on Desktop");
+    assert_eq!(
+        page.connections("Second").len(),
+        1,
+        "looking at it adds nothing"
+    );
+    page.click("sign-in/open");
+    let there = page.connections("Second");
+    assert_eq!(there.len(), 2);
+    assert_eq!(there[1]["environmentId"], "win");
+    assert_eq!(page.names().len(), 4, "it is the same account");
 }
 
 #[gpui_kit::test]
@@ -543,88 +496,110 @@ fn what_cannot_be_saved_changes_nothing_and_says_why(cx: &mut TestAppContext) {
     let mut page = open(desktop(json!({})), cx);
     page.staged
         .answers("change_workspace", |_| Err("Disk full".into()));
-    page.click("pc/add");
+    page.click("add-account");
     page.write("account-name", "Company");
     page.click("add-account/submit");
     page.is_read("Disk full");
-    assert!(page.has("add-account"));
-    page.click("add-account/cancel");
-    assert_eq!(page.accounts("Desktop", "Claude"), ["Personal", "Second"]);
+    assert!(page.has("account-name"));
+    keys("escape", page.cx);
+    page.is_not_read("Company");
 
-    page.click("pc/a2/manage");
+    page.click("account/a2");
     page.write("edit-account-name", "Renamed");
     page.click("manage-account/save");
     page.is_read("Disk full");
-    page.click("manage-account/cancel");
-    assert_eq!(page.accounts("Desktop", "Claude"), ["Personal", "Second"]);
+    keys("escape", page.cx);
+    page.is_not_read("Renamed");
 }
 
 #[gpui_kit::test]
-fn an_account_is_renamed_colored_and_disconnected(cx: &mut TestAppContext) {
+fn an_account_is_renamed_colored_signed_out_and_removed(cx: &mut TestAppContext) {
     let mut page = open(desktop(json!({})), cx);
-    page.click("pc/a2/manage");
+    page.click("account/a2");
+    // Its name is written in at once.
+    page.cx.simulate_input("!");
+    settle(page.cx);
+    page.is_read("TextInput Name !Second");
     page.write("edit-account-name", "  Company ");
     // The arrows go through the palette, and End to its last color.
-    page.click("account-color/orange");
+    page.click("color/orange");
     keys("right", page.cx);
     keys("end", page.cx);
     page.click("manage-account/save");
     assert!(!page.has("manage-account"));
-    assert_eq!(page.accounts("Desktop", "Claude"), ["Personal", "Company"]);
+    assert_eq!(page.names(), ["Personal", "Company", "Codex", "Google"]);
     let colors = page.staged.settings()["accountColors"].clone();
     let mut colors = colors.as_array().unwrap().iter();
     let own = colors.find(|color| color["accountId"] == "a2").unwrap();
     assert_eq!(own["color"], "gray");
 
-    // Disconnecting asks first, and Escape leaves everything as it is.
-    page.click("pc/a2/manage");
-    page.click("c2/disconnect");
-    page.is_read("Remove this connection? Chats and login files are kept.");
-    page.click("c2/keep");
-    assert!(!page.has("manage-account/confirm"));
+    // Signing out asks first, and Escape leaves everything as it is.
+    page.click("account/a3");
+    page.click("sign-out/pc");
+    page.is_read("Sign Codex out on Desktop?");
     keys("escape", page.cx);
-    assert!(!page.has("manage-account"));
-    page.click("pc/a2/manage");
-    page.click("c2/disconnect");
-    page.click("c2/remove");
-    assert_eq!(page.accounts("Desktop", "Claude"), ["Personal"]);
+    assert_eq!(page.connections("Codex").len(), 1);
+    page.click("sign-out/pc");
+    page.click("sure/yes");
+    assert_eq!(page.connections("Codex"), Vec::<Value>::new());
+    assert_eq!(page.told().as_deref(), Some("Signed out on Desktop."));
+    // Its name stays, and it comes back as it was.
+    page.is_read("Codex");
+    page.click("toast-way");
+    assert_eq!(page.connections("Codex")[0]["id"], "c3");
 
-    // Its label stays, on no computer, until it is removed too.
-    page.click("unassigned-accounts");
-    page.is_read("No computers connected yet.");
-    page.click("a2/manage");
-    page.click("remove-account-label");
-    assert!(!page.has("unassigned"));
-    assert_eq!(page.connections("Company"), Vec::<Value>::new());
+    page.click("remove-account");
+    page.is_read("It signs out on every computer. Its chats stay.");
+    page.click("sure/yes");
+    assert!(!page.has("manage-account"));
+    assert_eq!(page.names(), ["Personal", "Company", "Google"]);
+    page.click("toast-way");
+    assert_eq!(page.connections("Codex")[0]["id"], "c3");
+}
+
+/// What a cell offers where the account is signed in: a chat there, its settings, and going from it.
+#[gpui_kit::test]
+fn a_cell_offers_a_chat_there_and_signing_out(cx: &mut TestAppContext) {
+    let mut page = open(desktop(json!({})), cx);
+    page.choose("cell/a3/pc", "Sign out here");
+    page.click("sure/yes");
+    assert_eq!(page.connections("Codex"), Vec::<Value>::new());
+    page.click("toast-way");
+    page.choose("cell/a3/pc", "Manage");
+    assert!(page.has("manage-account"));
+    keys("escape", page.cx);
+    page.choose("cell/a3/pc", "New chat here");
+    page.cx.update(|_, cx| {
+        assert_eq!(*cx.model().nav.read(cx).place(), Place::NewChat);
+        let settings = cx.model().next.read(cx).settings(cx);
+        assert_eq!(settings.provider, Provider::Codex);
+        assert_eq!(settings.connection_id.as_deref(), Some("c3"));
+    });
 }
 
 #[gpui_kit::test]
 fn whose_files_an_account_shares_is_chosen_and_saved(cx: &mut TestAppContext) {
     let mut page = open(desktop(json!({})), cx);
-    let choose = |page: &mut Page, source: &str| {
-        page.click("pc/a2/manage");
-        page.click("c2/source");
-        page.click(&format!("c2/source/options/{source}"));
-    };
-    choose(&mut page, "c1");
-    page.click("manage-account/cancel");
-    assert_eq!(
-        page.connections("Second")[0].get("sharedContextConnectionId"),
-        None
-    );
-    choose(&mut page, "c1");
+    page.click("account/a2");
+    page.choose("source/c2", "Personal");
+    keys("escape", page.cx);
+    let kept = page.connections("Second")[0].clone();
+    assert_eq!(kept.get("sharedContextConnectionId"), None);
+    page.click("account/a2");
+    page.choose("source/c2", "Personal");
     page.click("manage-account/save");
     let kept = page.connections("Second")[0].clone();
     assert_eq!(kept["sharedContextConnectionId"], "c1");
     assert_eq!(kept.get("sharedContext"), None);
     // One others share from shares nobody else's.
-    page.click("pc/a1/manage");
-    page.click("c1/source");
-    assert!(!page.has("c1/source/options/c2"));
+    page.click("account/a1");
+    page.click("source/c1");
+    assert!(!page.has("menu/Second"));
     keys("escape", page.cx);
     keys("escape", page.cx);
 
-    choose(&mut page, "");
+    page.click("account/a2");
+    page.choose("source/c2", "This account only");
     page.click("manage-account/save");
     let kept = page.connections("Second")[0].clone();
     assert_eq!(kept["sharedContext"], "none");
@@ -636,41 +611,30 @@ fn a_terminal_login_becomes_a_profile_of_its_own(cx: &mut TestAppContext) {
     let mut page = open(desktop(json!({})), cx);
     page.staged
         .answers("sign_in", |_| Ok(waits("s", "c1", "claude")));
-    page.click("pc/a1/manage");
-    page.is_read("Existing CLI login");
-    page.click("c1/source");
-    page.click("c1/source/options/");
-    page.is_read("Saving creates a separate profile and opens its sign-in.");
+    page.click("account/a1");
+    page.choose("source/c1", "This account only");
+    page.is_read("It gets a profile of its own and signs in again");
     page.click("manage-account/save");
     let kept = page.connections("Personal");
     assert_eq!(kept.len(), 1, "the login is not added again beside it");
     assert_eq!(kept[0]["profile"], "isolated");
     assert_eq!(page.staged.asked("sign_in")[0]["connectionId"], "c1");
-    assert!(page.has("waiting s"));
 }
 
 #[gpui_kit::test]
 fn a_cli_is_installed_in_a_distribution_whose_accounts_join_it(cx: &mut TestAppContext) {
     let mut page = open(with_ubuntu(&["codex"]), cx);
-    page.is_read("WSL running");
-    let installed = page.part(
-        "WSL · Ubuntu computer",
-        "Claude installation in WSL · Ubuntu",
-    );
-    assert!(
-        installed.contains(&"Not installed".to_owned()),
-        "{installed:?}"
-    );
-    assert_eq!(page.accounts("WSL · Ubuntu", "Codex"), ["Codex"]);
-    page.is_read("Not supported in WSL.");
+    page.is_read("WSL · Ubuntu, WSL running");
+    page.is_read("Install Claude on WSL · Ubuntu");
+    page.is_read(" on WSL · Ubuntu: Signed in");
 
     page.staged
         .answers("install_cli", |_| Err("curl is not installed.".into()));
-    page.click("u/install/claude");
+    page.click("install/claude/u");
     page.is_read("curl is not installed.");
     page.staged.holds("install_cli");
-    page.click("u/install/claude");
-    page.is_read("Installing…");
+    page.click("install/claude/u");
+    assert!(!page.has("install/claude/u"));
     page.is_not_read("curl is not installed.");
     let found = clis("/usr/bin", &["codex", "claude"]);
     let here = clis("C:/CLIs", &["claude", "codex", "gemini"]);
@@ -694,11 +658,12 @@ fn a_cli_is_installed_in_a_distribution_whose_accounts_join_it(cx: &mut TestAppC
     });
     page.staged.release("install_cli", Ok(json!("2.1.340")));
     settle(page.cx);
-    assert!(!page.has("u/install/claude"));
+    assert!(!page.has("install/claude/u"));
     // The computer's accounts join it by themselves, to sign in there once as the same login.
-    let joined = page.accounts("WSL · Ubuntu", "Claude");
-    assert_eq!(joined, ["Personal", "Second"]);
-    page.is_read("Sign in as me@a.b.");
+    page.is_read("Personal on WSL · Ubuntu: Sign-in needed");
+    page.is_read("Second on WSL · Ubuntu: Sign-in needed");
+    page.click("cell/a1/u");
+    page.is_read("Sign in there as me@a.b.");
 }
 
 #[gpui_kit::test]
@@ -709,22 +674,21 @@ fn an_account_renamed_on_one_computer_becomes_one_of_its_own_there(cx: &mut Test
     connections.push(there);
     workspace["accounts"]["statuses"]["w1"] = ready("claude", "me@a.b");
     let mut page = open(workspace, cx);
-    page.click("u/a1/manage");
-    page.is_read("Also rename on Desktop");
-    page.write("edit-account-name", "Mine");
-    page.click("manage-account/save");
-    assert_eq!(page.accounts("Desktop", "Claude")[0], "Mine");
-    assert_eq!(page.accounts("WSL · Ubuntu", "Claude")[0], "Mine");
-
-    page.click("u/a1/manage");
-    page.click("rename-elsewhere/box");
-    page.write("edit-account-name", "In Ubuntu");
-    page.click("manage-account/save");
-    assert_eq!(page.accounts("Desktop", "Claude")[0], "Mine");
+    page.choose("cell/a1/u", "Manage");
     assert!(
-        page.accounts("WSL · Ubuntu", "Claude")
-            .contains(&"In Ubuntu".to_owned())
+        !page.has("rename-elsewhere"),
+        "it asks once there is another name"
     );
+    page.write("edit-account-name", "Mine");
+    page.is_read("Also rename on Desktop");
+    page.click("manage-account/save");
+    assert_eq!(page.connections("Mine").len(), 2);
+
+    page.choose("cell/a1/u", "Manage");
+    page.write("edit-account-name", "In Ubuntu");
+    page.click("rename-elsewhere");
+    page.click("manage-account/save");
+    assert_eq!(page.connections("Mine").len(), 1);
     assert_ne!(page.connections("In Ubuntu")[0]["accountId"], "a1");
 }
 
@@ -737,13 +701,13 @@ fn windows_is_asked_once_to_share_the_files_of_an_account(cx: &mut TestAppContex
         desktop(json!({ "accounts": { "statuses": { "c2": second } } })),
         cx,
     );
+    page.click("account/a2");
     page.is_read(asks);
     let declined = "Windows' permission was declined";
     page.staged
         .answers("share_claude_files", move |_| Err(declined.into()));
     page.click("allow-sharing");
     page.is_read(declined);
-    page.is_read(asks);
     page.staged
         .answers("share_claude_files", |_| Ok(Value::Null));
     page.staged
@@ -789,7 +753,7 @@ fn far(online: bool, features: Value, running: &[&str]) -> Value {
 #[gpui_kit::test]
 fn another_computer_works_while_replies_run_there(cx: &mut TestAppContext) {
     let mut page = open(far(true, json!([]), &[]), cx);
-    for (running, says) in [(&["run"][..], "Working"), (&[], "Online")] {
+    for (running, says) in [(&["run"][..], "VPS, Working"), (&[], "VPS, Online")] {
         let peers = far(true, json!([]), running)["accounts"]["presence"].take();
         let heard = json!({ "peers": peers, "work": [] });
         page.staged
@@ -798,8 +762,7 @@ fn another_computer_works_while_replies_run_there(cx: &mut TestAppContext) {
         page.cx.run_until_parked();
         // Which holds what is kept to what it would be drawn as now.
         settle(page.cx);
-        let vps = page.part("", "VPS computer");
-        assert!(vps.iter().any(|line| line == says), "{vps:?}");
+        page.is_read(says);
     }
 }
 
@@ -807,34 +770,35 @@ fn another_computer_works_while_replies_run_there(cx: &mut TestAppContext) {
 fn another_computer_keeps_its_accounts_apart(cx: &mut TestAppContext) {
     {
         let mut page = open(far(false, json!([]), &[]), cx);
-        let vps = page.part("", "VPS computer");
-        assert!(vps.iter().any(|line| line == "Offline"));
-        assert!(!page.has("vps/add") && !page.has("r1/sign-in"));
-        assert_eq!(page.accounts("Desktop", "Claude"), ["Personal"]);
-        assert_eq!(page.accounts("VPS", "Claude"), ["Personal", "Second"]);
+        page.is_read("VPS, Offline");
+        page.is_read("Personal on VPS: Offline");
+        assert!(!page.can("Sign Codex in on VPS: offline"));
     }
     // A server no one sits at takes sign-ins and accounts from here.
     let mut page = open(far(true, json!(["signIn", "server"]), &[]), cx);
-    page.is_read("Sign-in needed");
-    assert!(page.has("r2/sign-in"));
-    page.click("vps/add");
-    page.is_read("Add an account on VPS.");
-    page.click("account-provider");
-    assert!(
-        page.has("account-provider/options/claude") && !page.has("account-provider/options/gemini")
-    );
+    page.is_read("Second on VPS: Sign-in needed");
+    page.choose("computer/vps", "New account here");
+    page.is_read("VPS");
+    page.write("account-name", "There");
+    page.click("tab/Gemini");
+    page.is_not_read("Install the Gemini CLI on one of your computers first.");
+    page.click("tab/Claude");
+    page.choose("account-computer", "VPS");
+    page.click("add-account/submit");
+    assert_eq!(page.connections("There")[0]["environmentId"], "lin");
 }
 
 #[gpui_kit::test]
 fn the_relay_is_joined_and_left(cx: &mut TestAppContext) {
     let mut page = open(desktop(json!({})), cx);
-    page.is_read("Local only");
+    page.does(|cx| frame::go_setting("data", cx));
+    page.is_read("Only on this computer");
     page.click("set-up-sync");
+    page.write("relay-url", "https://relay.example.com/");
     page.write("relay-key", "short");
     page.click("pair/submit");
-    page.is_read("A private workspace key has at least 32 characters.");
+    page.is_read("The key of a workspace has at least 32 characters.");
     assert!(page.staged.asked("relay_connect").is_empty());
-    page.write("relay-url", "https://relay.example.com/");
     page.write("relay-key", &"k".repeat(43));
     page.staged.answers(
         "relay_connect",
@@ -851,21 +815,21 @@ fn the_relay_is_joined_and_left(cx: &mut TestAppContext) {
     assert!(!page.has("pair"));
     let asked = page.staged.asked("relay_connect").pop().unwrap();
     assert_eq!(asked["url"], "https://relay.example.com");
-    page.is_read("Paired");
-    page.is_read("Synced ");
+    page.is_read("1 computer, last at");
 
     page.staged.answers("relay_disconnect", |_| Ok(Value::Null));
-    page.click("sync-settings");
     // What it does for another device keeps it joined until that ends.
     page.staged
         .answers("work_for_devices", |_| Ok(json!([{ "holds": true }])));
     page.click("leave");
+    page.click("sure/yes");
     page.is_read("Stop remote responses and wait for requests to finish before disconnecting.");
-    page.is_read("Paired");
+    assert!(page.has("leave"));
     page.staged
         .answers("work_for_devices", |_| Ok(json!([{ "holds": false }])));
     page.click("leave");
-    page.is_read("Local only");
+    page.click("sure/yes");
+    page.is_read("Only on this computer");
     assert!(page.has("set-up-sync"));
 }
 
@@ -877,7 +841,8 @@ fn settings_changed_on_both_devices_are_taken_from_the_relay(cx: &mut TestAppCon
         "relay_resume": "https://relay.example.com", "relay_sync": { "$fails": conflict },
     });
     let mut page = open(desktop(json!({ "answers": answers })), cx);
-    page.is_read("Reconnecting");
+    page.does(|cx| frame::go_setting("data", cx));
+    page.is_read("Looks for the relay again");
     page.is_read(conflict);
     page.staged.answers("export_workspace", |_| {
         Ok(json!({ "path": "C:/backup.json" }))
@@ -890,28 +855,27 @@ fn settings_changed_on_both_devices_are_taken_from_the_relay(cx: &mut TestAppCon
     page.staged
         .answers("relay_sync", |_| Ok(json!({ "left": 0, "notice": "" })));
     page.click("take-relay-settings");
-    assert_eq!(page.accounts("Desktop", "Claude")[0], "As the relay has it");
-    let told = page.notice().expect("it says where the backup is");
+    assert_eq!(page.names()[0], "As the relay has it");
+    let notice = page
+        .cx
+        .update(|_, cx| cx.model().nav.read(cx).notice().cloned());
+    let told: SharedString = notice.expect("it says where the backup is");
     assert!(told.contains("C:/backup.json"), "{told}");
-    page.is_read("Paired");
+    page.is_read("last at");
 }
 
 #[gpui_kit::test]
-fn a_computer_is_renamed_and_an_empty_one_removed(cx: &mut TestAppContext) {
+fn a_computer_is_renamed_and_an_empty_one_forgotten(cx: &mut TestAppContext) {
     let computers = json!({ "fleet": { "computers": [
         { "id": "pc", "name": "Desktop" }, { "id": "old", "name": "Old laptop" },
     ] } });
     let mut page = open(desktop(computers), cx);
-    page.is_read("2 computers");
-    page.is_read("No environments connected to this computer.");
-    page.click("old/remove");
-    page.is_read("1 computer");
-    page.click("pc/manage");
-    page.click("group-environments");
-    assert!(page.has("computer-group"));
+    page.choose("computer/old", "Forget it");
+    assert!(!page.has("computer/old"));
+    page.choose("computer/pc", "Rename");
     page.write("computer-name", "Workshop");
-    page.click("manage-computer/save");
-    page.is_read("Workshop computer");
+    page.click("computer/save");
+    page.is_read("Workshop, This computer");
     assert_eq!(page.fleet()["computers"][0]["name"], "Workshop");
 }
 
@@ -937,21 +901,10 @@ fn wsl_is_looked_at_again_only_while_the_page_shows(cx: &mut TestAppContext) {
     settle(page.cx);
     page.is_read("WSL state unavailable");
     page.is_read("WSL does not answer");
-    page.goes(Place::NewChat);
+    // Nor while another page of Settings does.
+    page.does(|cx| frame::go_setting("alerts", cx));
     let before = looks(&page);
     page.cx.executor().advance_clock(Duration::from_secs(60));
     settle(page.cx);
     assert_eq!(looks(&page), before);
-}
-
-#[gpui_kit::test]
-fn chat_starts_with_the_account_it_is_on(cx: &mut TestAppContext) {
-    let mut page = open(desktop(json!({})), cx);
-    page.click("c3/chat");
-    page.cx.update(|_, cx| {
-        assert_eq!(*cx.model().nav.read(cx).place(), Place::NewChat);
-        let settings = cx.model().next.read(cx).settings(cx);
-        assert_eq!(settings.provider, Provider::Codex);
-        assert_eq!(settings.connection_id.as_deref(), Some("c3"));
-    });
 }

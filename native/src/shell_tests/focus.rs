@@ -2,7 +2,7 @@
 use super::{chat, chats_of, on, open};
 use crate::{
     model::{HasModel, Place},
-    testing::{click, keys, place, settle},
+    testing::{choose, click, keys, place, places, settle},
 };
 use gpui_kit::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use serde_json::json;
@@ -67,26 +67,26 @@ fn the_chat_in_the_place_of_one_put_away_is_ready_to_be_written_in(cx: &mut Test
     click("archive", cx);
     assert_eq!(shown(cx), is("second"));
     assert_eq!(on(cx).as_deref(), Some(COMPOSER));
-    // The last one gives way to a new chat.
-    click("snooze", cx);
-    assert_eq!(shown(cx), Place::NewChat);
-    assert_eq!(on(cx).as_deref(), Some(COMPOSER));
+    // The last one gives way to Now, where nothing is written.
+    choose("more", "Snooze", cx);
+    assert_eq!(shown(cx), Place::Now);
 }
 
 #[gpui_kit::test]
-fn the_new_chat_in_the_place_of_a_deleted_one_is_ready_to_be_written_in(cx: &mut TestAppContext) {
+fn the_chat_in_the_place_of_a_deleted_one_is_ready_to_be_written_in(cx: &mut TestAppContext) {
     let cx = two(cx);
     ask_menu("chat:first", cx);
-    click("chat-menu/delete", cx);
+    click("menu/Delete", cx);
     click("delete-confirm", cx);
-    assert_eq!(shown(cx), Place::NewChat);
+    assert_eq!(shown(cx), is("second"));
     assert_eq!(on(cx).as_deref(), Some(COMPOSER));
 }
 
 #[gpui_kit::test]
 fn a_new_chat_in_a_chosen_folder_is_written_at_once(cx: &mut TestAppContext) {
     let cx = two(cx);
-    click("section:active/pc/new", cx);
+    let folder = places("folder:", cx).into_iter().find(|(name, _)| name.ends_with("/new"));
+    click(&folder.expect("a folder has a + of its own").0, cx);
     assert_eq!(shown(cx), Place::NewChat);
     assert_eq!(on(cx).as_deref(), Some(COMPOSER));
     keys("h i", cx);
@@ -135,14 +135,16 @@ fn the_key_for_a_new_chat_is_heard_everywhere_but_under_a_dialog(cx: &mut TestAp
     };
     assert_eq!(goes(is("first"), None, cx), Place::NewChat);
     assert_eq!(goes(is("first"), Some("message"), cx), Place::NewChat);
-    assert_eq!(goes(is("first"), Some("search"), cx), Place::NewChat);
-    for page in [Place::Settings, Place::Connections, Place::Usage] {
+    // The search is what the keyboard is in while it shows.
+    assert_eq!(goes(is("first"), Some("search"), cx), is("first"));
+    keys("escape", cx);
+    for page in [Place::Settings, Place::Now, Place::Usage] {
         assert_eq!(goes(page, None, cx), Place::NewChat);
     }
     cx.update(|_, cx| super::go(is("first"), cx));
     settle(cx);
     ask_menu("chat:first", cx);
-    click("chat-menu/delete", cx);
+    click("menu/Delete", cx);
     keys(key, cx);
     assert_eq!(shown(cx), is("first"), "the question is answered first");
 }

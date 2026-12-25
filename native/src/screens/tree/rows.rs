@@ -114,7 +114,7 @@ impl Tree {
         ];
         let says: Vec<_> = says.into_iter().flatten().chain(running).collect();
         // What it is for, and in which folder it runs, as the pointer rests on it.
-        let folder = Some(screen.folder_name()).filter(|_| !screen.project.is_empty());
+        let folder = (!screen.project.is_empty()).then(|| screen.folder_name());
         let about = [Some(&*screen.description), folder].into_iter().flatten();
         let about: Vec<_> = about.filter(|part| !part.is_empty()).collect();
         let works = screen.running > 0;

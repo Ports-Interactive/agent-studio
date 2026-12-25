@@ -28,7 +28,8 @@
 .as .columns > .middle { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 6px; height: 0; } .as .columns > .middle::after { content: ''; flex: 1; height: 1px; background: var(--border-strong); }
 .as .columns > .at { position: relative; align-self: stretch; align-content: end; border-radius: var(--r1); background: var(--hover); }
 .as .heat > i.at { position: relative; font-style: normal; outline: 2px solid var(--text); outline-offset: 1px; }
-.as .at > .k-tip { left: 100%; } .as .at > .k-tip.left { left: 0; }
+.as .columns .nameless { visibility: hidden; }
+.as .at > .k-tip { left: 100%; width: max-content; } .as .at > .k-tip.left { left: 0; }
 /* The points of a list, which a browser draws beside its lines by itself. */
 .as :is(.news, .d-list) > li { position: relative; }
 .as :is(.news, .d-list) > li::before { content: ''; position: absolute; top: 7px; left: -14px; width: 5px; height: 5px; border-radius: 99px; background: currentColor; }

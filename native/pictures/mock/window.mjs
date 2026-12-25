@@ -108,9 +108,9 @@ const signedOut = (name) => {
   return { accounts: { ...world.accounts, statuses: { ...statuses, [connectionId]: { ...statuses[connectionId], auth: 'login' } } } };
 };
 MORE.out = signedOut('forecast');
-/** Where the window opens for a place of the page, and what is done there. */
 /** A file of a chat of kinds, opened large from its card. */
 const large = (name, of, tool, at = 0) => [world.names.kinds[of], ['click', `${name}/${kind(of).messages[1].runId}/${tool}/${kind(of).messages[1].laterSentFiles.find((own) => own.toolId === tool).files.length === 1 && name !== 'model-bar' ? 2 : 1}/${at}${{ 'model-bar': '/expand', sound: '/expand' }[name] ?? ''}`]];
+/** Where the window opens for a place of the page, and what is done there. */
 const PLACES = {
   document: large('document', 'files', 'sent-plan'),
   sound: large('sound', 'files', 'sent-horn'),
@@ -175,6 +175,8 @@ const PLACES = {
   now: ['now'],
   usage: ['usage'],
   costs: ['usage/costs'],
+  hours: ['usage/costs', ['wheel', 'costs/over-time', 60], ['click', 'costs/by-hour'], ['key', 'left']],
+  normal: ['usage/costs', ['click', 'costs/Weekly limits'], ['click', 'tab/Per $100'], ['wheel', 'costs/over-time', 60], ['click', 'costs/by-week'], ['key', 'down', 3]],
   time: ['usage/time'],
   computer: ['usage/computer'],
   settings: ['settings/accounts'],
@@ -187,6 +189,7 @@ const PLACES = {
   account: ['settings/accounts', ['click', 'account/' + account('harbor.keeper.dev', 'claude')]],
   signed: ['settings/accounts', ['click', `cell/${account('harbor.keeper.dev', 'claude')}/${computer('Desktop')}`]],
   signin: ['settings/accounts', ['click', `cell/${account('Northwind', 'claude')}/${computer('Desktop')}`]],
+  clis: ['settings/accounts', ['click', 'computer/' + computer('Desktop')]],
   addaccount: ['settings/accounts', ...toEnd, ['click', 'add-account']],
   addcomputer: ['settings/accounts', ...toEnd, ['click', 'add-computer']],
   pair: ['settings/data', ['click', 'leave'], ['click', 'sure/yes'], ['click', 'set-up-sync']],
@@ -219,13 +222,13 @@ const PLACES = {
 };
 const [out, places = 'chat', look, size = '1294x860'] = process.argv.slice(2);
 const looks = JSON.parse(readFileSync(join(here, 'looks.json'), 'utf8'));
-const own = look ? (looks[look] ?? JSON.parse(look)) : {};
+const worn = look ? (looks[look] ?? JSON.parse(look)) : {};
 const [width, height] = size.split('x').map(Number);
 const named = places === 'all' ? Object.keys(PLACES) : places.split(',');
 const { names: _, now, ...workspace } = world;
 const shots = named.map((name) => {
   const [place, ...steps] = PLACES[name];
-  return { file: name, scene: 'window', size: [width, height], window: [width, height], scale: 1.5, theme: 'dark', look: null, own, steps, workspace: { ...workspace, ...MORE[name] }, place, now };
+  return { file: name, scene: 'window', size: [width, height], window: [width, height], scale: 1.5, theme: 'dark', look: null, own: worn, steps, workspace: { ...workspace, ...MORE[name] }, place, now };
 });
 mkdirSync(out, { recursive: true });
 const list = resolve(out, 'shots.json');

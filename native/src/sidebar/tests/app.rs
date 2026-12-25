@@ -35,21 +35,42 @@ fn one_at_work(cx: &mut TestAppContext) -> (Staged, &mut VisualTestContext) {
 #[gpui_kit::test]
 fn a_chat_that_finishes_out_of_sight_is_marked_until_it_is_opened(cx: &mut TestAppContext) {
     let (staged, cx) = one_at_work(cx);
-    assert_eq!(count(cx), 1, "one that works waits for nobody");
     staged.ends("first-run", "complete");
     settle(cx);
     assert_eq!(label("chat:first", cx), "First task, new reply");
     assert_eq!(alerts(&staged), [("complete".into(), "first".into())]);
-    assert_eq!(count(cx), 2);
-    let told = read("pending-chats", cx).expect("what is told of the count");
-    assert_eq!(told["label"], "2 chats wait for you");
+    assert_eq!(count(cx), 0, "it is there to be read, and needs nobody");
     click("chat:first", cx);
     assert_eq!(label("chat:first", cx), "First task");
-    // Put away, it waits for nobody.
-    point_at("chat:second", cx);
-    click("chat:second/archive", cx);
-    assert_eq!(count(cx), 1);
     assert_eq!(alerts(&staged).len(), 1);
+}
+
+#[gpui_kit::test]
+fn what_needs_the_user_is_one_number(cx: &mut TestAppContext) {
+    let (staged, cx) = one_at_work(cx);
+    assert_eq!(count(cx), 0, "neither one at work nor one at rest");
+    // One that failed out of sight, until it is looked at.
+    staged.ends("first-run", "error");
+    settle(cx);
+    assert_eq!(count(cx), 1);
+    // And a run that asks, which no chat of its user's tells of.
+    let run = |id: &str, asks: bool| {
+        let run = json!({ "kind": "run", "mode": "dynamic", "status": "running", "createdAt": NOW,
+            "questions": usize::from(asks) });
+        flow(id, "Sounds", run)
+    };
+    keeps(vec![run("asks", true), run("works", false)], &staged, cx);
+    assert_eq!(count(cx), 2);
+    let told = read("pending-chats", cx).expect("what is told of the count");
+    assert_eq!(told["label"], "2 need you");
+    let said = "Now, 2 need you, 1 working, 0 waiting, 0 finished";
+    assert_eq!(
+        label("now", cx),
+        said,
+        "Now says the same, and has a light for each run"
+    );
+    click("chat:first", cx);
+    assert_eq!(count(cx), 1);
 }
 
 #[gpui_kit::test]
@@ -91,7 +112,7 @@ fn a_question_is_told_at_once(cx: &mut TestAppContext) {
     );
     settle(cx);
     assert_eq!(alerts(&staged), [("attention".into(), "first".into())]);
-    assert_eq!(count(cx), 2, "it waits for its user");
+    assert_eq!(count(cx), 1, "it waits for its user");
 }
 
 #[gpui_kit::test]
@@ -182,18 +203,15 @@ fn a_chat_finishes_once_its_agent_heard_from_the_one_it_started(cx: &mut TestApp
     settle(cx);
     assert!(alerts(&staged).is_empty(), "{:?}", alerts(&staged));
     assert_eq!(label("chat:first", cx), "First task");
-    assert_eq!(count(cx), 1);
     // Nor has it as the other ends, which its agent is about to hear.
     staged.ends("review-run", "complete");
     settle(cx);
     assert!(!has("started:review", cx), "it is its starter's news");
     assert_eq!(label("chat:first", cx), "First task");
     assert!(alerts(&staged).is_empty(), "{:?}", alerts(&staged));
-    assert_eq!(count(cx), 1);
     unheard(json!({}), cx);
     assert_eq!(label("chat:first", cx), "First task, new reply");
     assert_eq!(alerts(&staged), [("complete".into(), "first".into())]);
-    assert_eq!(count(cx), 2);
 }
 
 #[gpui_kit::test]
@@ -206,11 +224,9 @@ fn a_started_chat_ends_quietly_whatever_became_of_its_starter(cx: &mut TestAppCo
     asked["senders"][0]["result"] = "complete".into();
     let (staged, cx) = open(workspace, "second", cx);
     staged.answers("desktop_notification", |_| Ok(Value::Null));
-    assert_eq!(count(cx), 2);
     staged.ends("review-run", "complete");
     settle(cx);
     assert!(alerts(&staged).is_empty(), "{:?}", alerts(&staged));
-    assert_eq!(count(cx), 2);
 }
 
 #[test]
@@ -270,7 +286,6 @@ fn a_chat_a_monitor_keeps_at_work_finishes_as_it_ends(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(label("chat:first", cx), "First task, a monitor watches");
     assert!(alerts(&staged).is_empty());
-    assert_eq!(count(cx), 1);
     watches(false, cx);
     assert_eq!(label("chat:first", cx), "First task, new reply");
     assert_eq!(alerts(&staged), [("complete".into(), "first".into())]);

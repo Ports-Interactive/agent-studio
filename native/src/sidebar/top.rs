@@ -4,14 +4,17 @@ use super::{
     lights,
     lines::Standing,
     peek,
-    state::lists,
+    state::{board, lists},
     watch::watch,
 };
 use crate::{
     composer, customize,
     frame::keys::{self, Does},
     kit::{El, el, ib, icon, many, svg},
-    look::{HasLook, arranged::{Find, List}},
+    look::{
+        HasLook,
+        arranged::{Find, List},
+    },
     model::{HasModel, Place, Start},
     palette,
     ui::{Drags as _, MACOS_BUTTONS},
@@ -23,6 +26,7 @@ use gpui_kit::{
     accesskit::{Live, Role},
     div,
 };
+use std::collections::HashSet;
 
 /// The brand's mark, Agent A.
 pub fn brand(size: f32) -> El {
@@ -46,10 +50,13 @@ pub(super) fn logo() -> El {
 }
 
 pub(super) fn find_button(cx: &App) -> El {
-    ib("search", format!("Search or run ({})", keys::of(Does::Search, cx)))
-        .key("search")
-        .occlude()
-        .press(|_, window, cx| palette::toggle(window, cx))
+    ib(
+        "search",
+        format!("Search or run ({})", keys::of(Does::Search, cx)),
+    )
+    .key("search")
+    .occlude()
+    .press(|_, window, cx| palette::toggle(window, cx))
 }
 
 pub(super) fn plus(cx: &App) -> El {
@@ -80,7 +87,9 @@ pub(super) fn top(cx: &App) -> El {
                 .press(|_, window, cx| palette::toggle(window, cx)),
         ),
         Find::Icon => {
-            let mark = el("span.wordmark").child(el("b").child("agent")).child("studio");
+            let mark = el("span.wordmark")
+                .child(el("b").child("agent"))
+                .child("studio");
             whole.child(mark).child(find_button(cx))
         }
     };
@@ -93,33 +102,67 @@ pub fn lit(cx: &mut App) -> Vec<(Standing, SharedString, lights::Light)> {
     let mut all = Vec::new();
     for id in lights::active_chats(cx) {
         let light = lights::of(&id, cx);
-        all.extend(light.state.map(|state| (Standing::of(state), id.clone(), light)));
+        all.extend(
+            light
+                .state
+                .map(|state| (Standing::of(state), id.clone(), light)),
+        );
         for started in lights::under(&id, cx) {
             let light = lights::of(&started, cx);
             all.extend(light.needs().then_some((Standing::Needs, started, light)));
         }
     }
-    let order = |own: Standing| Standing::ALL.iter().position(|one| *one == Some(own));
-    all.sort_by_key(|own| order(own.0));
+    in_order(&mut all, |own| own.0);
     all
 }
 
-/// The line that leads to Now: a light for each chat that does something, and how many need the user.
+/// As Now has its columns: what needs the user first.
+fn in_order<T>(all: &mut [T], what: impl Fn(&T) -> Standing) {
+    let order = |own: Standing| Standing::ALL.iter().position(|one| *one == Some(own));
+    all.sort_by_key(|own| order(what(own)));
+}
+
+/// The runs of workflows that Now has, by what they do: all that ask their user something, and of the others
+/// those that stand under no chat's row, which shows them there.
+pub fn runs(cx: &mut App) -> Vec<(Standing, workflows::Listed)> {
+    let atop: HashSet<SharedString> = board(cx).borrow().runs.iter().cloned().collect();
+    let running = workflows::running(cx).into_iter();
+    let running = running.filter(|run| run.asks || atop.contains(&run.id));
+    let placed = running.map(|run| match run.status.as_ref() {
+        _ if run.asks => (Standing::Needs, run),
+        "paused" => (Standing::Waits, run),
+        _ => (Standing::Works, run),
+    });
+    placed.collect()
+}
+
+/// How many chats and runs need the user: the number beside Now and the one on the app's icon.
+pub fn needing(cx: &mut App) -> usize {
+    let needs = |what: &Standing| *what == Standing::Needs;
+    let chats = lit(cx).iter().filter(|own| needs(&own.0)).count();
+    chats + runs(cx).iter().filter(|own| needs(&own.0)).count()
+}
+
+/// The line that leads to Now: a light for each chat and each run that does something, and how many need the
+/// user.
 pub(super) fn fleet(cx: &mut App) -> El {
-    let lit = lit(cx);
-    let asks = workflows::running(cx).iter().filter(|run| run.asks).count();
+    let failed = |light: &lights::Light| light.state == Some(lights::State::Failed);
+    let chats = lit(cx).into_iter();
+    let chats = chats.map(|(what, id, light)| (what, id, failed(&light)));
+    let runs = runs(cx)
+        .into_iter()
+        .map(|(what, run)| (what, run.id, false));
+    let mut lit: Vec<(Standing, SharedString, bool)> = chats.chain(runs).collect();
+    in_order(&mut lit, |own| own.0);
     let count = |what: Standing| lit.iter().filter(|own| own.0 == what).count();
-    let need = count(Standing::Needs) + asks;
-    let says: Vec<String> = [
-        (Standing::Needs, "needs you"),
-        (Standing::Works, "working"),
-        (Standing::Waits, "waiting"),
-        (Standing::Done, "finished"),
-    ]
-    .into_iter()
-    .map(|(what, name)| format!("{} {name}", count(what)))
-    .collect();
-    let lamps = lit.iter().map(|(what, id, light)| {
+    let need = count(Standing::Needs);
+    let says = [
+        many(need, "needs you", "need you"),
+        format!("{} working", count(Standing::Works)),
+        format!("{} waiting", count(Standing::Waits)),
+        format!("{} finished", count(Standing::Done)),
+    ];
+    let lamps = lit.iter().map(|(what, id, bad)| {
         let class = match what {
             Standing::Needs => "needs",
             Standing::Works => "work",
@@ -129,7 +172,7 @@ pub(super) fn fleet(cx: &mut App) -> El {
         el("i.lamp")
             .key(id.clone())
             .class(class)
-            .class_if(light.state == Some(lights::State::Failed), "bad")
+            .class_if(*bad, "bad")
     });
     let on = *cx.model().nav.read(cx).place() == Place::Now;
     customize::part(el("button.fleet").key("now"), "now", 0, true)
@@ -182,7 +225,11 @@ pub(super) fn row_of_lists(tab: &FocusHandle, cx: &mut App) -> El {
             .child(icon(glyph, 15.))
             .press(move |_, window, cx| show(list, &held, window, cx));
         // Where the others are icons alone (`.lists` in parts.css).
-        let one = if narrow && list != now { one.title(name) } else { one };
+        let one = if narrow && list != now {
+            one.title(name)
+        } else {
+            one
+        };
         match list == now {
             true => one.focused_by(&tab.clone().tab_stop(true)),
             false => one.tab(false),
@@ -214,14 +261,14 @@ pub(super) fn row_of_lists(tab: &FocusHandle, cx: &mut App) -> El {
         .children(tabs)
 }
 
-/// How many chats wait for their user, which assistive technology tells of as it changes.
+/// How many chats and runs need their user, which assistive technology tells of as it changes.
 pub(super) fn pending(cx: &mut App) -> impl IntoElement + use<> {
     let count = watch(cx).read(cx).pending();
     div()
         .id("pending-chats")
         .role(Role::Status)
         .aria_live(Live::Polite)
-        .aria_label(many(count, "chat waits for you", "chats wait for you"))
+        .aria_label(many(count, "needs you", "need you"))
         .absolute()
         .size_0()
 }

@@ -69,7 +69,7 @@ use gpui_kit::{
 use list::List;
 use state::{Scope, lists};
 use std::{cell::RefCell, rc::Rc};
-pub use top::{brand, list_of, lit};
+pub use top::{brand, list_of, lit, runs};
 
 /// Has the list `list` stand in the sidebar.
 pub fn show_list(list: crate::look::arranged::List, cx: &mut App) {
@@ -134,7 +134,7 @@ pub fn search(cx: &mut App) -> SharedString {
     lists(cx).read(cx).search().clone()
 }
 
-/// How many chats wait for the user: the count on the app's icon. It is told as it changes to
+/// How many chats and runs need the user, as Now has it: the count on the app's icon. It is told as it changes to
 /// whatever observes `pending_watch`.
 pub fn pending(cx: &mut App) -> usize {
     watch::watch(cx).read(cx).pending()

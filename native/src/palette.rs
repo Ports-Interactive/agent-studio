@@ -247,6 +247,21 @@ fn everything(cx: &mut App) -> Vec<Found> {
     }
     all.push(does("Compare models", "columns-3", |_, cx| comparisons::toggle(cx)));
     all.push(does("Import chats", "download", |_, cx| history::import(cx)));
+    // Nobody sits at a server to turn it on again.
+    let server = cx.model().workspace.read(cx).installation();
+    if server.and_then(|here| here.server) != Some(true) {
+        let on = sidebar::shutdown(cx).read(cx).is_on();
+        let shuts = does("Shut down when all finish", "power", |_, cx| {
+            let shutdown = sidebar::shutdown(cx);
+            let says = match shutdown.read(cx).is_on() {
+                true => "The computer stays on.",
+                false => "Shuts down when all finish.",
+            };
+            shutdown.update(cx, |shutdown, cx| shutdown.toggle(cx));
+            kit::tell(says, cx);
+        });
+        all.push(shuts.note(if on { "On" } else { "" }));
+    }
     all.push(does("Top tabs", "app-window", |_, cx| {
         let on = cx.own().top.tabs;
         look::set("top.tabs", !on, cx);

@@ -4,9 +4,10 @@
 //! The sidebar draws from it, and a window built again finds it as it was.
 use super::{
     alerts::{Kind, Notice, Tracker},
-    faces::{self, Compared},
+    faces::Compared,
     finished::Finished,
     state::lists,
+    top,
 };
 use crate::{
     comparisons, composer,
@@ -43,6 +44,8 @@ pub struct Watch {
     /// The running replies whose agent called a question tool that has yet to say its question.
     asking: HashSet<SharedString>,
     pending: usize,
+    /// They are about to be counted.
+    counting: bool,
     /// The chat a window in front shows.
     reading: Option<SharedString>,
     view: SharedString,
@@ -85,6 +88,8 @@ impl Watch {
             replies,
             accounts,
             background,
+            flows,
+            reservations,
             nav,
             ..
         } = cx.model().clone();
@@ -95,6 +100,10 @@ impl Watch {
         cx.observe(&accounts, |watch, _, cx| watch.look_soon(cx))
             .detach();
         cx.observe(&background, |watch, _, cx| watch.look_soon(cx))
+            .detach();
+        // What a run asks, and what a chat waits for, are nothing of a chat's own.
+        cx.observe(&flows, |watch, _, cx| watch.count(cx)).detach();
+        cx.observe(&reservations, |watch, _, cx| watch.count(cx))
             .detach();
         cx.subscribe(&workspace, |watch, _, told, cx| match told {
             Told::Opened => watch.look(cx),
@@ -107,6 +116,7 @@ impl Watch {
         cx.observe(&nav, |watch, nav, cx| {
             let open = nav.read(cx).chat().cloned();
             if open.is_some_and(|open| watch.finished.read(&open)) {
+                watch.count(cx);
                 cx.notify();
             }
             watch.follow_reader(cx);
@@ -120,6 +130,7 @@ impl Watch {
             completed: HashMap::new(),
             asking: HashSet::new(),
             pending: 0,
+            counting: false,
             reading: None,
             view: new_id(),
             revision: 0,
@@ -135,7 +146,7 @@ impl Watch {
         watch
     }
 
-    /// How many chats wait for the user: what the sidebar and the app's icon count.
+    /// How many chats and runs need the user: what Now and the app's icon count.
     pub fn pending(&self) -> usize {
         self.pending
     }
@@ -201,7 +212,6 @@ impl Watch {
             return;
         }
         let now = cx.now();
-        let find = |id: &str| workspace.row(id);
         let compared = Compared::new(&workspace.settings().comparisons);
         let monitored = kept_at_work(cx);
         let background = model.background.read(cx);
@@ -236,18 +246,17 @@ impl Watch {
             marks |= self.finished.keep(held);
             self.alerts.keep(held);
         }
-        let hidden: HashSet<SharedString> = workspace
-            .rows()
-            .filter(|row| workflows::owns(&row.id, cx))
-            .map(|row| row.id.clone())
-            .collect();
-        let pending = faces::pending(workspace.rows(), find, &compared, &hidden, &monitored, now);
         // Alerts are for a computer someone sits at.
         let server = workspace.installation().and_then(|here| here.server) == Some(true);
         // Seldom is there one to tell of.
-        let of_flows = match notices.is_empty() || hidden.is_empty() {
-            true => hidden,
-            false => Starters::new(workspace.rows().map(|row| &**row.head())).with_theirs(hidden),
+        let of_flows = match notices.is_empty() {
+            true => HashSet::new(),
+            false => {
+                let rows = || workspace.rows();
+                let hidden = rows().filter(|row| workflows::owns(&row.id, cx));
+                let hidden = hidden.map(|row| row.id.clone()).collect();
+                Starters::new(rows().map(|row| &**row.head())).with_theirs(hidden)
+            }
         };
         let told: Vec<Notice> = notices
             .into_iter()
@@ -270,13 +279,30 @@ impl Watch {
             })
             .detach();
         }
-        let changed = marks || pending != self.pending || monitored != self.monitored;
-        self.pending = pending;
+        let changed = marks || monitored != self.monitored;
         self.monitored = monitored;
         self.wake_next(again, cx);
+        self.count(cx);
         if changed {
             cx.notify();
         }
+    }
+
+    /// Counts what needs the user once this is done with, since the lights that say it are told from here.
+    fn count(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.counting, true) {
+            return;
+        }
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            let pending = top::needing(cx);
+            let _ = this.update(cx, |watch, cx| {
+                watch.counting = false;
+                if std::mem::replace(&mut watch.pending, pending) != pending {
+                    cx.notify();
+                }
+            });
+        });
     }
 
     /// Whether an alert tells the user something they do not see already. `of_flows` names the chats

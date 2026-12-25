@@ -5,9 +5,7 @@ use crate::{
     composer, format, frame,
     kit::{El, dot, el, icon, item, menu, print, rich, soft},
     look::HasLook,
-    model::{
-        HasModel, Location, Place, Provider, Row, StepStatus, folder_name, limits,
-    },
+    model::{HasModel, Location, Place, Provider, Row, StepStatus, folder_name, limits},
     questions, reservations, sidebar,
     sidebar::{Light, LightState},
     ui::account_color,
@@ -296,8 +294,8 @@ impl Now {
         })
     }
 
-    /// A workflow that waits for an answer.
-    pub(super) fn flow(run: &workflows::Listed, cx: &App) -> El {
+    /// The run of a workflow: what it asks, or what it does now and what holds or stops it.
+    pub(super) fn flow(run: &workflows::Listed, cx: &mut App) -> El {
         let own = run.id.clone();
         let glyph = if run.dynamic { "target" } else { "workflow" };
         let now = cx.now();
@@ -316,14 +314,36 @@ impl Now {
                 let own = own.clone();
                 move |_, _, cx| frame::go(Place::Workflow(own.clone()), false, cx)
             });
-        let answers = el("button.go")
-            .key(SharedString::from(format!("now/answer/{own}")))
-            .child("Answer")
-            .press(move |_, _, cx| frame::go(Place::Workflow(own.clone()), false, cx));
-        el("article.tile.is-needs")
-            .key(SharedString::from(format!("now/tile/{}", run.id)))
-            .child(head)
-            .child(el("p").children(rich(&run.detail)))
-            .child(el("div.acts").child(answers))
+        let tile = el("article.tile")
+            .key(SharedString::from(format!("now/tile/{own}")))
+            .child(head);
+        if run.asks {
+            let answers = el("button.go")
+                .key(SharedString::from(format!("now/answer/{own}")))
+                .child("Answer")
+                .press(move |_, _, cx| frame::go(Place::Workflow(own.clone()), false, cx));
+            return tile
+                .class("is-needs")
+                .child(el("p").children(rich(&run.detail)))
+                .child(el("div.acts").child(answers));
+        }
+        let paused = run.status.as_ref() == "paused";
+        let line = el("p.does")
+            .children(sidebar::flow_light_of(&own, cx).draw())
+            .child(el("span").child(run.says()))
+            .children(super::runs(run.began.filter(|_| !paused), cx));
+        let resumes = paused.then(|| {
+            let own = own.clone();
+            soft("Resume")
+                .key(SharedString::from(format!("now/resume/{own}")))
+                .press(move |_, _, cx| workflows::resume(&own, cx))
+        });
+        let title = run.title.clone();
+        let stops = soft("Stop")
+            .key(SharedString::from(format!("now/stop/{own}")))
+            .press(move |_, window, cx| workflows::ask_to_stop(&own, &title, window, cx));
+        tile.class(if paused { "is-wait" } else { "is-work" })
+            .child(line)
+            .child(el("div.acts").children(resumes).child(stops))
     }
 }

@@ -208,18 +208,31 @@ fn check_what_is_kept(cx: &mut VisualTestContext) {
     );
 }
 
+/// Does all there is to do now. What calls for more of itself without end would hang there: it fails, and
+/// says what of the window that draws.
+#[track_caller]
+fn comes_to_rest(cx: &mut VisualTestContext) {
+    const ENOUGH: usize = 100_000;
+    for _ in 0..ENOUGH {
+        if !cx.executor().tick() {
+            return;
+        }
+    }
+    panic!("it never comes to rest, and draws {:?}", crate::ui::drawn());
+}
+
 /// Lets everything that moves come to its end.
 #[track_caller]
 pub fn settle(cx: &mut VisualTestContext) {
     check_what_is_kept(cx);
     for _ in 0..12 {
         cx.executor().advance_clock(Duration::from_millis(50));
-        cx.run_until_parked();
+        comes_to_rest(cx);
         cx.update(|window, cx| {
             window.simulate_next_frame(cx);
             window.refresh();
         });
-        cx.run_until_parked();
+        comes_to_rest(cx);
     }
 }
 

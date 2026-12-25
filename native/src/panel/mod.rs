@@ -28,7 +28,7 @@ pub use pulls::{Pull, Pulls, State as PullState};
 pub use time::{bar as time_bar, split};
 
 use crate::{
-    composer,
+    composer, customize,
     format::Millis,
     frame::{self, At, Fit, Panel, window_keys},
     kit::{Child, El, el, grip, grip_held, ib, item, menu_here, scrolled_by, sideways, tabs},
@@ -504,10 +504,7 @@ impl Render for View {
         crate::ui::counts_on_the_model(cx);
         let whole = "width:100%;height:100%";
         let empty = || {
-            el("aside.panel")
-                .key("panel")
-                .attr("data-part", "panel")
-                .style(whole)
+            customize::part(el("aside.panel").key("panel"), "panel", 0, true).style(whole)
         };
         let Some((id, over)) = stands(window, cx) else {
             return empty();

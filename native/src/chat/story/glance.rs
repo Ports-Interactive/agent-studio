@@ -1,0 +1,213 @@
+//! A look inside the step a running reply is at, in a frame that keeps its height: the lines it writes,
+//! reads or gets back, how its tests went, the pages it found, and who helps it.
+use super::{
+    came::{against, helper_now, returned},
+    found,
+    items::Sort,
+    step::Told,
+};
+use crate::{
+    kit::{El, Tone, el, icon, meter, print},
+    model::{Agent, Message, StepStatus, Tool, names},
+    text::links,
+    ui::{Lines as _, ModelMark},
+    work::{lane::Lane, plan::Step},
+};
+use gpui_kit::App;
+use std::rc::Rc;
+
+/// How many lines fit in it, how many rows of anything taller, and how many tests.
+const LINES: usize = 5;
+const ROWS: usize = 4;
+const TESTS: usize = 64;
+
+/// What there is to see of a call, or nothing yet.
+pub fn glance(lane: &Rc<Lane>, told: &Told, cx: &mut App) -> Option<El> {
+    let tool = &told.tool;
+    match told.sort {
+        Sort::Edit => written(lane, tool, cx),
+        Sort::Read => read(lane, tool, cx),
+        Sort::Find => found(lane, tool, cx),
+        Sort::Web => pages(tool),
+        Sort::Agents => helpers(lane, tool, cx),
+        Sort::Test | Sort::Build | Sort::Run => match &told.score {
+            Some(score) => Some(squares(score.passed, score.failed)),
+            None if told.runs() => Some(going(lane, told, cx)),
+            None => printed(lane, tool, cx),
+        },
+        Sort::Other => None,
+    }
+}
+
+/// The lines it changes, as a patch has them.
+fn written(lane: &Rc<Lane>, tool: &Tool, cx: &App) -> Option<El> {
+    let message = lane.message(cx)?;
+    let work = lane.work.borrow();
+    let edit = work.edit(message, &tool.id)?;
+    let hunks = edit.files.iter().flat_map(|file| file.hunks.iter().flatten());
+    let lines = hunks.flat_map(|hunk| &hunk.lines).take(LINES);
+    let rows = lines.map(|line| {
+        let class = match line.as_bytes().first() {
+            Some(b'+') => "add",
+            Some(b'-') => "del",
+            _ => "",
+        };
+        el("span").class_if(!class.is_empty(), class).child(some(line))
+    });
+    let rows: Vec<El> = rows.collect();
+    (!rows.is_empty()).then(|| el("pre.diff").children(rows))
+}
+
+/// An empty line is as high as any.
+fn some(line: &str) -> String {
+    if line.trim().is_empty() { " ".into() } else { line.to_owned() }
+}
+
+fn numbered(rows: impl Iterator<Item = (Option<u64>, String)>) -> Option<El> {
+    let rows = rows.map(|(number, line)| {
+        let number = number.map(|number| number.to_string()).unwrap_or_default();
+        el("span").child(el("i").child(number)).child(some(&line))
+    });
+    let rows: Vec<El> = rows.collect();
+    (!rows.is_empty()).then(|| el("pre.look-code").children(rows))
+}
+
+/// The beginning of what it read.
+fn read(lane: &Rc<Lane>, tool: &Tool, cx: &mut App) -> Option<El> {
+    let back = returned(lane, tool, cx)?;
+    let code = back.streams().into_iter().next()?;
+    let lines = (0..code.count().min(ROWS)).map(|at| {
+        let number = code.first.unwrap_or(1) + at as u64;
+        (Some(number), code.line(at).text.to_owned())
+    });
+    numbered(lines)
+}
+
+/// The first places of a search.
+fn found(lane: &Rc<Lane>, tool: &Tool, cx: &mut App) -> Option<El> {
+    let back = returned(lane, tool, cx)?;
+    let places = found::places(&back.text()).into_iter().take(ROWS);
+    numbered(places.map(|place| {
+        let text = match place.line {
+            Some(_) => place.text.trim_start().to_owned(),
+            None => place.file,
+        };
+        (place.line, text)
+    }))
+}
+
+fn pages(tool: &Tool) -> Option<El> {
+    let rows = tool.sources.iter().take(ROWS).map(|page| {
+        let title = if page.title.is_empty() { &page.url } else { &page.title };
+        let site = links::site(&page.url).map(|site| {
+            let own = site.origin.split_once("://").map_or("", |(_, own)| own);
+            el("small").child(own.trim_start_matches("www.").to_owned())
+        });
+        let row = el("li").child(icon("globe", 13.)).child(el("span").child(title.clone()));
+        row.children(site)
+    });
+    let rows: Vec<El> = rows.collect();
+    (!rows.is_empty()).then(|| el("ul.look-pages").children(rows))
+}
+
+/// The end of what a command printed.
+fn printed(lane: &Rc<Lane>, tool: &Tool, cx: &mut App) -> Option<El> {
+    let back = returned(lane, tool, cx)?;
+    let streams = back.streams();
+    let mut lines: Vec<String> = Vec::new();
+    for code in streams.iter().rev() {
+        let left = LINES - lines.len();
+        let from = code.count().saturating_sub(left);
+        lines.splice(0..0, (from..code.count()).map(|at| code.line(at).text.to_owned()));
+        if lines.len() == LINES {
+            break;
+        }
+    }
+    let rows: Vec<El> = lines.iter().map(|line| el("span").child(some(line))).collect();
+    (!rows.is_empty()).then(|| el("pre.look-out").children(rows))
+}
+
+/// A command that runs: how far it has come against the last time, where it ran before.
+fn going(lane: &Rc<Lane>, told: &Told, cx: &mut App) -> El {
+    match against(lane, told, cx) {
+        Some((share, last)) => el("div.look-build")
+            .child(meter(share, None, Tone::Plain))
+            .child(el("small").child(format!("{last} last time"))),
+        None => el("pre.look-out").child(el("span").child("…")),
+    }
+}
+
+/// A square for each test, or for so many of them.
+fn squares(passed: usize, failed: usize) -> El {
+    let shown = (passed + failed).min(TESTS);
+    let bad = failed.min(3).min(shown);
+    let every = shown.checked_div(bad).unwrap_or(0);
+    let squares = (0..shown).map(|at| match every > 0 && at % every == 5.min(every - 1) {
+        true => el("i.bad"),
+        false => el("i.ok"),
+    });
+    el("div.look-tests").children(squares.collect::<Vec<_>>())
+}
+
+/// Those a call started, and what each does now.
+fn helpers(lane: &Rc<Lane>, tool: &Tool, cx: &App) -> Option<El> {
+    let message = lane.message(cx)?;
+    let rows = tool.agents.iter().take(ROWS).map(|agent| {
+        el("li")
+            .child(print(&mark(lane, message, agent, cx), 14., None))
+            .child(el("span").child(agent.name.clone()))
+            .child(el("small").child(helper_now(lane, agent, cx)))
+    });
+    let rows: Vec<El> = rows.collect();
+    (!rows.is_empty()).then(|| el("ul.look-pages").children(rows))
+}
+
+/// The print of the model a sub-agent runs on.
+pub fn mark(lane: &Lane, message: &Message, agent: &Agent, cx: &App) -> ModelMark {
+    let provider = message.settings.as_ref().map(|own| own.provider);
+    let provider = provider.unwrap_or(lane.of.chat.read(cx).settings.provider);
+    let model = agent.model.clone().unwrap_or_else(|| names::reply_model_name(message));
+    ModelMark::of(provider, &model)
+}
+
+/// The first of the steps that show: the one before the one it is at.
+fn first(steps: &[Step]) -> usize {
+    let now = steps.iter().position(|step| step.status == StepStatus::Running);
+    let at = now.unwrap_or(steps.len());
+    at.saturating_sub(1).min(steps.len().saturating_sub(ROWS))
+}
+
+/// The steps of its plan around the one it is at, for as long as it does nothing else to look at.
+pub fn plan(steps: &[Step]) -> Option<El> {
+    let rows = steps.iter().skip(first(steps)).take(ROWS).map(|step| {
+        el("li")
+            .class_if(step.status == StepStatus::Complete, "done")
+            .class_if(step.status == StepStatus::Running, "now")
+            .child(el("i"))
+            .child(step.title.clone())
+    });
+    let rows: Vec<El> = rows.collect();
+    (!rows.is_empty()).then(|| el("ul.look-plan").children(rows))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_steps_around_the_one_it_is_at_show() {
+        use StepStatus::{Complete, Pending, Running};
+        let shown = |all: &[StepStatus]| {
+            let steps = all.iter().map(|status| Step {
+                title: "Look".into(),
+                status: *status,
+                active: None,
+            });
+            first(&steps.collect::<Vec<_>>())
+        };
+        assert_eq!(shown(&[]), 0);
+        assert_eq!(shown(&[Running, Pending]), 0);
+        assert_eq!(shown(&[Complete, Complete, Running, Pending, Pending, Pending]), 1);
+        assert_eq!(shown(&[Complete; 6]), 2);
+    }
+}

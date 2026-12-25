@@ -5,6 +5,7 @@
 use super::{
     code::{self, Changed, Printed},
     found::{self, Place, Score},
+    glance,
     items::Sort,
     step::{Told, flips, opened},
 };
@@ -12,10 +13,10 @@ use crate::{
     format,
     kit::{Child, El, Press, el, many, print, sideways, time},
     look::HasLook,
-    model::{Agent, HasModel, Message, Tool, names},
+    model::{Agent, HasModel, Message, Tool},
     panels::{self, Beside},
     text::{Said, links},
-    ui::{Code, Lines as _, ModelMark, code_lines},
+    ui::{Code, Lines as _, code_lines},
     work::{
         command,
         lane::Lane,
@@ -106,7 +107,7 @@ impl Returned {
         self.shown.as_deref().map(streams).unwrap_or_default()
     }
 
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         self.shown.as_deref().map(text).unwrap_or_default()
     }
 }
@@ -249,16 +250,20 @@ fn changes(
     parts
 }
 
-/// How far a command that runs has come against the last time.
-fn last_time(lane: &Rc<Lane>, told: &Told, cx: &mut App) -> Option<El> {
+/// How far a command that runs has come against the last time, in percent of the room for it, and how
+/// long that took.
+pub fn against(lane: &Lane, told: &Told, cx: &mut App) -> Option<(f64, String)> {
     let before = told.before? as f64;
     let began = {
         let message = lane.message(cx)?;
         format::parse(&message.created_at)? + told.tool.start_ms? as i64
     };
     let took = (cx.clock() - began).max(0) as f64;
-    let share = (took / before * 86.).min(100.);
-    let last = time(before / 1000.);
+    Some(((took / before * 86.).min(100.), time(before / 1000.)))
+}
+
+fn last_time(lane: &Lane, told: &Told, cx: &mut App) -> Option<El> {
+    let (share, last) = against(lane, told, cx)?;
     Some(
         el("div.lasttime")
             .title(format!("Last time {last}"))
@@ -397,7 +402,7 @@ fn pages(tool: &Tool, open: bool) -> Option<El> {
 }
 
 /// What a sub-agent does now, or found.
-fn helper_now(lane: &Lane, agent: &Agent, cx: &App) -> SharedString {
+pub fn helper_now(lane: &Lane, agent: &Agent, cx: &App) -> SharedString {
     let Some(message) = lane.message(cx) else {
         return SharedString::default();
     };
@@ -429,12 +434,8 @@ fn crew(lane: &Rc<Lane>, tool: &Tool, cx: &App) -> Option<El> {
         return None;
     }
     let message = lane.message(cx)?;
-    let provider = message.settings.as_ref().map(|own| own.provider);
-    let provider = provider.unwrap_or(lane.of.chat.read(cx).settings.provider);
-    let own_model = names::reply_model_name(message);
     let rows = tool.agents.iter().map(|agent| {
-        let model = agent.model.clone().unwrap_or(own_model.clone());
-        let mark = ModelMark::of(provider, &model);
+        let mark = glance::mark(lane, message, agent, cx);
         let (of, id) = (lane.of.clone(), agent.id.clone());
         let press = move |_: &Press, _: &mut Window, cx: &mut App| {
             let what = Beside::Subagent {

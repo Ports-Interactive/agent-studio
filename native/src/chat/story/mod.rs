@@ -11,6 +11,7 @@ mod code;
 mod entry;
 mod fold;
 mod found;
+mod glance;
 mod inside;
 pub mod items;
 mod live;

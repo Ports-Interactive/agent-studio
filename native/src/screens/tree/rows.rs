@@ -5,6 +5,7 @@ use super::{
     parts::{lifted, noted},
 };
 use crate::{
+    customize,
     kit::{self, Child, El, el, ib_of, icon, item},
     model::{HasModel, Place},
     screens::{
@@ -140,8 +141,7 @@ impl Tree {
                 tree.update(cx, |tree, cx| tree.open_screen(opened.clone(), apart, cx));
             });
         let tree = cx.entity();
-        let row = el("div.row")
-            .attr("data-part", "row")
+        let row = customize::part(el("div.row"), "row", customize::of(&key), current)
             .class_if(current, "on")
             .on_mouse_down(MouseButton::Middle, |_, window, _| window.prevent_default())
             .on_mouse_up(MouseButton::Middle, move |_, _, cx| {

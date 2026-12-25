@@ -179,7 +179,7 @@ impl Render for Shell {
             .key("win")
             .class_if(!shows_side, "no-side")
             .children(side)
-            .children(tabbed.then(|| Child::Any(self.tabs.clone().into_any_element())))
+            .children(tabbed.then(|| TopTabs::bar(&self.tabs, window, cx)))
             .children(sheet)
             .children(studio(editing && !low));
         let page = kit::page(cx)

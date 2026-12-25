@@ -842,9 +842,10 @@ fn thumb(axis: Axis, kept: &Entity<Scroller>, handle: &Handle, cx: &App) -> AnyE
     let on = state.held.or(state.over) == Some((axis, Part::Thumb));
     let color = if on { look.scrollbar_held() } else { look.scrollbar };
     let (kept, handle) = (kept.clone(), handle.clone());
+    let measured = handle.clone();
     canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
+        move |bounds, window, _| {
+            let handle = measured;
             let shown = handle.viewport_bounds().size.along(axis);
             let content = handle.content_size().along(axis);
             let past = reach(&handle, axis).0;
@@ -865,8 +866,13 @@ fn thumb(axis: Axis, kept: &Entity<Scroller>, handle: &Handle, cx: &App) -> AnyE
                 place(axis, &bar, lies.start, px(beside)),
                 place(axis, &bar, lies.start + lies.length, px(beside + wide)),
             );
-            window.paint_quad(fill(own, color).corner_radii(px(wide / 2.)));
-            let hitbox = window.insert_hitbox(own.dilate(px(2.)), HitboxBehavior::BlockMouseExceptScroll);
+            let behavior = HitboxBehavior::BlockMouseExceptScroll;
+            let hitbox = window.insert_hitbox(own.dilate(px(2.)), behavior);
+            (own, bar, lies, hitbox)
+        },
+        move |_, (own, bar, lies, hitbox), window, _| {
+            let round = own.size.width.min(own.size.height) / 2.;
+            window.paint_quad(fill(own, color).corner_radii(round));
             hears(axis, bar, lies, hitbox, &kept, &handle, window);
         },
     )

@@ -9,5 +9,6 @@
 .as .winkeys.real button:nth-child(2) i { background: none; box-shadow: inset 0 0 0 1.2px currentColor; border-radius: 1.5px; }
 .as .winkeys.real button:nth-child(2) i.small { box-shadow: inset 0 0 0 1.2px currentColor, 2px -2px 0 -0.8px currentColor; }
 .as .winkeys.real button:nth-child(3) i { background: linear-gradient(45deg, transparent 46%, currentColor 46% 54%, transparent 54%), linear-gradient(-45deg, transparent 46%, currentColor 46% 54%, transparent 54%); }
-.as .toptabs .winkeys.real { margin-top: -7px; }
+.as .toptabs .winkeys.real { margin-top: -7px; padding-right: 0; } .as .toptabs .winkeys.real button { padding-top: 7px; } .as .toptabs .winkeys.real button:last-child { width: 34.5px; padding-right: 7.5px; }
+.as[data-frame='full'] .toptabs .winkeys.real { margin-top: -3px; } .as[data-frame='full'] .toptabs .winkeys.real button { padding-top: 3px; }
 .as .print.glyph { background: var(--active); color: var(--text-secondary); }

@@ -690,8 +690,8 @@
     "environmentId": "00000000-0000-4000-8000-000000000006",
     "path": "C:\\Projects\\tidepool"
    },
-   "createdAt": "2026-12-24T14:57:00.000Z",
-   "updatedAt": "2026-12-24T14:58:00.000Z",
+   "createdAt": "2026-12-24T14:56:07.000Z",
+   "updatedAt": "2026-12-24T14:57:07.000Z",
    "messages": [
     {
      "id": "00000000-0000-4000-8000-000000000007",
@@ -1175,7 +1175,7 @@
       }
      ],
      "status": "running",
-     "createdAt": "2026-12-24T14:58:00.000Z",
+     "createdAt": "2026-12-24T14:57:07.000Z",
      "runId": "00000000-0000-4000-8000-000000000013",
      "settings": {
       "provider": "claude",
@@ -1229,15 +1229,15 @@
     "environmentId": "00000000-0000-4000-8000-000000000006",
     "path": "C:\\Projects\\tidepool"
    },
-   "createdAt": "2026-12-24T14:57:00.000Z",
-   "updatedAt": "2026-12-24T14:58:00.000Z",
+   "createdAt": "2026-12-24T14:56:59.000Z",
+   "updatedAt": "2026-12-24T14:57:59.000Z",
    "messages": [
     {
      "id": "00000000-0000-4000-8000-000000000015",
      "role": "assistant",
      "blocks": [],
      "status": "running",
-     "createdAt": "2026-12-24T14:58:00.000Z",
+     "createdAt": "2026-12-24T14:57:59.000Z",
      "runId": "00000000-0000-4000-8000-000000000016",
      "settings": {
       "provider": "codex",
@@ -1463,8 +1463,8 @@
     "environmentId": "00000000-0000-4000-8000-000000000006",
     "path": "C:\\Projects\\tidepool"
    },
-   "createdAt": "2026-12-24T14:57:00.000Z",
-   "updatedAt": "2026-12-24T14:58:00.000Z",
+   "createdAt": "2026-12-24T14:56:20.000Z",
+   "updatedAt": "2026-12-24T14:57:20.000Z",
    "messages": [
     {
      "id": "00000000-0000-4000-8000-000000000026",
@@ -1530,7 +1530,7 @@
       }
      ],
      "status": "running",
-     "createdAt": "2026-12-24T14:58:00.000Z",
+     "createdAt": "2026-12-24T14:57:20.000Z",
      "runId": "00000000-0000-4000-8000-000000000027",
      "settings": {
       "provider": "claude",
@@ -1545,7 +1545,44 @@
       {
        "id": "q282",
        "status": "pending",
-       "questions": []
+       "questions": [
+        {
+         "id": "Which map should the harbours use?",
+         "header": "Which map sh",
+         "question": "Which map should the harbours use?",
+         "multiSelect": false,
+         "options": [
+          {
+           "label": "Sea charts",
+           "description": "Depths and buoys, free for small sites"
+          },
+          {
+           "label": "Satellite",
+           "description": "Pretty, and nothing about the water"
+          },
+          {
+           "label": "Drawn by us",
+           "description": "Only our harbours, 40 KB"
+          }
+         ]
+        },
+        {
+         "id": "What does it show at first?",
+         "header": "What does it",
+         "question": "What does it show at first?",
+         "multiSelect": false,
+         "options": [
+          {
+           "label": "All harbours",
+           "description": ""
+          },
+          {
+           "label": "The last one opened",
+           "description": ""
+          }
+         ]
+        }
+       ]
       }
      ]
     }
@@ -1691,8 +1728,8 @@
     "environmentId": "00000000-0000-4000-8000-000000000006",
     "path": "C:\\Projects\\lantern"
    },
-   "createdAt": "2026-12-24T14:57:00.000Z",
-   "updatedAt": "2026-12-24T14:58:00.000Z",
+   "createdAt": "2026-12-24T14:56:36.000Z",
+   "updatedAt": "2026-12-24T14:57:36.000Z",
    "messages": [
     {
      "id": "00000000-0000-4000-8000-000000000033",
@@ -1746,7 +1783,7 @@
       }
      ],
      "status": "running",
-     "createdAt": "2026-12-24T14:58:00.000Z",
+     "createdAt": "2026-12-24T14:57:36.000Z",
      "runId": "00000000-0000-4000-8000-000000000034",
      "settings": {
       "provider": "claude",
@@ -1776,8 +1813,8 @@
     "environmentId": "00000000-0000-4000-8000-000000000006",
     "path": "C:\\Projects\\lantern"
    },
-   "createdAt": "2026-12-24T14:57:00.000Z",
-   "updatedAt": "2026-12-24T14:58:00.000Z",
+   "createdAt": "2026-12-24T14:56:56.000Z",
+   "updatedAt": "2026-12-24T14:57:56.000Z",
    "messages": [
     {
      "id": "00000000-0000-4000-8000-000000000037",
@@ -1791,7 +1828,7 @@
       }
      ],
      "status": "running",
-     "createdAt": "2026-12-24T14:58:00.000Z",
+     "createdAt": "2026-12-24T14:57:56.000Z",
      "runId": "00000000-0000-4000-8000-000000000038",
      "settings": {
       "provider": "gemini",
@@ -1821,8 +1858,8 @@
     "environmentId": "00000000-0000-4000-8000-000000000006",
     "path": "C:\\Projects\\lantern"
    },
-   "createdAt": "2026-12-24T14:57:00.000Z",
-   "updatedAt": "2026-12-24T14:58:00.000Z",
+   "createdAt": "2026-12-24T14:56:30.000Z",
+   "updatedAt": "2026-12-24T14:57:30.000Z",
    "messages": [
     {
      "id": "00000000-0000-4000-8000-000000000040",
@@ -1884,8 +1921,8 @@
        }
       }
      ],
-     "status": "running",
-     "createdAt": "2026-12-24T14:58:00.000Z",
+     "status": "error",
+     "createdAt": "2026-12-24T14:57:30.000Z",
      "runId": "00000000-0000-4000-8000-000000000041",
      "settings": {
       "provider": "claude",
@@ -1895,7 +1932,13 @@
       "connectionId": "00000000-0000-4000-8000-000000000042"
      },
      "modelName": "Fable 5.5",
-     "executionLabel": "Desktop / Windows"
+     "executionLabel": "Desktop / Windows",
+     "durationMs": 48000,
+     "error": "You've hit your weekly limit",
+     "autoContinue": {
+      "at": "2026-12-24T18:22:00.000Z",
+      "changedAt": "2026-12-24T14:57:30.000Z"
+     }
     }
    ]
   },
@@ -1915,8 +1958,8 @@
     "environmentId": "00000000-0000-4000-8000-000000000006",
     "path": "C:\\Projects\\logbook"
    },
-   "createdAt": "2026-12-24T14:57:00.000Z",
-   "updatedAt": "2026-12-24T14:58:00.000Z",
+   "createdAt": "2026-12-24T14:56:34.000Z",
+   "updatedAt": "2026-12-24T14:57:34.000Z",
    "messages": [
     {
      "id": "00000000-0000-4000-8000-000000000044",
@@ -2010,7 +2053,7 @@
       }
      ],
      "status": "running",
-     "createdAt": "2026-12-24T14:58:00.000Z",
+     "createdAt": "2026-12-24T14:57:34.000Z",
      "runId": "00000000-0000-4000-8000-000000000045",
      "settings": {
       "provider": "claude",
@@ -2040,8 +2083,8 @@
     "environmentId": "00000000-0000-4000-8000-000000000051",
     "path": "/home/me/buoys"
    },
-   "createdAt": "2026-12-24T14:57:00.000Z",
-   "updatedAt": "2026-12-24T14:58:00.000Z",
+   "createdAt": "2026-12-24T14:56:45.000Z",
+   "updatedAt": "2026-12-24T14:57:45.000Z",
    "messages": [
     {
      "id": "00000000-0000-4000-8000-000000000047",
@@ -2085,7 +2128,7 @@
       }
      ],
      "status": "running",
-     "createdAt": "2026-12-24T14:58:00.000Z",
+     "createdAt": "2026-12-24T14:57:45.000Z",
      "runId": "00000000-0000-4000-8000-000000000048",
      "settings": {
       "provider": "codex",
@@ -2304,8 +2347,8 @@
     "environmentId": "00000000-0000-4000-8000-000000000063",
     "path": "/srv/harbour"
    },
-   "createdAt": "2026-12-24T14:57:00.000Z",
-   "updatedAt": "2026-12-24T14:58:00.000Z",
+   "createdAt": "2026-12-24T14:56:34.000Z",
+   "updatedAt": "2026-12-24T14:57:34.000Z",
    "messages": [
     {
      "id": "00000000-0000-4000-8000-000000000058",
@@ -2373,8 +2416,8 @@
        }
       }
      ],
-     "status": "running",
-     "createdAt": "2026-12-24T14:58:00.000Z",
+     "status": "error",
+     "createdAt": "2026-12-24T14:57:34.000Z",
      "runId": "00000000-0000-4000-8000-000000000059",
      "settings": {
       "provider": "claude",
@@ -2384,7 +2427,9 @@
       "connectionId": "00000000-0000-4000-8000-000000000060"
      },
      "modelName": "Opus 5.6",
-     "executionLabel": "Desktop / Windows"
+     "executionLabel": "Desktop / Windows",
+     "durationMs": 48000,
+     "error": "The server refused the key. Nothing was changed on it."
     }
    ]
   },
@@ -2404,8 +2449,8 @@
     "environmentId": "00000000-0000-4000-8000-000000000063",
     "path": "/srv/harbour"
    },
-   "createdAt": "2026-12-24T14:57:00.000Z",
-   "updatedAt": "2026-12-24T14:58:00.000Z",
+   "createdAt": "2026-12-24T14:56:51.000Z",
+   "updatedAt": "2026-12-24T14:57:51.000Z",
    "messages": [
     {
      "id": "00000000-0000-4000-8000-000000000064",
@@ -2444,7 +2489,7 @@
       }
      ],
      "status": "running",
-     "createdAt": "2026-12-24T14:58:00.000Z",
+     "createdAt": "2026-12-24T14:57:51.000Z",
      "runId": "00000000-0000-4000-8000-000000000065",
      "settings": {
       "provider": "claude",

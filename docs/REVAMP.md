@@ -144,14 +144,58 @@ user's words on each round decide where the two differ. For the window:
 - Artifacts, visuals and screens stay web content in the sandboxed views, drawn with the kit of the
   page (`made.js`, `made.css`).
 
-## State
+## The proof of a part
 
-See the task list at the end of this file for what is done.
+- `node native/pictures/mock/dump.mjs native/pictures/mock/page artifacts/mock/studio all` has Edge draw the
+  page at each of its places (`PLACES` there): `artifacts/mock/studio/<place>.page.png` is its picture and
+  `<place>.json` where each element lies. The page itself opens in a browser too:
+  `native/pictures/mock/page/test.html`, over any static server.
+- `native/pictures/workspaces/world.json` is the page's sample world as a workspace of the app
+  (`node native/pictures/mock/world.mjs` writes it; say there what a part needs that it does not hold yet).
+- `node native/pictures/mock/window.mjs <out> <place,…> [look] [size]` pictures the real window over that world
+  at the same places, with the `pictures` example as it was built last
+  (`cargo build --example pictures --features pictures`). Look at both pictures at full size. A place that is
+  not in `PLACES` of `window.mjs` is one line there: where the window opens and what is pressed.
+- What a part does is held by tests in `src/<part>/tests`, which press, type and read as a user does
+  (`src/testing.rs`). `pictures/window` drives a real window on a desktop that is never shown.
+
+## Working side by side
+
+Each area is ported in a worktree and on a branch of its own, made from `2.0-revamp`, with a build folder of its
+own. An area changes its own files; what it needs of `kit`, `frame`, `look` or the engine (`native/markup`) goes into
+a commit of its own with nothing else in it, so that it can be taken over first. `docs/REVAMP.md` gets one line per
+area under [State](#state). Nothing is pushed.
+
+- The computer runs four builds at once, for every chat on it: write a whole part before building, then
+  `cargo check --lib`, and build the tests (`cargo test --lib --no-run`) once that passes. The built program runs by
+  itself with the names of tests (`…/agent_studio_native-<hash>.exe composer:: --test-threads=8`). A refused build ran
+  nothing at all of its command, so keep edits in commands of their own.
+- `export CARGO_PROFILE_DEV_DEBUG=0` keeps a build folder at about 12 GB rather than 30.
+
+### The areas
+
+| Area | The page's files | The window's files |
+|---|---|---|
+| Sidebar, tabs, frame | `side.js`, `pages.js` (App, Palette) | `frame/`, `shell/`, `sidebar/`, `palette.rs` |
+| Chat | `chat.js` (Chat, its cards), `history.js`, `side.js` (Head) | `chat/`, `work/`, `questions/`, `text/` |
+| Message box and new chat | `chat.js` (Composer, engine, limits, Start), `dialogs.js` | `composer/`, `worktrees/`, `comparisons/`, `chat/welcome.rs`, `chat/folders/` |
+| Side panel | `panel.js` | `panels/`, `viewers/`, `context/`, `usage/time/`, `usage/panel/` |
+| Usage, Settings, Now | `pages.js`, `dialogs.js` (accounts, computers) | `usage/cost/`, `resources/`, `reservations/window`, `settings/`, `connections/`, `administration/`, `now/` |
+| Customize | `studio.js`, `look.js` | `customize/`, `look/` |
+| Workflows and screens | `flows.js`, `steps.js`, `screens.js`, `made.js` | `workflows/`, `screens/`, `native/web/` |
+
+## State
 
 | Part | State |
 |---|---|
 | The engine (`native/markup`), its proof | done |
-| Motion, scrolling, presses, kept parts | in progress |
-| The look and the behavior as one arrangement | to do |
-| The frame | to do |
-| The areas | to do |
+| The look and the behavior as one arrangement (`look/arranged.rs`), Undo | done |
+| The kit (`kit/`), the frame, the tabs, the keys, the field that finds everything | done, to be finished with the areas |
+| The sidebar | drawn as designed; its tests are being brought along |
+| Chat | to do |
+| Message box and new chat | to do |
+| Side panel | to do |
+| Usage, Settings, Now | to do |
+| Customize | to do |
+| Workflows and screens | to do |
+

@@ -100,12 +100,17 @@ function workspace(world) {
     const questions = asks.map((part) => ({
       id: part.id,
       status: 'pending',
-      questions: part.qs?.map((q) => ({ id: q.ask, header: q.ask.slice(0, 12), question: q.ask, multiSelect: !!q.several, options: q.options.map(([label, description]) => ({ label, description: description ?? '' })) })) ?? [],
+      questions: part.list.map((q) => ({ id: q.ask, header: q.ask.slice(0, 12), question: q.ask, multiSelect: !!q.several, options: q.options.map(([label, description]) => ({ label, description: description ?? '' })) })),
     }));
+    // What stopped it: a failure, or a limit of its account that resets later.
+    const failed = entry.parts.find((part) => part.k === 'fail' && !part.done);
+    const limited = entry.parts.find((part) => part.k === 'limit' && !part.done);
+    const stopped = failed || limited;
     return {
-      id: id(entry.id), role: 'assistant', blocks, status: running ? 'running' : 'complete', createdAt: iso(at), runId: id(`run ${entry.id}`),
+      id: id(entry.id), role: 'assistant', blocks, status: stopped ? 'error' : running ? 'running' : 'complete', createdAt: iso(at), runId: id(`run ${entry.id}`),
       settings: settings({ ...chat, m: entry.m ?? chat.m, a: entry.a ?? chat.a }), modelName: world.MODELS[entry.m ?? chat.m].name, executionLabel: 'Desktop / Windows',
-      ...(running ? {} : { durationMs: Math.round((entry.end?.took ?? 48) * 1000) }), ...(questions.length ? { questions } : {}),
+      ...(running && !stopped ? {} : { durationMs: Math.round((entry.end?.took ?? 48) * 1000) }), ...(questions.length ? { questions } : {}),
+      ...(failed ? { error: failed.text } : {}), ...(limited ? { error: "You've hit your weekly limit", autoContinue: { at: iso(now + 3.4 * 3600e3), changedAt: iso(at) } } : {}),
       ...(chat.steps && running ? { plan: { steps: chat.steps.map(([text, state]) => ({ text, status: state === 'done' ? 'complete' : state === 'now' ? 'running' : 'pending' })) } } : {}),
     };
   };
@@ -115,7 +120,7 @@ function workspace(world) {
     const messages = [];
     let last = now - 3600e3;
     chat.log.forEach((entry, index) => {
-      const at = timeOf(entry.at, now - Math.max(1, Math.round(chat.since)) * 1000);
+      const at = chat.run && index >= chat.log.length - 2 ? now - Math.max(1, Math.round(chat.since)) * 1000 : timeOf(entry.at, now - 3600e3);
       if (entry.k === 'mine') messages.push({ id: id(entry.id ?? `${chat.id} ${index}`), role: 'user', blocks: [{ type: 'markdown', text: entry.text }], status: 'complete', createdAt: iso(at) });
       if (entry.k === 'reply') messages.push(reply(entry, chat, at, !entry.end && !!chat.run));
       last = at;

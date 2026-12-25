@@ -623,7 +623,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k191",
+        "id": "k189",
         "startMs": 80600,
         "elapsedMs": 3000,
         "name": "Read",
@@ -646,7 +646,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k192",
+        "id": "k190",
         "startMs": 164200,
         "elapsedMs": 3000,
         "name": "Edit",
@@ -664,7 +664,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k193",
+        "id": "k191",
         "startMs": 247800,
         "elapsedMs": 3000,
         "name": "Bash",
@@ -715,7 +715,7 @@
       "revision": 1,
       "edits": [
        {
-        "id": "k192",
+        "id": "k190",
         "files": [
          {
           "path": "C:\\Projects\\logbook\\src\\week.svelte",
@@ -818,7 +818,7 @@
      "blocks": [
       {
        "type": "reasoning",
-       "id": "k199",
+       "id": "k197",
        "revision": 1,
        "text": "The table knows when the water turns. Between two turns the height follows half a cosine, so four numbers a day are enough for the whole curve."
       },
@@ -826,7 +826,7 @@
        "type": "activity",
        "text": "The table already knows when the water turns, so the chart can draw its curve from that.",
        "progress": {
-        "id": "s200",
+        "id": "s198",
         "revision": 1
        }
       },
@@ -840,7 +840,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k202",
+        "id": "k200",
         "startMs": 60250,
         "elapsedMs": 3000,
         "name": "Read",
@@ -863,7 +863,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k203",
+        "id": "k201",
         "startMs": 80333,
         "elapsedMs": 3000,
         "name": "Read",
@@ -886,7 +886,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k204",
+        "id": "k202",
         "startMs": 100417,
         "elapsedMs": 3000,
         "name": "Grep",
@@ -911,7 +911,7 @@
         "sources": [],
         "agents": [
          {
-          "id": "h221",
+          "id": "h219",
           "name": "Heights against the table",
           "status": "complete",
           "task": "Compare the curve with the printed table of the harbour master, hour by hour.",
@@ -921,17 +921,17 @@
           "reasoning": "high",
           "messages": [
            {
-            "id": "h221-0",
+            "id": "h219-0",
             "text": "Reads the table",
             "complete": true
            },
            {
-            "id": "h221-1",
+            "id": "h219-1",
             "text": "Measures the curve",
             "complete": true
            },
            {
-            "id": "h221-2",
+            "id": "h219-2",
             "text": "Compares 24 hours",
             "complete": true
            }
@@ -939,7 +939,7 @@
           "result": "The curve stays within **3 cm** of the printed table on every hour."
          },
          {
-          "id": "h222",
+          "id": "h220",
           "name": "Four ways to draw a curve",
           "status": "complete",
           "task": "Try four ways of drawing the curve and time each.",
@@ -949,22 +949,22 @@
           "reasoning": "high",
           "messages": [
            {
-            "id": "h222-0",
+            "id": "h220-0",
             "text": "Straight lines",
             "complete": true
            },
            {
-            "id": "h222-1",
+            "id": "h220-1",
             "text": "Cosine",
             "complete": true
            },
            {
-            "id": "h222-2",
+            "id": "h220-2",
             "text": "Splines",
             "complete": true
            },
            {
-            "id": "h222-3",
+            "id": "h220-3",
             "text": "A picture from the server",
             "complete": true
            }
@@ -972,7 +972,7 @@
           "result": "Half a cosine is as close as a spline and three times as short to write."
          },
          {
-          "id": "h223",
+          "id": "h221",
           "name": "Names on a phone",
           "status": "complete",
           "task": "Do the names of the hours fit at 390 pixels?",
@@ -982,12 +982,12 @@
           "reasoning": "high",
           "messages": [
            {
-            "id": "h223-0",
+            "id": "h221-0",
             "text": "Opens the page",
             "complete": true
            },
            {
-            "id": "h223-1",
+            "id": "h221-1",
             "text": "Takes 4 pictures",
             "complete": true
            }
@@ -995,7 +995,7 @@
           "result": "They fit down to 380 pixels."
          },
          {
-          "id": "h224",
+          "id": "h222",
           "name": "What screen readers say",
           "status": "complete",
           "task": "Listen to the page the way a screen reader reads it.",
@@ -1005,17 +1005,17 @@
           "reasoning": "high",
           "messages": [
            {
-            "id": "h224-0",
+            "id": "h222-0",
             "text": "Reads the page",
             "complete": true
            },
            {
-            "id": "h224-1",
+            "id": "h222-1",
             "text": "Lists what has no name",
             "complete": true
            },
            {
-            "id": "h224-2",
+            "id": "h222-2",
             "text": "Writes what to add",
             "complete": true
            }
@@ -1023,7 +1023,7 @@
           "result": "The chart had no name. It says “Tide of the day” now."
          }
         ],
-        "id": "k205",
+        "id": "k203",
         "startMs": 120500,
         "elapsedMs": 74000,
         "name": "Agents"
@@ -1039,7 +1039,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k208",
+        "id": "k206",
         "startMs": 211583,
         "elapsedMs": 41000,
         "name": "Write",
@@ -1057,7 +1057,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k209",
+        "id": "k207",
         "startMs": 269667,
         "elapsedMs": 21000,
         "name": "Bash",
@@ -1082,7 +1082,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k212",
+        "id": "k210",
         "startMs": 307750,
         "elapsedMs": 8000,
         "name": "Edit",
@@ -1100,7 +1100,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k213",
+        "id": "k211",
         "startMs": 332833,
         "elapsedMs": 13000,
         "name": "Bash",
@@ -1296,7 +1296,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k238",
+        "id": "k236",
         "startMs": 25000,
         "elapsedMs": 3000,
         "name": "Bash",
@@ -1322,7 +1322,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k239",
+        "id": "k237",
         "startMs": 53000,
         "elapsedMs": 3000,
         "name": "Write",
@@ -1466,7 +1466,7 @@
      "blocks": [
       {
        "type": "reasoning",
-       "id": "k248",
+       "id": "k246",
        "revision": 1,
        "text": "The wind comes hourly, the tide by its turns. One line of hours has to carry both."
       },
@@ -1474,7 +1474,7 @@
        "type": "activity",
        "text": "The wind comes hourly, the tide by its turns. I’ll put both on one line of hours.",
        "progress": {
-        "id": "s250",
+        "id": "s248",
         "revision": 1
        }
       },
@@ -1488,7 +1488,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k252",
+        "id": "k250",
         "startMs": 6750,
         "elapsedMs": 2750,
         "name": "Read",
@@ -1511,7 +1511,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k254",
+        "id": "k252",
         "startMs": 9500,
         "elapsedMs": 2750,
         "name": "Read",
@@ -1534,7 +1534,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k255",
+        "id": "k253",
         "startMs": 12250,
         "elapsedMs": 3250,
         "name": "Grep",
@@ -1558,7 +1558,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k257",
+        "id": "k255",
         "startMs": 15750,
         "elapsedMs": 5000,
         "name": "Write",
@@ -1576,7 +1576,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k259",
+        "id": "k257",
         "startMs": 20750,
         "elapsedMs": 5000,
         "name": "Edit",
@@ -1595,7 +1595,7 @@
         "sources": [],
         "agents": [
          {
-          "id": "h264",
+          "id": "h262",
           "name": "The page at 390 pixels",
           "status": "running",
           "task": "Take pictures of the page at 390 pixels and say what breaks.",
@@ -1605,19 +1605,19 @@
           "reasoning": "high",
           "messages": [
            {
-            "id": "h264-0",
+            "id": "h262-0",
             "text": "Opens the page",
             "complete": true
            },
            {
-            "id": "h264-1",
+            "id": "h262-1",
             "text": "Takes 6 pictures",
             "complete": false
            }
           ]
          },
          {
-          "id": "h263",
+          "id": "h261",
           "name": "Gaps in the wind",
           "status": "running",
           "task": "Find the harbours whose readings of the wind have gaps.",
@@ -1627,24 +1627,24 @@
           "reasoning": "high",
           "messages": [
            {
-            "id": "h263-0",
+            "id": "h261-0",
             "text": "Reads the stations",
             "complete": true
            },
            {
-            "id": "h263-1",
+            "id": "h261-1",
             "text": "Counts the hours without wind",
             "complete": true
            },
            {
-            "id": "h263-2",
+            "id": "h261-2",
             "text": "Compares day and night",
             "complete": false
            }
           ]
          }
         ],
-        "id": "k261",
+        "id": "k259",
         "startMs": 26000,
         "elapsedMs": 1000,
         "name": "Agents"
@@ -1654,7 +1654,7 @@
        "type": "activity",
        "text": "mcp__agent_studio__chat_start",
        "tool": {
-        "id": "claude:c267",
+        "id": "claude:c265",
         "revision": 1,
         "category": "tool",
         "name": "mcp__agent_studio__chat_start",
@@ -1674,7 +1674,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k269",
+        "id": "k267",
         "startMs": 28750,
         "elapsedMs": 4000,
         "name": "Bash",
@@ -1693,7 +1693,7 @@
        "type": "activity",
        "text": "The hours line up. Two agents look at the harbours without wind and at the narrow page while I test.",
        "progress": {
-        "id": "s271",
+        "id": "s269",
         "revision": 1
        }
       },
@@ -1707,7 +1707,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k272",
+        "id": "k270",
         "startMs": 34250,
         "elapsedMs": 16000,
         "name": "Bash",
@@ -1724,7 +1724,7 @@
       },
       {
        "type": "reasoning",
-       "id": "k274",
+       "id": "k272",
        "revision": 1,
        "text": "Two tests still expect the old height."
       }
@@ -1745,7 +1745,7 @@
       "revision": 1,
       "edits": [
        {
-        "id": "k259",
+        "id": "k257",
         "files": [
          {
           "path": "src/lib/TideChart.svelte",
@@ -1769,7 +1769,7 @@
         ]
        },
        {
-        "id": "k257",
+        "id": "k255",
         "files": [
          {
           "path": "src/lib/Wind.svelte",
@@ -2034,7 +2034,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k225",
+        "id": "k223",
         "startMs": 14200,
         "elapsedMs": 3000,
         "name": "Grep",
@@ -2058,7 +2058,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k226",
+        "id": "k224",
         "startMs": 31400,
         "elapsedMs": 3000,
         "name": "Edit",
@@ -2076,7 +2076,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k227",
+        "id": "k225",
         "startMs": 48600,
         "elapsedMs": 19000,
         "name": "Bash",
@@ -2127,7 +2127,7 @@
       "revision": 1,
       "edits": [
        {
-        "id": "k226",
+        "id": "k224",
         "files": [
          {
           "path": "C:\\Projects\\tidepool\\src\\lib\\tide.ts",
@@ -2232,7 +2232,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k232",
+        "id": "k230",
         "startMs": 8000,
         "elapsedMs": 3000,
         "name": "Grep",
@@ -2256,7 +2256,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k233",
+        "id": "k231",
         "startMs": 19000,
         "elapsedMs": 3000,
         "name": "Read",
@@ -2361,7 +2361,7 @@
      "blocks": [
       {
        "type": "reasoning",
-       "id": "k277",
+       "id": "k275",
        "revision": 1,
        "text": "Depths matter here, streets do not."
       },
@@ -2388,7 +2388,7 @@
          }
         ],
         "agents": [],
-        "id": "k279",
+        "id": "k277",
         "startMs": 5250,
         "elapsedMs": 6000,
         "name": "Web search",
@@ -2405,7 +2405,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k280",
+        "id": "k278",
         "startMs": 11250,
         "elapsedMs": 2750,
         "name": "Read",
@@ -2422,7 +2422,7 @@
        "type": "activity",
        "text": "Three would do. They differ in what they show of the coast.",
        "progress": {
-        "id": "s281",
+        "id": "s279",
         "revision": 1
        }
       },
@@ -2430,7 +2430,7 @@
        "type": "activity",
        "text": "AskUserQuestion",
        "tool": {
-        "id": "claude:q282",
+        "id": "claude:q280",
         "revision": 1,
         "category": "tool",
         "name": "AskUserQuestion",
@@ -2455,7 +2455,7 @@
      "executionLabel": "Desktop / Windows",
      "questions": [
       {
-       "id": "q282",
+       "id": "q280",
        "revision": 1,
        "status": "pending",
        "questions": [
@@ -2586,7 +2586,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k283",
+        "id": "k281",
         "startMs": 62167,
         "elapsedMs": 3000,
         "name": "Grep",
@@ -2610,7 +2610,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k284",
+        "id": "k282",
         "startMs": 127333,
         "elapsedMs": 3000,
         "name": "Read",
@@ -2633,7 +2633,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k285",
+        "id": "k283",
         "startMs": 192500,
         "elapsedMs": 3000,
         "name": "Edit",
@@ -2651,7 +2651,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k286",
+        "id": "k284",
         "startMs": 257667,
         "elapsedMs": 18000,
         "name": "Bash",
@@ -2702,7 +2702,7 @@
       "revision": 1,
       "edits": [
        {
-        "id": "k285",
+        "id": "k283",
         "files": [
          {
           "path": "src/lib/forecast.ts",
@@ -2865,7 +2865,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k294",
+        "id": "k292",
         "startMs": 250,
         "elapsedMs": 2750,
         "name": "Read",
@@ -2888,7 +2888,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k296",
+        "id": "k294",
         "startMs": 3000,
         "elapsedMs": 2750,
         "name": "Read",
@@ -2903,7 +2903,7 @@
       },
       {
        "type": "reasoning",
-       "id": "k297",
+       "id": "k295",
        "revision": 1,
        "text": "What must it know when the phone is alone? The last readings, and how old they are."
       },
@@ -2911,7 +2911,7 @@
        "type": "activity",
        "text": "This is how I would do it, in three steps:",
        "progress": {
-        "id": "s298",
+        "id": "s296",
         "revision": 1
        }
       },
@@ -2919,7 +2919,7 @@
        "type": "activity",
        "text": "ExitPlanMode",
        "tool": {
-        "id": "claude:q299",
+        "id": "claude:q297",
         "revision": 1,
         "category": "tool",
         "name": "ExitPlanMode",
@@ -2944,7 +2944,7 @@
      "executionLabel": "Desktop / Windows",
      "questions": [
       {
-       "id": "q299",
+       "id": "q297",
        "revision": 1,
        "status": "pending",
        "planApproval": {
@@ -3051,7 +3051,7 @@
      "blocks": [
       {
        "type": "reasoning",
-       "id": "k302",
+       "id": "k300",
        "revision": 1,
        "text": "A lantern reads by its handle and its glow."
       }
@@ -3152,7 +3152,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k306",
+        "id": "k304",
         "startMs": 250,
         "elapsedMs": 2750,
         "name": "Read",
@@ -3175,7 +3175,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k308",
+        "id": "k306",
         "startMs": 3000,
         "elapsedMs": 3250,
         "name": "Grep",
@@ -3199,7 +3199,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k309",
+        "id": "k307",
         "startMs": 6250,
         "elapsedMs": 6000,
         "name": "Edit",
@@ -3225,7 +3225,7 @@
       "revision": 1,
       "edits": [
        {
-        "id": "k309",
+        "id": "k307",
         "files": [
          {
           "path": "src/offline.rs",
@@ -3354,7 +3354,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k313",
+        "id": "k311",
         "startMs": 250,
         "elapsedMs": 3250,
         "name": "Grep",
@@ -3378,7 +3378,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k315",
+        "id": "k313",
         "startMs": 3500,
         "elapsedMs": 2750,
         "name": "Read",
@@ -3393,7 +3393,7 @@
       },
       {
        "type": "reasoning",
-       "id": "k316",
+       "id": "k314",
        "revision": 1,
        "text": "The height of the footer is never taken off."
       },
@@ -3407,7 +3407,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k317",
+        "id": "k315",
         "startMs": 12250,
         "elapsedMs": 8000,
         "name": "Edit",
@@ -3425,7 +3425,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k318",
+        "id": "k316",
         "startMs": 20250,
         "elapsedMs": 5750,
         "name": "Bash",
@@ -3452,7 +3452,7 @@
       "revision": 1,
       "edits": [
        {
-        "id": "k317",
+        "id": "k315",
         "files": [
          {
           "path": "export/pdf.ts",
@@ -3570,7 +3570,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k322",
+        "id": "k320",
         "startMs": 500,
         "elapsedMs": 2750,
         "name": "Read",
@@ -3593,7 +3593,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k324",
+        "id": "k322",
         "startMs": 3250,
         "elapsedMs": 7000,
         "name": "Write",
@@ -3618,7 +3618,7 @@
       "revision": 1,
       "edits": [
        {
-        "id": "k324",
+        "id": "k322",
         "files": [
          {
           "path": "importer/read.rs",
@@ -3858,7 +3858,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k327",
+        "id": "k325",
         "startMs": 9167,
         "elapsedMs": 3000,
         "name": "Read",
@@ -3881,7 +3881,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k328",
+        "id": "k326",
         "startMs": 21333,
         "elapsedMs": 3000,
         "name": "Read",
@@ -3904,7 +3904,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k329",
+        "id": "k327",
         "startMs": 33500,
         "elapsedMs": 3000,
         "name": "Grep",
@@ -4002,7 +4002,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k336",
+        "id": "k334",
         "startMs": 22500,
         "elapsedMs": 3000,
         "name": "Read",
@@ -4025,7 +4025,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k337",
+        "id": "k335",
         "startMs": 48000,
         "elapsedMs": 3000,
         "name": "Bash",
@@ -4146,7 +4146,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k345",
+        "id": "k343",
         "startMs": 250,
         "elapsedMs": 2750,
         "name": "Read",
@@ -4169,7 +4169,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k347",
+        "id": "k345",
         "startMs": 3000,
         "elapsedMs": 2750,
         "name": "Read",
@@ -4192,7 +4192,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k348",
+        "id": "k346",
         "startMs": 5750,
         "elapsedMs": 6000,
         "name": "Bash",
@@ -4314,7 +4314,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k352",
+        "id": "k350",
         "startMs": 250,
         "elapsedMs": 4000,
         "name": "Bash",
@@ -4331,7 +4331,7 @@
       },
       {
        "type": "reasoning",
-       "id": "k354",
+       "id": "k352",
        "revision": 1,
        "text": "Most of it is photos nobody links to any more."
       }
@@ -4423,7 +4423,7 @@
      "blocks": [
       {
        "type": "reasoning",
-       "id": "k355",
+       "id": "k353",
        "revision": 1,
        "text": "Best shown with the moon itself: they can move it and see the water follow."
       },
@@ -4536,7 +4536,7 @@
          }
         ],
         "agents": [],
-        "id": "k362",
+        "id": "k360",
         "startMs": 51667,
         "elapsedMs": 3000,
         "name": "Web search",
@@ -4655,7 +4655,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k368",
+        "id": "k366",
         "startMs": 17000,
         "elapsedMs": 3000,
         "name": "Grep",
@@ -4679,7 +4679,7 @@
         "facts": [],
         "sources": [],
         "agents": [],
-        "id": "k369",
+        "id": "k367",
         "startMs": 37000,
         "elapsedMs": 3000,
         "name": "Read",
@@ -10896,7 +10896,7 @@
   "resource_usage": null,
   "read_tool_output": {
    "$by": "toolId",
-   "k191": {
+   "k189": {
     "truncated": false,
     "stdout": {
      "text": "<script lang=\"ts\">\n  import { turns } from './tide';\n  let { station, day } = $props();\n</script>\n<svg viewBox=\"0 0 720 220\" role=\"img\">\n",
@@ -10911,7 +10911,7 @@
     "images": [],
     "startLine": 1
    },
-   "k193": {
+   "k191": {
     "truncated": false,
     "stdout": {
      "text": "1 page, A4\n",
@@ -10925,7 +10925,7 @@
     },
     "images": []
    },
-   "k202": {
+   "k200": {
     "truncated": false,
     "stdout": {
      "text": "export type Turn = { at: number; height: number };\nexport const turns = (s: Station, day: Day) =>\n  s.turns.filter((turn) => isOn(turn.at, day));\n\nexport const highest = (list: Turn[]) =>\n",
@@ -10940,7 +10940,7 @@
     "images": [],
     "startLine": 1
    },
-   "k203": {
+   "k201": {
     "truncated": false,
     "stdout": {
      "text": "<script lang=\"ts\">\n  import { turns } from './tide';\n  let { station, day } = $props();\n</script>\n<svg viewBox=\"0 0 720 220\" role=\"img\">\n",
@@ -10955,7 +10955,7 @@
     "images": [],
     "startLine": 1
    },
-   "k204": {
+   "k202": {
     "truncated": false,
     "stdout": {
      "text": "src/lib/tide.ts:2:export const turns = (s: Station) => s.turns;\nsrc/lib/tide.ts:19:const next = turns(s).find((turn) => turn.at > now);\nsrc/routes/harbour/+page.svelte:8:import { turns } from '$lib/tide';\nsrc/routes/harbour/+page.svelte:33:{#each turns(station) as turn}\ntests/tide.test.ts:6:expect(turns(barra)).toHaveLength(4);\nsrc/lib/TideChart.svelte:12:let turns = $derived(turnsOf(station));\nsrc/lib/TideChart.svelte:38:<dd>{turns}</dd>\n",
@@ -10969,7 +10969,7 @@
     },
     "images": []
    },
-   "k209": {
+   "k207": {
     "truncated": false,
     "stdout": {
      "text": "Tests  44 passed (44)\n",
@@ -10983,7 +10983,7 @@
     },
     "images": []
    },
-   "k213": {
+   "k211": {
     "truncated": false,
     "stdout": {
      "text": "✓ 340 modules transformed.\n✓ built in 13s\n",
@@ -10997,7 +10997,7 @@
     },
     "images": []
    },
-   "k238": {
+   "k236": {
     "truncated": false,
     "stdout": {
      "text": "4c1e0d2 Draw the curve\n9b7a5f1 Mark high and low water\ne20c44a Round the heights to a tenth\n27 commits\n",
@@ -11011,7 +11011,7 @@
     },
     "images": []
    },
-   "k252": {
+   "k250": {
     "truncated": false,
     "stdout": {
      "text": "export type Turn = { at: number; height: number };\nexport const turns = (s: Station, day: Day) =>\n  s.turns.filter((turn) => isOn(turn.at, day));\n\nexport const highest = (list: Turn[]) =>\n",
@@ -11026,7 +11026,7 @@
     "images": [],
     "startLine": 1
    },
-   "k254": {
+   "k252": {
     "truncated": false,
     "stdout": {
      "text": "<script lang=\"ts\">\n  import { turns } from './tide';\n  let { station, day } = $props();\n</script>\n<svg viewBox=\"0 0 720 220\" role=\"img\">\n",
@@ -11041,7 +11041,7 @@
     "images": [],
     "startLine": 1
    },
-   "k255": {
+   "k253": {
     "truncated": false,
     "stdout": {
      "text": "src/lib/stations.ts:41:export const windAt = (s: Station, day: Day) =>\nsrc/lib/forecast.ts:18:const next = windAt(station, tomorrow);\nsrc/routes/harbour/+page.svelte:12:import { windAt } from '$lib/stations';\nsrc/routes/harbour/+page.svelte:47:{#each windAt(station, day) as [hour, speed]}\ntests/stations.test.ts:9:expect(windAt(barra, monday)).toHaveLength(24);\ntests/stations.test.ts:22:expect(windAt(alta, monday)[2]).toEqual([2, null]);\n",
@@ -11055,7 +11055,7 @@
     },
     "images": []
    },
-   "k269": {
+   "k267": {
     "truncated": false,
     "stdout": {
      "text": "svelte-check found 0 errors\nand 0 warnings in 41 files\n",
@@ -11069,7 +11069,7 @@
     },
     "images": []
    },
-   "k272": {
+   "k270": {
     "truncated": false,
     "stdout": {
      "text": "✗ is as high as both charts\n  expected 180, got 260\n✗ keeps room for the hours\n  expected 196, got 276\nTests  2 failed | 46 passed (48)\n",
@@ -11083,7 +11083,7 @@
     },
     "images": []
    },
-   "k225": {
+   "k223": {
     "truncated": false,
     "stdout": {
      "text": "src/lib/TideChart.svelte:34:<dd>{toFixed}</dd>\nsrc/lib/TideChart.svelte:60:{#if toFixed}\nsrc/lib/Wind.svelte:60:let toFixed = $derived(toFixedOf(station));\nsrc/lib/Wind.svelte:104:<dd>{toFixed}</dd>\nsrc/lib/tide.ts:26:export const toFixedOf = (s: Station) => s.toFixed;\n",
@@ -11097,7 +11097,7 @@
     },
     "images": []
    },
-   "k227": {
+   "k225": {
     "truncated": false,
     "stdout": {
      "text": "Tests  44 passed (44)\n",
@@ -11111,7 +11111,7 @@
     },
     "images": []
    },
-   "k232": {
+   "k230": {
     "truncated": false,
     "stdout": {
      "text": "README.md:12:![The harbour at low water](docs/harbour.jpg)\n",
@@ -11125,7 +11125,7 @@
     },
     "images": []
    },
-   "k233": {
+   "k231": {
     "truncated": false,
     "stdout": {
      "text": "# Notes\n\nHigh water comes about 50 minutes later each day.\n",
@@ -11140,7 +11140,7 @@
     "images": [],
     "startLine": 1
    },
-   "k280": {
+   "k278": {
     "truncated": false,
     "stdout": {
      "text": "<script lang=\"ts\">\n  import { turns } from './tide';\n  let { station, day } = $props();\n</script>\n<svg viewBox=\"0 0 720 220\" role=\"img\">\n",
@@ -11155,7 +11155,7 @@
     "images": [],
     "startLine": 1
    },
-   "k283": {
+   "k281": {
     "truncated": false,
     "stdout": {
      "text": "src/lib/forecast.ts:1:export async function forecast(station: Station) {\nsrc/lib/forecast.ts:9:const answer = await fetch(forecastUrl(station));\nsrc/routes/+layout.ts:14:await forecast(station);\ntests/forecast.test.ts:5:test('reads the forecast once a day', async () => {\nsrc/lib/TideChart.svelte:33:let forecast = $derived(forecastOf(station));\nsrc/lib/TideChart.svelte:59:<dd>{forecast}</dd>\nsrc/lib/Wind.svelte:59:{#if forecast}\nsrc/lib/Wind.svelte:103:let forecast = $derived(forecastOf(station));\nsrc/lib/tide.ts:25:// forecast: as the readings have it\n",
@@ -11169,7 +11169,7 @@
     },
     "images": []
    },
-   "k284": {
+   "k282": {
     "truncated": false,
     "stdout": {
      "text": "export type Turn = { at: number; height: number };\nexport const turns = (s: Station, day: Day) =>\n  s.turns.filter((turn) => isOn(turn.at, day));\n\nexport const highest = (list: Turn[]) =>\n",
@@ -11184,7 +11184,7 @@
     "images": [],
     "startLine": 1
    },
-   "k286": {
+   "k284": {
     "truncated": false,
     "stdout": {
      "text": "Tests  46 passed (46)\n",
@@ -11197,6 +11197,21 @@
      "complete": true
     },
     "images": []
+   },
+   "k292": {
+    "truncated": false,
+    "stdout": {
+     "text": "pub fn read(path: &Path) -> Result<Vec<Reading>> {\n    let text = fs::read_to_string(path)?;\n    text.lines().map(Reading::parse).collect()\n}\n#[test]\n",
+     "bytes": 150,
+     "complete": true
+    },
+    "stderr": {
+     "text": "",
+     "bytes": 0,
+     "complete": true
+    },
+    "images": [],
+    "startLine": 1
    },
    "k294": {
     "truncated": false,
@@ -11213,7 +11228,7 @@
     "images": [],
     "startLine": 1
    },
-   "k296": {
+   "k304": {
     "truncated": false,
     "stdout": {
      "text": "pub fn read(path: &Path) -> Result<Vec<Reading>> {\n    let text = fs::read_to_string(path)?;\n    text.lines().map(Reading::parse).collect()\n}\n#[test]\n",
@@ -11231,21 +11246,6 @@
    "k306": {
     "truncated": false,
     "stdout": {
-     "text": "pub fn read(path: &Path) -> Result<Vec<Reading>> {\n    let text = fs::read_to_string(path)?;\n    text.lines().map(Reading::parse).collect()\n}\n#[test]\n",
-     "bytes": 150,
-     "complete": true
-    },
-    "stderr": {
-     "text": "",
-     "bytes": 0,
-     "complete": true
-    },
-    "images": [],
-    "startLine": 1
-   },
-   "k308": {
-    "truncated": false,
-    "stdout": {
      "text": "src/light.rs:11:fn station_of(r: &Reading) -> &str {\nsrc/light.rs:37:assert_eq!(r.station, \"B1\");\nsrc/offline.rs:37:// the station comes with every reading\nsrc/offline.rs:81:pub station: String,\nassets/icon.svg:63:# station\nassets/icon.svg:80:- station: see the notes of December\nassets/lantern.glb:29:The station is written down here.\nassets/lantern.glb:64:# station\ntests/offline.rs:55:pub station: String,\ntests/offline.rs:108:let station = line.next()?;\nCargo.toml:21:# station\n",
      "bytes": 482,
      "complete": true
@@ -11257,7 +11257,7 @@
     },
     "images": []
    },
-   "k313": {
+   "k311": {
     "truncated": false,
     "stdout": {
      "text": "export/pdf.ts:28:const pageHeight = 842;\nexport/pdf.ts:61:const room = pageHeight - margin;\nexport/pdf.ts:77:if (y > pageHeight - margin) nextPage();\ntests/export.test.ts:40:expect(last.y).toBeLessThan(pageHeight);\n",
@@ -11271,7 +11271,7 @@
     },
     "images": []
    },
-   "k315": {
+   "k313": {
     "truncated": false,
     "stdout": {
      "text": "export type Turn = { at: number; height: number };\nexport const turns = (s: Station, day: Day) =>\n  s.turns.filter((turn) => isOn(turn.at, day));\n\nexport const highest = (list: Turn[]) =>\n",
@@ -11286,7 +11286,37 @@
     "images": [],
     "startLine": 1
    },
-   "k322": {
+   "k320": {
+    "truncated": false,
+    "stdout": {
+     "text": "pub fn read(path: &Path) -> Result<Vec<Reading>> {\n    let text = fs::read_to_string(path)?;\n    text.lines().map(Reading::parse).collect()\n}\n#[test]\n",
+     "bytes": 150,
+     "complete": true
+    },
+    "stderr": {
+     "text": "",
+     "bytes": 0,
+     "complete": true
+    },
+    "images": [],
+    "startLine": 1
+   },
+   "k325": {
+    "truncated": false,
+    "stdout": {
+     "text": "pub fn read(path: &Path) -> Result<Vec<Reading>> {\n    let text = fs::read_to_string(path)?;\n    text.lines().map(Reading::parse).collect()\n}\n#[test]\n",
+     "bytes": 150,
+     "complete": true
+    },
+    "stderr": {
+     "text": "",
+     "bytes": 0,
+     "complete": true
+    },
+    "images": [],
+    "startLine": 1
+   },
+   "k326": {
     "truncated": false,
     "stdout": {
      "text": "pub fn read(path: &Path) -> Result<Vec<Reading>> {\n    let text = fs::read_to_string(path)?;\n    text.lines().map(Reading::parse).collect()\n}\n#[test]\n",
@@ -11304,36 +11334,6 @@
    "k327": {
     "truncated": false,
     "stdout": {
-     "text": "pub fn read(path: &Path) -> Result<Vec<Reading>> {\n    let text = fs::read_to_string(path)?;\n    text.lines().map(Reading::parse).collect()\n}\n#[test]\n",
-     "bytes": 150,
-     "complete": true
-    },
-    "stderr": {
-     "text": "",
-     "bytes": 0,
-     "complete": true
-    },
-    "images": [],
-    "startLine": 1
-   },
-   "k328": {
-    "truncated": false,
-    "stdout": {
-     "text": "pub fn read(path: &Path) -> Result<Vec<Reading>> {\n    let text = fs::read_to_string(path)?;\n    text.lines().map(Reading::parse).collect()\n}\n#[test]\n",
-     "bytes": 150,
-     "complete": true
-    },
-    "stderr": {
-     "text": "",
-     "bytes": 0,
-     "complete": true
-    },
-    "images": [],
-    "startLine": 1
-   },
-   "k329": {
-    "truncated": false,
-    "stdout": {
      "text": "importer/read.rs:17:fn readings_of(r: &Reading) -> &str {\nimporter/read.rs:43:assert_eq!(r.readings, \"B1\");\nimporter/radio.rs:43:// the readings comes with every reading\nimporter/radio.rs:87:pub readings: String,\ndata/readings.csv:9:# readings\ndata/readings.csv:26:- readings: see the notes of December\ntests/import.rs:35:assert_eq!(r.readings, \"B1\");\ntests/import.rs:70:// the readings comes with every reading\nimporter/read.rs:61:pub readings: String,\nimporter/read.rs:114:let readings = line.next()?;\nimporter/radio.rs:27:fn readings_of(r: &Reading) -> &str {\nimporter/radio.rs:53:assert_eq!(r.readings, \"B1\");\ndata/readings.csv:53:The readings is written down here.\ndata/readings.csv:97:# readings\n",
      "bytes": 702,
      "complete": true
@@ -11345,7 +11345,7 @@
     },
     "images": []
    },
-   "k336": {
+   "k334": {
     "truncated": false,
     "stdout": {
      "text": "pub fn read(path: &Path) -> Result<Vec<Reading>> {\n    let text = fs::read_to_string(path)?;\n    text.lines().map(Reading::parse).collect()\n}\n#[test]\n",
@@ -11360,7 +11360,7 @@
     "images": [],
     "startLine": 1
    },
-   "k337": {
+   "k335": {
     "truncated": false,
     "stdout": {
      "text": "listening on 156.8 MHz\n",
@@ -11374,7 +11374,7 @@
     },
     "images": []
    },
-   "k345": {
+   "k343": {
     "truncated": false,
     "stdout": {
      "text": "server {\n  listen 443 ssl;\n  root /srv/site;\n}\n",
@@ -11389,7 +11389,7 @@
     "images": [],
     "startLine": 1
    },
-   "k347": {
+   "k345": {
     "truncated": false,
     "stdout": {
      "text": "#!/bin/sh\nset -eu\nrsync -a site/ \"$HOST:/srv/site/\"\nssh \"$HOST\" systemctl reload nginx\n",
@@ -11404,7 +11404,7 @@
     "images": [],
     "startLine": 1
    },
-   "k348": {
+   "k346": {
     "truncated": false,
     "stdout": {
      "text": "Permission denied (publickey).\n",
@@ -11418,7 +11418,7 @@
     },
     "images": []
    },
-   "k352": {
+   "k350": {
     "truncated": false,
     "stdout": {
      "text": "size-pack: 3.81 GiB\n",
@@ -11432,7 +11432,7 @@
     },
     "images": []
    },
-   "k368": {
+   "k366": {
     "truncated": false,
     "stdout": {
      "text": "README.md:48:TODO: the map\nsrc/lib/forecast.ts:3:// TODO: twice a day\nsrc/routes/harbour/+page.svelte:2:<!-- TODO: fits no phone yet -->\nnotes.md:53:The TODO is written down here.\nnotes.md:79:# TODO\nnotes.md:19:- TODO: see the notes of December\nnotes.md:63:The TODO is written down here.\nnotes.md:45:# TODO\nnotes.md:62:- TODO: see the notes of December\nnotes.md:11:The TODO is written down here.\nnotes.md:46:# TODO\nnotes.md:37:- TODO: see the notes of December\n",
@@ -11446,7 +11446,7 @@
     },
     "images": []
    },
-   "k369": {
+   "k367": {
     "truncated": false,
     "stdout": {
      "text": "# Notes\n\nHigh water comes about 50 minutes later each day.\n",
@@ -11468,7 +11468,7 @@
     "monitored": false,
     "runs": [
      {
-      "id": "b268",
+      "id": "b266",
       "runId": "00000000-0000-4000-8000-000000000020",
       "kind": "command",
       "label": "npm run dev",
@@ -11481,7 +11481,7 @@
     "monitored": false,
     "runs": [
      {
-      "id": "b342",
+      "id": "b340",
       "runId": "00000000-0000-4000-8000-000000000075",
       "kind": "command",
       "label": "tail -f radio.log",

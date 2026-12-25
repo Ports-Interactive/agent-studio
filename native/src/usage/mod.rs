@@ -71,6 +71,7 @@ pub fn start(cx: &mut App) {
 #[cfg(any(feature = "pictures", feature = "checks"))]
 pub fn pictured_bar(used: f64, guide: Option<f64>, chat: f64, cx: &App) -> AnyElement {
     use crate::look::HasLook as _;
+    use gpui_kit::IntoElement as _;
     let shares = meter_bar::Shares {
         used: Some(used),
         guide,
@@ -83,6 +84,7 @@ pub fn pictured_bar(used: f64, guide: Option<f64>, chat: f64, cx: &App) -> AnyEl
 /// A bar of a time of which so much of a hundred went to the model, for pictures of any time.
 #[cfg(any(feature = "pictures", feature = "checks"))]
 pub fn pictured_makeup(model: f64, scale: f64, tall: bool) -> AnyElement {
+    use gpui_kit::IntoElement as _;
     use time::{kinds::Family, makeup::makeup_bar};
     let parts = [(Family::Model, model), (Family::Work, 100. - model)];
     let parts = parts.map(|(family, ms)| time::kinds::Share {

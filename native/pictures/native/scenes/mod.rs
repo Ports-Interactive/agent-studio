@@ -83,6 +83,7 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
     let workspace = shot.workspace.clone().unwrap_or_else(|| json!({}));
     settings::Played::stand_in(&workspace["answers"], cx);
     let told = workspace["told"].clone();
+    let given = workspace["answers"]["read_context"].clone();
     let images = workspace["images"].clone();
     let staged = Model::stage(workspace, now, cx);
     cx.set_global(Staging(staged.clone()));
@@ -98,7 +99,7 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
         });
     }
     if told.is_object() {
-        answers(told, &staged);
+        answers(told, given, &staged);
     }
     if shot.workspace.is_none() {
         return open(&shot.scene, window, cx);
@@ -131,8 +132,8 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
 }
 
 /// Has the sample world answer what the message box asks its computers: their folders, the branches of
-/// their repositories, an agent's commands and the files of a project.
-fn answers(told: Value, staged: &Staged) {
+/// their repositories, an agent's commands beside what else it is `given`, and the files of a project.
+fn answers(told: Value, given: Value, staged: &Staged) {
     let of = told.clone();
     staged.answers("list_folders", move |asked| {
         let path = asked["path"].as_str().unwrap_or_default();
@@ -150,8 +151,11 @@ fn answers(told: Value, staged: &Staged) {
     });
     let of = told.clone();
     staged.answers("read_context", move |asked| {
-        let provider = asked["provider"].as_str().unwrap_or("claude");
-        Ok(json!({ "provider": provider, "entries": [], "commands": of["commands"] }))
+        let mut given = given.as_object().cloned().unwrap_or_default();
+        given.entry("entries").or_insert_with(|| json!([]));
+        given.insert("provider".into(), asked["provider"].as_str().unwrap_or("claude").into());
+        given.insert("commands".into(), of["commands"].clone());
+        Ok(Value::Object(given))
     });
     staged.answers("search_mentions", move |asked| {
         let query = asked["query"].as_str().unwrap_or_default().to_lowercase();
@@ -216,7 +220,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
         "workflows-canvas" => {
             let canvases = workflows::canvases(window, cx);
             Box::new(move |_, cx| workflows::draw(&canvases, cx))
-        }
         }
         "screen" | "screen-states" => {
             if name == "screen" {

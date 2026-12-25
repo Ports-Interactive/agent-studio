@@ -857,7 +857,50 @@ fn another_look_reaches_the_open_pages(cx: &mut TestAppContext) {
     assert_eq!(looks.len(), 1);
     let appearance = looks[0]["look"]["appearance"].as_str().unwrap();
     let appearance: Value = serde_json::from_str(appearance).unwrap();
-    assert_eq!(appearance["sizes"]["chat"], 18.);
+    assert_eq!(appearance["sizes"]["chat"], 16.);
+}
+
+/// A page made with the kit takes the window's own arrangement, whatever 1.x has no word for.
+#[gpui_kit::test]
+fn the_kit_is_told_how_the_window_is_arranged(cx: &mut TestAppContext) {
+    let (browsing, _, _, cx) = chat(1, visual, cx);
+    let page = browsing.of("visual 0");
+    page.load(cx);
+    let own = |look: &Value| look["look"]["own"].clone();
+    let first = own(&page.heard("show")[0]);
+    assert_eq!(first["values"]["--fs"], "13px");
+    assert_eq!(first["values"]["--r3"], "12px");
+    assert_eq!(first["pixels"], false);
+    assert_eq!(first["lines"], "soft");
+    // Every value a sheet of the kit names is told, but those a page works out itself (kitVariables in
+    // src/lib/kit.ts) and those of the sheet that draws in pixels.
+    let sheets = [
+        include_str!("../../../src/lib/kit/kit.css"),
+        include_str!("../../../src/lib/kit/pixels.css"),
+    ];
+    for used in sheets
+        .iter()
+        .flat_map(|sheet| sheet.split("var(--k-").skip(1))
+    {
+        let name = used.split([')', ',']).next().unwrap();
+        let made = [
+            "ui", "mono", "tracking", "breath", "edge", "edge-lit", "raised", "p",
+        ];
+        let shape = name.starts_with("notch-") || name.starts_with("round-") || name == "circle";
+        if !shape && !made.contains(&name) {
+            let told = &first["values"][format!("--{name}")];
+            assert!(told.is_string(), "nothing says --{name}");
+        }
+    }
+    cx.update(|_, cx| look::set("side.width", 300, cx));
+    settle(cx);
+    assert!(page.heard("look").is_empty(), "no page shows the sidebar");
+    cx.update(|_, cx| look::set("game", 1, cx));
+    settle(cx);
+    let looks = page.heard("look");
+    let pixels = own(looks.last().unwrap());
+    assert_eq!(pixels["pixels"], true);
+    assert_eq!(pixels["values"]["--r3"], "var(--p)");
 }
 
 #[gpui_kit::test]

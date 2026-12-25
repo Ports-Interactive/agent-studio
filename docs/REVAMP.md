@@ -156,6 +156,10 @@ user's words on each round decide where the two differ. For the window:
   at the same places, with the `pictures` example as it was built last
   (`cargo build --example pictures --features pictures`). Look at both pictures at full size. A place that is
   not in `PLACES` of `window.mjs` is one line there: where the window opens and what is pressed.
+- Screens and visuals are web content made with the kit of `src/lib/kit` (docs/SCREENS.md, The kit), which has the
+  parts of the page's `made.js` and `made.css` under the same names. `node native/pictures/mock/made.mjs <out>` pictures
+  the samples made with it (`native/pictures/samples/{road,parts,late}.html`), in the views' page as the window holds
+  it, beside the same of the design's page, in as many looks as are named.
 - What a part does is held by tests in `src/<part>/tests`, which press, type and read as a user does
   (`src/testing.rs`). `pictures/window` drives a real window on a desktop that is never shown.
 

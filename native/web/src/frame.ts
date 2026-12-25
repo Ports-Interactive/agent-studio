@@ -6,7 +6,9 @@ import { pageScrollReport } from '$lib/page-scroll';
 import { screenPreview } from '$lib/screen-preview';
 import { screenCall, screenReply, screenTheme } from '$lib/screens';
 import { textSizes } from '$lib/appearance-settings';
+import { usesKit } from '$lib/kit';
 import { visualizationPreview } from '$lib/visualization-preview';
+import { visualizationThemes } from '$lib/visualizations';
 import type { Artifact, Page, Reach, Screen, Shown, Tell, Visual } from './app';
 
 const origin = 'http://studio-artifact.localhost/';
@@ -65,7 +67,10 @@ function box(frame: HTMLIFrameElement, scale: number, fill: boolean, own = '') {
 const scaleOf = ({ settings }: Shown, role: 'chat' | 'interface') =>
   settings.sizes[role] / textSizes[role].usual;
 
-/** A visual is as high as its content, which it reports; another look makes it anew, as in 1.x. */
+/**
+ * A visual is as high as its content, which it reports. One made with the kit takes on another look as
+ * it stands; any other is made anew, as in 1.x, since only its script knows what it drew with.
+ */
 export function visualFrame(content: Visual, shown: Shown, tell: Tell): Page {
   const element = document.createElement('div');
   element.className = 'visual';
@@ -83,7 +88,12 @@ export function visualFrame(content: Visual, shown: Shown, tell: Tell): Page {
     made = sandbox(
       'Visualization',
       '',
-      async () => visualizationPreview(content.source, await frameLook(now, 'visual'), token),
+      async () => {
+        const look = await frameLook(now, 'visual', content.source);
+        // The look changed while its fonts were read, when no page was there to hear of it.
+        if (now !== current) queueMicrotask(follow);
+        return visualizationPreview(content.source, look, token);
+      },
       (data) => {
         const said = data as { type?: unknown; token?: unknown; height?: unknown };
         if (said.type !== 'studio-visualization-size' || said.token !== token) return;
@@ -96,9 +106,21 @@ export function visualFrame(content: Visual, shown: Shown, tell: Tell): Page {
     );
     element.replaceChildren(made.frame);
   };
+  /** Tells the visual of another look (kit.js): its colors, and what comes after its own defaults. */
+  let styling = 0;
+  const follow = async () => {
+    const mine = ++styling;
+    const { theme, colors, rules = '' } = await frameLook(current, 'visual', content.source);
+    if (mine !== styling) return;
+    const look = `:root{${colors ?? visualizationThemes[theme]}}${rules}`;
+    made?.frame.contentWindow?.postMessage({ type: 'studio-look', theme, look }, '*');
+  };
   const show = () => {
-    const next = frameKey(current, 'visual');
-    if (next !== key) make(current);
+    const next = frameKey(current, 'visual', content.source);
+    if (next !== key) {
+      if (made && usesKit(content.source)) void follow();
+      else make(current);
+    }
     key = next;
     size();
   };
@@ -124,7 +146,7 @@ export function artifactFrame(content: Artifact, shown: Shown, tell: Tell): Page
     content.visual ? '' : 'page',
     async () => ({
       ...(content.visual
-        ? visualizationPreview(content.source, await frameLook(shown, 'visual'))
+        ? visualizationPreview(content.source, await frameLook(shown, 'visual', content.source))
         : { type: 'studio-artifact', source: content.source }),
       ...scroll,
     }),
@@ -150,7 +172,7 @@ export function screenFrame(content: Screen, shown: Shown, tell: Tell): Page {
   const kind: FrameKind = 'screen';
   const restyle = async () => {
     const mine = ++styling;
-    const look = await frameLook(now, kind);
+    const look = await frameLook(now, kind, content.source);
     if (mine === styling) frame.contentWindow?.postMessage(screenTheme(token, look), '*');
   };
   const { frame, close } = sandbox(
@@ -158,7 +180,7 @@ export function screenFrame(content: Screen, shown: Shown, tell: Tell): Page {
     '',
     async () => {
       const mine = ++styling;
-      const look = await frameLook(now, kind);
+      const look = await frameLook(now, kind, content.source);
       // The look changed while its fonts were read, when no page was there to hear of it.
       if (mine !== styling) queueMicrotask(restyle);
       return screenPreview(
@@ -184,7 +206,7 @@ export function screenFrame(content: Screen, shown: Shown, tell: Tell): Page {
   return {
     element,
     restyle(next) {
-      const changed = frameKey(now, kind) !== frameKey(next, kind);
+      const changed = frameKey(now, kind, content.source) !== frameKey(next, kind, content.source);
       now = next;
       size();
       if (changed) void restyle();

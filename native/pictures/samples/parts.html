@@ -1,0 +1,93 @@
+<main class="kit">
+  <div class="k-grid">
+    <section id="number" style="--span: 3"></section>
+    <section id="unit" style="--span: 3"></section>
+    <section class="k-card aside" style="--span: 3"><span id="ring"></span><small>A ring</small></section>
+    <section class="k-card aside" style="--span: 3"><span id="dial"></span><small>A dial</small></section>
+    <section class="k-card" style="--span: 7"><header><h3>Lines</h3></header><div id="names"></div><div id="lines"></div></section>
+    <section class="k-card" style="--span: 5"><header><h3>Bars</h3></header><div id="bars"></div></section>
+    <section class="k-card" style="--span: 5"><header><h3>One whole</h3></header><div id="whole"></div></section>
+    <section class="k-card" style="--span: 7"><header><h3>Longest first</h3></header><div id="rank"></div></section>
+    <section class="k-card" style="--span: 7"><header><h3>Hours</h3></header><div id="day"></div></section>
+    <section class="k-card" style="--span: 5"><header><h3>Sizes</h3></header><div id="tree"></div></section>
+    <section class="k-card" style="--span: 12"><header><h3>Boxes and lines</h3></header><div id="flow"></div></section>
+    <section class="k-card" style="--span: 7"><header><h3>Rows</h3></header><div id="rows"></div></section>
+    <section class="k-card" style="--span: 5">
+      <header><h3>Controls</h3></header>
+      <div class="k-form">
+        <div class="opt"><span>Harbour</span><select class="pick" aria-label="Harbour"><option>Porto Novo</option><option>Ilha do Farol</option><option>Barra Grande</option><option>Pedra Alta</option></select></div>
+        <label class="v-slide"><span>Amount<b id="amount">62%</b></span><input id="slide" type="range" value="62" /></label>
+        <label class="switch"><input type="checkbox" checked /><span>At night</span></label>
+        <div class="k-bar-row"><button class="go small" id="start">Start a job</button><button class="soft small">Tell me</button><button class="ib" title="More"><k-icon name="ellipsis"></k-icon></button></div>
+        <div id="log" hidden></div>
+      </div>
+    </section>
+  </div>
+</main>
+<style>
+  .aside {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    align-content: center;
+    gap: 18px;
+  }
+</style>
+<script>
+  const at = (id) => document.getElementById(id);
+  const hours = Array.from({ length: 24 }, (_, i) => i);
+  const north = hours.map((i) => +(18 + 9 * Math.sin(i / 3.2) + (i % 4)).toFixed(1));
+  const south = hours.map((i) => +(12 + 6 * Math.cos(i / 4) + (i % 3)).toFixed(1));
+  const names = hours.map((i) => `${i}:00`);
+  kit.stat('#number', { name: 'A number', value: 1204, note: '+38 today', good: true, line: north });
+  kit.stat('#unit', { name: 'With a unit', value: 142, unit: 'ms', note: '+12 ms', good: false, line: south, color: 'var(--c2)' });
+  kit.legend('#names', { list: [['North', 'var(--c1)'], ['South', 'var(--c2)']] });
+  kit.line('#lines', { label: 'Two lines', height: 168, curve: true, names, low: 0, limit: [30, 'Limit 30'], series: [{ name: 'North', data: north, color: 'var(--c1)' }, { name: 'South', data: south, color: 'var(--c2)' }] });
+  kit.bars('#bars', { label: 'Bars', height: 190, data: [4, 7, 6, 9, 5, 2, 3], names: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] });
+  kit.split('#whole', { tall: true, format: (v) => `${v}%`, parts: [{ name: 'Model', v: 52 }, { name: 'Commands', v: 31 }, { name: 'Waiting', v: 17 }] });
+  kit.rank('#rank', { rows: [{ name: 'Porto Novo', v: 38 }, { name: 'Barra Grande', v: 26 }, { name: 'Pedra Alta', v: 11 }] });
+  kit.day('#day', {
+    lanes: [
+      { name: 'tidepool', icon: 'waypoints', color: 'var(--c1)', blocks: [{ from: 8.2, to: 9.1, name: 'Open the page with a chart', says: '8:12 to 9:06' }, { from: 14, to: 15.5, name: 'Round the heights to a tenth', says: '14:00 to 15:30' }] },
+      { name: 'lantern', icon: 'lamp', color: 'var(--c4)', blocks: [{ from: 10, to: 10.8, name: 'A model of the lantern', says: '10:00 to 10:48' }] },
+      { name: 'logbook', icon: 'book-open', color: 'var(--c3)', blocks: [{ from: 16.4, to: 18, name: 'A week on one sheet', says: 'Since 16:24', live: true }] },
+    ],
+    now: 18,
+  });
+  kit.tree('#tree', { height: 128, format: (v) => `${v} GB`, items: [{ name: 'Photos', v: 38, color: 'var(--c1)' }, { name: 'Backups', v: 9, color: 'var(--c3)' }, { name: 'Logs', v: 6, color: 'var(--c2)' }, { name: 'Site', v: 2, color: 'var(--c4)' }] });
+  let on = 'draft';
+  const flow = () =>
+    kit.flow('#flow', {
+      nodes: [
+        { id: 'start', icon: 'play', name: 'Start', note: 'By hand', x: 0 },
+        { id: 'draft', icon: 'bot', name: 'Draft', note: 'Opus 5.6', x: 1 },
+        { id: 'check', icon: 'terminal', name: 'Check', note: 'npm test', x: 2 },
+        { id: 'post', icon: 'circle-check', name: 'Post it?', note: 'Asks you', x: 3 },
+      ],
+      lines: [['start', 'draft'], ['draft', 'check'], ['check', 'post']],
+      on,
+      pick: (id) => ((on = id), flow()),
+    });
+  flow();
+  const state = (name, led) => kit.el(`<span class="k-state"><i class="k-led ${led}"></i>${name}</span>`);
+  kit.table('#rows', {
+    cols: [['name', 'Station'], ['high', 'High', true], ['range', 'Range', true], ['state', 'State']],
+    rows: [
+      { name: 'Porto Novo', high: '4:12', range: { v: 2.4, show: '2.4 m' }, state: { v: 0, show: state('Answers', 'on') } },
+      { name: 'Ilha do Farol', high: '4:36', range: { v: 2.1, show: '2.1 m' }, state: { v: 0, show: state('Answers', 'on') } },
+      { name: 'Barra Grande', high: '5:06', range: { v: 2.7, show: '2.7 m' }, state: { v: 0, show: state('Answers', 'on') } },
+      { name: 'Pedra Alta', high: '3:48', range: { v: 1.8, show: '1.8 m' }, state: { v: 1, show: state('Silent', 'bad') } },
+    ],
+  });
+  function turn() {
+    const v = +at('slide').value;
+    at('amount').textContent = `${v}%`;
+    kit.ring('#ring', { v, size: 86 });
+    kit.dial('#dial', { deg: v * 3.6, value: Math.round(v / 6), unit: 'm/s', size: 96 });
+  }
+  at('slide').addEventListener('input', turn);
+  turn();
+  at('start').addEventListener('click', () => {
+    at('log').hidden = false;
+    kit.log('#log', { rows: 3, lines: 'Begins\nHalf of it\nDone  ok' });
+  });
+</script>

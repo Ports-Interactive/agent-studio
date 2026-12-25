@@ -1152,7 +1152,9 @@ export function studioKit(lines, pixels = {}) {
       ...(root.matches?.(selector) ? [root] : []),
       ...root.querySelectorAll(selector),
     ];
-    for (const group of all(choices)) {
+    // A button may come to a group that stood there before it.
+    const within = root.closest?.(choices);
+    for (const group of within ? [within] : all(choices)) {
       const tabs = group.matches('.tabs');
       if (!group.hasAttribute('role')) group.setAttribute('role', tabs ? 'tablist' : 'radiogroup');
       for (const button of group.querySelectorAll('button')) {

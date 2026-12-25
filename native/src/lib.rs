@@ -15,10 +15,12 @@ pub mod desktop;
 #[cfg(test)]
 mod drawn_tests;
 pub mod format;
+pub mod frame;
 pub mod health;
 pub mod history;
 pub mod identity;
 pub mod instance;
+pub mod kit;
 pub mod look;
 pub mod model;
 pub mod motion;

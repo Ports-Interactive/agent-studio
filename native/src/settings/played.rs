@@ -1,9 +1,9 @@
 //! The window's own settings as a test or a picture plays them, with no app behind the window.
 use super::{
-    appearance::Installed,
     own::{Answer, Behavior, Own, StandIn},
 };
 use crate::{
+    look::installed::Installed,
     updates::{Channel, Phase, Status},
     window,
 };

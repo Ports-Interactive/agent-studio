@@ -7,11 +7,13 @@ use crate::{
     inline::{Inline, Piece, collapsed},
     motion::{in_pulse, in_tint, shown as shown_now, tinted},
     names::Name,
-    notes::note,
+    notes::{Noted, note, noted},
     page::{
-        Inside, Kinds, New, Placed, around, held, note_room, pass_over, place, stirred, within,
+        Inside, Kinds, New, Placed, around, held, note_room, pass_over, place, stands_in, stirred,
+        within,
     },
     paint,
+    press::{By, Hooks, Press, Pressed, comes_into_view, hear, role_of, toggled},
     select::{Among, Sign, States},
     touch::{BY_POINTER, Touch, follow, touch, touches},
 };
@@ -95,6 +97,15 @@ pub struct El {
     touch: Option<Touch>,
     scrolls: bool,
     still: Vec<AnyElement>,
+    press: Option<Pressed>,
+    /// What it is called, and what shows while the pointer rests on it.
+    says: Option<SharedString>,
+    title: Option<SharedString>,
+    /// Whether Tab comes to it, where that is said.
+    tab: Option<isize>,
+    /// Its press is the pointer's alone.
+    points: bool,
+    beneath: Vec<AnyElement>,
 }
 
 /// The sign `tag.class.class` writes.
@@ -157,6 +168,12 @@ impl El {
             touch: None,
             scrolls: false,
             still: Vec::new(),
+            press: None,
+            says: None,
+            title: None,
+            tab: None,
+            points: false,
+            beneath: Vec::new(),
         }
     }
 
@@ -218,6 +235,94 @@ impl El {
         self.attr_if(disabled, "disabled")
     }
 
+    /// Does `press` as the pointer, Enter or Space, or assistive technology presses it: it is a button
+    /// that Tab comes to, unless its role says otherwise.
+    pub fn press(mut self, press: impl Fn(&Press, &mut Window, &mut App) + 'static) -> Self {
+        self.interactivity();
+        self.press = Some(Rc::new(press));
+        self
+    }
+
+    /// As `press`, where there may be nothing to do.
+    pub fn press_if(
+        self,
+        press: Option<impl Fn(&Press, &mut Window, &mut App) + 'static>,
+    ) -> Self {
+        match press {
+            Some(press) => self.press(press),
+            None => self,
+        }
+    }
+
+    /// Does `press` as the pointer presses it, and is no button for the keyboard: what is in it is, as
+    /// the box of a switch is for its words.
+    pub fn pointed(
+        mut self,
+        press: Option<impl Fn(&Press, &mut Window, &mut App) + 'static>,
+    ) -> Self {
+        let Some(press) = press else {
+            return self;
+        };
+        self.points = true;
+        self.press(press)
+    }
+
+    /// Whether it is on, for assistive technology alone.
+    pub fn aria(self, on: bool) -> Self {
+        self.aria_toggled(toggled(on))
+    }
+
+    /// What it is for assistive technology, by the name a page's `role` has for it.
+    pub fn role(self, role: &str) -> Self {
+        let mut own = self.attr("role", role);
+        let _ = By(own.interactivity()).role(role_of(role));
+        own
+    }
+
+    /// What it is called, where that is not the text in it.
+    pub fn says(mut self, says: impl Into<SharedString>) -> Self {
+        self.says = Some(says.into());
+        self
+    }
+
+    /// What shows while the pointer rests on it, which is what it is called if nothing else is.
+    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
+        self.interactivity();
+        self.title = Some(title.into());
+        self
+    }
+
+    /// Whether it is on, as a button that stays pressed says.
+    pub fn pressed(self, on: bool) -> Self {
+        let told = if on { "true" } else { "false" };
+        self.attr("aria-pressed", told).aria_toggled(toggled(on))
+    }
+
+    /// Whether it is the chosen one of several.
+    pub fn selected(self, on: bool) -> Self {
+        let told = if on { "true" } else { "false" };
+        self.attr("aria-selected", told).aria_selected(on)
+    }
+
+    /// Whether it is checked, as an entry of a menu or a switch says.
+    pub fn ticked(self, on: bool) -> Self {
+        let told = if on { "true" } else { "false" };
+        self.attr("aria-checked", told).aria_toggled(toggled(on))
+    }
+
+    /// Whether what it opens is open.
+    pub fn expanded(self, open: bool) -> Self {
+        let told = if open { "true" } else { "false" };
+        self.attr("aria-expanded", told).aria_expanded(open)
+    }
+
+    /// Whether Tab comes to it by itself, or it takes the keyboard only as the app gives it.
+    pub fn tab(mut self, comes: bool) -> Self {
+        self.tab = Some(if comes { 0 } else { -1 });
+        self.interactivity();
+        self
+    }
+
     /// What it is known by from frame to frame, where its place among its siblings may change.
     pub fn key(mut self, key: impl Into<ElementId>) -> Self {
         self.key = Some(key.into());
@@ -255,6 +360,13 @@ impl El {
     /// Something over what is in it that is not scrolled with that.
     pub fn still(mut self, element: impl IntoElement) -> Self {
         self.still.push(element.into_any_element());
+        self
+    }
+
+    /// Something under what is in it that is not scrolled with that, as what hears the wheel is: what is
+    /// in it hears that first.
+    pub fn beneath(mut self, element: impl IntoElement) -> Self {
+        self.beneath.push(element.into_any_element());
         self
     }
 
@@ -317,11 +429,20 @@ impl El {
             hash.finish()
         });
         let usable = !self.states.has(States::DISABLED);
-        let focus = self.focus.as_ref();
+        let answers = self.press.is_some() && !self.points || self.tab.is_some();
+        let mut focus = self.focus.clone();
         let mut own = None;
         let mut touched = |path, asks: crate::css::Asks, window: &mut Window, cx: &mut App| {
-            own = (asks.states & BY_POINTER != 0).then(|| touch(path, window));
-            touches(own.as_ref(), asks, focus, usable, window, cx)
+            let within = asks.states & States::FOCUS_WITHIN.0 != 0;
+            let known = asks.states & BY_POINTER != 0 || answers || within || self.points;
+            own = known.then(|| touch(path, window));
+            if let Some(own) = own.as_ref().filter(|_| answers || within)
+                && focus.is_none()
+            {
+                focus = Some(own.focus(cx));
+            }
+            let pointed = own.as_ref().filter(|_| asks.states & BY_POINTER != 0);
+            touches(pointed, asks, focus.as_ref(), usable, window, cx)
         };
         let holds = |asked: u128, sheet: &Sheet| held(asked, sheet, self);
         let hinted = self.drawing.as_ref().map(|drawing| drawing.hinted.clone());
@@ -340,8 +461,88 @@ impl El {
             cx,
         );
         self.placed = Some(placed.clone());
+        self.answer(own.as_ref(), focus, usable, window);
         self.touch = own;
+        if self.note.is_none() {
+            self.note = noted(|| Noted {
+                path: placed.path,
+                around: placed.around(),
+                sign: self.sign.to_string(),
+                text: self.words(false).trim().to_owned(),
+                says: self.says.clone().or(self.title.clone()),
+                bounds: None,
+            });
+        }
         placed
+    }
+
+    /// Has it answer a press and the keyboard, and say what it is, as it was told to.
+    fn answer(
+        &mut self,
+        touch: Option<&Touch>,
+        focus: Option<FocusHandle>,
+        usable: bool,
+        window: &Window,
+    ) {
+        let given = self.focus.is_some();
+        let path = self.placed.as_ref().map_or(0, |placed| placed.path);
+        let press = self.press.take();
+        let presses = press.is_some() && !self.points;
+        if let (Some(focus), false) = (&focus, given) {
+            // One that only asks whether what is in it has the keyboard is no stop of Tab's.
+            let comes = usable && (presses && self.tab != Some(-1) || self.tab == Some(0));
+            let focus = focus.clone().tab_stop(comes).tab_index(0);
+            let _ = By(self.interactivity()).track_focus(&focus);
+        }
+        self.focus = focus;
+        let says = self.says.clone().or(self.title.clone());
+        let says = says.or_else(|| {
+            let asked = presses && window.is_a11y_active();
+            asked.then(|| self.words(true).trim().to_owned().into())
+        });
+        if let Some(own) = &mut self.interactivity {
+            if presses && own.a11y_role().is_none() {
+                let _ = By(own).role(gpui_kit::accesskit::Role::Button);
+            }
+            if presses && !usable {
+                let _ = By(own).aria_disabled(true);
+            }
+            if let Some(says) = says {
+                let _ = By(own).aria_label(says);
+            }
+            if let (Some(press), Some(touch), true) = (press, touch, usable) {
+                hear(own, touch, path, press);
+            }
+            if let Some(title) = self.title.take() {
+                let _ = By(own).tooltip(move |window, cx| {
+                    let hooks = *cx.global::<Hooks>();
+                    (hooks.title)(title.clone(), window, cx)
+                });
+            }
+        } else if let Some(says) = self.says.take() {
+            let _ = By(self.interactivity()).aria_label(says);
+        }
+    }
+
+    /// The text in it, with that of the elements in it or without.
+    fn words(&self, all: bool) -> String {
+        let mut words = String::new();
+        for child in &self.children {
+            match child {
+                Child::Text(text) => words.push_str(text),
+                Child::El(el) if all && el.drawing.is_none() => {
+                    if !words.is_empty() && !words.ends_with(' ') {
+                        words.push(' ');
+                    }
+                    match &el.says {
+                        Some(says) => words.push_str(says),
+                        None => words.push_str(&el.words(true)),
+                    }
+                }
+                _ => {}
+            }
+        }
+        words
     }
 
     /// How many children it has of each tag, for `:nth-child()` and its kin.
@@ -359,6 +560,13 @@ impl El {
             }
         }
         kinds
+    }
+}
+
+/// Its sign, with the text in it.
+impl std::fmt::Display for El {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.sign, self.words(true))
     }
 }
 
@@ -422,6 +630,8 @@ struct Kid {
     order: i32,
     /// What lies further up is drawn later.
     above: i32,
+    /// The how manieth of its siblings it is, for what the window draws by itself.
+    at: u32,
 }
 
 impl Kid {
@@ -431,6 +641,7 @@ impl Kid {
             element,
             order: 0,
             above: 0,
+            at: 0,
         }
     }
 
@@ -442,6 +653,7 @@ impl Kid {
             element,
             order: computed.order,
             above: computed.above * 2 + i32::from(over),
+            at: 0,
         }
     }
 }
@@ -579,8 +791,11 @@ impl Sorting<'_> {
             }
             Child::Any(element) => {
                 self.end_line();
-                pass_over();
-                self.kids.push(Kid::plain(element));
+                let at = pass_over();
+                self.kids.push(Kid {
+                    at,
+                    ..Kid::plain(element)
+                });
             }
             Child::El(mut el) => {
                 let placed = el.place(window, cx);
@@ -722,8 +937,10 @@ impl Element for El {
 
     fn id(&self) -> Option<ElementId> {
         self.interactivity.as_ref()?;
+        // One that no other lays out, as the outermost of a view, is the only one of that.
         let path = self.placed.as_ref().map(|placed| placed.path);
-        self.key.clone().or(path.map(ElementId::Integer))
+        let own = self.key.clone().or(path.map(ElementId::Integer));
+        Some(own.unwrap_or(ElementId::Name("root".into())))
     }
 
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
@@ -796,6 +1013,11 @@ impl Element for El {
             above: i32::MAX,
             ..Kid::plain(element)
         }));
+        kids.extend(self.beneath.drain(..).map(|element| Kid {
+            still: true,
+            above: i32::MIN,
+            ..Kid::plain(element)
+        }));
         let mut drawn: SmallVec<[u16; 8]> = (0..kids.len() as u16).collect();
         if kids.iter().any(|kid| kid.above != 0) {
             drawn.sort_by_key(|at| kids[*at as usize].above);
@@ -854,8 +1076,11 @@ impl Element for El {
                 let ids: SmallVec<[LayoutId; 8]> = in_tint(tint, || {
                     within(&placed, laid.kinds.clone(), || {
                         let kids = kids.iter_mut();
-                        kids.map(|kid| kid.element.request_layout(window, cx))
-                            .collect()
+                        kids.map(|kid| {
+                            stands_in(kid.at);
+                            kid.element.request_layout(window, cx)
+                        })
+                        .collect()
                     })
                 });
                 laid.ids = ids.clone();
@@ -906,7 +1131,17 @@ impl Element for El {
         if let Some(lies) = &self.lies {
             lies(bounds, window, cx);
         }
-        let touch = (self.touch.is_some() && computed.letters.touchable)
+        if let Some(touch) = &self.touch {
+            touch.lies.set(bounds);
+        }
+        if let (Some(key), Some(hooks)) = (&self.key, cx.try_global::<Hooks>().copied()) {
+            let focus = self.focus.as_ref();
+            let shown = focus.is_some_and(|focus| focus.is_focused(window))
+                && window.last_press_was_keyboard();
+            (hooks.lies)(key, bounds, shown, cx);
+        }
+        let pointed = placed.asks.states & BY_POINTER != 0 && computed.letters.touchable;
+        let touch = (self.touch.is_some() && pointed)
             .then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
         let mask = clip(&computed, bounds, window.scale_factor());
         // How far what is in it reaches, but for what stands still over it.
@@ -935,6 +1170,7 @@ impl Element for El {
                     within(&placed, laid.kinds.clone(), || {
                         for at in &laid.drawn {
                             let kid = &mut laid.kids[*at as usize];
+                            stands_in(kid.at);
                             let offset = if kid.still {
                                 by
                             } else {
@@ -990,6 +1226,9 @@ impl Element for El {
         }
         if let (Some(touch), Some(hitbox)) = (&self.touch, &lies.touch) {
             follow(touch, hitbox, window, cx);
+        }
+        if let Some(focus) = &self.focus {
+            comes_into_view(focus, lies.bounds, window, cx);
         }
         let bounds = lies.bounds;
         let mask = clip(&computed, bounds, window.scale_factor());

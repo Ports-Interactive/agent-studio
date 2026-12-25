@@ -1,0 +1,154 @@
+//! What a press of an element does, whether the pointer, a key or assistive technology made it, what
+//! the element is called there, and what the app it stands in does for it.
+use crate::touch::Touch;
+use gpui_kit::{
+    AnyView, App, Bounds, ClickEvent, ElementId, FocusHandle, Global, InteractiveElement,
+    Interactivity, Pixels, SharedString, StatefulInteractiveElement, Window,
+    accesskit::{Role, Toggled},
+};
+use std::rc::Rc;
+
+/// A press of an element.
+pub struct Press<'a> {
+    /// Where the element lies, which a menu opens at.
+    pub bounds: Bounds<Pixels>,
+    /// The same for the same element with every frame.
+    pub path: u64,
+    pub focus: FocusHandle,
+    pub event: &'a ClickEvent,
+}
+
+impl Press<'_> {
+    /// Whether a key or assistive technology pressed it, rather than the pointer.
+    pub fn by_keys(&self) -> bool {
+        matches!(self.event, ClickEvent::Keyboard(_))
+    }
+}
+
+pub(crate) type Pressed = Rc<dyn Fn(&Press, &mut Window, &mut App)>;
+
+/// What the app does for the elements it draws.
+#[derive(Clone, Copy)]
+pub struct Hooks {
+    /// What shows while the pointer rests on an element with a `title`.
+    pub title: fn(SharedString, &mut Window, &mut App) -> AnyView,
+    /// Something at these bounds took the keyboard, of which only so much as the second ones shows.
+    pub into_view: fn(Bounds<Pixels>, Bounds<Pixels>, &mut App),
+    /// An element of this name lies here, with the keyboard's focus shown on it or not.
+    pub lies: fn(&ElementId, Bounds<Pixels>, bool, &mut App),
+}
+
+impl Global for Hooks {}
+
+/// An element's own way to answer, as the methods of GPUI's elements change it.
+pub(crate) struct By<'a>(pub &'a mut Interactivity);
+
+impl InteractiveElement for By<'_> {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.0
+    }
+}
+
+impl StatefulInteractiveElement for By<'_> {}
+
+/// What assistive technology takes a page's `role` for.
+pub(crate) fn role_of(role: &str) -> Role {
+    match role {
+        "alert" => Role::Alert,
+        "article" => Role::Article,
+        "button" => Role::Button,
+        "checkbox" => Role::CheckBox,
+        "dialog" => Role::Dialog,
+        "group" => Role::Group,
+        "img" => Role::Image,
+        "link" => Role::Link,
+        "list" => Role::List,
+        "listbox" => Role::ListBox,
+        "listitem" => Role::ListItem,
+        "log" => Role::Log,
+        "main" => Role::Main,
+        "menu" => Role::Menu,
+        "menuitem" => Role::MenuItem,
+        "menuitemcheckbox" => Role::MenuItemCheckBox,
+        "menuitemradio" => Role::MenuItemRadio,
+        "meter" => Role::Meter,
+        "navigation" => Role::Navigation,
+        "option" => Role::ListBoxOption,
+        "progressbar" => Role::ProgressIndicator,
+        "radio" => Role::RadioButton,
+        "radiogroup" => Role::RadioGroup,
+        "region" => Role::Region,
+        "search" => Role::Search,
+        "separator" => Role::Splitter,
+        "slider" => Role::Slider,
+        "status" => Role::Status,
+        "tab" => Role::Tab,
+        "tablist" => Role::TabList,
+        "tabpanel" => Role::TabPanel,
+        "tooltip" => Role::Tooltip,
+        "tree" => Role::Tree,
+        "treeitem" => Role::TreeItem,
+        _ => Role::GenericContainer,
+    }
+}
+
+/// `on` as assistive technology is told that something is chosen or pressed.
+pub(crate) fn toggled(on: bool) -> Toggled {
+    match on {
+        true => Toggled::True,
+        false => Toggled::False,
+    }
+}
+
+/// Has a press of `touch`'s element do `pressed`.
+pub(crate) fn hear(own: &mut Interactivity, touch: &Touch, path: u64, pressed: Pressed) {
+    let touch = touch.clone();
+    own.on_click(move |event, window, cx| {
+        let press = Press {
+            bounds: touch.lies.get(),
+            path,
+            focus: touch.focus(cx),
+            event,
+        };
+        pressed(&press, window, cx);
+    });
+}
+
+/// The element that last came into view by itself, until it lets the keyboard go.
+#[derive(Default)]
+struct Came(Option<FocusHandle>);
+
+impl Global for Came {}
+
+/// `focus` takes the keyboard next without coming into view for it: its reader has the pointer on what
+/// shows, which stays under it.
+pub fn stays_out_of_view(focus: &FocusHandle, cx: &mut App) {
+    cx.set_global(Came(Some(focus.clone())));
+}
+
+/// What takes the keyboard out of sight comes into view, once, as in a browser.
+pub(crate) fn comes_into_view(
+    focus: &FocusHandle,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let came = cx.default_global::<Came>().0.as_ref() == Some(focus);
+    if !focus.is_focused(window) {
+        if came {
+            cx.set_global(Came(None));
+        }
+        return;
+    }
+    if came || !(window.last_input_was_keyboard() || window.is_a11y_active()) {
+        return;
+    }
+    cx.set_global(Came(Some(focus.clone())));
+    let seen = window.sight();
+    if seen.contains(&bounds.origin) && seen.contains(&bounds.bottom_right()) {
+        return;
+    }
+    if let Some(hooks) = cx.try_global::<Hooks>().copied() {
+        window.defer(cx, move |_, cx| (hooks.into_view)(bounds, seen, cx));
+    }
+}

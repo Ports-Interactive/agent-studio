@@ -154,7 +154,7 @@ impl Shown {
             Place::NewChat | Place::Chat(_) | Place::Workflow(_) => return None,
             Place::Connections => connections::page(window, cx),
             Place::Settings => settings::page(window, cx),
-            Place::Costs => usage::cost_report(window, cx),
+            Place::Usage => usage::cost_report(window, cx),
             Place::Screen { environment, id } => {
                 screens::page(environment.clone(), id.clone(), window, cx)
             }
@@ -184,7 +184,7 @@ impl Shown {
                 .unwrap_or_default(),
             Place::Connections => "Connections".into(),
             Place::Settings => "Settings".into(),
-            Place::Costs => "Cost report".into(),
+            Place::Usage => "Cost report".into(),
             Place::Workflow(id) => workflows::name(id, cx),
             Place::Screen { id, .. } => screens::title(id, cx),
         }

@@ -3,7 +3,6 @@
 //! what the workspace holds. Each card is a view of its own, which draws itself again alone.
 mod about;
 mod app_updates;
-mod appearance;
 mod auto_compact;
 mod background;
 mod changelog;
@@ -23,7 +22,6 @@ mod workspace_data;
 mod worktrees;
 
 pub use app_updates::AppUpdates;
-pub use appearance::appearance_sample;
 pub use auto_compact::{AutoCompactPicker, auto_compact_picker};
 pub use own::own_window;
 pub use parts::looks_again;
@@ -49,12 +47,10 @@ pub struct Settings {
 
 /// The card the private workspaces of a relay come before.
 const DATA: &str = "workspace-data";
-const APPEARANCE: &str = "appearance";
 
 /// The page, as the window goes to it.
 pub fn page(window: &mut Window, cx: &mut App) -> AnyView {
     let cards: Vec<(&'static str, AnyView)> = vec![
-        (APPEARANCE, appearance::Appearance::new(window, cx).into()),
         (
             "notifications",
             notifications::Notifications::new(window, cx).into(),
@@ -128,11 +124,7 @@ impl Render for Settings {
             {
                 cards.push(slides("administration", card));
             }
-            cards.push(match *name {
-                // Its sample stays in sight, wherever the rest is: its own parts slide.
-                APPEARANCE => measured(*name, card.clone()).into_any_element(),
-                name => slides(name, card.clone()),
-            });
+            cards.push(slides(name, card.clone()));
         }
         let content = div()
             .flex()

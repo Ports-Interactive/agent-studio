@@ -54,7 +54,7 @@ pub use device::Device;
 pub use events::{Applied, Event, FileKind, file_kind};
 pub use link::{Link, Pairing};
 pub use message::*;
-pub use nav::{Came, Nav, Place};
+pub use nav::{Came, How, Nav, Place, Tab};
 pub use next::{Flow, Next, Picked, Scratch, Start, WentToNew};
 pub use places::folder_name;
 pub use replies::{Letter, Replies, ReplyTold, Sent, user_message};
@@ -68,6 +68,7 @@ pub use workspace::{Phase, Told, Workspace, new_id};
 use crate::{
     client::Client,
     format::Millis,
+    frame::Frame,
     workflows::{Flows, Parts},
 };
 use gpui_kit::{App, Entity, Global};
@@ -93,6 +94,8 @@ pub struct Model {
     pub sources: Entity<Sources>,
     pub clock: Entity<Clock>,
     pub device: Entity<Device>,
+    /// What stands where in the window.
+    pub frame: Entity<Frame>,
     /// The workflows and their runs.
     pub flows: Entity<Flows>,
 }
@@ -146,6 +149,7 @@ impl Model {
             clock: clock.clone(),
         };
         Self {
+            frame: Frame::new(&nav, &device, cx),
             flows: Flows::new(flows, cx),
             background: Background::new(&client, &workspace, &accounts, &clock, cx),
             rounds: Rounds::new(looked_after, cx),

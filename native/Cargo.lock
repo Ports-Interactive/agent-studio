@@ -244,6 +244,7 @@ name = "agent-studio-native"
 version = "2.0.1"
 dependencies = [
  "agent-studio-core",
+ "agent-studio-markup",
  "anyhow",
  "base64 0.22.1",
  "chrono",
@@ -277,6 +278,7 @@ dependencies = [
  "regress",
  "reqwest",
  "rodio",
+ "rustc-hash 2.1.5",
  "semver",
  "serde",
  "serde_json",

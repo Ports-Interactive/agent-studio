@@ -172,7 +172,7 @@ impl Pages {
         match part {
             "connections" => self.scrolls(part, Place::Connections, cx).await,
             "settings" => self.scrolls(part, Place::Settings, cx).await,
-            "costs" => self.scrolls(part, Place::Costs, cx).await,
+            "costs" => self.scrolls(part, Place::Usage, cx).await,
             "long-chat" => self.scrolls(part, Place::Chat(self.long()?), cx).await,
             "time" => {
                 let chat = self.long()?;
@@ -184,7 +184,7 @@ impl Pages {
             "context" => self.over(part, |_, cx| context::open(cx), cx).await,
             "folders" => self.over(part, folders, cx).await,
             "swaps" => {
-                let pages = [Place::Connections, Place::Settings, Place::Costs];
+                let pages = [Place::Connections, Place::Settings, Place::Usage];
                 self.swaps(part, pages.to_vec(), cx).await
             }
             "swap-chats" => {

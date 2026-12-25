@@ -851,7 +851,7 @@ fn another_look_reaches_the_open_pages(cx: &mut TestAppContext) {
     let page = browsing.of("visual 0");
     page.load(cx);
     assert!(page.heard("look").is_empty());
-    cx.update(|_, cx| look::change(cx, false, |settings| settings.sizes.chat = 18.));
+    cx.update(|_, cx| look::set("chatText", 16, cx));
     settle(cx);
     let looks = page.heard("look");
     assert_eq!(looks.len(), 1);

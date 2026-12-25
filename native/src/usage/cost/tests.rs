@@ -161,7 +161,7 @@ fn what_is_chosen_is_what_everything_tells(cx: &mut TestAppContext) {
         format::set_locale("en-US");
         Model::stage(workspace(), now(), cx);
         let nav = cx.model().nav.clone();
-        nav.update(cx, |nav, cx| nav.go(Place::Costs, cx));
+        nav.update(cx, |nav, cx| nav.go(Place::Usage, cx));
     });
     let mut page = None;
     let shows = Rc::new(Cell::new(true));

@@ -87,7 +87,7 @@ const GEIST_MONO: Bundled = Bundled {
 };
 
 /// The fonts offered beside the app's own.
-pub const BUNDLED: [Bundled; 6] = [
+pub const BUNDLED: [Bundled; 9] = [
     Bundled {
         kept: "Inter Variable",
         name: "Inter",
@@ -138,6 +138,40 @@ pub const BUNDLED: [Bundled; 6] = [
         mono: true,
         files: files!["FiraCode.ttf"],
     },
+    // Those of the look drawn in pixels, which 1.x has not.
+    Bundled {
+        kept: "Saira",
+        name: "Saira",
+        family: "Saira",
+        mono: false,
+        files: files!["Saira.ttf", "Saira-Italic.ttf"],
+    },
+    Bundled {
+        kept: "Chakra Petch",
+        name: "Chakra Petch",
+        family: "Chakra Petch",
+        mono: false,
+        files: files![
+            "ChakraPetch-Regular.ttf",
+            "ChakraPetch-Italic.ttf",
+            "ChakraPetch-Medium.ttf",
+            "ChakraPetch-SemiBold.ttf",
+            "ChakraPetch-Bold.ttf",
+            "ChakraPetch-BoldItalic.ttf"
+        ],
+    },
+    Bundled {
+        kept: "Quantico",
+        name: "Quantico",
+        family: "Quantico",
+        mono: false,
+        files: files![
+            "Quantico-Regular.ttf",
+            "Quantico-Italic.ttf",
+            "Quantico-Bold.ttf",
+            "Quantico-BoldItalic.ttf"
+        ],
+    },
 ];
 
 /// What the wordmark and the agents' glyphs keep whatever the rest uses.
@@ -165,7 +199,8 @@ fn load(font: &Bundled, text: &TextSystem) {
 /// Loads the font whose family is `family` if the app brings it, for what is drawn in a font that was
 /// not chosen, such as its name in a picker.
 pub fn ready(family: &str, text: &TextSystem) {
-    if let Some(font) = BUNDLED.iter().find(|font| font.family == family) {
+    let own = [&GEIST, &GEIST_MONO].into_iter();
+    if let Some(font) = own.chain(&BUNDLED).find(|font| font.family == family) {
         load(font, text);
     }
 }
@@ -240,7 +275,7 @@ pub struct Face {
 
 /// Pair kerning, which browsers always ask for: Geist sets every pair of letters closer with it.
 /// Without it DirectWrite lays text out about 2% wider than Chromium.
-fn kerned(more: &[(&str, u32)]) -> FontFeatures {
+pub fn kerned(more: &[(&str, u32)]) -> FontFeatures {
     let mut features = vec![("kern".to_string(), 1)];
     features.extend(more.iter().map(|(name, value)| (name.to_string(), *value)));
     FontFeatures(Arc::new(features))

@@ -1,0 +1,93 @@
+//! What every part of the window is made of, as the design's page has it (docs/REVAMP.md): elements by
+//! their tag and classes, which the window's sheets (native/look) lay out and color, and the small
+//! controls all parts share (its kit.js). A part writes no color, size or space of its own.
+mod afloat;
+mod dialog;
+mod drawings;
+mod field;
+mod grip;
+#[allow(clippy::all)]
+mod icons;
+mod kept;
+mod marks;
+mod menu;
+mod over;
+mod pick;
+#[allow(clippy::all)]
+mod prints;
+mod rich;
+mod scroll;
+#[cfg(test)]
+mod tests;
+mod words;
+
+pub use afloat::{Placing, afloat};
+pub use agent_studio_markup::{
+    Child, El, Hooks, Name, Placed, Press, around, el, el_of, notes, standing, svg,
+};
+pub use dialog::{Dialog, Sure, cancel, dialog, go, open_dialog, shut_dialog, sure};
+pub use drawings::{icon, print};
+pub use field::{area, field, typed, typed_area};
+pub use grip::{Grip, grip};
+pub use kept::{kept, kept_but_for, sliding};
+pub use marks::{
+    Tone, css, danger, dot, figure, ib, meter, nums, opt, press_row, soft, switch, tabs, tone,
+};
+pub use menu::{Item, Menu, MenuAt, close_menu, item, menu, menu_here, open_menu};
+pub use over::{Over, Toast, over, tell, tell_with};
+pub use pick::{Choice, Pick, pick};
+pub use rich::{marked, rich, rich_marked};
+pub use scroll::{scrolled, scrolled_by, sideways};
+pub use words::{dollars, many, minus, time, tokens};
+
+use crate::{
+    look::{HasLook, Mode},
+    ui,
+};
+use gpui_kit::{App, Bounds, ElementId, Pixels, SharedString};
+
+/// The window's outermost element, whose attributes say how it is arranged: rules of the sheets go by
+/// those.
+pub fn page(cx: &App) -> El {
+    let own = cx.own();
+    let still = own.motion == crate::look::arranged::Motion::Off || cx.reduce_motion();
+    el("div.as")
+        .key("window")
+        .class_if(own.is_pixels(), "px")
+        .attr(
+            "data-base",
+            match cx.look().mode {
+                Mode::Dark => "dark",
+                Mode::Light => "light",
+            },
+        )
+        .attr("data-game", if own.is_pixels() { "1" } else { "0" })
+        .attr("data-lines", own.lines.word())
+        .attr("data-frame", own.frame.word())
+        .attr("data-density", own.density.word())
+        .attr("data-motion", if still { "off" } else { "calm" })
+        .attr("data-side", own.side.at.word())
+        .attr("data-panel", own.panel.at.word())
+}
+
+/// Whether the window is drawn in pixels.
+pub fn in_pixels() -> bool {
+    crate::look::vars::in_pixels()
+}
+
+/// Has every element answer as those of the window do: what shows under a resting pointer, what comes
+/// into view as the keyboard reaches it, and what tests and pictures find by its name.
+pub fn init(cx: &mut App) {
+    fn lies(id: &ElementId, bounds: Bounds<Pixels>, focused: bool, cx: &mut App) {
+        ui::measure(|| ui::name_of(id), bounds, cx);
+        if focused {
+            ui::measure(|| format!("focus on {}", ui::name_of(id)), bounds, cx);
+        }
+    }
+    cx.set_global(Hooks {
+        title: |text: SharedString, _, cx| ui::hint_view(text, cx),
+        into_view: ui::bring_into_view,
+        lies,
+    });
+    over::init(cx);
+}

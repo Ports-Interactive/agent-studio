@@ -47,6 +47,19 @@ pub struct Sign {
     pub attributes: SmallVec<[(Name, Name); 2]>,
 }
 
+impl std::fmt::Display for Sign {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.tag.map_or("div", Name::text))?;
+        for class in &self.classes {
+            write!(f, ".{}", class.text())?;
+        }
+        for (name, value) in &self.attributes {
+            write!(f, "[{}={}]", name.text(), value.text())?;
+        }
+        Ok(())
+    }
+}
+
 /// Where an element stands among its siblings.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct Among {

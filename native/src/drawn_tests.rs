@@ -152,7 +152,7 @@ fn scrolling_a_page_draws_none_of_its_parts(cx: &mut TestAppContext) {
     let pages = [
         (Place::Connections, "connections"),
         (Place::Settings, "settings"),
-        (Place::Costs, "costs"),
+        (Place::Usage, "costs"),
     ];
     for (page, holds) in pages {
         cx.update(|_, cx| {
@@ -205,7 +205,7 @@ fn a_chart_that_slid_is_picked_where_it_lies(cx: &mut TestAppContext) {
     let full = std::fs::read_to_string(full)
         .unwrap()
         .replace("$version", VERSION);
-    let (_, cx) = over(serde_json::from_str(&full).unwrap(), Place::Costs, cx);
+    let (_, cx) = over(serde_json::from_str(&full).unwrap(), Place::Usage, cx);
     frames(cx);
     let hours = |cx: &mut VisualTestContext| {
         cx.update(|window, _| window.debug_bounds().get("week").copied())

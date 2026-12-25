@@ -28,7 +28,7 @@ impl Composer {
                 }
             }
             "usage" => usage::expand(cx),
-            "costs" => go(Place::Costs, cx),
+            "costs" => go(Place::Usage, cx),
             "connections" => go(Place::Connections, cx),
             "settings" => go(Place::Settings, cx),
             "screens" => sidebar::show_screens(cx),

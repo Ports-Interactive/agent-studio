@@ -1,0 +1,381 @@
+//! What stands where in the window (docs/REVAMP.md, The frame): the sidebar's box, the tabs above, the
+//! page on its sheet with the side panel beside it, and Customize at the end. This holds what is no
+//! part of the look (`look::Arranged`) and is no place (`Nav`): which list stands at the side, what
+//! each chat's side panel shows, and what lies over the page in a narrow window. `shell.rs` draws it.
+pub mod keys;
+mod tabs;
+mod window_keys;
+
+pub use tabs::TopTabs;
+pub use window_keys::window_keys;
+
+use crate::{
+    look::{
+        self, HasLook,
+        arranged::{Arranged, Edge, List, PanelAt, PanelOf, SideKind, Tab},
+    },
+    model::{Device, HasModel, How, Nav, Place},
+};
+use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Window};
+use std::collections::HashMap;
+
+/// Where the tabs that are open are kept from start to start.
+pub const TABS: &str = "agent-studio.tabs";
+/// How wide Customize is, and what the page keeps beside whatever stands at its sides.
+pub const STUDIO: f32 = 333.;
+const PAGE: f32 = 360.;
+/// How wide a side panel can be made, and the sidebar as it shows prints alone.
+pub const PANEL_LEAST: f32 = 230.;
+pub const RAIL: f32 = 52.;
+
+/// How large the window is, by which its parts stand beside one another or over one another.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fit {
+    pub wide: f32,
+    pub high: f32,
+}
+
+impl Fit {
+    pub fn of(window: &Window) -> Self {
+        let size = window.viewport_size();
+        Self {
+            wide: size.width.as_f32(),
+            high: size.height.as_f32(),
+        }
+    }
+
+    /// As wide as a phone: the list or the page, never both.
+    pub fn phone(self) -> bool {
+        self.wide < 640.
+    }
+
+    /// Too narrow for a side panel beside the page: it lies over that.
+    pub fn slim(self) -> bool {
+        self.wide < 900.
+    }
+}
+
+/// What stands in the side panel in place of one of its tabs, as a file or a sub-agent does until one
+/// goes back.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct At {
+    pub kind: &'static str,
+    pub id: SharedString,
+    /// It opened by itself, and gives way to the next that does.
+    pub itself: bool,
+}
+
+impl At {
+    pub fn new(kind: &'static str) -> Self {
+        Self::of(kind, SharedString::default())
+    }
+
+    pub fn of(kind: &'static str, id: impl Into<SharedString>) -> Self {
+        Self {
+            kind,
+            id: id.into(),
+            itself: false,
+        }
+    }
+
+    pub fn by_itself(mut self) -> Self {
+        self.itself = true;
+        self
+    }
+}
+
+/// What a chat's side panel shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Panel {
+    pub open: bool,
+    /// Its reader closed it: nothing opens it by itself then.
+    pub shut: bool,
+    pub tab: Tab,
+    pub at: Option<At>,
+}
+
+/// Which half of Customize shows, and what of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Edit {
+    /// The look rather than the behavior.
+    pub look: bool,
+    pub tab: SharedString,
+    pub part: SharedString,
+    /// The side panel stands beside it where there is room for one alone.
+    pub beside: bool,
+}
+
+#[derive(Default)]
+pub struct Frame {
+    list: Option<List>,
+    /// On a phone the page shows, rather than the list.
+    pub deep: bool,
+    /// The list lies over the page, where nothing stands at the side.
+    pub drawer: bool,
+    /// The side panel lies over the page, where it has no room beside it.
+    pub sheet: bool,
+    /// The open chat is given another name in its head.
+    pub naming: bool,
+    /// What each chat's side panel shows, or the one of all of them.
+    panels: HashMap<SharedString, Panel>,
+    pub edit: Option<Edit>,
+    /// A press chooses a part of the window to customize.
+    pub picking: bool,
+    /// Which page of Usage and of Settings shows.
+    pub usage: SharedString,
+    pub setting: SharedString,
+    /// Where the window was as it last went somewhere.
+    last: Option<Place>,
+}
+
+impl Frame {
+    pub fn new(nav: &Entity<Nav>, device: &Entity<Device>, cx: &mut App) -> Entity<Self> {
+        let frame = cx.new(|_| Self {
+            deep: true,
+            usage: "limits".into(),
+            setting: "accounts".into(),
+            ..Self::default()
+        });
+        let (own, kept) = (frame.downgrade(), device.downgrade());
+        cx.observe(nav, move |nav, cx| {
+            let tabs = nav.read(cx).write_tabs();
+            let _ = kept.update(cx, |device, cx| {
+                if device.get(TABS) != Some(&tabs) {
+                    device.set(TABS, Some(tabs), cx);
+                }
+            });
+            // Going somewhere puts away what lay over the page.
+            let _ = own.update(cx, |frame, cx| {
+                let place = nav.read(cx).place();
+                if frame.last.as_ref() != Some(place) {
+                    frame.last = Some(place.clone());
+                    frame.deep = true;
+                    frame.drawer = false;
+                    frame.sheet = false;
+                    frame.naming = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        frame
+    }
+
+    /// The list that stands at the side: the one chosen, else the first there is.
+    pub fn list(&self, own: &Arranged) -> List {
+        let first = own.lists.first().copied().unwrap_or(List::Chats);
+        self.list
+            .filter(|list| own.lists.contains(list))
+            .unwrap_or(first)
+    }
+
+    pub fn show_list(&mut self, list: List, cx: &mut Context<Self>) {
+        self.list = Some(list);
+        cx.notify();
+    }
+
+    fn key(chat: &str, cx: &App) -> SharedString {
+        match look::acts(cx).panel {
+            PanelOf::Each => chat.to_owned().into(),
+            PanelOf::All => SharedString::default(),
+        }
+    }
+
+    /// What the side panel of `chat` shows.
+    pub fn panel(&self, chat: &str, cx: &App) -> Panel {
+        let own = cx.own();
+        let known = self.panels.get(&Self::key(chat, cx)).cloned();
+        let mut panel = known.unwrap_or(Panel {
+            open: own.panel.open,
+            shut: false,
+            tab: Tab::Work,
+            at: None,
+        });
+        if !own.tabs.contains(&panel.tab)
+            && let Some(first) = own.tabs.first()
+        {
+            panel.tab = *first;
+        }
+        panel
+    }
+
+    pub fn change_panel(
+        &mut self,
+        chat: &str,
+        change: impl FnOnce(&mut Panel),
+        cx: &mut Context<Self>,
+    ) {
+        let mut panel = self.panel(chat, cx);
+        change(&mut panel);
+        self.panels.insert(Self::key(chat, cx), panel);
+        cx.notify();
+    }
+
+    /// Whether the side panel has room, or was asked for, beside Customize.
+    pub fn panel_fits(&self, fit: Fit) -> bool {
+        self.edit.as_ref().is_none_or(|edit| {
+            fit.wide > 1480. || edit.beside || edit.look && edit.tab == "parts" && edit.part == "panel"
+        })
+    }
+
+    /// Whether the side panel of `chat` shows.
+    pub fn shows_panel(&self, chat: &str, fit: Fit, cx: &App) -> bool {
+        match fit.slim() {
+            true => self.sheet,
+            false => self.panel(chat, cx).open && self.panel_fits(fit),
+        }
+    }
+}
+
+/// How the window is divided.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lay {
+    /// How wide what stands at the side is.
+    pub side: f32,
+    /// How wide what stands at the right is while it does: the side panel, a page or a file in it, the
+    /// settings of a step. All of it has the one width its reader gave it, as long as the page has room
+    /// beside it.
+    pub right: f32,
+    pub most_right: f32,
+    /// How wide the page is, with the panel beside it and without.
+    pub beside: f32,
+    pub page: f32,
+}
+
+pub fn lay(window: &Window, cx: &App) -> Lay {
+    let (fit, own) = (Fit::of(window), cx.own());
+    let frame = cx.model().frame.read(cx);
+    let side = match own.side.kind {
+        _ if fit.phone() => 0.,
+        SideKind::Hidden => 0.,
+        SideKind::Rail => RAIL,
+        SideKind::List => own.side.width.min(most_side(fit)),
+    };
+    let studio = match frame.edit.is_some() && !fit.slim() {
+        true => STUDIO,
+        false => 0.,
+    };
+    let most_right = (fit.wide - side - studio - PAGE).max(PANEL_LEAST);
+    let right = own.panel.width.clamp(PANEL_LEAST, most_right).round();
+    let inset = !fit.phone() && own.frame == look::arranged::Frame::Inset;
+    let around = match (inset, side > 0.) {
+        (false, _) => 0.,
+        (true, true) => 7.,
+        (true, false) => 14.,
+    };
+    let page = fit.wide - side - studio - around;
+    let below = own.panel.at == PanelAt::Bottom;
+    Lay {
+        side,
+        right,
+        most_right,
+        beside: if below { page } else { page - right },
+        page,
+    }
+}
+
+/// How wide the sidebar can be made.
+pub fn most_side(fit: Fit) -> f32 {
+    (fit.wide * 0.5).min(560.)
+}
+
+/// How wide the page is that shows now.
+pub fn page_wide(window: &Window, cx: &App) -> f32 {
+    let lay = lay(window, cx);
+    let model = cx.model();
+    let chat = model.nav.read(cx).chat().cloned();
+    let fit = Fit::of(window);
+    let with_panel = chat.is_some_and(|chat| {
+        !fit.slim() && model.frame.read(cx).shows_panel(&chat, fit, cx)
+    });
+    if with_panel { lay.beside } else { lay.page }
+}
+
+/// Whether the tabs stand above the page.
+pub fn tabbed(window: &Window, cx: &App) -> bool {
+    cx.own().top.tabs && !Fit::of(window).phone()
+}
+
+/// Whether the sidebar stands at the right.
+pub fn at_right(cx: &App) -> bool {
+    cx.own().side.at == Edge::Right
+}
+
+/// Opens the side panel of the chat that shows on one of its tabs, or on something inside that.
+pub fn show_in_panel(tab: Tab, at: Option<At>, cx: &mut App) {
+    let model = cx.model().clone();
+    let place = model.nav.read(cx).behind().clone();
+    let Place::Chat(chat) = place.clone() else {
+        return;
+    };
+    model.nav.update(cx, |nav, cx| nav.go(place, cx));
+    model.frame.update(cx, |frame, cx| {
+        frame.change_panel(
+            &chat,
+            |panel| {
+                *panel = Panel {
+                    open: true,
+                    shut: false,
+                    tab,
+                    at,
+                };
+            },
+            cx,
+        );
+        frame.sheet = true;
+        if let Some(edit) = &mut frame.edit {
+            edit.beside = true;
+        }
+    });
+}
+
+/// Opens or closes the side panel of the chat that shows.
+pub fn toggle_panel(window: &Window, cx: &mut App) {
+    let model = cx.model().clone();
+    let Some(chat) = model.nav.read(cx).chat().cloned() else {
+        return;
+    };
+    let fit = Fit::of(window);
+    model.frame.update(cx, |frame, cx| {
+        if fit.slim() {
+            frame.sheet = !frame.sheet;
+            return cx.notify();
+        }
+        let on = frame.shows_panel(&chat, fit, cx);
+        frame.change_panel(
+            &chat,
+            |panel| {
+                panel.open = !on;
+                panel.shut = on;
+            },
+            cx,
+        );
+        if let Some(edit) = &mut frame.edit {
+            edit.beside = !on;
+        }
+    });
+}
+
+/// Goes to a page of Usage: `limits`, `costs`, `time` or `computer`.
+pub fn go_usage(page: &'static str, cx: &mut App) {
+    let model = cx.model().clone();
+    model.frame.update(cx, |frame, _| frame.usage = page.into());
+    model.nav.update(cx, |nav, cx| nav.go(Place::Usage, cx));
+}
+
+/// Goes to a page of Settings by its name.
+pub fn go_setting(page: impl Into<SharedString>, cx: &mut App) {
+    let model = cx.model().clone();
+    model.frame.update(cx, |frame, _| frame.setting = page.into());
+    model.nav.update(cx, |nav, cx| nav.go(Place::Settings, cx));
+}
+
+/// Goes to `place` from a list: in a tab of its own where one asks for that.
+pub fn go(place: Place, apart: bool, cx: &mut App) {
+    let nav = cx.model().nav.clone();
+    let how = How {
+        apart,
+        ..How::default()
+    };
+    nav.update(cx, |nav, cx| nav.go_as(place, how, cx));
+}

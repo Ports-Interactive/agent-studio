@@ -47,7 +47,7 @@ fn a_message_travels_to_its_reader_whose_envelope_waits_until_it_is_read(cx: &mu
 #[gpui_kit::test]
 fn nothing_travels_while_the_sidebar_stands_still(cx: &mut TestAppContext) {
     let (_, cx) = three(cx);
-    cx.update(|_, cx| look::change(cx, false, |look| look.sidebar_motion = false));
+    cx.update(|_, cx| look::set("row.wire", false, cx));
     messages(true, cx);
     pass(40, cx);
     assert!(!has("wire", cx));

@@ -83,6 +83,7 @@ pub use dialog::{
     Dialog, Modal, Width, dialog, dialog_actions, dialog_error, dialog_room, dialog_text,
     others_open,
 };
+pub(crate) use dialog::{Standing, stands_with};
 pub use disclosure::{Disclosure, Heading, disclosure};
 pub use divider::{Divider, PanelEdge, PanelWidth, divider};
 pub use edited::{TakesText, drop_text, told_disabled};
@@ -90,6 +91,7 @@ pub use fade::{Faded, faded};
 pub use field::{
     Field, TextArea, editing, editing_cut, field, field_box, glowing, hanging, text_area, typing,
 };
+pub(crate) use field::colors as editor_colors;
 pub use field_menu::opens as field_menu;
 pub use fit::{FitGrid, fit_grid};
 pub use flow::{Flow, flow};
@@ -97,7 +99,7 @@ pub use foot_button::{FootButton, Tones, foot_button};
 pub use growing_area::{GrowingArea, growing_area};
 pub use hairline::hairline;
 pub use held::{Held, part};
-pub use hint::Hinted;
+pub use hint::{Hinted, hint_view};
 pub use icon::{Icon, folder_icon, icon};
 pub use inline::{icon_baseline, in_line};
 pub use isolated::isolated;
@@ -128,9 +130,10 @@ pub use report::{
 pub(crate) use ring::outline_length;
 pub use ring::{Ringed, ringed, shows_focus, stays_out_of_view};
 pub use rows::{Rows, rows};
+pub(crate) use scroll::{bring_into_view, of_text as scrolls_text};
 pub use scroll::{
-    ScrollArea, ScrollBox, ScrollColumn, ScrollList, bar_room, scroll_area, scroll_box,
-    scroll_column, scroll_list, show_within,
+    ScrollArea, ScrollBox, ScrollColumn, ScrollList, Scrolls, bar_room, scroll_area, scroll_box,
+    scroll_column, scroll_list, scrolls, show_within,
 };
 pub use segmented::{RadioEnd, Segment, Segmented, radio_ends, segmented};
 pub use sheet::{Sheet, SheetAt, sheet};
@@ -334,4 +337,5 @@ pub fn init(cx: &mut App) {
     scroll::pan::init(cx);
     field_menu::init(cx);
     picker::bind_keys(cx);
+    crate::kit::init(cx);
 }

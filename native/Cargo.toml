@@ -50,6 +50,9 @@ embed-resource = "3"
 
 [dependencies]
 agent-studio-core = { path = "../src-tauri/core" }
+# Elements laid out and colored by the window's stylesheets (native/look).
+agent-studio-markup = { path = "markup" }
+rustc-hash = "2"
 # GPUI and the unstyled controls Agent Studio's own are built on. GPUI Kit pins the GPUI it was
 # made for and moves to another only in a minor release.
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "x11"] }

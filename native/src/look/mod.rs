@@ -1,42 +1,62 @@
-//! How the window looks (docs/DESIGN-SYSTEM.md): the design tokens of 1.x's stylesheet, the themes
-//! and the choices of Settings → Appearance written over them, and the fonts. Every element draws
-//! with the tokens `cx.look()` answers, never with a color or a size of its own, so all of them
-//! follow another theme at once.
+//! How the window looks and what it does: one arrangement of both (`arranged.rs`), the design's own but
+//! for what the reader changed, which they can take back. The stylesheets of the window go by it
+//! (`vars.rs`), and so do the tokens of 1.x's stylesheet, which `cx.look()` answers to what draws with
+//! those: neither has a color or a size of its own, so all of it follows at once.
 pub mod appearance;
+pub mod arranged;
 pub mod colors;
 #[cfg(test)]
 mod differential_tests;
 pub mod fonts;
+pub mod installed;
 pub mod sheet;
 pub mod themes;
 mod tokens;
+pub mod vars;
 
+pub use arranged::Arranged;
 pub use sheet::Mode;
 pub use tokens::{Curve, Tokens, mix, parsed};
 
-use crate::motion::{EASE, eased};
-use appearance::{Appearance, Preference};
+use appearance::{Appearance, Preference, ZOOM_STEPS};
 use gpui_kit::{App, Global, Window, WindowAppearance};
+use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     rc::Rc,
     time::{Duration, Instant},
 };
+use themes::Theme;
 
 /// How long changes made one after another, as a drag makes them, wait to be kept together.
 const KEEP_AFTER: Duration = Duration::from_millis(250);
 
+/// A look the reader kept under a name of their own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mine {
+    pub id: String,
+    pub name: String,
+    /// What of it differs from the design's own.
+    pub look: Value,
+}
+
 /// The look now, and what it follows from.
 struct Shown {
-    preference: Preference,
+    own: Rc<Arranged>,
+    /// The reader's own themes and looks, the newest last.
+    themes: Rc<Vec<Theme>>,
+    mine: Rc<Vec<Mine>>,
+    /// What Undo goes back to, the last one first, and Redo on to.
+    past: Vec<Rc<Arranged>>,
+    ahead: Vec<Rc<Arranged>>,
     /// What the system is, which System follows.
     system: Mode,
+    /// The same as 1.x's settings say it.
     settings: Appearance,
     /// How many of the display's pixels the window shows one of its own in.
     scale: f32,
-    /// What elements draw with: the look chosen, or a frame of the way to it.
+    /// What elements draw with that go by 1.x's tokens.
     tokens: Rc<Tokens>,
-    crossing: Option<Crossing>,
     /// Told what this device keeps of a change (`kept`).
     keep: Option<Keep>,
     /// Changes wait to be kept.
@@ -45,26 +65,23 @@ struct Shown {
 
 impl Global for Shown {}
 
-/// Another theme takes the old one's place over a moment, instead of flashing.
-struct Crossing {
-    from: Rc<Tokens>,
-    to: Rc<Tokens>,
-    started: Instant,
-    /// The time it was taken to last: it goes no further until time does.
-    at: Option<Instant>,
-}
-
 /// Keeps changes to this device's settings, each by its name with its new text or none.
 pub type Keep = Rc<dyn Fn(BTreeMap<String, Option<String>>, &mut App)>;
 
 /// The look, from anything that can reach the app.
 pub trait HasLook {
     fn look(&self) -> Rc<Tokens>;
+    /// How the window is arranged, and what it does.
+    fn own(&self) -> Rc<Arranged>;
 }
 
 impl HasLook for App {
     fn look(&self) -> Rc<Tokens> {
         self.global::<Shown>().tokens.clone()
+    }
+
+    fn own(&self) -> Rc<Arranged> {
+        self.global::<Shown>().own.clone()
     }
 }
 
@@ -75,23 +92,55 @@ fn mode_of(appearance: WindowAppearance) -> Mode {
     }
 }
 
+/// What the device keeps of the look: the arrangement, the reader's themes and their looks. Where it
+/// keeps none yet, what 1.x's settings come to.
+fn read(kept: &BTreeMap<String, String>) -> (Arranged, Vec<Theme>, Vec<Mine>) {
+    let text = |name: &str| kept.get(name).map(String::as_str);
+    let saved = text(arranged::KEPT).and_then(|text| serde_json::from_str::<Value>(text).ok());
+    let Some(saved) = saved else {
+        let settings = text(appearance::SETTINGS);
+        let over = arranged::taken_over(text(appearance::PREFERENCE), settings);
+        let themes = Appearance::read(settings).own;
+        return (Arranged::of(&over), themes, Vec::new());
+    };
+    let list = |name: &str| saved[name].as_array().cloned().unwrap_or_default();
+    let mut themes: Vec<Theme> = Vec::new();
+    for theme in list("themes").iter().filter_map(Theme::read) {
+        if themes::preset(&theme.id).is_none() && !themes.iter().any(|own| own.id == theme.id) {
+            themes.push(theme);
+        }
+    }
+    let mine = list("mine").into_iter().filter_map(|own| {
+        Some(Mine {
+            id: own["id"].as_str()?.into(),
+            name: own["name"].as_str()?.into(),
+            look: own["look"].clone(),
+        })
+    });
+    (Arranged::of(&saved["look"]), themes, mine.collect())
+}
+
 /// Shows the look this device keeps in `kept`, its settings by name (the core's
 /// `device_settings`). Called once, before a window opens.
 pub fn init(kept: &BTreeMap<String, String>, keep: Option<Keep>, cx: &mut App) {
     fonts::load_own(cx);
-    let text = |name: &str| kept.get(name).map(String::as_str);
-    let preference = Preference::read(text(appearance::PREFERENCE));
-    let settings = Appearance::read(text(appearance::SETTINGS));
+    let (own, themes, mine) = read(kept);
     let system = mode_of(cx.window_appearance());
-    let tokens = Rc::new(Tokens::new(&settings, preference.mode(system), cx));
-    frame(preference, tokens.mode, cx);
+    let mode = own.preference().mode(system);
+    let settings = own.appearance(&themes);
+    let tokens = Rc::new(Tokens::new(&settings, mode, cx));
+    frame(own.preference(), tokens.mode, cx);
+    vars::show(&own, mode, &themes, cx);
     cx.set_global(Shown {
+        own: Rc::new(own),
+        themes: Rc::new(themes),
+        mine: Rc::new(mine),
+        past: Vec::new(),
+        ahead: Vec::new(),
         scale: tokens.scale,
-        preference,
         system,
         settings,
         tokens,
-        crossing: None,
         keep,
         waits: false,
     });
@@ -109,27 +158,125 @@ pub fn keep_waiting(cx: &mut App) {
     }
 }
 
-/// What Settings → Appearance holds now.
-pub fn settings(cx: &App) -> &Appearance {
-    &cx.global::<Shown>().settings
+/// What the window does, whatever it looks like: the usual where nothing says otherwise yet.
+pub fn acts(cx: &App) -> arranged::Acts {
+    let shown = cx.try_global::<Shown>();
+    shown.map_or_else(|| Arranged::default().acts, |shown| shown.own.acts.clone())
 }
 
-pub fn preference(cx: &App) -> Preference {
-    cx.global::<Shown>().preference
+/// The look as 1.x's settings say it, for what goes by those.
+pub fn settings(cx: &App) -> &Appearance {
+    &cx.global::<Shown>().settings
 }
 
 /// The appearance that shows, the one chosen or the system's under System. Its theme may be a pale one
 /// for Dark, so what it draws with goes by `Tokens::mode` instead.
 pub fn mode(cx: &App) -> Mode {
     let shown = cx.global::<Shown>();
-    shown.preference.mode(shown.system)
+    shown.own.preference().mode(shown.system)
 }
 
-/// Changes what Settings → Appearance holds, and keeps it; `fade` crosses over to other colors.
-pub fn change(cx: &mut App, fade: bool, change: impl FnOnce(&mut Appearance)) {
-    change(&mut cx.global_mut::<Shown>().settings);
-    show(fade, cx);
+/// The reader's own themes.
+pub fn themes(cx: &App) -> Rc<Vec<Theme>> {
+    cx.global::<Shown>().themes.clone()
+}
+
+/// The looks the reader kept.
+pub fn mine(cx: &App) -> Rc<Vec<Mine>> {
+    cx.global::<Shown>().mine.clone()
+}
+
+/// Changes the reader's themes, and shows what follows of it.
+pub fn change_themes(cx: &mut App, change: impl FnOnce(&mut Vec<Theme>)) {
+    change(Rc::make_mut(&mut cx.global_mut::<Shown>().themes));
+    show(cx);
     keep_soon(cx);
+}
+
+pub fn change_mine(cx: &mut App, change: impl FnOnce(&mut Vec<Mine>)) {
+    change(Rc::make_mut(&mut cx.global_mut::<Shown>().mine));
+    cx.refresh_windows();
+    keep_soon(cx);
+}
+
+/// Changes how the window looks or what it does, which Undo takes back.
+pub fn change(cx: &mut App, change: impl FnOnce(&mut Arranged)) {
+    begin(cx);
+    drift(cx, change);
+    let shown = cx.global_mut::<Shown>();
+    // One that changes nothing is no step to go back.
+    if shown.past.last().is_some_and(|before| *before == shown.own) {
+        shown.past.pop();
+    }
+}
+
+/// Puts `to` where `path` names a choice (`chat.width`), which Undo takes back.
+pub fn set(path: &str, to: impl Into<Value>, cx: &mut App) {
+    let to = to.into();
+    change(cx, |own| *own = own.with(path, to));
+}
+
+/// Something begins to be dragged: Undo goes back to what is now.
+pub fn begin(cx: &mut App) {
+    let shown = cx.global_mut::<Shown>();
+    shown.past.push(shown.own.clone());
+    shown.ahead.clear();
+}
+
+/// Nothing came of what began.
+pub fn let_go(cx: &mut App) {
+    let shown = cx.global_mut::<Shown>();
+    if shown.past.last().is_some_and(|before| *before == shown.own) {
+        shown.past.pop();
+    }
+}
+
+/// Changes it while something is dragged, as `begin` said.
+pub fn drift(cx: &mut App, change: impl FnOnce(&mut Arranged)) {
+    let shown = cx.global_mut::<Shown>();
+    let before = shown.own.clone();
+    change(Rc::make_mut(&mut shown.own));
+    if before != shown.own {
+        show(cx);
+        keep_soon(cx);
+    }
+}
+
+/// Whether there is something to take back, and to do again.
+pub fn steps(cx: &App) -> (bool, bool) {
+    let shown = cx.global::<Shown>();
+    (!shown.past.is_empty(), !shown.ahead.is_empty())
+}
+
+pub fn undo(cx: &mut App) {
+    let shown = cx.global_mut::<Shown>();
+    if let Some(before) = shown.past.pop() {
+        let now = std::mem::replace(&mut shown.own, before);
+        shown.ahead.push(now);
+        show(cx);
+        keep_soon(cx);
+    }
+}
+
+pub fn redo(cx: &mut App) {
+    let shown = cx.global_mut::<Shown>();
+    if let Some(next) = shown.ahead.pop() {
+        let now = std::mem::replace(&mut shown.own, next);
+        shown.past.push(now);
+        show(cx);
+        keep_soon(cx);
+    }
+}
+
+/// Takes on a look by what differs in it from the design's own. What the window does and its keys stay.
+pub fn wear(look: &Value, cx: &mut App) {
+    change(cx, |own| {
+        *own = Arranged {
+            acts: own.acts.clone(),
+            keys: own.keys.clone(),
+            ..Arranged::of(look)
+        };
+    });
 }
 
 /// Has the system draw its own part of the windows, the frame around them, dark or light as the
@@ -142,19 +289,6 @@ fn frame(preference: Preference, mode: Mode, cx: &App) {
     });
 }
 
-/// Chooses Dark, Light or System, and keeps it.
-pub fn prefer(preference: Preference, cx: &mut App) {
-    if preference == Preference::System {
-        // Windows with an appearance of their own hear nothing of the system's.
-        cx.set_window_appearance(None);
-        let system = mode_of(cx.window_appearance());
-        cx.global_mut::<Shown>().system = system;
-    }
-    cx.global_mut::<Shown>().preference = preference;
-    show(true, cx);
-    keep_now(cx);
-}
-
 /// The system turned dark or light, which System follows.
 pub fn system_changed(appearance: WindowAppearance, cx: &mut App) {
     let system = mode_of(appearance);
@@ -163,58 +297,64 @@ pub fn system_changed(appearance: WindowAppearance, cx: &mut App) {
         return;
     }
     shown.system = system;
-    if shown.preference == Preference::System {
-        show(true, cx);
+    if shown.own.preference() == Preference::System {
+        show(cx);
     }
 }
 
 /// Shows everything larger or smaller by one step, or at its usual size for none.
 pub fn step_zoom(up: Option<bool>, cx: &mut App) {
+    let now = cx.own().zoom;
     let next = match up {
-        Some(up) => settings(cx).zoom_step(up),
+        Some(true) => ZOOM_STEPS.into_iter().find(|step| *step > now + 0.001),
+        Some(false) => ZOOM_STEPS.into_iter().rfind(|step| *step < now - 0.001),
         None => Some(1.0),
     };
-    if let Some(next) = next
-        && next != settings(cx).zoom
-    {
-        change(cx, false, |settings| settings.zoom = next);
+    if let Some(next) = next.filter(|next| *next != now) {
+        change(cx, |own| own.zoom = next);
         keep_now(cx);
     }
 }
 
-fn show(fade: bool, cx: &mut App) {
+fn show(cx: &mut App) {
     let shown = cx.global::<Shown>();
-    let mode = shown.preference.mode(shown.system);
-    let tokens = Rc::new(Tokens {
-        scale: shown.scale,
-        ..Tokens::new(&shown.settings, mode, cx)
-    });
-    frame(shown.preference, tokens.mode, cx);
-    let fade = fade && !cx.reduce_motion() && !cx.windows().is_empty();
-    let started = cx.background_executor().now();
-    let shown = cx.global_mut::<Shown>();
-    shown.crossing = fade.then(|| Crossing {
-        // From what shows now, which may be on its way itself.
-        from: shown.tokens.clone(),
-        to: tokens.clone(),
-        started,
-        at: None,
-    });
-    if !fade {
-        shown.tokens = tokens;
+    let (own, themes, scale) = (shown.own.clone(), shown.themes.clone(), shown.scale);
+    if own.preference() == Preference::System {
+        // Windows with an appearance of their own hear nothing of the system's.
+        cx.set_window_appearance(None);
+        let system = mode_of(cx.window_appearance());
+        cx.global_mut::<Shown>().system = system;
     }
+    let mode = mode(cx);
+    let settings = own.appearance(&themes);
+    let tokens = Rc::new(Tokens {
+        scale,
+        ..Tokens::new(&settings, mode, cx)
+    });
+    frame(own.preference(), tokens.mode, cx);
+    vars::show(&own, mode, &themes, cx);
+    let shown = cx.global_mut::<Shown>();
+    shown.settings = settings;
+    shown.tokens = tokens;
     cx.refresh_windows();
 }
 
-/// What this device keeps of the look, as 1.x keeps it.
+/// What this device keeps of the look.
 fn kept(shown: &Shown) -> BTreeMap<String, Option<String>> {
-    BTreeMap::from([
-        (
-            appearance::PREFERENCE.into(),
-            Some(shown.preference.text().into()),
-        ),
-        (appearance::SETTINGS.into(), shown.settings.text()),
-    ])
+    let look = shown.own.kept();
+    let themes: Vec<_> = shown.themes.iter().map(Theme::write).collect();
+    let mine: Vec<_> = shown
+        .mine
+        .iter()
+        .map(|own| json!({"id": own.id, "name": own.name, "look": own.look}))
+        .collect();
+    let all = json!({
+        "version": 1,
+        "look": look.unwrap_or_else(|| json!({})),
+        "themes": themes,
+        "mine": mine,
+    });
+    BTreeMap::from([(arranged::KEPT.into(), Some(all.to_string()))])
 }
 
 /// Keeps the look a moment later, with what else changes meanwhile.
@@ -238,55 +378,23 @@ fn keep_now(cx: &mut App) {
     }
 }
 
-/// Since when another theme takes the old one's place, while it does.
-pub fn crosses_since(cx: &App) -> Option<Instant> {
-    let shown = cx.try_global::<Shown>()?;
-    shown.crossing.as_ref().map(|crossing| crossing.started)
+/// Since when another theme takes the old one's place, while it does: it does at once.
+pub fn crosses_since(_: &App) -> Option<Instant> {
+    None
 }
 
-/// Takes the look a frame further while it crosses over, and gives the window its zoom: each
-/// window's root calls it as it draws.
+/// Gives the window its zoom, and text its lines at the scale of its display: each window's root calls
+/// it as it draws.
 pub fn follow(window: &mut Window, cx: &mut App) {
     let scale = window.scale_factor();
     if cx.global::<Shown>().scale != scale {
         // Text lines are as high as the display's pixels let them.
-        let at_scale = |tokens: &Tokens| {
-            Rc::new(Tokens {
-                scale,
-                ..tokens.clone()
-            })
-        };
         let shown = cx.global_mut::<Shown>();
         shown.scale = scale;
-        shown.tokens = at_scale(&shown.tokens);
-        if let Some(crossing) = &mut shown.crossing {
-            crossing.to = at_scale(&crossing.to);
-        }
-    }
-    let now = cx.background_executor().now();
-    let crossing = cx.global::<Shown>().crossing.as_ref();
-    if let Some(crossing) = crossing.filter(|crossing| crossing.at != Some(now)) {
-        let took = now.saturating_duration_since(crossing.started);
-        let share = took.as_secs_f32() / crossing.to.duration_slow.as_secs_f32();
-        let arrived = share >= 1.0;
-        let tokens = if arrived {
-            crossing.to.clone()
-        } else {
-            Rc::new(crossing.to.crossing(&crossing.from, eased(EASE, share)))
-        };
-        let shown = cx.global_mut::<Shown>();
-        shown.tokens = tokens;
-        if arrived {
-            shown.crossing = None;
-        } else {
-            shown.crossing = shown.crossing.take().map(|crossing| Crossing {
-                at: Some(now),
-                ..crossing
-            });
-            window.request_animation_frame();
-        }
-        // Views that did not change draw with the look too.
-        cx.refresh_windows();
+        shown.tokens = Rc::new(Tokens {
+            scale,
+            ..(*shown.tokens).clone()
+        });
     }
     let zoom = cx.look().zoom;
     if window.content_zoom() != zoom {
@@ -306,6 +414,7 @@ mod tests {
             let told = told.clone();
             Rc::new(move |changes, _: &mut App| told.borrow_mut().push(changes))
         };
+        // What 1.x kept is taken over.
         let kept = BTreeMap::from([
             (appearance::PREFERENCE.to_string(), "light".to_string()),
             (
@@ -319,20 +428,52 @@ mod tests {
             assert_eq!(look.mode, Mode::Light);
             assert_eq!(look.bg, parsed("#f8f1e3", look.text));
             assert_eq!(look.text_base, gpui_kit::px(15.));
-            // Text the sheet writes in pixels grows with it, and controls at three fifths of that.
-            assert!((look.control_md.as_f32() - 32.0 * (0.4 + 0.6 * 15.0 / 13.0)).abs() < 1e-3);
-            prefer(Preference::Dark, cx);
+            set("mode", "dark", cx);
             assert_eq!(cx.look().mode, Mode::Dark);
             assert_eq!(cx.look().bg, parsed("#111113", look.text));
             step_zoom(Some(true), cx);
-            assert_eq!(settings(cx).zoom, 1.1);
+            assert_eq!(cx.own().zoom, 1.1);
         });
-        let told = told.borrow();
-        assert_eq!(told[0][appearance::PREFERENCE].as_deref(), Some("dark"));
-        let last = told[1][appearance::SETTINGS].clone().unwrap();
-        assert!(
-            last.contains("\"zoom\":1.1") && last.contains("sepia"),
-            "{last}"
-        );
+        let last = told.borrow().last().cloned().unwrap();
+        let text = last[arranged::KEPT].clone().unwrap();
+        // The next start shows the same, whatever 1.x keeps meanwhile.
+        let mut kept = kept.clone();
+        kept.insert(arranged::KEPT.into(), text);
+        cx.update(|cx| {
+            init(&kept, None, cx);
+            let own = cx.own();
+            assert_eq!((own.text, own.zoom), (15., 1.1));
+            assert_eq!(own.light.theme, "sepia");
+            assert_eq!(cx.look().mode, Mode::Dark);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn undo_takes_a_change_back_and_a_whole_drag_at_once(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            init(&BTreeMap::new(), None, cx);
+            let width = |cx: &App| cx.own().panel.width;
+            begin(cx);
+            for to in [410., 420., 430.] {
+                drift(cx, |own| own.panel.width = to);
+            }
+            set("corners", "soft", cx);
+            // One that changes nothing is no step.
+            set("corners", "soft", cx);
+            undo(cx);
+            assert_eq!(cx.own().corners, arranged::Corners::Round);
+            assert_eq!(width(cx), 430.);
+            undo(cx);
+            assert_eq!(width(cx), 400.);
+            assert_eq!(steps(cx), (false, true));
+            redo(cx);
+            assert_eq!(width(cx), 430.);
+            // A look is taken on whole, and what the window does stays.
+            set("do.enter", "line", cx);
+            wear(&(arranged::LOOKS[4].own)(), cx);
+            assert!(cx.own().is_pixels());
+            assert_eq!(width(cx), 400.);
+            assert_eq!(cx.own().acts.enter, arranged::Enter::Line);
+        });
     }
 }

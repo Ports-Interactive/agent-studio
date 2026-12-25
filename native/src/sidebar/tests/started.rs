@@ -153,7 +153,7 @@ fn a_started_chat_can_stand_apart(cx: &mut TestAppContext) {
     assert_eq!(own, ["mine", "other", "review"]);
     // With nothing listed under rows, each has one of its own.
     let subchats = |to: &'static str, cx: &mut VisualTestContext| {
-        cx.update(|_, cx| look::change(cx, false, |look| look.subchats = to.into()));
+        cx.update(|_, cx| look::set("row.subs", to, cx));
         settle(cx);
     };
     subchats("off", cx);
@@ -182,10 +182,10 @@ fn sub_agents_at_work_lie_under_their_chat(cx: &mut TestAppContext) {
     assert_eq!(label("agent:mine:mine-said:a", cx), "Explore the relay");
     assert_eq!(label("agent:mine:mine-said:c", cx), "Read the docs");
     // Settings may list the chats of runs alone.
-    cx.update(|_, cx| look::change(cx, false, |look| look.subchats = "workflows".into()));
+    cx.update(|_, cx| look::set("row.subs", "chats", cx));
     settle(cx);
     assert_eq!(of_kind("agent:", cx), [""; 0]);
-    cx.update(|_, cx| look::change(cx, false, |look| look.subchats = "all".into()));
+    cx.update(|_, cx| look::set("row.subs", "all", cx));
     staged.ends("mine-run", "complete");
     settle(cx);
     assert_eq!(of_kind("agent:", cx), [""; 0], "they end with their reply");

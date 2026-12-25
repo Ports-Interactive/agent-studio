@@ -257,7 +257,7 @@ fn a_place_shows_as_it_stays_from_its_first_frame(cx: &mut TestAppContext) {
     let chats: Vec<Place> = chats.map(|id| Place::Chat(id.into())).collect();
     let long = Place::Chat("long".into());
     let (_, cx) = open(full, Place::NewChat, cx);
-    let pages = [Place::Connections, Place::Settings, Place::Costs];
+    let pages = [Place::Connections, Place::Settings, Place::Usage];
     let mut tour = Tour::new(cx);
     // The first time, its account says which models it has, and how much of its limits is left.
     for place in chats.iter().chain([&long, &Place::Connections]) {

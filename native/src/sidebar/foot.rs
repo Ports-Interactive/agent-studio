@@ -37,7 +37,7 @@ pub fn foot(window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
     let pages = [
         page(
             "costs",
-            Place::Costs,
+            Place::Usage,
             "Cost report",
             "chart-no-axes-column",
             cx,

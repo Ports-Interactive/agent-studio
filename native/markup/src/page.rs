@@ -163,6 +163,11 @@ impl Placed {
     pub(crate) fn key(&self) -> u64 {
         self.key
     }
+
+    /// The path of the one it stands in.
+    pub(crate) fn around(&self) -> Option<u64> {
+        self.parent.as_ref().map(|parent| parent.path)
+    }
 }
 
 /// How wide a container is, and the size of its letters.
@@ -269,6 +274,8 @@ pub type Kinds = SmallVec<[(Option<Name>, u32); 4]>;
 struct Step {
     placed: Rc<Placed>,
     children: Cell<u32>,
+    /// Which of its children is laid out now, one that no sheet knows, from 1 on.
+    inside: Cell<u32>,
     of: u32,
     kinds: Kinds,
     seen: RefCell<Kinds>,
@@ -283,6 +290,7 @@ pub fn within<R>(placed: &Rc<Placed>, kinds: Kinds, within: impl FnOnce() -> R) 
     let step = Rc::new(Step {
         placed: placed.clone(),
         children: Cell::new(0),
+        inside: Cell::new(0),
         of,
         kinds,
         seen: RefCell::default(),
@@ -299,11 +307,28 @@ pub fn around() -> Option<Rc<Placed>> {
     WALK.with_borrow(|walk| walk.last().map(|step| step.placed.clone()))
 }
 
-/// Counts a child that is no element of the sheet's, such as a view.
-pub fn pass_over() {
+/// A number for how what is drawn now looks by where it stands, which changes with that: what is kept as
+/// it was drawn is drawn again then.
+pub fn standing(cx: &App) -> u64 {
+    let page = cx.global::<Page>();
+    let around = around().map_or(0, |placed| placed.key);
+    stirred(page.revision(), around)
+}
+
+/// Counts a child that is no element of the sheet's, such as a view, and tells which it is.
+pub fn pass_over() -> u32 {
+    WALK.with_borrow(|walk| {
+        walk.last()
+            .map_or(0, |step| step.children.replace(step.children.get() + 1))
+    })
+}
+
+/// What is laid out next is in the child `at`, which is no element of the sheet's.
+pub fn stands_in(at: u32) {
     WALK.with_borrow(|walk| {
         if let Some(step) = walk.last() {
-            step.children.set(step.children.get() + 1);
+            step.children.set(0);
+            step.inside.set(at + 1);
         }
     });
 }
@@ -345,12 +370,17 @@ pub fn place(new: New, window: &mut Window, cx: &mut App) -> Rc<Placed> {
         asked => (new.holds)(asked, &sheet),
     };
     let tag = new.sign.tag;
-    let (at, parent, before) = match &step {
+    let (at, inside, parent, before) = match &step {
         Some(step) => {
             let at = step.children.replace(step.children.get() + 1);
-            (at, Some(&step.placed), step.last.borrow().clone())
+            let before = step.last.borrow().clone();
+            match step.inside.get() {
+                0 => (at, 0, Some(&step.placed), before),
+                // Of what it stands beside only the place among them is known.
+                inside => (inside - 1, inside + (at << 16), Some(&step.placed), None),
+            }
         }
-        None => (0, None, None),
+        None => (0, 0, None, None),
     };
     let among = step.as_ref().map_or(
         Among {
@@ -378,13 +408,13 @@ pub fn place(new: New, window: &mut Window, cx: &mut App) -> Rc<Placed> {
         },
     );
     let path = {
-        let around = match parent {
-            Some(parent) => parent.path,
-            None => window.current_view().as_u64(),
-        };
-        match new.key {
-            Some(key) => stirred(stirred(around, 1), key),
-            None => stirred(around, u64::from(at) << 1),
+        // A view is laid out by itself, whichever of those it stands among that is.
+        let view = window.current_view().as_u64();
+        let around = parent.map_or(view, |parent| stirred(parent.path, view));
+        match (new.key, inside) {
+            (Some(key), _) => stirred(stirred(around, 1), key),
+            (None, 0) => stirred(around, u64::from(at) << 1),
+            (None, inside) => stirred(stirred(around, 3), u64::from(inside)),
         }
     };
     let states = new.states | (new.touched)(path, asks, window, cx);

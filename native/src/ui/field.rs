@@ -129,7 +129,7 @@ impl Element for Glowing {
 }
 
 /// The colors text is edited in.
-pub(super) fn colors(look: &Tokens) -> InputEditorStyle {
+pub(crate) fn colors(look: &Tokens) -> InputEditorStyle {
     InputEditorStyle {
         foreground: look.text,
         muted_foreground: look.text_faint,

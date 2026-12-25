@@ -2,15 +2,28 @@
 //! `:focus`), kept from frame to frame for as long as an element is there.
 use crate::{css::Asks, select::States};
 use gpui_kit::{
-    App, DispatchPhase, ElementId, FocusHandle, Hitbox, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Window,
+    App, Bounds, DispatchPhase, ElementId, FocusHandle, Hitbox, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Window,
 };
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, OnceCell},
+    rc::Rc,
+};
 
 #[derive(Default)]
 pub struct Touched {
     hovered: Cell<bool>,
     pressed: Cell<bool>,
+    /// Where it lay last.
+    pub lies: Cell<Bounds<Pixels>>,
+    focus: OnceCell<FocusHandle>,
+}
+
+impl Touched {
+    /// Its place for the keyboard, where the app gave it none.
+    pub fn focus(&self, cx: &App) -> FocusHandle {
+        self.focus.get_or_init(|| cx.focus_handle()).clone()
+    }
 }
 
 pub type Touch = Rc<Touched>;
@@ -47,8 +60,10 @@ pub fn touches(
             .with(States::ACTIVE, pressed && hovered && usable);
     }
     if let Some(focus) = focus {
+        // What nothing is typed in has it only so that what is in it is known.
         if asks.states & States::FOCUS_WITHIN.0 != 0 {
-            states = states.with(States::FOCUS_WITHIN, focus.contains_focused(window, cx));
+            let within = focus.contains_focused(window, cx) && !focus.is_focused(window);
+            states = states.with(States::FOCUS_WITHIN, within);
         }
         if focus.is_focused(window) {
             states = states

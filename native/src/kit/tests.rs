@@ -1,0 +1,247 @@
+//! The kit's controls under the pointer and the keyboard, laid out by the window's own sheets.
+use super::*;
+use crate::{
+    look::{self, arranged::Arranged},
+    model::{HasModel, Model, staged::Staged},
+    testing::{click, focused, keys, place, reads, settle, stage},
+};
+use gpui_kit::{
+    AppContext as _, IntoElement as _, Modifiers, MouseButton, TestAppContext, VisualTestContext,
+    base::input::InputState, point, px,
+};
+use serde_json::json;
+use std::{cell::RefCell, rc::Rc};
+
+type Told = Rc<RefCell<Vec<String>>>;
+
+/// A window of the kit's page that holds what `holds` answers, with what is opened over it.
+fn window(
+    holds: impl Fn(&Told, &mut gpui_kit::Window, &mut App) -> Vec<Child> + 'static,
+    cx: &mut TestAppContext,
+) -> (Told, &mut VisualTestContext) {
+    let told = Told::default();
+    let staged: Staged = cx.update(|cx| {
+        let workspace = json!({ "version": 3, "conversations": [] });
+        Model::stage(workspace, 1_797_951_600_000, cx)
+    });
+    let own = told.clone();
+    let (_, cx) = stage(cx, move |window, cx| {
+        let _ = &staged;
+        let children = holds(&own, window, cx);
+        let nav = cx.model().nav.read(cx);
+        let over: Vec<_> = nav.over().map(|(_, view)| view.clone()).collect();
+        let page = page(cx).children(children);
+        let page = over.into_iter().fold(page, |page, view| page.put(view));
+        page.put(over_(cx)).into_any_element()
+    });
+    (told, cx)
+}
+
+fn over_(cx: &App) -> gpui_kit::Entity<Over> {
+    super::over(cx)
+}
+
+fn tells(told: &Told, what: &str) -> impl Fn(&mut gpui_kit::Window, &mut App) + 'static {
+    let (told, what) = (told.clone(), what.to_owned());
+    move |_, _| told.borrow_mut().push(what.clone())
+}
+
+#[gpui_kit::test]
+fn a_menu_goes_by_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
+    let (told, cx) = window(
+        |told, _, _| {
+            let told = told.clone();
+            let opens = move |press: &Press, window: &mut gpui_kit::Window, cx: &mut App| {
+                let told = told.clone();
+                menu("chat", press).label("Chat").open(
+                    move |_, _| {
+                        vec![
+                            item("Rename").icon("pencil").press(tells(&told, "rename")).into(),
+                            item("Pin").icon("pin").off(true).press(tells(&told, "pin")).into(),
+                            item("Delete").icon("trash-2").danger().press(tells(&told, "delete")).into(),
+                        ]
+                    },
+                    window,
+                    cx,
+                );
+            };
+            vec![el("div").child(soft("More").key("more").press(opens)).into()]
+        },
+        cx,
+    );
+    click("more", cx);
+    let read = reads(cx);
+    assert!(read.iter().any(|line| line == "Menu Chat"), "{read:#?}");
+    // Under its button, as wide as the sheet has it at least.
+    let (button, menu) = (place("more", cx).unwrap(), place("menu", cx).unwrap());
+    assert_eq!(menu.top(), button.bottom() + px(6.));
+    assert!(menu.size.width >= px(214.), "{menu:?}");
+    // The first has the keyboard. Down goes past what cannot be used, and around.
+    keys("down enter", cx);
+    assert_eq!(told.take(), ["delete"]);
+    assert_eq!(place("menu", cx), None);
+    // The keyboard is back on the button, which opens it again.
+    assert_eq!(focused(cx).as_deref(), Some("more"));
+    keys("enter r enter", cx);
+    assert_eq!(told.take(), ["rename"]);
+    // A second press of the button closes it, and so do Escape and a press beside it.
+    for closes in 0..3 {
+        click("more", cx);
+        let menu = place("menu", cx).unwrap();
+        match closes {
+            0 => click("more", cx),
+            1 => keys("escape", cx),
+            _ => {
+                let beside = menu.bottom_right() + point(px(40.), px(40.));
+                cx.simulate_mouse_down(beside, MouseButton::Left, Modifiers::default());
+                settle(cx);
+            }
+        }
+        assert_eq!(place("menu", cx), None, "{closes}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_question_has_the_keyboard_until_it_is_answered(cx: &mut TestAppContext) {
+    let (told, cx) = window(
+        |told, _, _| {
+            let told = told.clone();
+            vec![
+                el("div")
+                    .child(soft("Delete").key("delete").press(move |_, window, cx| {
+                        sure("Delete this chat?", "Delete")
+                            .danger()
+                            .text("It is gone from every device.")
+                            .ask(tells(&told, "deleted"), window, cx);
+                    }))
+                    .into(),
+            ]
+        },
+        cx,
+    );
+    click("delete", cx);
+    let read = reads(cx);
+    assert!(read.iter().any(|line| line == "Dialog Delete this chat?"), "{read:#?}");
+    assert!(read.iter().any(|line| line.contains("It is gone from every device.")), "{read:#?}");
+    // Tab stays in it: past its last place for the keyboard comes the first.
+    keys("tab", cx);
+    assert_eq!(focused(cx).as_deref(), Some("sure/close"));
+    keys("shift-tab enter", cx);
+    assert_eq!(told.take(), ["deleted"]);
+    assert_eq!(place("sure", cx), None);
+    assert_eq!(focused(cx).as_deref(), Some("delete"));
+    // In the middle of the window, over all of it.
+    click("delete", cx);
+    let panel = place("sure", cx).unwrap();
+    assert_eq!(panel.center().x, px(450.));
+    keys("escape", cx);
+    assert_eq!(place("sure", cx), None);
+    assert!(told.take().is_empty());
+}
+
+#[gpui_kit::test]
+fn a_switch_answers_on_its_words_and_by_the_keyboard(cx: &mut TestAppContext) {
+    let (told, cx) = window(
+        |told, _, _| {
+            let told = told.clone();
+            let own = switch("Chime", Some("Once a chat is done".into()), false, true, move |on, _, _| {
+                told.borrow_mut().push(on.to_string());
+            });
+            vec![el("div").child(own.key("chime")).into()]
+        },
+        cx,
+    );
+    click("chime", cx);
+    assert_eq!(told.take(), ["true"]);
+    keys("tab space", cx);
+    assert_eq!(told.take(), ["true"]);
+    let read = reads(cx);
+    assert!(read.iter().any(|line| line.starts_with("CheckBox Chime")), "{read:#?}");
+}
+
+#[gpui_kit::test]
+fn an_edge_that_is_dragged_is_one_step_of_undo(cx: &mut TestAppContext) {
+    let (_, cx) = window(
+        |_, window, cx| {
+            let width = crate::look::HasLook::own(cx).panel.width;
+            let own = grip("side panel", width, [260., 900.], 400., |to, cx| {
+                look::drift(cx, |own: &mut Arranged| own.panel.width = to);
+            });
+            let holds = el("div").style(format!("position:relative;height:300px;width:{width}px"));
+            vec![holds.child(own.draw(window, cx)).into()]
+        },
+        cx,
+    );
+    let width = |cx: &mut VisualTestContext| cx.update(|_, cx| crate::look::HasLook::own(cx).panel.width);
+    let edge = place("grip/side panel", cx).unwrap().center();
+    cx.simulate_mouse_down(edge, MouseButton::Left, Modifiers::default());
+    settle(cx);
+    for by in [2., 20., 50.] {
+        cx.simulate_mouse_move(edge + point(px(by), px(0.)), MouseButton::Left, Modifiers::default());
+        settle(cx);
+    }
+    cx.simulate_mouse_up(edge, MouseButton::Left, Modifiers::default());
+    settle(cx);
+    assert_eq!(width(cx), 450.);
+    cx.update(|_, cx| look::undo(cx));
+    assert_eq!(width(cx), 400.);
+    assert_eq!(cx.update(|_, cx| look::steps(cx)), (false, true));
+}
+
+#[gpui_kit::test]
+fn a_field_is_typed_in_and_a_long_list_found_in(cx: &mut TestAppContext) {
+    let state: Rc<RefCell<Option<gpui_kit::Entity<InputState>>>> = Rc::default();
+    let own = state.clone();
+    let (told, cx) = window(
+        move |told, window, cx| {
+            let state = own
+                .borrow_mut()
+                .get_or_insert_with(|| cx.new(|cx| InputState::new(window, cx)))
+                .clone();
+            let told = told.clone();
+            let list = (0..20).map(|at| Choice::new(at, format!("Branch {at}"))).collect();
+            let picks = pick("Branch", 3, list, move |to, _, _| {
+                told.borrow_mut().push(to.to_string());
+            });
+            vec![
+                el("div")
+                    .child(field(&state, "Name").key("name"))
+                    .child(picks.draw().key("branch"))
+                    .into(),
+            ]
+        },
+        cx,
+    );
+    click("name", cx);
+    cx.simulate_input("Tide");
+    settle(cx);
+    let value = state.borrow().clone().unwrap();
+    assert_eq!(cx.update(|_, cx| value.read(cx).value().to_string()), "Tide");
+    click("branch", cx);
+    keys("escape", cx);
+    click("branch", cx);
+    // The field has the keyboard, and what is found in it is what the arrows go to.
+    let find = place("menu", cx).unwrap();
+    cx.simulate_click(find.origin + point(px(40.), px(20.)), Modifiers::default());
+    cx.simulate_input("17");
+    settle(cx);
+    keys("down enter", cx);
+    assert_eq!(told.take(), ["17"]);
+}
+
+#[test]
+fn text_is_marked_and_written_as_an_answer_writes_it() {
+    let tags = |parts: Vec<Child>| -> Vec<String> {
+        let tag = |part: Child| match part {
+            Child::El(own) => own.to_string(),
+            Child::Text(text) => text.to_string(),
+            Child::Any(_) => unreachable!("there is none"),
+        };
+        parts.into_iter().map(tag).collect()
+    };
+    assert_eq!(tags(rich("Run `npm test` **now**, then")), ["Run ", "code: npm test", " ", "b: now", ", then"]);
+    assert_eq!(tags(rich("One being `writ")), ["One being ", "code: writ"]);
+    assert_eq!(tags(marked("Tide and tide", "TIDE")), ["mark: Tide", " and ", "mark: tide"]);
+    assert_eq!((time(59.9), time(184.), time(7500.)), ("59s".into(), "3m 04s".into(), "2h 5m".into()));
+    assert_eq!((tokens(850.), tokens(12_480.), tokens(1_240_000.)), ("850".into(), "12.5K".into(), "1.2M".into()));
+}

@@ -3,7 +3,7 @@
 use super::{TextStyles, faded, measured};
 use crate::{look::HasLook, motion::entering};
 use gpui_kit::{
-    AppContext, Context, IntoElement, ParentElement, Render, SharedString,
+    AnyView, App, AppContext, Context, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 
@@ -19,6 +19,11 @@ pub trait Hinted: StatefulInteractiveElement + Sized {
 }
 
 impl<E: StatefulInteractiveElement> Hinted for E {}
+
+/// What shows as the pointer rests on something, by itself.
+pub fn hint_view(text: SharedString, cx: &mut App) -> AnyView {
+    cx.new(|_| Hint(text)).into()
+}
 
 struct Hint(SharedString);
 

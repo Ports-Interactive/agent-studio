@@ -600,10 +600,10 @@ fn settings_leave_no_room(cx: &mut TestAppContext) {
     let before = chats(cx);
     agents(&["a", "b"], &staged, cx);
     let subchats = |to: &'static str, cx: &mut VisualTestContext| {
-        cx.update(|_, cx| look::change(cx, false, |look| look.subchats = to.into()));
+        cx.update(|_, cx| look::set("row.subs", to, cx));
         settle(cx);
     };
-    subchats("workflows", cx);
+    subchats("chats", cx);
     assert_eq!(chats(cx), before, "its rows go with what they took");
     subchats("all", cx);
     assert_eq!(
@@ -1093,7 +1093,7 @@ fn what_has_to_move_slides_there(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(top("chat:c1", cx), end + UNDER);
     // With Sidebar animations off it is there at once.
-    cx.update(|_, cx| look::change(cx, false, |look| look.sidebar_motion = false));
+    cx.update(|_, cx| look::set("row.wire", false, cx));
     settle(cx);
     says_agents(&["a", "b", "c"], &staged);
     cx.run_until_parked();

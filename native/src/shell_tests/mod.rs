@@ -97,7 +97,7 @@ fn scene<'a>(
         None => Place::NewChat,
         Some("connections") => Place::Connections,
         Some("settings") => Place::Settings,
-        Some("costs") => Place::Costs,
+        Some("costs") => Place::Usage,
         Some(chat) => Place::Chat(chat.to_owned().into()),
     };
     let (staged, cx) = open(workspace(app), at, cx);

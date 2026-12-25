@@ -114,7 +114,7 @@ fn the_buttons_at_its_foot_open_pages_and_go_back(cx: &mut TestAppContext) {
     let (_, cx) = three(cx);
     let place =
         |cx: &mut VisualTestContext| cx.update(|_, cx| cx.model().nav.read(cx).place().clone());
-    for (button, page) in [("costs", Place::Costs), ("connections", Place::Connections)] {
+    for (button, page) in [("costs", Place::Usage), ("connections", Place::Connections)] {
         click(button, cx);
         assert_eq!(place(cx), page);
         click(button, cx);

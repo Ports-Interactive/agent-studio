@@ -136,7 +136,7 @@ fn the_key_for_a_new_chat_is_heard_everywhere_but_under_a_dialog(cx: &mut TestAp
     assert_eq!(goes(is("first"), None, cx), Place::NewChat);
     assert_eq!(goes(is("first"), Some("message"), cx), Place::NewChat);
     assert_eq!(goes(is("first"), Some("search"), cx), Place::NewChat);
-    for page in [Place::Settings, Place::Connections, Place::Costs] {
+    for page in [Place::Settings, Place::Connections, Place::Usage] {
         assert_eq!(goes(page, None, cx), Place::NewChat);
     }
     cx.update(|_, cx| super::go(is("first"), cx));

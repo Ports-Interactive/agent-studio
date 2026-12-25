@@ -18,7 +18,7 @@ use gpui_kit::{
     base::{Scrollbar, ScrollbarAxis, ScrollbarHandle},
     canvas, div, fill, point,
     prelude::*,
-    px,
+    px, size,
 };
 use std::{
     collections::HashMap,
@@ -627,7 +627,7 @@ fn nearest(part: [Pixels; 2], view: [Pixels; 2]) -> Pixels {
 
 /// Scrolls what lies at `bounds` into view, where of all that `seen` shows: in the innermost of the
 /// boxes that hold it, then in those around that.
-pub(super) fn bring_into_view(bounds: Bounds<Pixels>, seen: Bounds<Pixels>, cx: &mut App) {
+pub(crate) fn bring_into_view(bounds: Bounds<Pixels>, seen: Bounds<Pixels>, cx: &mut App) {
     let all = cx.default_global::<Scrollers>().0.clone();
     let holds = |view: &Bounds<Pixels>| {
         // The display's own pixels cut what shows a hair short of the box.
@@ -753,7 +753,7 @@ fn wheel(
 
 /// Scrolls one of Kit's text areas as the boxes here are scrolled. The corner of one that `stretches`
 /// is as high as its scrollbar is wide, and stands beneath that.
-pub(super) fn of_text(
+pub(crate) fn of_text(
     id: &ElementId,
     stretches: bool,
     window: &mut Window,
@@ -773,6 +773,93 @@ pub(super) fn of_text(
             .children(bar.map(|bar| bar.bottom(beneath)))
             .into_any_element()
     })
+}
+
+/// What has an element of the window's sheets scroll what is in it (`kit::scrolled`): the handle that
+/// moves that, the keyboard's place on all of it, what hears the wheel beneath it, the thumbs that lie
+/// over it and take no room, and what the keys do.
+pub struct Scrolls {
+    pub handle: ScrollHandle,
+    pub focus: FocusHandle,
+    pub hears: AnyElement,
+    pub bars: Vec<AnyElement>,
+    pub keys: Box<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>,
+}
+
+/// What scrolls the element `id` along `axes`, by `given` where others move it too.
+pub fn scrolls(
+    id: ElementId,
+    axes: [bool; 2],
+    given: Option<&ScrollHandle>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Scrolls {
+    let key = (id, "scroller");
+    let kept = window.use_keyed_state(key, cx, |_, cx| Scroller::new(cx));
+    let (own, focus) = kept.update(cx, |this, _| (this.handle.clone(), this.stands(None)));
+    let tracked = given.cloned().unwrap_or(own);
+    let handle: Handle = Rc::new(tracked.clone());
+    let along = [Axis::Horizontal, Axis::Vertical];
+    let shown = along.map(|axis| axes[at(axis)] && overflows(&handle, axis));
+    let bars = along.into_iter().filter(|axis| shown[at(*axis)]);
+    let bars = bars.map(|axis| thumb(axis, &kept, &handle, cx)).collect();
+    let (keyed, pressed) = (kept.clone(), handle.clone());
+    Scrolls {
+        focus,
+        hears: wheel(&kept, &handle, axes, Some(shown)).into_any_element(),
+        bars,
+        handle: tracked,
+        keys: Box::new(move |event, window, cx| {
+            let taken = keyed.update(cx, |this, cx| this.key(event, axes, &pressed, window, cx));
+            if taken {
+                cx.stop_propagation();
+            }
+        }),
+    }
+}
+
+/// A thumb alone, over the edge of what it is of: it takes no room there, and what is under the rest of
+/// the edge answers the pointer.
+fn thumb(axis: Axis, kept: &Entity<Scroller>, handle: &Handle, cx: &App) -> AnyElement {
+    let look = cx.look();
+    let state = kept.read(cx);
+    let on = state.held.or(state.over) == Some((axis, Part::Thumb));
+    let color = if on { look.scrollbar_held() } else { look.scrollbar };
+    let (kept, handle) = (kept.clone(), handle.clone());
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let shown = handle.viewport_bounds().size.along(axis);
+            let content = handle.content_size().along(axis);
+            let past = reach(&handle, axis).0;
+            // From one end to the other, but for a hair at each.
+            let whole = bounds.size.along(axis) + px(END * 2. - 4.);
+            let lies = lies(whole, shown, content, past, window.scale_factor());
+            let from = place(axis, &bounds, px(2. - END), px(0.));
+            let bar = Bounds::new(
+                from,
+                match axis {
+                    Axis::Vertical => size(bounds.size.width, whole),
+                    Axis::Horizontal => size(whole, bounds.size.height),
+                },
+            );
+            let wide = if on { THUMB + 2. } else { THUMB };
+            let beside = WIDTH - 1. - wide;
+            let own = Bounds::from_corners(
+                place(axis, &bar, lies.start, px(beside)),
+                place(axis, &bar, lies.start + lies.length, px(beside + wide)),
+            );
+            window.paint_quad(fill(own, color).corner_radii(px(wide / 2.)));
+            let hitbox = window.insert_hitbox(own.dilate(px(2.)), HitboxBehavior::BlockMouseExceptScroll);
+            hears(axis, bar, lies, hitbox, &kept, &handle, window);
+        },
+    )
+    .absolute()
+    .map(|this| match axis {
+        Axis::Vertical => this.top_0().bottom_0().right_0().w(px(WIDTH)),
+        Axis::Horizontal => this.left_0().right_0().bottom_0().h(px(WIDTH)),
+    })
+    .into_any_element()
 }
 
 /// What is said of a box Tab comes to, and where its ring stands.

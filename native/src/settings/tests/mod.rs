@@ -1,7 +1,6 @@
 //! What the page does with the pointer and the keyboard, over an app a test plays: what
 //! tests/appearance.spec.ts and the other specs that open Settings check of 1.x's.
 mod accounts;
-mod appearance;
 mod cards;
 
 use super::{Played, page};

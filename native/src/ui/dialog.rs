@@ -178,7 +178,7 @@ pub(super) struct Shown {
 
 /// Where a dialog stands among those that are open, and its places for the keyboard: Kit's own, and
 /// that of its content.
-pub(super) struct Standing {
+pub(crate) struct Standing {
     pub focus: FocusHandle,
     pub host: FocusHandle,
     pub at: usize,
@@ -191,7 +191,7 @@ pub(super) fn stands(id: &ElementId, window: &mut Window, cx: &mut App) -> Stand
 }
 
 /// As `stands`, with the keyboard where `first` says as it opens.
-pub(super) fn stands_with(
+pub(crate) fn stands_with(
     id: &ElementId,
     first: Option<&FocusHandle>,
     window: &mut Window,

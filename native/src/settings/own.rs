@@ -2,7 +2,7 @@
 //! keeps the app running, whether the app starts with the computer, its updates, and the fonts of
 //! this computer. The app behind the window holds them (window::Studio); a test and a picture, which
 //! have none, play them (played.rs).
-use super::appearance::Installed;
+use crate::look::installed::{Installed, installed};
 use crate::{
     autostart,
     updates::{Channel, Status},
@@ -128,7 +128,7 @@ impl Own for Behind {
 
     fn installed_fonts(&self, _: &App) -> Answer<Vec<Installed>> {
         on_runtime(async {
-            let read = panics::spawn_blocking(super::appearance::installed).await;
+            let read = panics::spawn_blocking(installed).await;
             read.unwrap_or_else(|error| Err(error.to_string()))
         })
     }

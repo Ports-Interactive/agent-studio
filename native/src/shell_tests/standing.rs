@@ -145,7 +145,7 @@ fn a_page_rests_while_another_place_shows(cx: &mut TestAppContext) {
     let is_reported = |cx: &mut VisualTestContext| cx.update(|_, cx| usage::is_reported(cx));
 
     // The report is worked out while it shows in a window one can see.
-    cx.update(|_, cx| go(Place::Costs, cx));
+    cx.update(|_, cx| go(Place::Usage, cx));
     settle(cx);
     assert!(is_reported(cx));
     cx.simulate_visibility_change(WindowVisibility::Hidden);
@@ -159,7 +159,7 @@ fn a_page_rests_while_another_place_shows(cx: &mut TestAppContext) {
     assert!(!is_reported(cx), "a chat shows");
     // It shows at once what it showed, and goes on.
     let mut tour = Tour::new(cx);
-    tour.goes(&Place::Costs);
+    tour.goes(&Place::Usage);
     assert!(is_reported(tour.cx));
     tour.ends();
 

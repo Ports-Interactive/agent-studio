@@ -163,7 +163,7 @@ impl CostPage {
     }
 
     fn follow(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let shows = *cx.model().nav.read(cx).place() == Place::Costs;
+        let shows = *cx.model().nav.read(cx).place() == Place::Usage;
         self.look(shows && window.is_visible(), cx);
     }
 

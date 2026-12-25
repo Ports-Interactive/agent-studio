@@ -1,0 +1,327 @@
+//! A page an agent made, alive beside its chat: as it runs or as it is written, its versions, and the ways
+//! to a larger place. An artifact on claude.ai shows in the session of the account that published it. And
+//! what else a reply showed, a visual or a file, inside the panel.
+use super::{Inside, Of};
+use crate::{
+    frame::{self, At},
+    kit::{Child, Choice, El, el, ib, icon, item, menu, tabs},
+    look::HasLook,
+    model::{HasModel, Place},
+    panels::{
+        self, Beside, SidePanels, Viewer,
+        artifact::{ArtifactViewer, Shows},
+        page::PageViewer,
+    },
+    ui::{Set, code_leading, code_lines, scroll_box},
+    viewers,
+    web::web_view,
+};
+use gpui_kit::{
+    AnyView, App, AppContext as _, Context, Entity, FontWeight, IntoElement, Render, SharedString,
+    Styled as _, Window, px,
+};
+
+/// How a page fills what it stands in: with ways to larger places beside the chat, and none there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Where {
+    Beside,
+    /// As large as the window, or in a tab of its own.
+    Large,
+}
+
+/// The ways from the panel to a tab and to the whole window.
+fn larger(chat: &SharedString, at: &At) -> [El; 2] {
+    let (id, place) = (chat.clone(), at.id.clone());
+    let (large, own) = (chat.clone(), at.clone());
+    [
+        ib("app-window", "Open in a tab")
+            .key("page/tab")
+            .press(move |_, _, cx| {
+                let place = Place::Result {
+                    chat: id.clone(),
+                    id: place.clone(),
+                };
+                frame::go(place, true, cx);
+            }),
+        ib("maximize-2", "As large as the window")
+            .key("page/large")
+            .press(move |_, _, cx| viewers::open_page(&large, &own, cx)),
+    ]
+}
+
+/// The source of a page, line by line.
+fn source(viewer: &Entity<ArtifactViewer>, cx: &App) -> El {
+    let (look, own) = (cx.look(), cx.own());
+    let read = viewer.read(cx);
+    let size = px(own.text - 1.);
+    let set = Set {
+        font: look.code.font(FontWeight(400.)),
+        size,
+        leading: code_leading(size, 1.55, look.scale),
+        color: look.code_text,
+        faint: look.text_faint,
+        selection: look.selection,
+        along: px(14.),
+        left: px(8.),
+        right: px(12.),
+        numbers: vec![crate::ui::Numbers {
+            width: px(38.),
+            after: px(0.),
+        }],
+        stays: None,
+        head: [px(0.), px(0.)],
+        tabs: 2,
+    };
+    let whole = el("div.source").style("flex:1;min-height:0;padding:0;display:flex");
+    let Some(code) = read.code.clone() else {
+        return whole;
+    };
+    let id = SharedString::from(format!("page/source/{}", viewer.entity_id()));
+    let lines = scroll_box(id)
+        .both_ways()
+        .track(&read.source)
+        .size_full()
+        .child(code_lines("lines", code, set));
+    whole.put(lines)
+}
+
+/// Which version of a page shows, where its chat has several.
+fn versions(chat: &SharedString, viewer: &Entity<ArtifactViewer>, cx: &mut App) -> Option<El> {
+    let held = panels::whole(chat, cx)?;
+    let read = viewer.read(cx);
+    let all = read.versions(held.read(cx));
+    if all.len() < 2 {
+        return None;
+    }
+    let now = read.version().and_then(|own| all.iter().position(|id| id == own))?;
+    let viewer = viewer.clone();
+    let button = el("button.soft.small")
+        .key("page/version")
+        .child(format!("Version {}", now + 1))
+        .child(icon("chevron-down", 12.))
+        .press(move |press, window, cx| {
+            let list: Vec<Choice<usize>> = (0..all.len())
+                .rev()
+                .map(|at| {
+                    let choice = Choice::new(at, format!("Version {}", at + 1));
+                    if at + 1 == all.len() { choice.note("Newest") } else { choice }
+                })
+                .collect();
+            let (all, viewer, held) = (all.clone(), viewer.clone(), held.clone());
+            menu("pick", press).ends().label("Version").open(
+                move |_, _| {
+                    let entries = list.iter().map(|own| {
+                        let (viewer, held, of) =
+                            (viewer.clone(), held.clone(), all[own.own].clone());
+                        let entry = item(own.name.clone()).on(own.own == now);
+                        let entry = match own.note.clone() {
+                            Some(note) => entry.note(note),
+                            None => entry,
+                        };
+                        Child::from(entry.press(move |_, cx| {
+                            viewer.update(cx, |viewer, cx| viewer.look_at(&held, &of, cx));
+                        }))
+                    });
+                    entries.collect()
+                },
+                window,
+                cx,
+            );
+        });
+    Some(button)
+}
+
+fn made(
+    chat: &SharedString,
+    at: &At,
+    viewer: &Entity<ArtifactViewer>,
+    stands: Where,
+    cx: &mut App,
+) -> El {
+    let read = viewer.read(cx);
+    let (shows, page, name) = (read.shows, read.page.clone(), read.title().clone());
+    let visual = read.is_visual();
+    let own = viewer.clone();
+    let list = vec![
+        (Shows::Preview, "Preview".into(), None),
+        (Shows::Source, "Source".into(), None),
+    ];
+    let shown = tabs("Show", &shows, list, move |shows, _, cx| {
+        own.update(cx, |viewer, cx| viewer.show(shows, cx));
+    });
+    let again = viewer.clone();
+    let saves = viewer.clone();
+    let bar = el("div.pv-bar")
+        .child(shown)
+        .child(el("span.gap"))
+        .children(versions(chat, viewer, cx))
+        .child(ib("refresh-cw", "Load again").key("page/again").press(move |_, window, cx| {
+            let page = again.read(cx).page.clone();
+            page.update(cx, |page, cx| page.reload(window, cx));
+        }))
+        .child(ib("download", "Save").key("page/save").press(move |_, _, cx| {
+            let saves = saves.clone();
+            saves.update(cx, |viewer, cx| viewer.save(cx));
+        }));
+    let bar = match stands {
+        Where::Beside => bar.children(larger(chat, at)),
+        Where::Large => bar,
+    };
+    let look = cx.look();
+    let ground = if visual { look.bg } else { look.artifact_canvas };
+    let body = el("div.pv-in")
+        .key("page/in")
+        .style("flex:1;min-height:0;display:flex;flex-direction:column");
+    let body = match shows {
+        Shows::Preview => {
+            let shown = web_view(&page).named(format!("{name} preview")).on(ground);
+            body.put(gpui_kit::div().flex_1().min_h(px(0.)).child(shown))
+        }
+        Shows::Source => body.style("background:var(--code-bg)").child(source(viewer, cx)),
+    };
+    el("div.pageview").child(bar).child(body)
+}
+
+fn published(
+    chat: &SharedString,
+    at: &At,
+    viewer: &Entity<PageViewer>,
+    stands: Where,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
+    let stale = viewer.update(cx, |viewer, _| std::mem::take(&mut viewer.stale));
+    let read = viewer.read(cx);
+    let (web, url, title) = (read.web.clone(), read.page.url.clone(), read.page.title.clone());
+    let account = read.account.clone();
+    if stale {
+        web.update(cx, |web, cx| web.reload(window, cx));
+    }
+    let look = cx.look();
+    let settings = cx.model().workspace.read(cx).settings();
+    let name = settings.fleet.account(&account).map(|own| own.name.clone());
+    let color = crate::ui::account_color(settings.account_color(&account), &look);
+    // Whose session it shows in: it is private to that account.
+    let who = el("span.name").style("display:flex;align-items:center;gap:8px;padding-left:9px");
+    let who = who
+        .child(crate::kit::dot(color, None))
+        .child(el("small").child(name.unwrap_or("claude.ai".into())));
+    let again = web.clone();
+    let bar = el("div.pv-bar")
+        .child(who)
+        .child(el("span.gap"))
+        .child(ib("refresh-cw", "Load again").key("page/again").press(move |_, window, cx| {
+            again.update(cx, |web, cx| web.reload(window, cx));
+        }))
+        .child(
+            ib("external-link", "Open in the browser")
+                .key("page/browser")
+                .press(move |_, _, cx| cx.open_url(&url)),
+        );
+    let bar = match stands {
+        Where::Beside => bar.children(larger(chat, at)),
+        Where::Large => bar,
+    };
+    let shown = web_view(&web).named(title).on(look.bg);
+    let body = el("div.pv-in")
+        .key("page/in")
+        .style("flex:1;min-height:0;display:flex;flex-direction:column;background:var(--bg)")
+        .put(gpui_kit::div().flex_1().min_h(px(0.)).child(shown));
+    el("div.pageview").child(bar).child(body)
+}
+
+/// What draws `at`, one of the pages of the chat, wherever it stands.
+pub fn view(
+    chat: &SharedString,
+    at: &At,
+    stands: Where,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<El> {
+    let sides = SidePanels::of(cx);
+    let viewer = sides.update(cx, |sides, cx| sides.viewer(chat, at, cx))?;
+    Some(match viewer {
+        Viewer::Artifact(own) => made(chat, at, &own, stands, cx),
+        Viewer::Page(own) => published(chat, at, &own, stands, window, cx),
+        Viewer::File(own) => {
+            let own = own.read(cx).view.clone();
+            let whole = gpui_kit::div().flex_1().min_h(px(0.)).child(own);
+            el("div.pageview").put(whole)
+        }
+        Viewer::Agent(_) => return None,
+    })
+}
+
+pub fn inside(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<Inside> {
+    let sides = SidePanels::of(cx);
+    let viewer = sides.update(cx, |sides, cx| sides.viewer(&of.id, at, cx))?;
+    let name = viewer.title(cx);
+    let own = view(&of.id, at, Where::Beside, window, cx)?;
+    let mut children: Vec<Child> = vec![own.into()];
+    if let (Viewer::File(_), Some(Beside::File { message, group, place })) =
+        (&viewer, Beside::of(at))
+    {
+        let id = of.id.clone();
+        let large = el("button.soft")
+            .key("page/large")
+            .child(icon("maximize-2", 14.))
+            .child("Open large")
+            .press(move |_, _, cx| viewers::open_file(&id, &message, &group, place, cx));
+        let acts = el("div.acts").style("padding:10px 14px 14px;margin:0").child(large);
+        children.push(acts.into());
+    }
+    Some(Inside {
+        name,
+        bare: true,
+        children,
+    })
+}
+
+/// What a page in a tab of its own is called.
+pub fn result_name(chat: &SharedString, id: &SharedString, cx: &App) -> SharedString {
+    let at = At::of("result", id.clone());
+    let known = SidePanels::get(cx);
+    let known = known.and_then(|sides| Some(sides.read(cx).known(chat, &at)?.title(cx)));
+    known.unwrap_or("Page".into())
+}
+
+/// A page in a tab of its own.
+struct ResultPage {
+    chat: SharedString,
+    at: At,
+}
+
+pub fn result_page(chat: &SharedString, id: &SharedString, cx: &mut App) -> AnyView {
+    let own = ResultPage {
+        chat: chat.clone(),
+        at: At::of("result", id.clone()),
+    };
+    let sides = SidePanels::of(cx);
+    // It is known by its name before it is drawn.
+    sides.update(cx, |sides, cx| sides.viewer(&own.chat, &own.at, cx));
+    let view = cx.new(|cx| {
+        cx.observe(&sides, |_, _, cx| cx.notify()).detach();
+        own
+    });
+    view.into()
+}
+
+impl Render for ResultPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let name = result_name(&self.chat, &self.at.id, cx);
+        let keys = (!frame::tabbed(window, cx)).then(|| frame::window_keys(window)).flatten();
+        let head = el("header.head")
+            .key("page/head")
+            .children(frame::to_list(window, cx))
+            .child(
+                el("div.title")
+                    .child(icon("app-window", 16.))
+                    .child(el("b.named").role("heading").child(name)),
+            )
+            .child(el("span.gap"))
+            .children(keys);
+        let own = view(&self.chat, &self.at, Where::Large, window, cx);
+        let own = own.unwrap_or_else(|| el("p.none").style("padding:20px").child("It is gone."));
+        el("div.view").key("result").child(head).child(own)
+    }
+}

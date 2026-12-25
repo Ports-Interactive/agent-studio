@@ -7,7 +7,7 @@ use crate::{
     kit::{Child, El, el, ib, icon, item, menu_here, print},
     look::{self, HasLook, arranged::SideKind},
     model::{HasModel, Place, Start, Tab},
-    screens, sidebar,
+    panel, screens, sidebar,
     ui::Drags as _,
     workflows,
 };

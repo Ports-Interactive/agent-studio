@@ -64,6 +64,7 @@ const pullsRequest = z.discriminatedUnion('op', [
       path,
       named: z.array(pullAddress).optional(),
       since: z.string().optional(),
+      quiet: z.boolean().optional(),
     })
     .strict(),
   z.object({ op: z.literal('files'), url: pullAddress }).strict(),

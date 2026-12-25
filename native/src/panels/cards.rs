@@ -1,7 +1,7 @@
 //! The cards a reply opens its pages and screens by (MessageView.svelte, `.artifact-card` in
 //! styles.css): each fills what room there is, with a second part at its end that opens the same
 //! elsewhere.
-use super::{Beside, SidePanels, found::Found, open, sides::Mode};
+use super::{Beside, SidePanels, found::Found, open, open_large, whole as held};
 use crate::{
     chat::{Of, Piece},
     look::{HasLook, Tokens},
@@ -183,17 +183,26 @@ fn whole(parts: impl IntoIterator<Item = Opener>) -> Div {
         .children(parts.into_iter().collect::<Vec<_>>())
 }
 
-/// Opens a page of a reply in the chat the window shows.
-fn opens(found: &Rc<Found>, mode: Mode) -> impl Fn(&mut Window, &mut App) + 'static {
-    let found = found.clone();
+/// Opens a page of a reply in the chat the window shows, beside it or as large as the window.
+fn opens(found: &Rc<Found>, large: bool) -> impl Fn(&mut Window, &mut App) + 'static {
+    let id = found.artifact.id.clone();
     move |_, cx| {
         let Some(chat) = cx.model().nav.read(cx).chat().cloned() else {
             return;
         };
-        let sides = SidePanels::of(cx);
-        sides.update(cx, |sides, cx| {
-            sides.open_artifact(&chat, (*found).clone(), mode, cx);
-        });
+        let Some(messages) = held(&chat, cx) else { return };
+        let messages = messages.read(cx).messages.iter().rev();
+        let mut messages = messages.filter(|message| message.is_reply());
+        let holds = messages.find(|message| Found::of(message, &id).is_some());
+        let Some(message) = holds.map(|message| message.id.clone()) else {
+            return;
+        };
+        let id = id.clone();
+        let what = Beside::Artifact { message, id };
+        match large {
+            true => open_large(&chat, what, cx),
+            false => open(&chat, what, cx),
+        }
     }
 }
 
@@ -201,26 +210,25 @@ fn card_of(id: ElementId, found: Found) -> Div {
     let title = found.artifact.title.clone();
     let how = format!("Open {}", found.artifact.language.name());
     let found = Rc::new(found);
-    let large = opens(&found, Mode::Large);
     let main = Opener::opens(
         part(&id, "open"),
         icon("panels-top-left", 16.),
         &title,
         how,
-        large,
+        opens(&found, false),
     );
-    let side = Opener::end(
-        part(&id, "side"),
-        icon("panel-right-open", 16.),
-        format!("Open {title} in side panel"),
-        "Open in side panel",
-        opens(&found, Mode::Panel),
+    let large = Opener::end(
+        part(&id, "large"),
+        icon("maximize-2", 16.),
+        format!("Open {title} as large as the window"),
+        "As large as the window",
+        opens(&found, true),
     );
-    whole([main.followed(), side])
+    whole([main.followed(), large])
 }
 
-/// The card of an artifact, as an answer shows one in place of its code: it opens it large, and from
-/// its end beside the chat the window shows.
+/// The card of an artifact, as an answer shows one in place of its code: it opens it beside the chat the
+/// window shows, and from its end as large as the window.
 pub fn artifact_card(id: impl Into<ElementId>, artifact: &Artifact, _: &App) -> AnyElement {
     card_of(id.into(), Found::written(artifact.clone())).into_any_element()
 }
@@ -285,8 +293,8 @@ fn page_card(id: ElementId, of: &Of, page: &PublishedArtifact, in_window: bool) 
         &page.title,
         "claude.ai",
         move |_, cx| {
-            let (message, page) = (message.clone(), opened.clone());
-            open(&chat, Beside::Page { message, page }, cx);
+            let (message, id) = (message.clone(), opened.id.clone());
+            open(&chat, Beside::Page { message, id }, cx);
         },
     );
     let browser = Opener::end(

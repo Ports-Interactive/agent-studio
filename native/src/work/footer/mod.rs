@@ -11,8 +11,9 @@ mod usage;
 mod workflow;
 
 pub use actions::compaction_row;
-pub use edited::let_go;
+pub use edited::{Parted, let_go, of_chat as edits_of_chat, of_reply as edits_of_reply};
 pub use files::lists_whole_chat;
+pub use running::{Aside, asides};
 
 use super::{
     lane::Lane,

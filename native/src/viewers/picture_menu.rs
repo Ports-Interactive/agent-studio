@@ -163,6 +163,57 @@ fn save(kept: &Entity<Kept>, name: &SharedString, cx: &mut App) {
     .detach();
 }
 
+/// Saves a picture where a browser would, and says so.
+pub fn save_to_downloads(kept: &Entity<Kept>, name: &SharedString, cx: &mut App) {
+    let (file, name) = (kept.read(cx).file(cx), name.clone());
+    cx.spawn(async move |cx| {
+        let read = file.await.map(|file| file.to_vec());
+        cx.update(|cx| save_file(name, read, cx));
+    })
+    .detach();
+}
+
+/// Writes `read`, a file called `name`, where a browser saves to, beside any of that name.
+pub fn save_file(name: SharedString, read: Result<Vec<u8>, String>, cx: &mut App) {
+    let folder = downloads(cx);
+    cx.spawn(async move |cx| {
+        let saved = async {
+            let file: Arc<[u8]> = read?.into();
+            let picture = image::guess_format(&file).is_ok();
+            let own = name.rsplit(['/', '\\']).next().unwrap_or(&name).to_owned();
+            let own = if picture { file_name(&own, &file) } else { own };
+            let path = cx.background_spawn({
+                let folder = folder.clone();
+                async move { free(&folder, &own) }
+            });
+            let path = path.await;
+            write(path.clone(), file, cx).await?;
+            let name = path.file_name().map(|own| own.to_string_lossy().into_owned());
+            Ok::<_, String>(name.unwrap_or_default())
+        };
+        let says = match saved.await {
+            Ok(name) => format!("Saved to Downloads as {name}."),
+            Err(error) => format!("It was not saved: {error}"),
+        };
+        cx.update(|cx| crate::kit::tell(says, cx));
+    })
+    .detach();
+}
+
+/// A path in `folder` for a file called `name` that no other has: `tides (2).csv` beside `tides.csv`.
+fn free(folder: &Path, name: &str) -> PathBuf {
+    let whole = folder.join(name);
+    if !whole.exists() {
+        return whole;
+    }
+    let (stem, end) = match name.rsplit_once('.') {
+        Some((stem, end)) if !stem.is_empty() => (stem, format!(".{end}")),
+        _ => (name, String::new()),
+    };
+    let mut others = (2..).map(|at| folder.join(format!("{stem} ({at}){end}")));
+    others.find(|path| !path.exists()).unwrap_or(whole)
+}
+
 /// Where a browser saves to.
 fn downloads(cx: &App) -> PathBuf {
     let core = cx.model().client.core();

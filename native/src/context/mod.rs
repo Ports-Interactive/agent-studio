@@ -1,16 +1,21 @@
-//! What an agent is given (docs/MIGRATION-2.0.md, ticket 16): the model context, its instruction files,
-//! plugins and MCP servers.
-mod entries;
-mod inspector;
+//! What an agent is given (docs/MIGRATION-2.0.md, ticket 16): its instruction files, skills, MCP servers,
+//! memories, hooks and plugins, and the instructions its session recorded. Each is a list that opens
+//! inside the side panel (`panel/details.rs`), over what `Reads` keeps while they show.
 mod parts;
 mod plugins;
 mod prompt;
+mod reads;
 mod servers;
 mod sizes;
 #[cfg(test)]
 mod tests;
 
-use crate::model::{HasModel, sources::Selection};
+pub use reads::{List, Reads};
+
+use crate::model::{
+    HasModel,
+    sources::{Inventory, Kind, Selection, Standing},
+};
 use gpui_kit::App;
 
 /// How the badge of the toolbar's Model context button reads: whether instructions are cut short, and
@@ -38,7 +43,26 @@ pub fn badge(cx: &App) -> Option<Badge> {
     })
 }
 
-/// Opens the model context of the chat the window shows.
+/// About how many tokens the instruction files and memories of an inventory take, those the agent reads
+/// only as it needs them left out.
+pub fn tokens_of(inventory: &Inventory) -> f64 {
+    let loaded = inventory.entries.iter().filter(|entry| {
+        matches!(entry.kind, Kind::Instructions | Kind::Memories)
+            && entry.scoped != Some(true)
+            && matches!(entry.status, Standing::Discovered | Standing::Reported)
+    });
+    loaded.map(|entry| sizes::tokens(entry.chars.unwrap_or(0))).sum()
+}
+
+/// Shows what the agent of the chat the window shows is given.
 pub fn open(cx: &mut App) {
-    inspector::open(cx);
+    if let Some(chat) = cx.model().nav.read(cx).chat().cloned() {
+        crate::panel::show_details(&chat, cx);
+    }
+}
+
+/// Whether a reply of the chat runs.
+fn is_running(chat: Option<&str>, cx: &App) -> bool {
+    let row = chat.and_then(|chat| cx.model().workspace.read(cx).row(chat));
+    row.is_some_and(|row| row.running().is_some())
 }

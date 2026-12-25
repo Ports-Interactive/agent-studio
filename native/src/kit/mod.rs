@@ -25,7 +25,7 @@ pub use afloat::{Placing, afloat};
 pub use agent_studio_markup::{
     Child, El, Hooks, Name, Placed, Press, around, el, el_of, notes, standing, svg,
 };
-pub use dialog::{Dialog, Sure, cancel, dialog, go, open_dialog, shut_dialog, sure};
+pub use dialog::{Dialog, Sure, cancel, dialog, go, go_around, open_dialog, shut_dialog, sure};
 pub use drawings::{folder_icon, icon, print};
 pub use field::{area, field, typed, typed_area};
 pub use grip::{Grip, grip};

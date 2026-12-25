@@ -1,44 +1,46 @@
 //! One viewer for everything a chat shows (FileViewer.svelte, src/lib/file-viewer.svelte.ts): it
 //! covers the window with one of its files, and steps from there to the next as the chat has them. A
-//! call's own images, and those of a message of the user's, are stepped through on their own.
+//! call's own images, and those of a message of the user's, are stepped through on their own. And a page
+//! an agent made as large as the window.
 use super::{
-    card::Figures,
     compare,
     file::{File, comparison_key},
-    glass::{Round, round_button},
     group::{Set, sets},
     image::Pictured,
     model,
     picture::{self, Need, Showing},
+    picture_menu::{self, save_file},
     shelf::Kept,
     shown::{Run, Shown},
     surface::Stands,
     video::Escaped,
-    zoom::Inset,
+    zoom::{self, Inset},
     zoomable::{Place as Zooms, Told, Zoomable},
 };
 use crate::{
     chat::Of,
-    look::HasLook,
+    frame::At as Shows,
+    kit::{Child, El, el, ib},
     model::{FileKind, HasModel, Place, SentFiles},
-    ui::{TextStyles, cover, measured, spoken_state},
+    panel::{PageWhere, page_view},
+    panels::SidePanels,
+    ui::{self, Standing},
     web,
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
-    Live, ParentElement, Pixels, Render, SharedString, Size, Styled, Subscription, Window, canvas,
-    div, linear_color_stop, linear_gradient, prelude::*, px, size,
+    App, AppContext as _, Context, ElementId, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Pixels, Render,
+    SharedString, Size, Styled, Subscription, Window, canvas, div, px, size,
 };
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 /// What the window's own list of what lies over it calls the viewer.
 const NAME: &str = "file-viewer";
-/// The room the controls that float on the window keep clear of a whole file: at the sides with
-/// arrows and without, below an image, over its controls, and below any other, and under the heading.
-const ARROWS: f32 = 76.;
-const SIDE: f32 = 28.;
-const BAR: f32 = 72.;
-const UNDER: f32 = 8.;
+/// The room a file keeps clear beside it, where the arrows stand, and below it, and how high the heading
+/// is at least.
+const SIDE: f32 = 60.;
+const UNDER: f32 = 30.;
+const HEAD: f32 = 46.;
 
 /// What a viewer steps through.
 #[derive(Clone)]
@@ -167,11 +169,6 @@ pub struct FileViewer {
     /// The image on show, as the reader zoomed it.
     picture: Option<Entity<Zoomable>>,
     ahead: Ahead,
-    /// How high the heading is.
-    heading: Pixels,
-    /// The keyboard starts on Close, as in any dialog of a page.
-    closes: FocusHandle,
-    began: bool,
     hears: Vec<Subscription>,
 }
 
@@ -256,9 +253,6 @@ impl FileViewer {
             file,
             picture: None,
             ahead: Ahead::default(),
-            heading: px(66.),
-            closes: cx.focus_handle(),
-            began: false,
             hears: Vec::new(),
         };
         viewer.shows(cx);
@@ -398,154 +392,187 @@ impl FileViewer {
         self.ahead = Ahead { of: here, images };
     }
 
-    /// The heading: the file's name and what it is, where it stands among the others, and its
-    /// caption. A press on its shade goes on to what lies beneath.
-    fn heading(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let look = cx.look();
-        let muted = |text: SharedString| {
-            div()
-                .flex_none()
-                .text_color(look.viewer_text_muted)
-                .sized(look.text_xs, &look)
-                .figures(&look)
-                .whitespace_nowrap()
-                .child(text)
+    /// Saves what it shows where a browser would.
+    fn save(&self, cx: &mut App) {
+        let name = self.file.name(cx);
+        if let Some(picture) = &self.picture {
+            let kept = picture.read(cx).kept().clone();
+            return picture_menu::save_to_downloads(&kept, &name, cx);
+        }
+        let At::File(of, shown) = &self.shown.at else {
+            return;
         };
-        let place = self.at().filter(|_| self.stops.len() > 1);
-        let place = place.map(|at| format!("{} of {}", at + 1, self.stops.len()));
-        let (name, detail) = (self.file.name(cx), self.file.detail(cx));
-        let caption = self.shown.caption();
-        // Read out as a step goes on to another file.
-        let says = [Some(name.clone()), Some(detail.clone())].into_iter();
-        let says = says.chain([place.clone().map(Into::into), caption.clone()]);
-        let says: Vec<SharedString> = says.flatten().filter(|says| !says.is_empty()).collect();
-        let line = div()
-            .flex()
-            .items_baseline()
-            .gap(px(10.))
-            .min_w(px(0.))
-            .child(
-                div()
-                    .one_line()
-                    .text_color(look.viewer_text)
-                    .weight(500.)
-                    .child(name),
-            )
-            .child(muted(detail))
-            .children(place.map(|place| muted(place.into())));
-        let caption = caption.map(|caption| {
-            let font = look.interface.font(FontWeight(400.));
-            let texts = window.text_system();
-            let figure = texts.ch_advance(texts.resolve_font(&font), look.text_xs);
-            div()
-                .max_w(figure.unwrap_or(look.text_xs / 2.) * 72.)
-                .text_color(look.viewer_text_muted)
-                .text_size(look.text_xs)
-                .leading(1.5)
-                .child(caption)
-        });
-        let title = spoken_state("title", says.join(", "), false)
-            .aria_live(Live::Polite)
-            .occlude()
-            .flex()
-            .flex_col()
-            .gap(px(3.))
-            .min_w(px(0.))
-            .pt(px(16.) - look.text_px(9.))
-            .child(line)
-            .children(caption);
-        let kind = self.file.kind();
-        let round = Round {
-            name: format!("Close {kind} preview").into(),
-            glyph: "x",
-            side: 36.,
-            size: 20.,
-            hinted: false,
-            idle: false,
+        let kept = Kept::of_shown(of, shown, cx);
+        let call = match super::shown::kind(&kept.file) {
+            FileKind::Model => "read_tool_output_model",
+            _ => "read_tool_output_file",
         };
-        let focus = Some(self.closes.clone());
-        let closes = round_button("close", round, focus, |_, cx| close(cx), window, cx);
-        let shade = linear_gradient(
-            180.,
-            linear_color_stop(look.viewer_shade, 0.),
-            linear_color_stop(look.viewer_shade.opacity(0.), 1.),
-        );
-        let own = cx.entity();
-        let heading = div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .flex()
-            .items_start()
-            .gap(px(12.))
-            .pt(px(12.))
-            .pr(px(12.))
-            .pb(px(18.))
-            .pl(px(20.))
-            .bg(shade)
-            .sized(look.text_sm, &look)
-            .child(
-                canvas(
-                    move |bounds, _, cx| {
-                        // In whole pixels, as a page tells it.
-                        let height = bounds.size.height.round();
-                        own.update(cx, |this, cx| {
-                            if this.heading != height {
-                                this.heading = height;
-                                cx.notify();
-                            }
-                        });
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
-            .child(title)
-            .child(div().flex_1())
-            .child(closes);
-        measured("viewer/heading", heading)
+        let read = kept.bytes(call, cx);
+        cx.spawn(async move |cx| {
+            let read = read.await.map(|(bytes, _)| bytes);
+            cx.update(|cx| save_file(name, read, cx));
+        })
+        .detach();
     }
 
-    fn arrow(
-        &self,
-        next: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let at = self.at().unwrap_or_default();
-        let (id, name, glyph, by, idle) = match next {
-            true => (
-                "next",
-                "Next file",
-                "chevron-right",
-                1,
-                at + 1 >= self.stops.len(),
-            ),
-            false => ("previous", "Previous file", "chevron-left", -1, at == 0),
+    /// What can be done with a picture: to see more or less of it, and all of it again.
+    fn zooms(&self, cx: &App) -> Vec<Child> {
+        let Some(picture) = &self.picture else {
+            return Vec::new();
         };
-        let own = cx.entity();
-        let round = Round {
-            name: name.into(),
-            glyph,
-            side: 48.,
-            size: 24.,
-            hinted: true,
-            idle,
+        let share = zoom::label(picture.read(cx).scale());
+        let by = |factor: f64| {
+            let picture = picture.clone();
+            move |_: &crate::kit::Press, _: &mut Window, cx: &mut App| {
+                picture.update(cx, |picture, cx| picture.zoom_by(factor, cx));
+            }
         };
-        let step = move |_: &mut Window, cx: &mut App| own.update(cx, |this, cx| this.step(by, cx));
-        div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .flex()
-            .items_center()
-            .map(|this| match next {
-                true => this.right(px(16.)),
-                false => this.left(px(16.)),
+        let fits = picture.clone();
+        vec![
+            ib("minus", "Smaller").key("viewer/smaller").press(by(0.8)).into(),
+            el("button.v-zoom")
+                .key("viewer/fit")
+                .title("Fit")
+                .child(share)
+                .press(move |_, _, cx| fits.update(cx, |picture, cx| picture.fit(cx)))
+                .into(),
+            ib("plus", "Larger").key("viewer/larger").press(by(1.25)).into(),
+        ]
+    }
+}
+
+/// What stands around whatever fills the window: its name, what can be done with it, and the arrows to
+/// those beside it.
+struct Around {
+    name: SharedString,
+    small: String,
+    caption: Option<SharedString>,
+    acts: Vec<Child>,
+    /// The classes of its stage beside its own.
+    stage: &'static [&'static str],
+    body: Child,
+    arrows: Vec<El>,
+}
+
+type Keys = Box<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
+
+impl Around {
+    /// It over the window, under `id`. A press beside what it shows closes it, one that only ends there
+    /// does not.
+    fn draw(self, id: &'static str, keys: Keys, window: &mut Window, cx: &mut App) -> El {
+        let element = ElementId::from(id);
+        let Standing { focus, .. } = ui::stands_with(&element, None, window, cx);
+        web::look_behind(window, cx);
+        let shut = move |cx: &mut App| crate::kit::shut_dialog(id, cx);
+        let within = focus.clone();
+        let whole: Rc<Cell<bool>> = Rc::default();
+        let says = match &self.caption {
+            Some(caption) => format!("{}, {}, {caption}", self.name, self.small),
+            None => format!("{}, {}", self.name, self.small),
+        };
+        let title = el("span.name")
+            .child(el("b").child(self.name.clone()))
+            .children(self.caption.map(|caption| el("small").child(caption)));
+        let header = el("header")
+            .key("viewer/heading")
+            .role("status")
+            .says(says)
+            .child(title)
+            .child(el("small").child(self.small))
+            .child(el("span.gap"))
+            .children(self.acts)
+            .child(
+                ib("x", "Close")
+                    .key("viewer/close")
+                    .press(move |_, _, cx| shut(cx)),
+            );
+        let mut stage = el("div.v-stage").key("viewer/stage");
+        for class in self.stage {
+            stage = stage.class(class);
+        }
+        // What fills the stage by itself takes its presses.
+        let beside = stage.on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
+            let _ = (event, &whole);
+            shut(cx);
+        });
+        el("div.viewer")
+            .key(id)
+            .role("dialog")
+            .says(self.name)
+            .track_focus(&focus)
+            .occlude()
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                keys(event, window, cx);
+                if !cx.propagate_event_is_on() {
+                    return;
+                }
+                match event.keystroke.key.as_str() {
+                    "escape" => shut(cx),
+                    "tab" => crate::kit::go_around(
+                        &within,
+                        event.keystroke.modifiers.shift,
+                        window,
+                        cx,
+                    ),
+                    _ => return,
+                }
+                cx.stop_propagation();
             })
-            .child(round_button(id, round, None, step, window, cx))
+            .child(header)
+            .child(beside.child(self.body))
+            .children(self.arrows)
+    }
+}
+
+/// A page an agent made, as large as the window.
+struct PageLarge {
+    chat: SharedString,
+    at: Shows,
+}
+
+const PAGE: &str = "page-viewer";
+
+pub fn open_page(chat: &SharedString, at: &Shows, cx: &mut App) {
+    let own = PageLarge {
+        chat: chat.clone(),
+        at: at.clone(),
+    };
+    let place: Place = cx.model().nav.read(cx).place().clone();
+    let view = cx.new(|cx: &mut Context<PageLarge>| {
+        let nav = cx.model().nav.clone();
+        cx.observe(&nav, move |_, nav, cx| {
+            if *nav.read(cx).place() != place {
+                cx.defer(|cx| crate::kit::shut_dialog(PAGE, cx));
+            }
+        })
+        .detach();
+        let sides = SidePanels::of(cx);
+        cx.observe(&sides, |_, _, cx| cx.notify()).detach();
+        own
+    });
+    let nav = cx.model().nav.clone();
+    nav.update(cx, |nav, cx| nav.open(PAGE, view, cx));
+}
+
+impl Render for PageLarge {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sides = SidePanels::of(cx);
+        let viewer = sides.update(cx, |sides, cx| sides.viewer(&self.chat, &self.at, cx));
+        let name = viewer.map_or("Page".into(), |viewer| viewer.title(cx));
+        let page = page_view(&self.chat, &self.at, PageWhere::Large, window, cx);
+        let page = page.unwrap_or_else(|| el("p.none").child("It is gone."));
+        // A press on the page is none beside it.
+        let page = page.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        let around = Around {
+            name,
+            small: String::new(),
+            caption: None,
+            acts: Vec::new(),
+            stage: &["v-doc", "v-page"],
+            body: page.into(),
+            arrows: Vec::new(),
+        };
+        around.draw(PAGE, Box::new(|_, _, _| {}), window, cx)
     }
 }
 
@@ -559,83 +586,94 @@ impl FileViewer {
 
 impl Render for FileViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !std::mem::replace(&mut self.began, true) {
-            let closes = self.closes.clone();
-            window.defer(cx, move |window, cx| closes.focus(window, cx));
-        }
         let view = window.viewport_size();
-        let several = self.stops.len() > 1 && self.at().is_some();
-        let side = if several { ARROWS } else { SIDE };
-        let below = if self.picture.is_some() { BAR } else { SIDE };
-        let above = self.heading + px(UNDER);
+        let place = self.at().filter(|_| self.stops.len() > 1);
+        let several = place.is_some();
+        let side = if view.width < px(640.) { 10. } else { SIDE };
         let room = size(
             (view.width - px(2. * side)).max(px(0.)),
-            (view.height - above - px(below)).max(px(0.)),
+            (view.height - px(HEAD + UNDER)).max(px(0.)),
         );
         self.read_ahead(room, window, cx);
-        let body = match &self.picture {
+        let (body, stage): (Child, &'static [&'static str]) = match &self.picture {
             Some(picture) => {
                 let picture = picture.clone();
                 picture.update(cx, |picture, _| {
-                    let side = f64::from(side);
                     picture.keep_clear(Inset {
-                        top: f64::from(above.as_f32()),
-                        right: side,
-                        bottom: f64::from(below),
-                        left: side,
+                        top: 8.,
+                        right: f64::from(side),
+                        bottom: f64::from(UNDER),
+                        left: f64::from(side),
                     });
                     picture.steps = several;
                 });
-                let shown = super::viewed::viewed(&picture, window, cx);
-                // The window is its stage, and tells by itself of a press beside it.
-                div()
+                // It is its own stage, and tells by itself of a press beside it.
+                let shown = div()
                     .id("stage")
                     .occlude()
-                    .absolute()
-                    .inset_0()
-                    .child(shown)
-                    .into_any_element()
+                    .size_full()
+                    .child(super::viewed::viewed(&picture, window, cx));
+                let own = el("div").style("width:100%;height:100%").put(shown);
+                (own.into(), &["v-picture"])
             }
             None => {
                 let file = self.file.clone();
-                div()
-                    .absolute()
-                    .inset_0()
+                let shown = div()
+                    .id("stage")
+                    .size_full()
                     .flex()
                     .flex_col()
-                    .pt(above)
-                    .px(px(side))
-                    .pb(px(below))
-                    .child(file.large(Stands::Over, room, window, cx))
-                    .into_any_element()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(file.large(Stands::Over, room, window, cx));
+                let own = el("div").style("width:100%;height:100%").put(shown);
+                (own.into(), &["v-doc"])
             }
         };
-        let arrows = several
-            .then(|| [false, true].map(|next| self.arrow(next, window, cx).into_any_element()));
-        let kind = self.file.kind();
-        let name = format!("{}{} preview", kind[..1].to_uppercase(), &kind[1..]);
-        let keys = cx.listener(|this, event: &KeyDownEvent, _, cx| this.key(event, cx));
-        cover(NAME, name, |_, cx| close(cx))
-            .on_key(keys)
-            // The room around the file: a press that begins and ends there closes the viewer.
-            .child(
-                div()
-                    .id("scrim")
-                    .absolute()
-                    .inset_0()
-                    .on_click(|_, _, cx| close(cx)),
-            )
-            .child(body)
-            .child(self.heading(window, cx))
-            .children(arrows.into_iter().flatten())
-            // Live pages beneath what blurs show as pictures of themselves meanwhile.
-            .child(
-                canvas(
-                    |_, _, _| {},
-                    |_, _, window, cx| web::look_behind(window, cx),
-                )
-                .absolute()
-                .size(px(0.)),
-            )
+        let at = place.unwrap_or_default();
+        let count = self.stops.len();
+        let arrow = |next: bool| {
+            let (icon, name, class, by, idle) = match next {
+                true => ("chevron-right", "Next", "v-next", 1, at + 1 >= count),
+                false => ("chevron-left", "Before", "v-prev", -1, at == 0),
+            };
+            let own = cx.entity();
+            ib(icon, name)
+                .key(class)
+                .class(class)
+                .class_if(idle, "dim")
+                .disabled(idle)
+                .press(move |_, _, cx| own.update(cx, |this, cx| this.step(by, cx)))
+        };
+        let arrows = if several { vec![arrow(false), arrow(true)] } else { Vec::new() };
+        let detail = self.file.detail(cx).to_string();
+        let small = [Some(detail), place.map(|at| format!("{} of {count}", at + 1))];
+        let small: Vec<String> = small.into_iter().flatten().filter(|own| !own.is_empty()).collect();
+        let mut acts = self.zooms(cx);
+        if !matches!(self.shown.at, At::Compared(..)) {
+            let own = cx.entity();
+            acts.push(
+                ib("download", "Save")
+                    .key("viewer/save")
+                    .press(move |_, _, cx| {
+                        let own = own.clone();
+                        own.update(cx, |this, cx| this.save(cx));
+                    })
+                    .into(),
+            );
+        }
+        let own = cx.entity();
+        let keys: Keys = Box::new(move |event, _, cx| {
+            own.update(cx, |this, cx| this.key(event, cx));
+        });
+        let around = Around {
+            name: self.file.name(cx),
+            small: small.join(", "),
+            caption: self.shown.caption(),
+            acts,
+            stage,
+            body,
+            arrows,
+        };
+        around.draw(NAME, keys, window, cx)
     }
 }

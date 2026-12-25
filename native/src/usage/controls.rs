@@ -4,13 +4,14 @@
 use super::{credits::Credits, state};
 use crate::{
     format::{self, Look},
+    kit::{self, Child, cancel, el, go},
     look::HasLook,
     model::{
         HasModel, Provider,
         accounts::{UsageKey, UsageSnapshot},
         live_usage::LimitStatus,
     },
-    ui::{Button, Kind, TextStyles, dialog, spoken},
+    ui::{Button, Kind, TextStyles, spoken},
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, IntoElement, ParentElement,
@@ -214,8 +215,7 @@ impl Controls {
 struct Confirm(Entity<Controls>);
 
 impl Render for Confirm {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = cx.look();
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let controls = self.0.read(cx);
         let (whose, busy) = (controls.whose.clone(), controls.busy);
         let retries = state::has_attempt(&whose.connection, cx);
@@ -228,58 +228,83 @@ impl Render for Confirm {
         let act = match (busy, retries) {
             (true, _) => "Checking reset…",
             (_, true) => "Retry same reset",
-            _ => "Use one credit",
+            _ => "Use it",
         };
         let own = self.0.clone();
-        let paragraph = || {
-            div()
-                .flex()
-                .flex_wrap()
-                .text_size(look.text_base)
-                .leading(look.leading_normal)
-                .text_color(look.text_muted)
+        let says = match retries {
+            true => "Retries the same request; no second credit is used.".to_owned(),
+            false => format!("The limits of {} start again now.", whose.name),
         };
-        dialog(CONFIRM, "Use one reset credit?")
+        kit::dialog(CONFIRM, "Use one reset credit?")
+            .size("small")
             .busy(busy)
             .on_close(move |_, cx| close(cx))
-            .child(
-                paragraph()
-                    .child("Use one reset credit for\u{a0}")
-                    .child(
-                        div()
-                            .weight(700.)
-                            .text_color(look.text)
-                            .child(whose.name.clone()),
-                    )
-                    .child("?"),
+            .child(el("p").child(says))
+            .foot(cancel("Cancel", move |_, cx| close(cx)).key("cancel").disabled(busy))
+            .foot(
+                go(act)
+                    .key("use")
+                    .disabled(busy || whose.disabled)
+                    .press(move |_, _, cx| {
+                        own.update(cx, |controls, cx| controls.redeem(cx));
+                    }),
             )
-            .children(
-                retries.then(|| {
-                    paragraph().child("Retries the same request; no second credit is used.")
-                }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .justify_end()
-                    .gap(px(8.))
-                    .mt(px(20.))
-                    .child(
-                        Button::new("cancel", "Cancel")
-                            .disabled(busy)
-                            .on_click(move |_, _, cx| close(cx)),
-                    )
-                    .child(
-                        Button::new("use", act)
-                            .kind(Kind::Primary)
-                            .disabled(busy || whose.disabled)
-                            .on_click(move |_, _, cx| {
-                                own.update(cx, |controls, cx| controls.redeem(cx));
-                            }),
-                    ),
-            )
+            .draw(window, cx)
     }
+}
+
+/// The same as the side panel has them: what the account says of itself, and a reset credit to use.
+pub fn inside(
+    whose: Whose,
+    snapshot: Option<&UsageSnapshot>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<Child> {
+    let live = snapshot.and_then(|snapshot| snapshot.live.clone());
+    let live = live.unwrap_or_default();
+    let note = |text: String| -> Child { el("p.none").child(text).into() };
+    if whose.provider == Provider::Claude {
+        let says = live.limit_status.as_ref().and_then(claude_says);
+        return says.map(note).into_iter().collect();
+    }
+    if whose.provider != Provider::Codex {
+        return Vec::new();
+    }
+    let login = live.account_changed.clone();
+    let kept = window.use_keyed_state("limits/controls", cx, |_, cx| {
+        Controls::new(whose.clone(), login.clone(), cx)
+    });
+    kept.update(cx, |controls, cx| controls.follow(whose.clone(), login, cx));
+    let retries = state::has_attempt(&whose.connection, cx);
+    let shown = kept.read(cx);
+    let left = match snapshot.and_then(Credits::of) {
+        Some(Credits::Codex { reset_credits, .. }) => reset_credits,
+        _ => None,
+    };
+    let offers = can_reset(snapshot) || retries;
+    let label = if retries { "Retry the reset" } else { "Use a reset credit" };
+    let (own, busy) = (kept.clone(), shown.busy);
+    let mut all: Vec<Child> = Vec::new();
+    if offers || left.is_some_and(|left| left > 0.) {
+        let button = el("button.soft")
+            .key("limits/reset")
+            .disabled(!offers || whose.disabled || busy)
+            .child(label)
+            .press(move |_, window, cx| {
+                let confirm = cx.new(|_| Confirm(own.clone()));
+                kit::open_dialog(CONFIRM, confirm, window, cx);
+            });
+        let left = left.map(|left| el("small").child(format!("{left} left")));
+        all.push(el("div.acts").child(button).children(left).into());
+    }
+    let result = shown.result.clone();
+    all.extend(result.map(|result| note(result.to_string())));
+    all.extend(shown.notices.iter().map(|notice| {
+        let text = el("p").child(notice.clone());
+        let own = el("div.pr-note").child(el("b").child("Workspace notice")).child(text);
+        Child::from(own)
+    }));
+    all
 }
 
 /// The controls of the account `whose`, drawn as `id`; none where it has nothing to say.

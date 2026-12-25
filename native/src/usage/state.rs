@@ -497,18 +497,9 @@ impl Usage {
         cx.notify();
     }
 
-    /// Shows or closes the details of the panel. Escape closes them too, unless something else took
-    /// it.
-    pub fn show(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.open = open;
-        self.escape = open.then(|| {
-            cx.observe_keystrokes(|usage: &mut Self, event: &KeystrokeEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    usage.show(false, cx);
-                }
-            })
-        });
-        cx.notify();
+    /// Shows what is known of the open chat's limits, in the side panel.
+    pub fn show(&mut self, _: bool, cx: &mut Context<Self>) {
+        cx.defer(super::expand);
     }
 
     /// A cost report shows: it is worked out at once, and each minute until it is `closed`.

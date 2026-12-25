@@ -38,7 +38,7 @@ pub mod times;
 pub mod visual;
 
 pub use changes::{Edited, edited};
-pub use footer::{compaction_row, footer, lists_whole_chat};
+pub use footer::{Aside, Parted, asides, compaction_row, edits_of_chat, edits_of_reply, footer, lists_whole_chat};
 pub use kept::{gone_through, let_go};
 pub use marks::drawing;
 #[cfg(test)]

@@ -33,6 +33,9 @@ pub enum Request {
         named: Vec<String>,
         #[serde(default)]
         since: Option<String>,
+        /// Nobody waits for the answer: a WSL distribution that does not run is not started for it.
+        #[serde(default)]
+        quiet: bool,
     },
     /// What one changes, file by file.
     Files {
@@ -68,6 +71,9 @@ pub enum How {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Listed {
+    /// The branch the folder is on, where it is on one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
     pub pulls: Vec<Pull>,
     /// Why there may be more that could not be read, in one line.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -372,7 +378,10 @@ async fn list(place: &Place, path: &str, named: &[String], since: Option<&str>) 
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         gh(place, &args).await
     }));
-    let mut listed = Listed::default();
+    let mut listed = Listed {
+        branch: Some(branch.clone()).filter(|branch| !branch.is_empty()),
+        ..Listed::default()
+    };
     for (at, answer) in answers.await.into_iter().enumerate() {
         let found = answer.map(|bytes| serde_json::from_slice(&bytes).unwrap_or(Value::Null));
         match found {
@@ -600,8 +609,22 @@ pub async fn manage(
     let linux = distribution.is_some() || !cfg!(windows);
     let place = distribution.map_or(Place::Here, Place::Wsl);
     match request {
-        Request::List { path, named, since } => {
+        Request::List {
+            path,
+            named,
+            since,
+            quiet,
+        } => {
             crate::folders::validate_path(&path, linux)?;
+            if let Place::Wsl(distribution) = &place {
+                let runs = |all: Vec<String>| {
+                    let mut all = all.iter();
+                    all.any(|own| crate::wsl::same_distribution(own, distribution))
+                };
+                if quiet && !runs(running().await) {
+                    return Ok(json!(Listed::default()));
+                }
+            }
             // A folder that is gone has no branch, and what was named stays.
             Ok(json!(list(&place, &path, &named, since.as_deref()).await))
         }

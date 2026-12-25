@@ -18,7 +18,7 @@ type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Goes on to the next place for the keyboard within `focus`, or to the one before, and around at its
 /// end.
-pub(super) fn go_around(focus: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
+pub fn go_around(focus: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
     let mut seen: Vec<FocusHandle> = Vec::new();
     loop {
         match back {

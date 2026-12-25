@@ -50,6 +50,18 @@ impl Limit {
         self.window.used_percent
     }
 
+    /// How far along it is, as the window's own bars are colored.
+    pub fn tone(&self) -> crate::kit::Tone {
+        use crate::kit::Tone;
+        match self.pace.state {
+            State::Below => Tone::Good,
+            State::OnTrack => Tone::Even,
+            State::Ahead => Tone::Warn,
+            State::Exhausted => Tone::Bad,
+            State::Unknown => Tone::Plain,
+        }
+    }
+
     /// `37.5% used`, or that its account is being checked.
     pub fn value(&self) -> SharedString {
         match self.used() {

@@ -1,18 +1,21 @@
-//! UsagePanel.svelte: under the composer, how full the chat's context is and how much of each limit
-//! its account used, and over the composer, once either is pressed, all that is known of them: the
-//! compactions, what the chat itself used and cost, and the account's credits.
-mod chat;
-mod compaction;
-mod details;
+//! UsagePanel.svelte: how full the chat's context is and how much of each limit its account used: in the
+//! line under the composer (strip.rs), in the small instruments of the side panel (tiles.rs), and there,
+//! once one of these is pressed, all that is known of the context with its compaction (context.rs) and of
+//! the limits with the account's credits and the other accounts (limits.rs).
+mod context;
+mod limits;
 mod strip;
 #[cfg(test)]
 mod tests;
+mod tiles;
 
-pub use details::details;
+pub use context::context;
+pub use limits::limits;
+pub use tiles::{context as context_tile, limits as limits_tile};
 
 use super::{
     estimate::{AccountKeys, Total, totals, window_share},
-    limits::{Shows, visible_limits},
+    limits::{Shows as Limits, visible_limits},
     meter::{self, Meter, Room},
     pace::Standing,
     readings,
@@ -29,7 +32,7 @@ use crate::{
 use gpui_kit::{AnyElement, App, Entity, SharedString, Window};
 
 /// What the panel shows of the chat the window shows, or of a new one.
-struct Shown {
+pub struct Shown {
     settings: ChatSettings,
     chat: Option<Entity<Chat>>,
     snapshot: Option<UsageSnapshot>,
@@ -50,7 +53,7 @@ struct Shown {
 }
 
 impl Shown {
-    fn now(cx: &mut App) -> Option<Self> {
+    pub fn now(cx: &mut App) -> Option<Self> {
         let model = cx.model().clone();
         if !model.workspace.read(cx).is_ready() {
             return None;
@@ -108,7 +111,7 @@ impl Shown {
         let account = keys
             .of(settings.connection_id.as_ref(), settings.provider, None)
             .key;
-        let shows = Shows {
+        let shows = Limits {
             provider: settings.provider,
             model: &settings.model,
             checking,
@@ -150,4 +153,15 @@ impl Shown {
 pub fn panel(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let shown = Shown::now(cx)?;
     Some(strip::strip(&shown, window, cx))
+}
+
+/// Nothing lies over the composer any more: what the line under it leads to stands in the side panel.
+/// Its name is left for the page that is being ported.
+pub fn details(
+    _: gpui_kit::Pixels,
+    _: Option<gpui_kit::Pixels>,
+    _: &mut Window,
+    _: &mut App,
+) -> Option<AnyElement> {
+    None
 }

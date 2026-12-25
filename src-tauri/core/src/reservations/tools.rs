@@ -7,9 +7,9 @@
 //! the conversation's own agent. `pc_wait` waits as long as the computer stays reserved, so every
 //! answer goes back through `Session::rx`, which the reply's loop writes to the CLI, and never
 //! holds up the loop meanwhile.
-use super::{Asker, Broker, Refusal, Start};
+use super::{Asker, Broker, Halt, Refusal, Start};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -69,10 +69,10 @@ const CODEX_WAIT: &str = " It waits only while you do nothing else: another call
 /// tool call (`Broker::grant_news`).
 const WENT_ON: &str =
     "This wait ended: you went on working beside it, and pc_wait waits only while you do nothing else.";
-const RELEASE_DESCRIPTION: &str = "End this chat's reservation of the computer right after the last measured run, before reading logs or writing up, so other chats go on. Returns a report: what kept the window closed and for how long, other chats' work that ran while it was open, how busy the computer was (this chat's processes apart from everything else, with the busiest other programs and whose they are), whether the measurement ran beside other heavy work and whose (a chat, Claude Code or Codex outside Agent Studio, the system or the user's programs), and how long other chats waited because of it. Read it before trusting the numbers: when its Measurement line says it ran beside other heavy work, tell the user and offer to measure again. With name or landing: true, release that named reservation or landing turn instead, right after you are done with it (a landing turn right after the push); without them, a chat that holds no reservation of the computer releases its named ones. When the chat holding the computer asked this chat to hand over what it holds, pc_release hands over instead: Agent Studio closes the programs this chat left running, and its commands and MCP tool calls wait until that measurement ends.";
+const RELEASE_DESCRIPTION: &str = "End this chat's reservation of the computer right after the last measured run, before reading logs or writing up, so other chats go on. Returns a report: what kept the window closed and for how long, other chats' work that ran while it was open, how busy the computer was (this chat's processes apart from everything else, with the busiest other programs and whose they are), whether the measurement ran beside other heavy work and whose (a chat, Claude Code or Codex outside Agent Studio, the system or the user's programs), and how long other chats waited because of it. Read it before trusting the numbers: when its Measurement line says it ran beside other heavy work, tell the user and offer to measure again. With name or landing: true, release that named reservation or landing turn instead, right after you are done with it (a landing turn right after the push); without them, a chat that holds no reservation of the computer releases its named ones. When the chat holding the computer asked this chat to hand over what it holds, pc_release hands over instead: Agent Studio stops the commands this chat runs in the background, closes the programs it left running, and holds its commands and MCP tool calls until that measurement ends. With background: true it releases nothing and only stops the commands this chat runs in the background, for another chat's measurement that waits for them.";
 const LAND_DESCRIPTION: &str = "Land this chat's branch on its repository's main branch through the repository's merge train, instead of a landing turn, when the repository has one (.agent-studio/train.json in its main checkout; otherwise this says so, and you land with pc_reserve and landing: true). Call it once your branch, merged with a freshly fetched main branch, passed your own pipeline and is committed: the car carries the commit the branch's head is on now. The branch is the one checked out where this chat works now, a worktree it entered included, when that is in this chat's repository, else in its folder; path names another checkout or worktree. The train merges the cars queued, up to a few at a time, onto a fresh main branch, runs the repository's pipeline once, pushes and brings the main checkout up to date; a car that conflicts or breaks the pipeline comes back with the reason and its log, and the others land. Then call pc_wait: it returns once yours landed or came back. Calling it again after a new commit brings a waiting car up to date; pc_release with landing: true takes a car that has not left yet off the train. A car needs no running reply: what became of it reaches this chat with its next tool call.";
 const STOP_DESCRIPTION: &str = "Stop programs a chat left running on this computer outside its CLI, such as an editor, a game or a server, by the program numbers pc_status lists for it, and with background: true the background work its CLI keeps. Only for a chat that is not replying now, or this chat's own programs: ask a replying chat to hand over instead, with chat_message and hand_over: true. A program with a window is asked to close as its close button asks, so it may still ask about unsaved work; one without a window is ended. Programs the user started are never a chat's: ask the user about those.";
-const MESSAGE_DESCRIPTION: &str = "Send a message to another chat replying on this computer, to coordinate your work on it: another agent reads it, not the user, with its next tool call, or at once while it only waits. With hand_over: true, the chat holding the computer for a measurement asks that chat to hand over what it holds, such as an editor it still works with: that chat's commands and MCP tool calls run again until it hands over with pc_release, and your window waits until it does or its reply ends; Agent Studio then closes the programs it left running. Name the chat by its title or its id, as pc_status names it. A chat you started with chat_start takes a message while idle too, as its next one, and its reply comes back to you as its first does: account, model and reasoning then change what it goes on with, such as another account once its own reached a usage limit.";
+const MESSAGE_DESCRIPTION: &str = "Send a message to another chat replying on this computer, to coordinate your work on it: another agent reads it, not the user, with its next tool call, or at once while it only waits. With hand_over: true, the chat holding the computer for a measurement asks that chat to hand over what it holds, such as an editor it still works with: that chat's commands and MCP tool calls run again until it hands over with pc_release, and your window waits until it does or its reply ends; Agent Studio then stops the commands it runs in the background and closes the programs it left running. Name the chat by its title or its id, as pc_status names it. A chat you started with chat_start takes a message while idle too, as its next one, and its reply comes back to you as its first does: account, model and reasoning then change what it goes on with, such as another account once its own reached a usage limit.";
 
 fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
     json!({"name":name,"description":description,"inputSchema":{
@@ -106,7 +106,8 @@ pub fn tools() -> Vec<Value> {
             RELEASE_DESCRIPTION,
             json!({
                 "name":{"type":"string","minLength":1,"description":"Release this named reservation."},
-                "landing":{"type":"boolean","description":"Release this chat's landing turn, and take its branch off a merge train it has not left on yet."}
+                "landing":{"type":"boolean","description":"Release this chat's landing turn, and take its branch off a merge train it has not left on yet."},
+                "background":{"type":"boolean","description":"Release nothing, and stop the commands this chat runs in the background, for another chat's measurement that waits for them."}
             }),
             &[],
         ),
@@ -345,6 +346,89 @@ type Holdings = Arc<std::sync::Mutex<HashMap<String, Holding>>>;
 /// Claude's calls of these tools not answered yet, by their number, each with its answer when its
 /// reply ends first (`Session::let_go`); and how many there were.
 type Calls = Arc<std::sync::Mutex<(HashMap<u64, Value>, u64)>>;
+/// Requests of these tools' own to the reply's Codex app-server that it has not answered yet, by
+/// their id.
+type Asked = Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<Value>>>>;
+/// How long it has to answer one: a liveness bound.
+const ANSWERS: Duration = Duration::from_secs(5);
+
+/// Stops commands a chat runs in the background through its reply's CLI, to which `tx` writes, as
+/// the chat's own agent would: a Claude CLI ends their tasks, and a Codex app-server the terminals it
+/// keeps running for the chat's threads.
+fn halt(tx: mpsc::UnboundedSender<Value>, asked: Asked) -> Halt {
+    Arc::new(move |works| {
+        let (tx, asked) = (tx.clone(), asked.clone());
+        Box::pin(async move {
+            let mut threads: BTreeMap<String, HashSet<String>> = BTreeMap::new();
+            for work in works {
+                let codex = work.id.strip_prefix("codex:");
+                if let Some(task) = &work.task {
+                    let id = format!("studio-hand-over-{}", uuid::Uuid::new_v4());
+                    let _ = tx.send(json!({"type":"control_request","request_id":id,"request":{
+                        "subtype":"stop_task","task_id":task
+                    }}));
+                } else if let Some((thread, item)) = codex.and_then(|id| id.split_once(':')) {
+                    let items = threads.entry(thread.into()).or_default();
+                    items.insert(item.into());
+                }
+            }
+            for (thread, items) in threads {
+                terminate(&tx, &asked, &thread, &items).await;
+            }
+        })
+    })
+}
+
+/// Has Codex end the commands `items` it keeps running in the background of `thread`, page by page
+/// (`thread/backgroundTerminals`, experimental). A Codex without them answers with an error.
+async fn terminate(
+    tx: &mpsc::UnboundedSender<Value>,
+    asked: &Asked,
+    thread: &str,
+    items: &HashSet<String>,
+) {
+    let mut params = json!({"threadId":thread});
+    while let Some(page) = ask(tx, asked, "thread/backgroundTerminals/list", &params).await {
+        for terminal in page["data"].as_array().into_iter().flatten() {
+            let its = |item: &str| items.contains(item);
+            if terminal["itemId"].as_str().is_some_and(its) {
+                let end = json!({"threadId":thread,"processId":terminal["processId"]});
+                ask(tx, asked, "thread/backgroundTerminals/terminate", &end).await;
+            }
+        }
+        params["cursor"] = page["nextCursor"].clone();
+        if params["cursor"].is_null() {
+            break;
+        }
+    }
+}
+
+/// Asks the reply's Codex app-server for `method`: its result, or None when it refuses or does not
+/// answer in time.
+async fn ask(
+    tx: &mpsc::UnboundedSender<Value>,
+    asked: &Asked,
+    method: &str,
+    params: &Value,
+) -> Option<Value> {
+    let waiting = || {
+        asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    // No number, by which the reply's own requests go.
+    let id = format!("studio-pc-{}", uuid::Uuid::new_v4());
+    let (answer, answers) = oneshot::channel();
+    waiting().insert(id.clone(), answer);
+    let sent = tx.send(json!({"id":id,"method":method,"params":params}));
+    let answer = match sent {
+        Ok(()) => tokio::time::timeout(ANSWERS, answers).await.ok(),
+        Err(_) => None,
+    };
+    waiting().remove(&id);
+    answer?.ok()?.get("result").cloned()
+}
+
 /// What an agent reads of a call its chat's reply ended before: a sub-agent's in the background, which
 /// goes on into the next.
 const REPLY_ENDED_FIRST: &str = "This call ended without its answer: this chat's reply ended while it ran. Make it again if you still need it.";
@@ -395,6 +479,7 @@ pub struct Session {
     cancel: CancellationToken,
     /// Codex's waits not answered yet, by the id of their request as JSON text.
     codex_waits: Arc<std::sync::Mutex<HashMap<String, CodexWait>>>,
+    asked: Asked,
     /// The reply's Codex app-server offers Agent Studio's waits outside code mode
     /// (`Process::direct_waits`), so a call of `pc_wait` in their namespace is a direct one.
     direct_waits: std::sync::atomic::AtomicBool,
@@ -414,6 +499,8 @@ impl Session {
     pub fn new(broker: Arc<Broker>, conversation: &str, run_id: &str) -> Self {
         broker.attach(run_id, conversation, None);
         let (tx, rx) = mpsc::unbounded_channel();
+        let asked = Asked::default();
+        broker.halts(run_id, halt(tx.clone(), asked.clone()));
         Self {
             broker,
             conversation: conversation.into(),
@@ -429,6 +516,7 @@ impl Session {
             rx,
             cancel: CancellationToken::new(),
             codex_waits: Arc::default(),
+            asked,
             direct_waits: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -759,10 +847,35 @@ impl Session {
         Some(())
     }
 
-    /// Reads a notification of this reply's Codex app-server for its waits (`CodexWait`): one that
+    /// Reads a line of this reply's Codex app-server for its waits (`CodexWait`): one that
     /// Codex gave up ends without an answer, and one whose agent went on working beside it ends
-    /// with where the chat stands, so the chat no longer counts as waiting for the computer.
+    /// with where the chat stands, so the chat no longer counts as waiting for the computer. And for
+    /// what it answers these tools' own requests (`ask`), and the steps of its agents, by which the
+    /// commands they left running in the background are told (`Broker::codex_stepped`).
     pub fn codex_seen(&self, value: &Value) {
+        let Some(method) = value["method"].as_str() else {
+            let id = value["id"].as_str().unwrap_or_default();
+            let mut asked = self
+                .asked
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(answer) = asked.remove(id) {
+                let _ = answer.send(value.clone());
+            }
+            return;
+        };
+        if let Some(thread) = value["params"]["threadId"].as_str() {
+            // A command that begins may be the next of a script its agent still waits for.
+            let step = value["params"]["item"]["type"].as_str();
+            let step = step.is_some_and(|kind| !matches!(kind, "commandExecution" | "userMessage"));
+            match method {
+                "thread/tokenUsage/updated" => {
+                    self.broker.codex_stepped(&self.run_id, thread, false)
+                }
+                "item/started" if step => self.broker.codex_stepped(&self.run_id, thread, true),
+                _ => {}
+            }
+        }
         let mut waits = self.waits();
         let mut ended = vec![];
         for (request, wait) in waits.iter_mut() {
@@ -911,7 +1024,7 @@ impl Context {
 fn fields(name: &str) -> &'static [&'static str] {
     match name {
         RESERVE => &["purpose", "minutes", "scope", "name", "landing"],
-        RELEASE => &["name", "landing"],
+        RELEASE => &["name", "landing", "background"],
         LAND => &["purpose", "path"],
         STOP => &["chat", "programs", "background"],
         // `text` too, as an agent may name the message.
@@ -1037,6 +1150,26 @@ async fn act(
                 })
                 .await;
         }
+        RELEASE if args["background"] == true => {
+            if named()?.is_some() {
+                return Err(
+                    "background stands alone: release the turn or the name in a call of its own."
+                        .into(),
+                );
+            }
+            // As a hand-over, it ends what it began though its reply is stopped meanwhile.
+            let (over, chat) = (broker.clone(), conversation.to_string());
+            let agent = context.agent.clone();
+            let stopped = crate::runtime::spawn(async move {
+                let asker = Asker {
+                    chat: &chat,
+                    agent: agent.as_deref(),
+                };
+                over.stop_background(asker).await
+            });
+            let failed = |_| "Could not stop what this chat runs in the background.".to_string();
+            stopped.await.map_err(failed).and_then(|stopped| stopped)
+        }
         RELEASE => match named()? {
             // A landing turn, and the chat's branch waiting for a merge train.
             Some((key, name, true)) => {
@@ -1056,7 +1189,14 @@ async fn act(
                 // It closes what the chat left running even if its reply is stopped meanwhile: one
                 // cut short kept the window that waits for it closed for good.
                 let (over, chat) = (broker.clone(), conversation.to_string());
-                let over = crate::runtime::spawn(async move { over.hand_over(&chat).await });
+                let agent = context.agent.clone();
+                let over = crate::runtime::spawn(async move {
+                    let asker = Asker {
+                        chat: &chat,
+                        agent: agent.as_deref(),
+                    };
+                    over.hand_over(asker).await
+                });
                 match over.await.ok().flatten() {
                     Some(result) => result,
                     None => match broker.release(conversation) {
@@ -1643,6 +1783,7 @@ mod tests {
                     conversation: "other".into(),
                     id: "claude:serve".into(),
                     label: "npm run dev".into(),
+                    ..Default::default()
                 }]
             }),
             None,
@@ -1961,6 +2102,164 @@ mod tests {
     }
 
     /// A call of `pc_wait` in the namespace a Codex app-server offers outside code mode.
+    /// A broker whose measuring chat asked `other` to hand over, and what it lists of background work.
+    fn asked_to_hand_over(
+        listed: Vec<super::super::BackgroundWork>,
+    ) -> (
+        Arc<Broker>,
+        Arc<std::sync::Mutex<Vec<super::super::BackgroundWork>>>,
+    ) {
+        let list = Arc::new(std::sync::Mutex::new(listed));
+        let works = list.clone();
+        let broker = Broker::new(
+            Box::new(|_| {}),
+            Box::new(|_| None),
+            Box::new(move || works.lock().unwrap().clone()),
+            None,
+        );
+        broker
+            .set_settings(super::super::Settings { lull_minutes: 0.0 })
+            .unwrap();
+        broker.run_started("run-bench", "bench");
+        broker.run_started("run-other", "other");
+        broker.reserve("run-bench", "bench", "Profile", None);
+        broker
+            .message("bench", "other", "Hand over, please.", true)
+            .unwrap();
+        (broker, list)
+    }
+
+    #[tokio::test]
+    async fn a_claude_chat_that_hands_over_has_its_cli_stop_its_background_tasks() {
+        let serve = super::super::BackgroundWork {
+            conversation: "other".into(),
+            id: "claude:serve".into(),
+            label: "Serve the page".into(),
+            task: Some("b1".into()),
+            ..Default::default()
+        };
+        let watch = super::super::BackgroundWork {
+            id: "claude:watch".into(),
+            label: "Watch the checks".into(),
+            monitor: true,
+            task: Some("b2".into()),
+            ..serve.clone()
+        };
+        let (broker, list) = asked_to_hand_over(vec![serve, watch]);
+        let mut session = Session::new(broker.clone(), "other", "run-other");
+        session.claude(&call(RELEASE, json!({}))).unwrap();
+        // As the reply's own Stop does, for the command alone and never for a Monitor.
+        let stop = session.rx.recv().await.unwrap();
+        assert_eq!(stop["type"], "control_request");
+        assert_eq!(
+            stop["request"],
+            json!({"subtype":"stop_task","task_id":"b1"})
+        );
+        assert!(stop["request_id"]
+            .as_str()
+            .unwrap()
+            .starts_with("studio-hand-over-"));
+        list.lock().unwrap().remove(0);
+        let (error, text) = text(&session.rx.recv().await.unwrap());
+        assert!(!error, "{text}");
+        assert!(text.contains("What this chat left running: Serve the page stopped. Your Monitors go on, and the measurement waits while one works: Watch the checks."), "{text}");
+    }
+
+    /// `background` stands alone, and with no measurement that waits it stops and releases nothing.
+    #[tokio::test]
+    async fn a_chat_has_its_background_work_stopped_in_a_call_of_its_own() {
+        let broker = broker();
+        broker.run_started("run-other", "other");
+        broker.take_turn("run-other", "other", "name:tools", "tools", false, "Edit");
+        let mut session = Session::new(broker.clone(), "other", "run-other");
+        for (arguments, says) in [
+            (
+                json!({"background":true,"name":"tools"}),
+                "background stands alone",
+            ),
+            (
+                json!({"background":true}),
+                "No measurement waits for what this chat runs",
+            ),
+        ] {
+            session.claude(&call(RELEASE, arguments)).unwrap();
+            let (error, text) = text(&session.rx.recv().await.unwrap());
+            assert!(error && text.starts_with(says), "{text}");
+        }
+        assert_eq!(broker.snapshot().turns.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_codex_chat_that_hands_over_has_codex_end_its_background_terminals() {
+        let mut decoder = ToolDecoder::default();
+        let mut item = |method: &str, status: &str| {
+            let line = json!({"method":method,"params":{"threadId":"t","item":{"id":"serve",
+                "type":"commandExecution","command":"npm run dev","status":status}}});
+            decoder.codex_server(&line, "t").pop().unwrap()
+        };
+        let (serve, ended) = (
+            item("item/started", "inProgress"),
+            item("item/completed", "failed"),
+        );
+        let release = json!({"id":12,"method":"item/tool/call","params":{"threadId":"t","turnId":"u",
+            "tool":RELEASE,"arguments":{}}});
+        // A Codex that knows of no terminals refuses, and the hand-over goes on without it.
+        for (known, outcome) in [
+            (true, "`npm run dev` stopped"),
+            (false, "`npm run dev` did not stop"),
+        ] {
+            let (broker, _) = asked_to_hand_over(vec![]);
+            let mut session = Session::new(broker.clone(), "other", "run-other");
+            session.thread("t");
+            broker.tool("run-other", &serve);
+            // The request that began it ended, and its agent calls pc_release with its next.
+            session.codex_seen(&json!({"method":"thread/tokenUsage/updated","params":{"threadId":"t","turnId":"u"}}));
+            session.codex_seen(&started(
+                "t",
+                "u",
+                json!({"type":"dynamicToolCall","id":"call-9"}),
+            ));
+            session.codex(&release).unwrap();
+            let list = session.rx.recv().await.unwrap();
+            assert_eq!(list["method"], "thread/backgroundTerminals/list");
+            assert_eq!(list["params"], json!({"threadId":"t"}));
+            let answers = |request: &Value, answer: Value| {
+                let mut line = answer;
+                line["id"] = request["id"].clone();
+                session.codex_seen(&line);
+            };
+            if known {
+                answers(
+                    &list,
+                    json!({"result":{"data":[
+                    {"itemId":"another","processId":"3","command":"x"},
+                    {"itemId":"serve","processId":"7","command":"npm run dev"}
+                ],"nextCursor":null}}),
+                );
+                let end = session.rx.recv().await.unwrap();
+                assert_eq!(end["method"], "thread/backgroundTerminals/terminate");
+                assert_eq!(end["params"], json!({"threadId":"t","processId":"7"}));
+                session.codex_seen(&json!({"id":end["id"],"result":{"terminated":true}}));
+                broker.tool("run-other", &ended);
+            } else {
+                answers(
+                    &list,
+                    json!({"error":{"code":-32601,"message":"unknown method"}}),
+                );
+            }
+            let answer = answered(&mut session).await;
+            let text = answer["result"]["contentItems"][0]["text"]
+                .as_str()
+                .unwrap();
+            assert!(
+                text.contains(&format!("What this chat left running: {outcome}.")),
+                "{text}"
+            );
+            assert_eq!(broker.snapshot().reservations[0].phase, "open");
+            assert!(session.asked.lock().unwrap().is_empty());
+        }
+    }
+
     fn direct_wait(id: u64, call: &str) -> Value {
         json!({"id":id,"method":"item/tool/call","params":{"threadId":"t","turnId":"u","callId":call,"tool":WAIT,"namespace":crate::providers::codex_chat::WAITS_NAMESPACE,"arguments":{}}})
     }

@@ -113,9 +113,10 @@ impl Tree {
             beside.as_ref().map(ToString::to_string),
         ];
         let says: Vec<_> = says.into_iter().flatten().chain(running).collect();
-        // What it is for, and where, as the pointer rests on it.
-        let about = [&*screen.description, screen.folder_name()];
-        let about: Vec<_> = about.into_iter().filter(|part| !part.is_empty()).collect();
+        // What it is for, and in which folder it runs, as the pointer rests on it.
+        let folder = Some(screen.folder_name()).filter(|_| !screen.project.is_empty());
+        let about = [Some(&*screen.description), folder].into_iter().flatten();
+        let about: Vec<_> = about.filter(|part| !part.is_empty()).collect();
         let works = screen.running > 0;
         let end = (beside.is_some() || works).then(|| {
             el("span.end")
@@ -126,7 +127,7 @@ impl Tree {
         let face = el("button")
             .key(key.clone())
             .focused_by(&self.handle(&key, cx))
-            .title(about.join(", "))
+            .title(about.join("\n"))
             .says(says.join(", "))
             .selected(current)
             .child(icon(screen.glyph(), 16.))

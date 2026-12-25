@@ -182,6 +182,12 @@ user's words on each round decide where the two differ. For the window:
 - What a part does is held by tests in `src/<part>/tests`, which press, type and read as a user does
   (`src/testing.rs`). `pictures/window` drives a real window on a desktop that is never shown.
 
+- `scripts/native-preview` looks at the window over the user's own chats, of which no sample has everything: `data.mjs`
+  copies them into a preview's own folder (never the installed app's), `build.sh` builds that preview, and
+  `node scripts/native-preview/see.mjs <folder> step …` drives it on a desktop nobody sees and pictures it. What it
+  shows is private: it stays in `artifacts/preview`, is shown to nobody and copied nowhere. What only a window on the
+  user's own desktop reads (Usage, Computer) says that it reads there.
+
 ## Working side by side
 
 Each area is ported in a worktree and on a branch of its own, made from `2.0-revamp`, with a build folder of its
@@ -213,9 +219,9 @@ area under [State](#state). Nothing is pushed.
 |---|---|
 | The engine (`native/markup`), its proof | done |
 | The look and the behavior as one arrangement (`look/arranged.rs`), Undo | done |
-| The kit (`kit/`), the frame, the tabs, the keys, the field that finds everything | done, to be finished with the areas |
-| The sidebar | drawn as designed; its tests are being brought along |
-| Chat | to do |
+| The kit (`kit/`), the frame, the tabs, the keys, the field that finds everything | done |
+| The sidebar | done, with its tests |
+| Chat | done: `chat/story/` is the readable history over what replies record, in every mode of Customize; `chat/column/` keeps it tied to its end |
 | Message box and new chat | done |
 | Side panel | done: `panel/` holds the tabs and what opens inside, `panels/` the pages, files and sub-agents of each chat, `viewers/viewer.rs` one file as large as the window |
 | Usage, Settings, Now, the dialogs of accounts and computers | done, with their tests |

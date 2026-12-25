@@ -110,6 +110,22 @@ pub async fn now(members: Members) -> HashMap<String, Vec<Program>> {
     .unwrap_or_default()
 }
 
+/// The processes of `chat` that run under its CLI now, on this computer: what the CLI runs, rather than
+/// what a command let go of. Empty where the computer cannot be read.
+pub async fn inside(members: Members, chat: &str) -> HashSet<(u32, u64)> {
+    let chat = chat.to_string();
+    let read = crate::panics::spawn_blocking(move || {
+        let reading = super::machine::read()?;
+        let mut left = left_running(&reading, &members, None, &HashSet::new());
+        let left = left.remove(&chat).unwrap_or_default().into_iter();
+        let left: HashSet<(u32, u64)> = left.flat_map(|program| program.processes).collect();
+        let its = reading.processes.iter().map(|p| (p.pid, p.began));
+        let its = its.filter(|(pid, _)| members.chats.get(pid) == Some(&chat));
+        Some(its.filter(|one| !left.contains(one)).collect())
+    });
+    read.await.ok().flatten().unwrap_or_default()
+}
+
 /// What became of a program asked to stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {

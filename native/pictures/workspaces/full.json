@@ -6654,649 +6654,396 @@
   "read_context": {
    "provider": "claude",
    "model": "opus",
-   "checkedAt": 1797951492000,
-   "execution": "Windows · Claude Code 2.1.339",
-   "folder": "C:\\Projects\\atlas",
-   "profile": "C:\\Users\\vera\\.claude",
-   "truncated": false,
+   "checkedAt": 1798124220000,
+   "execution": "Windows",
+   "folder": "",
+   "profile": "",
    "entries": [
     {
      "name": "CLAUDE.md",
-     "path": "C:\\Projects\\atlas\\CLAUDE.md",
+     "path": "C:\\Users\\me\\.claude\\instructions\\CLAUDE.md",
      "kind": "instructions",
      "scope": "Project",
      "status": "reported",
      "detail": "",
-     "bytes": 400978,
-     "chars": 400875,
-     "lines": 6683
+     "bytes": 14336,
+     "chars": 14336
     },
     {
      "name": "CLAUDE.md",
-     "path": "C:\\Users\\vera\\.claude\\CLAUDE.md",
+     "path": "C:\\Users\\me\\.claude\\instructions\\CLAUDE.md",
      "kind": "instructions",
      "scope": "User",
      "status": "reported",
      "detail": "",
-     "bytes": 2310,
-     "chars": 2310,
-     "lines": 39
+     "bytes": 2355,
+     "chars": 2355
     },
     {
-     "name": "CLAUDE.local.md",
-     "path": "C:\\Projects\\atlas\\CLAUDE.local.md",
-     "kind": "instructions",
-     "scope": "Project",
-     "status": "discovered",
-     "detail": "",
-     "bytes": 900,
-     "chars": 900,
-     "lines": 15
-    },
-    {
-     "name": "relay.md",
-     "path": "C:\\Projects\\atlas\\.claude\\rules\\relay.md",
+     "name": "chart.md",
+     "path": "C:\\Users\\me\\.claude\\instructions\\chart.md",
      "kind": "instructions",
      "scope": "Project rules",
-     "status": "discovered",
-     "detail": "Loaded for relay/** and src/lib/sync.ts.",
-     "bytes": 18400,
-     "chars": 18400,
-     "lines": 307,
-     "scoped": true
-    },
-    {
-     "name": "AGENTS.md",
-     "path": "C:\\Projects\\atlas\\AGENTS.md",
-     "kind": "instructions",
-     "scope": "Project",
-     "status": "reference",
+     "status": "reported",
      "detail": "",
-     "bytes": 1204,
-     "chars": 1204,
-     "lines": 20
+     "bytes": 6144,
+     "chars": 6144
     },
     {
      "name": "release-notes",
-     "path": "C:\\Projects\\atlas\\.claude\\skills\\release-notes\\SKILL.md",
+     "path": "C:\\Users\\me\\.claude\\skills\\release-notes",
      "kind": "skills",
      "scope": "Project",
      "status": "reported",
-     "detail": "Writes the notes of a release from the commits since the last one."
+     "detail": "Writes the notes of a release from its commits"
     },
     {
      "name": "svg-art",
-     "path": "C:\\Users\\vera\\.claude\\skills\\svg-art\\SKILL.md",
+     "path": "C:\\Users\\me\\.claude\\skills\\svg-art",
      "kind": "skills",
      "scope": "User",
      "status": "reported",
-     "detail": "Draws icons and logos as vectors."
+     "detail": "Draws icons and logos in code"
+    },
+    {
+     "name": "blender",
+     "path": "C:\\Users\\me\\.claude\\skills\\blender",
+     "kind": "skills",
+     "scope": "User",
+     "status": "reported",
+     "detail": "Builds and renders 3D models"
+    },
+    {
+     "name": "deep-research",
+     "path": "C:\\Users\\me\\.claude\\skills\\deep-research",
+     "kind": "skills",
+     "scope": "User",
+     "status": "reported",
+     "detail": "Reads many sources and writes a report"
     },
     {
      "name": "old-deploy",
-     "path": "C:\\Users\\vera\\.claude\\skills\\old-deploy\\SKILL.md",
+     "path": "C:\\Users\\me\\.claude\\skills\\old-deploy",
      "kind": "skills",
      "scope": "User",
      "status": "disabled",
-     "detail": ""
-    },
-    {
-     "name": "changelog",
-     "path": "C:\\Users\\vera\\.claude\\skills\\changelog\\SKILL.md",
-     "kind": "skills",
-     "scope": "User",
-     "status": "reported",
-     "detail": ""
-    },
-    {
-     "name": "db-migrate",
-     "path": "C:\\Users\\vera\\.claude\\skills\\db-migrate\\SKILL.md",
-     "kind": "skills",
-     "scope": "User",
-     "status": "reported",
-     "detail": ""
-    },
-    {
-     "name": "e2e-tests",
-     "path": "C:\\Users\\vera\\.claude\\skills\\e2e-tests\\SKILL.md",
-     "kind": "skills",
-     "scope": "User",
-     "status": "reported",
-     "detail": ""
-    },
-    {
-     "name": "i18n",
-     "path": "C:\\Users\\vera\\.claude\\skills\\i18n\\SKILL.md",
-     "kind": "skills",
-     "scope": "User",
-     "status": "reported",
-     "detail": ""
-    },
-    {
-     "name": "load-test",
-     "path": "C:\\Users\\vera\\.claude\\skills\\load-test\\SKILL.md",
-     "kind": "skills",
-     "scope": "User",
-     "status": "reported",
-     "detail": ""
-    },
-    {
-     "name": "pdf-report",
-     "path": "C:\\Users\\vera\\.claude\\skills\\pdf-report\\SKILL.md",
-     "kind": "skills",
-     "scope": "User",
-     "status": "reported",
-     "detail": ""
-    },
-    {
-     "name": "perf-trace",
-     "path": "C:\\Users\\vera\\.claude\\skills\\perf-trace\\SKILL.md",
-     "kind": "skills",
-     "scope": "User",
-     "status": "reported",
-     "detail": ""
-    },
-    {
-     "name": "sprite-sheet",
-     "path": "C:\\Users\\vera\\.claude\\skills\\sprite-sheet\\SKILL.md",
-     "kind": "skills",
-     "scope": "User",
-     "status": "reported",
-     "detail": ""
-    },
-    {
-     "name": "threat-model",
-     "path": "C:\\Users\\vera\\.claude\\skills\\threat-model\\SKILL.md",
-     "kind": "skills",
-     "scope": "User",
-     "status": "reported",
-     "detail": ""
-    },
-    {
-     "name": "MEMORY.md",
-     "path": "C:\\Users\\vera\\.claude\\projects\\C--Projects-atlas\\memory\\MEMORY.md",
-     "kind": "memories",
-     "scope": "Project memory",
-     "status": "reported",
-     "detail": "",
-     "bytes": 5200,
-     "chars": 5200,
-     "lines": 87
-    },
-    {
-     "name": "relay-timeouts.md",
-     "path": "C:\\Users\\vera\\.claude\\projects\\C--Projects-atlas\\memory\\relay-timeouts.md",
-     "kind": "memories",
-     "scope": "Project memory",
-     "status": "discovered",
-     "detail": ""
+     "detail": "Deploys the way it was done before"
     },
     {
      "name": "agent_studio",
-     "path": "",
+     "path": "C:\\Users\\me\\.claude\\mcps\\agent_studio",
      "kind": "mcps",
      "scope": "Agent Studio",
-     "status": "connected",
-     "detail": "Provided by the app."
-    },
-    {
-     "name": "docs-mcp",
-     "path": "",
-     "kind": "mcps",
-     "scope": "User",
      "status": "connected",
      "detail": ""
     },
     {
      "name": "linear",
-     "path": "",
+     "path": "C:\\Users\\me\\.claude\\mcps\\linear",
      "kind": "mcps",
      "scope": "Project",
      "status": "needsAuth",
      "detail": ""
     },
     {
-     "name": "figma",
-     "path": "",
+     "name": "docs",
+     "path": "C:\\Users\\me\\.claude\\mcps\\docs",
      "kind": "mcps",
      "scope": "User",
-     "status": "disabled",
+     "status": "connected",
      "detail": ""
     },
     {
-     "name": "PreToolUse · Command 1",
-     "path": "C:\\Projects\\atlas\\.claude\\settings.json",
-     "kind": "hooks",
-     "scope": "Project",
-     "status": "configured",
-     "detail": "Command hook. Matcher: Bash."
+     "name": "browser",
+     "path": "C:\\Users\\me\\.claude\\mcps\\browser",
+     "kind": "mcps",
+     "scope": "User",
+     "status": "connected",
+     "detail": ""
     },
     {
-     "name": "Stop · Command 2",
-     "path": "C:\\Projects\\atlas\\.claude\\settings.json",
-     "kind": "hooks",
+     "name": "tide-readings.md",
+     "path": "C:\\Users\\me\\.claude\\memories\\tide-readings.md",
+     "kind": "memories",
      "scope": "Project",
-     "status": "needsReview",
-     "detail": "Command hook. Trust: modified."
+     "status": "reported",
+     "detail": "Where the readings come from",
+     "bytes": 1024,
+     "chars": 1024
     },
     {
-     "name": "SessionStart · Command 3",
-     "path": "C:\\Users\\vera\\.claude\\settings.json",
+     "name": "no-worktrees.md",
+     "path": "C:\\Users\\me\\.claude\\memories\\no-worktrees.md",
+     "kind": "memories",
+     "scope": "Project",
+     "status": "reported",
+     "detail": "Work in the main folder",
+     "bytes": 1024,
+     "chars": 1024
+    },
+    {
+     "name": "format.js",
+     "path": "C:\\Users\\me\\.claude\\hooks\\format.js",
+     "kind": "hooks",
+     "scope": "Project",
+     "status": "reported",
+     "detail": "Before a command"
+    },
+    {
+     "name": "notify.js",
+     "path": "C:\\Users\\me\\.claude\\hooks\\notify.js",
      "kind": "hooks",
      "scope": "User",
-     "status": "disabled",
-     "detail": "Disabled in the selected profile."
+     "status": "reported",
+     "detail": "At the end"
     }
-   ],
-   "notes": [
-    "Linked to this computer's Claude directory."
-   ],
-   "commands": []
+   ]
   },
-  "read_instruction_files": null,
   "manage_plugins": {
    "plugins": [
     {
      "id": "review@acme",
      "name": "review@acme",
      "version": "1.4.0",
-     "scope": "user",
-     "enabled": true
+     "enabled": true,
+     "scope": ""
     },
     {
      "id": "figma@design-tools",
      "name": "figma@design-tools",
      "version": "0.9.2",
-     "scope": "project",
-     "enabled": false
+     "enabled": false,
+     "scope": ""
     },
     {
      "id": "telemetry@acme",
      "name": "telemetry@acme",
-     "version": "",
-     "scope": "user",
-     "enabled": null
+     "version": "2.0.1",
+     "enabled": true,
+     "scope": ""
     }
    ],
-   "message": "Saved for the next reply.",
-   "details": [
-    "Skills (3)",
-    "Hooks (1)",
-    "MCP servers (0)"
-   ],
-   "pluginDirs": [
-    "C:\\plugins\\local-review"
-   ],
-   "pluginUrls": [],
-   "skillRoots": []
-  },
-  "manage_mcp": {
-   "status": "pending",
-   "operationId": "00000000-0000-4000-8000-000000007001",
-   "callbackAllowed": true,
-   "servers": [],
-   "authorizationUrl": "https://example.com/oauth?state=synthetic",
-   "message": "Waiting for the browser sign-in."
-  },
-  "read_native_instructions": {
-   "provider": "claude",
-   "checkedAt": 1797951492000,
-   "notice": "Claude records its prompt when a session starts and after each compaction.",
-   "blocks": [
-    {
-     "label": "System prompt",
-     "text": "1. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n2. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n3. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n4. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n5. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n\n7. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n8. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n9. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n10. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n11. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n\n13. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n14. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n15. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n16. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n17. You are an agent for the command line. Follow the project's instructions, and say what you did in plain words.\n",
-     "capturedAt": "2026-12-22T14:48:03.000Z",
-     "version": "2.1.339",
-     "model": "claude-opus-5-6"
-    },
-    {
-     "label": "Appended instructions",
-     "text": "Run tests in the foreground.",
-     "capturedAt": null,
-     "version": null,
-     "model": null
-    }
-   ],
-   "studioGuidance": "Agent Studio shows your reply as Markdown.\nName the language of every fenced block."
+   "details": [],
+   "message": ""
   },
   "pc_history": [
    {
-    "id": "pc-95400",
-    "conversationId": "00000000-0000-4000-8000-000000000003",
-    "purpose": "Physics step at 60 Hz",
-    "minutes": 2,
-    "askedAt": 1797856200000,
-    "openedAt": 1797856200400,
-    "endedAt": 1797856230600,
+    "id": "pc-1",
+    "conversationId": "00000000-0000-4000-8000-000000000067",
+    "purpose": "Import of a month",
+    "minutes": 5,
+    "askedAt": 1797880800000,
+    "openedAt": 1797880841000,
+    "endedAt": 1797880966000,
     "endedBy": "release",
-    "waitedMs": 400,
-    "windowMs": 30200,
-    "contaminated": false,
-    "ranBeside": [],
-    "blockers": [],
-    "others": [],
-    "held": {
-     "chats": 0,
-     "ms": 0,
-     "refused": 0,
-     "causes": []
-    },
-    "machine": {
-     "samples": 40,
-     "cpuAverage": 42.3,
-     "cpuPeak": 71,
-     "holderAverage": 24.8,
-     "othersAverage": 3.4,
-     "othersPeak": 9.2,
-     "memoryTotal": 68719476736,
-     "memoryUsedPeak": 35433480192,
-     "memoryAvailableLeast": 25769803776,
-     "programs": []
-    }
-   },
-   {
-    "id": "pc-90400",
-    "conversationId": "00000000-0000-4000-8000-000000000008",
-    "purpose": "Profile the build",
-    "minutes": 2,
-    "askedAt": 1797861200000,
-    "openedAt": null,
-    "endedAt": 1797861440000,
-    "endedBy": "reply",
-    "waitedMs": null,
-    "windowMs": null,
-    "ranBeside": [],
+    "waitedMs": 41000,
+    "windowMs": 125000,
+    "contaminated": true,
+    "ranBeside": [
+     {
+      "conversationId": "00000000-0000-4000-8000-000000000076",
+      "label": "`cargo build --release`",
+      "ms": 22000
+     }
+    ],
     "blockers": [
      {
-      "conversationId": "00000000-0000-4000-8000-000000000002",
-      "label": "`cargo build`",
-      "ms": 240000
+      "conversationId": "00000000-0000-4000-8000-000000000062",
+      "label": "`npm run build`",
+      "ms": 41000
      }
     ],
     "others": [],
     "held": {
-     "chats": 0,
-     "ms": 0,
-     "refused": 0,
-     "causes": []
-    },
-    "machine": {
-     "samples": 0,
-     "cpuAverage": 42.3,
-     "cpuPeak": 71,
-     "holderAverage": 24.8,
-     "othersAverage": 3.4,
-     "othersPeak": 9.2,
-     "memoryTotal": 68719476736,
-     "memoryUsedPeak": 35433480192,
-     "memoryAvailableLeast": 25769803776,
-     "programs": []
-    }
-   },
-   {
-    "kind": "turn",
-    "id": "turn-a",
-    "conversationId": "00000000-0000-4000-8000-000000000002",
-    "name": "the Unreal editor",
-    "landing": false,
-    "purpose": "Bake the lights of the bridge",
-    "askedAt": 1797862200000,
-    "grantedAt": 1797862200000,
-    "endedAt": 1797864000000,
-    "endedBy": "reply",
-    "waitedMs": 200,
-    "heldMs": 1800000,
-    "waiting": 0
-   },
-   {
-    "id": "pc-5400",
-    "conversationId": "00000000-0000-4000-8000-000000000004",
-    "purpose": "Frame times of the square pin at the bridge",
-    "minutes": 2,
-    "askedAt": 1797946200000,
-    "openedAt": 1797946212300,
-    "endedAt": 1797946276300,
-    "endedBy": "release",
-    "waitedMs": 12300,
-    "windowMs": 64000,
-    "contaminated": false,
-    "ranBeside": [],
-    "blockers": [],
-    "others": [
-     {
-      "conversationId": "00000000-0000-4000-8000-000000000005",
-      "label": "Read the notes `cat notes.md`",
-      "ms": 2100
-     }
-    ],
-    "held": {
-     "chats": 1,
-     "ms": 64000,
-     "refused": 1,
+     "chats": 2,
+     "ms": 72000,
+     "refused": 3,
      "causes": [
       {
-       "conversationId": "00000000-0000-4000-8000-000000000005",
-       "label": "`cargo build`",
-       "ms": 51000
-      },
-      {
-       "conversationId": "00000000-0000-4000-8000-000000000002",
-       "label": "handing over",
-       "ms": 5000
+       "conversationId": "00000000-0000-4000-8000-000000000062",
+       "label": "`npm run build`",
+       "ms": 72000
       }
      ]
     },
     "machine": {
-     "samples": 40,
-     "cpuAverage": 42.3,
+     "samples": 60,
+     "cpuAverage": 34,
      "cpuPeak": 71,
-     "holderAverage": 24.8,
-     "othersAverage": 3.4,
-     "othersPeak": 9.2,
+     "holderAverage": 26,
+     "othersAverage": 8,
+     "othersPeak": 22,
      "memoryTotal": 68719476736,
-     "memoryUsedPeak": 35433480192,
-     "memoryAvailableLeast": 25769803776,
+     "memoryUsedPeak": 44023414784,
+     "memoryAvailableLeast": 24696061952,
      "programs": [
       {
-       "name": "cl.exe",
-       "owner": "user",
-       "processes": 2,
-       "cpuAverage": 5.1,
-       "cpuPeak": 21,
-       "memoryPeak": 2147483648
-      },
-      {
-       "name": "UnrealEditor.exe",
+       "name": "node.exe",
        "owner": {
-        "chat": "00000000-0000-4000-8000-000000000002"
+        "chat": "00000000-0000-4000-8000-000000000067"
        },
-       "processes": 1,
-       "cpuAverage": 2,
-       "cpuPeak": 4,
-       "memoryPeak": 15032385536
-      },
-      {
-       "name": "vmmemWSL",
-       "owner": "wsl",
-       "processes": 1,
-       "cpuAverage": 1,
-       "cpuPeak": 3,
-       "memoryPeak": 6442450944
+       "processes": 4,
+       "cpuAverage": 26,
+       "cpuPeak": 58,
+       "memoryPeak": 2040109465.6
       }
-     ],
-     "insideWsl": true
-    },
-    "idle": [
-     {
-      "conversationId": "00000000-0000-4000-8000-000000000002",
-      "label": "`python3 watch-pr-comments.py 5201`",
-      "ms": 12000
-     }
-    ]
-   },
-   {
-    "id": "pc-3000",
-    "conversationId": "00000000-0000-4000-8000-000000000001",
-    "purpose": "Benchmark of chunk meshing",
-    "minutes": 2,
-    "askedAt": 1797948600000,
-    "openedAt": 1797948695400,
-    "endedAt": 1797948817200,
-    "endedBy": "release",
-    "waitedMs": 95400,
-    "windowMs": 121800,
-    "contaminated": true,
-    "ranBeside": [
-     {
-      "conversationId": "00000000-0000-4000-8000-000000000002",
-      "label": "Level step 3 `npm test`",
-      "ms": 31000
-     },
-     {
-      "owner": {
-       "session": "claude-cli"
-      },
-      "name": "cl.exe",
-      "ms": 84000,
-      "cpuAverage": 41,
-      "cpuPeak": 60
-     }
-    ],
-    "blockers": [
-     {
-      "conversationId": "00000000-0000-4000-8000-000000000008",
-      "label": "Rebuild the merged candidate `Tools/Build.ps1 -Candidate -Configuration Development -Reason \"the merged candidate of the stamina bar\"`",
-      "ms": 72400
-     },
-     {
-      "conversationId": "00000000-0000-4000-8000-000000000002",
-      "label": "handing over",
-      "ms": 23000
-     }
-    ],
-    "others": [],
-    "held": {
-     "chats": 3,
-     "ms": 194000,
-     "refused": 5,
-     "causes": []
-    },
-    "machine": {
-     "samples": 40,
-     "cpuAverage": 42.3,
-     "cpuPeak": 71,
-     "holderAverage": 24.8,
-     "othersAverage": 39.5,
-     "othersPeak": 52,
-     "memoryTotal": 68719476736,
-     "memoryUsedPeak": 35433480192,
-     "memoryAvailableLeast": 25769803776,
-     "programs": []
-    },
-    "asks": [
-     {
-      "conversationId": "00000000-0000-4000-8000-000000000002",
-      "readMs": 1887,
-      "endedMs": 6344,
-      "ended": "handed over",
-      "programs": [
-       {
-        "name": "UnrealEditor.exe",
-        "outcome": "closed"
-       }
-      ]
-     },
-     {
-      "conversationId": "00000000-0000-4000-8000-000000000003",
-      "ended": "not handed over",
-      "programs": []
-     }
-    ],
-    "stopped": [
-     {
-      "by": "00000000-0000-4000-8000-000000000001",
-      "conversationId": "00000000-0000-4000-8000-000000000099",
-      "background": true,
-      "programs": [
-       {
-        "name": "node.exe",
-        "outcome": "ended"
-       }
-      ]
-     }
-    ],
-    "frozen": [
-     {
-      "conversationId": "00000000-0000-4000-8000-000000000002",
-      "name": "ShaderCompileWorker.exe",
-      "processes": 3
-     }
-    ]
-   },
-   {
-    "id": "pc-1800",
-    "conversationId": "00000000-0000-4000-8000-000000000005",
-    "purpose": "Rivers: water simulation, warm cache",
-    "minutes": 2,
-    "askedAt": 1797949800000,
-    "openedAt": 1797949804100,
-    "endedAt": 1797949823000,
-    "endedBy": "release",
-    "waitedMs": 4100,
-    "windowMs": 18900,
-    "contaminated": false,
-    "ranBeside": [],
-    "blockers": [],
-    "others": [],
-    "held": {
-     "chats": 0,
-     "ms": 0,
-     "refused": 0,
-     "causes": []
-    },
-    "machine": {
-     "samples": 40,
-     "cpuAverage": 42.3,
-     "cpuPeak": 71,
-     "holderAverage": 24.8,
-     "othersAverage": 3.4,
-     "othersPeak": 9.2,
-     "memoryTotal": 68719476736,
-     "memoryUsedPeak": 35433480192,
-     "memoryAvailableLeast": 25769803776,
-     "programs": []
+     ]
     }
    },
    {
-    "kind": "turn",
-    "id": "turn-b",
-    "conversationId": "00000000-0000-4000-8000-000000000004",
-    "name": "the landing of github.com/simpx-tech/bluevox",
-    "landing": true,
-    "purpose": "Merge and push",
-    "askedAt": 1797950100000,
-    "grantedAt": 1797950105000,
-    "endedAt": 1797950160000,
+    "id": "pc-2",
+    "conversationId": "00000000-0000-4000-8000-000000000021",
+    "purpose": "Frame times of the chart",
+    "minutes": 5,
+    "askedAt": 1798033980000,
+    "openedAt": 1798034021000,
+    "endedAt": 1798034238000,
     "endedBy": "release",
-    "waitedMs": 5000,
-    "heldMs": 55000,
-    "waiting": 1
+    "waitedMs": 41000,
+    "windowMs": 217000,
+    "contaminated": false,
+    "ranBeside": [],
+    "blockers": [
+     {
+      "conversationId": "00000000-0000-4000-8000-000000000062",
+      "label": "`npm run build`",
+      "ms": 41000
+     }
+    ],
+    "others": [],
+    "held": {
+     "chats": 2,
+     "ms": 72000,
+     "refused": 3,
+     "causes": [
+      {
+       "conversationId": "00000000-0000-4000-8000-000000000062",
+       "label": "`npm run build`",
+       "ms": 72000
+      }
+     ]
+    },
+    "machine": {
+     "samples": 60,
+     "cpuAverage": 34,
+     "cpuPeak": 71,
+     "holderAverage": 26,
+     "othersAverage": 8,
+     "othersPeak": 22,
+     "memoryTotal": 68719476736,
+     "memoryUsedPeak": 44023414784,
+     "memoryAvailableLeast": 24696061952,
+     "programs": [
+      {
+       "name": "node.exe",
+       "owner": {
+        "chat": "00000000-0000-4000-8000-000000000021"
+       },
+       "processes": 4,
+       "cpuAverage": 26,
+       "cpuPeak": 58,
+       "memoryPeak": 2040109465.6
+      }
+     ]
+    }
+   }
+  ],
+  "desktop_notification_settings": {
+   "enabled": true,
+   "sound": true
+  },
+  "window_behavior": {
+   "closeToTray": true,
+   "starts": false
+  },
+  "pc_settings": {
+   "lullMinutes": 3
+  },
+  "worktree_folder": {
+   "chosen": "C:\\Projects",
+   "path": "C:\\Projects\\worktrees"
+  },
+  "app_update_status": {
+   "phase": "current",
+   "channel": "beta",
+   "checkedAt": 1798124040000
+  },
+  "cli_update_status": {
+   "automatic": {
+    "claude": true,
+    "codex": true,
+    "gemini": true
    },
+   "statuses": [
+    {
+     "provider": "claude",
+     "environmentId": "00000000-0000-4000-8000-000000000007",
+     "phase": "current",
+     "version": "2.1.340",
+     "checkedAt": 1798123680000
+    },
+    {
+     "provider": "claude",
+     "environmentId": "00000000-0000-4000-8000-000000000068",
+     "phase": "current",
+     "version": "2.1.340",
+     "checkedAt": 1798123680000
+    },
+    {
+     "provider": "claude",
+     "environmentId": "00000000-0000-4000-8000-000000000083",
+     "phase": "current",
+     "version": "2.1.340",
+     "checkedAt": 1798123680000
+    },
+    {
+     "provider": "codex",
+     "environmentId": "00000000-0000-4000-8000-000000000007",
+     "phase": "current",
+     "version": "0.178.0",
+     "checkedAt": 1798123680000
+    },
+    {
+     "provider": "codex",
+     "environmentId": "00000000-0000-4000-8000-000000000068",
+     "phase": "current",
+     "version": "0.178.0",
+     "checkedAt": 1798123680000
+    },
+    {
+     "provider": "codex",
+     "environmentId": "00000000-0000-4000-8000-000000000083",
+     "phase": "current",
+     "version": "0.178.0",
+     "checkedAt": 1798123680000
+    },
+    {
+     "provider": "gemini",
+     "environmentId": "00000000-0000-4000-8000-000000000007",
+     "phase": "current",
+     "version": "1.5.28",
+     "checkedAt": 1798123680000
+    },
+    {
+     "provider": "gemini",
+     "environmentId": "00000000-0000-4000-8000-000000000068",
+     "phase": "current",
+     "version": "1.5.28",
+     "checkedAt": 1798123680000
+    },
+    {
+     "provider": "gemini",
+     "environmentId": "00000000-0000-4000-8000-000000000083",
+     "phase": "current",
+     "version": "1.5.28",
+     "checkedAt": 1798123680000
+    }
+   ]
+  },
+  "installed_fonts": [
    {
-    "kind": "turn",
-    "id": "turn-c",
-    "conversationId": "00000000-0000-4000-8000-000000000008",
-    "name": "the landing of github.com/simpx-tech/bluevox",
-    "landing": true,
-    "purpose": "Final check and push",
-    "askedAt": 1797950300000,
-    "grantedAt": 1797950400000,
-    "endedAt": 1797951500000,
-    "endedBy": "stalled",
-    "waitedMs": 100000,
-    "heldMs": 1100000,
-    "waiting": 2
+    "family": "Consolas",
+    "mono": true
    }
   ],
   "resource_usage": {
@@ -7450,91 +7197,6 @@
      "contextSource": "Reported by the CLI"
     }
    ]
-  },
-  "plugin:app|version": "$version",
-  "desktop_notification_settings": {
-   "enabled": true,
-   "sound": true
-  },
-  "window_behavior": {
-   "closeToTray": true,
-   "area": "tray",
-   "clickOpens": true
-  },
-  "pc_settings": {
-   "lullMinutes": 3
-  },
-  "worktree_folder": {
-   "path": "C:\\Users\\vivi\\AppData\\Local\\agent-studio\\worktrees"
-  },
-  "app_update_status": {
-   "currentVersion": "$version",
-   "phase": "current",
-   "channel": "stable",
-   "checkedAt": 1797950460000,
-   "repliesRunning": false
-  },
-  "cli_update_status": {
-   "automatic": {
-    "claude": true,
-    "codex": true,
-    "gemini": false
-   },
-   "statuses": [
-    {
-     "provider": "claude",
-     "environmentId": "00000000-0000-4000-8000-000000000102",
-     "phase": "current",
-     "version": "2.1.340",
-     "checkedAt": 1797950460000
-    },
-    {
-     "provider": "claude",
-     "environmentId": "00000000-0000-4000-8000-000000000103",
-     "phase": "updated",
-     "version": "2.1.340",
-     "previous": "2.1.339",
-     "checkedAt": 1797950460000
-    },
-    {
-     "provider": "codex",
-     "environmentId": "00000000-0000-4000-8000-000000000102",
-     "phase": "waiting",
-     "version": "0.178.0",
-     "checkedAt": 1797950460000,
-     "message": "Codex updates once the replies that use it have finished."
-    }
-   ]
-  },
-  "installed_fonts": [
-   {
-    "family": "Arial",
-    "mono": false
-   },
-   {
-    "family": "Cascadia Code",
-    "mono": true
-   },
-   {
-    "family": "Consolas",
-    "mono": true
-   },
-   {
-    "family": "Georgia",
-    "mono": false
-   },
-   {
-    "family": "Segoe UI",
-    "mono": false
-   },
-   {
-    "family": "Tahoma",
-    "mono": false
-   },
-   {
-    "family": "Verdana",
-    "mono": false
-   }
-  ]
+  }
  }
 }

@@ -1,0 +1,476 @@
+//! The app's own window over the sample world (../workspaces/world.json), used as its user does: what
+//! moves and sizes it and its own buttons as the system asks for them, the keyboard with an input method,
+//! what opens over the page and gives the keyboard back, a web page beside its chat with something over
+//! it, and the window on displays of other scales.
+use crate::{files::differ, shot::Shot, window::Stage};
+use agent_studio_native::{
+    composer,
+    web::{self, Phase},
+};
+use anyhow::{Context as _, Result, ensure};
+use gpui_kit::{App, AsyncApp, Window};
+use serde_json::Value;
+use std::path::Path;
+use windows_sys::Win32::{
+    Foundation::{HWND, POINT, RECT},
+    Graphics::Gdi::ClientToScreen,
+    UI::{
+        Input::{
+            Ime::{
+                COMPOSITIONFORM, COMPOSITIONSTRING, GCS_COMPSTR, GCS_CURSORPOS, GCS_RESULTSTR,
+                ImmCreateIMCC, ImmGetCompositionWindow, ImmGetContext, ImmLockIMC, ImmLockIMCC,
+                ImmReSizeIMCC, ImmReleaseContext, ImmUnlockIMC, ImmUnlockIMCC,
+            },
+            KeyboardAndMouse::{VK_CONTROL, VK_DOWN, VK_ESCAPE},
+        },
+        WindowsAndMessaging::{
+            GetClientRect, GetWindowRect, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTCLOSE, HTLEFT,
+            HTMAXBUTTON, HTMINBUTTON, HTTOP, IsIconic, IsZoomed, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+            SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetWindowPos, ShowWindow, WM_DPICHANGED,
+            WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_MOUSEMOVE,
+            WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
+        },
+    },
+};
+
+/// A chat with a page, files and pictures among its results, open at its end.
+const CHAT: &str = "00000000-0000-4000-8000-000000000021";
+const WINDOW: [f32; 2] = [1294., 860.];
+/// Dots of an inch at 100%.
+const DPI: f32 = 96.;
+
+/// The window over the sample world, at its chat.
+pub async fn open(size: [f32; 2], scale: f32, cx: &mut AsyncApp) -> Result<Stage> {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/pictures/workspaces/world.json"
+    );
+    let world: Value = serde_json::from_slice(&std::fs::read(file)?)?;
+    let shot = Shot {
+        now: world["now"].as_str().map(str::to_owned),
+        workspace: Some(world),
+        place: Some(CHAT.into()),
+        ..Shot::of("window", size, scale)
+    };
+    let stage = Stage::of_shot(&shot, scale, cx).await?;
+    stage.rest(900, cx).await;
+    Ok(stage)
+}
+
+pub async fn the_window_works(
+    say: &impl Fn(&str),
+    folder: &Path,
+    scale: f32,
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    let mut stage = open(WINDOW, scale, cx).await?;
+    the_frame_is_the_systems(&stage, say, cx).await?;
+    an_input_method_writes(&stage, say, cx).await?;
+    what_opens_gives_the_keyboard_back(&stage, say, cx).await?;
+    a_page_stands_beneath_what_opens(&stage, say, folder, scale, cx).await?;
+    it_is_sharp_on_every_display(&mut stage, say, folder, scale, cx).await?;
+    stage.close(cx).await;
+    Ok(())
+}
+
+impl Stage {
+    fn handle(&self) -> HWND {
+        self.native() as _
+    }
+
+    /// Where the window lies on the screen, and its content in it.
+    fn lies(&self) -> (RECT, RECT) {
+        let mut both = [RECT::default(); 2];
+        // SAFETY: reads where this thread's own window is.
+        unsafe {
+            GetWindowRect(self.handle(), &mut both[0]);
+            GetClientRect(self.handle(), &mut both[1]);
+        }
+        (both[0], both[1])
+    }
+
+    /// What the system takes a place of the screen for, whose pointer is `at` in the window.
+    fn area(&self, at: [f32; 2], (x, y): (i32, i32)) -> u32 {
+        let screen = ((y as u32 & 0xffff) << 16 | x as u32 & 0xffff) as i32 as isize;
+        // SAFETY: messages of plain numbers to this thread's own window, which nothing uses now.
+        unsafe {
+            // It hears nothing of a pointer that comes to where it was last.
+            SendMessageW(
+                self.handle(),
+                WM_MOUSEMOVE,
+                0,
+                self.packed([at[0] + 2., at[1]]),
+            );
+            SendMessageW(self.handle(), WM_MOUSEMOVE, 0, self.packed(at));
+            SendMessageW(self.handle(), WM_NCHITTEST, 0, screen) as u32
+        }
+    }
+
+    /// What it takes a place of the window for.
+    fn part_at(&self, at: [f32; 2]) -> u32 {
+        let packed = self.packed(at);
+        let mut place = POINT {
+            x: (packed & 0xffff) as i32,
+            y: (packed >> 16 & 0xffff) as i32,
+        };
+        // SAFETY: reads where this thread's own window is.
+        unsafe { ClientToScreen(self.handle(), &mut place) };
+        self.area(at, (place.x, place.y))
+    }
+
+    /// Presses one of the window's own buttons, as the system does for its caption.
+    async fn presses(&self, name: &str, part: u32, cx: &mut AsyncApp) -> Result<()> {
+        let at = self.middle(name, cx).await?;
+        ensure!(self.part_at(at) == part, "{name} is none of the system's");
+        self.post(self.native(), WM_NCLBUTTONDOWN, part as usize, 0);
+        self.rest(60, cx).await;
+        self.post(self.native(), WM_NCLBUTTONUP, part as usize, 0);
+        self.rest(500, cx).await;
+        Ok(())
+    }
+
+    async fn has(&self, name: &str, cx: &mut AsyncApp) -> Result<bool> {
+        Ok(self.places(cx).await?.contains_key(name))
+    }
+
+    /// The first part whose name begins so.
+    async fn named(&self, begins: &str, cx: &mut AsyncApp) -> Result<String> {
+        let places = self.places(cx).await?;
+        let own = places.into_keys().find(|name| name.starts_with(begins));
+        own.with_context(|| format!("nothing is named {begins}"))
+    }
+}
+
+/// Its frame moves and sizes it, and its buttons are the caption's, under which the system opens its snap
+/// layouts.
+async fn the_frame_is_the_systems(
+    stage: &Stage,
+    say: &impl Fn(&str),
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    let places = stage.places(cx).await?;
+    let place = |name: &str| {
+        places
+            .get(name)
+            .with_context(|| format!("it has no {name}"))
+    };
+    let middle = |[x, y, width, height]: [f32; 4]| [x + width / 2., y + height / 2.];
+    for (name, part) in [
+        ("minimize", HTMINBUTTON),
+        ("maximize", HTMAXBUTTON),
+        ("close", HTCLOSE),
+        ("new-tab", HTCLIENT),
+        ("search", HTCLIENT),
+        ("message", HTCLIENT),
+    ] {
+        let is = stage.part_at(middle(*place(name)?));
+        ensure!(is == part, "the system takes {name} for {is}, not {part}");
+    }
+    // The room between the tabs and the window's buttons.
+    let [new, keys] = [*place("new-tab")?, *place("minimize")?];
+    let free = [(new[0] + new[2] + keys[0]) / 2., middle(keys)[1]];
+    let is = stage.part_at(free);
+    ensure!(
+        is == HTCAPTION,
+        "beside the tabs it is {is}, which moves nothing"
+    );
+    let (window, client) = stage.lies();
+    let across = (window.left + window.right) / 2;
+    let down = (window.top + window.bottom) / 2;
+    let nowhere = WINDOW.map(|length| length / 2.);
+    for (edge, at, part) in [
+        ("top", (across, window.top + 1), HTTOP),
+        ("left", (window.left + 1, down), HTLEFT),
+        (
+            "corner",
+            (window.right - 2, window.bottom - 2),
+            HTBOTTOMRIGHT,
+        ),
+    ] {
+        let is = stage.area(nowhere, at);
+        ensure!(is == part, "its {edge} is {is}, not {part}");
+    }
+    say(
+        "ok - the window is moved by what is free of its head, sized by its edges, and its buttons are the system's",
+    );
+
+    // SAFETY: questions about this thread's own window here and below.
+    let zoomed = |stage: &Stage| unsafe { IsZoomed(stage.handle()) } != 0;
+    let wide = client.right;
+    stage.presses("maximize", HTMAXBUTTON, cx).await?;
+    ensure!(zoomed(stage), "it does not fill the screen");
+    let whole = stage.lies().1.right;
+    let scale =
+        whole as f32 / stage.update(cx, |window, _| window.viewport_size().width.as_f32())?;
+    let close = stage.places(cx).await?["close"];
+    let left = whole as f32 / scale - close[0] - close[2];
+    ensure!(
+        whole > wide && left < 30.,
+        "its buttons stay behind, {left} from its end"
+    );
+    stage.presses("maximize", HTMAXBUTTON, cx).await?;
+    ensure!(
+        !zoomed(stage) && stage.lies().1.right == wide,
+        "it is not what it was"
+    );
+    stage.presses("minimize", HTMINBUTTON, cx).await?;
+    ensure!(
+        unsafe { IsIconic(stage.handle()) } != 0,
+        "it is still there"
+    );
+    unsafe { ShowWindow(stage.handle(), SW_SHOWNOACTIVATE) };
+    stage.rest(500, cx).await;
+    ensure!(stage.has("message", cx).await?, "it came back empty");
+    let none = std::ptr::null_mut();
+    let [narrow, high] = [window.right - window.left - 200, window.bottom - window.top];
+    let kept = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+    unsafe { SetWindowPos(stage.handle(), none, 0, 0, narrow, high, kept) };
+    stage.rest(500, cx).await;
+    let now = stage.places(cx).await?["close"][0];
+    unsafe { SetWindowPos(stage.handle(), none, 0, 0, narrow + 200, high, kept) };
+    stage.rest(500, cx).await;
+    let then = stage.places(cx).await?["close"][0];
+    ensure!(
+        now < then && then == place("close")?[0],
+        "its head does not follow: {now}, {then}"
+    );
+    say(
+        "ok - it fills the screen, goes to the taskbar and comes back, and its head follows its size",
+    );
+    Ok(())
+}
+
+/// Has the input method of this thread hold `text`, being written or written, and tell the window.
+fn composes(window: isize, text: &str, written: bool) -> Result<()> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let head = size_of::<COMPOSITIONSTRING>();
+    let whole = (head + units.len() * 2) as u32;
+    let (length, begins) = (units.len() as u32, head as u32);
+    let mut holds = COMPOSITIONSTRING {
+        dwSize: whole,
+        ..COMPOSITIONSTRING::default()
+    };
+    match written {
+        true => (holds.dwResultStrLen, holds.dwResultStrOffset) = (length, begins),
+        false => {
+            (holds.dwCompStrLen, holds.dwCompStrOffset) = (length, begins);
+            holds.dwCursorPos = length;
+        }
+    }
+    let news = match written {
+        true => GCS_RESULTSTR,
+        false => GCS_COMPSTR | GCS_CURSORPOS,
+    };
+    // SAFETY: the input context of this thread's own window, whose memory is made as large as what is
+    // written into it, and which is let go of before anyone else reads it.
+    unsafe {
+        let own = ImmGetContext(window as _);
+        ensure!(!own.is_null(), "no input method writes there");
+        let context = ImmLockIMC(own);
+        ensure!(!context.is_null(), "its input method is locked");
+        let room = match (*context).hCompStr.is_null() {
+            true => ImmCreateIMCC(whole),
+            false => ImmReSizeIMCC((*context).hCompStr, whole),
+        };
+        (*context).hCompStr = room;
+        let at = ImmLockIMCC(room).cast::<u8>();
+        ensure!(!at.is_null(), "there is no room for it");
+        at.cast::<COMPOSITIONSTRING>().write_unaligned(holds);
+        let words = at.add(head).cast::<u16>();
+        words.copy_from_nonoverlapping(units.as_ptr(), units.len());
+        ImmUnlockIMCC(room);
+        ImmUnlockIMC(own);
+        ImmReleaseContext(window as _, own);
+        SendMessageW(window as _, WM_IME_COMPOSITION, 0, news as isize);
+    }
+    Ok(())
+}
+
+/// What is written shows while an input method still composes it, at its place in the text, and stays as it
+/// is chosen.
+async fn an_input_method_writes(
+    stage: &Stage,
+    say: &impl Fn(&str),
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    stage.click("message", cx).await?;
+    stage.write("Wind é ", cx).await;
+    let text = |cx: &mut AsyncApp| cx.update(|cx| composer::text(cx));
+    ensure!(text(cx) == "Wind é ", "{:?} was written", text(cx));
+    let field = stage.keyboard();
+    let mut form = COMPOSITIONFORM::default();
+    // SAFETY: messages of plain numbers to this thread's own window, and where its input method shows.
+    unsafe {
+        SendMessageW(field as _, WM_IME_STARTCOMPOSITION, 0, 0);
+        let own = ImmGetContext(field as _);
+        ensure!(!own.is_null(), "no input method writes there");
+        ImmGetCompositionWindow(own, &mut form);
+        ImmReleaseContext(field as _, own);
+    }
+    let [x, y, width, height] = stage.places(cx).await?["message"];
+    let wide = stage.lies().1.right as f32;
+    let scale = wide / stage.update(cx, |window, _| window.viewport_size().width.as_f32())?;
+    let at = [form.ptCurrentPos.x, form.ptCurrentPos.y].map(|at| at as f32 / scale);
+    ensure!(
+        at[0] > x && at[0] < x + width && at[1] >= y && at[1] <= y + height + 1.,
+        "its input method shows at {at:?}, and the message is at {x}, {y}, {width} by {height}"
+    );
+    for part in ["か", "かz", "かぜ"] {
+        composes(field, part, false)?;
+        stage.rest(60, cx).await;
+        let now = text(cx);
+        ensure!(now == format!("Wind é {part}"), "it shows {now:?}");
+    }
+    composes(field, "風", true)?;
+    // SAFETY: as above.
+    unsafe { SendMessageW(field as _, WM_IME_ENDCOMPOSITION, 0, 0) };
+    stage.write("!", cx).await;
+    ensure!(text(cx) == "Wind é 風!", "{:?} was written", text(cx));
+    say("ok - letters are written, and what an input method composes, which shows at the caret");
+    Ok(())
+}
+
+/// A menu and the window's field that finds everything open by the pointer and by keys, and once they are
+/// closed the message has the keyboard as before.
+async fn what_opens_gives_the_keyboard_back(
+    stage: &Stage,
+    say: &impl Fn(&str),
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    let text = |cx: &mut AsyncApp| cx.update(|cx| composer::text(cx));
+    stage.click("more", cx).await?;
+    ensure!(stage.has("menu", cx).await?, "no menu opens");
+    stage.key(VK_DOWN, &[], cx).await;
+    stage.key(VK_ESCAPE, &[], cx).await;
+    stage.rest(300, cx).await;
+    ensure!(!stage.has("menu", cx).await?, "Escape leaves the menu open");
+    stage.click("message", cx).await?;
+    stage.key(u16::from(b'K'), &[VK_CONTROL], cx).await;
+    stage.rest(300, cx).await;
+    ensure!(stage.has("palette", cx).await?, "Ctrl+K opens nothing");
+    stage.write("tide", cx).await;
+    ensure!(
+        text(cx) == "Wind é 風!",
+        "the message took what was meant for the field"
+    );
+    stage.key(VK_ESCAPE, &[], cx).await;
+    stage.rest(300, cx).await;
+    ensure!(
+        !stage.has("palette", cx).await?,
+        "Escape leaves the field open"
+    );
+    stage.write("?", cx).await;
+    ensure!(
+        text(cx) == "Wind é 風!?",
+        "{:?} is in the message",
+        text(cx)
+    );
+    say(
+        "ok - a menu and the field that finds everything open and close by keys, and give the keyboard back",
+    );
+    Ok(())
+}
+
+/// A page of the chat shows beside it, what opens over the window lies over the page too, and the page
+/// shows as before once that is closed.
+async fn a_page_stands_beneath_what_opens(
+    stage: &Stage,
+    say: &impl Fn(&str),
+    folder: &Path,
+    scale: f32,
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    stage.click("tab/Results", cx).await?;
+    stage.rest(300, cx).await;
+    let page = stage.named("made/made/", cx).await?;
+    stage.click(&page, cx).await?;
+    let shows = |_: &mut Window, cx: &mut App| web::on_screen(cx).contains(&Phase::Shown);
+    let took = stage.until("the page", cx, shows).await?;
+    stage.rest(900, cx).await;
+    stage.point_at([2., WINDOW[1] - 2.], cx).await;
+    // The page alone: beside it a reply goes on.
+    let place = stage.places(cx).await?;
+    let place = *place.get("page/in").context("nothing is beside the chat")?;
+    let size = WINDOW.map(|length| (length * scale) as u32);
+    let pictured = async |cx: &mut AsyncApp| {
+        let whole = stage.picture(size, cx).await?;
+        let [x, y, width, height] = place.map(|length| (length * scale).round() as u32);
+        anyhow::Ok(image::imageops::crop_imm(&whole, x, y, width, height).to_image())
+    };
+    let before = pictured(cx).await?;
+    stage.key(u16::from(b'K'), &[VK_CONTROL], cx).await;
+    stage.rest(900, cx).await;
+    let over = pictured(cx).await?;
+    let changed = differ(&before, &over, 8);
+    ensure!(changed > 2_000, "only {changed} pixels of it changed");
+    stage.key(VK_ESCAPE, &[], cx).await;
+    stage.rest(1500, cx).await;
+    let after = pictured(cx).await?;
+    for (name, picture) in [("before", &before), ("over", &over), ("after", &after)] {
+        picture.save(folder.join(format!("page-{name}.png")))?;
+    }
+    let changed = differ(&before, &after, 24);
+    ensure!(changed == 0, "{changed} pixels of it are not as they were");
+    say(&format!(
+        "ok - a page of the chat shows beside it within {} ms, and beneath what opens over the window",
+        took.as_millis()
+    ));
+    Ok(())
+}
+
+/// Moved to a display of another scale, everything is as large there as it was, drawn for that display's
+/// pixels.
+async fn it_is_sharp_on_every_display(
+    stage: &mut Stage,
+    say: &impl Fn(&str),
+    folder: &Path,
+    scale: f32,
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    let first = stage.places(cx).await?;
+    for to in [1., 2., scale] {
+        let (window, client) = stage.lies();
+        let frame = [
+            window.right - window.left - client.right,
+            window.bottom - window.top - client.bottom,
+        ];
+        let [wide, high] = WINDOW.map(|length| (length * to).round() as i32);
+        let moved = RECT {
+            left: 40,
+            top: 40,
+            right: 40 + wide + frame[0],
+            bottom: 40 + high + frame[1],
+        };
+        let dpi = (to * DPI).round() as usize;
+        // SAFETY: as the system tells a window of its new display, with a place that lives as long.
+        unsafe {
+            let place = (&raw const moved) as isize;
+            SendMessageW(stage.handle(), WM_DPICHANGED, dpi << 16 | dpi, place);
+        }
+        stage.set_scale(to);
+        stage.rest(900, cx).await;
+        let is = stage.update(cx, |window, _| window.scale_factor())?;
+        ensure!(is == to, "at {to} it draws for {is}");
+        let places = stage.places(cx).await?;
+        for name in ["message", "search", "close", "new-tab", "send"] {
+            let [was, is] = [&first, &places].map(|places| places.get(name).copied());
+            let (was, is) = (was.context(name.to_owned())?, is.context(name.to_owned())?);
+            let far = was
+                .iter()
+                .zip(is)
+                .map(|(was, is)| (was - is).abs())
+                .fold(0., f32::max);
+            ensure!(
+                far <= 1.5,
+                "at {to} {name} is at {is:?}, and was at {was:?}"
+            );
+        }
+        let part = stage.part_at(stage.middle("maximize", cx).await?);
+        ensure!(part == HTMAXBUTTON, "at {to} its button is {part}");
+        let size = WINDOW.map(|length| (length * to) as u32);
+        let file = format!("whole-{}.png", (to * 100.).round());
+        stage.picture(size, cx).await?.save(folder.join(file))?;
+    }
+    say("ok - on a display at 100%, 200% and back everything stands where it stood");
+    Ok(())
+}

@@ -39,7 +39,7 @@ required-features = ["pictures"]
 [features]
 # Draws scenes to pictures and drives the window from a script, for native/pictures.
 pictures = ["gpui-kit/test-support", "gpui_platform_windows/test-support"]
-checks = []
+checks = ["windows-sys/Win32_UI_Input_Ime"]
 # What the window costs over real chats, by GPUI's own account of its frames.
 speed = ["checks", "gpui-kit/profiler"]
 

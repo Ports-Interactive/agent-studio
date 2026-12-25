@@ -133,11 +133,13 @@ fn written(cx: &App) -> Option<&Content> {
     Some(&composer.upgrade()?.read(cx).content)
 }
 
-/// The text of the composer of the chat the window shows.
-#[cfg(test)]
+/// What the message box of the chat the window shows has in it, what an input method still composes too.
+#[cfg(any(test, feature = "checks"))]
 pub fn text(cx: &App) -> String {
-    let held = written(cx).map(|content| content.text.to_string());
-    held.unwrap_or_default()
+    let shown = cx.try_global::<Shown>().and_then(|it| it.composer.as_ref());
+    let composer = shown.and_then(|(_, composer)| composer.upgrade());
+    let field = composer.map(|composer| composer.read(cx).field.clone());
+    field.map_or_else(String::new, |field| field.read(cx).value().to_string())
 }
 
 /// Whether nothing is written or attached in the composer of the chat the window shows.

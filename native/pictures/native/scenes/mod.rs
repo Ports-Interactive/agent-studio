@@ -88,7 +88,7 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
         answers(told, given, &staged);
     }
     if shot.workspace.is_none() {
-        return open(&shot.scene, window, cx);
+        return open(&shot.scene, cx);
     }
     staged.answers_for_others();
     // As the app does at its start.
@@ -116,10 +116,7 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
         },
     };
     let nav = cx.model().nav.clone();
-    nav.update(cx, |nav, cx| {
-        nav.go(place, cx);
-        nav.highlighted = shot.highlight.clone().map(Into::into);
-    });
+    nav.update(cx, |nav, cx| nav.go(place, cx));
     let shell = cx.new(|cx| Shell::new(window, cx));
     let unread = serde_json::from_value(unread).unwrap_or_default();
     let watch = sidebar::pending_watch(cx);
@@ -147,8 +144,16 @@ fn answers(told: Value, given: Value, staged: &Staged) {
     staged.answers("list_folders", move |asked| {
         let path = asked["path"].as_str().unwrap_or_default();
         let environment = &of["folders"][asked["environmentId"].as_str().unwrap_or_default()];
-        let first = if environment.get("C:").is_some() { "C:\\Projects" } else { "/home/me" };
-        let first = if environment.get(first).is_some() { first } else { "/srv" };
+        let first = if environment.get("C:").is_some() {
+            "C:\\Projects"
+        } else {
+            "/home/me"
+        };
+        let first = if environment.get(first).is_some() {
+            first
+        } else {
+            "/srv"
+        };
         let path = if path.is_empty() { first } else { path };
         let none = json!({ "path": path, "entries": [] });
         Ok(environment.get(path).cloned().unwrap_or(none))
@@ -162,14 +167,21 @@ fn answers(told: Value, given: Value, staged: &Staged) {
     staged.answers("read_context", move |asked| {
         let mut given = given.as_object().cloned().unwrap_or_default();
         given.entry("entries").or_insert_with(|| json!([]));
-        given.insert("provider".into(), asked["provider"].as_str().unwrap_or("claude").into());
+        given.insert(
+            "provider".into(),
+            asked["provider"].as_str().unwrap_or("claude").into(),
+        );
         given.insert("commands".into(), of["commands"].clone());
         Ok(Value::Object(given))
     });
     staged.answers("search_mentions", move |asked| {
         let query = asked["query"].as_str().unwrap_or_default().to_lowercase();
         let all = told["mentions"].as_array().cloned().unwrap_or_default();
-        let holds = |own: &Value| own["name"].as_str().is_some_and(|name| name.to_lowercase().contains(&query));
+        let holds = |own: &Value| {
+            own["name"]
+                .as_str()
+                .is_some_and(|name| name.to_lowercase().contains(&query))
+        };
         let found: Vec<Value> = all.into_iter().filter(holds).collect();
         Ok(json!({ "entries": found }))
     });
@@ -178,19 +190,11 @@ fn answers(told: Value, given: Value, staged: &Staged) {
 /// When a scene that names no time takes place: 2026-12-22, 15:00 UTC.
 const NOW: format::Millis = 1_797_951_600_000;
 
-pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scene>> {
+pub fn open(name: &str, cx: &mut App) -> Option<Entity<Scene>> {
     let draw: Draw = match name {
-        "images" | "files" | "compared" | "media" | "broken" | "reading" | "far" | "photo" => {
+        "media" | "photo" => {
             let state = viewers::State::new(name, cx);
             Box::new(move |window, cx| viewers::draw(&state, window, cx))
-        }
-        "visual" => {
-            let state = viewers::State::new(name, cx);
-            Box::new(move |window, cx| viewers::draw_visual(&state, window, cx))
-        }
-        "attached" => {
-            let state = viewers::State::new(name, cx);
-            Box::new(move |_, cx| viewers::draw_attached(&state, cx))
         }
         "swatches" => {
             let state = cx.new(web::Swatches::new);

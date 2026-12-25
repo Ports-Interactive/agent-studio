@@ -1,6 +1,6 @@
 //! Pictures the scenes as the native controls draw them, with the graphics each system's windows
-//! use but no window: `pictures <shots.json> <folder>`. compare.mjs runs it, and sets each picture
-//! beside 1.x's of the same scene.
+//! use but no window: `pictures <shots.json> <folder>`. ../mock/window.mjs runs it, for pictures of the
+//! window beside those of the design's page.
 #[allow(dead_code, reason = "some are for the checks in a window alone")]
 mod scenes;
 mod shot;

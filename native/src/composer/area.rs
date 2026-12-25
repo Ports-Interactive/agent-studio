@@ -268,6 +268,9 @@ impl Composer {
                 "What should change?"
             }
             () if row.is_some_and(|row| row.archived) => "Write to bring it back",
+            () if row.is_some_and(|row| row.latest_reply().is_some_and(super::has_failed)) => {
+                "Answer, or write something else"
+            }
             () => "Message",
         }
     }

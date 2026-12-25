@@ -142,6 +142,32 @@ fn a_question_that_stops_nothing_leaves_the_box_as_it_is(cx: &mut TestAppContext
     );
 }
 
+/// A reply that failed waits for its user as a question does. One that was stopped waits for nothing, and
+/// after a usage limit the chat goes on by itself.
+#[gpui_kit::test]
+fn a_reply_that_failed_asks_for_an_answer(cx: &mut TestAppContext) {
+    let ended = |id: &str, more: Value| chat(id, "Ended", claude(), more);
+    let chats = vec![
+        ended(
+            ONE,
+            json!({ "status": "error", "error": "The server closed the connection." }),
+        ),
+        ended(TWO, json!({ "status": "cancelled" })),
+        ended(
+            "limited",
+            json!({ "status": "error", "error": "You've hit your weekly limit.",
+                "usageLimit": { "revision": 1, "text": "You've hit your weekly limit." } }),
+        ),
+        ended("done", json!({})),
+    ];
+    let mut stand = open_with(workspace(chats), at(ONE), |_| {}, cx);
+    assert_eq!(stand.says(), "Answer, or write something else");
+    for id in [TWO, "limited", "done"] {
+        stand.go(at(id));
+        assert_eq!(stand.says(), "Message", "{id}");
+    }
+}
+
 #[gpui_kit::test]
 fn words_say_what_should_change_of_a_plan(cx: &mut TestAppContext) {
     let plan = json!({ "planApproval": { "action": "exit", "text": "# The map\n\n1. Draw it" } });

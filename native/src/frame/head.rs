@@ -1,6 +1,6 @@
 //! The head of a page: its icon and its name, what can be done there, and, where no tabs stand above it,
 //! the way to the list and the window's own buttons. Its free room moves the window.
-use super::{Fit, tabbed, tabs::to_list, window_keys};
+use super::{Fit, tabbed, to_list, window_keys};
 use crate::{
     kit::{Child, El, el, icon},
     ui::Drags as _,

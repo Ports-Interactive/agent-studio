@@ -64,7 +64,8 @@ pub fn route(cards: &Cards, link: &Link, laid: &Laid) -> Option<Route> {
         return Some(down(points, (lane, (middle + above) / 2.)));
     }
     // Further rows of tasks are reached between the cards of those above.
-    if cards.lies == Lies::Goal && !b.first && a.w > b.w {
+    let hands_out = cards.lies == Lies::Goal && cards.cards.first().is_some_and(|goal| goal.id != link.source);
+    if hands_out && !b.first && a.w > b.w {
         let lane = b.x + if b.x < 0. { 1. } else { -1. } * (b.w / 2. + 12.);
         let top = foot + BELOW / 2.;
         let points = vec![

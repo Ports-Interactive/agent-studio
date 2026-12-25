@@ -343,7 +343,7 @@ fn chat(step: &Step, window: &mut Window, cx: &mut App) -> El {
         .flatten()
         .map(|place| Place { path: path.to_string(), ..place });
     let sets = step.clone();
-    let moves: Rc<dyn Fn(Option<Place>, &mut App)> = Rc::new(move |place, cx| {
+    let moves: super::step::Moves = Rc::new(move |place, cx| {
         let path = place.map(|place| place.path).unwrap_or_default();
         sets.set_part("chat", "path", path.into(), cx);
     });

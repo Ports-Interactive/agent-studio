@@ -71,10 +71,13 @@ pub fn named(name: impl Into<SharedString>, own: impl Into<Child>) -> El {
     el("label.f").child(el("span").child(name.into())).child(own)
 }
 
+/// Takes a line of several away.
+pub type Drops = Rc<dyn Fn(&mut App)>;
+
 /// What one can add to and take away, a line each. `add` stands below them under `more`.
 pub fn rows(
     key: &'static str,
-    rows: Vec<(El, Rc<dyn Fn(&mut App)>)>,
+    rows: Vec<(El, Drops)>,
     more: &'static str,
     add: impl Fn(&mut Window, &mut App) + 'static,
 ) -> El {

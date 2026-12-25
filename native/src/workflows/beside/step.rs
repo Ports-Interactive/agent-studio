@@ -2,7 +2,7 @@
 //! changed, and what several kinds of step choose: a place, a chat, a screen and named values.
 use super::{
     Side,
-    parts::{self, line_left, rows},
+    parts::{self, Drops, line_left, rows},
     say::say,
 };
 use crate::{
@@ -384,7 +384,7 @@ impl Step {
             let value = say(format!("{id}/value"), key.clone(), text(value), "Value", typed);
             let value = value.draw(self, window, cx);
             let (step, gone) = (self.clone(), key.clone());
-            let drop: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
+            let drop: Drops = Rc::new(move |cx| {
                 step.change(
                     |config| {
                         if let Some(pairs) = pairs_of(config, field) {
@@ -459,13 +459,18 @@ fn variable(name: &str) -> String {
     letters.map(|own| if own.is_ascii_alphanumeric() || own == '_' { own } else { '_' }).collect()
 }
 
+/// Takes the folder that was chosen, or none.
+pub type Moves = Rc<dyn Fn(Option<Place>, &mut App)>;
+/// Takes a folder by its path.
+type Puts = Rc<dyn Fn(String, &mut App)>;
+
 /// What chooses a folder of the computer `on`: one that was chosen there lately, `none`, or one whose path
 /// is written in the menu's field.
 pub fn folder_of(
     none: &'static str,
     at: Option<Place>,
     on: SharedString,
-    moves: Rc<dyn Fn(Option<Place>, &mut App)>,
+    moves: Moves,
     cx: &App,
 ) -> El {
     let path = at.as_ref().map(|place| place.path.clone()).unwrap_or_default();
@@ -473,7 +478,7 @@ pub fn folder_of(
     let (glyph, name) = shown.unwrap_or_else(|| {
         (crate::kit::icon("folder", 14.), none.into())
     });
-    let puts: Rc<dyn Fn(String, &mut App)> = Rc::new(move |path, cx| {
+    let puts: Puts = Rc::new(move |path, cx| {
         let standalone = pickers::place_on(&pickers::here(cx), cx);
         if let Some(target) = at.clone().or(standalone) {
             moves(Some(Place { path, ..target }), cx);

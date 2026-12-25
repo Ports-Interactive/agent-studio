@@ -77,7 +77,13 @@ impl Names for Live<'_> {
             return provider.name().into();
         }
         let accounts = self.0.model().accounts.read(self.0);
-        match accounts.listed(provider, None) {
+        // What one account's CLI calls it, every other's does.
+        let beside = || {
+            let fleet = &self.0.model().workspace.read(self.0).settings().fleet;
+            let mut connections = fleet.connections.iter();
+            connections.find_map(|own| accounts.listed(provider, Some(&own.id)))
+        };
+        match accounts.listed(provider, None).or_else(beside) {
             Some(catalog) => selected_model_name(id, catalog),
             None => model_name(id),
         }

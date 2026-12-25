@@ -256,12 +256,12 @@ fn a_start_is_of_another_kind_with_its_next_times(cx: &mut TestAppContext) {
     assert_eq!(config(&shown)["trigger"], "schedule");
     assert_eq!(config(&shown)["schedules"].as_array().unwrap().len(), 1);
     // Every day at nine, from the next morning on.
-    assert!(shown.beside("Tomorrow 9:00"));
+    assert!(shown.beside("Tomorrow 9:00 AM"));
     shown.presses("Days of the week");
     shown.click("Wed");
     assert_eq!(config(&shown)["schedules"][0]["every"], "weeks");
     assert!(config(&shown)["schedules"][0]["days"].as_array().unwrap().contains(&json!(3)));
-    assert!(shown.beside("Tomorrow 9:00"), "a Wednesday");
+    assert!(shown.beside("Tomorrow 9:00 AM"), "a Wednesday");
     shown.click("Another time");
     assert_eq!(config(&shown)["schedules"].as_array().unwrap().len(), 2);
     // Only at certain hours, which hold its schedules to those.

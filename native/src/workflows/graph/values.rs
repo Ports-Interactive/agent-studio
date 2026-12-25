@@ -36,10 +36,9 @@ pub fn spoken(name: &str) -> String {
     let mut before = ' ';
     for letter in name.chars() {
         let begins = letter.is_uppercase() && (before.is_lowercase() || before.is_ascii_digit());
-        if matches!(letter, '_' | '-' | ' ') || begins {
-            if !words.is_empty() && !words.ends_with(' ') {
-                words.push(' ');
-            }
+        let parts = matches!(letter, '_' | '-' | ' ') || begins;
+        if parts && !words.is_empty() && !words.ends_with(' ') {
+            words.push(' ');
         }
         if !matches!(letter, '_' | '-' | ' ') {
             match words.is_empty() {

@@ -72,6 +72,8 @@ pub struct Editor {
     graph: Arc<Graph>,
     /// The graph as it draws, until something of it changes.
     cards: Option<Rc<Cards>>,
+    /// The cards it drew last, which stay the same ones where they come out as they were.
+    drew: Option<Rc<Cards>>,
     _hears: [Subscription; 3],
 }
 
@@ -219,6 +221,7 @@ impl Editor {
                 issues: Rc::default(),
                 graph: Arc::default(),
                 cards: None,
+                drew: None,
                 _hears: hears,
             };
             editor.take(cx);
@@ -297,8 +300,11 @@ impl Editor {
     pub fn cards(&mut self, cx: &App) -> Option<Rc<Cards>> {
         let draft = self.draft.as_ref()?;
         let cards = self.cards.get_or_insert_with(|| {
-            Rc::new(definition_cards(draft, &self.issues, &self.fails, &Live(cx)))
+            let cards = definition_cards(draft, &self.issues, &self.fails, &Live(cx));
+            let same = self.drew.take().filter(|drew| **drew == cards);
+            same.unwrap_or_else(|| Rc::new(cards))
         });
+        self.drew = Some(cards.clone());
         Some(cards.clone())
     }
 

@@ -125,7 +125,7 @@ fn a_new_workflow_is_asked_for_and_made_by_its_chat(cx: &mut TestAppContext) {
         }
     };
     let mut shown = open(workspace(ready), cx);
-    shown.cx.update(|window, cx| super::super::new(window, cx));
+    shown.cx.update(super::super::new);
     settle(shown.cx);
     // Nothing is made of nothing.
     let off = crate::testing::disabled(shown.cx);
@@ -148,7 +148,7 @@ fn a_new_workflow_is_asked_for_and_made_by_its_chat(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_ready_made_one_is_there_at_once(cx: &mut TestAppContext) {
     let mut shown = open(workspace(|_| {}), cx);
-    shown.cx.update(|window, cx| super::super::new(window, cx));
+    shown.cx.update(super::super::new);
     settle(shown.cx);
     shown.click("Review requests");
     let listed = shown.store.list(0).unwrap();

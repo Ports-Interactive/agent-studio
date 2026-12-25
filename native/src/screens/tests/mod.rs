@@ -182,8 +182,8 @@ impl Window_<'_> {
         let menu = place("menu", self.cx)?;
         let texts = self.cx.update(|window, _| window.drawn_texts()).into_iter();
         // What lies under it is drawn before it.
-        let within = texts.filter(|(text, at)| text == name && menu.contains(&at.center()));
-        within.last().map(|(_, at)| at.center())
+        let mut within = texts.rev().filter(|(text, at)| text == name && menu.contains(&at.center()));
+        within.next().map(|(_, at)| at.center())
     }
 
     /// Presses the entry `name` of the open menu.

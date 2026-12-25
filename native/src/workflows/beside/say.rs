@@ -63,6 +63,7 @@ impl Saying {
         let (first, of) = (value.clone(), graph.clone());
         let text = cx.new(|cx| {
             let mut text = TextareaState::new(window, cx);
+            text.set_auto_grow(1, usize::MAX, cx);
             text.set_value(content(&first, &of), window, cx);
             text
         });
@@ -232,6 +233,11 @@ impl Say {
                 focuses.focus_handle(cx).focus(window, cx);
             })
             .child(Child::Any(field.into_any_element()));
+        // With the room it has at its edges.
+        let write = match rows {
+            1 => write,
+            _ => write.style(format!("min-height:{}em", rows as f32 * 1.55 + 0.9)),
+        };
         let (of, label) = (step.clone(), self.label);
         let says = format!("Bring a value into: {label}");
         let brings = el("button.w-bring")
@@ -288,11 +294,6 @@ impl RenderOnce for Field {
             true => label,
             false => format!("{label}, {}", self.hint).into(),
         };
-        let kept = window.use_keyed_state((self.id.clone(), "rows"), cx, |_, _| 0);
-        if *kept.read(cx) != rows {
-            kept.update(cx, |kept, _| *kept = rows);
-            self.text.update(cx, |text, cx| text.set_auto_grow(rows, usize::MAX, cx));
-        }
         self.text.update(cx, |text, _| {
             let mut colors = ui::editor_colors(&look);
             colors.foreground = color;
@@ -307,7 +308,8 @@ impl RenderOnce for Field {
         }
         let hangs = ui::hanging(&font, size, window);
         let own = self.text.read(cx);
-        let lines = own.display_map().wrap_row_count().max(rows);
+        let taken = own.display_map().wrap_row_count();
+        let lines = taken.max(1);
         let empty = own.value().is_empty();
         let hint = empty.then(|| {
             let hint = div().absolute().inset_0().overflow_hidden().child(self.hint);
@@ -340,6 +342,7 @@ impl RenderOnce for Field {
                 });
                 open_values(&step, at.label("Value"), Some(path), choose, Some(drop), window, cx);
             });
+        let high = crate::kit::as_high(&self.text, taken, window, cx);
         div()
             .id((self.id.clone(), "field"))
             .takes_text(&self.text)
@@ -377,6 +380,7 @@ impl RenderOnce for Field {
                     .right(px(-KEPT) - hangs)
                     .child(typed),
             )
+            .child(high)
     }
 }
 

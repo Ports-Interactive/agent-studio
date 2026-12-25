@@ -349,7 +349,7 @@ pub fn gave(
             Some("run") | Some("chat") => return None,
             _ => (of_run.text(&path)?, false),
         };
-        (!text.trim().is_empty()).then(|| (path, name, text, code))
+        (!text.trim().is_empty()).then_some((path, name, text, code))
     });
     let list: Vec<El> = list
         .map(|(path, name, text, code)| {
@@ -546,6 +546,7 @@ pub fn more(step: &Step, window: &mut Window, cx: &mut App) -> El {
     let open = step.side.read(cx).is_open(key);
     let side = step.side.clone();
     let turn = el("button.quiet.turn-line")
+        .key(key)
         .expanded(open)
         .child(icon("chevron-right", 13.).class("turn").class_if(open, "down"))
         .child("More")

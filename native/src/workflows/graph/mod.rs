@@ -85,12 +85,14 @@ pub enum Status {
     Stopped,
     /// Its run is paused.
     Held,
+    /// It is at work through others, and does nothing by itself.
+    Ready,
 }
 
 impl Status {
     pub fn text(self) -> &'static str {
         match self {
-            Self::Idle => "",
+            Self::Idle | Self::Ready => "",
             Self::Planned => "Planned",
             Self::Queued => "Queued",
             Self::Running => "Running",
@@ -118,6 +120,7 @@ impl Status {
             Self::Stopped | Self::Held => "held",
             Self::Done | Self::Skipped => "done",
             Self::Idle | Self::Planned => "ahead",
+            Self::Ready => "",
         }
     }
 }

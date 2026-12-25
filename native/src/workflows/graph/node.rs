@@ -67,7 +67,7 @@ fn end(card: &Card, long: Option<&String>) -> Vec<El> {
         Status::Idle | Status::Planned if !card.issue.is_empty() => {
             vec![light("i.light.needs.bad").child("!").title(card.issue.clone())]
         }
-        Status::Idle | Status::Planned => Vec::new(),
+        Status::Idle | Status::Planned | Status::Ready => Vec::new(),
     }
 }
 

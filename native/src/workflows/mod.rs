@@ -26,7 +26,6 @@ mod words;
 pub use begin::{Binding, Convertible, address, convert, from_chat, place, runs_on};
 pub use flows::{Flows, Look, Parts, Tab};
 pub use going::{choose_kind, new_chat, open, open_chat, start_preset};
-pub use page::{MenuAt, MenuItem, OpenedMenu, menu};
 pub use preferences::{WorkflowAgent, agent, highest, remember};
 pub use presets::Preset;
 pub use words::run_time;

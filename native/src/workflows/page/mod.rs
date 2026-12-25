@@ -4,11 +4,9 @@
 //! its chat is asked for it.
 pub mod dialogs;
 mod editor;
-mod menu;
 pub mod menus;
 
 pub use editor::{Editor, Failure, Place, start_with_agent};
-pub use menu::{Item as MenuItem, MenuAt, Opened as OpenedMenu, menu};
 
 use super::{
     Tab,
@@ -330,7 +328,7 @@ impl Page {
                         if Fit::of(window).phone()
                             && let Some((_, canvas, _)) = &self.canvas
                         {
-                            canvas.update(cx, |canvas, cx| canvas.to_top(card, cx));
+                            canvas.update(cx, |canvas, cx| canvas.raise(card, cx));
                         }
                     }
                     // A press beside the cards puts away what lies over them.

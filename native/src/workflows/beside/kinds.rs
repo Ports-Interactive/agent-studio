@@ -1,7 +1,7 @@
 //! What each kind of step is set to, and what of it stands under More.
 use super::{
     engine::engine,
-    parts::{self, line, lines, named, num, plain, rows, script, sect, sect_with, seg},
+    parts::{self, Drops, line, lines, named, num, plain, rows, script, sect, sect_with, seg},
     say::{say, value_pick},
     starts,
     step::{Config, Step, choices, free_name, place_of},
@@ -231,7 +231,7 @@ fn answer_fields(step: &Step, window: &mut Window, cx: &mut App) -> El {
             writes(&own, fields, cx);
         });
         let (own, all) = (step.clone(), fields.clone());
-        let drop: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
+        let drop: Drops = Rc::new(move |cx| {
             let mut fields = (*all).clone();
             fields.remove(at);
             writes(&own, fields, cx);
@@ -414,7 +414,7 @@ pub fn change_list(
 }
 
 /// What takes the entry `at` of the list `field` away.
-pub fn drop_at(step: &Step, field: &'static str, at: usize) -> Rc<dyn Fn(&mut App)> {
+pub fn drop_at(step: &Step, field: &'static str, at: usize) -> Drops {
     let step = step.clone();
     Rc::new(move |cx| {
         change_list(
@@ -708,11 +708,13 @@ fn command(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
     let own = step.clone();
     let config = Value::Object((*step.config).clone());
     let how = shell_and_limit(&config, move |field, value, cx| own.set(field, value, cx));
+    let has = step.config.get("params").and_then(Value::as_object).is_some_and(|own| !own.is_empty());
+    let named = has.then(|| el("small").child("$PARAM_NAME"));
     let given = step.pairs("params", "Value", "VALUE", true, window, cx);
     vec![
         plain("command").child(code),
         sect("Where").child(step_place(step, cx)).child(how),
-        sect_with("Values it can use", Some(el("small").child("$PARAM_…").into())).child(given),
+        sect_with("Values it can use", named.map(Into::into)).child(given),
     ]
 }
 
@@ -835,7 +837,7 @@ fn workflow(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
                 cx,
             );
         };
-        let value = given.get(name).map_or_else(|| first.clone(), |own| super::step::text(own));
+        let value = given.get(name).map_or_else(|| first.clone(), super::step::text);
         let field = say(step.field_id(&format!("inputs/{name}")), label.clone(), value, "", typed);
         own = own.child(named(label.clone(), field.draw(step, window, cx)));
     }

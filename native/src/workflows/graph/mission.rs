@@ -132,8 +132,9 @@ fn told(agent: &Agent, status: Status, chats: &dyn Chats, names: &dyn Names) -> 
         let wait = agent.wait.as_ref().filter(|wait| !wait.is_empty()).map(shared);
         says.extend(chats.doing(chat).or(wait).map(Part::Small));
     } else if let Some(last) = chats.last(chat).filter(|_| status == Status::Done) {
+        // What came of it stands for who did it.
         let bits = vec![Bit::Text(js::head(last.trim(), SHOWN).to_owned().into())];
-        says.insert(0, Part::Text(bits));
+        says = vec![Part::Text(bits)];
     }
     says
 }
@@ -142,9 +143,11 @@ pub fn mission_cards(run: &Run, chats: &dyn Chats, names: &dyn Names) -> Cards {
     let ended = !run.status.active();
     let goal = run.mission.as_ref().map(|mission| mission.text.as_str());
     let mut graph = first_two(goal.unwrap_or_default(), lead(run, chats, names));
+    graph.cards[0].status = Status::Ready;
+    graph.links[0].went = Went::Done;
     let workers = || run.agents.iter().filter(|agent| agent.role != Role::Orchestrator);
     let went = |status: Status| match status {
-        Status::Planned | Status::Idle => Went::Ahead,
+        Status::Planned | Status::Idle | Status::Ready => Went::Ahead,
         _ => Went::Done,
     };
     let tasks: HashSet<&str> = run.tasks.iter().map(|task| task.id.as_str()).collect();
@@ -259,7 +262,7 @@ fn lead(run: &Run, chats: &dyn Chats, names: &dyn Names) -> Card {
         RunStatus::Paused => Status::Held,
         RunStatus::Running if asks => Status::Attention,
         RunStatus::Running if doing.is_some() => Status::Running,
-        RunStatus::Running => Status::Idle,
+        RunStatus::Running => Status::Ready,
     };
     let choice = run.mission.as_ref().map(|mission| &mission.orchestrator);
     let who = choice.map(|choice| super::choice_of(choice, names)).map(|who| Who {

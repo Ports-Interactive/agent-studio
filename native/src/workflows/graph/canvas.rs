@@ -335,7 +335,7 @@ impl Canvas {
     }
 
     /// Has the card `id` at the top of a small canvas, whose lower part something lies over.
-    pub fn to_top(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub fn raise(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(spot) = self.laid.at.get(id).copied() {
             let view = View {
                 y: 46. - spot.y * self.shown.z,
@@ -809,7 +809,7 @@ impl Canvas {
         let does = |act: fn(&mut Self, &mut Context<Self>)| {
             let this = cx.entity();
             move |_: &kit::Press, _: &mut Window, cx: &mut App| {
-                this.update(cx, |canvas, cx| act(canvas, cx));
+                this.update(cx, act);
             }
         };
         let (undoes, redoes) = self.shows.steps;
@@ -947,6 +947,7 @@ impl Field {
         let world = el("div.w-world")
             .key(SharedString::from(format!("world/{}", card.id)))
             .style(format!("zoom:{z};position:relative"))
+            .own("--magnified", 1)
             .adjust(move |style| {
                 style.size.width = Some(wide.into());
                 style.size.height = Some(gpui_kit::Length::Auto);
@@ -984,7 +985,8 @@ impl Field {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let world = el("div.w-world").style(format!("zoom:{}", self.z)).child(own);
+        let world = el("div.w-world").style(format!("zoom:{}", self.z)).own("--magnified", 1);
+        let world = world.child(own);
         let mut own = world.into_any_element();
         let room = size(AvailableSpace::MinContent, AvailableSpace::MinContent);
         own.layout_as_root(room, window, cx);

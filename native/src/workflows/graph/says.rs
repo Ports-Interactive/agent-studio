@@ -54,12 +54,15 @@ pub enum Part {
     Goal(SharedString),
 }
 
+/// Answers what the value at a path was in a run.
+pub type Was<'a> = &'a dyn Fn(&str) -> Option<String>;
+
 /// What the texts of a graph are told with.
 pub struct Telling<'a> {
     pub graph: &'a Graph,
     pub names: &'a dyn Names,
     /// In a run, what each value is by now.
-    pub was: Option<&'a dyn Fn(&str) -> Option<String>>,
+    pub was: Option<Was<'a>>,
 }
 
 /// More letters than a card's lines can show: of a longer text, no more is laid out.

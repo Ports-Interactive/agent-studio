@@ -6,7 +6,7 @@ use super::{go, open, workspace};
 use crate::{
     model::{HasModel, Place},
     panels::{self, Beside},
-    testing::{click, place, settle},
+    testing::{place, settle},
     web::tests::Browsing,
 };
 use gpui_kit::{

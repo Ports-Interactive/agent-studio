@@ -15,6 +15,9 @@ use gpui_kit::{
 };
 use std::rc::Rc;
 
+/// Adds a step of a kind.
+type Adds = Rc<dyn Fn(&'static Kind, &mut Window, &mut App)>;
+
 /// The kinds of steps of a family that are called by what is sought.
 fn found(family: Family, sought: &str) -> Vec<&'static Kind> {
     let kinds = KINDS.iter().filter(|kind| kind.listed && kind.family == family);
@@ -32,7 +35,7 @@ pub fn steps(
     let finds = cx.new(|cx| InputState::new(window, cx).placeholder("Add a step"));
     let begins = finds.focus_handle(cx);
     let editor = editor.clone();
-    let adds: Rc<dyn Fn(&'static Kind, &mut Window, &mut App)> = {
+    let adds: Adds = {
         let place = place.clone();
         Rc::new(move |kind, window, cx| {
             let id = editor.read(cx).id().clone();

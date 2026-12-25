@@ -80,12 +80,15 @@ pub fn bars(
     let now = now(goes, cx);
     let list = runs.iter().filter(|run| !tried(run)).take(most);
     let list: Vec<&Arc<Summary>> = list.collect();
-    let top = list.iter().map(|run| long_of(run, now)).max().unwrap_or(1).max(1) as f64;
+    // One that still goes on, or waits for its user for days, leaves the others as high as they are.
+    let ended = list.iter().filter(|run| !run.active()).map(|run| long_of(run, now)).max();
+    let top = ended.or_else(|| list.iter().map(|run| long_of(run, now)).max());
+    let top = top.unwrap_or(1).max(1) as f64;
     let bars = list.into_iter().rev().map(|run| {
         let took = long_of(run, now) as f64;
         let (class, word) = stands(run);
         let when = run_time(Some(made(run)), now);
-        let high = (22. + 78. * (took / top).sqrt()).round();
+        let high = (22. + 78. * (took / top).min(1.).sqrt()).round();
         let (workflow, id) = (workflow.clone(), SharedString::from(run.id.clone()));
         el("button")
             .key(id.clone())
@@ -426,7 +429,9 @@ fn entry_of(
         Some(step) => took(step),
         None => None,
     };
-    let share = step.zip(took).map(|(step, took)| {
+    // One that waits for its user says so by its mark, and by what it asks above.
+    let asks = goes && entry.status == Status::Attention;
+    let share = step.zip(took).filter(|_| !asks).map(|(step, took)| {
         let (began, whole) = span(run, at);
         let from = format::parse(step.started_at.as_deref().unwrap_or(&step.created_at));
         let left = (from.unwrap_or(began) - began).max(0) as f64 / whole as f64 * 100.;
@@ -435,17 +440,18 @@ fn entry_of(
         el("i.w-took").child(el("b").style(format!("left:{left}%;width:{}%", wide.min(100. - left))))
     });
     let time_ = match (step, took) {
+        _ if asks => String::new(),
         (Some(_), Some(took)) if goes || took >= 2000 => time(took as f64 / 1000.),
         (Some(_), _) => String::new(),
         (None, _) => run_time(Some(&entry.at), at),
     };
     let mut small: Vec<String> = Vec::new();
     small.extend(entry.item.map(|item| format!("{item}.")));
-    if step.is_some() && !entry.detail.is_empty() && entry.status != Status::Failed {
+    if step.is_some() && !entry.detail.is_empty() && !asks && entry.status != Status::Failed {
         small.push(entry.detail.to_string());
     }
     let mark = match entry.status {
-        _ if goes && entry.status == Status::Attention => Some(el("i.light.needs").child("?")),
+        _ if asks => Some(el("i.light.needs").child("?")),
         _ if goes => Some(el("i.light.work")),
         Status::Failed => Some(el("i.light.needs.bad").child("!")),
         Status::Stopped if step.is_some() => Some(icon("circle-stop", 13.)),

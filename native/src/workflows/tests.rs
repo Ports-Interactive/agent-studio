@@ -13,11 +13,12 @@ use agent_studio_core::workflows::{
 };
 use gpui_kit::{
     AppContext as _, Bounds, Entity, IntoElement, Modifiers, MouseButton, ParentElement, Pixels,
-    SharedString, Styled, TestAppContext, VisualTestContext, div, px, size,
+    Point, SharedString, Styled, TestAppContext, VisualTestContext, div, px, size,
 };
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 
+mod aloud;
 mod beginning;
 mod editing;
 mod moving;
@@ -135,9 +136,9 @@ impl Shown<'_> {
         settle(self.cx);
     }
 
-    /// Makes the window high enough for everything beside a run's graph to be in sight.
+    /// Makes the window high enough for everything beside a graph to be in sight.
     fn stretch(&mut self) {
-        self.cx.simulate_resize(size(px(1440.), px(1800.)));
+        self.cx.simulate_resize(size(px(1440.), px(2600.)));
         settle(self.cx);
     }
 
@@ -180,6 +181,58 @@ impl Shown<'_> {
 
     fn keys(&mut self, pressed: &str) {
         keys(pressed, self.cx);
+    }
+
+    fn press_at(&mut self, at: Point<Pixels>) {
+        self.cx.simulate_mouse_move(at, None, Modifiers::default());
+        self.cx.simulate_click(at, Modifiers::default());
+        settle(self.cx);
+    }
+
+    /// Where the window draws `text`, within what is called `within` where that is given.
+    fn text_at(&mut self, text: &str, within: Option<&str>) -> Option<Point<Pixels>> {
+        let within = match within {
+            Some(name) => Some(self.place(name)?),
+            None => {
+                self.place("");
+                None
+            }
+        };
+        let texts = self.cx.update(|window, _| window.drawn_texts()).into_iter();
+        let is_in = |at: &Bounds<Pixels>| within.is_none_or(|own| own.contains(&at.center()));
+        // What lies under others is drawn before them.
+        let own = texts.filter(|(own, at)| own.trim() == text && is_in(at));
+        own.last().map(|(_, at)| at.center())
+    }
+
+    /// Whether the window shows `text`.
+    fn shows(&mut self, text: &str) -> bool {
+        self.text_at(text, None).is_some()
+    }
+
+    /// Whether `text` stands in the panel beside the graph.
+    fn beside(&mut self, text: &str) -> bool {
+        self.text_at(text, Some("workflow-side")).is_some()
+    }
+
+    /// Presses `text` where it stands in the panel beside the graph.
+    fn presses(&mut self, text: &str) {
+        let at = self.text_at(text, Some("workflow-side"));
+        let at = at.unwrap_or_else(|| panic!("the panel has no {text}"));
+        self.press_at(at);
+    }
+
+    /// Presses the entry `name` of the open menu.
+    fn chooses(&mut self, name: &str) {
+        let at = self.text_at(name, Some("menu"));
+        let at = at.unwrap_or_else(|| panic!("the menu has no {name}"));
+        self.press_at(at);
+    }
+
+    /// Chooses `to` with what the panel calls `name`, which shows `now`.
+    fn picks(&mut self, now: &str, to: &str) {
+        self.presses(now);
+        self.chooses(to);
     }
 
     /// The app drives the run `run`, whose orchestrator's chat `chat` is, and tells so.

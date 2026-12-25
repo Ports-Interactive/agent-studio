@@ -20,7 +20,6 @@ mod reservations;
 mod resources;
 mod screens;
 mod scrolling;
-mod template_fields;
 mod text;
 mod usage;
 pub mod viewers;
@@ -165,7 +164,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
             let state = cx.new(|cx| fields::State::new(window, cx));
             Box::new(move |window, cx| fields::draw(&state, window, cx))
         }
-        "template-fields" => Box::new(template_fields::draw),
         "pickers" => {
             let state = cx.new(|_| pickers::State::new());
             Box::new(move |window, cx| pickers::draw(&state, window, cx))
@@ -192,10 +190,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
         }
         "ink" => Box::new(ink::draw),
         "icons" => Box::new(icons::draw),
-        "workflows-canvas" => {
-            let canvases = workflows::canvases(window, cx);
-            Box::new(move |_, cx| workflows::draw(&canvases, cx))
-        }
         "questions" => {
             questions::open(cx);
             Box::new(questions::draw_questions)

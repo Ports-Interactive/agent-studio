@@ -2,7 +2,7 @@
 //! src/lib/workflow-view.ts): each time a step ran, a loop's items and the steps a run returned to
 //! each on their own, and what else the run recorded, in the order things happened.
 use super::{
-    cards::{CardStatus, ORCHESTRATOR, activation_status, gated, item_of},
+    graph::{LEAD, Status, activation_status, gated, item_of},
     steps::{event_icon, step_icon},
 };
 use agent_studio_core::workflows::model::{Event, Node, Role, Run, Stage};
@@ -18,7 +18,7 @@ pub struct Entry {
     pub title: SharedString,
     /// A line about how it went, where the entry itself does not tell.
     pub detail: SharedString,
-    pub status: CardStatus,
+    pub status: Status,
     /// The graph's card it belongs to.
     pub card: Option<SharedString>,
     /// The step it is, by its place among the run's activations.
@@ -68,8 +68,8 @@ fn result(run: &Run, event: &Event) -> Option<SharedString> {
 
 fn port_word(port: &str) -> Option<&'static str> {
     Some(match port {
-        "true" => "True",
-        "false" => "False",
+        "true" => "Yes",
+        "false" => "No",
         "approved" => "Approved",
         "rejected" => "Rejected",
         "error" => "Error",
@@ -157,9 +157,9 @@ pub fn static_timeline(run: &Run, events: &[Event]) -> Vec<Entry> {
         icon: event_icon(&event.kind),
         title: shared(&event.text),
         status: match event.kind.as_str() {
-            "completed" => CardStatus::Done,
-            "failed" => CardStatus::Failed,
-            _ => CardStatus::Idle,
+            "completed" => Status::Done,
+            "failed" => Status::Failed,
+            _ => Status::Idle,
         },
         text: result(run, event),
         ..Entry::default()
@@ -187,7 +187,7 @@ pub fn dynamic_timeline(run: &Run, events: &[Event]) -> Vec<Entry> {
         });
         let leads = agent.is_some_and(|agent| agent.role == Role::Orchestrator);
         if leads || event.kind == "session" {
-            return Some(ORCHESTRATOR.into());
+            return Some(LEAD.into());
         }
         let task = agent.and_then(|agent| agent.task_id.clone());
         let task = task.or_else(|| about(event, "taskId").map(|id| id.to_string()));
@@ -211,11 +211,11 @@ pub fn dynamic_timeline(run: &Run, events: &[Event]) -> Vec<Entry> {
         icon: event_icon(&event.kind),
         title: shared(&event.text),
         status: match event.kind.as_str() {
-            "error" | "failed" => CardStatus::Failed,
-            _ if says_failed(&event.text) => CardStatus::Failed,
-            "completed" => CardStatus::Done,
-            "agent" if event.text.ends_with(" finished") => CardStatus::Done,
-            _ => CardStatus::Idle,
+            "error" | "failed" => Status::Failed,
+            _ if says_failed(&event.text) => Status::Failed,
+            "completed" => Status::Done,
+            "agent" if event.text.ends_with(" finished") => Status::Done,
+            _ => Status::Idle,
         },
         card: card(event),
         chat: about(event, "conversationId"),
@@ -274,10 +274,10 @@ mod tests {
             [
                 ("start", 0, ""),
                 ("draft", 0, ""),
-                ("check", 0, "False"),
+                ("check", 0, "No"),
                 ("fix", 0, ""),
                 ("Runs on VPS", 0, ""),
-                ("check", 1, "True"),
+                ("check", 1, "Yes"),
                 ("end", 0, ""),
                 ("A removed step", 0, "No."),
                 ("Completed", 0, ""),
@@ -287,7 +287,7 @@ mod tests {
         assert_eq!(history[1].card.as_deref(), Some("draft"));
         assert_eq!(history[7].item, Some(2));
         assert_eq!(history[8].text.as_deref(), Some("v2"));
-        assert_eq!(history[8].status, CardStatus::Done);
+        assert_eq!(history[8].status, Status::Done);
     }
 
     #[test]
@@ -339,7 +339,7 @@ mod tests {
                 ),
             ])),
         );
-        let told: Vec<(Option<&str>, CardStatus)> = history
+        let told: Vec<(Option<&str>, Status)> = history
             .iter()
             .map(|entry| (entry.card.as_deref(), entry.status))
             .collect();
@@ -350,12 +350,12 @@ mod tests {
         assert_eq!(
             told,
             [
-                (Some("orchestrator"), CardStatus::Idle),
-                (Some("task:build"), CardStatus::Done),
-                (Some(apart.as_str()), CardStatus::Failed),
-                (Some("task:build"), CardStatus::Idle),
-                (Some(child.as_str()), CardStatus::Idle),
-                (None, CardStatus::Idle),
+                (Some("orchestrator"), Status::Idle),
+                (Some("task:build"), Status::Done),
+                (Some(apart.as_str()), Status::Failed),
+                (Some("task:build"), Status::Idle),
+                (Some(child.as_str()), Status::Idle),
+                (None, Status::Idle),
             ]
         );
         assert_eq!(history[1].message.as_deref(), Some("m"));

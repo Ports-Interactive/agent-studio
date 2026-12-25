@@ -2,36 +2,30 @@
 //! its runs, and the dynamic ones an orchestrator drives. The app keeps the store and drives the runs;
 //! this shows them, and asks for what the user changes.
 mod begin;
-mod canvas;
-mod cards;
+mod beside;
 mod changes;
 #[cfg(test)]
 mod fixtures;
 mod flows;
 mod form;
 mod going;
-mod history;
-mod inspector;
+mod graph;
 mod live;
 mod owned;
 mod page;
 mod pickers;
-#[cfg(any(test, feature = "pictures", feature = "checks"))]
-pub mod pictured;
 mod preferences;
 mod presets;
+mod replies;
 mod steps;
 #[cfg(test)]
 mod tests;
 mod timeline;
 mod words;
 
-pub use begin::{Binding, Convertible, address, from_chat, place, runs_on};
-pub use flows::{Flows, Look, Parts};
-pub use going::{
-    chat_card_open, choose_kind, close_chat, new_chat, open, open_chat, open_page, start_preset,
-    toggle_chat,
-};
+pub use begin::{Binding, Convertible, address, convert, from_chat, place, runs_on};
+pub use flows::{Flows, Look, Parts, Tab};
+pub use going::{choose_kind, new_chat, open, open_chat, start_preset};
 pub use page::{MenuAt, MenuItem, OpenedMenu, menu};
 pub use preferences::{WorkflowAgent, agent, highest, remember};
 pub use presets::Preset;
@@ -39,8 +33,10 @@ pub use words::run_time;
 
 use crate::{
     chat::ChatPage,
+    kit::{self, Child, el, icon, item},
     model::{HasModel, Place, Scratch},
 };
+use agent_studio_core::workflows::model::DriverChoice;
 use gpui_kit::{AnyElement, AnyView, App, Entity, IntoElement, SharedString, Window};
 use std::collections::HashMap;
 
@@ -73,6 +69,11 @@ pub struct Listed {
 /// The workflows, the newest first.
 pub fn listed(cx: &App) -> Vec<Listed> {
     cx.model().flows.read(cx).listed().to_vec()
+}
+
+/// The workflow that the chat at `place` makes, whose page shows there.
+pub fn made_at(place: &Place, cx: &App) -> Option<SharedString> {
+    going::at_chat(place, cx)
 }
 
 /// The runs in progress, the oldest first.
@@ -186,59 +187,75 @@ pub fn convertible(chat: &str, cx: &App) -> Option<Convertible> {
     begin::convertible(chat, cx)
 }
 
-/// Asks which kind of workflow the chat that shows is to be made one of, and makes it.
+/// Asks what the workflow the chat that shows is to be made one of is called, and which kind it is.
 pub fn make_of_shown(window: &mut Window, cx: &mut App) {
-    let Some(chat) = cx.model().nav.read(cx).chat().cloned() else {
-        return;
-    };
-    let Some(can) = convertible(&chat, cx).filter(|can| !can.busy) else {
-        return;
-    };
-    let middle = window.viewport_size();
-    let at = gpui_kit::point(middle.width / 2., middle.height / 4.);
-    crate::kit::menu_here("makeflow", at).label("Make a workflow").open(
-        move |_, _| {
-            let makes = |dynamic: bool| {
-                let chat = chat.clone();
-                move |_: &mut Window, cx: &mut App| from_chat(&chat, dynamic, cx)
-            };
-            vec![
-                crate::kit::item("Static")
-                    .icon("workflow")
-                    .note("The same steps each time")
-                    .press(makes(false))
-                    .into(),
-                crate::kit::item("Dynamic")
-                    .icon("target")
-                    .note("A goal, worked out as it goes")
-                    .off(!can.dynamic)
-                    .press(makes(true))
-                    .into(),
-            ]
-        },
-        window,
-        cx,
-    );
+    if let Some(chat) = cx.model().nav.read(cx).chat().cloned() {
+        page::dialogs::make(Some(chat), window, cx);
+    }
+}
+
+/// Asks what a new workflow is to do, and has a chat make it.
+pub fn new(window: &mut Window, cx: &mut App) {
+    page::dialogs::make(None, window, cx);
 }
 
 /// Which computer drives the new dynamic workflow being written, where the composer's other tools begin
-/// with Build and Plan (DriverPicker.svelte): none for a static one.
+/// with Build and Plan: none for a static one.
 pub fn driver(_: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let flow = cx.model().next.read(cx).scratch()?.flow.clone()?;
     if !flow.mission || flow.id.is_some() {
         return None;
     }
-    let chosen = |driver, _: &mut Window, cx: &mut App| {
-        let flows = cx.model().flows.clone();
-        flows.update(cx, |flows, cx| flows.choose_driver(driver, cx));
-    };
-    let picker = form::driver_picker("mission-driver", runs_on(cx), chosen);
-    Some(picker.compact().into_any_element())
+    let says = pickers::runs_where(&runs_on(cx), &pickers::drivers(cx));
+    let button = el("button.quiet.w-more")
+        .key("mission-driver")
+        .attr("aria-haspopup", "menu")
+        .title("Where it runs")
+        .says(format!("Runs on {says}"))
+        .child(icon("server", 14.))
+        .child(el("span").child(says))
+        .press(|press, window, cx| {
+            kit::menu("driver", press).label("Where it runs").above().open(
+                |_, cx| drivers(cx),
+                window,
+                cx,
+            );
+        });
+    Some(button.into_any_element())
 }
 
-/// The workflow's page where `place` is a workflow's: its graph, with the window's chat as a card at
-/// its left while the place is a chat of it, or a new one that begins it. None where the chat shows
-/// alone. The window asks with every frame it draws, since a chat may become a workflow's while it
+/// The computers a workflow can run on, and those that go on with it while that one is off.
+fn drivers(cx: &mut App) -> Vec<Child> {
+    let (now, known) = (runs_on(cx), pickers::drivers(cx));
+    let next = pickers::continuing(&now, &known);
+    let note = |own: &pickers::Driver| if own.offline { "Offline" } else { "" };
+    let puts = |to: DriverChoice| {
+        move |_: &mut Window, cx: &mut App| {
+            let flows = cx.model().flows.clone();
+            flows.update(cx, |flows, cx| flows.choose_driver(to.clone(), cx));
+        }
+    };
+    let mut all: Vec<Child> = vec![el("h5").child("Runs on").into()];
+    all.extend(known.iter().map(|own| {
+        let to = pickers::moved(&now, &own.id, &known);
+        let entry = item(own.name.clone()).on(own.id == now.preferred).note(note(own)).stays();
+        Child::from(entry.press(puts(to)))
+    }));
+    let others: Vec<_> = known.iter().filter(|own| own.id != now.preferred).collect();
+    if !others.is_empty() {
+        all.push(el("h5").child("Goes on while that is off").into());
+    }
+    all.extend(others.into_iter().map(|own| {
+        let on = next.contains(&own.id);
+        let to = pickers::joined(&now, &own.id, !on, &known);
+        let entry = item(own.name.clone()).on(on).note(note(own)).stays();
+        Child::from(entry.press(puts(to)))
+    }));
+    all
+}
+
+/// The workflow's page where `place` is a workflow's: its graph with the panel beside it, which has the
+/// window's chat in it while the place is the one that makes it. None where a chat shows alone. The window asks with every frame it draws, since a chat may become a workflow's while it
 /// shows, so the page is kept rather than made again.
 pub fn around(
     chat: &Entity<ChatPage>,
@@ -250,7 +267,7 @@ pub fn around(
 }
 
 /// What the window calls the chat `chat`, or the new one without one, where a workflow's graph shows
-/// around it: as its workflow, or a chat of its runs as itself while its card shows.
+/// around it: as its workflow.
 pub fn title_around(chat: Option<&SharedString>, cx: &App) -> Option<SharedString> {
     let model = cx.model();
     let Some(chat) = chat else {
@@ -261,10 +278,8 @@ pub fn title_around(chat: Option<&SharedString>, cx: &App) -> Option<SharedStrin
             None => "New workflow".into(),
         });
     };
-    let flows = model.flows.read(cx);
-    let workflow = flows.shown_in(chat)?;
-    let itself = flows.read_only(chat) && going::chat_card_open(workflow, cx);
-    (!itself).then(|| name(workflow, cx))
+    let made = model.flows.read(cx).made_in(chat)?;
+    Some(name(&made.id, cx))
 }
 
 /// The title of the workflow or run `id`, empty while the store does not list it.

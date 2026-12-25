@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { chromium } from 'playwright';
 import { servePage } from './dump.mjs';
+import { flowsOf } from './flows.mjs';
 
 /** The page's clock stands at 11:58 of this day as it opens. */
 const NOW = '2026-12-24T11:58:00-03:00';
@@ -15,6 +16,8 @@ const page_ = fileURLToPath(new URL('./page/', import.meta.url));
 
 /** What the page holds, as plain data. */
 const read = () => {
+  // What the runs of the workflows did is worked out as they are looked at.
+  for (const flow of FLOWS) for (const run of flow.runs) logOf(flow, run);
   const plain = (value) => JSON.parse(JSON.stringify(value, (key, own) => (typeof own === 'function' || key === 'beats' ? undefined : own)));
   return plain({ PLACES, PROJECTS, ACCOUNTS, MODELS, CHATS, SESSIONS, PRS, RESULTS, FLOWS, SCREEN_LIST, JOBS, FEED: S.feed, DRAFTS: S.drafts, FILES });
 };
@@ -148,6 +151,11 @@ function workspace(world) {
       });
     });
   }
+  const flows = flowsOf(world, {
+    id, iso, now, timeOf, location, settings, environment: (on) => id(envs[on]),
+    provider: (own) => PROVIDER[world.MODELS[own].agent], model: (own) => MODEL[own], level: (own) => LEVEL[own] ?? '',
+  });
+  conversations.push(...flows.conversations);
   // The screens: each with a small page of its own, those of a group in it, and their jobs.
   const minutes = (count) => iso(now - count * 60e3);
   const groups = [...new Set(world.SCREEN_LIST.map((own) => own.group))].filter(Boolean);
@@ -195,8 +203,8 @@ function workspace(world) {
     conversations,
     screens: screens(),
     accounts: { clis: ['claude', 'codex', 'gemini'].map((own) => ({ id: own, installed: true, version: '1.2.3', auth: 'ready', detail: 'Signed in', location: 'Windows' })), statuses, presence: [{ environmentId: id('vps'), online: true }] },
-    answers: { installed_fonts: [{ family: 'Consolas', mono: true }], resource_usage: null },
-    names: Object.fromEntries(world.CHATS.map((own) => [own.id, id(own.id)])),
+    answers: { installed_fonts: [{ family: 'Consolas', mono: true }], resource_usage: null, ...flows.answers },
+    names: { ...Object.fromEntries(world.CHATS.map((own) => [own.id, id(own.id)])), flows: { ...flows.ids, ...flows.runs } },
   };
 }
 

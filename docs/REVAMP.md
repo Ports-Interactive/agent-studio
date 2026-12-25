@@ -111,7 +111,8 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
 - `Place`: `NewChat`, `Chat(id)`, `Now`, `Usage`, `Settings`, `Workflow(id)`, `Screen`; `Connections` until
   Settings has its accounts. `nav.go(place)` shows one in the tab that is looked into in passing,
   `nav.go_as(place, How { apart, keep }, cx)` in one of its own, `nav.keep(cx)` has the tab stay once
-  something was done there, `nav.becomes(place, cx)` turns a new chat's tab into the chat's.
+  something was done there, `nav.becomes(place, cx)` turns a new chat's tab into the chat's,
+  `nav.turns(place, cx)` shows another face of what the tab holds, as a workflow does with the chat that makes it.
 - `frame::go(place, apart, cx)`, `frame::go_usage("costs", cx)`, `frame::go_setting("agents", cx)`,
   `frame::customize("messages", cx)`.
 - `cx.model().frame` (`Frame`): `panel(chat, cx)`, `change_panel`, `shows_panel`, `naming`, `sheet`, `drawer`,

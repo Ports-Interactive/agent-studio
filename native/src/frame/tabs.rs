@@ -31,6 +31,10 @@ fn shows(place: &Place, cx: &mut App) -> Shows {
         name: name.to_owned().into(),
         end: None,
     };
+    // A workflow that shows the chat that makes it is still that workflow.
+    if let Some(id) = workflows::made_at(place, cx) {
+        return shows(&Place::Workflow(id), cx);
+    }
     match place {
         Place::Chat(id) => {
             let row = cx.model().workspace.read(cx).row(id).cloned();

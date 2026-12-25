@@ -254,13 +254,13 @@ fn a_chat_becomes_the_assistant_of_a_workflow(cx: &mut TestAppContext) {
         (workflows::title(&of, cx), workflows::convertible(&chat, cx))
     });
     assert_eq!(after, ("Rename the settings page".into(), None));
-    // Its chat shows beside the graph it is to build.
+    // Its chat shows beside the graph it is to build, in a tab of its panel.
     shown.cx.update(|_, cx| {
         let nav = cx.model().nav.clone();
         nav.update(cx, |nav, cx| nav.go(Place::Chat(chat.clone()), cx));
     });
     settle(shown.cx);
-    assert!(shown.has("Workflow steps") && shown.has("chat-card"));
+    assert!(shown.has("The graph") && shown.has("chat"));
     // Words are found in it as in any chat.
     keys("ctrl-f", shown.cx);
     assert!(shown.has("find-close"));

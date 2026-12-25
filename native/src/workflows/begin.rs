@@ -80,30 +80,28 @@ type Makes = Box<dyn FnOnce(&mut Flows, &mut Context<Flows>) -> Task<Result<(), 
 #[must_use = "it is made by `make`"]
 pub struct Binding {
     pub begun: Begun,
-    /// The workflow or the run it is to be.
-    id: SharedString,
     makes: Makes,
 }
 
 impl Binding {
     /// Its chat stays out of the user's lists from now on.
-    fn new(begun: Begun, id: SharedString, makes: Makes, cx: &mut App) -> Self {
+    fn new(begun: Begun, makes: Makes, cx: &mut App) -> Self {
         if let Some(chat) = &begun.chat {
             let flows = cx.model().flows.clone();
             flows.update(cx, |flows, cx| flows.own(chat, cx));
         }
-        Self { begun, id, makes }
+        Self { begun, makes }
     }
 
     /// Makes the workflow, whose graph then shows beside its chat.
     pub fn make(self, cx: &mut App) -> Task<Result<(), String>> {
-        let Self { begun, id, makes } = self;
+        let Self { begun, makes } = self;
         let flows = cx.model().flows.clone();
         let made = flows.update(cx, |flows, cx| makes(flows, cx));
         let flows = flows.downgrade();
         cx.spawn(async move |cx: &mut AsyncApp| {
             made.await?;
-            let _ = flows.update(cx, |flows, cx| flows.binds(&id, begun.chat.as_ref(), cx));
+            let _ = flows.update(cx, |flows, cx| flows.binds(begun.chat.as_ref(), cx));
             Ok(())
         })
     }
@@ -148,7 +146,7 @@ pub fn bind(scratch: &Scratch, text: &str, cx: &mut App) -> Result<Binding, Stri
         instructions: prompts::assistant_instructions(&id).into(),
         run: None,
     };
-    Ok(Binding::new(begun, id, makes, cx))
+    Ok(Binding::new(begun, makes, cx))
 }
 
 fn bind_mission(scratch: &Scratch, text: &str, cx: &mut App) -> Binding {
@@ -184,7 +182,7 @@ fn bind_mission(scratch: &Scratch, text: &str, cx: &mut App) -> Binding {
         instructions: prompts::orchestrator_instructions().into(),
         run: Some(run.clone()),
     };
-    Binding::new(begun, run, makes, cx)
+    Binding::new(begun, makes, cx)
 }
 
 /// Which kinds of workflow the chat `chat` can become, and whether it can now.
@@ -225,6 +223,11 @@ fn asked_for(messages: &[crate::model::Message], row: &Row) -> String {
 
 /// See `workflows::from_chat`.
 pub fn from_chat(chat: &SharedString, dynamic: bool, cx: &mut App) {
+    convert(chat, "", dynamic, cx);
+}
+
+/// The same for a static workflow that is called `name`, or as its chat without one.
+pub fn convert(chat: &SharedString, name: &str, dynamic: bool, cx: &mut App) {
     if convertible(chat, cx).is_none_or(|can| can.busy || dynamic && !can.dynamic) {
         return;
     }
@@ -232,7 +235,7 @@ pub fn from_chat(chat: &SharedString, dynamic: bool, cx: &mut App) {
     flows.update(cx, |flows, cx| flows.set_converting(true, cx));
     let made = match dynamic {
         true => orchestrate(chat, cx),
-        false => assist(chat, cx),
+        false => assist(chat, name, cx),
     };
     let chat = chat.clone();
     cx.spawn(async move |cx: &mut AsyncApp| {
@@ -241,7 +244,7 @@ pub fn from_chat(chat: &SharedString, dynamic: bool, cx: &mut App) {
             flows.update(cx, |flows, cx| flows.set_converting(false, cx));
             match made {
                 Ok((of, instructions, message)) => {
-                    flows.update(cx, |flows, cx| flows.binds(&of, Some(&chat), cx));
+                    flows.update(cx, |flows, cx| flows.binds(Some(&chat), cx));
                     add_instructions(&chat, &instructions, cx);
                     Some(send(&chat, message, dynamic.then_some(&of), cx))
                 }
@@ -263,16 +266,13 @@ pub fn from_chat(chat: &SharedString, dynamic: bool, cx: &mut App) {
 /// The workflow or run made, the instructions its chat gets, and the message it is sent first.
 type Made = Task<Result<(SharedString, String, &'static str), String>>;
 
-fn assist(chat: &SharedString, cx: &mut App) -> Made {
+fn assist(chat: &SharedString, name: &str, cx: &mut App) -> Made {
     let title = cx.model().workspace.read(cx).row(chat);
     let title = title
         .map(|row| row.title.trim().to_owned())
         .unwrap_or_default();
-    let name = if title.is_empty() {
-        "New workflow"
-    } else {
-        &title
-    };
+    let mut names = [name.trim(), &*title].into_iter();
+    let name = names.find(|name| !name.is_empty()).unwrap_or("New workflow");
     let now = format::iso(cx.model().clock.read(cx).now());
     let mut definition = new_definition(name, user(cx), &now);
     definition.assistant = Some(Assistant {

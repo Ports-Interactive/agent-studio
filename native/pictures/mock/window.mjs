@@ -13,12 +13,24 @@ import process from 'node:process';
 const here = fileURLToPath(new URL('.', import.meta.url));
 const world = JSON.parse(readFileSync(join(here, '../workspaces/world.json'), 'utf8'));
 const chat = (name) => world.names[name];
+/** A workflow or a run of one, opened as its row opens it once the store is read. */
+const flow = (name) => `workflow:${world.names.flows[name]}`;
 const screen = (title) => ['click', `screen:${world.screens.list.find((own) => own.title === title).id}`];
 /** Where the window opens for a place of the page, and what is done there. */
 const PLACES = {
   chat: [chat('tide')],
   history: [chat('tide'), ['click', 'list/history']],
-  flows: [chat('tide'), ['click', 'list/flows']],
+  flowlist: [chat('tide'), ['click', 'list/flows']],
+  flows: [flow('ship'), ['away']],
+  step: [flow('ship'), ['click', 'card/n2'], ['away']],
+  flowrun: [flow('ship/r9'), ['away']],
+  goal: [flow('issues'), ['away']],
+  loop: [flow('morning'), ['click', 'card/n3'], ['away']],
+  timed: [flow('morning'), ['click', 'card/n1'], ['away']],
+  alarm: [flow('alarm'), ['click', 'card/n5'], ['away']],
+  flowsteps: [flow('ship'), ['click', 'card/n3'], ['click', 'w-more'], ['away']],
+  flowruns: [flow('ship'), ['click', 'tab/runs'], ['away']],
+  flownew: [chat('tide'), ['click', 'list/flows'], ['click', 'new-workflow'], ['away']],
   screens: [chat('tide'), ['click', 'list/screens'], screen('Road to 2.0'), ['away']],
   screenmenu: [chat('tide'), ['click', 'list/screens'], screen('Road to 2.0'), ['click', 'screen/more'], ['away']],
   screengroup: [chat('tide'), ['click', 'list/screens'], screen('Road to 2.0'), ['menu', `group:${world.screens.groups[0].id}`], ['away']],

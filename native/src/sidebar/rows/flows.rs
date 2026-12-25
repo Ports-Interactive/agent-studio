@@ -109,5 +109,5 @@ pub(in crate::sidebar) fn new_workflow(held: &FocusHandle) -> El {
         .style("margin-top:0")
         .child(icon("plus", 14.))
         .child("New workflow")
-        .press(|_, _, cx| workflows::new_chat(cx))
+        .press(|_, window, cx| workflows::new(window, cx))
 }

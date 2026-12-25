@@ -50,13 +50,6 @@ pub fn computers(cx: &App) -> Vec<Choice> {
     choices.collect()
 }
 
-/// `computers` below one that stands for none of them.
-pub fn computers_or(name: &'static str, cx: &App) -> Vec<Choice> {
-    let mut all = vec![Choice::new("", name)];
-    all.extend(computers(cx));
-    all
-}
-
 /// Where a step that runs on `environment` works, with no folder yet.
 pub fn place_on(environment: &str, cx: &App) -> Option<Place> {
     let fleet = &cx.model().workspace.read(cx).settings().fleet;
@@ -175,6 +168,73 @@ pub fn continuing(choice: &DriverChoice, drivers: &[Driver]) -> Vec<SharedString
     others.filter(|id| *id != choice.preferred).collect()
 }
 
+/// The name of a computer that runs workflows.
+pub fn name_of(id: &str, drivers: &[Driver]) -> SharedString {
+    let known = drivers.iter().find(|driver| driver.id == id);
+    known.map_or_else(|| "Another computer".into(), |driver| driver.name.clone())
+}
+
+/// Where a workflow runs, in a few words.
+pub fn runs_where(value: &DriverChoice, drivers: &[Driver]) -> String {
+    let own = name_of(&value.preferred, drivers);
+    let others = drivers
+        .iter()
+        .filter(|driver| driver.id != value.preferred)
+        .count();
+    let next = continuing(value, drivers);
+    let then = match next.len() {
+        _ if others == 0 => String::new(),
+        0 => " only".into(),
+        count if count == others => ", then any".into(),
+        _ => {
+            let names: Vec<SharedString> = next.iter().map(|id| name_of(id, drivers)).collect();
+            format!(", then {}", names.join(", "))
+        }
+    };
+    format!("{own}{then}")
+}
+
+/// `value` on the computer `preferred`, which no longer goes on with it by itself. The one it ran on
+/// may, where every other did.
+pub fn moved(value: &DriverChoice, preferred: &str, drivers: &[Driver]) -> DriverChoice {
+    let next = continuing(value, drivers);
+    let others = drivers
+        .iter()
+        .filter(|driver| driver.id != value.preferred)
+        .count();
+    let every = next.len() == others;
+    let mut list: Vec<String> = next
+        .iter()
+        .filter(|id| *id != preferred)
+        .map(ToString::to_string)
+        .collect();
+    if every && !value.preferred.is_empty() && value.preferred != preferred {
+        list.push(value.preferred.clone());
+    }
+    DriverChoice {
+        preferred: preferred.into(),
+        elsewhere: true,
+        continue_on: Some(list),
+    }
+}
+
+/// `value` with the computer `id` among those that go on with it, or no more.
+pub fn joined(value: &DriverChoice, id: &str, on: bool, drivers: &[Driver]) -> DriverChoice {
+    let next = continuing(value, drivers).into_iter();
+    let mut list: Vec<String> = next
+        .filter(|known| *known != id)
+        .map(|known| known.to_string())
+        .collect();
+    if on {
+        list.push(id.into());
+    }
+    DriverChoice {
+        preferred: value.preferred.clone(),
+        elsewhere: true,
+        continue_on: Some(list),
+    }
+}
+
 /// A webhook trigger's address, where the relay in use takes webhooks (`workflowHookUrl`).
 pub fn webhook_url(workflow: &str, node: &str, secret: &str, cx: &App) -> Option<SharedString> {
     let link = cx.model().link.read(cx);
@@ -211,12 +271,6 @@ mod tests {
 
     #[test]
     fn who_goes_on_with_a_run_is_named_or_everyone_else() {
-        let driver = |id: &'static str| Driver {
-            id: id.into(),
-            name: id.into(),
-            server: false,
-            offline: false,
-        };
         let drivers = [driver("pc"), driver("laptop"), driver("vps")];
         let choice = |elsewhere, named: Option<&[&str]>| DriverChoice {
             preferred: "pc".into(),
@@ -236,5 +290,52 @@ mod tests {
     fn a_part_of_an_address_is_written_as_the_page_writes_it() {
         assert_eq!(encoded("n1-a_b"), "n1-a_b");
         assert_eq!(encoded("a b/ç"), "a%20b%2F%C3%A7");
+    }
+
+    fn driver(id: &'static str) -> Driver {
+        Driver {
+            id: id.into(),
+            name: id.to_uppercase().into(),
+            server: false,
+            offline: false,
+        }
+    }
+
+    fn choice(preferred: &str, elsewhere: bool, named: Option<&[&str]>) -> DriverChoice {
+        DriverChoice {
+            preferred: preferred.into(),
+            elsewhere,
+            continue_on: named.map(|ids| ids.iter().map(|id| (*id).to_owned()).collect()),
+        }
+    }
+
+    #[test]
+    fn where_a_workflow_runs_is_said_in_a_few_words() {
+        let drivers = [driver("pc"), driver("laptop"), driver("vps")];
+        assert_eq!(runs_where(&choice("pc", true, None), &drivers), "PC, then any");
+        assert_eq!(runs_where(&choice("pc", false, None), &drivers), "PC only");
+        assert_eq!(
+            runs_where(&choice("pc", true, Some(&["vps"])), &drivers),
+            "PC, then VPS"
+        );
+        assert_eq!(runs_where(&choice("pc", true, None), &drivers[..1]), "PC");
+        assert_eq!(
+            runs_where(&choice("gone", false, None), &drivers),
+            "Another computer only"
+        );
+    }
+
+    #[test]
+    fn the_computer_it_ran_on_goes_on_with_it_where_every_other_did() {
+        let drivers = [driver("pc"), driver("laptop"), driver("vps")];
+        let next = moved(&choice("pc", true, None), "vps", &drivers);
+        assert_eq!(next, choice("vps", true, Some(&["laptop", "pc"])));
+        // Named computers stay the ones named.
+        let next = moved(&choice("pc", true, Some(&["vps"])), "vps", &drivers);
+        assert_eq!(next, choice("vps", true, Some(&[])));
+        let next = joined(&choice("pc", false, None), "laptop", true, &drivers);
+        assert_eq!(next, choice("pc", true, Some(&["laptop"])));
+        let next = joined(&choice("pc", true, None), "laptop", false, &drivers);
+        assert_eq!(next, choice("pc", true, Some(&["vps"])));
     }
 }

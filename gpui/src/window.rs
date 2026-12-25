@@ -1754,6 +1754,8 @@ pub struct Window {
     /// The rendered scene's [`Scene::animation_frame_interval`]. While it is
     /// `Some`, the scene must keep being presented even when nothing is redrawn.
     scene_animation_interval: Rc<Cell<Option<Duration>>>,
+    /// When the one clock began that all that moves goes by, the app's own.
+    animation_epoch: Instant,
     /// What of the rendered scene its animations move in, once that was looked for, if that can be
     /// drawn alone.
     moving_part: Option<Option<MovingPart>>,
@@ -3007,6 +3009,7 @@ impl Window {
             #[cfg(any(test, feature = "test-support"))]
             pass_observer: None,
             scene_animation_interval,
+            animation_epoch: cx.synced_animation_epoch,
             moving_part: None,
             input_rate_tracker,
             #[cfg(feature = "profiler")]
@@ -6581,16 +6584,22 @@ impl Window {
     /// Paint a mask that `draw` makes, as [`Self::paint_svg`] paints one of an SVG. It is handed how
     /// large the mask is, in pixels of its own, and how much of that the drawing takes from its top
     /// left corner, and answers how much of each pixel is covered, row by row. It is asked once for
-    /// every `key` and size.
+    /// every `key` and size. It goes through the poses `moves` follows, if any, without being drawn
+    /// again.
     pub fn paint_mask(
         &mut self,
         bounds: Bounds<Pixels>,
         key: SharedString,
         transformation: TransformationMatrix,
+        moves: Option<crate::TimedTransformation>,
         color: Hsla,
         draw: &mut dyn FnMut(Size<DevicePixels>, Size<f32>) -> Vec<u8>,
     ) -> Result<()> {
-        self.paint_mask_with(bounds, key, transformation, None, color, &mut |params| {
+        // By the clock it is moved by, and not by when it is painted: one that is drawn again goes on
+        // from where it was, in step with all others.
+        let (scale_factor, epoch) = (self.scale_factor(), self.animation_epoch);
+        let moves = moves.map(|moves| SpriteAnimation::new(moves, bounds, scale_factor, epoch));
+        self.paint_mask_with(bounds, key, transformation, moves, color, &mut |params| {
             let whole = params.size.map(|side| i32::from(side) as f32);
             let room = params.room.map_or(whole, |room| {
                 room.map(|side| side as f32 / 64. * SMOOTH_SVG_SCALE_FACTOR)

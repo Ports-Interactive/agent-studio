@@ -7,7 +7,7 @@ use crate::{
     look::{self, HasLook},
     model::{HasModel, Place},
     sidebar::{
-        actions, lights,
+        actions, lights, peek,
         lines::Standing,
         marks::Progress,
         menus::Of,
@@ -37,6 +37,7 @@ fn does(
 /// Opens the chat of a row: in a tab of its own with Ctrl or the middle button, and with the keyboard in
 /// its message box where the reader has that.
 pub(in crate::sidebar) fn open(id: &SharedString, apart: bool, window: &mut Window, cx: &mut App) {
+    peek::pressed(id, cx);
     match apart {
         true => frame::go(Place::Chat(id.clone()), true, cx),
         false => actions::open(id, cx),

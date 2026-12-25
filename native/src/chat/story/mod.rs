@@ -23,6 +23,8 @@ mod stretch;
 pub mod tree;
 
 pub use agent::agent_work;
+pub use code::path;
+pub use people::addressed;
 pub use fold::{Reads, fold_above, fold_done};
 pub use people::{mine, others};
 

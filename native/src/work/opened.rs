@@ -102,7 +102,7 @@ pub fn moved(of: &Of, cx: &mut App) {
 }
 
 /// Opens all there is in the work of a message, and its files under it.
-#[cfg(test)]
+#[cfg(any(test, feature = "checks"))]
 pub fn open_everything(of: &Of, cx: &mut App) {
     let shown = super::timeline_of(of, cx, |timeline| {
         let part = |part: &super::timeline::Part| {

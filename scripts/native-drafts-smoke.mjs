@@ -116,8 +116,8 @@ async function open() {
     /** The images attached to it, once they are these. */
     shows: (...names) =>
       until(`${names.join(', ') || 'no image'} in the window`, async () => {
-        const tiles = await window.parts('Button', /^Preview /);
-        return tiles.map(({ name }) => name.slice('Preview '.length)).join() === names.join();
+        const tiles = await window.parts('Button', /^Open /);
+        return tiles.map(({ name }) => name.slice('Open '.length)).join() === names.join();
       }),
     end: async () => {
       await window.click('Button', 'Close window');
@@ -259,7 +259,7 @@ try {
   pass('the app opens again with what the phone wrote and attached');
 
   // Emptied here and discarded there, nothing is left of either on any device.
-  await app.click('Button', 'Remove away.png');
+  await app.click('Button', 'Take out away.png');
   await app.click('Edit', 'Message');
   await app.key(A, [CONTROL]);
   await app.key(DELETE);

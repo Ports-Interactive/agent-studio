@@ -1,7 +1,8 @@
 // How long the 2.0 app takes to start over real chats: from its process to its window's first frame
 // and to the chats in it (native/src/start_times.rs), and the memory it holds once it rests. The app
-// runs with a QA identity and a home of its own on a Windows desktop nobody sees, over files it shares
-// with a copy of an app's chats, of which it gets nothing else: no account, no device, no sync.
+// runs with a QA identity and a home of its own beside the copy on a Windows desktop nobody sees, over
+// files it shares with a copy of an app's chats, of which it gets nothing else: no account, no device,
+// no sync. That home goes with the run.
 //
 //   REAL_CHATS=<copy of the app's data> node scripts/native-start.mjs [--built] [--as <name>]
 //
@@ -26,6 +27,7 @@ import {
   environment,
   freshHome,
   identifier,
+  leaveHome,
   product,
   running,
   sleep,
@@ -56,7 +58,9 @@ if (!args.includes('--built'))
     },
   );
 
-const { home, data } = freshHome(out);
+mkdirSync(out, { recursive: true });
+const own = `${resolve(chats)}-start`;
+const { home, data } = freshHome(own);
 writeWorkspace(data, [], emptyWorkspace);
 const saved = JSON.parse(readFileSync(join(chats, 'workspace.json'), 'utf8'));
 writeFileSync(
@@ -121,5 +125,6 @@ try {
 } finally {
   if (app && running(app)) process.kill(app);
   desktop.close();
+  await leaveHome(own);
 }
 if (as) writeFileSync(join(out, `${as}.json`), JSON.stringify(told, null, 1));

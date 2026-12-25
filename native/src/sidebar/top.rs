@@ -168,6 +168,7 @@ fn show(list: List, tab: &FocusHandle, window: &mut Window, cx: &mut App) {
 pub(super) fn row_of_lists(tab: &FocusHandle, cx: &mut App) -> El {
     let own = cx.own();
     let now = lists(cx).read(cx).list();
+    let narrow = own.side.width <= 20. * cx.look().text_base.as_f32();
     let tabs = own.lists.iter().map(|list| {
         let list = *list;
         let (name, glyph) = list_of(list);
@@ -176,10 +177,12 @@ pub(super) fn row_of_lists(tab: &FocusHandle, cx: &mut App) -> El {
             .key(SharedString::from(format!("list/{}", list.word())))
             .role("tab")
             .selected(list == now)
-            .title(name)
+            .says(name)
             .child(el("span").child(name))
             .child(icon(glyph, 15.))
             .press(move |_, window, cx| show(list, &held, window, cx));
+        // Where the others are icons alone (`.lists` in parts.css).
+        let one = if narrow && list != now { one.title(name) } else { one };
         match list == now {
             true => one.focused_by(&tab.clone().tab_stop(true)),
             false => one.tab(false),

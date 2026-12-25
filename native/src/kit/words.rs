@@ -29,7 +29,7 @@ pub fn dollars(value: f64) -> String {
 pub fn tokens(count: f64) -> String {
     let thousands = count / 1000.;
     match thousands {
-        t if t >= 1000. => format!("{:.1}M", t / 1000.),
+        t if t >= 1000. => format!("{}M", (t / 100.).round() / 10.),
         t if t >= 100. => format!("{}K", t.round()),
         t if t >= 1. => format!("{}K", (t * 10.).round() / 10.),
         _ => format!("{}", count.round()),

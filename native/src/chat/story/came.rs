@@ -168,8 +168,9 @@ pub fn came(
                 return parts;
             }
             let streams = back.streams();
+            let well = told.sort == Sort::Run && told.outcome != Outcome::Error;
             let lines = match back.shown.is_some() {
-                true => Printed::new(streams, Some(LINES), &cx.look()),
+                true => Printed::new(streams, Some(LINES), &cx.look()).went(well),
                 false => {
                     let room = "\n".repeat(back.lines.min(LINES));
                     Printed::new(vec![Rc::new(Code::new(room))], None, &cx.look())

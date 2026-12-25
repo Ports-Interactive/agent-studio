@@ -187,27 +187,46 @@ pub struct Printed {
     longest: Vec<usize>,
     fails: Hsla,
     works: Hsla,
+    /// The command went well, whatever words its lines hold.
+    well: bool,
 }
 
+/// What Claude Code writes after what a command printed, for its agent alone.
+const NOTE: &str = "Shell cwd was reset to ";
+
 impl Printed {
-    /// The last `most` lines of `streams`, one after another, or all of them.
+    /// The last `most` lines of `streams`, one after another, that say something, or all of them.
     pub fn new(streams: Vec<Rc<Code>>, most: Option<usize>, look: &Tokens) -> Self {
         let all: usize = streams.iter().map(|code| code.count()).sum();
-        let count = most.unwrap_or(all).min(all);
         let mut printed = Self {
-            from: all - count,
-            count,
+            from: 0,
+            count: all,
             longest: Vec::new(),
             streams,
             fails: look.danger,
             works: look.success,
+            well: false,
         };
+        if let Some(most) = most {
+            let says_nothing = |at: &usize| {
+                let line = printed.text(*at).trim();
+                line.is_empty() || line.starts_with(NOTE)
+            };
+            let end = (0..all).rev().find(|at| !says_nothing(at)).map_or(0, |at| at + 1);
+            printed.count = most.min(end);
+            printed.from = end - printed.count;
+        }
         printed.longest = match printed.streams.as_slice() {
             // It is known of a stream that is long.
-            [one] if count == all => one.longest().to_vec(),
-            _ => longest((0..count).map(|at| printed.text(at).len())),
+            [one] if printed.count == all => one.longest().to_vec(),
+            _ => longest((0..printed.count).map(|at| printed.text(at).len())),
         };
         printed
+    }
+
+    /// Of a command that went well where `well`: a line of it is wrong only as it begins as an error does.
+    pub fn went(self, well: bool) -> Self {
+        Self { well, ..self }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -255,7 +274,7 @@ impl Lines for Printed {
         let text = self.text(at);
         Line {
             text,
-            color: match tells(text) {
+            color: match tells(text, self.well) {
                 Tells::Wrong => Some(self.fails),
                 Tells::Right => Some(self.works),
                 Tells::Nothing => None,
@@ -294,8 +313,9 @@ enum Tells {
     Nothing,
 }
 
-/// Whether a line of what a command printed tells that something went wrong, or right.
-fn tells(line: &str) -> Tells {
+/// Whether a line of what a command printed tells that something went wrong, or right. One of a command
+/// that went `well` may speak of errors, as any text does.
+fn tells(line: &str, well: bool) -> Tells {
     // A line that long is no message.
     if line.len() > 2000 {
         return Tells::Nothing;
@@ -305,10 +325,14 @@ fn tells(line: &str) -> Tells {
     let holds = |words: &[&str]| words.iter().any(|word| low.contains(word));
     let wrong = || {
         let fine = holds(&["0 errors", "no errors", "0 failed", "0 failures"]);
-        !fine
-            && (low.starts_with("error")
+        let begins = ["error:", "error[", "fatal:", "npm err!", "traceback (most recent"];
+        let begins = begins.iter().any(|mark| low.starts_with(mark));
+        let speaks = || {
+            low.starts_with("error")
                 || holds(&["error:", "error[", " denied", "refused", "etimedout", "fatal:"])
-                || holds(&["panicked at", "traceback (most recent", " failed"]))
+                || holds(&["panicked at", "traceback (most recent", " failed"])
+        };
+        !fine && (begins || !well && speaks())
     };
     let right = || low.ends_with(" ok") || low.ends_with(" successful");
     if line.starts_with(['✗', '×', '✖']) || wrong() {
@@ -342,12 +366,13 @@ pub fn wanted(text: &str, word: &str) -> Vec<Child> {
     parts
 }
 
-/// The path of a file with its folders quieter than its name.
+/// The path of a file with its folders quieter than its name, before which they give way.
 pub fn path(own: El, path: &str) -> El {
-    let at = path.rfind(['/', '\\']).map_or(0, |at| at + 1);
+    let whole = path.trim_end_matches(['/', '\\']);
+    let at = whole.rfind(['/', '\\']).map_or(0, |at| at + 1);
     let (folders, name) = path.split_at(at);
     let folders = (!folders.is_empty()).then(|| el("i").child(folders.to_owned()));
-    own.children(folders).child(name.to_owned())
+    own.children(folders).child(el("span").child(name.to_owned()))
 }
 
 /// The name of a file, without its folders.
@@ -362,16 +387,18 @@ mod tests {
 
     #[test]
     fn a_line_tells_how_it_went() {
-        assert_eq!(tells("error[E0599]: no method"), Tells::Wrong);
-        assert_eq!(tells("npm ERR! connect ECONNREFUSED"), Tells::Wrong);
-        assert_eq!(tells("Found 0 errors"), Tells::Nothing);
-        assert_eq!(
-            tells("test result: ok. 12 passed; 0 failed"),
-            Tells::Nothing
-        );
-        assert_eq!(tells("test a::b ... ok"), Tells::Right);
-        assert_eq!(tells("✓ built in 3s"), Tells::Right);
-        assert_eq!(tells("Compiling serde"), Tells::Nothing);
+        let bad = |line| tells(line, false);
+        assert_eq!(bad("error[E0599]: no method"), Tells::Wrong);
+        assert_eq!(bad("npm ERR! connect ECONNREFUSED"), Tells::Wrong);
+        assert_eq!(bad("ssh: Permission denied"), Tells::Wrong);
+        assert_eq!(bad("Found 0 errors"), Tells::Nothing);
+        assert_eq!(bad("test result: ok. 12 passed; 0 failed"), Tells::Nothing);
+        assert_eq!(bad("test a::b ... ok"), Tells::Right);
+        assert_eq!(bad("✓ built in 3s"), Tells::Right);
+        assert_eq!(bad("Compiling serde"), Tells::Nothing);
+        // What went well only speaks of errors, unless a line begins as one.
+        assert_eq!(tells("- a worktree whose merge was refused", true), Tells::Nothing);
+        assert_eq!(tells("error: two of them", true), Tells::Wrong);
     }
 
     #[test]
@@ -433,5 +460,11 @@ mod tests {
         assert_eq!(printed.line(1).color, Some(look.danger));
         assert_eq!(Printed::new(streams(), None, &look).count(), 4);
         assert!(Printed::new(vec![code("")], Some(5), &look).is_empty());
+        // What its CLI tells the agent after it is none of it.
+        let noted = || vec![code("one\ntwo\n\nShell cwd was reset to C:\\home\n")];
+        let printed = Printed::new(noted(), Some(5), &look);
+        let lines: Vec<_> = (0..printed.count()).map(|at| printed.text(at)).collect();
+        assert_eq!(lines, ["one", "two"]);
+        assert!(Printed::new(noted(), None, &look).count() > 3, "all of it is all of it");
     }
 }

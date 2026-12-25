@@ -71,6 +71,12 @@
 .as .in-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 14px; margin: 0; padding: 4px 0; font-size: var(--fs-s); } .as .in-facts dt { color: var(--text-faint); } .as .in-facts dd { margin: 0; min-width: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
 .as .printed-box { position: relative; } .as .printed.held { position: relative; padding: 7px 0 7px 12px; overflow: hidden; } .as .in-copy { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; background: var(--code-bg); opacity: 0; } .as :is(.printed-box, .printed):hover > .in-copy, .as .in-copy:focus-visible { opacity: 1; } .as .printed-box > .dl-more { padding-left: 12px !important; }
 .as .looked li > :is(.printed-box, .in-facts, .aside, .printed) { margin-left: 21px; }
+/* What the page's short sample never shows: long names give way before their word, a path before its end, and a step's
+   dot never does. A bar to go sideways by comes with the pointer. */
+.as .steps i { flex: none; margin-top: 4px; } .as .steps li { align-items: flex-start; }
+.as .st-what > span { flex: none; } .as .st-what b { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; } .as .st-what code { flex-shrink: 10000; }
+.as .st-path { display: flex; min-width: 0; } .as .st-path i { flex: 0 10000 auto; overflow: hidden; text-overflow: ellipsis; } .as .st-path span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+.as .path { display: flex; justify-content: flex-end; max-width: none; direction: ltr; } .as .path i { flex: 0 10000 auto; overflow: hidden; text-overflow: ellipsis; font-style: normal; } .as .path span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; } .as .keyed dd.path { flex: 1; min-width: 0; margin-left: 24px; }
 .as .look-in.ends { display: flex; flex-direction: column; justify-content: flex-end; } .as .look-in.ends > .look-think { flex: none; min-height: 100%; white-space: pre-line; overflow-wrap: anywhere; } .as .call-in > .look-think { background: none; }
 .as .by-steps { display: grid; gap: calc(9px * var(--air)); } .as .reply > div:not(.story) .en { display: block; padding: 0; } .as .reply > div:not(.story) .en::before { display: none; } .as .reply > div:not(.story) .en > .sg, .as .reply > div:not(.story) .en > span:empty { display: none; }
 
@@ -93,6 +99,8 @@
 .as .code-acts { position: absolute; top: 5px; right: 5px; display: flex; gap: 2px; border-radius: var(--r1); background: var(--code-bg); opacity: 0; transition: opacity 0.12s; }
 .as .codeblock:is(:hover, :focus-within) > .code-acts { opacity: 1; } .as .code-acts .ib { width: 26px; height: 26px; }
 .as.px .codeblock { border-radius: var(--soft-md) !important; border-shape: var(--round-md); box-shadow: inset 0 var(--p) 0 rgb(0 0 0 / 0.45), inset var(--p) 0 0 rgb(0 0 0 / 0.3), inset 0 calc(var(--p) * -1) 0 rgb(255 255 255 / 0.07); }
+/* A bar of nothing shows its track, as a meter does. */
+.as .split:empty { background: var(--meter-track); }
 
 /* ---------- what a reply shows ---------- */
 .as .shows { display: grid; gap: 7px; min-width: 0; } .as .said { color: var(--text-muted); font: 400 var(--fs-s) / 1.5 var(--ui); }

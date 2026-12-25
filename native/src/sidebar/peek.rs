@@ -26,6 +26,8 @@ pub struct Peeks {
     shows: Option<(SharedString, Bounds<Pixels>)>,
     /// What is about to show, or to go.
     waits: Option<Task<()>>,
+    /// The chat whose row was pressed, which is told of no more until the pointer leaves it.
+    pressed: Option<SharedString>,
 }
 
 struct Shared(Entity<Peeks>);
@@ -57,6 +59,12 @@ pub(super) fn shut(cx: &mut App) {
     });
 }
 
+/// The row of `chat` was pressed: who opens a chat reads it, with nothing over it.
+pub(super) fn pressed(chat: &SharedString, cx: &mut App) {
+    shut(cx);
+    peeks(cx).update(cx, |peeks, _| peeks.pressed = Some(chat.clone()));
+}
+
 /// The pointer came to rest on the row of a chat, which lies at `row`, or left it.
 pub(super) fn hovers(
     chat: &SharedString,
@@ -67,6 +75,12 @@ pub(super) fn hovers(
 ) {
     let peeks = peeks(cx);
     let is_open = peeks.read(cx).shows.is_some();
+    if peeks.read(cx).pressed.as_ref() == Some(chat) {
+        if !on {
+            peeks.update(cx, |peeks, _| peeks.pressed = None);
+        }
+        return;
+    }
     if !on {
         if is_open || peeks.read(cx).waits.is_some() {
             let leaves = cx.spawn(async move |cx| {
@@ -117,7 +131,7 @@ impl Peeks {
             .children(light.draw())
             .child(el("span").child(does))
             .children(since.map(|since| el("time").child(since)));
-        let said = row.last().and_then(crate::model::Message::last_line);
+        let said = row.last().and_then(crate::model::Message::first_words);
         let said = said.map(|line| el("p.peek-says").children(rich(&line)));
         let settings = model.workspace.read(cx).settings().clone();
         let fleet = &settings.fleet;

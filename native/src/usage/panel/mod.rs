@@ -1,5 +1,5 @@
 //! UsagePanel.svelte: how full the chat's context is and how much of each limit its account used: in the
-//! line under the composer (strip.rs), in the small instruments of the side panel (tiles.rs), and there,
+//! line under the composer, in the small instruments of the side panel (tiles.rs), and there,
 //! once one of these is pressed, all that is known of the context with its compaction (context.rs) and of
 //! the limits with the account's credits and the other accounts (limits.rs).
 mod context;
@@ -115,6 +115,16 @@ impl Shown {
             model: if fable { "fable" } else { &settings.model },
             checking,
             expected: None,
+        };
+        // The account's latest reading, as every other place has it: that of the chat's model may be older.
+        let of_account = connection.map(|own| readings::reading(settings.provider, own, cx));
+        let of_account = of_account.and_then(|own| own.reading.snapshot);
+        let snapshot = match (snapshot, of_account) {
+            (Some(own), Some(latest)) => Some(UsageSnapshot {
+                context: own.context,
+                ..latest
+            }),
+            (own, latest) => own.or(latest),
         };
         let limits = visible_limits(snapshot.as_ref(), shows).into_iter();
         let limits = limits.map(|window| {

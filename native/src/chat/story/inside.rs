@@ -256,7 +256,8 @@ fn output(
                 (code_lines(id("output/lines"), shown.stdout.clone(), set), high)
             }
             false => {
-                let printed = Printed::new(back.streams(), None, &cx.look());
+                let well = told.sort == Sort::Run && told.outcome != Outcome::Error;
+                let printed = Printed::new(back.streams(), None, &cx.look()).went(well);
                 let set = printed.set(cx);
                 let high = set.leading * TALL as f32;
                 (code_lines(id("output/lines"), Rc::new(printed), set), high)

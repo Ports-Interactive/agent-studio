@@ -1,6 +1,6 @@
 // Native check of the 2.0 window (docs/MIGRATION-2.0.md, ticket 2): a build of native/ with a QA
 // identity runs on a Windows desktop of its own and in a home of its own (native-app.mjs). It opens
-// on seeded chats, folds a group at the end of their list, shows one, opens and closes a call near the
+// on seeded chats, unfolds a day at the end of their list, shows one, opens and closes a call near the
 // end of another, hides in the tray as its window closes, comes back for a second launch, builds its
 // window again, and ends once told not to stay in the tray.
 //
@@ -82,7 +82,7 @@ try {
   await picture('opened');
   pass(`the window opens on the chats, ${opened.width} by ${opened.height} pixels`);
 
-  // At the end of their list a group folds where it is, over blank space, and unfolds there.
+  // At the end of their list a day unfolds where it is, and folds again over blank space.
   const middle = [row.x + row.width / 2, opened.y + opened.height / 2].map(Math.round);
   await desktop.wheel(...middle, -60);
   await sleep(1000);
@@ -91,21 +91,28 @@ try {
     const own = parts.filter(
       ({ x, y, width }) => width && x < row.x + row.width && y > row.y - 200,
     );
-    return own.map(({ name, y }) => ({ name, y }));
+    return own.map(({ name, y, expanded }) => ({ name, y, expanded }));
   };
   const all = await listed();
-  const groups = await window.parts('Button', 'Standalone');
-  const group = groups.filter(({ x, width }) => width && x < row.x + row.width).at(-1);
+  const days = await window.parts('Button', /./);
+  const folded = days.filter(
+    ({ x, expanded }) => expanded === 'Collapsed' && x < row.x + row.width,
+  );
+  const group = folded.at(-1);
   const above = (rows) => rows.filter(({ name, y }) => y <= group.y && /^[FPSW]/.test(name));
   assert(above(all).length > 5, `only ${above(all).length} rows are above the last group`);
   await window.press(group);
-  assert.deepEqual(above(await listed()), above(all), 'something above moved as it folded');
-  await picture('group-folded');
+  const unfolded = await listed();
+  assert(unfolded.length > all.length, 'the day unfolds nothing');
+  assert.deepEqual(above(unfolded), above(all), 'something above moved as it unfolded');
+  await picture('day-unfolded');
   await window.press(group);
-  assert.deepEqual(await listed(), all, 'something moved as it unfolded');
+  assert.deepEqual(await listed(), all, 'something moved as it folded');
   await desktop.wheel(...middle, 60);
   await sleep(1000);
-  pass(`a group folds where it is at the end of the list, ${above(all).length} rows above it`);
+  pass(
+    `a day unfolds and folds where it is at the end of the list, ${above(all).length} rows above it`,
+  );
 
   await window.press(row);
   await picture('chat');
@@ -116,11 +123,18 @@ try {
   await window.click('Button', /^Work history/);
   await window.click('Button', /^Read 2 files/);
   // At its end, where what closes leaves blank space.
-  await window.click('Button', 'Jump to latest');
-  const call = async () => (await window.find('Button', /^Read, .*menu\.ts/)).y;
-  const place = await call();
+  await window.click('Button', 'To the end');
+  const read = /menu\.ts 1–60/;
+  const call = async () => (await window.find('Button', read)).y;
+  // Once the view, which glides there, has come to rest.
+  let place;
+  await until('The end', async () => {
+    const before = place;
+    await sleep(400);
+    return (place = await call()) === before;
+  });
   for (const opens of [true, false, true, false]) {
-    await window.click('Button', /^Read, .*menu\.ts/);
+    await window.click('Button', read);
     const reads = async () => (await window.parts(/./, 'File content text')).length > 0;
     await until(
       `What it returned ${opens ? 'shows' : 'is gone'}`,
@@ -128,12 +142,14 @@ try {
     );
     if (opens) await picture('call-open');
     const now = await call();
-    assert(Math.abs(now - place) <= 1, `the call moved from ${place} to ${now}`);
+    const does = opens ? 'opens' : 'closes';
+    assert(Math.abs(now - place) <= 1, `it moved from ${place} to ${now} as it ${does}`);
   }
   pass('a call near the end of a chat opens and closes where it is');
 
   await window.click('Button', 'Settings');
-  const keeps = /^Keep running in the system tray/;
+  await window.click('Button', 'This computer');
+  const keeps = 'Keep running in the tray';
   assert.equal((await window.find('CheckBox', keeps)).toggled, 'On');
   await picture('settings');
   pass('a chat and the settings open');

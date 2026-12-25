@@ -921,15 +921,19 @@ impl LayoutStyle {
         let mut style = self.plain_to_taffy();
         if let Some(own) = &self.calcs {
             let scale_factor = self.scale_factor;
-            let mut of =
-                |calc: Option<crate::Calc>| calc.map(|calc| calcs.handle(calc, scale_factor));
             for (calc, to) in [
                 (own.size[0], &mut style.size.width),
                 (own.size[1], &mut style.size.height),
                 (own.flex_basis, &mut style.flex_basis),
             ] {
-                if let Some(handle) = of(calc) {
-                    *to = taffy::style::Dimension::calc(handle);
+                match calc {
+                    None => {}
+                    Some(crate::Calc::MinContent) => *to = taffy::style::Dimension::min_content(),
+                    Some(crate::Calc::MaxContent) => *to = taffy::style::Dimension::max_content(),
+                    Some(crate::Calc::FitContent) => *to = taffy::style::Dimension::fit_content(),
+                    Some(calc) => {
+                        *to = taffy::style::Dimension::calc(calcs.handle(calc, scale_factor));
+                    }
                 }
             }
             for (calc, to) in [
@@ -938,7 +942,8 @@ impl LayoutStyle {
                 (own.max_size[0], &mut style.max_size.width),
                 (own.max_size[1], &mut style.max_size.height),
             ] {
-                if let Some(handle) = of(calc) {
+                if let Some(calc) = calc {
+                    let handle = calcs.handle(calc, scale_factor);
                     *to = taffy::style::LengthPercentageAuto::calc(handle);
                 }
             }

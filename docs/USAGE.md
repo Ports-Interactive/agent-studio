@@ -172,7 +172,7 @@ What a reply waited on:
 | Compacting | A compaction of the context |
 | Not recorded | Replies saved before 2026-11-24, and what followed the last reading of a reply that was cut off |
 
-**Copy report** copies the shown scope as Markdown, with twenty rows of each list, to paste into a chat and ask what to change.
+**Copy report** copies the shown scope as Markdown, with twenty rows of each list, to paste into a chat and ask what to change. An agent needs no copy: it reads the report itself ([below](#agents-read-the-report-themselves)).
 
 The computer running the reply keeps the ledger while it runs (`src-tauri/core/src/protocol/time_spent.rs`), because only it sees the provider's lines as they happen: every moment goes to exactly one row, so the rows add up to the reply's elapsed time. When several things hold at once, the user comes first, then a compaction, then the model while it answers, then hooks, calls and sub-agents, then background work. Claude Code runs a call as soon as the model has written it, while the model writes the next one, so a call running meanwhile holds nothing up and the time is the model's; a sub-agent's own thinking and calls count as the sub-agent; kinds of calls running side by side share the time; a command left in the background counts for nothing until the reply waits for it.
 
@@ -184,6 +184,25 @@ What each provider reports decides how exact a row is:
 - **Codex** reports reasoning and messages as they start and a call only when it runs, so the time between the model's last part and a call is counted as writing that call. Reasoning it does not report while it happens stays in Waiting for the model.
 
 The ledger is saved with the reply as `timeSpent`: milliseconds by row, the same time in order, the moments its plan's steps and its notes began, and two counts. The timeline joins stretches shorter than a 1,500th of the reply with their neighbours, as the kind that took most of them, so a reply of hours keeps a timeline of a few kilobytes that a chart can still draw point by point; the totals stay exact. Each call's record keeps when it began in its reply, and each sub-agent when it began and how long it ran. A running reply reports its ledger about once a minute, so one cut off keeps most of it, and whole at its end. The report itself is derived in the window when it is shown (`src/lib/time-report.ts`) and never saved. Antigravity replies, background requests and imported chats record no ledger; their calls still appear in the lists when they recorded their time.
+
+### Agents read the report themselves
+
+Requested 2026-12-24: "Can you allow the agents read the time report themself?" Claude and Codex chats with tools have `time_report` (Claude: `mcp__agent_studio__time_report`), which answers what Copy report copies, so you can ask an agent where the time went, or have it look after a long task. It changes nothing, works in Plan mode too, and shows in Work history as **Read the time report**, with what the agent read in its details.
+
+| Asked with | It answers |
+| --- | --- |
+| nothing | This chat, with the reply the agent is writing as far as it got |
+| `chat` | Another chat, by its id or title. When a text fits several, it lists them |
+| `reply` | One reply, by its number in the report's Replies. -1 is the last one, -2 the one before it |
+| `find` | Instead of a report, the chats with a text in their title or folder, the last used first, each with how long its replies took and who spent that time. Empty for all of them |
+| `rows` | How many rows each list has, twenty when it does not say. A list says how many it leaves out |
+
+- **The reply still running counts.** The window leaves it out, but an agent always asks from within one, often the only one of its chat. Its time is read from its ledger as the agent asks, not from its last report of up to a minute ago, and the report says **so far** and **still running**. So do those of other chats at work on this computer; one at work elsewhere counts as last synced.
+- **Any chat of yours, not only those the agent started.** A report holds times, plan steps, commands and the first line of each message of yours and of each of the agent's comments, none of its answers.
+- **Long lines are shortened** to 300 characters, with **…** at their end, since the agent reads every one: a command of a single line can be as long as a file. Copy report keeps them whole.
+- Gemini chats have no such tool, and record no time. A Codex chat keeps the tools it began with, so one begun before this does not have it.
+
+The app of the computer that runs the reply answers it, with or without a window, from the saved chat (`src-tauri/core/src/time_report.rs`). It works the report out by the rules of the window's (`src/lib/time-report.ts`, and `native/src/usage/time` in 2.0's), and is held to them on the same chats: `src/lib/time-report-cases.test.ts` records what Copy report answers for every kind of call and for chats made at random, and `time_report/differential_tests.rs` compares it.
 
 The window's four colours are tokens of their own (`--time-model`, `--time-work`, `--time-hold`, `--time-overhead`): blue, green and orange that a validator of colour-blind separation passed against both themes' surfaces for every pair, and gray. They are never the status colours, and every bar is labelled, so no reading depends on colour alone.
 

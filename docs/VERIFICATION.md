@@ -1,5 +1,22 @@
 # Verification — 2026-09-08
 
+## Agents read the Time report themselves — 2026-12-24
+
+The user asked, in a worktree of 2.0: "Can you allow the agents read the time report themself?"
+
+- Change: Claude and Codex chats with tools, a dynamic workflow's orchestrator among them, have `time_report`, which answers what Copy report copies: of their own chat, of any other by its id or title, or of one reply, and with `find` the chats with a text in their title or folder with their time ([USAGE.md](USAGE.md#agents-read-the-report-themselves)). The app answers it from the saved chat, with no window too (`src-tauri/core/src/time_report.rs`). Work history says **Read the time report**, with the icon of the report's button.
+- Held to Copy report: `src/lib/time-report-cases.test.ts` records what the page answers for 177 different calls and 20 chats made at random, and the core answers the same, letter for letter. So it did for 4,000 more random chats (opt-in, `TIME_REPORT_CASES`), on the first run and again after the last change of the rules.
+- Real agents, with no window (`installed_claude_reads_where_its_time_went`, `installed_codex_reads_where_its_time_went`, new): asked "Where did the time of this chat go?", Claude Haiku and Codex (its default model at low effort) each found the tool in their CLI's tool search, read the report and named the right command, in 7 and 14 seconds. Asked besides, by hand: which chat took the longest (Haiku listed the chats with their time), another chat by its title, and the report of the very reply they were writing, which told a `sleep 4` of a few seconds before and 9.5 s and 12.9 s "so far".
+- In 2.0's own window with a real Haiku, on a desktop nobody sees: it read its report 9.6 s into its first reply, and the row opens on what it read.
+- Over a private copy of 62 of the user's chats (489 MB): the listing and three reports read, of this chat at work, of one reply, and of the largest chat there is (268 MB, 16 replies, 1,988 requests; 11.5 s in a build without optimization). They showed that a first line can run to hundreds of letters, so an agent gets 300 of each.
+- Checks on the final code, on Windows 11: the core's 1,287 tests, as 1.x and as 2.0's window build it; Clippy with warnings denied over `src-tauri`, and over `native` on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check` in both; 1,596 native tests; `npm run check` and 1,759 unit tests; 20 browser tests of live activity, started chats and the report's window; 60 pictures of the work rows beside 1.x's page, one call of the new kind among them, none with a part out of place; `native-reply-smoke` and `native-started-chats-smoke` with a real Claude.
+- Found on the way:
+  - Two checkouts that build the core into one `CARGO_TARGET_DIR` take each other's build for their own, since Cargo names its files by the path within the workspace: a run here tested another chat's core, without compiling anything. Each checkout builds into a folder of its own.
+  - `native-reply-smoke` failed once of two times where it starts the app again right after ending it ("The window never came" within 20 seconds, beside other chats' builds), and passed run again on the same build. Its cause was not looked for.
+  - A group's label with a part in red can wrap in 2.0's window with room to spare ("1 hook, 1 command, and 2 tools"): its room is measured as one text and it is drawn in parts. It was so before, and stays.
+- Not exercised: a chat on another computer or in WSL, an orchestrator, macOS and Linux, and 1.x's own window with a real agent.
+- Choices of mine, not confirmed: an agent reads the report of any chat, not only of those it started; a reply still running counts; nothing in the guidance tells an agent of the tool. It is on 2.0 alone, not on `development`.
+
 ## The sidebar of 2.0 stays where it is as chats come and go — 2026-12-24
 
 The user asked: "Similar to what happens on the chat itself, can you add virtual space or control the scroll so the left menu doesn't have layout shift or scroll shift everytime a chat/subchat is removed / added (basically when the content changes) (work on 2.0 branch)".

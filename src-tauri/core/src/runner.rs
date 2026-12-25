@@ -479,6 +479,10 @@ async fn run_reply(
     let ledger = Arc::new(Mutex::new(crate::protocol::time_spent::Ledger::new(
         &request.run_id,
     )));
+    // An agent that asks where its time went hears of the reply it writes too (time_report.rs).
+    if let Some(record) = feed.recorded().filter(|_| timed) {
+        record.timed(ledger.clone());
+    }
     let time = ledger.clone();
     // Reservations of this computer follow the commands every chat runs (reservations.rs).
     let reservations = app

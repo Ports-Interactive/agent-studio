@@ -746,6 +746,17 @@ const namedForms: Record<string, Forms> = {
     'Listed accounts and models',
     'List of accounts and models',
   ],
+  // Where time went, as its agent reads it (src-tauri/core/src/time_report.rs).
+  'Read the time report': [
+    'Reading the time report',
+    'Read the time report',
+    'Read of the time report',
+  ],
+  'List chats with their time': [
+    'Listing chats with their time',
+    'Listed chats with their time',
+    'List of chats with their time',
+  ],
 };
 const iconForms: Partial<Record<ToolIconKey, Forms>> = {
   monitor: ['Watching', 'Watched', 'Watch'],

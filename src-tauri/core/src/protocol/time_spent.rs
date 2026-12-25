@@ -641,6 +641,21 @@ impl Ledger {
     fn report(&mut self, now: Instant) -> TimeSpent {
         self.reported = Some(now);
         self.revision += 1;
+        self.summed()
+    }
+
+    /// Where the reply's time went until now, for who asks while it runs (`time_report`): none
+    /// before it begins and after it ended. It is no report of the reply's, which come as they did.
+    pub fn so_far(&mut self) -> Option<TimeSpent> {
+        self.so_far_at(Instant::now())
+    }
+    fn so_far_at(&mut self, now: Instant) -> Option<TimeSpent> {
+        self.since?;
+        self.advance(now);
+        Some(self.summed())
+    }
+
+    fn summed(&self) -> TimeSpent {
         let mut spent: HashMap<&'static str, Duration> = HashMap::new();
         for (kind, time) in &self.runs {
             *spent.entry(kind.key()).or_default() += *time;
@@ -1092,6 +1107,26 @@ mod tests {
         assert!(Ledger::new("idle").end().is_none());
     }
 
+    #[test]
+    fn who_asks_while_it_runs_reads_its_time_until_then_and_changes_no_report() {
+        let mut run = Run::new();
+        run.wait(1000).claude(prompt()).wait(30_000);
+        let asked = run.ledger.so_far_at(run.now).unwrap();
+        assert_eq!(asked.spent.values().sum::<u64>(), 31_000);
+        // Half a minute later the reply is due to report, as if nobody had asked.
+        run.wait(30_000);
+        let due = run.ledger.event_at(
+            &RunEvent::Activity {
+                text: "Working".into(),
+            },
+            run.now,
+        );
+        assert_eq!(due.map(|report| report.revision), Some(1));
+        run.wait(500);
+        let end = run.ledger.end_at(run.now).unwrap();
+        assert_eq!(end.spent.values().sum::<u64>(), 61_500);
+        assert_eq!(run.ledger.so_far_at(run.now), None);
+    }
     #[test]
     fn the_timeline_keeps_the_order_and_marks_say_when_each_step_and_note_began() {
         use crate::protocol::plan::{Plan, Step};

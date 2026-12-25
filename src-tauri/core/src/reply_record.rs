@@ -25,7 +25,12 @@ mod differential_tests;
 #[cfg(test)]
 mod tests;
 
-use crate::{light, protocol::RunEvent, relay_sync::json::truthy, App};
+use crate::{
+    light,
+    protocol::{time_spent::Ledger, RunEvent},
+    relay_sync::json::truthy,
+    App,
+};
 use apply::{Applied, Places};
 use serde_json::{value::RawValue, Map, Value};
 use std::{
@@ -71,6 +76,8 @@ pub struct Record {
     state: Mutex<State>,
     /// One save at a time.
     saving: tokio::sync::Mutex<()>,
+    /// Where the reply's time goes, for a run that keeps it.
+    ledger: std::sync::OnceLock<Arc<Mutex<Ledger>>>,
 }
 
 #[derive(Default)]
@@ -236,6 +243,22 @@ impl Records {
         Some(crate::workflows::chat::open_requests(message))
     }
 
+    /// The running reply `run`, `saved` in its chat, as it stands now: with all the app holds of it,
+    /// and where its time went until now, which it saves about once a minute (`time_report`).
+    pub(crate) fn so_far(&self, run: &str, saved: Value) -> Value {
+        let Some(record) = lock(&self.running).get(run).cloned() else {
+            return saved;
+        };
+        let held = lock(&record.state).message.clone();
+        let mut message = held.map_or(saved, Value::Object);
+        let spent = record.ledger.get().and_then(|time| lock(time).so_far());
+        let spent = spent.and_then(|spent| serde_json::to_value(spent).ok());
+        if let (Some(spent), Some(fields)) = (spent, message.as_object_mut()) {
+            fields.insert("timeSpent".into(), spent);
+        }
+        message
+    }
+
     /// Whether the chat `chat` holds a reply this app records or recorded.
     pub fn holds(&self, chat: &str) -> bool {
         lock(&self.recorded).contains_key(chat)
@@ -392,7 +415,13 @@ impl Record {
             began: Instant::now(),
             state: Mutex::default(),
             saving: tokio::sync::Mutex::new(()),
+            ledger: std::sync::OnceLock::new(),
         })
+    }
+
+    /// The reply's run keeps its time in `ledger`.
+    pub(crate) fn timed(&self, ledger: Arc<Mutex<Ledger>>) {
+        let _ = self.ledger.set(ledger);
     }
 
     /// An event of the reply, as its window receives it.

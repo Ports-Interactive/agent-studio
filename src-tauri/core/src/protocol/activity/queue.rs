@@ -39,7 +39,9 @@ fn runs_alone(name: &str) -> bool {
             | "ListAgents"
             | "TaskList"
     ) || studio.is_some_and(|tool| {
-        tool == crate::providers::background::TOOL || crate::providers::chat_calls::reads_only(tool)
+        tool == crate::providers::background::TOOL
+            || tool == crate::time_report::tool::NAME
+            || crate::providers::chat_calls::reads_only(tool)
     }))
 }
 
@@ -492,6 +494,7 @@ mod tests {
             "mcp__agent_studio__chat_wait",
             "mcp__agent_studio__chat_read",
             "mcp__agent_studio__chat_accounts",
+            "mcp__agent_studio__time_report",
         ] {
             assert!(!runs_alone(name), "{name}");
         }

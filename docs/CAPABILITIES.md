@@ -421,6 +421,7 @@ Agent Studio tells a chat agent what it offers in a guidance text: in a Codex ch
 - **Claude** gets a line for each of visualize, send_files, compare_files and studio_ask_user (`POINTER`, `COMPARE_POINTER`), with its name for the tool, since Claude Code's tool search holds them back until the agent looks one up. The line about studio_ask_user keeps "never ask for passwords, tokens or other secrets". The fence it writes only when it cannot publish keeps to the viewer's limits, summed up (`PAGE_LIMITS`).
 - **Both** read short paragraphs on screens, on reserving the computer and landing, on starting chats (since 2026-12-20, `chat_calls::GUIDANCE`) and on workflows, which point to the tools' descriptions: those of pc_reserve and pc_land hold the whole procedure of a measurement and of a landing.
 - **Gemini**, whose system prompt names the tools of Agent Studio's MCP server, keeps their full texts (`gemini_system_prompt`), as does a fenced page's guidance (`PAGE_RULES`).
+- **`time_report`**, with which an agent reads where the time of a chat went ([USAGE.md](USAGE.md#agents-read-the-report-themselves)), has no line of its own: its name says it, and a plain question about the time had Claude Haiku and Codex look it up and call it (2026-12-24).
 
 A new chat's guidance went from 12,696 to 3,230 characters in Codex and from about 12,970 to 5,509 in Claude. Sessions begun before keep the guidance they started with, which still matches their tools.
 

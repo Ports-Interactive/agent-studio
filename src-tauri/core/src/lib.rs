@@ -69,6 +69,7 @@ pub mod started_chats;
 pub mod startup;
 pub mod structured_output;
 pub mod sync_state;
+pub mod time_report;
 pub mod titles;
 pub mod tool_output;
 pub mod undo;

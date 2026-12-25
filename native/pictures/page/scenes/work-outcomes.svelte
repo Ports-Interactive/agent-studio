@@ -5,7 +5,8 @@
     'outcomes/work//tool:o3/row': `#outcomes .tool-card:nth-child(3) > summary`,
     'outcomes/work//tool:o4/row': `#outcomes .tool-card:nth-child(4) > summary`,
     'outcomes/work//tools:o1/row': `#outcomes .activity-group > summary`,
-    'outcomes/work//tool:o5/row': `#outcomes .live-row > summary`,
+    'outcomes/work//tool:o5/row': `#outcomes .tool-card:nth-child(5) > summary`,
+    'outcomes/work//tool:o6/row': `#outcomes .live-row > summary`,
   };
 </script>
 

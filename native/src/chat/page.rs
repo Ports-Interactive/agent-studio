@@ -9,26 +9,25 @@ use super::{
     list::MessageList,
     recall::Recalls,
     toolbar::{Actions, Pickers, Shape, ran_agents},
-    welcome::welcome,
+    start,
 };
 use crate::{
     comparisons,
     composer::{self, Composer},
+    frame,
+    kit::el,
     look::HasLook,
     model::{Chat, HasModel, Place, Start, Told, replies::Sends},
     panels::{self, Panels},
     sidebar,
-    ui::{
-        Button, TextStyles, container_height, draws, icon, kept, layered, measured, scroll_box,
-        within,
-    },
-    usage, workflows,
+    ui::{Button, draws, icon, kept, layered, measured, within},
+    workflows,
 };
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Corners, Entity, ExternalImages,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, ExternalImages,
     ExternalPaths, ExternalText, Global, InteractiveElement, IntoElement, Keystroke, ParentElement,
     Pixels, Point, Render, ScrollHandle, SharedString, Size, StyleRefinement, Styled, Subscription,
-    WeakEntity, Window, canvas, div, prelude::*, px, relative,
+    WeakEntity, Window, div, prelude::*, px,
 };
 /// The widths a window is narrow at: its messages' sides, and its toolbar and its side panel.
 const NARROW: f32 = 1150.;
@@ -224,11 +223,6 @@ impl ChatPage {
         }
     }
 
-    pub(super) fn pick_account(&mut self, cx: &mut Context<Self>) {
-        self.pickers.agent.set(true);
-        cx.notify();
-    }
-
     /// The button that closes the chat's card beside a workflow's graph.
     pub(super) fn close_button(&self) -> Option<AnyElement> {
         let close = self.card.as_ref()?.close.clone()?;
@@ -311,9 +305,7 @@ impl ChatPage {
         let look = cx.look();
         let view = window.viewport_size().width;
         let id = cx.model().nav.read(cx).chat().cloned();
-        let composer_aside = self.sides(id.as_ref(), window, cx).1;
         let lies = self.lies(id.as_ref(), window, cx);
-        let widest = lies.widest;
         let shape = Shape {
             width: size.width,
             narrow: view <= px(COMPACT),
@@ -359,77 +351,33 @@ impl ChatPage {
                     .child(messages.cached_while(filling, lies))
                     .into_any_element()
             }
-            None => {
-                let welcome = welcome(&self.offered(cx), window, cx);
-                scroll_box("welcome")
-                    .track(&self.welcome)
-                    .gutter()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_none()
-                            .justify_center()
-                            .w_full()
-                            .max_w(widest)
-                            .mx_auto()
-                            .min_h(relative(1.))
-                            .px(lies.aside)
-                            .pt(lies.above)
-                            .pb(lies.below)
-                            .child(welcome),
-                    )
-                    .into_any_element()
+            // The message box of a new chat stands in the middle of it.
+            None if chat.is_none() => {
+                let wide = size.width.as_f32();
+                start::begin(&self.composer, wide, &self.welcome, window, cx).into_any_element()
             }
+            None => div().flex_1().min_h(px(0.)).into_any_element(),
         };
-        // What usage opens over the conversation stays within what there is of it.
-        let (above, measures) = container_height(&"conversation".into(), window, cx);
         let body = div()
             .relative()
             .flex()
             .flex_col()
             .flex_1()
             .min_h(px(0.))
-            .child(measures)
             .child(body);
-        let foot = div()
-            .relative()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w_full()
-            .max_w(widest)
-            .mx_auto()
-            .px(composer_aside)
-            .pt(px(10.))
-            .pb(px(if view <= px(NARROW) { 12. } else { 14. }));
-        let foot = match chat.as_ref().filter(|_| read_only) {
-            Some(chat) => {
+        let column = el("div.col");
+        let foot = match chat.as_ref() {
+            None => None,
+            Some(chat) if read_only => {
                 let chat = chat.read(cx);
-                foot.child(self.owned(chat, cx))
+                Some(column.put(self.owned(chat, cx)))
             }
-            None => {
-                let details = usage::details(composer_aside, above, window, cx);
-                let width = size.width.min(widest) - composer_aside * 2.;
-                let panel = kept(
-                    "chat/usage",
-                    "chat/usage",
-                    width,
-                    (),
-                    |window, cx| match usage::panel(window, cx) {
-                        Some(panel) => panel,
-                        None => div().into_any_element(),
-                    },
-                    window,
-                    cx,
-                );
-                foot.child(self.composer.clone().kept(width, 0))
-                    .child(panel)
-                    .children(details)
+            Some(_) => {
+                let wide = frame::column_wide(size.width.as_f32(), window, cx);
+                Some(column.children(composer::below(wide, window, cx)))
             }
         };
+        let foot = foot.map(|column| el("div.below").key("below").child(column));
         let takes_drops = !read_only && self.composer.read(cx).takes_drops(cx);
         let drops = (takes_drops && cx.has_active_drag()).then(|| self.drops(cx));
         let below = div()
@@ -438,7 +386,7 @@ impl ChatPage {
             .flex_1()
             .min_h(px(0.))
             .child(body)
-            .child(foot);
+            .children(foot);
         let below = match on_layer {
             true => layered(below).into_any_element(),
             false => below.into_any_element(),
@@ -465,48 +413,17 @@ impl ChatPage {
             .into_any_element()
     }
 
-    /// Takes the files and the pictures dragged over the chat, and says so (`.image-drop-overlay`).
+    /// Takes the files and the pictures dragged over the chat, and says so.
     fn drops(&self, cx: &mut Context<Self>) -> AnyElement {
         const OVER: &str = "chat/drops";
-        let look = cx.look();
         let says = self.composer.read(cx).takes_files(cx);
-        let surface = look.bg.opacity(0.88);
-        let corners = Corners::all(look.radius_2xl);
-        let blurred = canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
-                window.paint_backdrop_blur(bounds, corners, px(6.), surface);
-            },
-        );
-        let words = div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(12.))
-            .child(icon("paperclip", 28.).color(look.accent_strong))
-            .child(
-                div()
-                    .text_size(look.text_lg)
-                    .weight(600.)
-                    .text_center()
-                    .child(says),
-            );
         let overlay = div()
             .absolute()
-            .inset(px(12.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(24.))
-            .border_1()
-            .border_dashed()
-            .border_color(look.accent_border)
-            .rounded(look.radius_2xl)
+            .inset_0()
             .invisible()
             .group_drag_over::<ExternalPaths>(OVER, |style| style.visible())
             .group_drag_over::<ExternalImages>(OVER, |style| style.visible())
-            .child(blurred.absolute().size_full())
-            .child(words);
+            .child(el("div.dropping").child(says));
         div()
             .id(OVER)
             .group(OVER)
@@ -538,11 +455,15 @@ impl Render for ChatPage {
             let lies = self.lies(chat.as_ref(), window, cx);
             self.follow(lies, cx);
         }
+        let begins = chat.is_none() && self.card.is_none();
         let filled = self.card.is_some() || compares;
         if filled != self.filled {
             self.filled = filled;
             let panels = self.panels.clone();
             panels.update(cx, |panels, cx| panels.fill(filled, cx));
+        }
+        if begins {
+            return start::start(&self.composer, &self.welcome, window, cx).into_any_element();
         }
         let page = cx.entity();
         let chat =

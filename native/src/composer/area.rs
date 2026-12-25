@@ -1,26 +1,42 @@
-//! The composer drawn: the lines over it, and its box with what it holds, the text, the lists over
-//! that, and its last row (`.composer-area` and `.composer`).
+//! The message box drawn: the lines over it, the box with what it holds, the text, what completes that,
+//! and its row of tools, then under it where a new chat starts and what is left of its account.
 use super::{images::Source, view::Composer};
 use crate::{
     comparisons,
-    look::HasLook,
-    motion::{EASE, fading_over, moving},
-    ui::{
-        TextStyles, counts_on_the_model, draws, drop_text, glowing, growing_area, measured,
-        suggestions,
+    frame::{self, keys::{self, Does}},
+    kit::{self, El, Press, el, item, typed_area},
+    look::{
+        self, HasLook,
+        arranged::{self, Enter as Enters},
     },
+    model::HasModel,
+    ui::{counts_on_the_model, draws, drop_text},
+    worktrees,
 };
 use gpui_kit::{
-    AnyElement, App, Context, ElementId, ExternalImages, ExternalText, FocusHandle, Focusable,
-    FontWeight, IntoElement, ParentElement, Render, Role, SharedString, Styled, Window,
+    App, Context, ExternalImages, ExternalText, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Render, Window,
     base::input::{Enter, Escape, IndentInline, MoveDown, MoveUp, OutdentInline, Paste},
-    div,
-    prelude::*,
     px,
 };
-use std::{path::PathBuf, rc::Rc};
+use std::path::PathBuf;
+
+/// How high the text grows before it scrolls, within what its sheet gives it.
+const MOST: f32 = 216.;
 
 impl Composer {
+    /// Has `act` done as an element is pressed.
+    pub(super) fn presses(
+        &self,
+        cx: &Context<Self>,
+        act: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> impl Fn(&Press, &mut Window, &mut App) + 'static {
+        let own = cx.weak_entity();
+        move |_, window, cx| {
+            let _ = own.update(cx, |composer, cx| act(composer, window, cx));
+        }
+    }
+
     /// Takes the keyboard, ready to type.
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.field.focus_handle(cx).focus(window, cx);
@@ -29,8 +45,8 @@ impl Composer {
     /// What it does with files dragged over the chat, in words.
     pub fn takes_files(&self, _: &App) -> &'static str {
         match self.reading {
-            0 => "Drop images to attach",
-            _ => "Reading images…",
+            0 => "Drop images here",
+            _ => "Reads the images…",
         }
     }
 
@@ -68,15 +84,42 @@ impl Composer {
         self.attach(files.into_iter().map(Source::File).collect(), cx);
     }
 
-    /// Enter sends, Shift+Enter begins another line, and in an open list it chooses.
+    /// Has the next message plan first, or no longer.
+    pub(super) fn plan(&mut self, plans: bool, cx: &mut Context<Self>) {
+        let standing = self.standing.as_ref();
+        // How a reply goes is settled as it begins.
+        if standing.is_none_or(|it| it.running.is_some() || it.begins_flow()) {
+            return;
+        }
+        self.change(|settings| settings.plan_mode = Some(plans), cx);
+    }
+
+    /// Enter sends, or begins another line where its user has it so; with Ctrl it does the other. In an
+    /// open list it chooses.
     fn enter(&mut self, action: &Enter, window: &mut Window, cx: &mut Context<Self>) {
         // It ends what a language's own input is writing.
         if action.shift || self.field.read(cx).is_composing() {
             return;
         }
+        if !action.secondary && self.completes(window, cx) {
+            return cx.stop_propagation();
+        }
+        let sends = look::acts(cx).enter == Enters::Send;
+        if !sends && !action.secondary {
+            return;
+        }
         cx.stop_propagation();
-        if action.secondary || !self.completes(window, cx) {
-            self.send(window, cx);
+        let steers = cx.own().keys.get(Does::Steer.id()).cloned();
+        let steers = steers.is_none_or(|key| key == Does::Steer.first());
+        let other = sends && action.secondary && steers;
+        self.submit(other, window, cx);
+    }
+
+    /// The key that steers, where its user gave that another one than Enter's.
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key != "enter" && keys::is(Does::Steer, &event.keystroke, cx) {
+            cx.stop_propagation();
+            self.submit(true, window, cx);
         }
     }
 
@@ -87,9 +130,15 @@ impl Composer {
         }
     }
 
+    /// Shift+Tab plans first, or no longer, unless that has another key.
     fn back_tab(&mut self, _: &OutdentInline, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        window.focus_prev(cx);
+        let own = cx.own().keys.get(Does::Plan.id()).cloned();
+        if own.is_some_and(|own| own != Does::Plan.first()) {
+            return window.focus_prev(cx);
+        }
+        let plans = self.standing.as_ref().is_some_and(|it| it.settings.plans());
+        self.plan(!plans, cx);
     }
 
     /// Chooses the highlighted option of the open list. One that names something keeps the key
@@ -114,6 +163,13 @@ impl Composer {
         if let Some(listed) = assist.listed() {
             cx.stop_propagation();
             offered.step(on, listed.options.len(), cx);
+            return cx.notify();
+        }
+        // The message queued last comes back to be changed.
+        let last = self.standing.as_ref().and_then(|standing| standing.queue.last().cloned());
+        if !on && self.content.is_empty() && let Some(last) = last {
+            cx.stop_propagation();
+            self.takes_back = Some(last);
             cx.notify();
         }
     }
@@ -134,43 +190,27 @@ impl Composer {
         }
     }
 
-    /// The text, with the list of what completes it.
-    fn text(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let look = cx.look();
-        let listed = self.assist.read(cx).listed();
-        // Longer drafts grow it up to half the window; the rest is its padding, border and row.
-        let half = window.viewport_size().height / 2. - px(32.) - look.control_md;
-        let font = look.chat.font(FontWeight(400.));
-        let leading = look.leading_prose - 0.15;
-        let text = growing_area(
-            "message",
-            "Message",
-            &self.field,
-            font,
-            look.chat_size,
-            leading,
-        );
-        let text = text.grows(3, half).expanded(listed.is_some());
-        let list = listed.map(|listed| {
-            let choose = cx.processor(|composer: &mut Self, id: SharedString, window, cx| {
-                composer.choose(&id, window, cx);
-            });
-            let close = cx.processor(|composer: &mut Self, (), _, cx| {
-                let assist = composer.assist.clone();
-                assist.update(cx, |assist, cx| assist.close(cx));
-            });
-            let offered = self.assist.read(cx).offered.clone();
-            let options = Rc::new(listed.options);
-            suggestions("suggestions", listed.label, options, &offered)
-                .heading(listed.heading)
-                .empty(listed.empty)
-                .on_choose(move |option, window, cx| choose(option.id.clone(), window, cx))
-                .on_close(move |window, cx| close((), window, cx))
-        });
-        div()
-            .relative()
-            .flex_none()
-            .w_full()
+    /// Whether it is that of a new chat, with room for more to be written.
+    fn is_big(&self) -> bool {
+        self.standing.as_ref().is_some_and(|standing| standing.scratch.is_some())
+    }
+
+    fn text(&self, window: &mut Window, cx: &mut Context<Self>) -> El {
+        let _ = &window;
+        let rows = match self.is_big() || cx.own().composer == arranged::Composer::Tall {
+            true => 3,
+            false => 1,
+        };
+        let says = self.placeholder(cx);
+        let focuses = self.field.clone();
+        let written = self.lies.clone();
+        let text = typed_area(&self.field, "Message").rows(rows).grows(px(MOST));
+        el("textarea")
+            .key("message")
+            .lies(move |bounds, _, _| written.set(bounds))
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                focuses.focus_handle(cx).focus(window, cx);
+            })
             .capture_any_mouse_up(cx.listener(|it, _, _, cx| it.look_again(cx)))
             .capture_action(cx.listener(Self::enter))
             .capture_action(cx.listener(Self::tab))
@@ -179,9 +219,84 @@ impl Composer {
             .capture_action(cx.listener(|it, _: &MoveDown, _, cx| it.step(true, cx)))
             .capture_action(cx.listener(Self::escape))
             .capture_action(cx.listener(Self::paste))
-            .child(measured("message", text))
-            .children(list)
-            .into_any_element()
+            .capture_key_down(cx.listener(Self::key))
+            .child(text.spelled().hint(says))
+    }
+
+    /// What the empty box says.
+    fn placeholder(&self, cx: &App) -> &'static str {
+        let Some(standing) = &self.standing else {
+            return "Message";
+        };
+        let chat = standing.chat.as_ref();
+        let row = chat.and_then(|chat| cx.model().workspace.read(cx).row(chat));
+        match () {
+            () if chat.is_none() => match &standing.flow {
+                Some(flow) if flow.id.is_some() => "What should change?",
+                Some(flow) if flow.mission => "What is the goal?",
+                _ => "What should it do?",
+            },
+            () if standing.running.as_ref().is_some_and(|running| !running.waits) => {
+                self.goes_where(cx)
+            }
+            () if row.is_some_and(|row| row.latest_reply().is_some_and(super::is_plan)) => {
+                "What should change?"
+            }
+            () if row.is_some_and(|row| row.archived) => "Write to bring it back",
+            () => "Message",
+        }
+    }
+
+    /// Where a new chat starts, and who pays for it.
+    fn starts(&self, cx: &mut Context<Self>) -> Option<El> {
+        let standing = self.standing.as_ref().filter(|_| self.is_big())?;
+        let compares = comparisons::comparing(cx);
+        let starts = if compares { Vec::new() } else { worktrees::starts(cx) };
+        let payer = super::engine::payer(&standing.settings, cx).filter(|_| !compares);
+        let payer = payer.map(|(name, color)| {
+            el("span.start-who").key("start/account").child(kit::dot(color, None)).child(name)
+        });
+        let computer = crate::chat::computer_choice(cx).filter(|_| !compares);
+        Some(
+            el("div.start-note")
+                .children(computer)
+                .children(starts)
+                .child(el("span.gap"))
+                .children(payer),
+        )
+    }
+
+    fn form(&self, window: &mut Window, cx: &mut Context<Self>) -> El {
+        let own = cx.own();
+        let lies = self.lies.clone();
+        el("form.composer")
+            .key("composer")
+            .class(&format!("c-{}", own.composer.word()))
+            .class_if(self.is_big(), "big")
+            .attr("data-part", "composer")
+            .role("form")
+            .says("Message")
+            .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, window, cx| {
+                // The text has a menu of its own.
+                if lies.get().contains(&event.position) {
+                    return;
+                }
+                cx.stop_propagation();
+                let holds = |_: &mut Window, _: &mut App| {
+                    let entry = item("Customize this").icon("paintbrush");
+                    vec![entry.press(|_, cx| frame::customize("composer", cx)).into()]
+                };
+                kit::menu_here("part", event.position).open(holds, window, cx);
+            })
+            .children(self.offers(window, cx))
+            .children(self.goal(cx))
+            .children(self.waiting(cx))
+            .children(comparisons::chips(cx))
+            .children(self.chips(cx))
+            .children(self.thumbs(cx))
+            .child(self.text(window, cx))
+            .children(self.notices(window, cx))
+            .child(self.row(window, cx))
     }
 }
 
@@ -195,64 +310,23 @@ impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         draws("composer");
         counts_on_the_model(cx);
-        let look = cx.look();
-        let comparing = comparisons::comparing(cx);
-        let standing = self.standing.as_ref();
-        let says = standing.map(|standing| standing.placeholder(comparing));
-        let says = says.unwrap_or_else(|| "Message…".into());
+        if let Some(item) = self.takes_back.take() {
+            cx.defer_in(window, move |composer, window, cx| {
+                composer.take_back(vec![item], window, cx);
+            });
+        }
         let still = self.is_leaving(cx);
         self.field.update(cx, |field, cx| {
-            if *field.presentation().placeholder() != *says {
-                field.set_placeholder(says, window, cx);
-            }
             if field.is_editable() == still {
                 field.set_readonly(still, cx);
             }
         });
-        let id = ElementId::from("composer");
-        let used = self.uses.contains_focused(window, cx) && !self.slides;
-        let border = match used {
-            true => look.accent_border,
-            false => look.border_strong,
-        };
-        let border = fading_over(&id, "border", border, look.duration, window, cx);
-        let share = if used { 1. } else { 0. };
-        let share = moving(&id, "glow", share, look.duration, EASE, window, cx);
-        let radius = look.radius_2xl;
-        let form = div()
-            .id(id.clone())
-            .role(Role::Form)
-            .aria_label("Message composer")
-            .track_focus(&self.uses)
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w_full()
-            .min_w(px(0.))
-            .border_1()
-            .border_color(border)
-            .rounded(radius)
-            .pt(px(12.))
-            .pr(px(10.))
-            .pb(px(10.))
-            .pl(px(16.))
-            .bg(look.surface_1)
-            .shadow(look.shadow_md.clone())
-            .interface_text(&look)
-            .children(self.goal(cx))
-            .children(self.waiting(window, cx))
-            .children(comparisons::chips(window, cx))
-            .children(self.attached(window, cx))
-            .child(self.text(window, cx))
-            .children(self.notices(window, cx))
-            .child(self.row(window, cx));
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w_full()
-            .min_w(px(0.))
-            .children(self.hints(window, cx))
-            .child(glowing(&id, form, share, radius))
+        el("div.box-in")
+            .key("message-box")
+            .children(self.strips(cx))
+            .child(self.form(window, cx))
+            .children(self.starts(cx))
+            .children(self.limits(cx))
     }
 }
+

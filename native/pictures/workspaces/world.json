@@ -538,8 +538,17 @@
    "gemini": "gemini-4-neon"
   },
   "reasoningByProvider": {
-   "claude": "max"
+   "claude": {
+    "opus": "max",
+    "fable": "max",
+    "sonnet": "high",
+    "haiku": "high"
+   },
+   "codex": {
+    "gpt-6.3-astra": "high"
+   }
   },
+  "balanceAccounts": true,
   "recentLocations": [
    {
     "computerId": "00000000-0000-4000-8000-000000000005",
@@ -5639,7 +5648,3199 @@
     "location": "Windows",
     "account": "Gemini CLI login"
    }
+  },
+  "models": {
+   "00000000-0000-4000-8000-000000000009": [
+    {
+     "id": "opus",
+     "name": "Opus 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "fable",
+     "name": "Fable 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "sonnet",
+     "name": "Sonnet 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "haiku",
+     "name": "Haiku 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000290": [
+    {
+     "id": "opus",
+     "name": "Opus 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "fable",
+     "name": "Fable 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "sonnet",
+     "name": "Sonnet 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "haiku",
+     "name": "Haiku 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000028": [
+    {
+     "id": "opus",
+     "name": "Opus 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "fable",
+     "name": "Fable 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "sonnet",
+     "name": "Sonnet 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "haiku",
+     "name": "Haiku 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000292": [
+    {
+     "id": "opus",
+     "name": "Opus 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "fable",
+     "name": "Fable 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "sonnet",
+     "name": "Sonnet 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "haiku",
+     "name": "Haiku 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000042": [
+    {
+     "id": "opus",
+     "name": "Opus 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "fable",
+     "name": "Fable 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "sonnet",
+     "name": "Sonnet 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "haiku",
+     "name": "Haiku 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000294": [
+    {
+     "id": "opus",
+     "name": "Opus 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "fable",
+     "name": "Fable 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "sonnet",
+     "name": "Sonnet 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "haiku",
+     "name": "Haiku 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000035": [
+    {
+     "id": "opus",
+     "name": "Opus 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "fable",
+     "name": "Fable 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "sonnet",
+     "name": "Sonnet 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "haiku",
+     "name": "Haiku 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000203": [
+    {
+     "id": "opus",
+     "name": "Opus 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "fable",
+     "name": "Fable 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "sonnet",
+     "name": "Sonnet 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "haiku",
+     "name": "Haiku 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000003": [
+    {
+     "id": "opus",
+     "name": "Opus 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "fable",
+     "name": "Fable 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "sonnet",
+     "name": "Sonnet 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "haiku",
+     "name": "Haiku 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000281": [
+    {
+     "id": "opus",
+     "name": "Opus 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "fable",
+     "name": "Fable 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "sonnet",
+     "name": "Sonnet 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "haiku",
+     "name": "Haiku 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000017": [
+    {
+     "id": "gpt-6.3-astra",
+     "name": "Astra 6.3",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": true
+    },
+    {
+     "id": "gpt-6.2-sol",
+     "name": "Sol 6.2",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "gpt-6-luna",
+     "name": "Luna 6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "gpt-6.1-terra",
+     "name": "Terra 6.1",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000208": [
+    {
+     "id": "gpt-6.3-astra",
+     "name": "Astra 6.3",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": true
+    },
+    {
+     "id": "gpt-6.2-sol",
+     "name": "Sol 6.2",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "gpt-6-luna",
+     "name": "Luna 6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "gpt-6.1-terra",
+     "name": "Terra 6.1",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000133": [
+    {
+     "id": "gpt-6.3-astra",
+     "name": "Astra 6.3",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": true
+    },
+    {
+     "id": "gpt-6.2-sol",
+     "name": "Sol 6.2",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "gpt-6-luna",
+     "name": "Luna 6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "gpt-6.1-terra",
+     "name": "Terra 6.1",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000299": [
+    {
+     "id": "gpt-6.3-astra",
+     "name": "Astra 6.3",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": true
+    },
+    {
+     "id": "gpt-6.2-sol",
+     "name": "Sol 6.2",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "gpt-6-luna",
+     "name": "Luna 6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "gpt-6.1-terra",
+     "name": "Terra 6.1",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000096": [
+    {
+     "id": "gpt-6.3-astra",
+     "name": "Astra 6.3",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": true
+    },
+    {
+     "id": "gpt-6.2-sol",
+     "name": "Sol 6.2",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "gpt-6-luna",
+     "name": "Luna 6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "gpt-6.1-terra",
+     "name": "Terra 6.1",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000185": [
+    {
+     "id": "gpt-6.3-astra",
+     "name": "Astra 6.3",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": true
+    },
+    {
+     "id": "gpt-6.2-sol",
+     "name": "Sol 6.2",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "gpt-6-luna",
+     "name": "Luna 6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "gpt-6.1-terra",
+     "name": "Terra 6.1",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000024": [
+    {
+     "id": "gemini-4-neon",
+     "name": "Neon 4",
+     "reasoningLevels": [
+      "low",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "gemini-4-carbon",
+     "name": "Carbon 4",
+     "reasoningLevels": [
+      "low",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "gemini-4-hydrogen",
+     "name": "Hydrogen 4",
+     "reasoningLevels": [
+      "low",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000302": [
+    {
+     "id": "opus",
+     "name": "Opus 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "fable",
+     "name": "Fable 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "sonnet",
+     "name": "Sonnet 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "haiku",
+     "name": "Haiku 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000276": [
+    {
+     "id": "opus",
+     "name": "Opus 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "fable",
+     "name": "Fable 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "sonnet",
+     "name": "Sonnet 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "haiku",
+     "name": "Haiku 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000054": [
+    {
+     "id": "opus",
+     "name": "Opus 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "fable",
+     "name": "Fable 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "sonnet",
+     "name": "Sonnet 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "haiku",
+     "name": "Haiku 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000306": [
+    {
+     "id": "opus",
+     "name": "Opus 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "fable",
+     "name": "Fable 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "sonnet",
+     "name": "Sonnet 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "haiku",
+     "name": "Haiku 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000119": [
+    {
+     "id": "opus",
+     "name": "Opus 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "fable",
+     "name": "Fable 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "sonnet",
+     "name": "Sonnet 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "haiku",
+     "name": "Haiku 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000114": [
+    {
+     "id": "opus",
+     "name": "Opus 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "fable",
+     "name": "Fable 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "sonnet",
+     "name": "Sonnet 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "haiku",
+     "name": "Haiku 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000049": [
+    {
+     "id": "gpt-6.3-astra",
+     "name": "Astra 6.3",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": true
+    },
+    {
+     "id": "gpt-6.2-sol",
+     "name": "Sol 6.2",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "gpt-6-luna",
+     "name": "Luna 6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "gpt-6.1-terra",
+     "name": "Terra 6.1",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000060": [
+    {
+     "id": "opus",
+     "name": "Opus 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "fable",
+     "name": "Fable 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "sonnet",
+     "name": "Sonnet 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "haiku",
+     "name": "Haiku 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000066": [
+    {
+     "id": "opus",
+     "name": "Opus 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "fable",
+     "name": "Fable 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "sonnet",
+     "name": "Sonnet 5.6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "haiku",
+     "name": "Haiku 5.5",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000139": [
+    {
+     "id": "gpt-6.3-astra",
+     "name": "Astra 6.3",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": true
+    },
+    {
+     "id": "gpt-6.2-sol",
+     "name": "Sol 6.2",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": true,
+     "persistent": false
+    },
+    {
+     "id": "gpt-6-luna",
+     "name": "Luna 6",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "gpt-6.1-terra",
+     "name": "Terra 6.1",
+     "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ],
+   "00000000-0000-4000-8000-000000000128": [
+    {
+     "id": "gemini-4-neon",
+     "name": "Neon 4",
+     "reasoningLevels": [
+      "low",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "gemini-4-carbon",
+     "name": "Carbon 4",
+     "reasoningLevels": [
+      "low",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    },
+    {
+     "id": "gemini-4-hydrogen",
+     "name": "Hydrogen 4",
+     "reasoningLevels": [
+      "low",
+      "high"
+     ],
+     "defaultReasoning": "",
+     "contextWindow": 400000,
+     "fastMode": false,
+     "persistent": false
+    }
+   ]
+  },
+  "usage": {
+   "00000000-0000-4000-8000-000000000009": {
+    "provider": "claude",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 63,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798286400
+     },
+     {
+      "id": "fable",
+      "label": "Fable weekly",
+      "usedPercent": 88,
+      "windowMinutes": 10080,
+      "model": "fable",
+      "bucket": "claude",
+      "resetsAt": 1798286400
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000290": {
+    "provider": "claude",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 63,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798286400
+     },
+     {
+      "id": "fable",
+      "label": "Fable weekly",
+      "usedPercent": 88,
+      "windowMinutes": 10080,
+      "model": "fable",
+      "bucket": "claude",
+      "resetsAt": 1798286400
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000028": {
+    "provider": "claude",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 34,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798203600
+     },
+     {
+      "id": "fable",
+      "label": "Fable weekly",
+      "usedPercent": 41,
+      "windowMinutes": 10080,
+      "model": "fable",
+      "bucket": "claude",
+      "resetsAt": 1798203600
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000292": {
+    "provider": "claude",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 34,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798203600
+     },
+     {
+      "id": "fable",
+      "label": "Fable weekly",
+      "usedPercent": 41,
+      "windowMinutes": 10080,
+      "model": "fable",
+      "bucket": "claude",
+      "resetsAt": 1798203600
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000042": {
+    "provider": "claude",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 78,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798131600
+     },
+     {
+      "id": "fable",
+      "label": "Fable weekly",
+      "usedPercent": 100,
+      "windowMinutes": 10080,
+      "model": "fable",
+      "bucket": "claude",
+      "resetsAt": 1798131600
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000294": {
+    "provider": "claude",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 78,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798131600
+     },
+     {
+      "id": "fable",
+      "label": "Fable weekly",
+      "usedPercent": 100,
+      "windowMinutes": 10080,
+      "model": "fable",
+      "bucket": "claude",
+      "resetsAt": 1798131600
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000035": {
+    "provider": "claude",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 12,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798588800
+     },
+     {
+      "id": "fable",
+      "label": "Fable weekly",
+      "usedPercent": 9,
+      "windowMinutes": 10080,
+      "model": "fable",
+      "bucket": "claude",
+      "resetsAt": 1798588800
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000203": {
+    "provider": "claude",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 12,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798588800
+     },
+     {
+      "id": "fable",
+      "label": "Fable weekly",
+      "usedPercent": 9,
+      "windowMinutes": 10080,
+      "model": "fable",
+      "bucket": "claude",
+      "resetsAt": 1798588800
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000003": {
+    "provider": "claude",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "5h",
+      "label": "5-hour",
+      "usedPercent": 46,
+      "windowMinutes": 300,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798135800
+     },
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 51,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798455600
+     },
+     {
+      "id": "fable",
+      "label": "Fable weekly",
+      "usedPercent": 22,
+      "windowMinutes": 10080,
+      "model": "fable",
+      "bucket": "claude",
+      "resetsAt": 1798455600
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000281": {
+    "provider": "claude",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "5h",
+      "label": "5-hour",
+      "usedPercent": 46,
+      "windowMinutes": 300,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798135800
+     },
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 51,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798455600
+     },
+     {
+      "id": "fable",
+      "label": "Fable weekly",
+      "usedPercent": 22,
+      "windowMinutes": 10080,
+      "model": "fable",
+      "bucket": "claude",
+      "resetsAt": 1798455600
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000017": {
+    "provider": "codex",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 44,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "codex",
+      "resetsAt": 1798405200
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000208": {
+    "provider": "codex",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 44,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "codex",
+      "resetsAt": 1798405200
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000133": {
+    "provider": "codex",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "month",
+      "label": "30-day",
+      "usedPercent": 71,
+      "windowMinutes": 43200,
+      "model": null,
+      "bucket": "codex",
+      "resetsAt": null
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000299": {
+    "provider": "codex",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "month",
+      "label": "30-day",
+      "usedPercent": 71,
+      "windowMinutes": 43200,
+      "model": null,
+      "bucket": "codex",
+      "resetsAt": null
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000096": {
+    "provider": "codex",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 18,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "codex",
+      "resetsAt": 1798624800
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000185": {
+    "provider": "codex",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 18,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "codex",
+      "resetsAt": 1798624800
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000024": {
+    "provider": "gemini",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 26,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "gemini",
+      "resetsAt": 1798426800
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000302": {
+    "provider": "claude",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 5,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798556400
+     },
+     {
+      "id": "fable",
+      "label": "Fable weekly",
+      "usedPercent": 0,
+      "windowMinutes": 10080,
+      "model": "fable",
+      "bucket": "claude",
+      "resetsAt": 1798556400
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000276": {
+    "provider": "claude",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 91,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798225200
+     },
+     {
+      "id": "fable",
+      "label": "Fable weekly",
+      "usedPercent": 64,
+      "windowMinutes": 10080,
+      "model": "fable",
+      "bucket": "claude",
+      "resetsAt": 1798225200
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000054": {
+    "provider": "claude",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 27,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798326000
+     },
+     {
+      "id": "fable",
+      "label": "Fable weekly",
+      "usedPercent": 55,
+      "windowMinutes": 10080,
+      "model": "fable",
+      "bucket": "claude",
+      "resetsAt": 1798326000
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000306": {
+    "provider": "claude",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 40,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798362000
+     },
+     {
+      "id": "fable",
+      "label": "Fable weekly",
+      "usedPercent": 12,
+      "windowMinutes": 10080,
+      "model": "fable",
+      "bucket": "claude",
+      "resetsAt": 1798362000
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000119": {
+    "provider": "claude",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "5h",
+      "label": "5-hour",
+      "usedPercent": 100,
+      "windowMinutes": 300,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798135800
+     },
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 66,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798455600
+     },
+     {
+      "id": "fable",
+      "label": "Fable weekly",
+      "usedPercent": 73,
+      "windowMinutes": 10080,
+      "model": "fable",
+      "bucket": "claude",
+      "resetsAt": 1798455600
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000114": {
+    "provider": "claude",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "5h",
+      "label": "5-hour",
+      "usedPercent": 8,
+      "windowMinutes": 300,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798135800
+     },
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 19,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798455600
+     },
+     {
+      "id": "fable",
+      "label": "Fable weekly",
+      "usedPercent": 4,
+      "windowMinutes": 10080,
+      "model": "fable",
+      "bucket": "claude",
+      "resetsAt": 1798455600
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000049": {
+    "provider": "codex",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "month",
+      "label": "30-day",
+      "usedPercent": 9,
+      "windowMinutes": 43200,
+      "model": null,
+      "bucket": "codex",
+      "resetsAt": null
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000060": {
+    "provider": "claude",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 30,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798203600
+     },
+     {
+      "id": "fable",
+      "label": "Fable weekly",
+      "usedPercent": 17,
+      "windowMinutes": 10080,
+      "model": "fable",
+      "bucket": "claude",
+      "resetsAt": 1798203600
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000066": {
+    "provider": "claude",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "5h",
+      "label": "5-hour",
+      "usedPercent": 31,
+      "windowMinutes": 300,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798135800
+     },
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 48,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "claude",
+      "resetsAt": 1798455600
+     },
+     {
+      "id": "fable",
+      "label": "Fable weekly",
+      "usedPercent": 39,
+      "windowMinutes": 10080,
+      "model": "fable",
+      "bucket": "claude",
+      "resetsAt": 1798455600
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000139": {
+    "provider": "codex",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 3,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "codex",
+      "resetsAt": 1798646400
+     }
+    ]
+   },
+   "00000000-0000-4000-8000-000000000128": {
+    "provider": "gemini",
+    "checkedAt": 1798124280,
+    "windows": [
+     {
+      "id": "week",
+      "label": "Weekly",
+      "usedPercent": 0,
+      "windowMinutes": 10080,
+      "model": null,
+      "bucket": "gemini",
+      "resetsAt": 1798426800
+     }
+    ]
+   }
+  },
+  "presence": [
+   {
+    "environmentId": "00000000-0000-4000-8000-000000000063",
+    "online": true,
+    "connections": [
+     {
+      "connectionId": "00000000-0000-4000-8000-000000000060",
+      "id": "claude",
+      "installed": true,
+      "version": "1.2.3",
+      "auth": "ready",
+      "detail": "Signed in",
+      "location": "Windows",
+      "account": "harbor.games.dev"
+     },
+     {
+      "connectionId": "00000000-0000-4000-8000-000000000066",
+      "id": "claude",
+      "installed": true,
+      "version": "1.2.3",
+      "auth": "ready",
+      "detail": "Signed in",
+      "location": "Windows",
+      "account": "Northwind"
+     },
+     {
+      "connectionId": "00000000-0000-4000-8000-000000000139",
+      "id": "codex",
+      "installed": true,
+      "version": "1.2.3",
+      "auth": "ready",
+      "detail": "Signed in",
+      "location": "Windows",
+      "account": "Codex CLI login"
+     },
+     {
+      "connectionId": "00000000-0000-4000-8000-000000000128",
+      "id": "gemini",
+      "installed": true,
+      "version": "1.2.3",
+      "auth": "ready",
+      "detail": "Signed in",
+      "location": "Windows",
+      "account": "Gemini CLI login"
+     }
+    ]
+   }
+  ]
+ },
+ "inputTemplates": [
+  {
+   "id": "00000000-0000-4000-8000-000000000318",
+   "name": "Review a change",
+   "body": "Review {{change}}.\nFocus on {{what matters}}, and show each finding with a failing case."
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000319",
+   "name": "Release notes",
+   "body": "Write the release notes since {{version}} as a page I can send around."
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000320",
+   "name": "Explain it to me",
+   "body": "Explain {{topic}} with one picture and three sentences."
   }
+ ],
+ "told": {
+  "folders": {
+   "00000000-0000-4000-8000-000000000006": {
+    "C:": {
+     "path": "C:",
+     "parent": null,
+     "entries": [
+      {
+       "name": "Projects",
+       "path": "C:\\Projects",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": "Users",
+       "path": "C:\\Users",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": "Windows",
+       "path": "C:\\Windows",
+       "hidden": false,
+       "repository": false
+      }
+     ],
+     "places": [
+      {
+       "kind": "home",
+       "name": "Home",
+       "path": "C:\\Users\\me"
+      },
+      {
+       "kind": "drive",
+       "name": "C:",
+       "path": "C:"
+      },
+      {
+       "kind": "drive",
+       "name": "D:",
+       "path": "D:"
+      }
+     ]
+    },
+    "C:\\Projects": {
+     "path": "C:\\Projects",
+     "parent": "C:",
+     "entries": [
+      {
+       "name": "tidepool",
+       "path": "C:\\Projects\\tidepool",
+       "hidden": false,
+       "repository": true
+      },
+      {
+       "name": "lantern",
+       "path": "C:\\Projects\\lantern",
+       "hidden": false,
+       "repository": true
+      },
+      {
+       "name": "logbook",
+       "path": "C:\\Projects\\logbook",
+       "hidden": false,
+       "repository": true
+      },
+      {
+       "name": "harbour-photos",
+       "path": "C:\\Projects\\harbour-photos",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": "moon-phases",
+       "path": "C:\\Projects\\moon-phases",
+       "hidden": false,
+       "repository": true
+      },
+      {
+       "name": "worktrees",
+       "path": "C:\\Projects\\worktrees",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": "old",
+       "path": "C:\\Projects\\old",
+       "hidden": false,
+       "repository": false
+      }
+     ],
+     "places": [
+      {
+       "kind": "home",
+       "name": "Home",
+       "path": "C:\\Users\\me"
+      },
+      {
+       "kind": "drive",
+       "name": "C:",
+       "path": "C:"
+      },
+      {
+       "kind": "drive",
+       "name": "D:",
+       "path": "D:"
+      }
+     ]
+    },
+    "C:\\Projects\\tidepool": {
+     "path": "C:\\Projects\\tidepool",
+     "parent": "C:\\Projects",
+     "entries": [
+      {
+       "name": "src",
+       "path": "C:\\Projects\\tidepool\\src",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": "tests",
+       "path": "C:\\Projects\\tidepool\\tests",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": "static",
+       "path": "C:\\Projects\\tidepool\\static",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": ".git",
+       "path": "C:\\Projects\\tidepool\\.git",
+       "hidden": true,
+       "repository": false
+      }
+     ],
+     "places": [
+      {
+       "kind": "home",
+       "name": "Home",
+       "path": "C:\\Users\\me"
+      },
+      {
+       "kind": "drive",
+       "name": "C:",
+       "path": "C:"
+      },
+      {
+       "kind": "drive",
+       "name": "D:",
+       "path": "D:"
+      }
+     ]
+    },
+    "C:\\Projects\\tidepool\\src": {
+     "path": "C:\\Projects\\tidepool\\src",
+     "parent": "C:\\Projects\\tidepool",
+     "entries": [
+      {
+       "name": "lib",
+       "path": "C:\\Projects\\tidepool\\src\\lib",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": "routes",
+       "path": "C:\\Projects\\tidepool\\src\\routes",
+       "hidden": false,
+       "repository": false
+      }
+     ],
+     "places": [
+      {
+       "kind": "home",
+       "name": "Home",
+       "path": "C:\\Users\\me"
+      },
+      {
+       "kind": "drive",
+       "name": "C:",
+       "path": "C:"
+      },
+      {
+       "kind": "drive",
+       "name": "D:",
+       "path": "D:"
+      }
+     ]
+    },
+    "C:\\Projects\\moon-phases": {
+     "path": "C:\\Projects\\moon-phases",
+     "parent": "C:\\Projects",
+     "entries": [
+      {
+       "name": "src",
+       "path": "C:\\Projects\\moon-phases\\src",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": ".git",
+       "path": "C:\\Projects\\moon-phases\\.git",
+       "hidden": true,
+       "repository": false
+      }
+     ],
+     "places": [
+      {
+       "kind": "home",
+       "name": "Home",
+       "path": "C:\\Users\\me"
+      },
+      {
+       "kind": "drive",
+       "name": "C:",
+       "path": "C:"
+      },
+      {
+       "kind": "drive",
+       "name": "D:",
+       "path": "D:"
+      }
+     ]
+    },
+    "C:\\Projects\\old": {
+     "path": "C:\\Projects\\old",
+     "parent": "C:\\Projects",
+     "entries": [
+      {
+       "name": "site-2019",
+       "path": "C:\\Projects\\old\\site-2019",
+       "hidden": false,
+       "repository": true
+      },
+      {
+       "name": "tables",
+       "path": "C:\\Projects\\old\\tables",
+       "hidden": false,
+       "repository": false
+      }
+     ],
+     "places": [
+      {
+       "kind": "home",
+       "name": "Home",
+       "path": "C:\\Users\\me"
+      },
+      {
+       "kind": "drive",
+       "name": "C:",
+       "path": "C:"
+      },
+      {
+       "kind": "drive",
+       "name": "D:",
+       "path": "D:"
+      }
+     ]
+    },
+    "C:\\Users": {
+     "path": "C:\\Users",
+     "parent": "C:",
+     "entries": [
+      {
+       "name": "me",
+       "path": "C:\\Users\\me",
+       "hidden": false,
+       "repository": false
+      }
+     ],
+     "places": [
+      {
+       "kind": "home",
+       "name": "Home",
+       "path": "C:\\Users\\me"
+      },
+      {
+       "kind": "drive",
+       "name": "C:",
+       "path": "C:"
+      },
+      {
+       "kind": "drive",
+       "name": "D:",
+       "path": "D:"
+      }
+     ]
+    },
+    "C:\\Users\\me": {
+     "path": "C:\\Users\\me",
+     "parent": "C:\\Users",
+     "entries": [
+      {
+       "name": "Desktop",
+       "path": "C:\\Users\\me\\Desktop",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": "Documents",
+       "path": "C:\\Users\\me\\Documents",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": "Downloads",
+       "path": "C:\\Users\\me\\Downloads",
+       "hidden": false,
+       "repository": false
+      }
+     ],
+     "places": [
+      {
+       "kind": "home",
+       "name": "Home",
+       "path": "C:\\Users\\me"
+      },
+      {
+       "kind": "drive",
+       "name": "C:",
+       "path": "C:"
+      },
+      {
+       "kind": "drive",
+       "name": "D:",
+       "path": "D:"
+      }
+     ]
+    },
+    "D:": {
+     "path": "D:",
+     "parent": null,
+     "entries": [
+      {
+       "name": "Backups",
+       "path": "D:\\Backups",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": "Photos",
+       "path": "D:\\Photos",
+       "hidden": false,
+       "repository": false
+      }
+     ],
+     "places": [
+      {
+       "kind": "home",
+       "name": "Home",
+       "path": "C:\\Users\\me"
+      },
+      {
+       "kind": "drive",
+       "name": "C:",
+       "path": "C:"
+      },
+      {
+       "kind": "drive",
+       "name": "D:",
+       "path": "D:"
+      }
+     ]
+    }
+   },
+   "00000000-0000-4000-8000-000000000051": {
+    "/": {
+     "path": "/",
+     "parent": null,
+     "entries": [
+      {
+       "name": "home",
+       "path": "/home",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": "srv",
+       "path": "/srv",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": "tmp",
+       "path": "/tmp",
+       "hidden": false,
+       "repository": false
+      }
+     ],
+     "places": [
+      {
+       "kind": "home",
+       "name": "Home",
+       "path": "/home/me"
+      },
+      {
+       "kind": "root",
+       "name": "/",
+       "path": "/"
+      }
+     ]
+    },
+    "/home": {
+     "path": "/home",
+     "parent": "/",
+     "entries": [
+      {
+       "name": "me",
+       "path": "/home/me",
+       "hidden": false,
+       "repository": false
+      }
+     ],
+     "places": [
+      {
+       "kind": "home",
+       "name": "Home",
+       "path": "/home/me"
+      },
+      {
+       "kind": "root",
+       "name": "/",
+       "path": "/"
+      }
+     ]
+    },
+    "/home/me": {
+     "path": "/home/me",
+     "parent": "/home",
+     "entries": [
+      {
+       "name": "buoys",
+       "path": "/home/me/buoys",
+       "hidden": false,
+       "repository": true
+      },
+      {
+       "name": "radio-tools",
+       "path": "/home/me/radio-tools",
+       "hidden": false,
+       "repository": true
+      },
+      {
+       "name": "data",
+       "path": "/home/me/data",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": ".cache",
+       "path": "/home/me/.cache",
+       "hidden": true,
+       "repository": false
+      }
+     ],
+     "places": [
+      {
+       "kind": "home",
+       "name": "Home",
+       "path": "/home/me"
+      },
+      {
+       "kind": "root",
+       "name": "/",
+       "path": "/"
+      }
+     ]
+    },
+    "/home/me/buoys": {
+     "path": "/home/me/buoys",
+     "parent": "/home/me",
+     "entries": [
+      {
+       "name": "importer",
+       "path": "/home/me/buoys/importer",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": "data",
+       "path": "/home/me/buoys/data",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": "tests",
+       "path": "/home/me/buoys/tests",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": ".git",
+       "path": "/home/me/buoys/.git",
+       "hidden": true,
+       "repository": false
+      }
+     ],
+     "places": [
+      {
+       "kind": "home",
+       "name": "Home",
+       "path": "/home/me"
+      },
+      {
+       "kind": "root",
+       "name": "/",
+       "path": "/"
+      }
+     ]
+    }
+   },
+   "00000000-0000-4000-8000-000000000063": {
+    "/": {
+     "path": "/",
+     "parent": null,
+     "entries": [
+      {
+       "name": "srv",
+       "path": "/srv",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": "home",
+       "path": "/home",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": "var",
+       "path": "/var",
+       "hidden": false,
+       "repository": false
+      }
+     ],
+     "places": [
+      {
+       "kind": "home",
+       "name": "Home",
+       "path": "/home/me"
+      },
+      {
+       "kind": "root",
+       "name": "/",
+       "path": "/"
+      }
+     ]
+    },
+    "/srv": {
+     "path": "/srv",
+     "parent": "/",
+     "entries": [
+      {
+       "name": "harbour",
+       "path": "/srv/harbour",
+       "hidden": false,
+       "repository": true
+      },
+      {
+       "name": "photos",
+       "path": "/srv/photos",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": "site",
+       "path": "/srv/site",
+       "hidden": false,
+       "repository": false
+      }
+     ],
+     "places": [
+      {
+       "kind": "home",
+       "name": "Home",
+       "path": "/home/me"
+      },
+      {
+       "kind": "root",
+       "name": "/",
+       "path": "/"
+      }
+     ]
+    },
+    "/srv/harbour": {
+     "path": "/srv/harbour",
+     "parent": "/srv",
+     "entries": [
+      {
+       "name": "deploy",
+       "path": "/srv/harbour/deploy",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": "site",
+       "path": "/srv/harbour/site",
+       "hidden": false,
+       "repository": false
+      },
+      {
+       "name": ".git",
+       "path": "/srv/harbour/.git",
+       "hidden": true,
+       "repository": false
+      }
+     ],
+     "places": [
+      {
+       "kind": "home",
+       "name": "Home",
+       "path": "/home/me"
+      },
+      {
+       "kind": "root",
+       "name": "/",
+       "path": "/"
+      }
+     ]
+    }
+   }
+  },
+  "repositories": {
+   "C:\\Projects\\tidepool": {
+    "repository": true,
+    "current": "main",
+    "commit": "4f1c2aa",
+    "default": "main",
+    "branches": [
+     {
+      "name": "main"
+     },
+     {
+      "name": "develop"
+     },
+     {
+      "name": "wind-under-tide"
+     },
+     {
+      "name": "map"
+     },
+     {
+      "name": "forecast-twice"
+     },
+     {
+      "name": "moon-phases",
+      "remote": "origin"
+     }
+    ]
+   },
+   "C:\\Projects\\lantern": {
+    "repository": true,
+    "current": "main",
+    "commit": "4f1c2aa",
+    "default": "main",
+    "branches": [
+     {
+      "name": "main"
+     },
+     {
+      "name": "offline"
+     },
+     {
+      "name": "night-colors"
+     }
+    ]
+   },
+   "C:\\Projects\\logbook": {
+    "repository": true,
+    "current": "main",
+    "commit": "4f1c2aa",
+    "default": "main",
+    "branches": [
+     {
+      "name": "main"
+     },
+     {
+      "name": "pdf-last-line"
+     }
+    ]
+   },
+   "/home/me/buoys": {
+    "repository": true,
+    "current": "main",
+    "commit": "4f1c2aa",
+    "default": "main",
+    "branches": [
+     {
+      "name": "main"
+     },
+     {
+      "name": "radio"
+     }
+    ]
+   },
+   "/srv/harbour": {
+    "repository": true,
+    "current": "main",
+    "commit": "4f1c2aa",
+    "default": "main",
+    "branches": [
+     {
+      "name": "main"
+     }
+    ]
+   }
+  },
+  "commands": [
+   {
+    "name": "release-notes",
+    "description": "Writes the notes of a release from its commits"
+   },
+   {
+    "name": "svg-art",
+    "description": "Draws icons and logos in code"
+   },
+   {
+    "name": "blender",
+    "description": "Builds and renders 3D models"
+   },
+   {
+    "name": "deep-research",
+    "description": "Reads many sources and writes a report"
+   }
+  ],
+  "mentions": [
+   {
+    "kind": "file",
+    "name": "src/lib/TideChart.svelte",
+    "path": "src/lib/TideChart.svelte",
+    "token": "@src/lib/TideChart.svelte"
+   },
+   {
+    "kind": "file",
+    "name": "src/lib/Wind.svelte",
+    "path": "src/lib/Wind.svelte",
+    "token": "@src/lib/Wind.svelte"
+   },
+   {
+    "kind": "file",
+    "name": "src/lib/tide.ts",
+    "path": "src/lib/tide.ts",
+    "token": "@src/lib/tide.ts"
+   },
+   {
+    "kind": "file",
+    "name": "src/lib/stations.ts",
+    "path": "src/lib/stations.ts",
+    "token": "@src/lib/stations.ts"
+   },
+   {
+    "kind": "file",
+    "name": "src/routes/harbour/+page.svelte",
+    "path": "src/routes/harbour/+page.svelte",
+    "token": "@src/routes/harbour/+page.svelte"
+   },
+   {
+    "kind": "file",
+    "name": "tests/chart.test.ts",
+    "path": "tests/chart.test.ts",
+    "token": "@tests/chart.test.ts"
+   },
+   {
+    "kind": "file",
+    "name": "README.md",
+    "path": "README.md",
+    "token": "@README.md"
+   },
+   {
+    "kind": "file",
+    "name": "src/light.rs",
+    "path": "src/light.rs",
+    "token": "@src/light.rs"
+   },
+   {
+    "kind": "file",
+    "name": "src/offline.rs",
+    "path": "src/offline.rs",
+    "token": "@src/offline.rs"
+   },
+   {
+    "kind": "file",
+    "name": "assets/icon.svg",
+    "path": "assets/icon.svg",
+    "token": "@assets/icon.svg"
+   },
+   {
+    "kind": "file",
+    "name": "assets/lantern.glb",
+    "path": "assets/lantern.glb",
+    "token": "@assets/lantern.glb"
+   },
+   {
+    "kind": "file",
+    "name": "tests/offline.rs",
+    "path": "tests/offline.rs",
+    "token": "@tests/offline.rs"
+   },
+   {
+    "kind": "file",
+    "name": "Cargo.toml",
+    "path": "Cargo.toml",
+    "token": "@Cargo.toml"
+   },
+   {
+    "kind": "file",
+    "name": "export/pdf.ts",
+    "path": "export/pdf.ts",
+    "token": "@export/pdf.ts"
+   },
+   {
+    "kind": "file",
+    "name": "export/csv.ts",
+    "path": "export/csv.ts",
+    "token": "@export/csv.ts"
+   },
+   {
+    "kind": "file",
+    "name": "src/entry.ts",
+    "path": "src/entry.ts",
+    "token": "@src/entry.ts"
+   },
+   {
+    "kind": "file",
+    "name": "src/week.svelte",
+    "path": "src/week.svelte",
+    "token": "@src/week.svelte"
+   },
+   {
+    "kind": "file",
+    "name": "tests/export.test.ts",
+    "path": "tests/export.test.ts",
+    "token": "@tests/export.test.ts"
+   },
+   {
+    "kind": "file",
+    "name": "importer/read.rs",
+    "path": "importer/read.rs",
+    "token": "@importer/read.rs"
+   },
+   {
+    "kind": "file",
+    "name": "importer/radio.rs",
+    "path": "importer/radio.rs",
+    "token": "@importer/radio.rs"
+   },
+   {
+    "kind": "file",
+    "name": "data/readings.csv",
+    "path": "data/readings.csv",
+    "token": "@data/readings.csv"
+   },
+   {
+    "kind": "file",
+    "name": "tests/import.rs",
+    "path": "tests/import.rs",
+    "token": "@tests/import.rs"
+   },
+   {
+    "kind": "file",
+    "name": "nginx.conf",
+    "path": "nginx.conf",
+    "token": "@nginx.conf"
+   },
+   {
+    "kind": "file",
+    "name": "deploy/site.sh",
+    "path": "deploy/site.sh",
+    "token": "@deploy/site.sh"
+   },
+   {
+    "kind": "file",
+    "name": "site/index.html",
+    "path": "site/index.html",
+    "token": "@site/index.html"
+   },
+   {
+    "kind": "file",
+    "name": "deploy/keys.md",
+    "path": "deploy/keys.md",
+    "token": "@deploy/keys.md"
+   },
+   {
+    "kind": "file",
+    "name": "notes.md",
+    "path": "notes.md",
+    "token": "@notes.md"
+   }
+  ]
  },
  "answers": {
   "installed_fonts": [

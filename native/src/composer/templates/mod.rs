@@ -3,7 +3,7 @@
 mod dialog;
 pub mod fields;
 
-pub use dialog::open;
+pub use dialog::{fill, open};
 
 use crate::model::{
     HasModel,

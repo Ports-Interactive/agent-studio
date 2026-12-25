@@ -84,7 +84,10 @@ pub fn segments(path: &str) -> Vec<Segment> {
     }
     if let Some(letter) = drive(path) {
         let root = format!("{}:\\", letter.to_ascii_uppercase());
-        return from(root, &mut path[2..].split(is_separator), '\\');
+        let mut segments = from(root, &mut path[2..].split(is_separator), '\\');
+        // A drive is called by its letter, though its path ends as that of a root does.
+        segments[0].name.truncate(2);
+        return segments;
     }
     if path.starts_with('/') {
         return from("/".into(), &mut path.split('/'), '/');
@@ -121,16 +124,12 @@ pub fn described(entries: &[Entry]) -> String {
     let named = |count: usize, one: &str, more: &str| {
         format!("{count} {}", if count == 1 { one } else { more })
     };
-    let mut parts = vec![named(entries.len(), "folder", "folders")];
-    let repositories = count(|entry| entry.repository);
-    if repositories > 0 {
-        parts.push(named(repositories, "repository", "repositories"));
-    }
     let hidden = count(|entry| entry.hidden);
+    let mut parts = vec![named(entries.len() - hidden, "folder", "folders")];
     if hidden > 0 {
         parts.push(format!("{hidden} hidden"));
     }
-    parts.join(" · ")
+    parts.join(", ")
 }
 
 #[cfg(test)]

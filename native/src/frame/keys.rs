@@ -229,6 +229,14 @@ pub fn pressed(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool 
         own.map_or(does.first(), String::as_str) == told
     });
     let covered = cx.model().nav.read(cx).over().next().is_some();
+    // Alt with a digit chooses a project for a new chat.
+    let starts = *cx.model().nav.read(cx).place() == Place::NewChat && !covered;
+    if starts && does.is_none()
+        && let Some(at) = told.strip_prefix("Alt ").and_then(|key| key.parse::<usize>().ok())
+        && at > 0
+    {
+        return crate::chat::choose_place(at - 1, window, cx);
+    }
     match does {
         Some(Search) if !covered || crate::palette::is_open(cx) => {
             crate::palette::toggle(window, cx);

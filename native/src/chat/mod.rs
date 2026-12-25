@@ -32,6 +32,7 @@ mod readable;
 mod recall;
 mod reply;
 mod seen_end;
+mod start;
 mod started;
 mod stopped;
 mod structured;
@@ -39,12 +40,11 @@ mod switches;
 #[cfg(test)]
 mod tests;
 mod toolbar;
-mod welcome;
 
 #[cfg(test)]
 pub use find::held as search_held;
 pub use find::{Find, FindNext, FindPrevious, open as open_find};
-pub use folders::{FolderAsk, ask_for_folder};
+pub use folders::{FolderAsk, ask_for_folder, choose_place, computer_choice};
 pub use instructions::show as show_instructions;
 pub use list::{beside, follow};
 pub use message::collapsed;
@@ -212,11 +212,9 @@ pub fn forget_place(chat: &str, cx: &mut App) {
     recalls.update(cx, |recalls, _| recalls.forget_place(chat));
 }
 
-/// Opens the toolbar's Agent picker, where another account takes the chat's next message.
+/// Opens the menu of who answers, where another account takes the chat's next message.
 pub fn pick_account(cx: &mut App) {
-    if let Some(page) = page::shown(cx) {
-        page.update(cx, |page, cx| page.pick_account(cx));
-    }
+    crate::composer::pick_account(cx);
 }
 
 /// Opens Connections, at the account of `connection` where one is named.

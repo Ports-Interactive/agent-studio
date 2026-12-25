@@ -6,7 +6,6 @@ use super::{
 };
 use crate::{
     chat::{ChatPage, folders},
-    composer,
     look::{HasLook, Tokens},
     model::{HasModel, Location, accounts::UsageKey, names},
     ui::{
@@ -256,8 +255,6 @@ impl ChatPage {
             .hint(hint)
             .at_most(widest)
             .opens_as_asked(&self.pickers.agent)
-            // The accounts stay as they are under the pointer, whatever their usage does.
-            .on_toggle(|open, _, cx| composer::picks_agent(open, cx))
             .disabled(
                 read_only
                     || self.pickers.choosing.is_some()

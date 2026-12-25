@@ -2,8 +2,8 @@
 //! and switching or removing them. The computer that has the folder does the work, in the core's
 //! worktrees.rs, here or through the relay.
 //!
-//! The composer calls `tool` for its row, `notice` for its line while something is prepared, and
-//! `prepare` before a new chat's first message goes. The lists call `removable` and `ask_to_remove`
+//! The message box calls `starts` for what stands under it, `branches` for their menu, `preparing` for
+//! its line while something is prepared, and `prepare` before a new chat's first message goes. The lists call `removable` and `ask_to_remove`
 //! for a chat's menu, and `held_by` and `deleting` as one is deleted.
 mod paths;
 mod removal;
@@ -17,15 +17,11 @@ mod tool;
 pub(crate) use paths::path_in;
 pub use repository::{Held, moved_mentions};
 pub use starts::{Prepared, Preparing};
+pub use tool::{apart, branches, choose_apart, has_branches, look_again, starts};
 
 use crate::look::HasLook;
-use gpui_kit::{AnyElement, App, Hsla, IntoElement, SharedString, Styled, Task, Window, svg};
+use gpui_kit::{App, Hsla, IntoElement, SharedString, Styled, Task, svg};
 use starts::Starts;
-
-/// The composer's last tool: where a new chat starts, or the worktree the chat works in.
-pub fn tool(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    tool::tool(window, cx)
-}
 
 /// Prepares where the chat the window shows starts, as its composer shows, before the first message
 /// `text` goes: its worktree is made, or its folder put on the branch chosen. Answers where it then
@@ -43,11 +39,6 @@ pub fn prepare(text: &str, cx: &mut App) -> Task<Result<Option<Prepared>, String
 /// tools, folder and send button wait.
 pub fn preparing(cx: &App) -> Option<Preparing> {
     Starts::preparing(cx)
-}
-
-/// `preparing` as the composer's line says it, with Cancel where the user can turn back.
-pub fn notice(_: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    tool::notice(cx)
 }
 
 /// Turns back from what is being prepared for the new chat the window shows, as its Cancel does.

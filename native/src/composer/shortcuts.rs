@@ -2,9 +2,12 @@
 //! src/routes/+page.svelte).
 use super::{commands, drafts::saved::Key, send::tell, view::Composer};
 use crate::{
-    chat, context, history,
+    chat, context,
+    frame::{self, At},
+    history,
+    look::arranged::Tab,
     model::{HasModel, Place, Start, next::PERSISTENT},
-    reservations, sidebar, usage,
+    reservations, sidebar,
 };
 use gpui_kit::{Context, Window};
 
@@ -17,18 +20,20 @@ impl Composer {
         };
         let chat = self.standing.as_ref().and_then(|it| it.chat.clone());
         match name {
-            "model" => self.opens.model.set(true),
-            "reasoning" => self.opens.reasoning.set(true),
-            "instructions" => chat::show_instructions(window, cx),
-            "persistent" => self.command_persistent(cx),
-            "context" => context::open(cx),
-            "time" => {
-                if let Some(chat) = chat {
-                    usage::time_report(&chat, None, cx);
-                }
+            "model" | "reasoning" => self.open_engine(window, cx),
+            "plan" => {
+                let plans = self.standing.as_ref().is_some_and(|it| it.settings.plans());
+                self.plan(!plans, cx);
             }
-            "usage" => usage::expand(cx),
-            "costs" => go(Place::Usage, cx),
+            // A new chat has no panel beside it yet.
+            "instructions" if chat.is_none() => chat::show_instructions(window, cx),
+            "instructions" => frame::show_in_panel(Tab::Details, None, cx),
+            "persistent" => self.command_persistent(cx),
+            "context" if chat.is_none() => context::open(cx),
+            "context" => frame::show_in_panel(Tab::Work, Some(At::new("context")), cx),
+            "time" => frame::show_in_panel(Tab::Work, Some(At::new("time")), cx),
+            "usage" => frame::go_usage("limits", cx),
+            "costs" => frame::go_usage("costs", cx),
             "connections" => go(Place::Connections, cx),
             "settings" => go(Place::Settings, cx),
             "screens" => sidebar::show_screens(cx),

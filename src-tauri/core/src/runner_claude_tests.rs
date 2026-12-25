@@ -1719,6 +1719,66 @@ async fn stop_while_waiting_stops_only_declared_work_and_keeps_the_process() {
 }
 
 #[tokio::test]
+async fn one_task_is_ended_alone_while_its_reply_goes_on() {
+    let root = tempfile::tempdir().unwrap();
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let request = request(
+        root.path(),
+        &conversation,
+        serde_json::json!([{"role":"user","text":"Await stop"}]),
+    );
+    let session = request.native_session.as_ref().unwrap().id().to_string();
+    let mut process = fixture(root.path(), &session, false, false);
+    let watch = crate::background_work::Watch::new(&conversation, Box::new(|_| {}));
+    let started = serde_json::json!({"type":"system","subtype":"task_started","task_id":"server","tool_use_id":"serve","task_type":"local_bash"});
+    watch.observe(&started.to_string());
+    process.background = Some(watch.clone());
+    let ended = |root: &std::path::Path| -> Vec<serde_json::Value> {
+        let sent = settings_input(root).into_iter();
+        sent.filter(|v| v["request"]["subtype"] == "stop_task")
+            .map(|v| v["request"]["task_id"].clone())
+            .collect()
+    };
+    let (cancel, folder) = (CancellationToken::new(), root.path().to_owned());
+    let stop = cancel.clone();
+    let channel = EventSink::new(move |event| {
+        if matches!(&event, RunEvent::Activity { text } if text == "Waiting for background work to finish")
+        {
+            let (watch, stop, folder) = (watch.clone(), stop.clone(), folder.clone());
+            tokio::spawn(async move {
+                // The reply's process is not parked, so that only the reply can write to it.
+                let pool = crate::pool::Pool::default();
+                let ends = watch.end("claude:serve", &pool);
+                let _ = tokio::time::timeout(Duration::from_secs(1), ends).await;
+                assert_eq!(ended(&folder), ["server"]);
+                stop.cancel();
+            });
+        }
+        Ok(())
+    });
+    let mut questions = Questions::default()
+        .open(&request.run_id, None, channel.clone())
+        .unwrap();
+    let result = tokio::time::timeout(
+        Duration::from_secs(30),
+        stream_turn(
+            &mut process,
+            &request,
+            Some(&channel),
+            cancel,
+            Some(&mut questions),
+            false,
+        ),
+    )
+    .await
+    .expect("the task was asked to end, and the reply went on until it was stopped");
+    assert_eq!(result.unwrap().0, "cancelled");
+    assert!(process.alive() && process.healthy);
+    assert_eq!(ended(root.path()), ["server", "tests"]);
+    process.kill().await;
+}
+
+#[tokio::test]
 async fn a_steer_while_the_reply_waits_follows_the_answer_it_was_sent_after() {
     let root = tempfile::tempdir().unwrap();
     let conversation = uuid::Uuid::new_v4().to_string();

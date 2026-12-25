@@ -25,6 +25,7 @@ pub(super) const CALLS: &[Entry] = entries![
     Acts share_claude_files,
     Reads get_installation,
     Reads discover_wsl,
+    Acts set_wsl_running,
     Reads inspect_environment_clis,
 ];
 
@@ -204,6 +205,14 @@ async fn get_installation(app: App, _call: Call) -> Result<Answer, String> {
 
 async fn discover_wsl(app: App, _call: Call) -> Result<Answer, String> {
     json(wsl::discover(&profiles::installation(&app)?.id).await)
+}
+
+/// Starts the WSL distribution an environment is, or ends all that runs in it.
+async fn set_wsl_running(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, environment_id: String, running: bool);
+    let distribution = folders::environment_distribution(&app, &environment_id)?;
+    let distribution = distribution.ok_or("This computer is no WSL distribution.")?;
+    json(wsl::set_running(&distribution, running).await)
 }
 
 async fn inspect_environment_clis(app: App, call: Call) -> Result<Answer, String> {

@@ -664,7 +664,7 @@ pub async fn manage(
 
 #[cfg(test)]
 mod tests {
-    use super::{super::git, *};
+    use super::*;
 
     #[test]
     fn a_remote_names_its_repository_however_it_is_written() {

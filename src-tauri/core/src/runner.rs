@@ -1453,6 +1453,7 @@ async fn take_turn(
     let mut diagnostics = String::new();
     // The mode the CLI last reported: an approved plan decision changes it during a reply.
     let mut planning = request.agent.plan_mode;
+    let watch = process.background.clone();
     loop {
         let only_waits = handed.is_none()
             && (waiting.is_some() || questions.as_ref().is_some_and(|q| q.workflow.waits()));
@@ -1569,6 +1570,13 @@ async fn take_turn(
                     if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } }
                 }
                 if stdin_open && process.stdin.write_all(format!("{answer}\n").as_bytes()).await.is_err() {
+                    process.healthy = false;
+                    break Err(send_failed.into());
+                }
+            },
+            // One task of it the user ends alone, while the reply goes on (`background_work::stop`).
+            line = async { match &watch { Some(watch) => watch.asked().await, None => std::future::pending().await } }, if persistent && prompt_sent && stdin_open && !interrupting => {
+                if process.stdin.write_all(format!("{line}\n").as_bytes()).await.is_err() {
                     process.healthy = false;
                     break Err(send_failed.into());
                 }

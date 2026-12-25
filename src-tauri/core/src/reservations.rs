@@ -4147,6 +4147,50 @@ impl Broker {
             .map(|history| history.with_file_name(GRANTS))
     }
 
+    /// Keeps a slot, or room, for the work in line at `id` (`SlotView`) at once, as its user asks: it
+    /// starts beside whatever runs now, however little memory that leaves. What a measurement holds
+    /// waits on, as it would spoil that.
+    pub fn run_now(&self, id: &str) -> Result<(), String> {
+        let reading = self.read();
+        let members = reading.as_ref().map(|_| self.jobs.members());
+        let owners = reading
+            .as_ref()
+            .zip(members.as_ref())
+            .map(|(r, m)| machine::Owners::new(r, m, std::process::id()));
+        let snapshot = {
+            let mut state = self.lock();
+            let state = &mut *state;
+            let at = state
+                .slots
+                .iter()
+                .position(|w| format!("slot-{}", w.id) == id)
+                .ok_or("It no longer waits.")?;
+            let first = state.queue.first();
+            let wait = &state.slots[at];
+            if first.is_some_and(|r| r.holds(&wait.conversation, wait.renders)) {
+                return Err("The computer is reserved for a measurement now.".into());
+            }
+            if wait.granted.is_some() {
+                return Ok(());
+            }
+            let now = Instant::now();
+            let available = available(state, reading.as_ref(), owners.as_ref());
+            let wait = &mut state.slots[at];
+            wait.bytes = match wait.sized {
+                true => wait.need,
+                false => builds::grant(wait.weight, available, wait.need),
+            };
+            wait.granted = Some(now);
+            if wait.weight == builds::Weight::Build && !wait.sized {
+                state.last_build = Some(now);
+            }
+            self.view(state)
+        };
+        self.flush();
+        self.publish(snapshot);
+        Ok(())
+    }
+
     /// Keeps a slot for the first builds in line that fit beside what runs now, one at a time
     /// beside other builds unless the build's kind was measured (`builds::admits_sized`), and room
     /// for the runs and builds of a few files waiting that fit, on the memory `available` once

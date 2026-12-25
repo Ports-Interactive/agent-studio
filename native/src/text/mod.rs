@@ -68,6 +68,11 @@ use std::rc::Rc;
 use style::Sheet;
 use unit::Unit;
 
+/// Whether text of `window` is being chosen with the pointer.
+pub fn is_choosing(window: &Window, cx: &mut App) -> bool {
+    chosen::of(window, cx).drags
+}
+
 /// Has windows opened from now on choose text, and what draws it ready: labels take the letters their
 /// font lacks from where an answer takes them, whose signs stay text where Windows would draw emoji.
 pub fn init(cx: &mut App) {

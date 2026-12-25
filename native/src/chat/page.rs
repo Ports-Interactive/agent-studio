@@ -13,8 +13,9 @@ use super::{
 use crate::{
     comparisons,
     composer::{self, Composer},
-    customize, frame,
-    kit::{El, el, icon, standing},
+    customize,
+    frame::{self, Fit},
+    kit::{El, el, icon, keeps, standing},
     model::{Chat, HasModel, Place, Told, replies::Sends},
     sidebar,
     ui::draws,
@@ -325,11 +326,27 @@ impl Render for ChatPage {
                 None => start::start(&self.composer, &self.welcome, window, cx),
             };
         };
-        let head = self.card.is_none().then_some(&chat).and_then(|chat| {
-            let id = chat.read(cx).id.clone();
-            let row = cx.model().workspace.read(cx).row(&id)?.clone();
-            let naming = head::naming(&mut self.naming, &row, window, cx);
-            Some(head::head(&row, naming, window, cx))
+        let id = chat.read(cx).id.clone();
+        let listed = cx.model().workspace.read(cx).row(&id).is_some();
+        let head = (self.card.is_none() && listed).then(|| {
+            // What it is drawn from beside what it reads.
+            let fit = Fit::of(window);
+            let of = (
+                id.clone(),
+                (fit.phone(), fit.slim()),
+                frame::tabbed(window, cx),
+                window.is_maximized(),
+            );
+            let draw = move |page: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                let row = cx.model().workspace.read(cx).row(&id).cloned();
+                let head = row.map(|row| {
+                    let naming = head::naming(&mut page.naming, &row, window, cx);
+                    head::head(&row, naming, window, cx)
+                });
+                head.unwrap_or_else(|| el("header.head")).into_any_element()
+            };
+            let wide = px(frame::page_wide(window, cx));
+            keeps("chat/head", "chat/head", wide, of, draw, window, cx)
         });
         let messages = self.listed(cx).cloned();
         let list = match &messages {

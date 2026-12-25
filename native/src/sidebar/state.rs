@@ -121,6 +121,11 @@ pub fn lists(cx: &mut App) -> Entity<Lists> {
     lists
 }
 
+/// What the lists hold, for what is drawn now.
+pub(super) fn board(cx: &mut App) -> Rc<RefCell<Board>> {
+    lists(cx).update(cx, |lists, cx| lists.drawn(cx))
+}
+
 /// Has the board looked at anew once `of` changes.
 fn looks_with<T: 'static>(of: &Entity<T>, cx: &mut Context<Lists>) {
     cx.observe(of, |lists, _, _| lists.look_again()).detach();
@@ -136,7 +141,7 @@ pub fn folder_key(section: &str, folder: &str) -> SharedString {
 }
 
 impl Lists {
-    /// What the lists hold now.
+    /// What the lists hold now, whatever changed a moment ago: for what is done, not for what is drawn.
     pub fn board(&mut self, cx: &App) -> Rc<RefCell<Board>> {
         self.board.borrow_mut().look(&self.search, cx);
         self.board.clone()

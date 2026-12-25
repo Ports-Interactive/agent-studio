@@ -86,6 +86,24 @@ fn sliding_but_for(
     })
 }
 
+/// As `kept`, for a part of the view that is drawn now, which `draw` draws: not drawn again as that view alone
+/// changes, of which `of` tells what the part shows.
+pub fn keeps<V: 'static>(
+    name: &'static str,
+    id: impl Into<ElementId>,
+    width: Pixels,
+    of: impl Hash,
+    draw: impl Fn(&mut V, &mut Window, &mut Context<V>) -> AnyElement + 'static,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> Child {
+    let view = cx.entity();
+    let draw =
+        move |window: &mut Window, cx: &mut App| view.update(cx, |view, cx| draw(view, window, cx));
+    let own = [cx.entity_id()];
+    kept_but_for(name, id, width, (ui::made_of(of), &own), draw, window, cx)
+}
+
 /// As `sliding`, for a part of the view that is drawn now, which `draw` draws.
 pub fn slides<V: 'static>(
     name: &'static str,

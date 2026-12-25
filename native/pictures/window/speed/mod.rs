@@ -720,7 +720,7 @@ impl Real {
     async fn drags_sidebar(&self, part: &str, cx: &mut AsyncApp) -> Result<Value> {
         self.shows(&self.long, cx).await?;
         self.settles(cx).await;
-        let from = self.stage.middle("sidebar-resizer", cx).await?;
+        let from = self.stage.middle("grip/sidebar", cx).await?;
         let to = [from[0] + 120., from[1]];
         self.stage.point_at(from, cx).await;
         let watching = Watching::begin(&self.stage, true, cx)?;

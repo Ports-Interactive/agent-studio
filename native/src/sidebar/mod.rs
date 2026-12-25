@@ -42,7 +42,8 @@ pub use actions::{
 };
 pub use deletion::{ask_to_delete, delete_chats};
 pub use lights::{
-    Light, active_chats, State as LightState, next_that_needs, of as light_of, of_flow as flow_light_of, says, step,
+    Light, State as LightState, active_chats, next_that_needs, of as light_of,
+    of_flow as flow_light_of, says, step,
 };
 pub use lines::Standing;
 pub use menus::of_chat as chat_menu;
@@ -55,7 +56,7 @@ pub use watch::look_again;
 use crate::{
     composer, customize,
     frame::{self, Fit, RAIL},
-    kit::{El, el, ib, kept, scrolled, standing},
+    kit::{Child, El, el, ib, kept, scrolled, standing},
     look::{HasLook, arranged::SideKind},
     model::HasModel,
     ui::{Drags as _, draws},
@@ -63,7 +64,7 @@ use crate::{
 use flights::Flights;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Global, InteractiveElement as _,
-    IntoElement, Render, SharedString, StyleRefinement, Styled as _, Window, px,
+    IntoElement, Pixels, Render, SharedString, StyleRefinement, Styled as _, Window, px,
 };
 use list::List;
 use state::{Scope, lists};
@@ -77,9 +78,16 @@ pub fn show_list(list: crate::look::arranged::List, cx: &mut App) {
 
 /// The icons models chose for folders.
 pub fn folder_icons(cx: &mut App) -> crate::model::folder_icons::FolderIcons {
-    let board = lists(cx).update(cx, |lists, cx| lists.board(cx));
+    let board = state::board(cx);
     let board = board.borrow();
     board.icons.clone()
+}
+
+/// How many chats the agent of `chat` started.
+pub fn started(chat: &str, cx: &mut App) -> usize {
+    // Whoever shows it hears of another.
+    let _ = cx.model().workspace.read(cx);
+    state::board(cx).borrow().starters.count(chat)
 }
 
 /// Moves the open chat `id` to History, as its toolbar's button does, and answers whether it moved
@@ -250,6 +258,20 @@ impl Sidebar {
     }
 }
 
+/// What stands atop the list, `wide` wide: drawn again as something it reads changes, and with each minute,
+/// since lights tell how much of a wait is left.
+fn atop(
+    name: &'static str,
+    wide: Pixels,
+    draw: impl Fn(&mut App) -> El + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Child {
+    let minute = cx.now() / 60_000;
+    let draw = move |_: &mut Window, cx: &mut App| draw(cx).into_any_element();
+    kept(name, name, wide, minute, draw, window, cx)
+}
+
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         draws("sidebar");
@@ -272,14 +294,20 @@ impl Render for Sidebar {
             window,
             cx,
         );
+        let tab = self.tab.clone();
+        let top = atop("sidebar/top", inner, |cx| top::top(cx), window, cx);
+        let lights = own.side.lights;
+        let lights = lights.then(|| atop("sidebar/lights", inner, top::fleet, window, cx));
+        let tabs = move |cx: &mut App| top::row_of_lists(&tab, cx);
+        let tabs = atop("sidebar/lists", inner, tabs, window, cx);
         // Drawn again only as what is in it changes, not with what is around it.
         let fills = StyleRefinement::default().w_full().flex_1().min_h(px(0.));
         let list = self.list.clone().cached_while(fills, standing(cx));
         self.lies(customize::part(el("aside.side"), "sidebar", 0, true))
             .class_if(own.side.kind == SideKind::Hidden && !phone, "drawer")
-            .child(top::top(cx))
-            .children(own.side.lights.then(|| top::fleet(cx)))
-            .child(top::row_of_lists(&self.tab, cx))
+            .child(top)
+            .children(lights)
+            .child(tabs)
             .put(list)
             .children(foot::update(window, cx))
             .child(foot)

@@ -70,6 +70,12 @@ impl Column {
         &self.groups[at.message].rows[at.row].piece
     }
 
+    /// How high a row is, once it was laid out.
+    pub fn height(&self, at: At) -> Option<f64> {
+        let row = &self.groups[at.message].rows[at.row];
+        row.known.then_some(row.height)
+    }
+
     /// The row below the one numbered `after`, or the first of all, and none past the last. Or the
     /// message whose rows have to be made before that is known.
     pub fn next_row(&self, after: Option<u64>) -> Result<Option<At>, usize> {

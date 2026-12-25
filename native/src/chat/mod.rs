@@ -28,7 +28,6 @@ pub mod parts;
 pub(crate) mod recall;
 mod seen_end;
 mod start;
-mod started;
 pub mod story;
 mod strip;
 mod structured;
@@ -102,6 +101,8 @@ pub struct Piece {
     says: Option<Says>,
     /// The message whose pointed reader sees more of it (`shows_more`).
     points: Option<SharedString>,
+    /// It is moved as it was drawn while the chat scrolls (`slides`).
+    slides: bool,
 }
 
 /// The message the pointer rests on, of the chat the window shows.
@@ -141,7 +142,15 @@ impl Piece {
             margins: [0.; 2],
             says: None,
             points: None,
+            slides: false,
         }
+    }
+
+    /// Has it moved as it was drawn while the chat scrolls, and drawn anew once that comes to rest: nothing in
+    /// it goes by where it lies meanwhile, as a page does that begins once it is on screen.
+    pub fn slides(mut self) -> Self {
+        self.slides = true;
+        self
     }
 
     /// It shows more while the pointer rests on the message `id`, whichever of its pieces that is on.

@@ -14,7 +14,7 @@ use super::{
 use crate::{
     chat,
     client::Host,
-    format, frame,
+    format,
     kit::{El, el, go, ib, many, print, scrolled, sideways, soft, time},
     model::{
         Chat, HasModel, Provider, Status, folder_name,
@@ -233,11 +233,8 @@ impl Grid {
         comparison.isolation == "worktree" && comparison.removed.is_none() && made_here
     }
 
-    /// Its name, and what can be done with it as a whole.
-    fn head(&self, comparison: &Comparison, window: &Window, cx: &mut Context<Self>) -> El {
-        let lead = list::lead(comparison);
-        let title = lead.and_then(|lead| cx.model().workspace.read(cx).row(lead));
-        let title = title.map(|row| row.title.clone()).unwrap_or_default();
+    /// What can be done with it as a whole, which stands in its head.
+    pub fn acts(comparison: &Comparison, cx: &App) -> Vec<El> {
         let applied = comparison.applied.is_some().then(|| {
             el("small").key("applied").child("Applied")
         });
@@ -247,8 +244,7 @@ impl Grid {
                 .key("remove-worktrees")
                 .press(move |_, _, cx| dialog::open(Doing::Remove, &whole, cx))
         });
-        let acts = applied.into_iter().chain(removes).collect();
-        frame::page_head(title, Some("columns-3"), acts, window, cx)
+        applied.into_iter().chain(removes).collect()
     }
 
     /// The task every run was sent, once.
@@ -403,7 +399,7 @@ impl Grid {
 
 impl Render for Grid {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let whole = el("div.view").key("comparison").role("region").says("Comparison");
+        let whole = el("div.compare").key("comparison").role("region").says("Comparison");
         // It may be deleted while it shows, just before the window goes elsewhere.
         let Some(comparison) = self.comparison(cx) else {
             return whole;
@@ -418,8 +414,6 @@ impl Render for Grid {
         let task = self.task(lead.as_ref(), cx);
         let columns = el("div.compare-cols").key("comparison-runs").children(drawn);
         let columns = sideways("comparison-scroll", columns, window, cx);
-        whole
-            .child(self.head(&comparison, window, cx))
-            .child(el("div.compare").child(task).child(columns))
+        whole.child(task).child(columns)
     }
 }

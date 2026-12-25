@@ -101,7 +101,7 @@ impl Composer {
         if action.shift || self.field.read(cx).is_composing() {
             return;
         }
-        if !action.secondary && self.completes(window, cx) {
+        if !action.secondary && self.completes(window, cx) || self.answers_chosen(cx) {
             return cx.stop_propagation();
         }
         let sends = look::acts(cx).enter == Enters::Send;
@@ -115,8 +115,13 @@ impl Composer {
         self.submit(other, window, cx);
     }
 
-    /// The key that steers, where its user gave that another one than Enter's.
+    /// The key that steers, where its user gave that another one than Enter's, and the digits that
+    /// answer.
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let held = event.keystroke.modifiers.modified();
+        if !held && self.presses_option(&event.keystroke.key, window, cx) {
+            return cx.stop_propagation();
+        }
         if event.keystroke.key != "enter" && keys::is(Does::Steer, &event.keystroke, cx) {
             cx.stop_propagation();
             self.submit(true, window, cx);
@@ -224,18 +229,21 @@ impl Composer {
     }
 
     /// What the empty box says.
-    fn placeholder(&self, cx: &App) -> &'static str {
+    pub(super) fn placeholder(&self, cx: &App) -> &'static str {
         let Some(standing) = &self.standing else {
             return "Message";
         };
         let chat = standing.chat.as_ref();
         let row = chat.and_then(|chat| cx.model().workspace.read(cx).row(chat));
+        let blocked = self.blocked(cx).map(|waiting| waiting.is_plan());
         match () {
             () if chat.is_none() => match &standing.flow {
                 Some(flow) if flow.id.is_some() => "What should change?",
                 Some(flow) if flow.mission => "What is the goal?",
                 _ => "What should it do?",
             },
+            () if blocked == Some(true) => "What should change?",
+            () if blocked == Some(false) => "Answer, or write something else",
             () if standing.running.as_ref().is_some_and(|running| !running.waits) => {
                 self.goes_where(cx)
             }

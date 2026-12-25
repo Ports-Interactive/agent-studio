@@ -22,7 +22,6 @@ mod text;
 mod usage;
 pub mod viewers;
 pub mod web;
-mod work;
 mod workflows;
 
 use crate::shot::Shot;
@@ -239,31 +238,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
         "attached" => {
             let state = viewers::State::new(name, cx);
             Box::new(move |_, cx| viewers::draw_attached(&state, cx))
-        }
-        "work-footer" | "work-working" | "work-compactions" => {
-            let replies: &[&str] = match name {
-                "work-footer" => &["older", "finished"],
-                "work-working" => &["working"],
-                _ => &["compacted", "compacting", "idled", "uncompacted"],
-            };
-            let top = if name == "work-compactions" {
-                20.
-            } else {
-                20.2
-            };
-            work::open(replies, cx);
-            Box::new(move |window, cx| work::draw_footers(replies, top, window, cx))
-        }
-        "work-live" | "work-outcomes" | "work-history" | "work-ends" | "work-results" => {
-            let replies: &[&str] = match name {
-                "work-live" => &["live"],
-                "work-outcomes" => &["outcomes"],
-                "work-history" => &["ended"],
-                "work-ends" => &["stopped", "failed", "limited"],
-                _ => &["results"],
-            };
-            work::open(replies, cx);
-            Box::new(move |window, cx| work::draw(replies, window, cx))
         }
         "reservation-holds" => reservations::cards("holds", 2, [740., 310.], cx),
         "reservation-actives" => reservations::cards("underWay", 3, [420., 390.], cx),

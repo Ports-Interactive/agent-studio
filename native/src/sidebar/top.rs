@@ -167,6 +167,7 @@ pub(super) fn row_of_lists(cx: &mut App) -> El {
             })
     });
     el("div.lists")
+        .key("lists")
         .role("tablist")
         .says("Lists")
         .attr("data-part", "lists")

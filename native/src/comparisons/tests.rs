@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     chat::ChatPage,
     model::{ChatSettings, Model, Start, Status, staged::Staged},
-    testing::{click, keys, place, reads, settle, stage},
+    testing::{click, keys, place, settle, stage},
 };
 use gpui_kit::{
     Bounds, Entity, IntoElement as _, Modifiers, ParentElement as _, Pixels, ScrollDelta,
@@ -279,14 +279,14 @@ fn the_same_task_runs_twice_side_by_side_in_worktrees_of_their_own(cx: &mut Test
     app.cx.update(|_, cx| {
         assert_eq!(on_screen_with(&first, cx), runs[..1]);
     });
-    app.click("of-comparison/open");
+    app.click("of-comparison");
     assert!(!app.shows("of-comparison") && app.shows("run-0-header"));
     app.click("run-1/open");
     assert_eq!(app.shown(), Place::Chat(second.clone()));
     assert!(app.shows("of-comparison") && !app.shows("run-0-header"));
 
     // Its worktrees are removed once the CLIs in them were let go of.
-    app.click("of-comparison/open");
+    app.click("of-comparison");
     app.click("remove-worktrees");
     app.click("confirm");
     assert_eq!(app.staged.asked("release_conversation").len(), 2);
@@ -527,21 +527,6 @@ fn a_run_is_named_over_its_messages_however_far_they_are_scrolled(cx: &mut TestA
     assert_eq!(aside.top(), heading.top());
     assert!(aside.left() < heading.left() - px(100.));
     assert_eq!(of("run-2-header", &mut app).top(), heading.top());
-}
-
-#[gpui_kit::test]
-fn what_a_chat_took_in_all_is_told_where_it_shows_alone(cx: &mut TestAppContext) {
-    let chats = vec![old("a", 1, "complete"), old("b", 1, "complete")];
-    let mut app = open(STUDIO, chats, cx);
-    shows(&mut app, &["a", "b"]);
-    let tells = |app: &mut Opened| {
-        let read = reads(app.cx);
-        ["Time not recorded", "Total time not recorded"]
-            .map(|says| read.iter().any(|line| line.contains(says)))
-    };
-    assert_eq!(tells(&mut app), [true, false]);
-    app.click("run-0/open");
-    assert_eq!(tells(&mut app), [true, true]);
 }
 
 #[gpui_kit::test]

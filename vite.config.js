@@ -93,8 +93,16 @@ export default defineConfig(() => ({
         }
       : undefined,
     watch: {
-      // 3. tell Vite to ignore watching `src-tauri`
-      ignored: ['**/src-tauri/**', '**/artifacts/**', '**/test-results/**', '**/.relay-data/**'],
+      // 3. tell Vite to ignore watching `src-tauri`, and what builds and tests write. Node on
+      // Windows reads a watched folder that was deleted without end, and `npm run build` deletes
+      // `build`: until 2026-12-25 a page server left running beside one kept a core busy.
+      ignored: [
+        '**/src-tauri/**',
+        '**/build/**',
+        '**/artifacts/**',
+        '**/test-results/**',
+        '**/.relay-data/**',
+      ],
     },
     fs: {
       deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.relay-data/**', '**/artifacts/**'],

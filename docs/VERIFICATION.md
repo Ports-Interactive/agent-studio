@@ -1,5 +1,16 @@
 # Verification — 2026-09-08
 
+## A page server that a build left working for nobody — 2026-12-25
+
+The user asked why one chat had held all the others up: "the chat "Unexepcted Images Appearing Before Chat Ends" stuck all other chats due to a background work (from what I understood), can you investigate that as well?" Its agent had left two page servers running, and two measurements waited for them, 22 and 18 minutes, with nine and eleven chats behind. Of the causes, this one is in the page's own set-up. The others are in what a hand-over and a wait tell and do, and are mended on 2.0 alone, as the user chose.
+
+- Cause: Node on Windows (24.19.0, libuv 1.52.1) reads a watched folder that was deleted without end: `fs.watch` on one fired 120,000 events a second and took 0.79 of a core until it was closed. `npm run build` deletes `build`, which the page server watched, so a server that nobody used never went idle again.
+- Change: `build` is among what the page server leaves unwatched (`vite.config.js`).
+- Measured, a page server that nobody used beside a real build of its page: at most 0.01 of a core before, and 1.02 after the build, 1.15 after a second and 0.81 later, until it ended. With the change, 0.00 after a build and later.
+- Test: `src/lib/page-server.test.ts` starts a Vite server that watches as the page server does, and looks at what it watches. Without the change it names `build`.
+- Checks, all of them, as for any change to how the page is built: `npm run check`; 1,751 unit tests; the build; all 860 browser tests in Edge and WebKit, of which four ran out of time beside other chats' builds and passed on a server that had served its page before; `cargo fmt --check`, Clippy with warnings denied and 1,332 Rust tests.
+- Not exercised: the page servers of other projects on this computer, which watch whatever their own set-up has them watch.
+
 ## What an agent sends on the way stands where it sent it — 2026-12-24
 
 The user wrote, with a picture of a reply of three hours that had two comparisons at its end, below the card of what it waited for: "I noticed some images showing at the bottom even thought the chat didn't finished yet, sometimes I even feel they send some of these by mistake because some of them are grouped at the end with no text there (but it's just a suspicion)".

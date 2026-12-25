@@ -8,8 +8,8 @@ use crate::{
 };
 use gpui_kit::{
     App, AppContext as _, Bounds, Context, Entity, Global, InteractiveElement as _, IntoElement,
-    MouseButton, MouseMoveEvent, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _,
-    Styled as _, Window, div, px,
+    MouseButton, MouseMoveEvent, ParentElement as _, Pixels, Render,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 /// The part that is framed in the window.
@@ -119,8 +119,13 @@ impl Over {
             at.size.width.as_f32(),
             at.size.height.as_f32(),
         );
-        let own = el("div.framed").key("framed").class_if(at.size.height < px(130.), side);
-        Some(own.style(place).child(el("span").child(choices::part(id).name)))
+        let own = el("div.framed")
+            .key("framed")
+            .class_if(at.size.height < px(130.), side);
+        Some(
+            own.style(place)
+                .child(el("span").child(choices::part(id).name)),
+        )
     }
 
     /// The button that is dragged, at the pointer.
@@ -134,7 +139,9 @@ impl Over {
                 window.defer(cx, |_, cx| bars::drop_it(cx));
             },
         );
-        let veil = own.moved.then(|| div().id("dragging").absolute().inset_0().occlude());
+        let veil = own
+            .moved
+            .then(|| div().id("dragging").absolute().inset_0().occlude());
         let ghost = own.moved.then(|| {
             let (name, glyph) = bars::called(&own.piece);
             let leaves = own.to.is_none() && own.from.is_some();
@@ -147,7 +154,12 @@ impl Over {
                 .child(icon(glyph, 16.))
                 .child(name)
         });
-        let whole = div().absolute().inset_0().child(hears).children(veil).children(ghost);
+        let whole = div()
+            .absolute()
+            .inset_0()
+            .child(hears)
+            .children(veil)
+            .children(ghost);
         Some(Child::Any(whole.into_any_element()))
     }
 }

@@ -15,7 +15,12 @@ use gpui_kit::{App, SharedString, Window};
 type Column = Option<Slot>;
 
 fn columns(settings: &ChatSettings, shares: &[Vec<Share>], keeps: bool) -> Vec<Column> {
-    let reports = |slot: Slot| shares.iter().flatten().any(|share| share.slot == Some(slot));
+    let reports = |slot: Slot| {
+        shares
+            .iter()
+            .flatten()
+            .any(|share| share.slot == Some(slot))
+    };
     // Two columns for every agent of a new chat, so that nothing moves from one to the next.
     match settings.provider {
         crate::model::Provider::Claude => vec![Some(Slot::Weekly), Some(Slot::FableWeekly)],
@@ -31,7 +36,9 @@ fn cell(column: Column, shares: &[Share]) -> El {
         return el("span");
     };
     // An account whose five hours are used up is out too, whatever is left of its week.
-    let short = shares.iter().find(|own| own.slot == Some(Slot::FiveHour) && own.is_full());
+    let short = shares
+        .iter()
+        .find(|own| own.slot == Some(Slot::FiveHour) && own.is_full());
     let own = shares.iter().find(|own| own.slot == Some(slot));
     let own = short.filter(|_| slot == Slot::Weekly).or(own);
     let Some(share) = own else {
@@ -64,7 +71,10 @@ fn row(
             cells.push(el("span.none").child("Sign in").into());
             cells
         }
-        false => columns.iter().map(|column| cell(*column, shares).into()).collect(),
+        false => columns
+            .iter()
+            .map(|column| cell(*column, shares).into())
+            .collect(),
     };
     let mark = match offer.color {
         Some(color) => dot(color, None),
@@ -73,7 +83,11 @@ fn row(
     let mut whole: Vec<Child> = vec![mark.into(), el("span").child(offer.name.clone()).into()];
     whole.append(&mut cells);
     let says: Vec<&str> = shares.iter().map(|share| &*share.says).collect();
-    let entry = item(offer.name.clone()).class("acc").on(on).stays().whole(whole);
+    let entry = item(offer.name.clone())
+        .class("acc")
+        .on(on)
+        .stays()
+        .whole(whole);
     let entry = if full { entry.class("is-full") } else { entry };
     let entry = match says.is_empty() {
         true => entry,
@@ -120,7 +134,9 @@ pub fn accounts(
     let follows = target.is_least(cx);
     let best = least.then(|| target.least(cx)).flatten();
     let best = best.and_then(|id| {
-        let name = offers.iter().find(|offer| offer.connection.as_ref() == Some(&id))?;
+        let name = offers
+            .iter()
+            .find(|offer| offer.connection.as_ref() == Some(&id))?;
         Some(name.name.clone())
     });
     // Its line has room for every agent once one of them has several accounts, so that nothing moves.
@@ -135,7 +151,11 @@ pub fn accounts(
             .chain(columns.iter().map(|_| el("span")))
             .map(Into::into)
             .collect();
-        let entry = item("Least used").class("acc").on(follows).stays().whole(whole);
+        let entry = item("Least used")
+            .class("acc")
+            .on(follows)
+            .stays()
+            .whole(whole);
         entry.press(move |_, cx| of.choose_least(cx))
     });
     let rows: Vec<Child> = offers

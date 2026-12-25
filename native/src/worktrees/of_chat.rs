@@ -96,10 +96,15 @@ fn look_at(row: &Row, cx: &mut App) -> Option<Repository> {
 pub fn chip(row: &Row, cx: &mut App) -> Option<El> {
     let repository = look_at(row, cx);
     let now = repository.as_ref().and_then(|own| own.current.clone());
-    let made = row.worktree.as_ref().map(|worktree| worktree.branch.clone());
+    let made = row
+        .worktree
+        .as_ref()
+        .map(|worktree| worktree.branch.clone());
     let apart = made.is_some();
     let branch = now.or(made)?;
-    let main = repository.and_then(|own| own.default).unwrap_or("main".into());
+    let main = repository
+        .and_then(|own| own.default)
+        .unwrap_or("main".into());
     if branch == main && !apart {
         return None;
     }
@@ -123,7 +128,10 @@ fn open(chat: &SharedString, press: &Press, window: &mut Window, cx: &mut App) {
     let first = finds.focus_handle(cx);
     let chat = chat.clone();
     let holds = move |window: &mut Window, cx: &mut App| listed(&chat, &finds, window, cx);
-    menu("branch", press).label("Branch").first(&first).open(holds, window, cx);
+    menu("branch", press)
+        .label("Branch")
+        .first(&first)
+        .open(holds, window, cx);
 }
 
 fn listed(
@@ -151,7 +159,10 @@ fn listed(
                 () if branch.remote.is_some() => "remote",
                 () => "",
             };
-            let entry = item(branch.name.clone()).icon("git-branch").note(note).off(runs);
+            let entry = item(branch.name.clone())
+                .icon("git-branch")
+                .note(note)
+                .off(runs);
             let is_on = on.as_ref() == Some(&branch.name);
             let entry = if is_on { entry.on(true) } else { entry };
             let (chat, folder, to) = (chat.clone(), folder.clone(), branch.name.clone());
@@ -171,7 +182,9 @@ fn listed(
         makes(named, move |named, cx| begin(&chat, &folder, named, cx)).off(runs)
     };
     let list = scrolled("branches", el("div.menu-list").children(found), window, cx);
-    let find = field(finds, "Find a branch").class("menu-find").key("branch-find");
+    let find = field(finds, "Find a branch")
+        .class("menu-find")
+        .key("branch-find");
     let mut all: Vec<Child> = vec![find.into(), list.into(), el("hr").into(), new.into()];
     if let Some(on) = on {
         let copies = item("Copy the name").icon("copy");
@@ -180,7 +193,11 @@ fn listed(
     if row.worktree.is_none() && !runs {
         let chat = chat.clone();
         let moves = item("Move to a worktree").icon("folder-git-2");
-        all.push(moves.press(move |_, cx| move_apart(&chat, &folder, cx)).into());
+        all.push(
+            moves
+                .press(move |_, cx| move_apart(&chat, &folder, cx))
+                .into(),
+        );
     }
     all
 }
@@ -222,7 +239,10 @@ pub(super) fn called(named: &str) -> String {
 fn move_apart(chat: &SharedString, folder: &Location, cx: &mut App) {
     let title = {
         let workspace = cx.model().workspace.read(cx);
-        workspace.row(chat).map(|row| row.title.clone()).unwrap_or_default()
+        workspace
+            .row(chat)
+            .map(|row| row.title.clone())
+            .unwrap_or_default()
     };
     let name = worktree_name(&title);
     let made = repository::create(&folder.environment_id, &folder.path, chat, &name, None, cx);

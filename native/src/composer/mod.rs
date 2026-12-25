@@ -57,9 +57,7 @@ use drafts::{
     saved::{Content, Key},
 };
 use futures::future::BoxFuture;
-use gpui_kit::{
-    App, Context, Focusable as _, IntoElement as _, SharedString, Window, px,
-};
+use gpui_kit::{App, Context, Focusable as _, IntoElement as _, SharedString, Window, px};
 use view::Shown;
 
 /// What stands under the messages of a chat, in a column `wide` wide: what keeps the next message from
@@ -69,7 +67,10 @@ pub fn below(wide: f32, _: &mut Window, cx: &mut App) -> Vec<Child> {
     let composer = composer.and_then(|(_, composer)| composer.upgrade());
     let of = kit::standing(cx);
     let composer = composer.map(|composer| composer.kept(px(wide), of));
-    composer.map(|own| Child::Any(own.into_any_element())).into_iter().collect()
+    composer
+        .map(|own| Child::Any(own.into_any_element()))
+        .into_iter()
+        .collect()
 }
 
 /// Has the composer the window shows do `what`, once whatever goes on now is done.
@@ -184,7 +185,10 @@ pub fn toggle_plan(cx: &mut App) -> bool {
     if shows {
         with_shown(
             |composer, _, cx| {
-                let plans = composer.standing.as_ref().is_some_and(|it| it.settings.plans());
+                let plans = composer
+                    .standing
+                    .as_ref()
+                    .is_some_and(|it| it.settings.plans());
                 composer.plan(!plans, cx);
             },
             cx,
@@ -202,7 +206,9 @@ pub fn write_on(letter: &str, window: &mut Window, cx: &mut App) -> bool {
     let composer = view::shown(cx).composer.clone();
     let composer = composer.and_then(|(_, composer)| composer.upgrade());
     let presses = |composer: gpui_kit::Entity<Composer>| {
-        composer.update(cx, |composer, cx| composer.presses_option(letter, window, cx))
+        composer.update(cx, |composer, cx| {
+            composer.presses_option(letter, window, cx)
+        })
     };
     if composer.is_some_and(presses) {
         return true;

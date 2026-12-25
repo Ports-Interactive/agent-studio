@@ -47,7 +47,9 @@ impl Draft {
                 choice.settings.provider == last.provider && choice.settings.model == model.id
             })
         };
-        let mut others = listed.iter().filter(|model| !model.id.is_empty() && !has(model));
+        let mut others = listed
+            .iter()
+            .filter(|model| !model.id.is_empty() && !has(model));
         let settings = match others.next() {
             Some(model) => ChatSettings {
                 model: model.id.clone(),
@@ -215,7 +217,10 @@ impl Comparing {
             accounts.models(settings.provider, settings.connection_id.as_ref(), cx)
         });
         let preferences = &cx.model().workspace.read(cx).settings().preferences;
-        let levels = preferences.reasoning_by_provider.get(settings.provider.id()).cloned();
+        let levels = preferences
+            .reasoning_by_provider
+            .get(settings.provider.id())
+            .cloned();
         let usual = move |model: &ModelInfo| {
             let remembered = levels.as_ref().and_then(|levels| levels.get(&*model.id));
             remembered.unwrap_or(&model.default_reasoning).clone()
@@ -354,7 +359,12 @@ mod tests {
             .runs()
             .map(|run| (&*run.model, &*run.reasoning))
             .collect();
-        let expected = [("opus", "high"), ("fable", "low"), ("haiku", "low"), ("haiku", "low")];
+        let expected = [
+            ("opus", "high"),
+            ("fable", "low"),
+            ("haiku", "low"),
+            ("haiku", "low"),
+        ];
         assert_eq!((runs.as_slice(), draft.total()), (expected.as_slice(), 4));
     }
 }

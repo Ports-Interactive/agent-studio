@@ -15,7 +15,10 @@ use serde_json::{Value, json};
 use std::rc::Rc;
 
 fn staged(cx: &mut TestAppContext) -> (Staged, &mut VisualTestContext) {
-    let chats = vec![chat("first", "10:00", json!({})), chat("second", "14:00", json!({}))];
+    let chats = vec![
+        chat("first", "10:00", json!({})),
+        chat("second", "14:00", json!({})),
+    ];
     let (staged, cx) = open(chats_of(chats, json!({})), Place::Chat("second".into()), cx);
     cx.simulate_resize(size(px(1500.), px(1000.)));
     settle(cx);
@@ -75,10 +78,16 @@ fn a_part_is_chosen_on_the_drawing_and_framed_in_the_window(cx: &mut TestAppCont
     click("map/sidebar", cx);
     keys("right", cx);
     assert_eq!(focused(cx).as_deref(), Some("map/now"));
-    assert_eq!(cx.update(|_, cx| cx.model().nav.read(cx).place().clone()), Place::Now);
+    assert_eq!(
+        cx.update(|_, cx| cx.model().nav.read(cx).place().clone()),
+        Place::Now
+    );
     // One of a chat leads back to it.
     click("map/composer", cx);
-    assert_eq!(cx.update(|_, cx| cx.model().nav.read(cx).chat().cloned()), Some("second".into()));
+    assert_eq!(
+        cx.update(|_, cx| cx.model().nav.read(cx).chat().cloned()),
+        Some("second".into())
+    );
     // The pointer on the drawing frames the part in the window, and what is there goes on working.
     let title = place("studio", cx).unwrap().origin + point(px(4.), px(4.));
     cx.simulate_mouse_move(title, None, Modifiers::default());
@@ -105,8 +114,14 @@ fn in_a_narrow_window_it_lies_over_the_foot(cx: &mut TestAppContext) {
         settle(cx);
         let (studio, box_) = (place("studio", cx).unwrap(), place("composer", cx).unwrap());
         assert_eq!((studio.size.width, studio.bottom()), (px(wide), px(800.)));
-        assert!((studio.size.height - px(800. * share)).abs() < px(1.), "{studio:?}");
-        assert!(box_.bottom() <= studio.top(), "the message box stays in sight: {box_:?}");
+        assert!(
+            (studio.size.height - px(800. * share)).abs() < px(1.),
+            "{studio:?}"
+        );
+        assert!(
+            box_.bottom() <= studio.top(),
+            "the message box stays in sight: {box_:?}"
+        );
     }
     // On a phone what a part has to choose comes from under the drawing it was chosen on.
     let head = |cx: &mut VisualTestContext| {
@@ -129,13 +144,21 @@ fn a_press_picks_a_part_of_the_window_and_does_nothing_else(cx: &mut TestAppCont
     assert_eq!(cx.update(|_, cx| over::framed(cx)), Some("row"));
     cx.simulate_click(row, Modifiers::default());
     settle(cx);
-    assert_eq!(cx.update(|_, cx| cx.model().nav.read(cx).chat().cloned()), Some("second".into()));
-    let edit = cx.update(|_, cx| cx.model().frame.read(cx).edit.clone()).unwrap();
+    assert_eq!(
+        cx.update(|_, cx| cx.model().nav.read(cx).chat().cloned()),
+        Some("second".into())
+    );
+    let edit = cx
+        .update(|_, cx| cx.model().frame.read(cx).edit.clone())
+        .unwrap();
     assert_eq!((&*edit.tab, &*edit.part), ("parts", "row"));
     // It is done with: a press does what it does again.
     cx.simulate_click(row, Modifiers::default());
     settle(cx);
-    assert_eq!(cx.update(|_, cx| cx.model().nav.read(cx).chat().cloned()), Some("first".into()));
+    assert_eq!(
+        cx.update(|_, cx| cx.model().nav.read(cx).chat().cloned()),
+        Some("first".into())
+    );
     // Escape ends it without a choice, and then Customize where the keyboard is in it.
     click("customize/pick", cx);
     keys("escape", cx);
@@ -159,9 +182,15 @@ fn what_is_chosen_shows_at_once_and_can_be_taken_back(cx: &mut TestAppContext) {
     // The part as it was, in one step.
     click("choice/composer/tall", cx);
     click("customize/restore", cx);
-    assert_eq!((own(cx).limits, own(cx).composer.word()), (Limits::Line, "card"));
+    assert_eq!(
+        (own(cx).limits, own(cx).composer.word()),
+        (Limits::Line, "card")
+    );
     click("customize/undo", cx);
-    assert_eq!((own(cx).limits, own(cx).composer.word()), (Limits::Bars, "tall"));
+    assert_eq!(
+        (own(cx).limits, own(cx).composer.word()),
+        (Limits::Bars, "tall")
+    );
     // The design's own shows for as long as the button is held.
     let holds = place("customize/first", cx).unwrap().center();
     cx.simulate_mouse_move(holds, None, Modifiers::default());
@@ -224,7 +253,11 @@ fn lists_are_put_in_order_and_taken_away(cx: &mut TestAppContext) {
     keys("up", cx);
     assert_eq!(word(cx)[..2], ["history", "chats"]);
     keys("up", cx);
-    assert_eq!(word(cx)[..2], ["chats", "history"], "the keyboard goes with it");
+    assert_eq!(
+        word(cx)[..2],
+        ["chats", "history"],
+        "the keyboard goes with it"
+    );
     click("order/lists/flows/shows", cx);
     assert_eq!(word(cx).len(), 3);
     assert!(!shows("list/flows", cx));
@@ -262,7 +295,10 @@ fn a_changed_color_becomes_a_theme_of_ones_own(cx: &mut TestAppContext) {
     assert_eq!(mine[0].colors.accent.hex(), "#5fd3cf");
     // Copied as text it comes back as another.
     click("theme-copy", cx);
-    let text = cx.read_from_clipboard().and_then(|copied| copied.text()).unwrap();
+    let text = cx
+        .read_from_clipboard()
+        .and_then(|copied| copied.text())
+        .unwrap();
     click("theme-import", cx);
     cx.simulate_input("no theme");
     settle(cx);
@@ -274,7 +310,10 @@ fn a_changed_color_becomes_a_theme_of_ones_own(cx: &mut TestAppContext) {
     settle(cx);
     click("look-use", cx);
     let mine = cx.update(|_, cx| look::themes(cx));
-    assert_eq!(mine.iter().map(|own| own.name.as_str()).collect::<Vec<_>>(), ["My Nord", "My Nord 2"]);
+    assert_eq!(
+        mine.iter().map(|own| own.name.as_str()).collect::<Vec<_>>(),
+        ["My Nord", "My Nord 2"]
+    );
     // One that is deleted can come back, and what showed it shows the app's own.
     let id = mine[1].id.clone();
     let card = place(&format!("theme/{id}"), cx).unwrap().center();
@@ -293,13 +332,21 @@ fn a_slider_is_dragged_and_stepped_as_one_change(cx: &mut TestAppContext) {
     customize("", cx);
     click("tab/Letters", cx);
     let slider = place("choice/text", cx).unwrap();
-    let at = |share: f32| point(slider.left() + px(8.) + (slider.size.width - px(16.)) * share, slider.center().y);
+    let at = |share: f32| {
+        point(
+            slider.left() + px(8.) + (slider.size.width - px(16.)) * share,
+            slider.center().y,
+        )
+    };
     drag(at(0.3), at(1.), cx);
     assert_eq!(own(cx).text, 17.);
     click("customize/undo", cx);
     assert_eq!(own(cx).text, 13., "the whole drag is one step");
     click("choice/font/Inter", cx);
-    assert_eq!((own(cx).font.as_str(), own(cx).chat_letters()), ("Inter", "Inter"));
+    assert_eq!(
+        (own(cx).font.as_str(), own(cx).chat_letters()),
+        ("Inter", "Inter")
+    );
 }
 
 #[gpui_kit::test]
@@ -381,7 +428,10 @@ fn a_chat_goes_without_a_question_where_none_is_wanted(cx: &mut TestAppContext) 
         cx.update(|_, cx| sidebar::ask_to_delete(&"first".into(), cx));
         settle(cx);
         let there = cx.update(|_, cx| cx.model().workspace.read(cx).row("first").is_some());
-        (there, cx.update(|_, cx| cx.model().nav.read(cx).over().count()))
+        (
+            there,
+            cx.update(|_, cx| cx.model().nav.read(cx).over().count()),
+        )
     };
     assert_eq!(delete(cx), (true, 1), "it asks");
     keys("escape", cx);
@@ -398,21 +448,29 @@ fn the_app_keeps_whether_it_tells_of_chats(cx: &mut TestAppContext) {
     cx.update(|_, cx| begin(cx));
     settle(cx);
     assert_eq!((own(cx).acts.alerts, own(cx).acts.chime), (false, true));
-    assert!(!cx.update(|_, cx| look::steps(cx).0), "that was no choice of its reader's");
+    assert!(
+        !cx.update(|_, cx| look::steps(cx).0),
+        "that was no choice of its reader's"
+    );
     does("do.alerts", true, cx);
     let sets = || staged.asked("set_desktop_notifications");
     assert_eq!(sets(), [json!({ "enabled": true, "sound": true })]);
     does("chat.width", "wide", cx);
     assert_eq!(sets().len(), 1, "it is told of nothing else");
     // What the app could not keep is not shown as if it did.
-    staged.answers("set_desktop_notifications", |_| Err("It could not be saved.".into()));
+    staged.answers("set_desktop_notifications", |_| {
+        Err("It could not be saved.".into())
+    });
     does("do.chime", false, cx);
     assert!(own(cx).acts.chime);
 }
 
 #[gpui_kit::test]
 fn the_window_opens_on_what_was_chosen_for_that(cx: &mut TestAppContext) {
-    let chats = vec![chat("first", "10:00", json!({})), chat("second", "14:00", json!({}))];
+    let chats = vec![
+        chat("first", "10:00", json!({})),
+        chat("second", "14:00", json!({})),
+    ];
     let (_, cx) = open(chats_of(chats, json!({})), Place::NewChat, cx);
     let tabs = json!({ "version": 1, "tabs": [
         { "place": { "page": "chat", "id": "first" }, "keeps": true, "shows": true },

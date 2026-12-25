@@ -439,11 +439,7 @@ fn stop_ends_a_reply_nothing_runs_any_more(cx: &mut TestAppContext) {
         .answers("end_abandoned_reply", move |_| Err(failure.to_owned()));
     stand.click("send");
     assert_eq!(stand.told().as_deref(), Some(failure));
-    assert_eq!(
-        stand.button(),
-        ("Stop", true),
-        "it can be asked again"
-    );
+    assert_eq!(stand.button(), ("Stop", true), "it can be asked again");
     stand
         .app
         .answers("end_abandoned_reply", |_| Ok(json!(true)));
@@ -582,7 +578,15 @@ fn the_keyboard_reaches_every_tool(cx: &mut TestAppContext) {
         stand.press("tab");
         reached.extend(focused(stand.cx));
     }
-    let tools = ["plus", "mode", "fast", "attach", "templates", "compare", "engine"];
+    let tools = [
+        "plus",
+        "mode",
+        "fast",
+        "attach",
+        "templates",
+        "compare",
+        "engine",
+    ];
     assert_eq!(reached, tools);
     // The button that sends is passed over while there is nothing to send.
     for _ in 0..5 {
@@ -628,12 +632,18 @@ fn what_stands_beside_the_send_button_stays_beside_it(cx: &mut TestAppContext) {
             assert_eq!(own.center().y, send.center().y, "{width}");
         }
         assert!(tools.right() <= engine.left(), "{width}");
-        assert!(engine.right() <= steer.left() && steer.right() <= send.left(), "{width}");
+        assert!(
+            engine.right() <= steer.left() && steer.right() <= send.left(),
+            "{width}"
+        );
         assert!(engine.size.width <= widest, "{width}");
         widest = engine.size.width;
         // The button ends the row whatever the width.
         let composer = at("composer", stand.cx);
-        assert!((composer.right() - send.right() - px(9.)).abs() < px(1.5), "{width}");
+        assert!(
+            (composer.right() - send.right() - px(9.)).abs() < px(1.5),
+            "{width}"
+        );
     }
 }
 

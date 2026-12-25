@@ -376,7 +376,10 @@ pub fn silent_from(left: Pixels, cx: &mut VisualTestContext) -> Vec<String> {
         };
         !text.contains(char::is_alphanumeric) || told.iter().any(within)
     };
-    let drawn = drawn.into_iter().filter(|(_, at)| at.left() >= left).map(|(text, _)| text);
+    let drawn = drawn
+        .into_iter()
+        .filter(|(_, at)| at.left() >= left)
+        .map(|(text, _)| text);
     drawn.filter(|text| !is_told(text)).collect()
 }
 

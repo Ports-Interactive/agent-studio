@@ -264,11 +264,15 @@ fn a_task_goes_to_every_run_of_its_comparison(cx: &mut TestAppContext) {
     assert_eq!(sent.len(), 3);
     assert_ne!(sent[0]["conversationId"], sent[1]["conversationId"]);
     let with = |at: usize| {
-        let chat = stand.app.chat(sent[at]["conversationId"].as_str().unwrap()).unwrap();
+        let chat = stand
+            .app
+            .chat(sent[at]["conversationId"].as_str().unwrap())
+            .unwrap();
         let of = |what: &str| chat["settings"][what].as_str().unwrap().to_owned();
         (of("provider"), of("model"), of("connectionId"))
     };
-    let own = |agent: &str, model: &str, account: &str| (agent.into(), model.into(), account.into());
+    let own =
+        |agent: &str, model: &str, account: &str| (agent.into(), model.into(), account.into());
     assert_eq!(with(0), own("codex", "", CODEX));
     assert_eq!(with(1), own("codex", "astra", CODEX));
     assert_eq!(with(2), own("claude", "", CLAUDE));

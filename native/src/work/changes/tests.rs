@@ -76,21 +76,43 @@ fn all(messages: &[Message]) -> Changes {
 
 #[test]
 fn undone_edits_are_told_apart_and_count_for_nothing() {
-    let other = patch("src/other.ts", "modified", vec![hunk(1, 1, &["one"], &["two"])]);
+    let other = patch(
+        "src/other.ts",
+        "modified",
+        vec![hunk(1, 1, &["one"], &["two"])],
+    );
     let mut first = reply(vec![edited("one", "two"), other]);
     let undone = |revision: u64, files: &[&str], all: bool| {
         let files = files.iter().map(|file| (*file).to_owned().into()).collect();
-        Some(crate::model::UndoneEdits { revision, files, all })
+        Some(crate::model::UndoneEdits {
+            revision,
+            files,
+            all,
+        })
     };
     let told = |messages: &[Message]| -> Vec<(String, bool)> {
         let files = all(messages).files.into_iter();
-        files.map(|file| (file.path.to_string(), file.undone)).collect()
+        files
+            .map(|file| (file.path.to_string(), file.undone))
+            .collect()
     };
-    let of = |app: bool, other: bool| vec![("src/app.ts".to_owned(), app), ("src/other.ts".to_owned(), other)];
+    let of = |app: bool, other: bool| {
+        vec![
+            ("src/app.ts".to_owned(), app),
+            ("src/other.ts".to_owned(), other),
+        ]
+    };
     assert_eq!(told(&[first.clone()]), of(false, false));
     first.undone_edits = undone(1, &["src/app.ts"], false);
     assert_eq!(told(&[first.clone()]), of(true, false));
-    assert_eq!(super::edited(&[first.clone()]), Edited { files: 1, added: 1, removed: 1 });
+    assert_eq!(
+        super::edited(&[first.clone()]),
+        Edited {
+            files: 1,
+            added: 1,
+            removed: 1
+        }
+    );
     // A later reply edited it again: what stands of it is that.
     let again = reply(vec![edited("one", "three")]);
     let changes = all(&[first.clone(), again]);

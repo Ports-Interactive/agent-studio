@@ -101,7 +101,10 @@ fn environments(cx: &App, view: &str) -> Vec<Environment> {
     let (own, others): (Vec<_>, Vec<_>) = views.into_iter().partition(|own| own.id == view);
     let places = own.into_iter().chain(others).flat_map(|computer| {
         let own = computer.id == view;
-        computer.environments.into_iter().map(move |place| (own, place))
+        computer
+            .environments
+            .into_iter()
+            .map(move |place| (own, place))
     });
     let answers = places.filter(|(own, place)| *own || accounts.is_online(&place.id, cx));
     answers.map(|(_, place)| place).collect()

@@ -6,7 +6,11 @@ use crate::customize::{
     choices::{COLORS, Choice, Kind, LETTERS, PARTS, SHAPE},
 };
 use crate::{
-    look::{Mode, arranged::{Arranged, at}, vars},
+    look::{
+        Mode,
+        arranged::{Arranged, at},
+        vars,
+    },
     shell_tests::workspace,
     testing::drawn,
 };
@@ -53,7 +57,11 @@ impl World<'_> {
                 _ => Place::Chat(tide()),
             };
             nav.update(cx, |nav, cx| nav.go(place, cx));
-            let list = if to == Where::History { look::arranged::List::History } else { look::arranged::List::Chats };
+            let list = if to == Where::History {
+                look::arranged::List::History
+            } else {
+                look::arranged::List::Chats
+            };
             sidebar::show_list(list, cx);
         });
         settle(self.cx);
@@ -77,8 +85,12 @@ fn tide() -> gpui_kit::SharedString {
 
 fn list(own: &Arranged, path: &str) -> Vec<String> {
     let value = own.value();
-    let list = at(&value, path).and_then(|list| list.as_array().cloned()).unwrap_or_default();
-    list.iter().map(|one| one.as_str().unwrap().to_owned()).collect()
+    let list = at(&value, path)
+        .and_then(|list| list.as_array().cloned())
+        .unwrap_or_default();
+    list.iter()
+        .map(|one| one.as_str().unwrap().to_owned())
+        .collect()
 }
 
 /// Every value `choice` can be given but the one it has, by what it is called.
@@ -89,11 +101,14 @@ fn values(choice: &Choice, own: &Arranged) -> Vec<(String, Arranged)> {
     match choice.kind {
         Kind::Pick { values, .. } => {
             let others = values.iter().filter(|(to, _)| !to.is(&now));
-            others.map(|(to, name)| (name.to_string(), with(to.value()))).collect()
+            others
+                .map(|(to, name)| (name.to_string(), with(to.value())))
+                .collect()
         }
         Kind::Slide { range, .. } => {
             let ends = range[..2].iter().filter(|end| now.as_f64() != Some(**end));
-            ends.map(|end| (end.to_string(), with(json!(end)))).collect()
+            ends.map(|end| (end.to_string(), with(json!(end))))
+                .collect()
         }
         Kind::Flag => vec![("turned".into(), with(json!(now != json!(true))))],
         Kind::Pieces(bar) => {
@@ -139,8 +154,14 @@ fn every_choice_changes_what_the_window_draws(cx: &mut TestAppContext) {
     let is = world.arrange(&first);
     assert_eq!(world.arrange(&first.with("do.ask", json!(false))), is);
     let mut nothing: Vec<String> = Vec::new();
-    let parts = PARTS.iter().flat_map(|part| part.options.iter().map(move |own| (part.name, own)));
-    let whole = COLORS.iter().chain(&LETTERS).chain(&SHAPE).map(|own| ("All of it", own));
+    let parts = PARTS
+        .iter()
+        .flat_map(|part| part.options.iter().map(move |own| (part.name, own)));
+    let whole = COLORS
+        .iter()
+        .chain(&LETTERS)
+        .chain(&SHAPE)
+        .map(|own| ("All of it", own));
     let mut before: Option<(Where, Arranged, Vec<String>)> = None;
     for (of, choice) in parts.chain(whole) {
         if MOVES.contains(&choice.path) {
@@ -151,7 +172,9 @@ fn every_choice_changes_what_the_window_draws(cx: &mut TestAppContext) {
         for (path, to) in also {
             own = own.with(path, json!(to));
         }
-        let known = before.take().filter(|known| (known.0, &known.1) == (at, &own));
+        let known = before
+            .take()
+            .filter(|known| (known.0, &known.1) == (at, &own));
         let (_, own, is) = known.unwrap_or_else(|| {
             world.go(at);
             world.arrange(&own);
@@ -173,5 +196,9 @@ fn every_choice_changes_what_the_window_draws(cx: &mut TestAppContext) {
         world.arrange(&own);
         before = Some((at, own, is));
     }
-    assert!(nothing.is_empty(), "these change nothing:\n{}", nothing.join("\n"));
+    assert!(
+        nothing.is_empty(),
+        "these change nothing:\n{}",
+        nothing.join("\n")
+    );
 }

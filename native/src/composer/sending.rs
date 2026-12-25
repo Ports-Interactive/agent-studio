@@ -112,7 +112,10 @@ impl Composer {
         if self.answers(cx) {
             return self.answer(cx);
         }
-        let runs = self.standing.as_ref().is_some_and(|it| it.running.is_some());
+        let runs = self
+            .standing
+            .as_ref()
+            .is_some_and(|it| it.running.is_some());
         let steers = self.steers_first(cx) != other;
         if runs && steers && self.can_reach() && !self.is_held() && self.has_content() {
             return self.steer(window, cx);
@@ -258,7 +261,10 @@ impl Composer {
     /// Something was sent in `chat`, whose tab stays from now on: the one shown, or its own where its reader
     /// went on meanwhile.
     pub(super) fn went(&self, chat: &SharedString, cx: &mut Context<Self>) {
-        let shown = self.standing.as_ref().and_then(|standing| standing.chat.as_ref());
+        let shown = self
+            .standing
+            .as_ref()
+            .and_then(|standing| standing.chat.as_ref());
         let shown = shown == Some(chat) && cx.model().nav.read(cx).shows_chat();
         let nav = cx.model().nav.clone();
         nav.update(cx, |nav, cx| match shown {

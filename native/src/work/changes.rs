@@ -462,9 +462,13 @@ impl Followed<'_> {
             let next = next.map_or(usize::MAX, |next| place(next.old_start, next.old_lines));
             let after: Vec<Line> = (end..(end + AROUND).min(next)).map_while(known).collect();
             let mut lines = Vec::with_capacity(before.len() + hunk.lines.len() + after.len());
-            before.iter().for_each(|line| encoded(' ', *line, &mut lines));
+            before
+                .iter()
+                .for_each(|line| encoded(' ', *line, &mut lines));
             lines.extend(hunk.lines.iter().cloned());
-            after.iter().for_each(|line| encoded(' ', *line, &mut lines));
+            after
+                .iter()
+                .for_each(|line| encoded(' ', *line, &mut lines));
             let same = (before.len() + after.len()) as u64;
             let from = old - before.len();
             match all.last_mut().filter(|_| from == told) {

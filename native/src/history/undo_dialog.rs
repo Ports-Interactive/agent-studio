@@ -1,10 +1,7 @@
 //! Undo edits (the page's `DIALOGS.undo`): the files a reply edited, or every reply of the chat, as the
 //! computer that ran them finds them. Its reader chooses which of them are as before again, and can bring
 //! those back while the toast that says so stands.
-use super::{
-    acts,
-    rewinds::Marked,
-};
+use super::{acts, rewinds::Marked};
 use crate::{
     client::Host,
     kit::{self, El, cancel, dialog, el, error, go, many, nums},
@@ -172,7 +169,9 @@ impl Edits {
                 return Err("The conversation changed. Reopen Undo.".into());
             }
             saved.await;
-            let answer = model.client.at::<Preview>(&host, "undo_files", Value::Object(asked));
+            let answer = model
+                .client
+                .at::<Preview>(&host, "undo_files", Value::Object(asked));
             answer.await.map_err(SharedString::from)
         }
     }
@@ -251,7 +250,10 @@ fn done_to(message: &Message, part: &Part) -> Did {
         }
         false => names.contains(&path_key(path)),
     };
-    let edits = message.file_changes.iter().flat_map(|changes| &changes.edits);
+    let edits = message
+        .file_changes
+        .iter()
+        .flat_map(|changes| &changes.edits);
     let patches = edits.flat_map(|edit| &edit.files);
     let patches = patches.filter(|patch| is(&patch.path) && !undone.holds(&patch.path));
     patches.fold(Did::default(), |did, patch| {
@@ -325,7 +327,9 @@ impl UndoDialog {
     }
 
     fn chosen(&self) -> impl Iterator<Item = &Part> {
-        self.parts.iter().filter(|part| !self.off.contains(&part.name))
+        self.parts
+            .iter()
+            .filter(|part| !self.off.contains(&part.name))
     }
 
     /// Undoes the chosen files. It goes on whether or not the dialog is still there to say how that went.
@@ -428,9 +432,10 @@ impl UndoDialog {
                 .child(name)
                 .children(small)
                 .children(counts)
-                .pointed((!idle).then_some(
-                    move |_: &kit::Press, _: &mut Window, cx: &mut App| toggles(cx),
-                ))
+                .pointed(
+                    (!idle)
+                        .then_some(move |_: &kit::Press, _: &mut Window, cx: &mut App| toggles(cx)),
+                )
         });
         lines.collect()
     }
@@ -505,13 +510,41 @@ mod tests {
         let did = |message: &Message, name: &str, paths: &[&str]| {
             let paths = paths.iter().map(|path| (*path).to_owned().into()).collect();
             let name = name.to_owned().into();
-            done_to(message, &Part { name, paths, ..Part::default() })
+            done_to(
+                message,
+                &Part {
+                    name,
+                    paths,
+                    ..Part::default()
+                },
+            )
         };
-        let all = Did { added: 2, removed: 1, made: false };
+        let all = Did {
+            added: 2,
+            removed: 1,
+            made: false,
+        };
         assert_eq!(did(&message, r"src\a.ts", &[]), all);
-        assert_eq!(did(&message, r"src\a.ts", &["src/a.ts", r"C:\tide\src\a.ts"]), all);
-        assert_eq!(did(&message, r"src\a.ts", &["src/a.ts"]), Did { removed: 0, added: 1, ..all });
-        assert_eq!(did(&message, "src/new.ts", &[]), Did { added: 3, removed: 0, made: true });
+        assert_eq!(
+            did(&message, r"src\a.ts", &["src/a.ts", r"C:\tide\src\a.ts"]),
+            all
+        );
+        assert_eq!(
+            did(&message, r"src\a.ts", &["src/a.ts"]),
+            Did {
+                removed: 0,
+                added: 1,
+                ..all
+            }
+        );
+        assert_eq!(
+            did(&message, "src/new.ts", &[]),
+            Did {
+                added: 3,
+                removed: 0,
+                made: true
+            }
+        );
         assert_eq!(did(&message, "a.t", &[]), Did::default());
         assert_eq!(did(&message, "rc/a.ts", &[]), Did::default());
         // What is undone is not undone again.

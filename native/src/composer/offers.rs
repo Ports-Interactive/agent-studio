@@ -30,7 +30,9 @@ impl Composer {
             }
             children.push(self.offer(offer, n == at, cx));
         }
-        let none = children.is_empty().then(|| el("p.none").child(listed.empty));
+        let none = children
+            .is_empty()
+            .then(|| el("p.none").child(listed.empty));
         let list = el("div.offers")
             .key("offers")
             .role("listbox")

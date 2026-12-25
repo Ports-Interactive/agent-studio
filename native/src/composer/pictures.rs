@@ -95,7 +95,11 @@ struct Pictures {
 
 impl Pictures {
     fn add(&mut self, cx: &mut Context<Self>) {
-        let chosen = self.chosen.iter().filter_map(|at| self.images.get(*at)).cloned();
+        let chosen = self
+            .chosen
+            .iter()
+            .filter_map(|at| self.images.get(*at))
+            .cloned();
         let chosen: Vec<Attached> = chosen.collect();
         with_shown(move |composer, _, cx| composer.attach_again(chosen, cx), cx);
         close(cx);
@@ -153,9 +157,12 @@ impl Render for Pictures {
             count => format!("Add {count}"),
         };
         let own = cx.weak_entity();
-        let adds = go(adds).key("images/add").disabled(count == 0).press(move |_, _, cx| {
-            let _ = own.update(cx, |own, cx| own.add(cx));
-        });
+        let adds = go(adds)
+            .key("images/add")
+            .disabled(count == 0)
+            .press(move |_, _, cx| {
+                let _ = own.update(cx, |own, cx| own.add(cx));
+            });
         dialog(NAME, "Images")
             .on_close(|_, cx| close(cx))
             .child(el("h4").child("In your chats"))

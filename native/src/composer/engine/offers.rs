@@ -38,7 +38,9 @@ fn connected(
     let there = fleet.connections.iter().filter(|connection| {
         let account = fleet.account(&connection.account_id);
         account.is_some_and(|account| account.provider == provider)
-            && places.iter().any(|place| place.id == connection.environment_id)
+            && places
+                .iter()
+                .any(|place| place.id == connection.environment_id)
     });
     there.map(|connection| connection.id.clone()).collect()
 }
@@ -52,7 +54,12 @@ pub fn accounts(provider: Provider, own: Option<&SharedString>, cx: &App) -> Vec
     let settings = workspace.settings();
     let fleet = &settings.fleet;
     let next = model.next.read(cx);
-    let there = connected(fleet, provider, next.location(cx).as_ref(), &next.computer(cx));
+    let there = connected(
+        fleet,
+        provider,
+        next.location(cx).as_ref(),
+        &next.computer(cx),
+    );
     let can_choose = |id: &SharedString| match accounts.status(id, cx) {
         Some(status) => status.installed,
         None => workspace.host_of(Some(id)) == Host::Here,
@@ -64,9 +71,8 @@ pub fn accounts(provider: Provider, own: Option<&SharedString>, cx: &App) -> Vec
         .map(|id| {
             let account = fleet.account_of(&id);
             let status = accounts.status(&id, cx);
-            let color = account.map(|account| {
-                account_color(settings.account_color(&account.id), &look)
-            });
+            let color =
+                account.map(|account| account_color(settings.account_color(&account.id), &look));
             Offer {
                 name: account.map_or("Account".into(), |account| account.name.clone()),
                 color,

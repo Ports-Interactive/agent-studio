@@ -198,12 +198,18 @@ impl Render for Removal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lost = self.held.as_ref().and_then(Held::lost);
         let says = match (&lost, self.held) {
-            (Some(lost), _) => {
-                Some(el("p.error").key("lost").role("alert").child(format!("{lost} will be lost.")))
-            }
-            (None, None) if self.error.is_none() => {
-                Some(el("p.d-note").key("checking").role("status").child("Looks at what it holds…"))
-            }
+            (Some(lost), _) => Some(
+                el("p.error")
+                    .key("lost")
+                    .role("alert")
+                    .child(format!("{lost} will be lost.")),
+            ),
+            (None, None) if self.error.is_none() => Some(
+                el("p.d-note")
+                    .key("checking")
+                    .role("status")
+                    .child("Looks at what it holds…"),
+            ),
             _ => None,
         };
         let text = el("p")

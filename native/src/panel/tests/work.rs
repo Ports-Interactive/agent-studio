@@ -230,16 +230,24 @@ fn undone_files_are_told_and_counted_apart(cx: &mut TestAppContext) {
     desk.click("tab/Changes");
     let told = |desk: &mut Desk, file: &str| {
         let read = crate::testing::reads(desk.cx);
-        let lines = read.into_iter().filter(|line| line.contains(&format!("Button {file}")));
+        let lines = read
+            .into_iter()
+            .filter(|line| line.contains(&format!("Button {file}")));
         lines.collect::<Vec<_>>()
     };
-    assert_eq!(told(&mut desk, "wind.ts"), ["Button wind.ts, New, Undone, +2"]);
+    assert_eq!(
+        told(&mut desk, "wind.ts"),
+        ["Button wind.ts, New, Undone, +2"]
+    );
     assert_eq!(told(&mut desk, "readme.md"), ["Button readme.md, +1"]);
     assert!(desk.is_shown("file/readme.md/whole") && !desk.is_shown("file/src/wind.ts/whole"));
     desk.is_seen("+1");
     assert!(desk.is_shown("changes/undo"));
     desk.click("tab/Whole chat");
-    assert_eq!(told(&mut desk, "wind.ts"), ["Button wind.ts, New, Undone, +2"]);
+    assert_eq!(
+        told(&mut desk, "wind.ts"),
+        ["Button wind.ts, New, Undone, +2"]
+    );
     assert!(desk.is_shown("file/src/tide.ts/whole"));
 }
 

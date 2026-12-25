@@ -247,11 +247,21 @@ fn draws(
         let over = cx.model().nav.read(cx).over();
         let over: Vec<_> = over.map(|(_, view)| view.clone()).collect();
         let whole = crate::kit::page(cx).put(draw(window, cx));
-        over.into_iter().fold(whole, |whole, over| whole.put(over)).into_any_element()
+        over.into_iter()
+            .fold(whole, |whole, over| whole.put(over))
+            .into_any_element()
     });
     cx.update(|_, cx| {
         // Every tool there is, as a reader who wants them all has them.
-        let tools = ["plus", "mode", "fast", "attach", "templates", "compare", "branch"];
+        let tools = [
+            "plus",
+            "mode",
+            "fast",
+            "attach",
+            "templates",
+            "compare",
+            "branch",
+        ];
         crate::look::set("tools", json!(tools), cx);
     });
     settle(cx);

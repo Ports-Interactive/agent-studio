@@ -48,22 +48,32 @@ impl Composer {
         };
         let (mark, says, opens): (_, SharedString, _) = match hint {
             Hint::Offline(name) => ("laptop", format!("{name} is offline.").into(), None),
-            Hint::NoEnvironment => {
-                ("laptop", "Nothing on this computer can run a chat.".into(), None)
-            }
+            Hint::NoEnvironment => (
+                "laptop",
+                "Nothing on this computer can run a chat.".into(),
+                None,
+            ),
             Hint::NoComputer => ("laptop", "Choose a computer.".into(), None),
-            Hint::Disconnected => {
-                ("laptop", "The computer is offline, or the relay is.".into(), None)
-            }
+            Hint::Disconnected => (
+                "laptop",
+                "The computer is offline, or the relay is.".into(),
+                None,
+            ),
             Hint::Gone => ("plug", "This account is not there any more.".into(), None),
-            Hint::Checking => ("refresh-cw", "Looks for the agents of this computer…".into(), None),
+            Hint::Checking => (
+                "refresh-cw",
+                "Looks for the agents of this computer…".into(),
+                None,
+            ),
             Hint::SetUp(provider, connection) => {
                 let says = format!("{} is not set up here.", provider.name());
                 ("plug", says.into(), Some(("Set up", connection)))
             }
-            Hint::SignIn(name, connection) => {
-                ("plug", format!("{name} is signed out.").into(), Some(("Sign in", connection)))
-            }
+            Hint::SignIn(name, connection) => (
+                "plug",
+                format!("{name} is signed out.").into(),
+                Some(("Sign in", connection)),
+            ),
             Hint::Unverified(provider, connection) => {
                 let says = format!("{} does not answer.", provider.name());
                 ("plug", says.into(), Some(("Look at it", connection)))
@@ -75,7 +85,11 @@ impl Composer {
                 .child(name)
                 .press(move |_, _, cx| chat::open_connections(connection.clone(), cx))
         });
-        strips.push(strip("setup-hint", mark, says).class("is-held").children(action));
+        strips.push(
+            strip("setup-hint", mark, says)
+                .class("is-held")
+                .children(action),
+        );
         strips
     }
 
@@ -104,7 +118,13 @@ impl Composer {
             .child(el("small").child(commands::goal_tokens(&goal)))
             .children(resumes.then(|| act("Resume goal", "Resume", "resume")))
             .children(idle.then(|| act("Clear goal", "Clear", "clear")));
-        Some(el("ul.queue").key("goal").role("group").says("Goal").child(line))
+        Some(
+            el("ul.queue")
+                .key("goal")
+                .role("group")
+                .says("Goal")
+                .child(line),
+        )
     }
 
     /// The messages that wait for the chat's reply, the oldest first.
@@ -119,12 +139,18 @@ impl Composer {
             .into_iter()
             .map(|item| self.queued(item, cx))
             .collect();
-        let list = el("ul.queue").key("queued").role("list").says("Messages that wait");
+        let list = el("ul.queue")
+            .key("queued")
+            .role("list")
+            .says("Messages that wait");
         Some(list.children(rows))
     }
 
     fn queued(&self, item: QueuedMessage, cx: &mut Context<Self>) -> El {
-        let running = self.standing.as_ref().is_some_and(|it| it.running.is_some());
+        let running = self
+            .standing
+            .as_ref()
+            .is_some_and(|it| it.running.is_some());
         let says = match (item.held == Some(true), running) {
             (true, _) => "Not sent",
             (_, true) => "After this reply",
@@ -143,17 +169,22 @@ impl Composer {
                 }))
         });
         let back = item.clone();
-        let back = ib_of("x", 13., "Back into the box").key(key("/back")).disabled(taking).press(
-            self.presses(cx, move |composer, window, cx| {
+        let back = ib_of("x", 13., "Back into the box")
+            .key(key("/back"))
+            .disabled(taking)
+            .press(self.presses(cx, move |composer, window, cx| {
                 composer.take_back(vec![back.clone()], window, cx);
-            }),
-        );
+            }));
         el("li")
             .key(key(""))
             .role("listitem")
             .says(format!("{says}: {}", item.text))
             .child(el("small").child(says))
-            .child(el("span").title(item.text.clone()).child(queue::preview(&item)))
+            .child(
+                el("span")
+                    .title(item.text.clone())
+                    .child(queue::preview(&item)),
+            )
             .children(steers)
             .child(back)
     }
@@ -197,7 +228,10 @@ impl Composer {
             .enumerate()
             .map(|(at, image)| self.thumb(at, image, cx))
             .collect();
-        let list = el("div.thumbs").key("attached").role("group").says("Attached images");
+        let list = el("div.thumbs")
+            .key("attached")
+            .role("group")
+            .says("Attached images");
         Some(list.children(tiles))
     }
 

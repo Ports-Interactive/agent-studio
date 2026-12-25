@@ -163,7 +163,9 @@ impl Nav {
         let at = known.unwrap_or_else(|| {
             let now = self.tabs.iter().position(|tab| tab.id == self.tab);
             let passing = |at: &usize| !self.tabs[*at].keeps;
-            let passes = now.filter(passing).or_else(|| (0..self.tabs.len()).find(passing));
+            let passes = now
+                .filter(passing)
+                .or_else(|| (0..self.tabs.len()).find(passing));
             match passes.filter(|_| !how.apart) {
                 Some(at) => {
                     self.tabs[at].place = place.clone();
@@ -254,7 +256,8 @@ impl Nav {
     /// The place that shows has turned another face, as a workflow does with the chat that makes it: its
     /// tab goes on as it is.
     pub fn turns(&mut self, place: Place, cx: &mut Context<Self>) {
-        self.tabs.retain(|tab| tab.id == self.tab || tab.place != place);
+        self.tabs
+            .retain(|tab| tab.id == self.tab || tab.place != place);
         if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == self.tab) {
             tab.place = place.clone();
         }
@@ -362,9 +365,17 @@ impl Nav {
             apart: how.apart || own,
             ..how
         };
-        let before = (self.tab, self.tabs.len(), self.tabs.iter().filter(|tab| tab.keeps).count());
+        let before = (
+            self.tab,
+            self.tabs.len(),
+            self.tabs.iter().filter(|tab| tab.keeps).count(),
+        );
         self.show_in_tab(&place, how);
-        let now = (self.tab, self.tabs.len(), self.tabs.iter().filter(|tab| tab.keeps).count());
+        let now = (
+            self.tab,
+            self.tabs.len(),
+            self.tabs.iter().filter(|tab| tab.keeps).count(),
+        );
         if place == self.place {
             if before != now {
                 cx.notify();
@@ -523,7 +534,8 @@ mod tests {
         nav.update(cx, |nav, cx| nav.becomes(chat("d"), cx));
         assert_eq!(tabs(cx), [chat("b"), chat("d"), Place::Settings]);
         let kept = nav.read_with(cx, |nav, _| nav.write_tabs());
-        let ids: Vec<u64> = nav.read_with(cx, |nav, _| nav.tabs().iter().map(|tab| tab.id).collect());
+        let ids: Vec<u64> =
+            nav.read_with(cx, |nav, _| nav.tabs().iter().map(|tab| tab.id).collect());
         nav.update(cx, |nav, cx| nav.move_tab(ids[0], ids[1], cx));
         assert_eq!(tabs(cx), [chat("d"), chat("b"), Place::Settings]);
         // The one beside a tab that closes shows where it did, and Now once none is open.

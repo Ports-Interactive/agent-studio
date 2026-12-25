@@ -4,8 +4,8 @@ mod drawn;
 use super::{Entry, FolderAsk, Listing, NAME, Place, paths};
 use crate::model::{HasModel, Location, settings::Environment};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, KeyDownEvent,
-    ListAlignment, ListState, SharedString, Task, Window, base::input::InputState, px,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, KeyDownEvent, ListAlignment,
+    ListState, SharedString, Task, Window, base::input::InputState, px,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -66,7 +66,8 @@ impl FolderDialog {
     ) -> Self {
         let says = "Filter, or paste a path";
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder(says));
-        cx.observe(&filter, |this, _, cx| this.typed_on(cx)).detach();
+        cx.observe(&filter, |this, _, cx| this.typed_on(cx))
+            .detach();
         let from = ask.from.as_ref();
         let of = |place: &Environment| {
             from.filter(|from| {
@@ -215,9 +216,7 @@ impl FolderDialog {
                             says("Nothing by that name.".into())
                         }
                         () if entries.is_empty() => says("No folders inside.".into()),
-                        () if jump.is_none() => {
-                            says("All of its folders are hidden.".into())
-                        }
+                        () if jump.is_none() => says("All of its folders are hidden.".into()),
                         () => None,
                     });
                 }

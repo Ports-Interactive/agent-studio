@@ -46,7 +46,10 @@ pub fn starts(cx: &mut App) -> Vec<El> {
     let apart = Starts::apart(&folder, cx);
     let usable = Starts::preparing(cx).is_none();
     // A folder on no branch goes by its commit.
-    let name = branch.clone().or_else(|| repository.commit.clone()).unwrap_or_default();
+    let name = branch
+        .clone()
+        .or_else(|| repository.commit.clone())
+        .unwrap_or_default();
     let title = match (apart, branch.is_some()) {
         (true, _) => format!("A worktree from {name}"),
         (false, true) => format!("On {name}"),
@@ -62,7 +65,9 @@ pub fn starts(cx: &mut App) -> Vec<El> {
         .child(name)
         .child(icon("chevron-down", 12.))
         .press(branches);
-    let own = switch("Worktree", None, apart, usable, |on, _, cx| Starts::choose_worktree(on, cx));
+    let own = switch("Worktree", None, apart, usable, |on, _, cx| {
+        Starts::choose_worktree(on, cx)
+    });
     vec![button, own.key("start/worktree")]
 }
 
@@ -72,7 +77,10 @@ pub fn branches(press: &Press, window: &mut Window, cx: &mut App) {
     let finds = cx.new(|cx| InputState::new(window, cx).placeholder("Find a branch"));
     let first = finds.focus_handle(cx);
     let holds = move |window: &mut Window, cx: &mut App| listed(&finds, window, cx);
-    menu("branch", press).label("Branch").first(&first).open(holds, window, cx);
+    menu("branch", press)
+        .label("Branch")
+        .first(&first)
+        .open(holds, window, cx);
 }
 
 fn listed(finds: &Entity<InputState>, window: &mut Window, cx: &mut App) -> Vec<Child> {
@@ -102,7 +110,9 @@ fn listed(finds: &Entity<InputState>, window: &mut Window, cx: &mut App) -> Vec<
                 Some(worktree) => entry.title(worktree),
                 None => entry,
             };
-            entry.press(move |_, cx| Starts::choose_branch(name.clone(), cx)).into()
+            entry
+                .press(move |_, cx| Starts::choose_branch(name.clone(), cx))
+                .into()
         })
         .collect();
     let new = {
@@ -116,7 +126,9 @@ fn listed(finds: &Entity<InputState>, window: &mut Window, cx: &mut App) -> Vec<
         .icon("folder-git-2")
         .on(apart)
         .press(move |_, cx| Starts::choose_worktree(!apart, cx));
-    let find = field(finds, "Find a branch").class("menu-find").key("branch-find");
+    let find = field(finds, "Find a branch")
+        .class("menu-find")
+        .key("branch-find");
     vec![
         find.into(),
         list.into(),

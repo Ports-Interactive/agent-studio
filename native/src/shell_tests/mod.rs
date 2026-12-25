@@ -131,7 +131,9 @@ pub fn open(
         web::init_with(Rc::new(NoPages), cx);
         Played::stand_in(&workspace["answers"], cx);
         // The day the tests take place, unless the workspace is of another.
-        let now = workspace["now"].as_str().unwrap_or("2026-12-22T15:00:00.000Z");
+        let now = workspace["now"]
+            .as_str()
+            .unwrap_or("2026-12-22T15:00:00.000Z");
         let now = format::parse(now).unwrap();
         let staged = Model::stage(workspace, now, cx);
         for name in ["release_conversation", "cancel_title"] {

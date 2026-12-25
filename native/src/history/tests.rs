@@ -259,7 +259,8 @@ fn open_undo(cx: &mut VisualTestContext) {
 
 /// What is asked of the computer, with `more` beside whose edits they are.
 fn wants(commit: bool, more: Value) -> Value {
-    let mut asked = json!({ "conversationId": CHAT, "runId": EDITED, "connectionId": "c1", "commit": commit });
+    let mut asked =
+        json!({ "conversationId": CHAT, "runId": EDITED, "connectionId": "c1", "commit": commit });
     let more = more.as_object().cloned().unwrap_or_default();
     asked.as_object_mut().unwrap().extend(more);
     asked
@@ -281,9 +282,15 @@ fn the_chosen_files_are_taken_back_and_brought_back(cx: &mut TestAppContext) {
             "undoneEdits": { "revision": revision, "files": undone } }])
     };
     staged.answers("undo_files", move |asked| {
-        let is = |name: &str| asked["files"].as_array().is_some_and(|files| files.contains(&name.into()));
+        let is = |name: &str| {
+            asked["files"]
+                .as_array()
+                .is_some_and(|files| files.contains(&name.into()))
+        };
         if asked.get("back").is_some() {
-            return Ok(json!({ "files": ["a.rs"], "undone": false, "parts": [], "marks": told(&[], 2) }));
+            return Ok(
+                json!({ "files": ["a.rs"], "undone": false, "parts": [], "marks": told(&[], 2) }),
+            );
         }
         let parts = [
             part("src/a.rs", [is("src/a.rs"), false]),
@@ -300,13 +307,26 @@ fn the_chosen_files_are_taken_back_and_brought_back(cx: &mut TestAppContext) {
     });
     let cx = stage_over(cx);
     open_undo(cx);
-    assert_eq!(staged.asked("undo_files"), [wants(false, json!({ "files": [] }))], "it only looks at first");
+    assert_eq!(
+        staged.asked("undo_files"),
+        [wants(false, json!({ "files": [] }))],
+        "it only looks at first"
+    );
     let boxes = |cx: &mut VisualTestContext| -> Vec<String> {
         let read = reads(cx);
-        read.into_iter().filter(|line| line.contains("src/") && line.starts_with("CheckBox")).collect()
+        read.into_iter()
+            .filter(|line| line.contains("src/") && line.starts_with("CheckBox"))
+            .collect()
     };
     // One that is undone is not among them, and one its user changed since stays as it is.
-    assert_eq!(boxes(cx), ["CheckBox src/a.rs", "CheckBox src/b.rs", "CheckBox src/c.rs, changed since"]);
+    assert_eq!(
+        boxes(cx),
+        [
+            "CheckBox src/a.rs",
+            "CheckBox src/b.rs",
+            "CheckBox src/c.rs, changed since"
+        ]
+    );
     assert!(reads(cx).iter().any(|line| line == "Button Undo 2 files"));
     click("undo-files/check/src/b.rs", cx);
     assert!(reads(cx).iter().any(|line| line == "Button Undo 1 file"));
@@ -317,15 +337,31 @@ fn the_chosen_files_are_taken_back_and_brought_back(cx: &mut TestAppContext) {
     click("undo-files/line/src/c.rs", cx);
     click("undo-files/line/src/a.rs", cx);
     click("undo-files/confirm", cx);
-    assert_eq!(staged.asked("undo_files")[1], wants(true, json!({ "files": ["src/a.rs"] })));
+    assert_eq!(
+        staged.asked("undo_files")[1],
+        wants(true, json!({ "files": ["src/a.rs"] }))
+    );
     assert!(place("undo-files", cx).is_none());
     let reply = reply_of(&staged);
-    assert_eq!(reply["undoneEdits"], json!({ "revision": 1, "files": ["src/a.rs"] }));
+    assert_eq!(
+        reply["undoneEdits"],
+        json!({ "revision": 1, "files": ["src/a.rs"] })
+    );
     assert!(reply.get("filesUndone").is_none());
-    assert!(reads(cx).iter().any(|line| line.contains("1 file as before.")));
+    assert!(
+        reads(cx)
+            .iter()
+            .any(|line| line.contains("1 file as before."))
+    );
     click("toast-way", cx);
-    assert_eq!(staged.asked("undo_files")[2], wants(true, json!({ "back": "it" })));
-    assert_eq!(reply_of(&staged)["undoneEdits"], json!({ "revision": 2, "files": [] }));
+    assert_eq!(
+        staged.asked("undo_files")[2],
+        wants(true, json!({ "back": "it" }))
+    );
+    assert_eq!(
+        reply_of(&staged)["undoneEdits"],
+        json!({ "revision": 2, "files": [] })
+    );
 }
 
 #[gpui_kit::test]
@@ -337,13 +373,19 @@ fn a_computer_of_an_earlier_release_takes_back_all_of_them(cx: &mut TestAppConte
     let cx = stage_over(cx);
     open_undo(cx);
     assert!(place("undo-files/files", cx).is_some());
-    assert!(place("undo-files/check/src/a.rs", cx).is_none(), "none of them is chosen by itself");
+    assert!(
+        place("undo-files/check/src/a.rs", cx).is_none(),
+        "none of them is chosen by itself"
+    );
     assert!(reply_of(&staged).get("filesUndone").is_none());
     click("undo-files/confirm", cx);
     assert_eq!(staged.asked("undo_files")[1], wants(true, json!({})));
     assert!(place("undo-files", cx).is_none());
     assert_eq!(reply_of(&staged)["filesUndone"], true);
-    assert!(place("toast-way", cx).is_none(), "it cannot bring them back");
+    assert!(
+        place("toast-way", cx).is_none(),
+        "it cannot bring them back"
+    );
     // Nothing is left to take back.
     cx.update(|_, cx| {
         undo_files(&chat(), None, cx);
@@ -409,7 +451,11 @@ fn files_taken_back_already_are_marked_as_they_are_found(cx: &mut TestAppContext
     let cx = stage_over(cx);
     open_undo(cx);
     assert_eq!(reply_of(&staged)["filesUndone"], true);
-    assert!(reads(cx).iter().any(|line| line.contains("No edits to undo.")));
+    assert!(
+        reads(cx)
+            .iter()
+            .any(|line| line.contains("No edits to undo."))
+    );
     click("undo-files/confirm", cx);
     assert_eq!(
         staged.asked("undo_files").len(),

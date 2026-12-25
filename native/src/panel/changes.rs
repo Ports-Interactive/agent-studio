@@ -346,14 +346,7 @@ pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<
         if !memories.files.is_empty() {
             let count = el("small").child(memories.files.len().to_string());
             own.push(el("h4").child("Memories").child(count).into());
-            own.extend(listed(
-                of,
-                &memories.files,
-                &parted,
-                remembers,
-                window,
-                cx,
-            ));
+            own.extend(listed(of, &memories.files, &parted, remembers, window, cx));
         }
         own
     };

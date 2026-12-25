@@ -115,7 +115,14 @@ const fn pick(
     path: &'static str,
     values: &'static [(Val, &'static str)],
 ) -> Choice {
-    Choice::of(name, path, Kind::Pick { values, plain: false })
+    Choice::of(
+        name,
+        path,
+        Kind::Pick {
+            values,
+            plain: false,
+        },
+    )
 }
 
 const fn plain(
@@ -123,10 +130,22 @@ const fn plain(
     path: &'static str,
     values: &'static [(Val, &'static str)],
 ) -> Choice {
-    Choice::of(name, path, Kind::Pick { values, plain: true })
+    Choice::of(
+        name,
+        path,
+        Kind::Pick {
+            values,
+            plain: true,
+        },
+    )
 }
 
-const fn slide(name: &'static str, path: &'static str, range: [f64; 3], unit: &'static str) -> Choice {
+const fn slide(
+    name: &'static str,
+    path: &'static str,
+    range: [f64; 3],
+    unit: &'static str,
+) -> Choice {
     Choice::of(name, path, Kind::Slide { range, unit })
 }
 
@@ -156,12 +175,28 @@ pub const PARTS: [Part; 9] = [
         short: "Sidebar",
         options: &[
             Choice::of("Lists", "lists", Kind::Order(Ordered::Lists)),
-            pick("Shows", "side.kind", &[(w("list"), "List"), (w("rail"), "Rail"), (w("hidden"), "Nothing")]),
-            pick("Side", "side.at", &[(w("left"), "Left"), (w("right"), "Right")]),
+            pick(
+                "Shows",
+                "side.kind",
+                &[
+                    (w("list"), "List"),
+                    (w("rail"), "Rail"),
+                    (w("hidden"), "Nothing"),
+                ],
+            ),
+            pick(
+                "Side",
+                "side.at",
+                &[(w("left"), "Left"), (w("right"), "Right")],
+            ),
             pick(
                 "Groups",
                 "side.group",
-                &[(w("project"), "Projects"), (w("state"), "State"), (w("none"), "One list")],
+                &[
+                    (w("project"), "Projects"),
+                    (w("state"), "State"),
+                    (w("none"), "One list"),
+                ],
             ),
             pick(
                 "History",
@@ -172,7 +207,11 @@ pub const PARTS: [Part; 9] = [
                     (w("folder"), "Folders"),
                 ],
             ),
-            pick("Search", "side.find", &[(w("field"), "Field"), (w("icon"), "Icon")]),
+            pick(
+                "Search",
+                "side.find",
+                &[(w("field"), "Field"), (w("icon"), "Icon")],
+            ),
             flag("Now and its lights", "side.lights"),
         ],
         does: &["found", "plus"],
@@ -185,12 +224,19 @@ pub const PARTS: [Part; 9] = [
             pick(
                 "Lines",
                 "row.lines",
-                &[(Val::Share(1.), "Name"), (Val::Share(2.), "Name and what it does")],
+                &[
+                    (Val::Share(1.), "Name"),
+                    (Val::Share(2.), "Name and what it does"),
+                ],
             ),
             pick(
                 "Height",
                 "density",
-                &[(w("compact"), "Low"), (w("normal"), "Normal"), (w("roomy"), "High")],
+                &[
+                    (w("compact"), "Low"),
+                    (w("normal"), "Normal"),
+                    (w("roomy"), "High"),
+                ],
             ),
             flag("Model", "row.print"),
             flag("Color of the account", "row.account"),
@@ -199,7 +245,11 @@ pub const PARTS: [Part; 9] = [
             pick(
                 "Below a chat",
                 "row.subs",
-                &[(w("all"), "All"), (w("chats"), "Chats"), (w("off"), "Nothing")],
+                &[
+                    (w("all"), "All"),
+                    (w("chats"), "Chats"),
+                    (w("off"), "Nothing"),
+                ],
             ),
             flag("Messages between chats", "row.wire"),
         ],
@@ -230,13 +280,27 @@ pub const PARTS: [Part; 9] = [
             pick(
                 "Width",
                 "chat.width",
-                &[(w("narrow"), "Narrow"), (w("normal"), "Normal"), (w("wide"), "Wide"), (w("full"), "Full")],
+                &[
+                    (w("narrow"), "Narrow"),
+                    (w("normal"), "Normal"),
+                    (w("wide"), "Wide"),
+                    (w("full"), "Full"),
+                ],
             ),
-            pick("Your messages", "chat.mine", &[(w("bubble"), "Bubble"), (w("plain"), "Plain")]),
+            pick(
+                "Your messages",
+                "chat.mine",
+                &[(w("bubble"), "Bubble"), (w("plain"), "Plain")],
+            ),
             pick(
                 "Who answers",
                 "chat.marks",
-                &[(w("print"), "Print"), (w("tile"), "Tile"), (w("name"), "Name"), (w("none"), "None")],
+                &[
+                    (w("print"), "Print"),
+                    (w("tile"), "Tile"),
+                    (w("name"), "Name"),
+                    (w("none"), "None"),
+                ],
             ),
             pick(
                 "Its work",
@@ -251,13 +315,21 @@ pub const PARTS: [Part; 9] = [
             pick(
                 "It folds",
                 "chat.folds",
-                &[(w("steps"), "Step by step"), (w("end"), "Once it is done"), (w("never"), "Never")],
+                &[
+                    (w("steps"), "Step by step"),
+                    (w("end"), "Once it is done"),
+                    (w("never"), "Never"),
+                ],
             )
             .when(|own| own.chat.work != Work::Line),
             pick(
                 "Its thoughts",
                 "chat.thoughts",
-                &[(w("plain"), "In full"), (w("grouped"), "Folded"), (w("hidden"), "Hidden")],
+                &[
+                    (w("plain"), "In full"),
+                    (w("grouped"), "Folded"),
+                    (w("hidden"), "Hidden"),
+                ],
             ),
             pick(
                 "While it works",
@@ -276,13 +348,30 @@ pub const PARTS: [Part; 9] = [
         name: "Message box",
         short: "Message box",
         options: &[
-            pick("Shape", "composer", &[(w("card"), "Card"), (w("line"), "Line"), (w("tall"), "Tall")]),
+            pick(
+                "Shape",
+                "composer",
+                &[
+                    (w("card"), "Card"),
+                    (w("line"), "Line"),
+                    (w("tall"), "Tall"),
+                ],
+            ),
             Choice::of("Buttons", "tools", Kind::Pieces(Bar::Tools)),
-            pick("Model and reasoning", "engine", &[(w("one"), "Together"), (w("two"), "Apart")]),
+            pick(
+                "Model and reasoning",
+                "engine",
+                &[(w("one"), "Together"), (w("two"), "Apart")],
+            ),
             pick(
                 "Limits",
                 "limits",
-                &[(w("line"), "Line"), (w("bars"), "Bars"), (w("ring"), "Ring"), (w("off"), "Nothing")],
+                &[
+                    (w("line"), "Line"),
+                    (w("bars"), "Bars"),
+                    (w("ring"), "Ring"),
+                    (w("off"), "Nothing"),
+                ],
             ),
             plain(
                 "Fable\u{2019}s own week",
@@ -298,7 +387,11 @@ pub const PARTS: [Part; 9] = [
         short: "Side panel",
         options: &[
             flag("Open in new chats", "panel.open"),
-            pick("Place", "panel.at", &[(w("right"), "Right"), (w("bottom"), "Below")]),
+            pick(
+                "Place",
+                "panel.at",
+                &[(w("right"), "Right"), (w("bottom"), "Below")],
+            ),
             Choice::of("Tabs", "tabs", Kind::Order(Ordered::Tabs)),
             Choice::of("On top of Work", "tiles", Kind::Order(Ordered::Tiles)),
         ],
@@ -309,7 +402,11 @@ pub const PARTS: [Part; 9] = [
         name: "Now",
         short: "Now",
         options: &[
-            pick("Drawn as", "now.kind", &[(w("columns"), "Columns"), (w("list"), "List")]),
+            pick(
+                "Drawn as",
+                "now.kind",
+                &[(w("columns"), "Columns"), (w("list"), "List")],
+            ),
             flag("The computer", "now.computer"),
             flag("Accounts", "now.accounts"),
             flag("What happened", "now.feed"),
@@ -333,7 +430,10 @@ pub fn part(id: &str) -> &'static Part {
         "lists" => "sidebar",
         own => own,
     };
-    PARTS.iter().find(|part| part.id == own).unwrap_or(&PARTS[0])
+    PARTS
+        .iter()
+        .find(|part| part.id == own)
+        .unwrap_or(&PARTS[0])
 }
 
 // ---------- what the window does ----------
@@ -352,7 +452,12 @@ const fn does(id: &'static str, choice: Choice) -> Act {
     }
 }
 
-const fn writes(id: &'static str, path: &'static str, name: &'static str, alone: &'static str) -> Act {
+const fn writes(
+    id: &'static str,
+    path: &'static str,
+    name: &'static str,
+    alone: &'static str,
+) -> Act {
     Act {
         id,
         choice: flag(name, path),
@@ -361,17 +466,42 @@ const fn writes(id: &'static str, path: &'static str, name: &'static str, alone:
 }
 
 pub const ACTS: [Act; 19] = [
-    writes("found", "do.found", "After a search", "After a search, cursor in the message"),
+    writes(
+        "found",
+        "do.found",
+        "After a search",
+        "After a search, cursor in the message",
+    ),
     writes("plus", "do.plus", "With +", "With +, cursor in the message"),
-    writes("opened", "do.opened", "After opening a chat", "Opened, cursor in the message"),
-    writes("anywhere", "do.anywhere", "When typing anywhere", "Typing anywhere writes here"),
-    does("enter", pick("Enter", "do.enter", &[(w("send"), "Sends"), (w("line"), "New line")])),
+    writes(
+        "opened",
+        "do.opened",
+        "After opening a chat",
+        "Opened, cursor in the message",
+    ),
+    writes(
+        "anywhere",
+        "do.anywhere",
+        "When typing anywhere",
+        "Typing anywhere writes here",
+    ),
+    does(
+        "enter",
+        pick(
+            "Enter",
+            "do.enter",
+            &[(w("send"), "Sends"), (w("line"), "New line")],
+        ),
+    ),
     does(
         "working",
         pick(
             "Enter while it works",
             "do.working",
-            &[(w("after"), "Waits for the end"), (w("steer"), "Steers the reply")],
+            &[
+                (w("after"), "Waits for the end"),
+                (w("steer"), "Steers the reply"),
+            ],
         ),
     ),
     does("digits", flag("Numbers choose an answer", "do.digits")),
@@ -396,7 +526,11 @@ pub const ACTS: [Act; 19] = [
         pick(
             "After \u{201c}Move to history\u{201d}",
             "do.away",
-            &[(w("next"), "Next chat"), (w("new"), "New chat"), (w("now"), "Now")],
+            &[
+                (w("next"), "Next chat"),
+                (w("new"), "New chat"),
+                (w("now"), "Now"),
+            ],
         ),
     ),
     does(
@@ -404,7 +538,11 @@ pub const ACTS: [Act; 19] = [
         pick(
             "The app opens on",
             "do.start",
-            &[(w("last"), "Last chat"), (w("now"), "Now"), (w("new"), "New chat")],
+            &[
+                (w("last"), "Last chat"),
+                (w("now"), "Now"),
+                (w("new"), "New chat"),
+            ],
         ),
     ),
     does("peek", flag("A look at a chat on hover", "do.peek")),
@@ -423,7 +561,11 @@ pub const ACTS: [Act; 19] = [
     ),
     does(
         "pace",
-        pick("New steps come", "do.pace", &[(w("calm"), "Calmly"), (w("live"), "As they happen")]),
+        pick(
+            "New steps come",
+            "do.pace",
+            &[(w("calm"), "Calmly"), (w("live"), "As they happen")],
+        ),
     ),
     does("pages", flag("New pages open by themselves", "do.pages")),
     does(
@@ -444,7 +586,10 @@ pub fn act(id: &str) -> Option<&'static Act> {
 
 /// What the window does, under what it is about.
 pub const BEHAVES: [(&str, &[&str]); 6] = [
-    ("The cursor goes into the message", &["found", "plus", "opened", "anywhere"]),
+    (
+        "The cursor goes into the message",
+        &["found", "plus", "opened", "anywhere"],
+    ),
     ("Sending", &["enter", "working"]),
     ("Questions", &["answers", "digits"]),
     ("Chats", &["row", "away", "start", "peek", "ask"]),
@@ -456,7 +601,15 @@ pub const BEHAVES: [(&str, &[&str]); 6] = [
 const CHAT_SIZES: [f64; 3] = [12., 20., 0.5];
 
 pub const COLORS: [Choice; 6] = [
-    plain("Mode", "mode", &[(w("dark"), "Dark"), (w("light"), "Light"), (w("system"), "System")]),
+    plain(
+        "Mode",
+        "mode",
+        &[
+            (w("dark"), "Dark"),
+            (w("light"), "Light"),
+            (w("system"), "System"),
+        ],
+    ),
     Choice::of("Theme", "", Kind::Themes),
     Choice::of("Colors", "", Kind::Wells),
     Choice::of("Contrast", "", Kind::Contrast),
@@ -476,20 +629,45 @@ pub const LETTERS: [Choice; 8] = [
 ];
 
 pub const SHAPE: [Choice; 7] = [
-    pick("Drawn", "game", &[(Val::Share(0.), "Smooth"), (Val::Share(1.), "In pixels")]),
+    pick(
+        "Drawn",
+        "game",
+        &[(Val::Share(0.), "Smooth"), (Val::Share(1.), "In pixels")],
+    ),
     pick(
         "Corners",
         "corners",
-        &[(w("square"), "Square"), (w("subtle"), "Subtle"), (w("round"), "Round"), (w("soft"), "Soft")],
+        &[
+            (w("square"), "Square"),
+            (w("subtle"), "Subtle"),
+            (w("round"), "Round"),
+            (w("soft"), "Soft"),
+        ],
     )
     .when(|own| !own.is_pixels()),
-    pick("Lines", "lines", &[(w("none"), "None"), (w("soft"), "Soft"), (w("strong"), "Strong")]),
+    pick(
+        "Lines",
+        "lines",
+        &[
+            (w("none"), "None"),
+            (w("soft"), "Soft"),
+            (w("strong"), "Strong"),
+        ],
+    ),
     pick(
         "Room",
         "density",
-        &[(w("compact"), "Compact"), (w("normal"), "Normal"), (w("roomy"), "Roomy")],
+        &[
+            (w("compact"), "Compact"),
+            (w("normal"), "Normal"),
+            (w("roomy"), "Roomy"),
+        ],
     ),
-    pick("Frame", "frame", &[(w("inset"), "Inset"), (w("full"), "To the edge")]),
+    pick(
+        "Frame",
+        "frame",
+        &[(w("inset"), "Inset"), (w("full"), "To the edge")],
+    ),
     plain(
         "Zoom",
         "zoom",
@@ -501,7 +679,11 @@ pub const SHAPE: [Choice; 7] = [
             (Val::Share(1.25), "125%"),
         ],
     ),
-    pick("Motion", "motion", &[(w("off"), "Still"), (w("calm"), "Calm")]),
+    pick(
+        "Motion",
+        "motion",
+        &[(w("off"), "Still"), (w("calm"), "Calm")],
+    ),
 ];
 
 /// The colors of a theme by the names it keeps them by, those most look for first.
@@ -515,12 +697,22 @@ pub const WELLS: [(&str, &str); 4] = [
 pub const MORE_WELLS: [(&str, &[(&str, &str)]); 4] = [
     (
         "Surfaces",
-        &[("surface", "Cards"), ("border", "Lines"), ("bubble", "Your messages"), ("code", "Code")],
+        &[
+            ("surface", "Cards"),
+            ("border", "Lines"),
+            ("bubble", "Your messages"),
+            ("code", "Code"),
+        ],
     ),
     ("Text", &[("secondary", "Secondary"), ("muted", "Muted")]),
     (
         "Status",
-        &[("success", "Success"), ("warning", "Warning"), ("danger", "Error"), ("info", "Info")],
+        &[
+            ("success", "Success"),
+            ("warning", "Warning"),
+            ("danger", "Error"),
+            ("info", "Info"),
+        ],
     ),
     (
         "Code",
@@ -558,21 +750,33 @@ mod tests {
             let now = first.value();
             let now = at(&now, choice.path).unwrap_or_else(|| panic!("nothing at {}", choice.path));
             let Kind::Pick { values, .. } = choice.kind else {
-                assert_eq!(now.is_boolean(), matches!(choice.kind, Kind::Flag), "{}", choice.path);
+                assert_eq!(
+                    now.is_boolean(),
+                    matches!(choice.kind, Kind::Flag),
+                    "{}",
+                    choice.path
+                );
                 continue;
             };
             let chosen = values.iter().filter(|(value, _)| value.is(now));
             assert_eq!(chosen.count(), 1, "{} is {now}", choice.path);
             for (value, _) in values {
                 let own = first.with(choice.path, value.value()).value();
-                assert!(value.is(at(&own, choice.path).unwrap()), "{} {value:?}", choice.path);
+                assert!(
+                    value.is(at(&own, choice.path).unwrap()),
+                    "{} {value:?}",
+                    choice.path
+                );
             }
         }
     }
 
     #[test]
     fn every_act_and_every_color_has_its_place() {
-        let mut listed: Vec<&str> = BEHAVES.iter().flat_map(|(_, acts)| acts.iter().copied()).collect();
+        let mut listed: Vec<&str> = BEHAVES
+            .iter()
+            .flat_map(|(_, acts)| acts.iter().copied())
+            .collect();
         for id in PARTS.iter().flat_map(|part| part.does).chain(&listed) {
             assert!(act(id).is_some(), "{id}");
         }

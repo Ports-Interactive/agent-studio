@@ -28,7 +28,8 @@ fn working(cx: &mut TestAppContext) -> (Staged, &mut VisualTestContext) {
         chat("second", "14:00", json!({})),
         at_work("busy"),
     ];
-    let more = json!({ "answers": { "live_runs": [{ "runId": "at-work", "conversationId": "busy" }] } });
+    let more =
+        json!({ "answers": { "live_runs": [{ "runId": "at-work", "conversationId": "busy" }] } });
     let (staged, cx) = open(chats_of(chats, more), Place::Chat("busy".into()), cx);
     staged.answers("steer_run", |_| Ok(Value::Null));
     cx.simulate_resize(size(px(1500.), px(900.)));
@@ -85,12 +86,19 @@ fn the_cursor_goes_into_the_message_where_that_was_chosen(cx: &mut TestAppContex
         does("do.opened", goes, cx);
         elsewhere(cx);
         click("chat:second", cx);
-        assert_eq!((at(cx), writes(cx)), (on("second"), goes), "as it is opened");
+        assert_eq!(
+            (at(cx), writes(cx)),
+            (on("second"), goes),
+            "as it is opened"
+        );
         // What is written with the keyboard nowhere.
         does("do.anywhere", goes, cx);
         elsewhere(cx);
         keys("h i", cx);
-        assert_eq!((message(cx).as_str(), writes(cx)), (if goes { "hi" } else { "" }, goes));
+        assert_eq!(
+            (message(cx).as_str(), writes(cx)),
+            (if goes { "hi" } else { "" }, goes)
+        );
         if goes {
             keys("ctrl-a backspace", cx);
         }
@@ -121,7 +129,9 @@ fn enter_sends_or_begins_a_line(cx: &mut TestAppContext) {
 fn enter_waits_for_the_end_or_steers(cx: &mut TestAppContext) {
     let (staged, cx) = working(cx);
     let went = |staged: &Staged| {
-        let queued = staged.settings()["queuedMessages"].as_array().map_or(0, Vec::len);
+        let queued = staged.settings()["queuedMessages"]
+            .as_array()
+            .map_or(0, Vec::len);
         (queued, staged.asked("steer_run").len())
     };
     click("message", cx);
@@ -142,7 +152,15 @@ fn enter_waits_for_the_end_or_steers(cx: &mut TestAppContext) {
 fn a_press_in_the_list_has_a_tab_that_passes_or_one_of_its_own(cx: &mut TestAppContext) {
     let cx = window(cx);
     let tabs = |cx: &mut VisualTestContext| -> Vec<Place> {
-        cx.update(|_, cx| cx.model().nav.read(cx).tabs().iter().map(|tab| tab.place.clone()).collect())
+        cx.update(|_, cx| {
+            cx.model()
+                .nav
+                .read(cx)
+                .tabs()
+                .iter()
+                .map(|tab| tab.place.clone())
+                .collect()
+        })
     };
     click("chat:first", cx);
     assert_eq!(tabs(cx), [on("first")]);
@@ -159,7 +177,10 @@ fn a_tab_stays_once_something_was_sent_in_it(cx: &mut TestAppContext) {
     let keeps = |cx: &mut VisualTestContext| -> Vec<(Place, bool)> {
         let tabs = |cx: &mut App| -> Vec<(Place, bool)> {
             let nav = cx.model().nav.read(cx);
-            nav.tabs().iter().map(|tab| (tab.place.clone(), tab.keeps)).collect()
+            nav.tabs()
+                .iter()
+                .map(|tab| (tab.place.clone(), tab.keeps))
+                .collect()
         };
         cx.update(|_, cx| tabs(cx))
     };
@@ -196,11 +217,13 @@ fn a_chat_is_looked_at_on_hover_where_that_is_wanted(cx: &mut TestAppContext) {
         let row = place("chat:first", cx).unwrap().center();
         cx.simulate_mouse_move(row + point(px(0.), px(400.)), None, Modifiers::default());
         settle(cx);
-        cx.executor().advance_clock(std::time::Duration::from_secs(2));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
         settle(cx);
         cx.simulate_mouse_move(row, None, Modifiers::default());
         settle(cx);
-        cx.executor().advance_clock(std::time::Duration::from_secs(2));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
         settle(cx);
         super::shows("peek", cx)
     };
@@ -216,7 +239,8 @@ fn a_chat_follows_what_comes_or_stands_still(cx: &mut TestAppContext) {
         let text = "It goes on for some lines, and then for some more.\n\n".repeat(lines);
         staged.says("at-work", vec![json!({ "kind": "text", "text": text })]);
         for _ in 0..80 {
-            cx.executor().advance_clock(std::time::Duration::from_millis(100));
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(100));
             cx.update(|window, cx| window.simulate_next_frame(cx));
             settle(cx);
         }
@@ -249,11 +273,17 @@ fn the_side_panel_is_of_each_chat_or_the_same_for_all(cx: &mut TestAppContext) {
         cx.update(|_, cx| cx.model().frame.read(cx).panel(id, cx).tab)
     };
     click("tab/Changes", cx);
-    assert_eq!((tab("second", cx), tab("first", cx)), (Tab::Changes, Tab::Work));
+    assert_eq!(
+        (tab("second", cx), tab("first", cx)),
+        (Tab::Changes, Tab::Work)
+    );
     does("do.panel", "all", cx);
     click("chat:first", cx);
     click("tab/Details", cx);
-    assert_eq!((tab("second", cx), tab("first", cx)), (Tab::Details, Tab::Details));
+    assert_eq!(
+        (tab("second", cx), tab("first", cx)),
+        (Tab::Details, Tab::Details)
+    );
 }
 
 #[gpui_kit::test]
@@ -262,17 +292,31 @@ fn every_key_does_what_it_says_and_goes_where_it_is_put(cx: &mut TestAppContext)
         let state = |cx: &mut VisualTestContext| {
             cx.update(|_, cx| {
                 let nav = cx.model().nav.read(cx);
-                let (place, over, tabs) = (nav.place().clone(), nav.over().count(), nav.tabs().len());
+                let (place, over, tabs) =
+                    (nav.place().clone(), nav.over().count(), nav.tabs().len());
                 let frame = cx.model().frame.read(cx);
                 let chat: gpui_kit::SharedString = "busy".into();
                 let panel = frame.panel(&chat, cx).open;
-                let row = cx.model().workspace.read(cx).row(&chat).map(|row| row.settings.plans());
+                let row = cx
+                    .model()
+                    .workspace
+                    .read(cx)
+                    .row(&chat)
+                    .map(|row| row.settings.plans());
                 (place, over, tabs, panel, row)
             })
         };
-        let before = (state(cx), super::shows("find", cx), super::shows("toast-way", cx));
+        let before = (
+            state(cx),
+            super::shows("find", cx),
+            super::shows("toast-way", cx),
+        );
         keys(pressed, cx);
-        let after = (state(cx), super::shows("find", cx), super::shows("toast-way", cx));
+        let after = (
+            state(cx),
+            super::shows("find", cx),
+            super::shows("toast-way", cx),
+        );
         assert_ne!(before, after, "{} with {pressed}", which.name());
     };
     let (staged, cx) = working(cx);
@@ -289,7 +333,10 @@ fn every_key_does_what_it_says_and_goes_where_it_is_put(cx: &mut TestAppContext)
             };
             if own {
                 let Some(key) = free.next() else { break };
-                let (id, now) = (which.id().to_owned(), format!("Ctrl {}", key.to_uppercase()));
+                let (id, now) = (
+                    which.id().to_owned(),
+                    format!("Ctrl {}", key.to_uppercase()),
+                );
                 cx.update(|_, cx| look::change(cx, |own| _ = own.keys.insert(id, now)));
                 settle(cx);
                 pressed = format!("ctrl-{key}");
@@ -308,7 +355,9 @@ fn every_key_does_what_it_says_and_goes_where_it_is_put(cx: &mut TestAppContext)
                     let plans = |cx: &mut VisualTestContext| {
                         let read = |cx: &App| {
                             let workspace = cx.model().workspace.read(cx);
-                            workspace.row("first").is_some_and(|row| row.settings.plans())
+                            workspace
+                                .row("first")
+                                .is_some_and(|row| row.settings.plans())
                         };
                         cx.update(|_, cx| read(cx))
                     };
@@ -318,7 +367,9 @@ fn every_key_does_what_it_says_and_goes_where_it_is_put(cx: &mut TestAppContext)
                 }
                 Does::Needs => {
                     keys(&pressed, cx);
-                    let told = reads(cx).iter().any(|line| line.contains("Nothing needs you."));
+                    let told = reads(cx)
+                        .iter()
+                        .any(|line| line.contains("Nothing needs you."));
                     assert!(told, "{pressed}");
                 }
                 Does::Away => {

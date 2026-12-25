@@ -13,7 +13,8 @@ fn at(id: &str) -> Place {
 
 impl Stand<'_> {
     fn acts(&mut self, what: &str, to: &str) {
-        self.cx.update(|_, cx| look::set(&format!("do.{what}"), json!(to), cx));
+        self.cx
+            .update(|_, cx| look::set(&format!("do.{what}"), json!(to), cx));
         settle(self.cx);
     }
 
@@ -23,7 +24,8 @@ impl Stand<'_> {
     }
 
     fn plans(&mut self) -> bool {
-        self.cx.update(|_, cx| cx.model().next.read(cx).settings(cx).plans())
+        self.cx
+            .update(|_, cx| cx.model().next.read(cx).settings(cx).plans())
     }
 }
 
@@ -48,7 +50,10 @@ fn ctrl_enter_sends_the_other_way_while_a_reply_runs(cx: &mut TestAppContext) {
     stand.press("enter");
     stand.fill("Into it");
     stand.press("ctrl-enter");
-    assert_eq!((stand.queued(), stand.steered()), (vec!["After it".into()], vec!["Into it".into()]));
+    assert_eq!(
+        (stand.queued(), stand.steered()),
+        (vec!["After it".into()], vec!["Into it".into()])
+    );
     // The other way round where its user has it steer.
     stand.acts("working", "steer");
     stand.fill("Into it too");
@@ -72,16 +77,25 @@ fn a_message_that_waits_goes_into_the_reply_or_back_into_the_box(cx: &mut TestAp
     }
     let id = |at: usize, stand: &Stand| {
         let settings = stand.app.settings();
-        settings["queuedMessages"][at]["id"].as_str().unwrap().to_owned()
+        settings["queuedMessages"][at]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
     };
     let first = id(0, &stand);
     stand.click(&format!("queued/{first}/steer"));
     assert_eq!(stand.steered(), ["First"]);
-    assert_eq!((stand.queued(), stand.text()), (vec!["Second".into(), "Third".into()], String::new()));
+    assert_eq!(
+        (stand.queued(), stand.text()),
+        (vec!["Second".into(), "Third".into()], String::new())
+    );
     // The up key takes the last back into an empty box, and moves the caret in any other.
     stand.click("message");
     stand.press("up");
-    assert_eq!((stand.queued(), stand.text()), (vec!["Second".to_owned()], "Third".into()));
+    assert_eq!(
+        (stand.queued(), stand.text()),
+        (vec!["Second".to_owned()], "Third".into())
+    );
     stand.press("up");
     assert_eq!(stand.queued(), ["Second"]);
     let second = id(0, &stand);
@@ -101,7 +115,9 @@ fn shift_tab_plans_first_and_a_chip_says_so(cx: &mut TestAppContext) {
     stand.click("chip/plan");
     assert!(!stand.plans() && !stand.shows("chip/plan"));
     // With a key of its user's own, Shift+Tab goes back as anywhere else.
-    stand.cx.update(|_, cx| look::set("keys.plan", json!("Ctrl P"), cx));
+    stand
+        .cx
+        .update(|_, cx| look::set("keys.plan", json!("Ctrl P"), cx));
     stand.click("message");
     stand.press("shift-tab");
     stand.types("!");
@@ -115,7 +131,9 @@ fn the_box_has_three_shapes(cx: &mut TestAppContext) {
     let idle = chat(ONE, "Idle", codex(), json!({}));
     let mut stand = open(workspace(vec![idle]), at(ONE), cx);
     let high = |shape: &str, stand: &mut Stand| {
-        stand.cx.update(|_, cx| look::set("composer", json!(shape), cx));
+        stand
+            .cx
+            .update(|_, cx| look::set("composer", json!(shape), cx));
         settle(stand.cx);
         place("composer", stand.cx).unwrap().size.height
     };

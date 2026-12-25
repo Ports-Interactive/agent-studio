@@ -213,7 +213,9 @@ fn pictures_of_other_chats_are_attached_again(cx: &mut TestAppContext) {
     let tiles = crate::testing::places("images/", stand.cx).into_iter();
     let tiles: Vec<String> = tiles.map(|(name, _)| name).collect();
     // Beside the pictures are the files and the button that adds what was chosen.
-    let tiles = tiles.iter().filter(|name| !["images/files", "images/add", "images/close"].contains(&name.as_str()));
+    let tiles = tiles
+        .iter()
+        .filter(|name| !["images/files", "images/add", "images/close"].contains(&name.as_str()));
     let tiles: Vec<&String> = tiles.collect();
     assert_eq!(tiles.len(), 2, "{tiles:?}");
     for tile in tiles {

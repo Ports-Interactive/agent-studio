@@ -76,7 +76,12 @@ pub fn part(own: El, id: &'static str, of: u64, on: bool) -> El {
         move |at, _, _| {
             LIE.with_borrow_mut(|all| {
                 all.retain(|own| (own.part, own.of) != (id, of));
-                all.push(Lies { part: id, of, on, at });
+                all.push(Lies {
+                    part: id,
+                    of,
+                    on,
+                    at,
+                });
             });
         },
         |_, _, _, _| {},
@@ -101,7 +106,9 @@ pub(super) fn place_of(id: &str) -> Option<Bounds<Pixels>> {
         let first = own.min_by(|one, other| {
             let key = |own: &Lies| (!own.on, own.at.top());
             let (one, other) = (key(one), key(other));
-            one.0.cmp(&other.0).then(one.1.as_f32().total_cmp(&other.1.as_f32()))
+            one.0
+                .cmp(&other.0)
+                .then(one.1.as_f32().total_cmp(&other.1.as_f32()))
         });
         first.map(|own| own.at)
     })

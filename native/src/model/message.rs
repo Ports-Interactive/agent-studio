@@ -1357,7 +1357,10 @@ impl Message {
 
     /// What it asks that its user has yet to answer, in its own words.
     pub fn asks(&self) -> Option<SharedString> {
-        let mut asked = self.questions.iter().filter(|asked| asked.status == "pending");
+        let mut asked = self
+            .questions
+            .iter()
+            .filter(|asked| asked.status == "pending");
         let asked = asked.next().filter(|_| self.is_running());
         if let Some(asked) = asked {
             return match &asked.plan_approval {

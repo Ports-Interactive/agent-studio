@@ -129,7 +129,10 @@ pub fn mark_undone(chat: &mut Value, marks: &[Marked], now: &str) -> Result<(), 
         let (Some(mark), Some(reply)) = (mark, reply.as_object_mut()) else {
             continue;
         };
-        let before = (reply.get("filesUndone").cloned(), reply.get("undoneEdits").cloned());
+        let before = (
+            reply.get("filesUndone").cloned(),
+            reply.get("undoneEdits").cloned(),
+        );
         match mark.files_undone {
             true => _ = reply.insert("filesUndone".into(), true.into()),
             false => _ = reply.remove("filesUndone"),
@@ -137,7 +140,10 @@ pub fn mark_undone(chat: &mut Value, marks: &[Marked], now: &str) -> Result<(), 
         if let Some(edits) = &mark.undone_edits {
             reply.insert("undoneEdits".into(), json!(edits));
         }
-        let after = (reply.get("filesUndone").cloned(), reply.get("undoneEdits").cloned());
+        let after = (
+            reply.get("filesUndone").cloned(),
+            reply.get("undoneEdits").cloned(),
+        );
         marked |= before != after;
     }
     if marked {

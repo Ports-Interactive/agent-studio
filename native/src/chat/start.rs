@@ -46,18 +46,34 @@ pub fn begin(
     window: &mut Window,
     cx: &mut App,
 ) -> El {
-    let flow = cx.model().next.read(cx).scratch().and_then(|scratch| scratch.flow.clone());
+    let flow = cx
+        .model()
+        .next
+        .read(cx)
+        .scratch()
+        .and_then(|scratch| scratch.flow.clone());
     // One that changes a workflow works where that does.
-    let places = flow.as_ref().is_none_or(|flow| flow.id.is_none()).then(|| folders::places(cx));
-    let kind = flow.filter(|flow| flow.id.is_none()).map(|flow| flow.mission);
+    let places = flow
+        .as_ref()
+        .is_none_or(|flow| flow.id.is_none())
+        .then(|| folders::places(cx));
+    let kind = flow
+        .filter(|flow| flow.id.is_none())
+        .map(|flow| flow.mission);
     let kinds = kind.map(|dynamic| {
         let list = vec![
-            (false, "Static".into(), Some("The same steps each time".into())),
+            (
+                false,
+                "Static".into(),
+                Some("The same steps each time".into()),
+            ),
             (true, "Dynamic".into(), Some("A goal".into())),
         ];
-        tabs("Kind", &dynamic, list, |dynamic, _, cx| workflows::choose_kind(dynamic, cx))
-            .class("evenly")
-            .key("welcome/kind")
+        tabs("Kind", &dynamic, list, |dynamic, _, cx| {
+            workflows::choose_kind(dynamic, cx)
+        })
+        .class("evenly")
+        .key("welcome/kind")
     });
     let presets = kind.is_some_and(|dynamic| !dynamic).then(|| {
         let presets = Preset::ALL.map(|preset| {
@@ -67,7 +83,10 @@ pub fn begin(
                 .child(preset.name())
                 .press(move |_, _, cx| workflows::start_preset(preset, cx).detach())
         });
-        el("div.acts").role("group").says("Start from").children(presets)
+        el("div.acts")
+            .role("group")
+            .says("Start from")
+            .children(presets)
     });
     let (wide, of) = (px(frame::column_wide(wide, window, cx)), standing(cx));
     let column = el("div.col")
@@ -75,7 +94,13 @@ pub fn begin(
         .children(kinds)
         .children(presets)
         .put(composer.clone().kept(wide, of));
-    scrolled_by("welcome", scroll, el("div.start").key("welcome").child(column), window, cx)
+    scrolled_by(
+        "welcome",
+        scroll,
+        el("div.start").key("welcome").child(column),
+        window,
+        cx,
+    )
 }
 
 /// Takes the files and the pictures dragged over the page, and says so.

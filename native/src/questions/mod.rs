@@ -23,7 +23,7 @@ use card::Live;
 use elicitation::ElicitationForm;
 use form::QuestionForm;
 use futures::{FutureExt, future::BoxFuture};
-use gpui_kit::{App, Entity, IntoElement, SharedString, Window};
+use gpui_kit::{App, Context, Entity, IntoElement, SharedString, Subscription, Window};
 use plans::Decision;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -262,6 +262,7 @@ pub struct Waiting {
     what: Waits,
 }
 
+#[derive(Clone)]
 enum Waits {
     Answer(Live),
     Plan(Asker, SharedString, Entity<Decision>),
@@ -302,6 +303,42 @@ pub fn waiting(chat: &Entity<Chat>, id: &SharedString, cx: &mut App) -> Option<W
 }
 
 impl Waiting {
+    /// The request it is.
+    pub fn id(&self) -> &SharedString {
+        match &self.what {
+            Waits::Answer(live) => &live.request.id,
+            Waits::Plan(_, request, _) => request,
+        }
+    }
+
+    /// Hears of everything that changes with it.
+    pub fn hears<V: 'static>(
+        &self,
+        cx: &mut Context<V>,
+        heard: impl Fn(&mut V, &mut Context<V>) + 'static,
+    ) -> Subscription {
+        match &self.what {
+            Waits::Answer(live) => cx.observe(&live.form, move |own, _, cx| heard(own, cx)),
+            Waits::Plan(_, _, decision) => cx.observe(decision, move |own, _, cx| heard(own, cx)),
+        }
+    }
+
+    /// Whether an answer is on its way.
+    pub fn is_sending(&self, cx: &App) -> bool {
+        match &self.what {
+            Waits::Answer(live) => live.form.read(cx).busy,
+            Waits::Plan(_, _, decision) => decision.read(cx).is_busy(),
+        }
+    }
+
+    /// Whether one arrived, which the reply has yet to say.
+    pub fn is_sent(&self, cx: &App) -> bool {
+        match &self.what {
+            Waits::Answer(live) => live.form.read(cx).sent().is_some(),
+            Waits::Plan(_, _, decision) => decision.read(cx).is_sent(),
+        }
+    }
+
     pub fn is_plan(&self) -> bool {
         matches!(self.what, Waits::Plan(..))
     }

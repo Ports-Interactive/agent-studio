@@ -32,6 +32,10 @@ impl Decision {
         self.changes
     }
 
+    pub fn is_busy(&self) -> bool {
+        self.busy
+    }
+
     pub fn is_sent(&self) -> bool {
         self.sent.is_some()
     }

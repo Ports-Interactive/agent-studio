@@ -170,8 +170,20 @@ impl Composer {
                 .child("Plan first")
                 .child(el("span").child("×"))
                 .press(self.presses(cx, |composer, _, cx| composer.plan(false, cx)))
-        })?;
-        Some(el("div.chips").child(plan))
+        });
+        let changing = self.blocked(cx).filter(|waiting| waiting.is_changing(cx));
+        let changes = changing.map(|waiting| {
+            el("button.chip")
+                .key("chip/changes")
+                .title("Write a message instead")
+                .says("Changes the plan")
+                .child(icon("pencil", 13.))
+                .child("Changes the plan")
+                .child(el("span").child("×"))
+                .press(move |_, _, cx| waiting.stop_changing(cx))
+        });
+        let chips: Vec<El> = plan.into_iter().chain(changes).collect();
+        (!chips.is_empty()).then(|| el("div.chips").children(chips))
     }
 
     /// The images attached, each opened large by a press and taken out by its cross.

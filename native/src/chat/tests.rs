@@ -7,6 +7,7 @@ mod find;
 mod folders;
 mod offers;
 mod page;
+mod who;
 
 use super::{ChatPage, column::Handle};
 use crate::{

@@ -768,9 +768,21 @@ fn a_heading_stays_as_it_folds_at_the_end(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn what_comes_atop_the_list_shows(cx: &mut TestAppContext) {
     let mut listed: Vec<Value> = (1..=8)
-        .map(|at| chat(&format!("c{at}"), &format!("Chat {at}"), &format!("13:{}", 59 - at), json!({})))
+        .map(|at| {
+            chat(
+                &format!("c{at}"),
+                &format!("Chat {at}"),
+                &format!("13:{}", 59 - at),
+                json!({}),
+            )
+        })
         .collect();
-    listed.push(chat("away", "Snoozed", "10:00", json!({ "archived": true })));
+    listed.push(chat(
+        "away",
+        "Snoozed",
+        "10:00",
+        json!({ "archived": true }),
+    ));
     let more = json!({ "appSessions": [{ "id": "now", "environmentId": "win",
         "startedAt": "2026-12-22T14:00:00.000Z" }] });
     let (_, cx) = open(workspace(listed, more), "c1", cx);
@@ -1136,10 +1148,9 @@ fn a_list_in_its_place_is_not_drawn_for_its_reader(cx: &mut TestAppContext) {
     };
     let (within, beside) = (view(cx).center(), point(px(800.), px(500.)));
     goes(within, cx);
-    // The row the pointer leaves is drawn without it, once.
-    assert_eq!(goes(beside, cx), 1, "nothing of it closes");
+    assert_eq!(goes(beside, cx), 0, "nothing of it closes");
     agents(&["a"], &staged, cx);
     agents(&[], &staged, cx);
     goes(within, cx);
-    assert!(goes(beside, cx) > 1, "its room does");
+    assert!(goes(beside, cx) > 0, "its room does");
 }

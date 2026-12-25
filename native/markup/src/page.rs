@@ -3,7 +3,7 @@
 //! with every frame.
 use crate::{
     computed::{Computed, Face, Paint, Setting, compute, within as length_in},
-    css::{Asks, Declaration, Sheet},
+    css::{Asked, Asks, Declaration, Sheet},
     draw::Drawn,
     names::Name,
     select::{Among, Beside, Combinator, Seen, Sign, States},
@@ -33,7 +33,7 @@ pub struct Page {
     /// Moves on as anything everything goes by changes.
     revision: Cell<u64>,
     worked: RefCell<FxHashMap<u64, Rc<Worked>>>,
-    asks: RefCell<FxHashMap<Sign, Asks>>,
+    asks: RefCell<FxHashMap<Sign, Rc<Asked>>>,
     /// The widths its rules ask of what they are within, each once.
     bounds: Vec<crate::css::Width>,
     pub(crate) drawn: Drawn,
@@ -128,13 +128,18 @@ impl Page {
         }
     }
 
-    fn asks(&self, sign: &Sign) -> Asks {
-        if let Some(asks) = self.asks.borrow().get(sign) {
-            return *asks;
-        }
-        let asks = self.sheet.asks(sign);
-        self.asks.borrow_mut().insert(sign.clone(), asks);
-        asks
+    /// What the sheet asks of an element of `sign` in `parent`.
+    fn asks(&self, sign: &Sign, parent: Option<&Rc<Placed>>) -> Asks {
+        let known = self.asks.borrow().get(sign).cloned();
+        let asked = known.unwrap_or_else(|| {
+            let asked = Rc::new(self.sheet.asks(sign));
+            self.asks.borrow_mut().insert(sign.clone(), asked.clone());
+            asked
+        });
+        asked.within(|| {
+            let parent = parent.map(|parent| &**parent);
+            std::iter::successors(parent, |own| own.parent.as_deref()).map(|own| &*own.sign)
+        })
     }
 }
 
@@ -414,7 +419,7 @@ pub fn place(new: New, window: &mut Window, cx: &mut App) -> Rc<Placed> {
     let step = WALK.with_borrow(|walk| walk.last().cloned());
     let page = cx.global::<Page>();
     page.follow(window.scale_factor());
-    let asks = page.asks(new.sign);
+    let asks = page.asks(new.sign, step.as_ref().map(|step| &step.placed));
     let sheet = page.sheet.clone();
     let holds = match asks.holds {
         0 => 0,

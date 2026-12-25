@@ -3,7 +3,7 @@
 //! read is a mistake in them, told by `Sheet::unread` and held to nothing by the tests.
 use crate::{
     names::Name,
-    select::{Compound, Holding, Key, Reader, Selector, Sign, Test},
+    select::{Combinator, Compound, Holding, Key, Reader, Selector, Sign, Test},
     split::{split, words},
 };
 use rustc_hash::FxHashMap;
@@ -278,22 +278,41 @@ impl Sheet {
     }
 
     /// What the sheet tells elements of `sign` by beside it, in any part of a selector.
-    pub fn asks(&self, sign: &Sign) -> Asks {
-        let mut asks = Asks::default();
+    pub fn asks(&self, sign: &Sign) -> Asked {
+        let mut asked = Asked::default();
+        let always = &mut asked.always;
+        let mut some: Vec<Around> = Vec::new();
         for rule in &self.rules {
-            of_compound(&rule.selector.last, sign, &mut asks);
-            for (at, (combinator, compound)) in rule.selector.before.iter().enumerate() {
+            let before = &rule.selector.before;
+            let own = std::iter::once(&rule.selector.last).chain(before.iter().map(|one| &one.1));
+            for (at, compound) in own.enumerate() {
+                let mut asks = Asks::default();
                 of_compound(compound, sign, &mut asks);
+                if asks == Asks::default() {
+                    continue;
+                }
+                match before.get(at) {
+                    Some((how @ (Combinator::Within | Combinator::Child), of)) if !of.is_page() => {
+                        let known = some.iter_mut().find(|one| one.how == *how && one.of == *of);
+                        match known {
+                            Some(known) => known.asks.add(asks),
+                            None => some.push(Around {
+                                asks,
+                                how: *how,
+                                of: of.clone(),
+                            }),
+                        }
+                    }
+                    _ => always.add(asks),
+                }
+            }
+            for (at, (combinator, _)) in before.iter().enumerate() {
                 let next = match at {
                     0 => &rule.selector.last,
-                    at => &rule.selector.before[at - 1].1,
+                    at => &before[at - 1].1,
                 };
-                if matches!(
-                    combinator,
-                    crate::select::Combinator::Next | crate::select::Combinator::After
-                ) && may_be(next, sign)
-                {
-                    asks.before = true;
+                if matches!(combinator, Combinator::Next | Combinator::After) && may_be(next, sign) {
+                    always.before = true;
                 }
             }
             // A number it has by its place.
@@ -301,10 +320,68 @@ impl Sheet {
                 one.what == What::Property(Property::Content) && one.value.contains("counter(")
             };
             if rule.block.iter().any(counts) && may_be(&rule.selector.last, sign) {
-                asks.among = true;
+                always.among = true;
             }
         }
-        asks
+        some.retain(|one| !asked.always.has(one.asks));
+        asked.some = some;
+        asked
+    }
+}
+
+/// What the sheet asks of the elements of a sign, whatever they stand in, and of those that stand in something:
+/// a rule for the columns of a chart has nobody but them follow the pointer, though they are any `div`.
+#[derive(Clone, Debug, Default)]
+pub struct Asked {
+    always: Asks,
+    some: Vec<Around>,
+}
+
+#[derive(Clone, Debug)]
+struct Around {
+    asks: Asks,
+    how: Combinator,
+    of: Compound,
+}
+
+impl Asked {
+    /// What is asked of one that stands in elements of the signs `around`, the nearest first.
+    pub fn within<'a, I: Iterator<Item = &'a Sign>>(&self, around: impl Fn() -> I) -> Asks {
+        let mut all = self.always;
+        for one in &self.some {
+            if all.has(one.asks) {
+                continue;
+            }
+            let reach = if one.how == Combinator::Child { 1 } else { usize::MAX };
+            if around().take(reach).any(|sign| may_be(&one.of, sign)) {
+                all.add(one.asks);
+            }
+        }
+        all
+    }
+}
+
+impl Asks {
+    fn add(&mut self, more: Self) {
+        self.states |= more.states;
+        self.holds |= more.holds;
+        self.among |= more.among;
+        self.empty |= more.empty;
+        self.before |= more.before;
+    }
+
+    /// Whether it asks all that `other` does.
+    fn has(self, other: Self) -> bool {
+        let mut both = self;
+        both.add(other);
+        both == self
+    }
+}
+
+impl Compound {
+    /// Whether it is the page itself, which everything stands in.
+    fn is_page(&self) -> bool {
+        self.tag.is_none() && self.classes.len() == 1 && self.classes[0].text() == "as"
     }
 }
 
@@ -719,6 +796,30 @@ mod tests {
                 "--n:4"
             ]
         );
+    }
+
+    #[test]
+    fn a_rule_asks_nothing_of_what_stands_elsewhere() {
+        let sheet = Sheet::new(&[".as .chart > div:hover span { opacity: 1 }
+             .as .list button:hover { opacity: 1 } .as .row:hover { opacity: 1 }"]);
+        let sign = |tag: &str, class: &str| Sign {
+            tag: Some(Name::of(tag)),
+            classes: class.split_whitespace().map(Name::of).collect(),
+            attributes: SmallVec::new(),
+        };
+        let hovers = |own: &Sign, around: &[Sign]| {
+            let asks = sheet.asks(own).within(|| around.iter());
+            asks.states != 0
+        };
+        let (page, box_, list) = (sign("div", "as"), sign("div", ""), sign("div", "list"));
+        let chart = sign("div", "chart");
+        assert!(!hovers(&box_, &[list.clone(), page.clone()]));
+        assert!(hovers(&box_, &[chart.clone(), page.clone()]));
+        assert!(!hovers(&box_, &[box_.clone(), chart, page.clone()]), "it stands right in it");
+        let button = sign("button", "");
+        assert!(hovers(&button, &[box_.clone(), list, page.clone()]));
+        assert!(!hovers(&button, &[box_, page.clone()]));
+        assert!(hovers(&sign("div", "row"), &[page]));
     }
 
     #[test]

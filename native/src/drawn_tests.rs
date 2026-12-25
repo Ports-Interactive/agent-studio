@@ -415,6 +415,39 @@ fn an_edge_that_is_dragged_draws_what_it_gives_room(cx: &mut TestAppContext) {
     assert!(counts.contains_key("panel") && !sidebar, "{counts:?}");
 }
 
+/// A box that holds others follows the pointer for no rule of something else (`Asked`): all in it would be
+/// drawn again as the pointer comes to it, and as it comes under a pointer that rests.
+#[gpui_kit::test]
+fn the_pointer_goes_from_part_to_part_and_draws_neither(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx);
+    // Its first move tells that it is the pointer that is used, for which all is drawn.
+    let own = place("sidebar", cx).unwrap();
+    cx.simulate_mouse_move(own.center(), None, Modifiers::default());
+    frames(cx);
+    parts();
+    for part in ["sidebar", "messages", "chat/head", "panel"] {
+        let own = place(part, cx).unwrap();
+        cx.simulate_mouse_move(
+            own.origin + point(px(2.), px(2.)),
+            None,
+            Modifiers::default(),
+        );
+        // No longer than it takes a hint to come, for which all is drawn.
+        cx.run_until_parked();
+        let drawn = parts();
+        for whole in [
+            "chat/head",
+            "composer",
+            "panel",
+            "row",
+            "sidebar/top",
+            "sidebar/foot",
+        ] {
+            assert!(!drawn.contains(whole), "over {part}: {drawn:?}");
+        }
+    }
+}
+
 #[gpui_kit::test]
 fn the_pointer_draws_what_it_passes_over(cx: &mut TestAppContext) {
     let (_, cx) = open(cx);

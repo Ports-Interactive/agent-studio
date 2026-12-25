@@ -41,6 +41,8 @@ impl Calcs {
                 let (one, other) = (scaled(one), scaled(other));
                 (2, one, other, Calc::Most(one, other))
             }
+            // Those that go by what is in a box are Taffy's own.
+            by_content => (3, CalcSum::default(), CalcSum::default(), by_content),
         };
         let [a, b, c, d] = [one.share, one.pixels, other.share, other.pixels].map(f32::to_bits);
         let all = &mut self.all;
@@ -57,6 +59,7 @@ impl Calcs {
             Calc::Sum(sum) => of(sum),
             Calc::Least(one, other) => of(one).min(of(other)),
             Calc::Most(one, other) => of(one).max(of(other)),
+            Calc::MinContent | Calc::MaxContent | Calc::FitContent => 0.,
         }
     }
 }

@@ -425,11 +425,6 @@ impl Nav {
         self.go(next, cx);
     }
 
-    /// Goes back to the last chat.
-    pub fn back(&mut self, cx: &mut Context<Self>) {
-        self.go(self.back.clone(), cx);
-    }
-
     /// Whether the window shows `place`, or goes back to it from the page it shows.
     pub fn leads_to(&self, place: &Place) -> bool {
         self.place == *place || (!self.place.is_chat() && self.back == *place)
@@ -572,7 +567,7 @@ mod tests {
         assert!(nav.read_with(cx, |nav, _| nav.leads_to(&gone)));
         nav.update(cx, |nav, cx| nav.replace(&gone, Place::NewChat, cx));
         assert_eq!(place(cx), Place::Settings);
-        nav.update(cx, |nav, cx| nav.back(cx));
+        nav.update(cx, |nav, cx| nav.toggle(Place::Settings, cx));
         assert_eq!(place(cx), Place::NewChat);
     }
 }

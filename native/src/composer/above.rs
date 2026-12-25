@@ -12,9 +12,10 @@ use crate::{
     chat, comparisons, history,
     kit::{Child, El, el, ib_of, icon},
     model::settings::QueuedMessage,
+    pictures::covers,
     viewers, worktrees,
 };
-use gpui_kit::{Context, ObjectFit, SharedString, Styled as _, StyledImage as _, Window, img};
+use gpui_kit::{Context, IntoElement as _, SharedString, Window};
 
 /// A line over the box: a mark, what it says, and what can be done about it.
 fn strip(key: &'static str, mark: &str, says: impl Into<SharedString>) -> El {
@@ -240,10 +241,7 @@ impl Composer {
         let small = store.update(cx, |store, cx| store.small(&image, cx));
         let key = |part: &str| SharedString::from(format!("attached/{}{part}", image.id));
         let picture: Option<Child> = match small {
-            Small::Ready(picture) => {
-                let picture = img(picture).size_full().object_fit(ObjectFit::Cover);
-                Some(Child::Any(gpui_kit::IntoElement::into_any_element(picture)))
-            }
+            Small::Ready(picture) => Some(Child::Any(covers(&picture).into_any_element())),
             Small::Reading => None,
             Small::Missing => Some(icon("image", 16.).into()),
         };

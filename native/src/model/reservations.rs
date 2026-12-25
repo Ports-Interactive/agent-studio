@@ -102,11 +102,6 @@ pub struct Turn {
 }
 
 impl Turn {
-    /// Whether its holder's work may have stalled, which matters while a reply still holds it.
-    pub fn is_stalled(&self) -> bool {
-        self.stalled_at.is_some() && self.kept_until.is_none()
-    }
-
     /// Whether `other` is at the same name.
     pub fn same_name(&self, other: &Self) -> bool {
         self.landing == other.landing

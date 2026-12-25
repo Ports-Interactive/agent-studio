@@ -16,6 +16,8 @@ use std::{
 /// What a menu holds, drawn anew with each frame.
 type Holds = Rc<dyn Fn(&mut Window, &mut App) -> Vec<Child>>;
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
+/// An entry as the keyboard knows it: its name, whether it can be used, and whether it is chosen.
+type Named = (SharedString, bool, bool);
 
 /// The name menus lie over the window by.
 const MENU: &str = "menu";
@@ -343,14 +345,14 @@ impl From<Item> for Child {
                 .children(item.keys.map(|keys| el("kbd").child(keys))),
         };
         own.press(move |_, window, cx| {
-                if !stays {
-                    close_menu(window, cx);
-                }
-                if let Some(press) = &press {
-                    press(window, cx);
-                }
-            })
-            .into()
+            if !stays {
+                close_menu(window, cx);
+            }
+            if let Some(press) = &press {
+                press(window, cx);
+            }
+        })
+        .into()
     }
 }
 
@@ -393,7 +395,7 @@ impl Menu {
 
     fn key(
         &mut self,
-        (names, acts): (&[(SharedString, bool, bool)], &[(Option<Act>, bool)]),
+        (names, acts): (&[Named], &[(Option<Act>, bool)]),
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,

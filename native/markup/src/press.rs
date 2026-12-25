@@ -1,12 +1,12 @@
 //! What a press of an element does, whether the pointer, a key or assistive technology made it, what
 //! the element is called there, and what the app it stands in does for it.
-use crate::touch::Touch;
+use crate::{page::Placed, touch::Touch};
 use gpui_kit::{
     AnyView, App, Bounds, ClickEvent, ElementId, FocusHandle, Global, InteractiveElement,
     Interactivity, Pixels, SharedString, StatefulInteractiveElement, Window, WindowId,
     accesskit::{Role, Toggled},
 };
-use std::{collections::HashMap, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 /// A press of an element.
 pub struct Press<'a> {
@@ -117,10 +117,39 @@ pub(crate) fn toggled(on: bool) -> Toggled {
     }
 }
 
-/// Has a press of `touch`'s element do `pressed`.
-pub(crate) fn hear(own: &mut Interactivity, touch: &Touch, path: u64, pressed: Pressed) {
+thread_local! {
+    /// What answered the press of the pointer that is being told of.
+    static ANSWERED: RefCell<Option<Rc<Placed>>> = const { RefCell::new(None) };
+}
+
+/// Whether `own` hears a press of the pointer, which is told of from the topmost element down: that one does,
+/// and what it stands in, as in a browser, and nothing that only lies beneath it.
+fn is_told(own: &Rc<Placed>, cx: &mut App) -> bool {
+    ANSWERED.with_borrow_mut(|answered| match answered {
+        Some(first) => first.stands_in(own.path),
+        None => {
+            *answered = Some(own.clone());
+            // The next press is another.
+            cx.defer(|_| ANSWERED.set(None));
+            true
+        }
+    })
+}
+
+/// Has a press of `touch`'s element, which lies at `placed`, do `pressed`.
+pub(crate) fn hear(
+    own: &mut Interactivity,
+    touch: &Touch,
+    placed: Option<Rc<Placed>>,
+    pressed: Pressed,
+) {
     let touch = touch.clone();
+    let path = placed.as_ref().map_or(0, |placed| placed.path);
     own.on_click(move |event, window, cx| {
+        let by_pointer = matches!(event, ClickEvent::Mouse(_));
+        if by_pointer && placed.as_ref().is_some_and(|placed| !is_told(placed, cx)) {
+            return;
+        }
         let press = Press {
             bounds: touch.lies.get(),
             path,

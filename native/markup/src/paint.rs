@@ -203,6 +203,8 @@ fn drop_shadows(
     corners: Corners<Pixels>,
     window: &mut Window,
 ) {
+    // Where the box fills a round corner of what cuts it, so does its shadow, which would show beyond it.
+    let (_, corners) = clipped(bounds, corners);
     let covers = |layer: &Layer| {
         matches!(layer.paint, Paint::Plain(color) if color.a >= 1.) && layer.size.is_none()
     };

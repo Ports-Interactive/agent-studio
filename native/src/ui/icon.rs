@@ -30,13 +30,6 @@ pub fn icon(name: impl Into<SharedString>, size: f32) -> Icon {
     }
 }
 
-/// The icon a model chose for a project folder (FolderIcon.svelte), or the folder mark for one this
-/// version does not know.
-pub fn folder_icon(chosen: Option<&SharedString>, size: f32) -> Icon {
-    let known = chosen.filter(|name| crate::assets::has_icon(name));
-    icon(known.cloned().unwrap_or("folder".into()), size)
-}
-
 impl Icon {
     /// Draws it in `color`, or in the look's text color without one.
     pub fn color(mut self, color: Hsla) -> Self {

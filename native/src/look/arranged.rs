@@ -6,7 +6,7 @@ use super::{
     appearance::{Appearance, PerRole, Preference},
     colors::Rgb,
     sheet::Mode,
-    themes::{Colors, Theme, default_theme, preset},
+    themes::{Theme, default_theme, preset},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -370,7 +370,8 @@ pub fn differs(now: &Value, base: &Value) -> Value {
 
 /// What stands at `path`, as `chat.width` names it.
 pub fn at<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
-    path.split('.').try_fold(value, |value, name| value.get(name))
+    path.split('.')
+        .try_fold(value, |value, name| value.get(name))
 }
 
 fn put(value: &mut Value, path: &str, to: Value) {
@@ -449,7 +450,9 @@ impl Arranged {
     /// What of it the device keeps, nothing where it is the design's own.
     pub fn kept(&self) -> Option<Value> {
         let own = differs(&self.value(), &Self::default().value());
-        own.as_object().is_some_and(|own| !own.is_empty()).then_some(own)
+        own.as_object()
+            .is_some_and(|own| !own.is_empty())
+            .then_some(own)
     }
 
     /// The same with `to` at `path`.
@@ -786,11 +789,6 @@ pub const LOOKS: [Look; 8] = [
     },
 ];
 
-/// Reads the colors of a theme as a look writes them, for a picture of it.
-pub fn colors_of(theme: &Theme) -> &Colors {
-    &theme.colors
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -800,7 +798,12 @@ mod tests {
         assert_eq!(Arranged::default().kept(), None);
         for look in &LOOKS {
             let own = Arranged::of(&(look.own)());
-            assert_eq!(Arranged::of(&own.kept().unwrap_or(json!({}))), own, "{}", look.id);
+            assert_eq!(
+                Arranged::of(&own.kept().unwrap_or(json!({}))),
+                own,
+                "{}",
+                look.id
+            );
         }
         // A word of another release, or a number where a word stands, leaves the rest as it is.
         let own = Arranged::of(&json!({

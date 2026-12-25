@@ -1,7 +1,4 @@
 //! What a reply can wait on, and who spends that time (src/lib/time-report.ts).
-use crate::look::Tokens;
-use gpui_kit::Hsla;
-
 /// What a reply waited on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -131,16 +128,6 @@ impl Family {
             Self::Hold => "On hold",
             Self::Overhead => "Overhead",
             Self::Unknown => "Not recorded",
-        }
-    }
-
-    pub fn color(self, look: &Tokens) -> Hsla {
-        match self {
-            Self::Model => look.time_model,
-            Self::Work => look.time_work,
-            Self::Hold => look.time_hold,
-            Self::Overhead => look.time_overhead,
-            Self::Unknown => look.time_unknown,
         }
     }
 }

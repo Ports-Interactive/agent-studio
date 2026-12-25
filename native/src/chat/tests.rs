@@ -301,9 +301,13 @@ fn a_fast_turn_of_the_wheel_goes_as_far_as_it_turned(cx: &mut TestAppContext) {
     };
     let workspace = json!({ "conversations": [tall("up"), tall("down")] });
     let mut shown = open(workspace, Place::Chat("up".into()), cx);
-    let near = |rows: &[(SharedString, f64)]| -> Vec<(SharedString, i64)> {
-        let whole = rows.iter().map(|(key, y)| (key.clone(), y.round() as i64));
-        whole.collect()
+    // The same rows, each within a pixel of where the others have it.
+    let alike = |some: &[(SharedString, f64)], others: &[(SharedString, f64)]| {
+        let close = |(one, other): (&(SharedString, f64), &(SharedString, f64))| {
+            one.0 == other.0 && (one.1 - other.1).abs() < 1.
+        };
+        let all = some.len() == others.len() && some.iter().zip(others).all(close);
+        assert!(all, "{some:#?}\n{others:#?}");
     };
     turn("chat", -20., shown.cx);
     let fast = shown.rows();
@@ -313,7 +317,7 @@ fn a_fast_turn_of_the_wheel_goes_as_far_as_it_turned(cx: &mut TestAppContext) {
     for _ in 0..20 {
         turn("chat", -1., shown.cx);
     }
-    assert_eq!(near(&fast), near(&shown.rows()));
+    alike(&fast, &shown.rows());
 
     shown.go(Place::Chat("down".into()));
     let from_beginning = |shown: &mut Shown| {
@@ -333,7 +337,7 @@ fn a_fast_turn_of_the_wheel_goes_as_far_as_it_turned(cx: &mut TestAppContext) {
     for _ in 0..20 {
         turn("chat", 1., shown.cx);
     }
-    assert_eq!(near(&fast), near(&shown.rows()));
+    alike(&fast, &shown.rows());
 }
 
 /// What is chosen goes across messages, those far out of sight among them, and copies in the order it

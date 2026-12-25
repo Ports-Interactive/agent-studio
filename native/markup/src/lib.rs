@@ -28,6 +28,7 @@ pub use css::Sheet;
 pub use draw::{Drawing, drawing};
 pub use el::{Child, El, el, el_of, stands_as, svg};
 pub use names::Name;
+pub use paint::clipped;
 pub use page::{Faces, Page, Placed, around, standing};
 pub use press::{Hooks, Press, stays_out_of_view};
 pub use value::{Own, color};

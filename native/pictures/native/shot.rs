@@ -1,4 +1,4 @@
-//! A picture to take, as compare.mjs asks for it.
+//! A picture to take, as ../mock/window.mjs asks for it.
 use agent_studio_native::look;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -29,9 +29,6 @@ pub struct Shot {
     /// The time its clock stands at.
     #[serde(default)]
     pub now: Option<String>,
-    /// The connection the page it shows was opened for.
-    #[serde(default)]
-    pub highlight: Option<String>,
 }
 
 impl Shot {
@@ -51,7 +48,6 @@ impl Shot {
             workspace: None,
             place: None,
             now: None,
-            highlight: None,
         }
     }
 

@@ -19,7 +19,6 @@ impl Shown {
 }
 
 pub struct FileViewer {
-    pub shown: Shown,
     pub title: SharedString,
     pub view: AnyView,
 }
@@ -34,6 +33,6 @@ impl FileViewer {
     ) -> Option<Entity<Self>> {
         let title = shown.name(message)?;
         let view = viewers::beside(chat, &shown.message, &shown.group, shown.place, cx)?;
-        Some(cx.new(|_| Self { shown, title, view }))
+        Some(cx.new(|_| Self { title, view }))
     }
 }

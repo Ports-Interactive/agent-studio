@@ -26,6 +26,8 @@ pub struct Peeks {
     shows: Option<(SharedString, Bounds<Pixels>)>,
     /// What is about to show, or to go.
     waits: Option<Task<()>>,
+    /// The chat whose row was pressed, which is told of no more until the pointer leaves it.
+    pressed: Option<SharedString>,
 }
 
 struct Shared(Entity<Peeks>);
@@ -57,6 +59,12 @@ pub(super) fn shut(cx: &mut App) {
     });
 }
 
+/// The row of `chat` was pressed: who opens a chat reads it, with nothing over it.
+pub(super) fn pressed(chat: &SharedString, cx: &mut App) {
+    shut(cx);
+    peeks(cx).update(cx, |peeks, _| peeks.pressed = Some(chat.clone()));
+}
+
 /// The pointer came to rest on the row of a chat, which lies at `row`, or left it.
 pub(super) fn hovers(
     chat: &SharedString,
@@ -67,6 +75,12 @@ pub(super) fn hovers(
 ) {
     let peeks = peeks(cx);
     let is_open = peeks.read(cx).shows.is_some();
+    if peeks.read(cx).pressed.as_ref() == Some(chat) {
+        if !on {
+            peeks.update(cx, |peeks, _| peeks.pressed = None);
+        }
+        return;
+    }
     if !on {
         if is_open || peeks.read(cx).waits.is_some() {
             let leaves = cx.spawn(async move |cx| {
@@ -117,17 +131,24 @@ impl Peeks {
             .children(light.draw())
             .child(el("span").child(does))
             .children(since.map(|since| el("time").child(since)));
-        let said = row.last().and_then(crate::model::Message::last_line);
+        let said = row.last().and_then(crate::model::Message::first_words);
         let said = said.map(|line| el("p.peek-says").children(rich(&line)));
         let settings = model.workspace.read(cx).settings().clone();
         let fleet = &settings.fleet;
         let place = row.location.as_ref().filter(|own| own.has_folder());
-        let folder = place.map_or("No folder".into(), |own| folder_name(&own.path));
+        let folder = place.map_or("No folder", |own| folder_name(&own.path));
         let on = row.location.as_ref().map(|own| fleet.computer_of(own));
-        let here = model.workspace.read(cx).installation().map(|own| own.computer_id.clone());
+        let here = model
+            .workspace
+            .read(cx)
+            .installation()
+            .map(|own| own.computer_id.clone());
         let views = fleet.computer_views();
         let computer = match on.filter(|on| Some(on) != here.as_ref()) {
-            Some(on) => views.iter().find(|view| view.id == on).map(|view| view.name.clone()),
+            Some(on) => views
+                .iter()
+                .find(|view| view.id == on)
+                .map(|view| view.name.clone()),
             None => None,
         };
         let computer = computer.unwrap_or("This computer".into());
@@ -137,17 +158,20 @@ impl Peeks {
         let name = account.map(|own| own.name.clone()).unwrap_or_default();
         let limit = usage::tightest(&row, cx);
         let context = usage::context_line(&row);
-        let pair = |term: El, says: SharedString| {
-            el("div").child(term).child(el("dd").child(says))
-        };
-        let dot = used.account.map(|color| el("i.dot").style(format!("background:{}", css(color))));
+        let pair = |term: El, says: SharedString| el("div").child(term).child(el("dd").child(says));
+        let dot = used
+            .account
+            .map(|color| el("i.dot").style(format!("background:{}", css(color))));
         let list = el("dl")
             .child(pair(el("dt").child(SharedString::from(folder)), computer))
             .child(pair(
                 el("dt").children(dot).child(format!(" {name}")),
                 limit.unwrap_or_default(),
             ))
-            .child(pair(el("dt").child(usage::model_line(&row)), context.unwrap_or_default()));
+            .child(pair(
+                el("dt").child(usage::model_line(&row)),
+                context.unwrap_or_default(),
+            ));
         Some(
             el("div.peek")
                 .key("peek")
@@ -163,7 +187,9 @@ impl Peeks {
 impl Render for Peeks {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let right = cx.own().side.at == look::arranged::Edge::Right;
-        let whole = el("div").key("peek-place").style("position:absolute;inset:0");
+        let whole = el("div")
+            .key("peek-place")
+            .style("position:absolute;inset:0");
         let shown = self.shows.clone();
         let Some((own, row)) = shown.and_then(|(chat, row)| Some((Self::draw(&chat, window, cx)?, row)))
         else {

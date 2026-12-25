@@ -12,7 +12,7 @@ use crate::{
     history,
     kit::{El, copy, el, ib, icon, print},
     look::{HasLook, arranged::Mine},
-    model::{HasModel, Image, Message, Row, Sender, Tool, started},
+    model::{HasModel, Image, Message, Row, Sender, Tool, Workspace, started},
     sidebar,
     text::{Said, markdown, selectable},
     ui::made_of,
@@ -216,17 +216,11 @@ pub fn mail(
 
 /// What the agent wrote to another chat by the call `tool`: nothing where what it sent is not known.
 pub fn sent(of: &Of, tool: &Tool, cx: &App) -> Option<Leaf> {
-    /// Chats are named by the beginning of their ids too, as agents are told of them.
-    const SHORT: usize = 8;
     let input: Value = serde_json::from_str(tool.input.as_ref()?).ok()?;
     let text = SharedString::from(input["message"].as_str()?.trim().to_owned());
     let named = input["chat"].as_str()?.trim();
     let workspace = cx.model().workspace.read(cx);
-    let is_it = |row: &&Row| {
-        let begins = named.len() >= SHORT && row.id.starts_with(named);
-        row.title == named || row.id == named || begins
-    };
-    let to = workspace.rows().find(is_it).map(|row| row.id.clone());
+    let to = addressed(named, workspace).map(|row| row.id.clone());
     let name = SharedString::from(named.to_owned());
     let (id, said) = (of.key(format_args!("sent/{}", tool.id)), text.clone());
     let version = made_of((&text, &to));
@@ -236,6 +230,17 @@ pub fn sent(of: &Of, tool: &Tool, cx: &App) -> Option<Leaf> {
     };
     let own = leaf(id, version, || el("div.mail"), draw);
     Some(own.says(move |cx| vec![Said::markdown(&said, Default::default(), cx)]))
+}
+
+/// The chat an agent wrote to: by its title or its id, or the beginning of that, as agents are told of
+/// them.
+pub fn addressed<'a>(named: &str, workspace: &'a Workspace) -> Option<&'a Row> {
+    const SHORT: usize = 8;
+    let is_it = |row: &&Row| {
+        let begins = named.len() >= SHORT && row.id.starts_with(named);
+        row.title == named || row.id == named || begins
+    };
+    workspace.rows().find(is_it)
 }
 
 fn letter(

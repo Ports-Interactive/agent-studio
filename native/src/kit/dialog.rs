@@ -9,8 +9,8 @@ use crate::{
 };
 use gpui_kit::{
     AnyView, App, AppContext as _, Bounds, Context, ElementId, FocusHandle, HitboxBehavior,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    Pixels, Render, SharedString, Styled as _, Window, canvas,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
+    Render, SharedString, Styled as _, Window, canvas,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -100,11 +100,6 @@ impl Dialog {
         self
     }
 
-    pub fn class(mut self, class: &'static str) -> Self {
-        self.class = Some(class);
-        self
-    }
-
     /// Leads back to what it showed before.
     pub fn back(mut self, back: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.back = Some(Rc::new(back));
@@ -131,12 +126,6 @@ impl Dialog {
 
     pub fn on_close(mut self, close: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.close = Some(Rc::new(close));
-        self
-    }
-
-    /// Stands beside the title.
-    pub fn head(mut self, child: impl Into<Child>) -> Self {
-        self.head.push(child.into());
         self
     }
 
@@ -303,16 +292,6 @@ const SURE: &str = "sure";
 impl Sure {
     pub fn text(mut self, text: impl Into<SharedString>) -> Self {
         self.text = Some(text.into());
-        self
-    }
-
-    pub fn list(mut self, list: Vec<SharedString>) -> Self {
-        self.list = list;
-        self
-    }
-
-    pub fn no(mut self, no: impl Into<SharedString>) -> Self {
-        self.no = no.into();
         self
     }
 

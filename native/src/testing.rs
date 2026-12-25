@@ -452,6 +452,9 @@ fn told_nodes(cx: &mut VisualTestContext) -> Vec<(String, serde_json::Value)> {
                 line = format!("{line} {text}");
             }
         }
+        // Text is what it holds: Windows calls one that has a label alone nothing.
+        let called = aria["role"] == "Label" && aria["label"].is_string();
+        assert!(!called, "{line} is read out as nothing");
         lines.push((line, node.clone()));
         for child in node["children"].as_array().into_iter().flatten() {
             walk(child.as_str().unwrap_or_default(), nodes, lines);

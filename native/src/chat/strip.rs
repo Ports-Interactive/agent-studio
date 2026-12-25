@@ -83,6 +83,10 @@ pub fn strip(
     let now = if runs { cx.clock() } else { 0 };
     let line = Line::of(of.read(cx)?, now);
     let took = story::took(of.read(cx)?, now) * 1000.;
+    // Of one cut short before its time was told there is nothing to say.
+    if !runs && took < 1000. {
+        return None;
+    }
     let view = list.and_then(|list| view(&of, list, took, window, cx));
     let leads = of.clone();
     let said = {

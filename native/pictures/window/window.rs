@@ -8,7 +8,7 @@ use agent_studio_native::{
     look, ui, web,
     window::{bind_keys, handle},
 };
-use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use anyhow::{Context as _, Result, anyhow, ensure};
 use gpui_kit::{
     AnyView, App, AsyncApp, Bounds, QuitMode, TitlebarOptions, Window, WindowBounds, WindowHandle,
     WindowOptions, base::Root, point, px, size,
@@ -52,9 +52,8 @@ const LOG: &str = "window.log";
 /// The log's last line when it all went well.
 const WELL: &str = "all went well";
 
-/// Pictures `shots`, or runs the `checks` named, all of them for none. `folder` gets the pictures and
-/// the log.
-pub fn run(shots: Vec<Shot>, checks: Vec<String>, folder: PathBuf, scale: f32) -> Result<()> {
+/// Runs the `checks` named, all of them for none. `folder` gets the log.
+pub fn run(checks: Vec<String>, folder: PathBuf, scale: f32) -> Result<()> {
     let log = folder.join(LOG);
     let say = move |line: &str| {
         println!("{line}");
@@ -63,14 +62,11 @@ pub fn run(shots: Vec<Shot>, checks: Vec<String>, folder: PathBuf, scale: f32) -
     };
     let data = folder.join("data");
     keep_samples(&data)?;
-    if shots.is_empty()
-        && ["files", "pace"]
-            .iter()
-            .any(|name| checks::is_asked(name, &checks))
-    {
+    let asked = |name: &str| checks::is_asked(name, &checks);
+    if asked("files") || asked("pace") {
         plays::keep(&data)?;
     }
-    if shots.is_empty() && checks::is_asked("photo", &checks) {
+    if asked("photo") {
         photo::keep(&data)?;
     }
     let core = Core::headless(&data);
@@ -85,21 +81,9 @@ pub fn run(shots: Vec<Shot>, checks: Vec<String>, folder: PathBuf, scale: f32) -
         cx.set_global(scenes::viewers::Real(client.clone()));
         web::init(Some(client), cx);
         cx.spawn(async move |cx| {
-            let mut well = true;
-            for shot in &shots {
-                if let Err(error) = picture(shot, &folder, scale, cx).await {
-                    say(&format!("{}: {error:#}", shot.file));
-                    well = false;
-                }
-            }
-            if shots.is_empty()
-                && let Err(error) = checks::run(&checks, &say, scale, cx).await
-            {
-                say(&format!("{error:#}"));
-                well = false;
-            }
-            if well {
-                say(WELL);
+            match checks::run(&checks, &say, &folder, scale, cx).await {
+                Ok(()) => say(WELL),
+                Err(error) => say(&format!("{error:#}")),
             }
             cx.update(|cx| cx.quit());
         })
@@ -133,43 +117,6 @@ fn keep_samples(data: &Path) -> Result<()> {
         ],
     });
     std::fs::write(folder.join("meta.json"), meta.to_string())?;
-    Ok(())
-}
-
-async fn picture(shot: &Shot, folder: &Path, scale: f32, cx: &mut AsyncApp) -> Result<()> {
-    cx.update(|cx| look::init(&shot.kept(), None, cx));
-    let stage = Stage::of_shot(shot, scale, cx).await?;
-    stage.shown(cx).await?;
-    for step in &shot.steps {
-        let on = step.get(1).and_then(|on| on.as_str()).unwrap_or("");
-        match step.first().and_then(|what| what.as_str()).unwrap_or("") {
-            "hover" => stage.point(on, cx).await?,
-            "click" => stage.click(on, cx).await?,
-            // Where nothing answers the pointer.
-            "away" => {
-                stage
-                    .point_at(shot.window.map(|length| length - 2.), cx)
-                    .await
-            }
-            "wheel" => {
-                let at = stage.middle(on, cx).await?;
-                let notches = step.get(2).and_then(|notches| notches.as_i64());
-                stage.point_at(at, cx).await;
-                stage.wheel(at, notches.context("how far?")? as i32);
-            }
-            other => bail!("a window has no step {other}"),
-        }
-        stage.rest(700, cx).await;
-    }
-    let places = stage.places(cx).await?;
-    std::fs::write(
-        folder.join(format!("{}.json", shot.file)),
-        serde_json::to_vec(&places)?,
-    )?;
-    let size = shot.size.map(|length| (length * scale).round() as u32);
-    let image = stage.picture(size, cx).await?;
-    image.save(folder.join(format!("{}.png", shot.file)))?;
-    stage.close(cx).await;
     Ok(())
 }
 
@@ -320,31 +267,29 @@ impl Stage {
         Ok([x + width / 2., y + height / 2.])
     }
 
-    pub async fn point(&self, name: &str, cx: &mut AsyncApp) -> Result<()> {
-        let at = self.middle(name, cx).await?;
-        self.point_at(at, cx).await;
-        Ok(())
-    }
-
     pub async fn click(&self, name: &str, cx: &mut AsyncApp) -> Result<()> {
         let at = self.middle(name, cx).await?;
         self.click_at(at, cx).await;
         Ok(())
     }
 
+    /// Its display is another, of this scale.
+    pub fn set_scale(&mut self, scale: f32) {
+        self.scale = scale;
+    }
+
     /// The window's own handle.
-    #[cfg(feature = "speed")]
     pub fn native(&self) -> isize {
         self.native
     }
 
-    fn post(&self, window: isize, message: u32, wparam: usize, lparam: isize) {
+    pub fn post(&self, window: isize, message: u32, wparam: usize, lparam: isize) {
         // SAFETY: a message of plain numbers, to a window that may have closed.
         unsafe { PostMessageW(window as _, message, wparam, lparam) };
     }
 
     /// A place of the window in its own pixels, as mouse messages hold it.
-    fn packed(&self, [x, y]: [f32; 2]) -> isize {
+    pub fn packed(&self, [x, y]: [f32; 2]) -> isize {
         let [x, y] = [x, y].map(|at| (at * self.scale).round() as i32 as u32 & 0xffff);
         (y << 16 | x) as i32 as isize
     }
@@ -453,7 +398,7 @@ impl Stage {
 
     /// What has the keyboard. The system gives it to a window that opens only where the user is, which
     /// is never here: one that opens after another closed takes it first.
-    fn keyboard(&self) -> isize {
+    pub fn keyboard(&self) -> isize {
         // SAFETY: asks of this thread's own windows, and gives one of them the keyboard.
         unsafe {
             if GetFocus().is_null() {

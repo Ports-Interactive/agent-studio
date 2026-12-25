@@ -39,21 +39,11 @@ pub enum Scope {
 }
 
 impl Scope {
-    pub const ALL: [Self; 3] = [Self::Active, Self::History, Self::Screens];
-
     pub fn id(self) -> &'static str {
         match self {
             Self::Active => "active",
             Self::History => "history",
             Self::Screens => "screens",
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Active => "Active",
-            Self::History => "History",
-            Self::Screens => "Screens",
         }
     }
 }
@@ -213,7 +203,13 @@ impl Lists {
     }
 
     /// Folds what `is_away` tells of, or opens it.
-    pub fn fold_day(&mut self, key: &SharedString, at: usize, folded: bool, cx: &mut Context<Self>) {
+    pub fn fold_day(
+        &mut self,
+        key: &SharedString,
+        at: usize,
+        folded: bool,
+        cx: &mut Context<Self>,
+    ) {
         if folded {
             self.opened.remove(key);
         } else {
@@ -387,7 +383,6 @@ impl Lists {
         }
         cx.notify();
     }
-
 }
 
 #[cfg(test)]

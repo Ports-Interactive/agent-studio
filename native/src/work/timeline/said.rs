@@ -7,7 +7,7 @@ use std::borrow::Cow;
 /// The record that ends the calls of replies saved before 2026-09-29, which kept no more than 200:
 /// it reads as a note and never counts as a call.
 pub(super) const LIMIT: &str = "activity-limit";
-pub const LIMIT_NOTE: &str =
+pub(super) const LIMIT_NOTE: &str =
     "Calls after the first 200 were not recorded: earlier versions kept only 200 per reply.";
 
 /// What a note says.

@@ -31,11 +31,6 @@ impl Handle {
     pub fn go_to(&self, goal: Goal) {
         self.0.goal.replace(Some(goal));
     }
-
-    /// Something lies over the column at `bounds`, or nothing does any more.
-    pub fn cover(&self, bounds: Bounds<Pixels>) {
-        self.0.covered.set(bounds);
-    }
 }
 
 impl ColumnElement {

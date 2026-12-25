@@ -3,18 +3,11 @@
 use super::{
     estimate::share_label,
     limits::{Slot, is_stale, percentage, reset_label},
-    meter_bar::{MeterBar, Shares, meter_bar},
     pace::{Pace, Standing, State, pace, recommendation, recommendation_title},
 };
 use crate::{
     format::Millis,
-    look::HasLook,
     model::accounts::{LimitWindow, UsageSnapshot},
-    ui::{Hinted, icon},
-};
-use gpui_kit::{
-    AnyElement, App, Div, ElementId, IntoElement, ParentElement, Role, SharedString, Stateful,
-    Styled, div, prelude::*, px,
 };
 
 /// A limit of an account, worked out for its bar.
@@ -62,14 +55,6 @@ impl Limit {
         }
     }
 
-    /// `37.5% used`, or that its account is being checked.
-    pub fn value(&self) -> SharedString {
-        match self.used() {
-            Some(used) => format!("{} used", percentage(used)).into(),
-            None => "Checking…".into(),
-        }
-    }
-
     fn chat(&self) -> String {
         match self.share > 0. {
             true => format!(" This chat: {}.", share_label(self.share)),
@@ -96,14 +81,6 @@ impl Limit {
         Some(format!("{title}{}", self.chat()))
     }
 
-    pub fn shares(&self) -> Shares {
-        Shares {
-            used: self.used(),
-            guide: self.pace.recommended(),
-            chat: self.share,
-        }
-    }
-
     /// Its bar's value for assistive technology.
     pub fn bar_value(&self, now: Millis) -> String {
         let Some(used) = self.used() else {
@@ -121,93 +98,4 @@ impl Limit {
         }
         value
     }
-
-    pub fn bar(&self, cx: &App) -> MeterBar {
-        meter_bar(self.shares(), self.pace.tone().color(&cx.look()))
-    }
-
-    /// Its pace as an arrow, where one can be told.
-    pub fn mark(&self, id: impl Into<ElementId>, cx: &App) -> Option<AnyElement> {
-        (self.pace.state != State::Unknown)
-            .then(|| pace_mark(id, &self.pace, self.pace.describe(), cx).into_any_element())
-    }
-}
-
-/// PaceIndicator.svelte: an arrow in the pace's color, which says what it means and why.
-pub fn pace_mark(
-    id: impl Into<ElementId>,
-    pace: &Pace,
-    description: String,
-    cx: &App,
-) -> Stateful<Div> {
-    let look = cx.look();
-    let label = pace.state.label();
-    let title = match description.trim() {
-        "" => label.to_owned(),
-        description => format!("{label}. {description}"),
-    };
-    div()
-        .id(id)
-        .role(Role::Image)
-        .aria_label(label)
-        .hint(title)
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(look.control_px(18.))
-        .child(icon(pace.state.arrow(), 16.).color(pace.tone().color(&look)))
-}
-
-/// A bar's role, name and value for assistive technology, on the box it lies in.
-pub fn as_meter(
-    around: Div,
-    id: impl Into<ElementId>,
-    name: String,
-    used: Option<f64>,
-    value: String,
-) -> Stateful<Div> {
-    around
-        .id(id)
-        .role(Role::ProgressIndicator)
-        .aria_label(name)
-        .aria_min_numeric_value(0.)
-        .aria_max_numeric_value(100.)
-        .when_some(used, |this, used| {
-            this.aria_numeric_value(used.clamp(0., 100.))
-        })
-        .aria_value(value)
-}
-
-/// `.usage-bar-heading`: a name before what was used of it and its arrow. In a list (`cut`) it
-/// stays one line, whose name gives way first; under the composer it goes on into the next.
-pub fn bar_heading(
-    name: impl IntoElement,
-    value: impl IntoElement,
-    mark: Option<AnyElement>,
-    cut: bool,
-) -> Div {
-    let value = div()
-        .flex()
-        .items_center()
-        .justify_end()
-        .gap(px(4.))
-        .ml_auto()
-        .map(|this| match cut {
-            true => this.flex_none(),
-            false => this.flex_wrap(),
-        })
-        .child(value)
-        .children(mark);
-    div()
-        .flex()
-        .items_center()
-        .gap(px(4.))
-        .min_h(px(16.))
-        .map(|this| match cut {
-            true => this.min_w(px(0.)).whitespace_nowrap(),
-            false => this.flex_wrap(),
-        })
-        .child(name)
-        .child(value)
 }

@@ -210,15 +210,6 @@ pub fn report(messages: &[Message], folder: Option<&str>) -> Report {
     reader.done()
 }
 
-/// What a reply waited on alone, without its calls: what the panel under it shows.
-pub fn waited(message: &Message) -> Report {
-    let mut reading = Reading::default();
-    if reading.begin(message, "") {
-        reading.end(message);
-    }
-    reading.done()
-}
-
 /// A stretch from one mark to the next, the last one's to the reply's end.
 fn stretches<'a, T>(
     marks: &'a [T],

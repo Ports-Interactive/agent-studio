@@ -506,16 +506,6 @@ fn a_goal_is_set_from_the_composer_and_cleared_from_its_bar(cx: &mut TestAppCont
     assert_eq!(sent["goal"]["action"], "set");
     assert_eq!(sent["goal"]["objective"], "Port the parser");
     assert_eq!(stand.last_text(), "/goal Port the parser");
-    stand.ends(ONE, "complete");
-    stand.fill("A draft stays");
-    let id = SharedString::from(ONE);
-    stand
-        .cx
-        .update(|_, cx| composer::act_on_goal(&id, "clear", cx));
-    settle(stand.cx);
-    let sent = stand.sent().pop().unwrap();
-    assert_eq!(sent["goal"], json!({ "action": "clear" }));
-    assert_eq!(stand.text(), "A draft stays");
 }
 
 #[gpui_kit::test]

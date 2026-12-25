@@ -67,7 +67,7 @@ fn a_limited_chat_goes_on_with_another_account(cx: &mut TestAppContext) {
 }
 
 fn instructions(cx: &mut VisualTestContext) {
-    cx.update(|window, cx| crate::chat::show_instructions(window, cx));
+    cx.update(crate::chat::show_instructions);
     settle(cx);
 }
 
@@ -86,11 +86,17 @@ fn chat_instructions_are_kept_with_the_chat(cx: &mut TestAppContext) {
     click("instructions/budget", shown.cx);
     shown.cx.simulate_input("many");
     keys("enter", shown.cx);
-    assert!(shown.place("chat-instructions").is_some(), "neither is any use");
+    assert!(
+        shown.place("chat-instructions").is_some(),
+        "neither is any use"
+    );
     choose_all(shown.cx);
     shown.cx.simulate_input("32000");
     keys("enter", shown.cx);
-    assert!(shown.place("chat-instructions").is_some(), "the schema is none yet");
+    assert!(
+        shown.place("chat-instructions").is_some(),
+        "the schema is none yet"
+    );
     click("instructions/json", shown.cx);
     click("instructions/budget", shown.cx);
     keys("enter", shown.cx);

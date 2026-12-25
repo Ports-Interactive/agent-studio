@@ -200,10 +200,6 @@ impl Rounds {
     pub fn sees(&mut self, seen: bool) {
         self.seen = seen;
     }
-
-    pub fn is_seen(&self) -> bool {
-        self.seen
-    }
 }
 
 #[cfg(test)]

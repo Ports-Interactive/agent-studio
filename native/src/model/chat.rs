@@ -519,10 +519,6 @@ impl Chat {
         self.raw = raw;
     }
 
-    pub fn head(&self) -> &Arc<Head> {
-        &self.head
-    }
-
     pub fn message(&self, id: &str) -> Option<&Message> {
         // The newest are asked for most.
         self.messages.iter().rev().find(|message| message.id == id)

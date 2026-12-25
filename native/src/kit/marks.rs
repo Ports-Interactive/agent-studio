@@ -102,7 +102,6 @@ pub fn tabs<T: Clone + PartialEq + 'static>(
             .key(SharedString::from(format!("tab/{name}")))
             .role("tab")
             .selected(own == *value)
-            .title(name.clone())
             .child(name)
             .children(more.map(|more| el("small").child(more)))
             .press(move |_, window, cx| choose(to.clone(), window, cx))
@@ -135,9 +134,9 @@ pub fn switch(
         .child(name)
         .children(note.map(|note| el("small").child(note)));
     let whole = el("label.switch").class_if(!usable, "is-off");
-    whole.child(input).child(words).pointed(usable.then(|| {
-        move |_: &Press, window: &mut Window, cx: &mut App| set(!on, window, cx)
-    }))
+    whole.child(input).child(words).pointed(
+        usable.then_some(move |_: &Press, window: &mut Window, cx: &mut App| set(!on, window, cx)),
+    )
 }
 
 /// A choice of a page: its name with a few more words under it, and what chooses it beside that.
@@ -150,7 +149,9 @@ pub fn opt(name: impl Into<Child>, note: Option<SharedString>, chooses: Vec<Chil
 
 /// A figure with what it is of under it.
 pub fn figure(value: impl Into<Child>, of: impl Into<Child>) -> El {
-    el("div").child(el("b").child(value)).child(el("small").child(of))
+    el("div")
+        .child(el("b").child(value))
+        .child(el("small").child(of))
 }
 
 /// What went wrong, in a line of its own.
@@ -162,9 +163,4 @@ pub fn danger(says: impl Into<SharedString>) -> El {
 pub fn error(says: impl Into<SharedString>) -> El {
     let says = says.into();
     el("p.error").role("alert").says(says.clone()).child(says)
-}
-
-/// A row whose whole width does `press`.
-pub fn press_row(row: El, press: impl Fn(&Press, &mut Window, &mut App) + 'static) -> El {
-    row.press(press)
 }

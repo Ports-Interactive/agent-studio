@@ -7,7 +7,7 @@ use crate::{
     client::Host,
     format::{self, Millis},
     kit::{El, el, nums},
-    look::{HasLook, arranged::Tab},
+    look::arranged::Tab,
     model::{ActivityStatus, Chat, FilePatch, HasModel, Location, Message, ReplyTold, Row},
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
@@ -276,6 +276,11 @@ pub fn makes_one(tool: &crate::model::Tool) -> bool {
     let named =
         tool.name.contains("create_pull_request") || tool.name.contains("Create pull request");
     done && (named || asked(&tool.command) || asked(&tool.input) || asked(&tool.detail))
+}
+
+/// Whether the agent of a chat opened a pull request, as far as the chat tells.
+pub fn names_one(of: &super::Of, cx: &App) -> bool {
+    !made(&of.chat.read(cx).messages).is_empty()
 }
 
 /// The addresses of pull requests in `text`.
@@ -743,11 +748,6 @@ pub fn chip(row: &Row, cx: &mut App) -> Option<El> {
         .children(checks(&pull))
         .press(move |_, _, cx| super::open_pull(&chat, &url, cx));
     Some(chip)
-}
-
-/// Whether the head has a place for the chip, for which they are read whatever the panel shows.
-pub fn is_wanted(cx: &App) -> bool {
-    cx.own().head.iter().any(|piece| piece == "pr")
 }
 
 #[cfg(test)]

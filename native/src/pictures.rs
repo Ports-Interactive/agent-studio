@@ -1,8 +1,9 @@
 //! Image files as the window draws them: their pixels in sRGB, which the renderer then converts for
 //! the display. A file that says its colors are others', as a phone's photos and the pictures web
 //! views take of themselves do, is converted first, as browsers do.
+use agent_studio_markup::clipped;
 use gpui_kit::{
-    App, Bounds, Corners, IntoElement, Pixels, RenderImage, Styled, Window, canvas, point, px,
+    App, Bounds, Corners, IntoElement, Pixels, RenderImage, Styled, Window, canvas, point, px, size,
 };
 use image::{DynamicImage, Frame, ImageDecoder, ImageReader, RgbaImage, imageops::crop_imm};
 use moxcms::{ColorProfile, Layout, TransformOptions};
@@ -89,6 +90,27 @@ pub fn picture(picture: &Arc<Picture>, corners: Corners<Pixels>) -> impl IntoEle
     .size_full()
 }
 
+/// Covers all of what holds it with an image, whose middle shows where the two are shaped otherwise, cut by
+/// the round corners of the boxes around it.
+pub fn covers(image: &Arc<RenderImage>) -> impl IntoElement + use<> {
+    let image = image.clone();
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let own = image.size(0);
+            let [wide, high] = [own.width, own.height].map(|length| length.0.max(1) as f32);
+            let (across, down) = (bounds.size.width / wide, bounds.size.height / high);
+            let times = across.max(down);
+            let whole = size(times * wide, times * high);
+            let whole = Bounds::centered_at(bounds.center(), whole);
+            let (seen, corners) = clipped(bounds, Corners::default());
+            // One that cannot be drawn leaves its place as it is.
+            let _ = window.paint_image(seen, whole, corners, image.clone(), 0, false);
+        },
+    )
+    .size_full()
+}
+
 /// The pixels of an image file of any size, upright.
 pub fn in_srgb(file: &[u8]) -> Option<RgbaImage> {
     let reader = ImageReader::new(Cursor::new(file));
@@ -121,7 +143,6 @@ pub fn in_srgb(file: &[u8]) -> Option<RgbaImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::size;
     use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 
     fn png(pixel: [u8; 4], profile: Option<Vec<u8>>) -> Vec<u8> {

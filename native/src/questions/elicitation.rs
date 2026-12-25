@@ -11,8 +11,8 @@ use crate::{
     text::links,
 };
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _,
-    KeyDownEvent, SharedString, Subscription, Window,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _, KeyDownEvent,
+    SharedString, Subscription, Window,
     base::input::{InputEvent, InputState},
 };
 use serde_json::json;
@@ -303,23 +303,30 @@ pub fn draw(form: &Entity<ElicitationForm>, window: &mut Window, cx: &mut App) -
     }
     let (loading, busy, opened) = (state.loading, state.busy, state.opened);
     let (request, error) = (state.request.clone(), state.error.clone());
-    let act = |own: El, name: &str, act: fn(&mut ElicitationForm, &mut Context<ElicitationForm>)| {
-        let form = form.clone();
-        own.key(format!("{key}/{name}")).disabled(busy).press(move |_, _, cx| form.update(cx, act))
-    };
+    let act =
+        |own: El, name: &str, act: fn(&mut ElicitationForm, &mut Context<ElicitationForm>)| {
+            let form = form.clone();
+            own.key(format!("{key}/{name}"))
+                .disabled(busy)
+                .press(move |_, _, cx| form.update(cx, act))
+        };
     let mut asked: Vec<El> = Vec::new();
     let mut first: Vec<El> = Vec::new();
     match &request {
         None if loading => asked.push(el("small").child("Loading…")),
         None => first.push(act(go("Try again"), "retry", |form, cx| form.read(cx))),
         Some(request) => {
-            let message = el("p").style("white-space:pre-line").child(request.message.clone());
+            let message = el("p")
+                .style("white-space:pre-line")
+                .child(request.message.clone());
             asked.push(message);
             match &request.url {
                 Some(address) => {
                     asked.push(el("code.address").child(address.clone()));
                     let open = act(go("Open page"), "open", |form, cx| form.open_page(cx));
-                    let goes = act(go("Continue"), "continue", |form, cx| form.send("accept", cx));
+                    let goes = act(go("Continue"), "continue", |form, cx| {
+                        form.send("accept", cx)
+                    });
                     first.push(if opened { goes } else { open });
                     if opened {
                         first.push(act(soft("Open page again"), "open", |form, cx| {
@@ -355,11 +362,17 @@ pub fn draw(form: &Entity<ElicitationForm>, window: &mut Window, cx: &mut App) -
         .child(
             el("div.acts")
                 .children(first)
-                .child(act(soft("Decline"), "decline", |form, cx| form.send("decline", cx)))
+                .child(act(soft("Decline"), "decline", |form, cx| {
+                    form.send("decline", cx)
+                }))
                 .child(el("span.gap"))
-                .child(act(el("button.quiet").child("Cancel"), "cancel", |form, cx| {
-                    form.send("cancel", cx);
-                })),
+                .child(act(
+                    el("button.quiet").child("Cancel"),
+                    "cancel",
+                    |form, cx| {
+                        form.send("cancel", cx);
+                    },
+                )),
         )
 }
 
@@ -395,7 +408,14 @@ fn entry(
                     let next: Vec<_> = kept.chain((!on).then(|| own.clone())).collect();
                     enters((!next.is_empty()).then_some(Entered::Several(next)), cx);
                 };
-                choice(format!("{key}/{}", option.value), &option.label, true, on, busy, press)
+                choice(
+                    format!("{key}/{}", option.value),
+                    &option.label,
+                    true,
+                    on,
+                    busy,
+                    press,
+                )
             });
             options(&title, true, list.collect())
         }
@@ -406,7 +426,14 @@ fn entry(
                 let press = move |cx: &mut App| {
                     enters((kept || !on).then_some(Entered::Answer(own)), cx);
                 };
-                choice(format!("{key}/{name}"), &label.into(), false, on, busy, press)
+                choice(
+                    format!("{key}/{name}"),
+                    &label.into(),
+                    false,
+                    on,
+                    busy,
+                    press,
+                )
             });
             options(&title, false, list.into())
         }
@@ -415,9 +442,14 @@ fn entry(
             let none = (!of.required).then(|| Choice::new(SharedString::default(), "Leave out"));
             let list = of.options.iter();
             let list = list.map(|option| Choice::new(option.value.clone(), option.label.clone()));
-            pick(title.clone(), shown, none.into_iter().chain(list).collect(), move |id, _, cx| {
-                enters((!id.is_empty()).then_some(Entered::Text(id)), cx);
-            })
+            pick(
+                title.clone(),
+                shown,
+                none.into_iter().chain(list).collect(),
+                move |id, _, cx| {
+                    enters((!id.is_empty()).then_some(Entered::Text(id)), cx);
+                },
+            )
             .wide()
             .off(busy)
             .unknown("Choose")
@@ -432,7 +464,14 @@ fn entry(
                 let press = move |cx: &mut App| {
                     enters((kept || !on).then(|| Entered::Text(own.clone())), cx);
                 };
-                choice(format!("{key}/{}", option.value), &option.label, false, on, busy, press)
+                choice(
+                    format!("{key}/{}", option.value),
+                    &option.label,
+                    false,
+                    on,
+                    busy,
+                    press,
+                )
             });
             options(&title, false, list.collect())
         }
@@ -465,7 +504,9 @@ fn entry(
     };
     let optional = (!of.required).then(|| el("small").child(" (optional)"));
     let format = of.pattern.clone().map(|pattern| {
-        el("small").child("Format ").child(el("code").child(pattern))
+        el("small")
+            .child("Format ")
+            .child(el("code").child(pattern))
     });
     el("div.asked")
         .key(format!("{key}/field"))
@@ -500,7 +541,5 @@ fn choice(
         .class_if(on, "on")
         .child(el("i.tick").class_if(several, "box"))
         .child(el("span").child(label.clone()))
-        .press_if((!busy).then(|| {
-            move |_: &Press, _: &mut Window, cx: &mut App| press(cx)
-        }))
+        .press_if((!busy).then_some(move |_: &Press, _: &mut Window, cx: &mut App| press(cx)))
 }

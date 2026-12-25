@@ -6,10 +6,10 @@ use super::{
 use crate::{
     kit::{El, cancel, dialog, el, go, icon, open_dialog, shut_dialog},
     model::{HasModel, Message, Reading},
+    pictures::covers,
 };
 use gpui_kit::{
-    App, AppContext as _, Context, IntoElement, ObjectFit, PathPromptOptions, Render, SharedString,
-    Styled as _, StyledImage as _, Window, img,
+    App, AppContext as _, Context, IntoElement, PathPromptOptions, Render, SharedString, Window,
 };
 use std::collections::HashSet;
 
@@ -109,10 +109,7 @@ impl Pictures {
         let store = Images::of(cx);
         let small = store.update(cx, |store, cx| store.small(image, cx));
         let shown = match small {
-            Small::Ready(picture) => {
-                let picture = img(picture).size_full().object_fit(ObjectFit::Cover);
-                el("span.drawn").put(picture)
-            }
+            Small::Ready(picture) => el("span.drawn").put(covers(&picture)),
             Small::Reading => el("span.drawn"),
             Small::Missing => icon("image", 20.),
         };

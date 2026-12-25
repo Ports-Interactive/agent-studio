@@ -5,7 +5,7 @@ mod feed;
 mod tests;
 mod tile;
 
-pub use feed::{Feed, News, Of, feed};
+pub use feed::{News, Of, feed};
 
 use crate::{
     customize,
@@ -204,7 +204,8 @@ impl Now {
                 .child(light)
                 .child(name)
                 .child(el("small").child(tiles.len().to_string()));
-            let none = tiles.is_empty().then(|| el("p.none").child("Nothing"));
+            let none = tiles.is_empty() && cx.model().workspace.read(cx).is_ready();
+            let none = none.then(|| el("p.none").child("Nothing"));
             columns.push(
                 el("section")
                     .key(SharedString::from(format!("now/{class}")))

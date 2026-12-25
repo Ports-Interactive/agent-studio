@@ -247,7 +247,9 @@ pub fn draw(of: &Of, _: &mut Window, cx: &mut App) -> Vec<Child> {
     let mut all: Vec<Child> = Vec::new();
     let pulls = Pulls::of(cx);
     let own = pulls.read(cx).of_chat(&of.id).to_vec();
+    // Why GitHub was not asked matters where there is something to ask it.
     let trouble = pulls.read(cx).trouble(&of.id).cloned();
+    let trouble = trouble.filter(|_| !own.is_empty() || super::pulls::names_one(of, cx));
     if !own.is_empty() || trouble.is_some() {
         all.push(el("h4").child("Pull requests").into());
         all.extend(own.iter().map(|own| Child::from(pull::row(of, own, now))));

@@ -58,8 +58,6 @@ type TakeFolder = Rc<dyn Fn(Location, &mut App) -> Task<Result<(), String>>>;
 /// A folder asked for, as Settings asks where to keep worktrees.
 #[derive(Clone)]
 pub struct FolderAsk {
-    /// What the computer is called.
-    pub computer: SharedString,
     /// The systems on it a folder may be of.
     pub environments: Vec<Environment>,
     /// The folder it opens on, or none for where each system begins.
@@ -143,7 +141,6 @@ pub fn browse(window: &mut Window, cx: &mut App) {
     });
     let recent = recent.collect();
     let ask = FolderAsk {
-        computer: view.name.clone(),
         environments: environments(cx, &computer),
         from,
         choose: Rc::new(|location, cx| {

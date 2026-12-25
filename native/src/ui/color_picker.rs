@@ -1,20 +1,14 @@
 //! ColorPicker.svelte: a color, which opens its picker: saturation across and brightness up, the
 //! hue below, the color as text and colors to start from.
-use super::{
-    Button, Held, TextStyles, Touchable, field, hairline, icon, part, popover, popover_surface,
-    ringed, value_slider,
-};
-use crate::{
-    look::{
-        HasLook,
-        colors::{Hsv, Rgb},
-    },
-    motion::{crossing_over, fading},
+use super::{Held, field, part, ringed, value_slider};
+use crate::look::{
+    HasLook,
+    colors::{Hsv, Rgb},
 };
 use gpui_kit::{
-    App, Bounds, BoxShadow, Corners, DispatchPhase, ElementId, Entity, FocusHandle, Focusable,
-    Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, RenderOnce, Role, SharedString,
+    App, Bounds, Corners, DispatchPhase, ElementId, Entity, FocusHandle, Focusable, Hsla,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement, Pixels, RenderOnce, Role, SharedString,
     StatefulInteractiveElement, Styled, Subscription, Window,
     base::input::{InputEvent, InputState},
     canvas, div, hsla, linear_color_stop, linear_gradient, point,
@@ -24,71 +18,10 @@ use gpui_kit::{
 use std::{cell::Cell, rc::Rc};
 
 type OnChange = Rc<dyn Fn(&str, &mut Window, &mut App)>;
-type OnReset = Rc<dyn Fn(&mut Window, &mut App)>;
-
-#[derive(IntoElement)]
-pub struct ColorPicker {
-    id: ElementId,
-    label: SharedString,
-    value: Rgb,
-    shown: Option<Rgb>,
-    compact: bool,
-    suggestions: Vec<(SharedString, Rgb)>,
-    on_change: Option<OnChange>,
-    on_reset: Option<OnReset>,
-}
-
-pub fn color_picker(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    value: Rgb,
-) -> ColorPicker {
-    ColorPicker {
-        id: id.into(),
-        label: label.into(),
-        value,
-        shown: None,
-        compact: false,
-        suggestions: Vec::new(),
-        on_change: None,
-        on_reset: None,
-    }
-}
-
-impl ColorPicker {
-    /// What shows in the color's place when that would be hard to read.
-    pub fn shown(mut self, shown: Rgb) -> Self {
-        self.shown = (shown != self.value).then_some(shown);
-        self
-    }
-
-    /// Leaves the color as text to the picker.
-    pub fn compact(mut self) -> Self {
-        self.compact = true;
-        self
-    }
-
-    pub fn suggestions(mut self, suggestions: Vec<(SharedString, Rgb)>) -> Self {
-        self.suggestions = suggestions;
-        self
-    }
-
-    pub fn on_change(mut self, on_change: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Rc::new(on_change));
-        self
-    }
-
-    /// Gives back the color it had before it was changed.
-    pub fn on_reset(mut self, on_reset: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_reset = Some(Rc::new(on_reset));
-        self
-    }
-}
 
 /// What an open picker keeps. A gray has no hue and black no saturation, so where the picker stands
 /// is kept beside the color, and read from it only once something else changed it.
 struct Picking {
-    open: bool,
     picked: Hsv,
     area: FocusHandle,
     dragging: bool,
@@ -148,223 +81,6 @@ fn stepped(key: &str, far: bool, at: Hsv) -> Option<Hsv> {
         "end" => Hsv { s: 1., ..at },
         _ => return None,
     })
-}
-
-impl RenderOnce for ColorPicker {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let look = cx.look();
-        let held = Held::new(self.id.clone(), None, true, window, cx);
-        let value = self.value;
-        let hex: SharedString = value.hex().into();
-        let first = hex.clone();
-        let picking = kept(&held.id, first, window, cx);
-        let change = changing(value, self.on_change);
-        let (area_focus, text) = follow(&picking, &hex, change.clone(), window, cx);
-        let open = picking.read(cx).open;
-        let at = standing(picking.read(cx).picked, value);
-
-        let (background, color) = match () {
-            () if open => (look.active, look.text),
-            () if held.hovered() => (look.hover, look.text),
-            () => (look.hover.opacity(0.), look.text_secondary),
-        };
-        let background = fading(&held.id, "background", background, window, cx);
-        let color = fading(&held.id, "color", color, window, cx);
-        let set = {
-            let (picking, trigger, area) =
-                (picking.clone(), held.focus.clone(), area_focus.clone());
-            Rc::new(move |open: bool, window: &mut Window, cx: &mut App| {
-                if open { &area } else { &trigger }.focus(window, cx);
-                picking.update(cx, |picking, cx| {
-                    picking.open = open;
-                    cx.notify();
-                });
-            })
-        };
-        let swatch = |side: f32, radius: Pixels, color: Hsla| {
-            div()
-                .flex_none()
-                .size(px(side))
-                .border_1()
-                .border_color(look.border_hover)
-                .rounded(radius)
-                .bg(color)
-        };
-        let shows = set.clone();
-        let tone = crossing_over(&held.id, "well", value.into(), window, cx);
-        let well = div()
-            .id(held.id.clone())
-            .touches(&held.touch)
-            .track_focus(&held.focus.clone().tab_stop(true))
-            .role(Role::Button)
-            .aria_label(format!("{}, {hex}", self.label))
-            .aria_expanded(open)
-            .flex()
-            .items_center()
-            .w_full()
-            .min_h(look.control_px(34.))
-            .px(px(8.))
-            .py(px(5.))
-            .gap(px(9.))
-            .rounded(look.radius_md)
-            .bg(background)
-            .text_color(color)
-            .cursor_pointer()
-            .on_click(move |_, window, cx| shows(!open, window, cx))
-            .child(swatch(22., look.radius_sm, tone))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w(px(0.))
-                    .text_size(look.text_sm)
-                    .leading(1.3)
-                    .weight(500.)
-                    .child(self.label.clone())
-                    .when(!self.compact, |this| {
-                        this.child(
-                            div()
-                                .text_color(look.text_muted)
-                                .font(look.code.font(gpui_kit::FontWeight(400.)))
-                                .text_size(look.text_xs)
-                                .leading(1.3)
-                                .child(hex.clone()),
-                        )
-                    }),
-            );
-        let well = ringed(well, &held, look.radius_md);
-
-        let panel = open.then(|| {
-            let id = held.id.clone();
-            let (label, suggestions) = (self.label, self.suggestions);
-            let (on_reset, shown) = (self.on_reset, self.shown);
-            let pick = picks(&picking, change.clone());
-            let set = set.clone();
-            let least = look.control_px(244.);
-            popover(part(&held.id, "popover"), least, move |room, window, cx| {
-                let look = cx.look();
-                let area = area(
-                    &id,
-                    &picking,
-                    at,
-                    value,
-                    &area_focus,
-                    pick.clone(),
-                    window,
-                    cx,
-                );
-                let hue = hues(&id, at, pick.clone());
-                let entry = {
-                    let done = set.clone();
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .font(look.code.font(gpui_kit::FontWeight(400.)))
-                        .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                            if event.keystroke.key == "enter" {
-                                done(false, window, cx);
-                                cx.stop_propagation();
-                            }
-                        })
-                        .child(
-                            field(part(&id, "text"), format!("{label} as text"), &text)
-                                .slim(look.text_sm),
-                        )
-                        .children(on_reset.map(|reset| {
-                            let area = area_focus.clone();
-                            let name = format!("Reset {}", label.to_lowercase());
-                            Button::icon(part(&id, "reset"), icon("rotate-ccw", 15.), name)
-                                .on_click(move |_, window, cx| {
-                                    reset(window, cx);
-                                    // The button goes with what it undid.
-                                    area.focus(window, cx);
-                                })
-                        }))
-                };
-                let inner = room.width - px(20.) - hairline(&look) * 2.;
-                let side = (inner - px(9. * 6.)) / 10.;
-                let picks: Vec<_> = suggestions
-                    .iter()
-                    .map(|(name, color)| {
-                        let held = Held::new(part(&id, name.clone()), None, true, window, cx);
-                        let (chosen, change) = (*color == value, change.clone());
-                        let (tone, hex): (Hsla, _) = ((*color).into(), color.hex());
-                        let ring = |spread: f32, color: Hsla| BoxShadow {
-                            color,
-                            offset: point(px(0.), px(0.)),
-                            blur_radius: px(0.),
-                            spread_radius: px(spread),
-                            inset: false,
-                        };
-                        let rings = match (chosen, held.hovered()) {
-                            (true, _) => vec![ring(3.5, tone), ring(2., look.surface_overlay)],
-                            (_, true) => vec![ring(2., tone.opacity(0.32))],
-                            _ => Vec::new(),
-                        };
-                        let dot = div()
-                            .id(held.id.clone())
-                            .touches(&held.touch)
-                            .track_focus(&held.focus.clone().tab_stop(true))
-                            .role(Role::Button)
-                            .aria_label(name.clone())
-                            .size(side)
-                            .rounded(side / 2.)
-                            .bg(tone)
-                            .shadow(rings)
-                            .cursor_pointer()
-                            .on_click(move |_, window, cx| change(&hex, window, cx));
-                        ringed(dot, &held, side / 2.)
-                    })
-                    .collect();
-                let (close, trigger) = (set.clone(), room.trigger);
-                let outside = set.clone();
-                popover_surface(part(&id, "surface"), room, cx)
-                    .role(Role::Dialog)
-                    .aria_label(label)
-                    .p(px(10.))
-                    .gap(px(10.))
-                    .on_mouse_down_out(move |event, window, cx| {
-                        if !trigger.contains(&event.position) {
-                            outside(false, window, cx);
-                        }
-                    })
-                    .capture_key_down(move |event: &KeyDownEvent, window, cx| {
-                        if event.keystroke.key == "escape" {
-                            close(false, window, cx);
-                            cx.stop_propagation();
-                        }
-                    })
-                    .child(area)
-                    .child(div().flex().flex_none().child(hue))
-                    .child(entry)
-                    .when(!picks.is_empty(), |this| {
-                        this.child(div().flex().flex_none().gap(px(6.)).children(picks))
-                    })
-                    .children(shown.map(|shown| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(7.))
-                            .text_color(look.text_muted)
-                            .text_size(look.text_xs)
-                            .leading(1.4)
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .size(px(14.))
-                                    .border_1()
-                                    .border_color(look.border_hover)
-                                    .rounded(look.radius_xs)
-                                    .bg(Hsla::from(shown)),
-                            )
-                            .child(format!("Shown as {} to stay readable", shown.hex()))
-                    }))
-                    .into_any_element()
-            })
-        });
-        div().relative().min_w(px(0.)).child(well).children(panel)
-    }
 }
 
 /// What a color is picked with, without the button that opens it: saturation across and brightness up, the
@@ -430,13 +146,13 @@ fn kept(id: &ElementId, first: SharedString, window: &mut Window, cx: &mut App) 
             &text,
             window,
             |this: &mut Picking, text, event, window, cx| {
-                let whole = matches!(event, InputEvent::Blur);
+                let whole = matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. });
                 if !whole && !matches!(event, InputEvent::Change) {
                     return;
                 }
                 let typed = text.read(cx).value();
                 let typed = typed.trim();
-                // Three digits may be the start of six, so those wait until the field is left.
+                // Three digits may be the start of six, so those wait for Enter or until the field is left.
                 let digits = typed.trim_start_matches('#').len();
                 if (whole || digits == 6)
                     && let Some(color) = Rgb::parse(typed)
@@ -452,7 +168,6 @@ fn kept(id: &ElementId, first: SharedString, window: &mut Window, cx: &mut App) 
             },
         );
         Picking {
-            open: false,
             picked: Hsv {
                 h: 0.,
                 s: 0.,
@@ -515,9 +230,15 @@ fn picks(picking: &Entity<Picking>, change: OnChange) -> Pick {
 
 fn hues(id: &ElementId, at: Hsv, pick: Pick) -> impl IntoElement + use<> {
     let hue = at.h.round() % 360.;
-    value_slider(part(id, "hue"), "Hue", hue, [0., 359., 1.], format!("{hue}°"))
-        .hue(hsla(at.h as f32 / 360., 1., 0.5, 1.))
-        .on_change(move |h, window, cx| pick(Hsv { h, ..at }, window, cx))
+    value_slider(
+        part(id, "hue"),
+        "Hue",
+        hue,
+        [0., 359., 1.],
+        format!("{hue}°"),
+    )
+    .hue(hsla(at.h as f32 / 360., 1., 0.5, 1.))
+    .on_change(move |h, window, cx| pick(Hsv { h, ..at }, window, cx))
 }
 
 /// Told of each color picked in the panel.

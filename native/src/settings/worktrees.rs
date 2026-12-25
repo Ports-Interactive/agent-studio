@@ -99,7 +99,6 @@ impl Worktrees {
             ..Location::default()
         });
         let ask = FolderAsk {
-            computer: here.name.clone(),
             environments: vec![Environment {
                 id: here.id.clone(),
                 computer_id: here.computer_id.clone(),

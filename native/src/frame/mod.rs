@@ -15,7 +15,7 @@ use crate::{
     composer,
     look::{
         self, HasLook,
-        arranged::{Edge, PanelAt, PanelOf, SideKind, Start, Tab},
+        arranged::{PanelAt, PanelOf, SideKind, Start, Tab},
     },
     model::{Device, HasModel, How, Nav, Place},
     sidebar,
@@ -204,7 +204,9 @@ impl Frame {
     /// Whether the side panel has room, or was asked for, beside Customize.
     pub fn panel_fits(&self, fit: Fit) -> bool {
         self.edit.as_ref().is_none_or(|edit| {
-            fit.wide > 1480. || edit.beside || edit.look && edit.tab == "parts" && edit.part == "panel"
+            fit.wide > 1480.
+                || edit.beside
+                || edit.look && edit.tab == "parts" && edit.part == "panel"
         })
     }
 
@@ -275,9 +277,8 @@ pub fn page_wide(window: &Window, cx: &App) -> f32 {
     let model = cx.model();
     let chat = model.nav.read(cx).chat().cloned();
     let fit = Fit::of(window);
-    let with_panel = chat.is_some_and(|chat| {
-        !fit.slim() && model.frame.read(cx).shows_panel(&chat, fit, cx)
-    });
+    let with_panel =
+        chat.is_some_and(|chat| !fit.slim() && model.frame.read(cx).shows_panel(&chat, fit, cx));
     if with_panel { lay.beside } else { lay.page }
 }
 
@@ -290,11 +291,6 @@ pub fn column_wide(page: f32, window: &Window, cx: &App) -> f32 {
 /// Whether the tabs stand above the page.
 pub fn tabbed(window: &Window, cx: &App) -> bool {
     cx.own().top.tabs && !Fit::of(window).phone()
-}
-
-/// Whether the sidebar stands at the right.
-pub fn at_right(cx: &App) -> bool {
-    cx.own().side.at == Edge::Right
 }
 
 /// Opens the side panel of the chat that shows on one of its tabs, or on something inside that.
@@ -396,7 +392,12 @@ pub fn open_again(cx: &mut App) {
     let to = match look::acts(cx).start {
         _ if stays.is_some() => stays.clone().unwrap_or(Place::NewChat),
         Start::Last => {
-            let first = || sidebar::active_chats(cx).into_iter().next().map(Place::Chat);
+            let first = || {
+                sidebar::active_chats(cx)
+                    .into_iter()
+                    .next()
+                    .map(Place::Chat)
+            };
             shown.or_else(first).unwrap_or(Place::NewChat)
         }
         Start::New => Place::NewChat,

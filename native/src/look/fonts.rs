@@ -174,9 +174,6 @@ pub const BUNDLED: [Bundled; 9] = [
     },
 ];
 
-/// What the wordmark and the agents' glyphs keep whatever the rest uses.
-pub const BRAND: &str = GEIST.family;
-
 /// Loads the app's own fonts, which everything starts with.
 pub fn load_own(cx: &App) {
     load(&GEIST, cx.text_system());
@@ -203,14 +200,6 @@ pub fn ready(family: &str, text: &TextSystem) {
     if let Some(font) = own.chain(&BUNDLED).find(|font| font.family == family) {
         load(font, text);
     }
-}
-
-/// Reads `font` as the first text in it would, which takes a while where its file was not read since
-/// the computer started: off the window's thread, before a list draws names in many fonts.
-pub fn warm(font: &Font, text: &TextSystem) {
-    ready(&font.family, text);
-    let id = text.resolve_font(font);
-    text.layout_width(id, px(16.), 'a');
 }
 
 /// Whether this computer has the font `family`. One that is there stays there; one that is not may be

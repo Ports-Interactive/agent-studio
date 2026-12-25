@@ -296,8 +296,8 @@ fn a_place_shows_as_it_stays_from_its_first_frame(cx: &mut TestAppContext) {
 /// One reads and shows what a panel holds as the panel opens.
 #[gpui_kit::test]
 fn a_panel_opens_as_it_stays(cx: &mut TestAppContext) {
-    let whole = workspace("whole");
-    let chats = whole["conversations"].as_array().unwrap();
+    let full = workspace("full");
+    let chats = full["conversations"].as_array().unwrap();
     let agent = chats.iter().find_map(|chat| {
         let messages = chat["messages"].as_array()?.iter();
         messages.rev().find_map(|message| {
@@ -309,7 +309,7 @@ fn a_panel_opens_as_it_stays(cx: &mut TestAppContext) {
     });
     let ([chat, message], agent) = agent.expect("a chat has a sub-agent");
     let chat = gpui_kit::SharedString::from(chat);
-    let (_, cx) = open(whole, Place::Chat(chat.clone()), cx);
+    let (_, cx) = open(full, Place::Chat(chat.clone()), cx);
     let mut tour = Tour::new(cx);
     for _ in 0..2 {
         let what = Beside::Subagent {

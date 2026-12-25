@@ -160,6 +160,17 @@ pub struct Placed {
 }
 
 impl Placed {
+    /// Whether it is the element `path` or stands in that.
+    pub(crate) fn stands_in(&self, path: u64) -> bool {
+        let mut at = Some(self);
+        std::iter::from_fn(|| {
+            let own = at?;
+            at = own.parent.as_deref();
+            Some(own.path)
+        })
+        .any(|own| own == path)
+    }
+
     pub fn computed(&self) -> &Rc<Computed> {
         &self.worked.own
     }

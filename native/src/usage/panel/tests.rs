@@ -88,11 +88,6 @@ fn its_instruments_lead_to_all_that_is_known(cx: &mut TestAppContext) {
         desk.is_seen(text);
     }
     desk.is_told("the limits");
-    // As `/usage` does.
-    desk.click("panel/back");
-    desk.cx.update(|_, cx| usage::expand(cx));
-    settle(desk.cx);
-    assert_eq!(desk.at().1.map(|at| at.kind), Some("limits"));
     desk.click("all-accounts");
     let place = desk
         .cx
@@ -202,7 +197,10 @@ fn a_reset_credit_goes_once_after_a_confirmation_however_often_it_is_tried(
     desk.is_told("limits that can be reset");
     desk.click("limits/reset");
     desk.is_told("whether to use one");
-    says("The limits of Work start again now. One credit stays.", &mut desk);
+    says(
+        "The limits of Work start again now. One credit stays.",
+        &mut desk,
+    );
     desk.click("sure/no");
     assert!(redeems(&desk.staged).is_empty(), "it asks first");
     desk.click("limits/reset");

@@ -241,12 +241,6 @@ fn beneath_a_long_chat(cx: &mut TestAppContext) {
     stage(cx, move |window, cx| {
         let _held = &held;
         longest(
-            &format!("  the line under the composer of {count} messages"),
-            || {
-                std::hint::black_box(usage::panel(window, cx));
-            },
-        );
-        longest(
             &format!("  what the side panel tells of {count} messages"),
             || {
                 let shown = usage::panel::Shown::now(cx).expect("the chats are read");

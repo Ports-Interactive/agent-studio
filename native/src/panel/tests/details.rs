@@ -31,7 +31,7 @@ fn with<'a>(entries: Vec<Value>, cx: &'a mut TestAppContext) -> Desk<'a> {
 fn settings(desk: &mut Desk, chat: &str) -> crate::model::ChatSettings {
     desk.cx.update(|_, cx| {
         let workspace = cx.model().workspace.read(cx);
-        (*workspace.row(chat).expect("it is there").settings).clone()
+        workspace.row(chat).expect("it is there").settings.clone()
     })
 }
 

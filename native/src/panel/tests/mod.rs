@@ -15,7 +15,7 @@ use crate::{
     web::tests::Browsing,
 };
 use gpui_kit::{
-    App, AppContext as _, IntoElement as _, Modifiers, MouseButton, SharedString, TestAppContext,
+    App, IntoElement as _, Modifiers, MouseButton, SharedString, TestAppContext,
     VisualTestContext, point, px, size,
 };
 use serde_json::{Value, json};

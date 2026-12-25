@@ -7,8 +7,8 @@ use super::*;
 use crate::{
     chat::Of,
     model::{HasModel, Place},
-    panel::tests::{ACCOUNT, Desk, chat, open_with, workspace},
-    testing::{click, keys, settle},
+    panel::tests::{Desk, chat, open_with, workspace},
+    testing::{keys, settle},
     web::Told,
 };
 use gpui_kit::TestAppContext;
@@ -177,8 +177,9 @@ fn a_panel_the_reader_closed_stays_closed(cx: &mut TestAppContext) {
     // Its card says it is there all the same.
     window.is_read("Report 2 claude.ai");
     // What they open themselves is theirs, and nothing takes its place.
+    let message = message_of(&mut window);
     window.opens(Beside::Page {
-        message: message_of(&mut window),
+        message,
         id: REPORT.into(),
     });
     window.shows("Report 2");

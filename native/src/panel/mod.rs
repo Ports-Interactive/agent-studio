@@ -30,7 +30,7 @@ use crate::{
     composer,
     format::Millis,
     frame::{self, At, Fit, Panel, window_keys},
-    kit::{Child, El, el, grip, ib, scrolled_by, tabs},
+    kit::{Child, El, el, grip, ib, item, menu_here, scrolled_by, tabs},
     look::{
         self, HasLook,
         arranged::{Arranged, PanelAt, Tab},
@@ -42,7 +42,7 @@ use crate::{
 };
 use gpui_kit::{
     App, AppContext as _, Context, Entity, Global, Hsla, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, Pixels, Render, ScrollHandle, SharedString, StyleRefinement,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render, ScrollHandle, SharedString, StyleRefinement,
     Styled as _, Window, base::input::InputState, div, px,
 };
 use std::{collections::HashMap, rc::Rc};
@@ -517,6 +517,16 @@ impl Render for View {
             .class_if(over, "over")
             .role("complementary")
             .says("Side panel")
+            .on_mouse_down(MouseButton::Right, |event: &MouseDownEvent, window, cx| {
+                menu_here("part", event.position).label("Side panel").open(
+                    |_, _| {
+                        let own = item("Customize this").icon("paintbrush");
+                        vec![own.press(|_, cx| frame::customize("panel", cx)).into()]
+                    },
+                    window,
+                    cx,
+                );
+            })
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 // Escape goes back to the tab, as the arrow does.
                 let types = crate::ui::typing(window);

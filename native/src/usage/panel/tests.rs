@@ -36,7 +36,7 @@ fn nearly_full() -> Value {
 }
 
 fn open(workspace: Value, cx: &mut TestAppContext) -> Desk<'_> {
-    let mut desk = open_with(workspace, "first", |_| {}, Rc::new(|_, _, _| Vec::new()), cx);
+    let desk = open_with(workspace, "first", |_| {}, Rc::new(|_, _, _| Vec::new()), cx);
     desk.cx.update(|_, cx| usage::start(cx));
     settle(desk.cx);
     desk

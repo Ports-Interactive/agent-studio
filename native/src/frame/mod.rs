@@ -293,6 +293,12 @@ pub fn page_wide(window: &Window, cx: &App) -> f32 {
     if with_panel { lay.beside } else { lay.page }
 }
 
+/// How wide what is read and written is on a page `page` wide: the column of a chat.
+pub fn column_wide(page: f32, window: &Window, cx: &App) -> f32 {
+    let aside = if Fit::of(window).phone() { 28. } else { 40. };
+    (page - aside).min(cx.own().chat_width()).max(0.)
+}
+
 /// Whether the tabs stand above the page.
 pub fn tabbed(window: &Window, cx: &App) -> bool {
     cx.own().top.tabs && !Fit::of(window).phone()

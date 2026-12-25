@@ -22,6 +22,10 @@ const comparison = {
   id: 'compared', createdAt: compared[0].createdAt, at: compared[0].createdAt, isolation: 'worktree', location: compared[0].location, picked: compared[0].id,
   runs: compared.map((one, at) => ({ conversationId: one.id, branch: `compare/${at + 1}` })),
 };
+/** What the replies of the chat pictured most wrote and started. */
+const replies = world.conversations.find((one) => one.id === chat('tide')).messages.filter((one) => one.role === 'assistant');
+const wrote = replies.find((one) => one.artifacts?.length);
+const helper = (name) => replies.flatMap((one) => one.blocks).flatMap((block) => block.tool?.agents ?? []).find((agent) => agent.name === name)?.id;
 const waits = (id, text) => ({ id, conversationId: chat('tide'), text, from: '', at: world.now });
 /** The pictures one sent, as the app keeps each by its hash. */
 const pictured = (names) =>
@@ -65,6 +69,24 @@ const PLACES = {
   settings: ['settings'],
   palette: [chat('tide'), ['key', 'Ctrl+K']],
   menu: [chat('tide'), ['click', 'head/more']],
+  ended: [chat('forecast')],
+  changes: [chat('tide'), ['click', 'tab/Changes']],
+  results: [chat('tide'), ['click', 'tab/Results']],
+  details: [chat('tide'), ['click', 'tab/Details']],
+  pr: [chat('tide'), ['click', 'pull/209']],
+  map: [chat('tide'), ['click', 'tab/Changes'], ['click', 'changes/map']],
+  'tile-time': [chat('tide'), ['click', 'tile/time']],
+  'tile-context': [chat('tide'), ['click', 'tile/context']],
+  'tile-limits': [chat('tide'), ['click', 'tile/limits']],
+  agent: [chat('tide'), ['click', `crew/agent:${replies.at(-1).id}:${helper('Gaps in the wind')}`]],
+  crew: [chat('tide'), ['wheel', 'tile/time', 20], ['click', 'crew/more'], ['wheel', 'crew/more', -20]],
+  page: [chat('tide'), ['click', 'tab/Results'], ['click', `made/made/${wrote.id}/notes`]],
+  source: [chat('tide'), ['click', 'tab/Results'], ['click', `made/made/${wrote.id}/notes`], ['click', 'tab/Source']],
+  viewer: [chat('tide'), ['click', 'tab/Results'], ['click', `made/${replies[0].id}/${replies[0].laterSentFiles[0].id}/0`]],
+  table: [chat('tide'), ['click', 'tab/Results'], ['click', `made/${wrote.id}/${wrote.laterSentFiles[1].id}/0`]],
+  file: [chat('tide'), ['click', 'tab/Changes'], ['click', 'file/src/lib/TideChart.svelte/whole']],
+  servers: [chat('tide'), ['click', 'tab/Details'], ['click', 'reads/Servers']],
+  skills: [chat('tide'), ['click', 'tab/Details'], ['click', 'reads/Skills']],
 };
 const [out, places = 'chat', look, size = '1294x860'] = process.argv.slice(2);
 const looks = JSON.parse(readFileSync(join(here, 'looks.json'), 'utf8'));

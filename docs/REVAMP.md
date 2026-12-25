@@ -117,7 +117,8 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
 - `cx.model().frame` (`Frame`): `panel(chat, cx)`, `change_panel`, `shows_panel`, `naming`, `sheet`, `drawer`,
   `deep`, `edit`, `picking`, `usage`, `setting`. `frame::show_in_panel(Tab::Work, Some(At::of("agent", id)), cx)`
   opens the side panel on something; `At::kind` names what stands in it (`time`, `context`, `limits`,
-  `agent`, `reads`, `file`, `visual`, `result`, `pr`).
+  `agent`, `reads`, `file`, `visual`, `result`, `pr`; `reply` and `memories` name the reply whose changes
+  show). `panels::open(&chat, Beside::…, cx)` opens a page, a file or a sub-agent by its message.
 - `Fit::of(window)`: `phone()` below 640, `slim()` below 900. `frame::lay(window, cx)` tells how wide the
   sidebar, the right side and the page are before they are laid out; `frame::page_wide`.
 - `frame::keys`: what each key does and how it is written (`keys::of(Does::New, cx)`).
@@ -179,7 +180,7 @@ area under [State](#state). Nothing is pushed.
 | Sidebar, tabs, frame | `side.js`, `pages.js` (App, Palette) | `frame/`, `shell/`, `sidebar/`, `palette.rs` |
 | Chat | `chat.js` (Chat, its cards), `history.js`, `side.js` (Head) | `chat/`, `work/`, `questions/`, `text/` |
 | Message box and new chat | `chat.js` (Composer, engine, limits, Start), `dialogs.js` | `composer/`, `worktrees/`, `comparisons/`, `chat/start.rs`, `chat/folders/` |
-| Side panel | `panel.js` | `panels/`, `viewers/`, `context/`, `usage/time/`, `usage/panel/` |
+| Side panel | `panel.js` | `panel/`, `panels/`, `viewers/`, `context/`, `usage/time/`, `usage/panel/` |
 | Usage, Settings, Now | `pages.js`, `dialogs.js` (accounts, computers) | `usage/cost/`, `resources/`, `reservations/window`, `settings/`, `connections/`, `administration/`, `now/` |
 | Customize | `studio.js`, `look.js` | `customize/`, `look/` |
 | Workflows and screens | `flows.js`, `steps.js`, `screens.js`, `made.js` | `workflows/`, `screens/`, `native/web/` |
@@ -194,7 +195,7 @@ area under [State](#state). Nothing is pushed.
 | The sidebar | drawn as designed; its tests are being brought along |
 | Chat | to do |
 | Message box and new chat | done; a comparison waits for the time bar of the side panel and the head of the chat |
-| Side panel | to do |
+| Side panel | drawn as designed: `panel/` holds the tabs and what opens inside, `panels/` the pages, files and sub-agents of each chat, `viewers/viewer.rs` one file as large as the window |
 | Usage, Settings, Now | to do |
 | Customize | to do |
 | Workflows and screens | to do |

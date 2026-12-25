@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { chromium } from 'playwright';
 import { servePage } from './dump.mjs';
+import { draws, made, madeOf } from './made.mjs';
 import { extras, replyOf } from './replies.mjs';
 
 /** The page's clock stands at 11:58 of this day as it opens. */
@@ -77,7 +78,8 @@ function workspace(world) {
   };
   // What each call printed, by its id.
   const outputs = {};
-  const reply = (entry, chat, at, running) => replyOf(entry, chat, at, running, { id, iso, now, settings, root: projects.get(chat.p)?.path ?? '', world, outputs });
+  const panel = madeOf(world, { id, iso, now, timeOf, MODEL });
+  const reply = (entry, chat, at, running) => panel.reply(replyOf(entry, chat, at, running, { id, iso, now, settings, root: projects.get(chat.p)?.path ?? '', world, outputs }), entry, chat);
   /** The reply that started a chat, or wrote to it. */
   const starts = (chat) => {
     const from = world.CHATS.find((own) => own.id === chat.under);
@@ -98,7 +100,7 @@ function workspace(world) {
     });
     // How full its context is, as its last reply told.
     const told = messages.findLast((own) => own.role === 'assistant');
-    if (told && chat.ctx) told.usage = { ...told.usage, contextInput: chat.ctx * 1000, contextWindow: 400000, compactWindow: 400000 };
+    if (told && chat.ctx) told.usage = { ...told.usage, contextInput: chat.ctx * 1000, contextWindow: 400000, compactWindow: 400000, cache: { at: iso(chat.run ? now : Math.min(last + (told.durationMs ?? 0), now)), ttl: 3600 } };
     conversations.push({
       id: id(chat.id), title: chat.title, titleStatus: 'generated', settings: settings(chat), location: location(chat.p), createdAt: iso(last - 60e3), updatedAt: iso(last), messages,
       ...(chat.in === 'history' ? { archived: true } : {}), ...starts(chat),
@@ -175,7 +177,7 @@ function workspace(world) {
     accounts: { clis: ['claude', 'codex', 'gemini'].map((own) => ({ id: own, installed: true, version: '1.2.3', auth: 'ready', detail: 'Signed in', location: 'Windows' })), statuses, models: each((account) => catalog(account.agent)), usage: each(usage), presence: [{ environmentId: id('vps'), online: true, connections: connections.filter((own) => own.environmentId === id('vps')).map((own) => ({ connectionId: own.id, ...statuses[own.id] })) }] },
     inputTemplates: world.TEMPLATES.map((own) => ({ id: id(own.id), name: own.name, body: own.text })),
     told,
-    answers: { installed_fonts: [{ family: 'Consolas', mono: true }], resource_usage: null, read_tool_output: { $by: 'toolId', ...outputs } },
+    answers: { installed_fonts: [{ family: 'Consolas', mono: true }], resource_usage: null, read_tool_output: { $by: 'toolId', ...outputs }, ...panel.answers(conversations) },
     names: Object.fromEntries(world.CHATS.map((own) => [own.id, id(own.id)])),
   };
 }
@@ -187,7 +189,8 @@ try {
   const page = await browser.newPage();
   await page.goto(`${served.address}test.html`);
   await page.waitForFunction("typeof drawn !== 'undefined' && typeof startOver !== 'undefined' && document.querySelector('.as')");
-  const world = await page.evaluate(`(() => { S.pace = 0; startOver(true); return { ...(${read})(), EXTRAS: (${extras})() }; })()`);
+  const world = await page.evaluate(`(() => { S.pace = 0; startOver(true); return { ...(${read})(), EXTRAS: (${extras})(), ...JSON.parse(JSON.stringify((${made})())) }; })()`);
+  world.DRAWN = await page.evaluate(`(${draws})()`);
   await writeFile(out, `${JSON.stringify(workspace(world), null, 1)}\n`);
   console.log(`${world.CHATS.length} chats, ${world.SESSIONS.length} sessions in ${out}`);
 } finally {

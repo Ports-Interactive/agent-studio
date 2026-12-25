@@ -101,6 +101,29 @@ fn a_menu_goes_by_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
     }
 }
 
+/// Text is read as it stands, once: that of a button as its name, that of a line as one, and what is in a
+/// box of others by itself. Nothing lies elsewhere for being listened to.
+#[gpui_kit::test]
+fn what_is_written_is_read_as_it_stands(cx: &mut TestAppContext) {
+    let (_, cx) = window(
+        |_, _, _| {
+            let line = el("p").child("It has ").child(el("b").child("two")).child(" steps");
+            let pair = el("div").child(el("dt").child("Runs")).child(el("dd").child("9"));
+            let button = el("button.soft").child(el("span").child("Run")).press(|_, _, _| {});
+            let words = el("div").child(el("b").child("Bold")).child(el("small").child("and small"));
+            vec![el("div").key("all").child(line).child(pair).child(button).child(words).into()]
+        },
+        cx,
+    );
+    let before = place("all", cx);
+    let told = reads(cx);
+    let own: Vec<&String> = told.iter().filter(|line| {
+        ["Label", "Button"].iter().any(|role| line.starts_with(role))
+    }).collect();
+    assert_eq!(own, ["Label It has two steps", "Label Runs", "Label 9", "Button Run", "Label Bold and small"]);
+    assert_eq!(place("all", cx), before);
+}
+
 #[gpui_kit::test]
 fn a_question_has_the_keyboard_until_it_is_answered(cx: &mut TestAppContext) {
     let (told, cx) = window(

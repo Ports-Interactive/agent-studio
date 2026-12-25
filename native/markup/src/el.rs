@@ -26,7 +26,7 @@ use gpui_kit::{
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
 };
@@ -119,6 +119,8 @@ pub struct El {
     elsewhere: Option<Elsewhere>,
     /// Whether it goes on above, and below, what is drawn of it here.
     goes_on: [bool; 2],
+    /// Whether the words in it are told by it, or by one around it.
+    tells: bool,
     /// What GPUI knows it by, the same from the first time that is asked: before it is placed for one no
     /// other lays out.
     known: std::cell::OnceCell<ElementId>,
@@ -133,6 +135,43 @@ fn sign_of(text: &str) -> Sign {
         classes: parts.map(Name::of).collect(),
         attributes: SmallVec::new(),
     }
+}
+
+thread_local! {
+    /// Whether an element around what is laid out now tells the words in it.
+    static TOLD: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether an element of this tag is a part of a line by itself.
+fn is_of_a_line(tag: Name) -> bool {
+    matches!(tag.text(), "b" | "code" | "em" | "i" | "small" | "span" | "strong" | "u")
+}
+
+/// Whether what has `role` holds others that are told by themselves, whatever it is called.
+fn holds_others(role: gpui_kit::accesskit::Role) -> bool {
+    use gpui_kit::accesskit::Role;
+    matches!(
+        role,
+        Role::Article
+            | Role::Complementary
+            | Role::Dialog
+            | Role::Form
+            | Role::Group
+            | Role::List
+            | Role::ListBox
+            | Role::ListItem
+            | Role::Log
+            | Role::Main
+            | Role::Menu
+            | Role::Navigation
+            | Role::RadioGroup
+            | Role::Region
+            | Role::Search
+            | Role::TabList
+            | Role::TabPanel
+            | Role::Tree
+            | Role::TreeItem
+    )
 }
 
 thread_local!(static SIGNS: RefCell<FxHashMap<&'static str, Rc<Sign>>> = RefCell::default());
@@ -209,6 +248,7 @@ impl El {
             beneath: Vec::new(),
             elsewhere: None,
             goes_on: [false; 2],
+            tells: false,
             known: Default::default(),
         }
     }
@@ -553,6 +593,7 @@ impl El {
         }
         self.focus = focus;
         let says = self.says.clone().or(self.title.clone());
+        let named = says.is_some();
         let says = says.or_else(|| {
             let asked = presses && window.is_a11y_active();
             asked.then(|| self.words(true).trim().to_owned().into())
@@ -579,14 +620,70 @@ impl El {
         } else if let Some(says) = self.says.take() {
             let _ = By(self.interactivity()).aria_label(says);
         }
+        self.tells = self.tell(presses, named, window);
+    }
+
+    /// Has the words in it be told where nothing else tells them, as a page's are read as they stand. A
+    /// button is called by what is in it, and so is what has a name of its own. Answers whether all that is
+    /// in it is told by now.
+    fn tell(&mut self, presses: bool, named: bool, window: &Window) -> bool {
+        use gpui_kit::accesskit::Role;
+        if !window.is_a11y_active() || TOLD.get() {
+            return TOLD.get();
+        }
+        let role = self.interactivity.as_ref().and_then(|own| own.a11y_role());
+        let role = role.filter(|role| *role != Role::GenericContainer);
+        if presses || role.is_some_and(holds_others) {
+            return presses;
+        }
+        if named {
+            return role.is_some();
+        }
+        let Some(placed) = self.placed.clone() else {
+            return false;
+        };
+        let flows = |of: &Placed| of.computed().style.display == Some(gpui_kit::Display::Block);
+        let in_line = matches!(placed.computed().kind, Kind::Inline | Kind::InlineBox);
+        if in_line && self.interactivity.is_none() && around().is_some_and(|around| flows(&around)) {
+            // It is a part of a line, which tells it: it stays one however it is read.
+            return false;
+        }
+        // The words of a line are its own, whichever of them stand in elements.
+        let line = flows(&placed) && self.children.iter().any(|child| match child {
+            Child::El(el) => el.press.is_none() && el.sign.tag.is_some_and(is_of_a_line),
+            _ => false,
+        });
+        if role.is_none() && !line && self.words(false).trim().is_empty() {
+            return false;
+        }
+        let words = self.words(true).trim().to_owned();
+        if words.is_empty() {
+            return false;
+        }
+        if role.is_none() {
+            let _ = By(self.interactivity()).role(Role::Label);
+        }
+        let _ = By(self.interactivity()).aria_label(words);
+        true
     }
 
     /// The text in it, with that of the elements in it or without.
-    fn words(&self, all: bool) -> String {
+    pub fn words(&self, all: bool) -> String {
         let mut words = String::new();
+        let mut after = false;
         for child in &self.children {
+            // What stands beside another is a word of its own.
+            let joins = |words: &str, text: &str| {
+                let ends = words.chars().next_back().is_some_and(char::is_alphanumeric);
+                ends && text.chars().next().is_some_and(char::is_alphanumeric)
+            };
             match child {
-                Child::Text(text) => words.push_str(text),
+                Child::Text(text) => {
+                    if after && joins(&words, text) {
+                        words.push(' ');
+                    }
+                    words.push_str(text);
+                }
                 Child::El(el) if all && el.drawing.is_none() => {
                     if !words.is_empty() && !words.ends_with(' ') {
                         words.push(' ');
@@ -598,6 +695,7 @@ impl El {
                 }
                 _ => {}
             }
+            after = !matches!(child, Child::Text(_));
         }
         words
     }
@@ -1001,7 +1099,9 @@ impl Element for El {
     type PrepaintState = Spot;
 
     fn id(&self) -> Option<ElementId> {
-        self.interactivity.as_ref()?;
+        if self.interactivity.is_none() && self.key.is_none() {
+            return None;
+        }
         let known = self.known.get_or_init(|| {
             // One that no other lays out, as the outermost of a view, is the only one of that.
             let path = self.placed.as_ref().map(|placed| placed.path);
@@ -1049,6 +1149,7 @@ impl Element for El {
             .drawing
             .as_ref()
             .map(|drawing| drawing.shown(&placed, window, cx));
+        let told = TOLD.replace(self.tells);
         within(&placed, kinds.clone(), || {
             if computed.kind != Kind::None {
                 let [above, below] = self.goes_on;
@@ -1075,6 +1176,7 @@ impl Element for El {
                 }
             }
         });
+        TOLD.set(told);
         let mut kids = sorting.kids;
         if kids.iter().any(|kid| kid.order != 0) {
             kids.sort_by_key(|kid| kid.order);
@@ -1268,6 +1370,8 @@ impl Element for El {
                 })
             })
         };
+        // As it was laid out with, for what the window draws in it by itself.
+        let text = written(&computed, laid.tint);
         let hitbox = match &mut self.interactivity {
             Some(own) => own.prepaint(
                 id,
@@ -1283,7 +1387,7 @@ impl Element for El {
                 },
             ),
             None => {
-                draw(Point::default(), window, cx);
+                window.with_text_style(text, |window| draw(Point::default(), window, cx));
                 None
             }
         };
@@ -1332,13 +1436,7 @@ impl Element for El {
                 })
             })
         };
-        let text = (!sets_nothing(&computed)).then(|| {
-            let mut text = computed.style.text.clone();
-            if laid.tint.is_none() {
-                text.color = Some(tinted(computed.letters.color));
-            }
-            text
-        });
+        let text = written(&computed, laid.tint);
         let interactivity = &mut self.interactivity;
         let shown = self.drawing.as_ref().zip(laid.shown.as_ref());
         let whole = |window: &mut Window| {
@@ -1386,9 +1484,26 @@ fn sets_nothing(computed: &Computed) -> bool {
     let around = around();
     let same = around.is_some_and(|around| {
         let around = around.computed();
-        Rc::ptr_eq(&around.letters, &computed.letters) && !around.cuts_text()
+        // The same ones may have been worked out more than once.
+        let as_around = Rc::ptr_eq(&around.letters, &computed.letters)
+            || around.letters == computed.letters;
+        as_around && !around.cuts_text()
     });
     same && !computed.cuts_text() && computed.underline.is_none() && !computed.strikes
+}
+
+/// How text in an element is set, for whatever draws some of its own in it.
+fn written(
+    computed: &Computed,
+    tint: Option<(gpui_kit::Hsla, gpui_kit::Hsla)>,
+) -> Option<gpui_kit::TextStyleRefinement> {
+    (!sets_nothing(computed)).then(|| {
+        let mut text = computed.style.text.clone();
+        if tint.is_none() {
+            text.color = Some(tinted(computed.letters.color));
+        }
+        text
+    })
 }
 
 // ---------- before and after ----------

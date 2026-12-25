@@ -1,0 +1,887 @@
+//! Drawings: the icons, marks and small charts of the window, written as SVG, whose parts the sheet
+//! colors as it does anything else. What one comes to is found once for each way it can stand, and
+//! rasterized once for each size, as a mask where it is of one color.
+use crate::{
+    computed::{Computed, Ink},
+    css::{Declaration, Sheet},
+    names::Name,
+    page::{Kinds, New, Page, Placed, place, within},
+    paint::clipped,
+    select::{Sign, States},
+    split::words,
+    value::{self, filled},
+};
+use gpui_kit::{
+    App, Bounds, Corners, Hsla, Pixels, RenderImage, Rgba, SharedString, Size,
+    TransformationMatrix, Window, point, px, radians, size,
+};
+use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
+use tiny_skia::{
+    Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint, Path, PathBuilder,
+    Pixmap, Point, Rect, Shader, SpreadMode, Stroke, StrokeDash, Transform,
+};
+
+/// How many pixels of a raster stand side by side in one of the display.
+const FINE: f32 = 2.;
+
+/// An SVG taken apart.
+#[derive(Debug)]
+pub struct Drawing {
+    id: u32,
+    pub(crate) sign: Rc<Sign>,
+    /// What its attributes ask of the sheet, which any rule outweighs.
+    pub(crate) hinted: Rc<[Declaration]>,
+    pub(crate) said: Vec<Declaration>,
+    /// The stretch of its own it shows, if not as many units as it has pixels.
+    pub(crate) view: Option<[f32; 4]>,
+    fit: Fit,
+    parts: Vec<Part>,
+    shades: Vec<Shades>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fit {
+    /// All of it shows, in the middle.
+    Meet,
+    /// It fills the whole box, whose sides cut it.
+    Slice,
+    /// It is stretched to the box.
+    Stretch,
+}
+
+#[derive(Debug)]
+struct Part {
+    sign: Rc<Sign>,
+    hinted: Vec<Declaration>,
+    said: Vec<Declaration>,
+    path: Option<Rc<Path>>,
+    even_odd: bool,
+    inside: Vec<Part>,
+}
+
+/// Colors along a line, by their name.
+#[derive(Debug)]
+struct Shades {
+    name: Name,
+    from: (f32, f32),
+    to: (f32, f32),
+    stops: Vec<(f32, Rc<str>)>,
+}
+
+#[derive(Clone, Debug)]
+enum Shade {
+    Plain(Hsla),
+    /// By shares of the box of what it fills.
+    Along {
+        from: (f32, f32),
+        to: (f32, f32),
+        stops: Vec<(f32, Hsla)>,
+    },
+}
+
+/// A part as it is drawn.
+#[derive(Debug)]
+struct Mark {
+    path: Rc<Path>,
+    fill: Option<(Shade, bool)>,
+    stroke: Option<(Shade, Stroke)>,
+    opacity: f32,
+    /// Its line is as wide as it says however large the drawing is.
+    fixed: bool,
+}
+
+/// What a drawing comes to where it stands.
+#[derive(Debug)]
+pub struct Shown {
+    marks: Vec<Mark>,
+    /// The one color it is drawn in.
+    one: Option<Hsla>,
+    name: SharedString,
+    pictures: RefCell<FxHashMap<[u32; 6], Arc<RenderImage>>>,
+}
+
+thread_local! {
+    static KNOWN: RefCell<FxHashMap<Rc<str>, Rc<Drawing>>> = RefCell::default();
+}
+
+/// The drawing an SVG writes. Each is read once.
+pub fn drawing(text: &str) -> Rc<Drawing> {
+    if let Some(known) = KNOWN.with_borrow(|known| known.get(text).cloned()) {
+        return known;
+    }
+    let id = KNOWN.with_borrow(|known| known.len() as u32);
+    let read = Rc::new(read(text, id));
+    KNOWN.with_borrow_mut(|known| known.insert(text.into(), read.clone()));
+    read
+}
+
+// ---------- read ----------
+struct Tag<'a> {
+    name: &'a str,
+    attributes: Vec<(&'a str, &'a str)>,
+    closes: bool,
+    alone: bool,
+}
+
+/// The tags of `text`, one after another. What stands between them is no part of a drawing.
+fn tags(text: &str) -> Vec<Tag<'_>> {
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(from) = rest.find('<') {
+        let inside = &rest[from + 1..];
+        let Some(to) = inside.find('>') else {
+            break;
+        };
+        rest = &inside[to + 1..];
+        let inside = &inside[..to];
+        if inside.starts_with(['!', '?']) {
+            continue;
+        }
+        let closes = inside.starts_with('/');
+        let alone = inside.ends_with('/');
+        let inside = inside.trim_matches('/').trim();
+        let name = inside.split(char::is_whitespace).next().unwrap_or_default();
+        let mut attributes = Vec::new();
+        let mut left = inside[name.len()..].trim_start();
+        while let Some((key, after)) = left.split_once('=') {
+            let after = after.trim_start();
+            let Some(quote) = after.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
+                break;
+            };
+            let Some(end) = after[1..].find(quote) else {
+                break;
+            };
+            attributes.push((key.trim(), &after[1..1 + end]));
+            left = after[end + 2..].trim_start();
+        }
+        found.push(Tag {
+            name,
+            attributes,
+            closes,
+            alone,
+        });
+    }
+    found
+}
+
+impl<'a> Tag<'a> {
+    fn get(&self, name: &str) -> Option<&'a str> {
+        let mut all = self.attributes.iter();
+        all.find(|(key, _)| *key == name).map(|(_, value)| *value)
+    }
+
+    fn number(&self, name: &str) -> f32 {
+        self.get(name).and_then(share).unwrap_or(0.)
+    }
+
+    fn sign(&self) -> Rc<Sign> {
+        let classes = self.get("class").unwrap_or_default();
+        let told = |key: &&(&str, &str)| key.0.starts_with("aria-") || key.0.starts_with("data-");
+        Rc::new(Sign {
+            tag: Some(Name::of(self.name)),
+            classes: classes.split_whitespace().map(Name::of).collect(),
+            attributes: self
+                .attributes
+                .iter()
+                .filter(told)
+                .map(|(key, value)| (Name::of(key), Name::of(value)))
+                .collect(),
+        })
+    }
+
+    fn said(&self) -> Vec<Declaration> {
+        self.get("style").map(Declaration::list).unwrap_or_default()
+    }
+
+    /// What it asks by attributes, which mean what the sheet's own words do.
+    fn hinted(&self) -> Vec<Declaration> {
+        let known = |(name, value): &(&str, &str)| match *name {
+            "fill" | "stroke" | "stroke-width" | "stroke-linecap" | "stroke-linejoin"
+            | "stroke-dasharray" | "opacity" | "vector-effect" => {
+                Declaration::list(&format!("{name}: {value}"))
+            }
+            // Those of a shape are part of its outline.
+            "width" | "height" if self.name == "svg" => {
+                let unit = if value.ends_with('%') { "" } else { "px" };
+                Declaration::list(&format!("{name}: {value}{unit}"))
+            }
+            _ => Vec::new(),
+        };
+        self.attributes.iter().flat_map(known).collect()
+    }
+
+    fn path(&self) -> Option<Path> {
+        let mut path = PathBuilder::new();
+        match self.name {
+            "path" => {
+                for segment in svgtypes::SimplifyingPathParser::from(self.get("d")?) {
+                    use svgtypes::SimplePathSegment::*;
+                    match segment.ok()? {
+                        MoveTo { x, y } => path.move_to(x as f32, y as f32),
+                        LineTo { x, y } => path.line_to(x as f32, y as f32),
+                        CurveTo {
+                            x1,
+                            y1,
+                            x2,
+                            y2,
+                            x,
+                            y,
+                        } => path.cubic_to(
+                            x1 as f32, y1 as f32, x2 as f32, y2 as f32, x as f32, y as f32,
+                        ),
+                        Quadratic { x1, y1, x, y } => {
+                            path.quad_to(x1 as f32, y1 as f32, x as f32, y as f32)
+                        }
+                        ClosePath => path.close(),
+                    }
+                }
+            }
+            "circle" | "ellipse" => {
+                let [x, y] = ["cx", "cy"].map(|name| self.number(name));
+                let (rx, ry) = match self.name {
+                    "circle" => (self.number("r"), self.number("r")),
+                    _ => (self.number("rx"), self.number("ry")),
+                };
+                path.push_oval(Rect::from_ltrb(x - rx, y - ry, x + rx, y + ry)?);
+            }
+            "rect" => {
+                let [x, y, wide, high] = ["x", "y", "width", "height"].map(|at| self.number(at));
+                let round = self.get("rx").or(self.get("ry")).and_then(share);
+                let round = round.unwrap_or(0.).min(wide / 2.).min(high / 2.);
+                rounded(&mut path, [x, y, x + wide, y + high], round)?;
+            }
+            "line" => {
+                path.move_to(self.number("x1"), self.number("y1"));
+                path.line_to(self.number("x2"), self.number("y2"));
+            }
+            "polyline" | "polygon" => {
+                let points = self.get("points")?.replace(',', " ");
+                let all: Vec<f32> = words(&points).into_iter().filter_map(share).collect();
+                for (at, [x, y]) in all.as_chunks::<2>().0.iter().enumerate() {
+                    match at {
+                        0 => path.move_to(*x, *y),
+                        _ => path.line_to(*x, *y),
+                    }
+                }
+                if self.name == "polygon" {
+                    path.close();
+                }
+            }
+            _ => return None,
+        }
+        path.finish()
+    }
+}
+
+/// A number, or a share written with a percent sign.
+fn share(text: &str) -> Option<f32> {
+    match text.trim().strip_suffix('%') {
+        Some(share) => share.parse::<f32>().ok().map(|share| share / 100.),
+        None => text.trim().trim_end_matches("px").parse().ok(),
+    }
+}
+
+/// A box with round corners, begun and drawn as browsers do, clockwise from the top left.
+fn rounded(path: &mut PathBuilder, [left, top, right, bottom]: [f32; 4], round: f32) -> Option<()> {
+    if round <= 0. {
+        path.push_rect(Rect::from_ltrb(left, top, right, bottom)?);
+        return Some(());
+    }
+    // How far the handles of a quarter of a circle stand from its ends.
+    let hold = round * (1. - 0.552_284_8);
+    path.move_to(left + round, top);
+    path.line_to(right - round, top);
+    path.cubic_to(right - hold, top, right, top + hold, right, top + round);
+    path.line_to(right, bottom - round);
+    path.cubic_to(
+        right,
+        bottom - hold,
+        right - hold,
+        bottom,
+        right - round,
+        bottom,
+    );
+    path.line_to(left + round, bottom);
+    path.cubic_to(
+        left + hold,
+        bottom,
+        left,
+        bottom - hold,
+        left,
+        bottom - round,
+    );
+    path.line_to(left, top + round);
+    path.cubic_to(left, top + hold, left + hold, top, left + round, top);
+    path.close();
+    Some(())
+}
+
+fn read(text: &str, id: u32) -> Drawing {
+    let mut drawing = Drawing {
+        id,
+        sign: Rc::new(Sign {
+            tag: Some(Name::of("svg")),
+            classes: SmallVec::new(),
+            attributes: SmallVec::new(),
+        }),
+        hinted: Rc::new([]),
+        said: Vec::new(),
+        view: None,
+        fit: Fit::Meet,
+        parts: Vec::new(),
+        shades: Vec::new(),
+    };
+    let mut open: Vec<Part> = Vec::new();
+    for tag in tags(text) {
+        match (tag.name, tag.closes) {
+            ("svg", false) => {
+                drawing.sign = tag.sign();
+                drawing.hinted = tag.hinted().into();
+                drawing.said = tag.said();
+                let view = tag.get("viewBox").map(|text| text.replace(',', " "));
+                let view = view.map(|text| words(&text).into_iter().filter_map(share).collect());
+                drawing.view = view.and_then(|view: Vec<f32>| view.try_into().ok());
+                drawing.fit = match tag.get("preserveAspectRatio") {
+                    Some("none") => Fit::Stretch,
+                    Some(text) if text.ends_with("slice") => Fit::Slice,
+                    _ => Fit::Meet,
+                };
+            }
+            ("svg" | "defs", _) => {}
+            ("linearGradient", false) => {
+                let at =
+                    |name: &str, otherwise: f32| tag.get(name).and_then(share).unwrap_or(otherwise);
+                drawing.shades.push(Shades {
+                    name: Name::of(tag.get("id").unwrap_or_default()),
+                    from: (at("x1", 0.), at("y1", 0.)),
+                    to: (at("x2", 1.), at("y2", 0.)),
+                    stops: Vec::new(),
+                });
+            }
+            ("stop", false) => {
+                let color = tag.get("stop-color").unwrap_or("black").into();
+                if let Some(shades) = drawing.shades.last_mut() {
+                    shades.stops.push((tag.number("offset"), color));
+                }
+            }
+            ("linearGradient" | "stop", true) => {}
+            (_, true) => {
+                if let Some(part) = open.pop() {
+                    let to = open.last_mut().map(|around| &mut around.inside);
+                    to.unwrap_or(&mut drawing.parts).push(part);
+                }
+            }
+            (_, false) => {
+                let part = Part {
+                    sign: tag.sign(),
+                    hinted: tag.hinted(),
+                    said: tag.said(),
+                    path: tag.path().map(Rc::new),
+                    even_odd: tag.get("fill-rule") == Some("evenodd"),
+                    inside: Vec::new(),
+                };
+                if tag.alone {
+                    let to = open.last_mut().map(|around| &mut around.inside);
+                    to.unwrap_or(&mut drawing.parts).push(part);
+                } else {
+                    open.push(part);
+                }
+            }
+        }
+    }
+    drawing
+}
+
+// ---------- as it stands ----------
+/// What was drawn, kept by the page it was drawn for.
+pub type Drawn = RefCell<FxHashMap<(u64, u32), Rc<Shown>>>;
+
+impl Drawing {
+    /// What it comes to where `placed` stands.
+    pub(crate) fn shown(
+        &self,
+        placed: &Rc<Placed>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Rc<Shown> {
+        let key = (placed.key(), self.id);
+        let known = cx.global::<Page>().drawn.borrow().get(&key).cloned();
+        if let Some(shown) = known {
+            return shown;
+        }
+        let mut marks = Vec::new();
+        // How much of the whole shows is the element's own to draw.
+        self.gather(placed, &self.parts, 1., &mut marks, window, cx);
+        let shown = Rc::new(Shown {
+            one: one_color(&marks),
+            marks,
+            name: format!("drawing-{}-{:x}", self.id, key.0).into(),
+            pictures: RefCell::default(),
+        });
+        let page = cx.global::<Page>();
+        let mut drawn = page.drawn.borrow_mut();
+        if drawn.len() > 8_000 {
+            drawn.clear();
+        }
+        drawn.insert(key, shown.clone());
+        shown
+    }
+
+    fn gather(
+        &self,
+        around: &Rc<Placed>,
+        parts: &[Part],
+        opacity: f32,
+        marks: &mut Vec<Mark>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let mut kinds = Kinds::new();
+        for part in parts {
+            match kinds.iter_mut().find(|(kind, _)| *kind == part.sign.tag) {
+                Some((_, count)) => *count += 1,
+                None => kinds.push((part.sign.tag, 1)),
+            }
+        }
+        within(around, kinds, || {
+            for part in parts {
+                let placed = place(
+                    New {
+                        sign: &part.sign,
+                        states: States::default(),
+                        key: None,
+                        empty: part.inside.is_empty(),
+                        hinted: &part.hinted,
+                        said: &part.said,
+                        holds: &|_, _| 0,
+                        touched: &mut |_, _, _, _| States::default(),
+                    },
+                    window,
+                    cx,
+                );
+                let computed = placed.computed().clone();
+                if computed.kind == crate::computed::Kind::None || !computed.letters.visible {
+                    continue;
+                }
+                let opacity = opacity * computed.opacity;
+                if let Some(path) = &part.path {
+                    marks.push(self.mark(path, part.even_odd, opacity, &computed));
+                }
+                self.gather(&placed, &part.inside, opacity, marks, window, cx);
+            }
+        });
+    }
+
+    fn mark(&self, path: &Rc<Path>, even_odd: bool, opacity: f32, computed: &Computed) -> Mark {
+        let letters = &computed.letters;
+        let shade = |ink: &Ink| match ink {
+            Ink::None => None,
+            Ink::Plain(color) => (color.a > 0.).then_some(Shade::Plain(*color)),
+            Ink::Of(name) => {
+                let shades = self.shades.iter().find(|shades| shades.name == *name)?;
+                let stops = shades.stops.iter().filter_map(|(at, text)| {
+                    let text = filled(text, &computed.own);
+                    Some((*at, value::color(&text, letters.color)?))
+                });
+                Some(Shade::Along {
+                    from: shades.from,
+                    to: shades.to,
+                    stops: stops.collect(),
+                })
+            }
+        };
+        let width = letters.stroke_width;
+        let stroke = shade(&letters.stroke).filter(|_| width > 0.).map(|shade| {
+            let dash = &letters.dash;
+            // An odd count goes on with itself.
+            let twice = if dash.len() % 2 == 1 { 2 } else { 1 };
+            let dash = dash.repeat(twice);
+            let stroke = Stroke {
+                width,
+                miter_limit: 4.,
+                line_cap: match letters.round_cap {
+                    true => LineCap::Round,
+                    false => LineCap::Butt,
+                },
+                line_join: match letters.round_join {
+                    true => LineJoin::Round,
+                    false => LineJoin::Miter,
+                },
+                dash: StrokeDash::new(dash, letters.dash_from),
+            };
+            (shade, stroke)
+        });
+        Mark {
+            path: path.clone(),
+            fill: shade(&letters.fill).map(|shade| (shade, even_odd)),
+            stroke,
+            opacity,
+            fixed: letters.fixed_stroke,
+        }
+    }
+}
+
+/// The color all of `marks` are drawn in, if it is one.
+fn one_color(marks: &[Mark]) -> Option<Hsla> {
+    let mut one = None;
+    for mark in marks {
+        let strokes = mark.stroke.as_ref().map(|(shade, _)| shade);
+        for shade in mark.fill.iter().map(|(shade, _)| shade).chain(strokes) {
+            let Shade::Plain(color) = shade else {
+                return None;
+            };
+            let own = Hsla { a: 1., ..*color };
+            if *one.get_or_insert(own) != own {
+                return None;
+            }
+        }
+    }
+    one
+}
+
+impl Shown {
+    pub(crate) fn paint(&self, drawing: &Drawing, lies: Lies, window: &mut Window) {
+        let Lies {
+            bounds,
+            corners,
+            turned,
+            cut,
+            zoom,
+        } = lies;
+        if self.marks.is_empty() || bounds.size.width <= px(0.) && cut {
+            return;
+        }
+        let scale = window.scale_factor();
+        let laid = bounds.size.map(|side| side.as_f32());
+        // What reaches past its box, in whole pixels of the display.
+        let reach = match cut {
+            true => [0.; 4],
+            false => self
+                .reach(drawing, laid, zoom)
+                .map(|by| (by * scale).ceil().max(0.) / scale),
+        };
+        let [left, top, right, bottom] = reach;
+        let area = Bounds::from_corners(
+            point(bounds.left() - px(left), bounds.top() - px(top)),
+            point(bounds.right() + px(right), bounds.bottom() + px(bottom)),
+        );
+        let raster = Raster {
+            laid,
+            scale,
+            zoom,
+            from: (left, top),
+        };
+        if let Some(color) = self.one {
+            let middle = area.center();
+            let turn = match turned == 0. {
+                true => TransformationMatrix::unit(),
+                false => TransformationMatrix::unit()
+                    .translate(middle.scale(scale))
+                    .rotate(radians(turned.to_radians()))
+                    .translate(middle.scale(-scale)),
+            };
+            let _ = window.paint_mask(area, self.name.clone(), turn, color, &mut |size, _| {
+                let size = size.map(|side| i32::from(side) as u32);
+                let Some(pixels) = self.raster(drawing, &raster, size, Some(color)) else {
+                    return vec![0; (size.width * size.height) as usize];
+                };
+                pixels.pixels().iter().map(|pixel| pixel.alpha()).collect()
+            });
+            return;
+        }
+        let whole = area
+            .size
+            .map(|side| (side.as_f32() * scale - 1. / 128.).ceil().max(1.) as u32);
+        let bits = |length: f32| length.to_bits();
+        let key = [
+            whole.width,
+            whole.height,
+            bits(laid.width),
+            bits(laid.height),
+            bits(left),
+            bits(top),
+        ];
+        let picture = {
+            let known = self.pictures.borrow().get(&key).cloned();
+            match known {
+                Some(picture) => picture,
+                None => {
+                    let fine = whole.map(|side| (side as f32 * FINE) as u32);
+                    let Some(pixels) = self.raster(drawing, &raster, fine, None) else {
+                        return;
+                    };
+                    let picture = Arc::new(coarse(&pixels, whole));
+                    let mut pictures = self.pictures.borrow_mut();
+                    if pictures.len() > 12 {
+                        pictures.clear();
+                    }
+                    pictures.insert(key, picture.clone());
+                    picture
+                }
+            }
+        };
+        // From the pixel of the display nearest to its corner.
+        let snapped = |length: Pixels| px((length.as_f32() * scale).round() / scale);
+        let corner = point(snapped(area.left()), snapped(area.top()));
+        let own = Bounds::new(
+            corner,
+            size(
+                px(whole.width as f32 / scale),
+                px(whole.height as f32 / scale),
+            ),
+        );
+        let (seen, corners) = clipped(own, corners);
+        let _ = window.paint_image(seen, own, corners, picture, 0, false);
+    }
+
+    /// How a drawing's own units lie in a box of `laid`.
+    fn lies(drawing: &Drawing, laid: Size<f32>, zoom: f32) -> Transform {
+        let Some([x, y, wide, high]) = drawing.view else {
+            return Transform::from_scale(zoom, zoom);
+        };
+        let (across, down) = (laid.width / wide.max(1e-6), laid.height / high.max(1e-6));
+        let (across, down) = match drawing.fit {
+            Fit::Stretch => (across, down),
+            Fit::Meet => (across.min(down), across.min(down)),
+            Fit::Slice => (across.max(down), across.max(down)),
+        };
+        Transform::from_translate(-x, -y)
+            .post_scale(across, down)
+            .post_translate(
+                (laid.width - wide * across) / 2.,
+                (laid.height - high * down) / 2.,
+            )
+    }
+
+    /// How far it reaches past the left, the top, the right and the foot of a box of `laid`.
+    fn reach(&self, drawing: &Drawing, laid: Size<f32>, zoom: f32) -> [f32; 4] {
+        let lies = Self::lies(drawing, laid, zoom);
+        let mut reach = [0_f32; 4];
+        for mark in &self.marks {
+            let Some(path) = (*mark.path).clone().transform(lies) else {
+                continue;
+            };
+            let bounds = path.bounds();
+            let line = mark.stroke.as_ref().map_or(0., |(_, stroke)| {
+                let by = if mark.fixed {
+                    1.
+                } else {
+                    lies.sx.abs().max(lies.sy.abs())
+                };
+                stroke.width * by * 0.75
+            });
+            reach[0] = reach[0].max(line - bounds.left());
+            reach[1] = reach[1].max(line - bounds.top());
+            reach[2] = reach[2].max(bounds.right() + line - laid.width);
+            reach[3] = reach[3].max(bounds.bottom() + line - laid.height);
+        }
+        reach
+    }
+
+    /// Its pixels, `FINE` in each of the display's.
+    fn raster(
+        &self,
+        drawing: &Drawing,
+        raster: &Raster,
+        size: Size<u32>,
+        one: Option<Hsla>,
+    ) -> Option<Pixmap> {
+        let mut pixels = Pixmap::new(size.width.max(1), size.height.max(1))?;
+        let lies = Self::lies(drawing, raster.laid, raster.zoom);
+        let to = Transform::from_translate(raster.from.0, raster.from.1)
+            .post_scale(raster.scale * FINE, raster.scale * FINE);
+        let whole = lies.post_concat(to);
+        for mark in &self.marks {
+            let (path, on) = match mark.fixed {
+                true => (Rc::new((*mark.path).clone().transform(lies)?), to),
+                false => (mark.path.clone(), whole),
+            };
+            let paint = |shade: &Shade| {
+                let mut paint = Paint {
+                    anti_alias: true,
+                    ..Paint::default()
+                };
+                let color = |color: Hsla| {
+                    let mut own = Rgba::from(color);
+                    if one.is_some() {
+                        (own.r, own.g, own.b) = (1., 1., 1.);
+                    }
+                    let alpha = (own.a * mark.opacity).clamp(0., 1.);
+                    let channel = |value: f32| value.clamp(0., 1.);
+                    Color::from_rgba(channel(own.r), channel(own.g), channel(own.b), alpha)
+                        .unwrap_or(Color::TRANSPARENT)
+                };
+                match shade {
+                    Shade::Plain(own) => paint.set_color(color(*own)),
+                    Shade::Along { from, to, stops } => {
+                        let bounds = path.bounds();
+                        let at = |(x, y): (f32, f32)| {
+                            Point::from_xy(
+                                bounds.left() + bounds.width() * x,
+                                bounds.top() + bounds.height() * y,
+                            )
+                        };
+                        let stops = stops
+                            .iter()
+                            .map(|(at, own)| GradientStop::new(*at, color(*own)));
+                        let shader = LinearGradient::new(
+                            at(*from),
+                            at(*to),
+                            stops.collect(),
+                            SpreadMode::Pad,
+                            Transform::identity(),
+                        );
+                        paint.shader = shader.unwrap_or(Shader::SolidColor(Color::TRANSPARENT));
+                    }
+                }
+                paint
+            };
+            if let Some((shade, even_odd)) = &mark.fill {
+                let rule = match even_odd {
+                    true => FillRule::EvenOdd,
+                    false => FillRule::Winding,
+                };
+                pixels.fill_path(&path, &paint(shade), rule, on, None);
+            }
+            if let Some((shade, stroke)) = &mark.stroke {
+                pixels.stroke_path(&path, &paint(shade), stroke, on, None);
+            }
+        }
+        Some(pixels)
+    }
+}
+
+/// Where and how a drawing is drawn: in a box with these corners, turned by so many degrees, cut by the
+/// box or reaching past it, and what a unit of its own is in pixels where it has no other measure.
+pub(crate) struct Lies {
+    pub bounds: Bounds<Pixels>,
+    pub corners: Corners<Pixels>,
+    pub turned: f32,
+    pub cut: bool,
+    pub zoom: f32,
+}
+
+/// Draws a dot of `radius` in the middle of every `piece` of a grid that covers `area` and has one begin
+/// at `first`: a row of them is one mask, which a grid that is moved keeps.
+pub(crate) fn dots(
+    area: Bounds<Pixels>,
+    piece: Size<Pixels>,
+    first: gpui_kit::Point<Pixels>,
+    radius: f32,
+    color: Hsla,
+    window: &mut Window,
+) {
+    if piece.width < px(2.) || piece.height < px(2.) {
+        return;
+    }
+    // The last piece that begins before the area does, by whole pixels of the display.
+    let scale = window.scale_factor();
+    let before = |from: Pixels, begins: Pixels, long: Pixels| {
+        let past = (begins - from).as_f32().rem_euclid(long.as_f32());
+        px(((from.as_f32() + past - long.as_f32()) * scale).round() / scale)
+    };
+    let corner = gpui_kit::point(
+        before(area.left(), first.x, piece.width),
+        before(area.top(), first.y, piece.height),
+    );
+    let row = size(area.size.width + piece.width, piece.height);
+    let [wide, high] = [piece.width, piece.height].map(|side| side.as_f32() * scale * FINE);
+    let key = format!("dots-{wide}-{high}-{radius}");
+    let round = radius * scale * FINE;
+    let key = SharedString::from(key);
+    let still = TransformationMatrix::unit();
+    let mut draw = |size: Size<gpui_kit::DevicePixels>, _: Size<f32>| {
+        let size = size.map(|side| i32::from(side) as u32);
+        let mut mask = vec![0_u8; (size.width * size.height) as usize];
+        // Each dot by how far its pixels lie from its middle.
+        let (mut middle, down) = (wide / 2., high / 2.);
+        while middle - round < size.width as f32 {
+            let from = |middle: f32| (middle - round - 1.).max(0.) as u32;
+            let to = |middle: f32, most: u32| ((middle + round + 2.) as u32).min(most);
+            for y in from(down)..to(down, size.height) {
+                for x in from(middle)..to(middle, size.width) {
+                    let (dx, dy) = (x as f32 + 0.5 - middle, y as f32 + 0.5 - down);
+                    let covered = (round + 0.5 - dx.hypot(dy)).clamp(0., 1.);
+                    mask[(y * size.width + x) as usize] = (covered * 255.).round() as u8;
+                }
+            }
+            middle += wide;
+        }
+        mask
+    };
+    let mut top = corner.y;
+    while top < area.bottom() {
+        let own = Bounds::new(gpui_kit::point(corner.x, top), row);
+        let _ = window.paint_mask(own, key.clone(), still, color, &mut draw);
+        top += piece.height;
+    }
+}
+
+/// Where a raster of a drawing lies: the box it was laid out in and what is left of that and above.
+struct Raster {
+    laid: Size<f32>,
+    scale: f32,
+    zoom: f32,
+    from: (f32, f32),
+}
+
+/// The picture of the display's pixels that `fine` ones make, two by two.
+fn coarse(fine: &Pixmap, size: Size<u32>) -> RenderImage {
+    let (wide, high) = (size.width as usize, size.height as usize);
+    let (from, across) = (fine.pixels(), fine.width() as usize);
+    let mut bytes = Vec::with_capacity(wide * high * 4);
+    for y in 0..high {
+        for x in 0..wide {
+            let mut sums = [0_u32; 4];
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let pixel = from[(y * 2 + dy) * across + x * 2 + dx];
+                sums[0] += u32::from(pixel.blue());
+                sums[1] += u32::from(pixel.green());
+                sums[2] += u32::from(pixel.red());
+                sums[3] += u32::from(pixel.alpha());
+            }
+            let alpha = sums[3];
+            // As GPUI takes pictures: blue first, each color as it is and not by how much of it shows.
+            let own = |sum: u32| match alpha {
+                0 => 0,
+                alpha => ((sum * 255 + alpha / 2) / alpha).min(255) as u8,
+            };
+            bytes.extend([
+                own(sums[0]),
+                own(sums[1]),
+                own(sums[2]),
+                ((alpha + 2) / 4) as u8,
+            ]);
+        }
+    }
+    let buffer = image::ImageBuffer::from_raw(size.width, size.height, bytes);
+    let frame = image::Frame::new(buffer.expect("as many bytes as the size says"));
+    RenderImage::new(SmallVec::from_const([frame]))
+}
+
+impl Declaration {
+    /// What a `style` attribute says.
+    pub(crate) fn list(css: &str) -> Vec<Declaration> {
+        let sheet = Sheet::new(&[&format!("x {{ {css} }}")]);
+        debug_assert!(sheet.unread.is_empty(), "{:?}", sheet.unread);
+        let rule = sheet.rules.first();
+        rule.map(|rule| rule.block.to_vec()).unwrap_or_default()
+    }
+}
+
+/// How wide and high a drawing is that the sheet leaves without a size.
+pub(crate) fn sized(drawing: &Drawing, style: &mut gpui_kit::StyleRefinement) {
+    let Some([_, _, wide, high]) = drawing.view else {
+        return;
+    };
+    let auto =
+        |length: &Option<gpui_kit::Length>| matches!(length, None | Some(gpui_kit::Length::Auto));
+    if auto(&style.size.width) && auto(&style.size.height) {
+        style.size.width = Some(gpui_kit::relative(1.).into());
+    }
+    if style.aspect_ratio.is_none() && high > 0. {
+        style.aspect_ratio = Some(wide / high);
+    }
+}

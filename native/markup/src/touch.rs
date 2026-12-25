@@ -1,0 +1,95 @@
+//! What the pointer and the keyboard do to elements whose look goes by that (`:hover`, `:active`,
+//! `:focus`), kept from frame to frame for as long as an element is there.
+use crate::{css::Asks, select::States};
+use gpui_kit::{
+    App, DispatchPhase, ElementId, FocusHandle, Hitbox, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Window,
+};
+use std::{cell::Cell, rc::Rc};
+
+#[derive(Default)]
+pub struct Touched {
+    hovered: Cell<bool>,
+    pressed: Cell<bool>,
+}
+
+pub type Touch = Rc<Touched>;
+
+/// What of it the pointer decides.
+pub const BY_POINTER: u16 = States::HOVER.0 | States::ACTIVE.0;
+
+/// What the pointer does to the element `path`. Asked for once in a frame, always from what it stands
+/// in: what is kept goes by that too.
+pub fn touch(path: u64, window: &mut Window) -> Touch {
+    let own = ElementId::NamedInteger("touched".into(), path);
+    window.with_global_id(own, |id, window| {
+        window.with_element_state(id, |state: Option<Touch>, _| {
+            let touch = state.unwrap_or_default();
+            (touch.clone(), touch)
+        })
+    })
+}
+
+/// How an element is touched now, as far as the sheet asks. One that cannot be used gives to no press.
+pub fn touches(
+    touch: Option<&Touch>,
+    asks: Asks,
+    focus: Option<&FocusHandle>,
+    usable: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> States {
+    let mut states = States::default();
+    if let Some(touch) = touch {
+        let (hovered, pressed) = (touch.hovered.get(), touch.pressed.get());
+        states = states
+            .with(States::HOVER, hovered)
+            .with(States::ACTIVE, pressed && hovered && usable);
+    }
+    if let Some(focus) = focus {
+        if asks.states & States::FOCUS_WITHIN.0 != 0 {
+            states = states.with(States::FOCUS_WITHIN, focus.contains_focused(window, cx));
+        }
+        if focus.is_focused(window) {
+            states = states
+                .with(States::FOCUS, true)
+                .with(States::FOCUS_VISIBLE, window.last_press_was_keyboard());
+        }
+    }
+    states
+}
+
+/// Follows the pointer over `hitbox`, where the element `touch` tells of is.
+pub fn follow(touch: &Touch, hitbox: &Hitbox, window: &mut Window, cx: &mut App) {
+    let view = window.current_view();
+    let set = move |cell: &Cell<bool>, value: bool, cx: &mut App| {
+        if cell.replace(value) != value {
+            cx.notify(view);
+        }
+    };
+    let (own, over) = (touch.clone(), hitbox.clone());
+    // Whether it is there is asked of each frame, so that what a dialog covers or a list scrolls away
+    // under a still pointer lets go of it.
+    if own.hovered.get() != over.is_hovered(window) {
+        let (own, hovered) = (own.clone(), over.is_hovered(window));
+        window.defer(cx, move |_, cx| set(&own.hovered, hovered, cx));
+    }
+    window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+        if phase == DispatchPhase::Capture {
+            set(&own.hovered, over.is_hovered(window), cx);
+        }
+    });
+    let (own, over) = (touch.clone(), hitbox.clone());
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+        let left = phase == DispatchPhase::Capture && event.button == MouseButton::Left;
+        if left && over.is_hovered(window) {
+            set(&own.pressed, true, cx);
+        }
+    });
+    let own = touch.clone();
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+        if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+            set(&own.pressed, false, cx);
+        }
+    });
+}

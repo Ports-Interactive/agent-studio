@@ -1,0 +1,1049 @@
+//! An element of the window as a page writes one: a tag, classes, what is in it. Where it stands and
+//! what it looks like is the sheet's.
+use crate::{
+    computed::{Computed, Kind, White, within as length_within},
+    css::{Declaration, Sheet, What},
+    draw::{Drawing, Lies, Shown, drawing, sized},
+    inline::{Inline, Piece, collapsed},
+    names::Name,
+    notes::note,
+    page::{Inside, Kinds, New, Placed, around, held, note_room, pass_over, place, within},
+    paint,
+    select::{Among, Sign, States},
+    touch::{BY_POINTER, Touch, follow, touch, touches},
+};
+use gpui_kit::{
+    AnyElement, App, Bounds, ContentMask, Element, ElementId, FocusHandle, GlobalElementId, Hitbox,
+    HitboxBehavior, InspectorElementId, InteractiveElement, Interactivity, IntoElement, LayoutId,
+    Overflow, Pixels, Point, Refineable, SharedString, StatefulInteractiveElement, Style,
+    StyleRefinement, Window, point, px,
+};
+use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
+use std::{
+    cell::RefCell,
+    hash::{DefaultHasher, Hash, Hasher},
+    rc::Rc,
+};
+
+/// Something in an element.
+pub enum Child {
+    El(Box<El>),
+    Text(SharedString),
+    /// Anything the window draws by itself, one item of what it stands in.
+    Any(AnyElement),
+}
+
+impl From<El> for Child {
+    fn from(el: El) -> Self {
+        Self::El(Box::new(el))
+    }
+}
+
+impl From<&'static str> for Child {
+    fn from(text: &'static str) -> Self {
+        Self::Text(text.into())
+    }
+}
+
+impl From<String> for Child {
+    fn from(text: String) -> Self {
+        Self::Text(text.into())
+    }
+}
+
+impl From<SharedString> for Child {
+    fn from(text: SharedString) -> Self {
+        Self::Text(text)
+    }
+}
+
+impl From<AnyElement> for Child {
+    fn from(element: AnyElement) -> Self {
+        Self::Any(element)
+    }
+}
+
+/// Changes what the sheet makes of an element, for what no sheet can say.
+type Adjust = Box<dyn FnOnce(&mut StyleRefinement)>;
+/// Told where an element lies.
+type Told = Box<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
+
+pub struct El {
+    sign: Rc<Sign>,
+    said: Vec<Declaration>,
+    states: States,
+    key: Option<ElementId>,
+    /// What answers the pointer and the keyboard, made as it is first asked for.
+    interactivity: Option<Box<Interactivity>>,
+    focus: Option<FocusHandle>,
+    children: Vec<Child>,
+    adjust: Option<Adjust>,
+    scrolled: Point<Pixels>,
+    placed: Option<Rc<Placed>>,
+    lies: Option<Told>,
+    drawing: Option<Rc<Drawing>>,
+    /// Where the thumb of a slider stands, as a share of its way.
+    thumb: Option<f32>,
+    /// What a field without text says.
+    hint: Option<SharedString>,
+    note: Option<u32>,
+    rows: Option<usize>,
+    touch: Option<Touch>,
+}
+
+/// The sign `tag.class.class` writes.
+fn sign_of(text: &str) -> Sign {
+    let mut parts = text.split('.');
+    let tag = parts.next().filter(|tag| !tag.is_empty()).unwrap_or("div");
+    Sign {
+        tag: Some(Name::of(tag)),
+        classes: parts.map(Name::of).collect(),
+        attributes: SmallVec::new(),
+    }
+}
+
+thread_local!(static SIGNS: RefCell<FxHashMap<&'static str, Rc<Sign>>> = RefCell::default());
+
+/// An element written as `tag.class.class`, a `div` without a tag.
+pub fn el(sign: &'static str) -> El {
+    let known = SIGNS.with_borrow(|signs| signs.get(sign).cloned());
+    let sign = known.unwrap_or_else(|| {
+        let read = Rc::new(sign_of(sign));
+        SIGNS.with_borrow_mut(|signs| signs.insert(sign, read.clone()));
+        read
+    });
+    El::new(sign)
+}
+
+/// As `el`, for a sign that is put together.
+pub fn el_of(sign: &str) -> El {
+    El::new(Rc::new(sign_of(sign)))
+}
+
+/// The drawing an SVG writes, an element as any other.
+pub fn svg(text: &str) -> El {
+    let drawing = drawing(text);
+    let mut el = El::new(drawing.sign.clone());
+    el.said = drawing.said.clone();
+    el.drawing = Some(drawing);
+    el
+}
+
+impl El {
+    fn new(sign: Rc<Sign>) -> Self {
+        Self {
+            sign,
+            said: Vec::new(),
+            states: States::default(),
+            key: None,
+            interactivity: None,
+            focus: None,
+            children: Vec::new(),
+            adjust: None,
+            scrolled: Point::default(),
+            placed: None,
+            lies: None,
+            drawing: None,
+            thumb: None,
+            hint: None,
+            note: None,
+            rows: None,
+            touch: None,
+        }
+    }
+
+    pub fn class(mut self, class: &str) -> Self {
+        let class = Name::of(class);
+        if !self.sign.classes.contains(&class) {
+            Rc::make_mut(&mut self.sign).classes.push(class);
+        }
+        self
+    }
+
+    /// Has `class` while `on`.
+    pub fn class_if(self, on: bool, class: &str) -> Self {
+        match on {
+            true => self.class(class),
+            false => self,
+        }
+    }
+
+    pub fn attr(mut self, name: &str, value: impl AsRef<str>) -> Self {
+        let own = (Name::of(name), Name::of(value.as_ref()));
+        let sign = Rc::make_mut(&mut self.sign);
+        sign.attributes.retain(|(known, _)| *known != own.0);
+        sign.attributes.push(own);
+        self
+    }
+
+    /// Has the attribute `name` while `on`.
+    pub fn attr_if(self, on: bool, name: &str) -> Self {
+        match on {
+            true => self.attr(name, ""),
+            false => self,
+        }
+    }
+
+    /// Says `css` of itself alone, as a page's `style` attribute.
+    pub fn style(mut self, css: impl AsRef<str>) -> Self {
+        self.said.extend(Declaration::list(css.as_ref()));
+        self
+    }
+
+    /// Sets a value of the sheet's own (`--name`) for itself and what is in it.
+    pub fn own(mut self, name: &str, value: impl std::fmt::Display) -> Self {
+        self.said.push(Declaration {
+            what: What::Own(Name::of(name)),
+            value: value.to_string().into(),
+            important: false,
+        });
+        self
+    }
+
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.states = self.states.with(States::CHECKED, checked);
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.states = self.states.with(States::DISABLED, disabled);
+        self.attr_if(disabled, "disabled")
+    }
+
+    /// What it is known by from frame to frame, where its place among its siblings may change.
+    pub fn key(mut self, key: impl Into<ElementId>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+
+    pub fn child(mut self, child: impl Into<Child>) -> Self {
+        self.children.push(child.into());
+        self
+    }
+
+    pub fn children<C: Into<Child>>(mut self, children: impl IntoIterator<Item = C>) -> Self {
+        self.children.extend(children.into_iter().map(Into::into));
+        self
+    }
+
+    /// Something the window draws by itself.
+    pub fn put(self, element: impl IntoElement) -> Self {
+        self.child(Child::Any(element.into_any_element()))
+    }
+
+    /// Changes what the sheet makes of it.
+    pub fn adjust(mut self, adjust: impl FnOnce(&mut StyleRefinement) + 'static) -> Self {
+        self.adjust = Some(Box::new(adjust));
+        self
+    }
+
+    /// Shows what is in it moved by so much, as something scrolled.
+    pub fn scrolled(mut self, by: Point<Pixels>) -> Self {
+        self.scrolled = by;
+        self
+    }
+
+    pub fn focused_by(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self.track_focus(focus)
+    }
+
+    /// Calls `lies` with where it is, each time it was laid out.
+    pub fn lies(mut self, lies: impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static) -> Self {
+        self.lies = Some(Box::new(lies));
+        self
+    }
+
+    /// Has a slider's thumb stand at `share` of its way.
+    pub fn thumb(mut self, share: f32) -> Self {
+        self.thumb = Some(share);
+        self
+    }
+
+    /// Says `hint` in the look of a field's placeholder.
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    /// Is as high as so many lines of its text, as a page's `textarea`.
+    pub fn rows(mut self, rows: usize) -> Self {
+        self.rows = Some(rows);
+        self
+    }
+
+    /// Has the checks told where it lies, by `number` (`notes::taken`).
+    pub fn note(mut self, number: u32) -> Self {
+        self.note = Some(number);
+        self
+    }
+
+    fn is_empty(&self) -> bool {
+        self.children.iter().all(|child| match child {
+            Child::Text(text) => text.is_empty(),
+            _ => false,
+        })
+    }
+
+    /// Finds out where it stands, among what is being laid out.
+    fn place(&mut self, window: &mut Window, cx: &mut App) -> Rc<Placed> {
+        if let Some(placed) = &self.placed {
+            return placed.clone();
+        }
+        let key = self.key.as_ref().map(|key| {
+            let mut hash = DefaultHasher::new();
+            key.hash(&mut hash);
+            hash.finish()
+        });
+        let usable = !self.states.has(States::DISABLED);
+        let focus = self.focus.as_ref();
+        let mut own = None;
+        let mut touched = |path, asks: crate::css::Asks, window: &mut Window, cx: &mut App| {
+            own = (asks.states & BY_POINTER != 0).then(|| touch(path, window));
+            touches(own.as_ref(), asks, focus, usable, window, cx)
+        };
+        let holds = |asked: u128, sheet: &Sheet| held(asked, sheet, self);
+        let hinted = self.drawing.as_ref().map(|drawing| drawing.hinted.clone());
+        let placed = place(
+            New {
+                sign: &self.sign,
+                states: self.states,
+                key,
+                empty: self.is_empty(),
+                hinted: hinted.as_deref().unwrap_or_default(),
+                said: &self.said,
+                holds: &holds,
+                touched: &mut touched,
+            },
+            window,
+            cx,
+        );
+        self.placed = Some(placed.clone());
+        self.touch = own;
+        placed
+    }
+
+    /// How many children it has of each tag, for `:nth-child()` and its kin.
+    fn kinds(&self) -> Kinds {
+        let mut kinds = Kinds::new();
+        for child in &self.children {
+            let tag = match child {
+                Child::El(el) => el.sign.tag,
+                Child::Any(_) => None,
+                Child::Text(_) => continue,
+            };
+            match kinds.iter_mut().find(|(kind, _)| *kind == tag) {
+                Some((_, count)) => *count += 1,
+                None => kinds.push((tag, 1)),
+            }
+        }
+        kinds
+    }
+}
+
+impl Inside for El {
+    fn sign(&self) -> &Sign {
+        &self.sign
+    }
+
+    fn states(&self) -> States {
+        self.states
+    }
+
+    fn each_child(&self, each: &mut dyn FnMut(&dyn Inside, Among)) {
+        let kinds = self.kinds();
+        let of = kinds.iter().map(|(_, count)| count).sum();
+        let mut seen = Kinds::new();
+        let mut at = 0;
+        for child in &self.children {
+            let tag = match child {
+                Child::El(el) => el.sign.tag,
+                Child::Any(_) => None,
+                Child::Text(_) => continue,
+            };
+            let index = seen
+                .iter()
+                .position(|(kind, _)| *kind == tag)
+                .unwrap_or_else(|| {
+                    seen.push((tag, 0));
+                    seen.len() - 1
+                });
+            if let Child::El(el) = child {
+                let of_kind = kinds.iter().find(|(kind, _)| *kind == tag);
+                let among = Among {
+                    at,
+                    of,
+                    at_kind: seen[index].1,
+                    of_kind: of_kind.map_or(1, |(_, count)| *count),
+                };
+                each(el.as_ref(), among);
+            }
+            seen[index].1 += 1;
+            at += 1;
+        }
+    }
+}
+
+impl InteractiveElement for El {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.interactivity.get_or_insert_with(Box::default)
+    }
+}
+
+impl StatefulInteractiveElement for El {}
+
+// ---------- laid out and drawn ----------
+/// One of what an element lays out: a child, or a stretch of text.
+struct Kid {
+    element: AnyElement,
+    order: i32,
+    /// What lies further up is drawn later.
+    above: i32,
+}
+
+impl Kid {
+    fn plain(element: AnyElement) -> Self {
+        Self {
+            element,
+            order: 0,
+            above: 0,
+        }
+    }
+
+    fn of(computed: &Computed, element: AnyElement) -> Self {
+        // What is placed by itself lies over what is not, as far up as the sheet has it.
+        let over = computed.positioned && computed.above >= 0;
+        Self {
+            element,
+            order: computed.order,
+            above: computed.above * 2 + i32::from(over),
+        }
+    }
+}
+
+pub struct Laid {
+    placed: Rc<Placed>,
+    computed: Rc<Computed>,
+    kids: Vec<Kid>,
+    /// In which order they are drawn, the lowest first.
+    drawn: SmallVec<[u16; 8]>,
+    kinds: Kinds,
+    shown: Option<Rc<Shown>>,
+}
+
+pub struct Spot {
+    bounds: Bounds<Pixels>,
+    hitbox: Option<Hitbox>,
+    touch: Option<Hitbox>,
+}
+
+/// What of an element's own children goes into its lines, and what is a box of its own.
+struct Sorting<'a> {
+    kids: Vec<Kid>,
+    line: Vec<Piece>,
+    around: &'a Computed,
+    /// Whether its children stand below one another, or are items of a row or a grid.
+    flows: bool,
+}
+
+/// Whether a piece of a line shows anything by itself.
+fn shows(piece: &Piece) -> bool {
+    match piece {
+        Piece::Text(text, letters, _) => {
+            let kept = matches!(letters.white, White::Pre | White::PreWrap);
+            match kept {
+                true => !text.is_empty(),
+                false => !text.trim().is_empty(),
+            }
+        }
+        Piece::Box(..) => true,
+        Piece::Begin(computed, _) => !computed.layers.is_empty(),
+        Piece::End => false,
+    }
+}
+
+impl Sorting<'_> {
+    /// Adds text to the line, to what stands before it where that is set alike: letters are set by
+    /// those beside them.
+    fn put_text(&mut self, text: SharedString, letters: Rc<crate::computed::Letters>, raised: f32) {
+        if let Some(Piece::Text(before, own, up)) = self.line.last_mut()
+            && Rc::ptr_eq(own, &letters)
+            && *up == raised
+        {
+            *before = format!("{before}{text}").into();
+            return;
+        }
+        self.line.push(Piece::Text(text, letters, raised));
+    }
+
+    /// Puts what gathered for a line into a box of its own.
+    fn end_line(&mut self) {
+        let mut line = std::mem::take(&mut self.line);
+        if !line.iter().any(shows) {
+            return;
+        }
+        let letters = &self.around.letters;
+        let is_plain = |own: &Rc<_>| own == letters && letters.visible && !letters.backwards;
+        // Words of one kind are GPUI's own text.
+        let element = match line.as_slice() {
+            [Piece::Text(_, own, raised)] if is_plain(own) && *raised == 0. => {
+                let Some(Piece::Text(text, ..)) = line.pop() else {
+                    unreachable!("there is one");
+                };
+                let mut after_space = true;
+                let shown = collapsed(&text, letters.white, &mut after_space);
+                let shown = match letters.white {
+                    White::Pre | White::PreWrap => shown.as_str(),
+                    _ => shown.trim_end(),
+                };
+                let text = match shown == text.as_ref() {
+                    true => text,
+                    false => shown.to_owned().into(),
+                };
+                text.into_any_element()
+            }
+            _ => {
+                let (ellipsis, most) = (self.around.ellipsis, self.around.lines);
+                Inline::new(line, letters.clone(), ellipsis, most).into_any_element()
+            }
+        };
+        self.kids.push(Kid::plain(element));
+    }
+
+    /// Puts what the sheet has stand before or after the children.
+    fn put_beside(&mut self, computed: Option<&Rc<Computed>>) {
+        let Some(own) = computed else {
+            return;
+        };
+        if self.flows && !own.absolute && own.kind == Kind::Inline {
+            let text = own.content.clone().unwrap_or_default();
+            self.line.push(Piece::Begin(own.clone(), None));
+            self.line
+                .push(Piece::Text(text, own.letters.clone(), own.stands.raised()));
+            return self.line.push(Piece::End);
+        }
+        self.end_line();
+        let beside = Beside {
+            computed: own.clone(),
+            thumb: None,
+        };
+        self.kids.push(Kid::of(own, beside.into_any_element()));
+    }
+
+    /// Puts a slider's thumb where `share` of its way is.
+    fn put_thumb(&mut self, computed: &Rc<Computed>, share: f32) {
+        let beside = Beside {
+            computed: computed.clone(),
+            thumb: Some(share),
+        };
+        self.kids.push(Kid::of(computed, beside.into_any_element()));
+    }
+
+    fn put(&mut self, child: Child, window: &mut Window, cx: &mut App) {
+        match child {
+            Child::Text(text) => {
+                // All of it up to the next element is one text, an item of a row or a grid too.
+                self.put_text(text, self.around.letters.clone(), 0.);
+            }
+            Child::Any(element) => {
+                self.end_line();
+                pass_over();
+                self.kids.push(Kid::plain(element));
+            }
+            Child::El(mut el) => {
+                let placed = el.place(window, cx);
+                let computed = placed.computed();
+                if computed.kind == Kind::None {
+                    return;
+                }
+                let in_line = self.flows
+                    && !computed.absolute
+                    && matches!(computed.kind, Kind::Inline | Kind::InlineBox);
+                if in_line {
+                    return self.put_in_line(*el, &placed, window, cx);
+                }
+                self.end_line();
+                self.kids.push(Kid::of(computed, el.into_any_element()));
+            }
+        }
+    }
+
+    fn put_in_line(&mut self, el: El, placed: &Rc<Placed>, window: &mut Window, cx: &mut App) {
+        let computed = placed.computed().clone();
+        let answers = el.interactivity.is_some() || el.lies.is_some();
+        let has_views = el
+            .children
+            .iter()
+            .any(|child| matches!(child, Child::Any(_)));
+        let is_box = has_views || el.drawing.is_some() || el.hint.is_some();
+        if computed.kind == Kind::InlineBox || answers || is_box {
+            // What cuts what does not fit stands on its foot, but for a button.
+            let is_button = el.sign.tag.map(Name::text) == Some("button");
+            let hides = computed
+                .style
+                .overflow
+                .y
+                .is_some_and(|over| over != Overflow::Visible);
+            let on_foot = hides && !is_button || el.drawing.is_some();
+            let piece = Piece::Box(el.into_any_element(), computed, on_foot);
+            return self.line.push(piece);
+        }
+        self.line.push(Piece::Begin(computed.clone(), el.note));
+        within(placed, el.kinds(), || {
+            for child in el.children {
+                match child {
+                    Child::Text(text) => {
+                        self.put_text(text, computed.letters.clone(), computed.stands.raised());
+                    }
+                    Child::El(mut el) => {
+                        let placed = el.place(window, cx);
+                        if placed.computed().kind != Kind::None {
+                            self.put_in_line(*el, &placed, window, cx);
+                        }
+                    }
+                    Child::Any(_) => {}
+                }
+            }
+        });
+        self.line.push(Piece::End);
+    }
+}
+
+/// How far `translate` moves a box.
+fn moved(computed: &Computed, bounds: Bounds<Pixels>) -> Point<Pixels> {
+    point(
+        length_within(computed.moved.0, bounds.size.width),
+        length_within(computed.moved.1, bounds.size.height),
+    )
+}
+
+/// Whether what is in it stands in the middle of its height, as in a button or a field of one line.
+fn centers(sign: &Sign, computed: &Computed) -> bool {
+    let tag = sign.tag.map(Name::text);
+    matches!(tag, Some("button" | "input"))
+        && computed.style.display == Some(gpui_kit::Display::Block)
+}
+
+/// Draws `draw` as large as `scale` has it, and as much of it as `opacity` does, as one picture.
+fn changed(
+    computed: &Computed,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    draw: impl FnOnce(&mut Window),
+) {
+    if computed.opacity <= 0. {
+        return;
+    }
+    // What stands out of the box fades with it: its shadows, a hint.
+    let around = bounds.dilate(px(64.));
+    match computed.scale == 1. {
+        true => window.with_group_opacity(computed.opacity, around, draw),
+        false => window.with_scale(bounds.center(), computed.scale, |window| {
+            window.with_group_opacity(computed.opacity, around, draw)
+        }),
+    }
+}
+
+/// What of an element's children shows, if not all: up to the nearest pixel of the display.
+fn clip(computed: &Computed, bounds: Bounds<Pixels>, scale: f32) -> Option<ContentMask<Pixels>> {
+    let hides = |over: Option<Overflow>| over.is_some_and(|over| over != Overflow::Visible);
+    let over = &computed.style.overflow;
+    let (x, y) = (hides(over.x), hides(over.y));
+    if !x && !y {
+        return None;
+    }
+    let far = px(1e5);
+    let whole = |side: Pixels| px((side.as_f32() * scale).round() / scale);
+    let mut mask = Bounds::from_corners(
+        point(whole(bounds.left()), whole(bounds.top())),
+        point(whole(bounds.right()), whole(bounds.bottom())),
+    );
+    if !x {
+        mask.origin.x -= far;
+        mask.size.width += far * 2.;
+    }
+    if !y {
+        mask.origin.y -= far;
+        mask.size.height += far * 2.;
+    }
+    Some(ContentMask { bounds: mask })
+}
+
+impl Element for El {
+    type RequestLayoutState = Laid;
+    type PrepaintState = Spot;
+
+    fn id(&self) -> Option<ElementId> {
+        self.interactivity.as_ref()?;
+        let path = self.placed.as_ref().map(|placed| placed.path);
+        self.key.clone().or(path.map(ElementId::Integer))
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn a11y_role(&self) -> Option<gpui_kit::accesskit::Role> {
+        let own = self.interactivity.as_ref()?;
+        let role = own.a11y_role();
+        role.filter(|role| *role != gpui_kit::accesskit::Role::GenericContainer)
+    }
+
+    fn write_a11y_info(&self, node: &mut gpui_kit::accesskit::Node) {
+        if let Some(own) = &self.interactivity {
+            own.write_a11y_info(node);
+        }
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Laid) {
+        let placed = self.place(window, cx);
+        let computed = placed.computed().clone();
+        let kinds = self.kinds();
+        let children = std::mem::take(&mut self.children);
+        let mut sorting = Sorting {
+            kids: Vec::with_capacity(children.len() + 2),
+            line: Vec::new(),
+            around: &computed,
+            flows: computed.style.display == Some(gpui_kit::Display::Block),
+        };
+        let shown = self
+            .drawing
+            .as_ref()
+            .map(|drawing| drawing.shown(&placed, window, cx));
+        within(&placed, kinds.clone(), || {
+            if computed.kind != Kind::None {
+                sorting.put_beside(placed.worked.before.as_ref());
+                for child in children {
+                    sorting.put(child, window, cx);
+                }
+                if let Some(hint) = self.hint.take() {
+                    let letters = placed
+                        .worked
+                        .hint
+                        .as_ref()
+                        .unwrap_or(&computed)
+                        .letters
+                        .clone();
+                    sorting.line.push(Piece::Text(hint, letters, 0.));
+                }
+                sorting.put_beside(placed.worked.after.as_ref());
+                sorting.end_line();
+                if let (Some(share), Some(thumb)) = (self.thumb, &placed.worked.thumb) {
+                    sorting.put_thumb(thumb, share);
+                }
+            }
+        });
+        let mut kids = sorting.kids;
+        if kids.iter().any(|kid| kid.order != 0) {
+            kids.sort_by_key(|kid| kid.order);
+        }
+        let mut drawn: SmallVec<[u16; 8]> = (0..kids.len() as u16).collect();
+        if kids.iter().any(|kid| kid.above != 0) {
+            drawn.sort_by_key(|at| kids[*at as usize].above);
+        }
+        let mut laid = Laid {
+            placed: placed.clone(),
+            computed: computed.clone(),
+            kids,
+            drawn,
+            kinds,
+            shown,
+        };
+        let mut refinement = computed.style.clone();
+        if let Some(drawing) = &self.drawing {
+            sized(drawing, &mut refinement);
+        }
+        if let Some(rows) = self.rows
+            && refinement.size.height.is_none()
+        {
+            let line = computed.letters.line_px(window.scale_factor());
+            let of = |length: &Option<gpui_kit::DefiniteLength>| {
+                length.map_or(px(0.), |length| {
+                    length.to_pixels(px(0.).into(), window.rem_size())
+                })
+            };
+            let padding = &refinement.padding;
+            let high = px(line * rows as f32) + of(&padding.top) + of(&padding.bottom);
+            refinement.size.height = Some(high.into());
+        }
+        if centers(&self.sign, &computed) {
+            refinement.display = Some(gpui_kit::Display::Flex);
+            refinement.flex_direction = Some(gpui_kit::FlexDirection::Column);
+            refinement.justify_content = Some(gpui_kit::AlignContent::Center);
+        }
+        if let Some(adjust) = self.adjust.take() {
+            adjust(&mut refinement);
+        }
+        if sets_nothing(&computed) {
+            refinement.text = Default::default();
+        }
+        let lay = |style: Style, laid: &mut Laid, window: &mut Window, cx: &mut App| {
+            let text = style.text_style().cloned();
+            window.with_text_style(text, |window| {
+                let kids = &mut laid.kids;
+                let ids: SmallVec<[LayoutId; 8]> = within(&placed, laid.kinds.clone(), || {
+                    let kids = kids.iter_mut();
+                    kids.map(|kid| kid.element.request_layout(window, cx))
+                        .collect()
+                });
+                window.request_layout(style, ids, cx)
+            })
+        };
+        let layout = match &mut self.interactivity {
+            Some(own) => {
+                *own.base_style = refinement;
+                let laid = &mut laid;
+                own.request_layout(id, inspector, window, cx, |style, window, cx| {
+                    lay(style, laid, window, cx)
+                })
+            }
+            None => {
+                let mut style = Style::default();
+                style.refine(&refinement);
+                lay(style, &mut laid, window, cx)
+            }
+        };
+        (layout, laid)
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        laid: &mut Laid,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Spot {
+        let (computed, placed) = (laid.computed.clone(), laid.placed.clone());
+        let by = moved(&computed, bounds);
+        let bounds = bounds + by;
+        if computed.contains {
+            note_room(placed.path, bounds.size.width.as_f32(), window, cx);
+        }
+        note(self.note, bounds);
+        if let Some(lies) = &self.lies {
+            lies(bounds, window, cx);
+        }
+        let touch = (self.touch.is_some() && computed.letters.touchable)
+            .then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
+        let offset = by - self.scrolled;
+        let mask = clip(&computed, bounds, window.scale_factor());
+        let mut draw = |window: &mut Window, cx: &mut App| {
+            window.with_content_mask(mask, |window| {
+                within(&placed, laid.kinds.clone(), || {
+                    window.with_element_offset(offset, |window| {
+                        for at in &laid.drawn {
+                            laid.kids[*at as usize].element.prepaint(window, cx);
+                        }
+                    })
+                })
+            })
+        };
+        let hitbox = match &mut self.interactivity {
+            Some(own) => {
+                let size = bounds.size;
+                own.prepaint(
+                    id,
+                    inspector,
+                    bounds,
+                    size,
+                    window,
+                    cx,
+                    |_, _, hitbox, window, cx| {
+                        draw(window, cx);
+                        hitbox
+                    },
+                )
+            }
+            None => {
+                draw(window, cx);
+                None
+            }
+        };
+        Spot {
+            bounds,
+            hitbox,
+            touch,
+        }
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        laid: &mut Laid,
+        lies: &mut Spot,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (computed, placed) = (laid.computed.clone(), laid.placed.clone());
+        if computed.kind == Kind::None {
+            return;
+        }
+        if let (Some(touch), Some(hitbox)) = (&self.touch, &lies.touch) {
+            follow(touch, hitbox, window, cx);
+        }
+        let bounds = lies.bounds;
+        let mask = clip(&computed, bounds, window.scale_factor());
+        let round = mask.is_some().then(|| paint::radii(&computed, bounds));
+        let mut draw = |window: &mut Window, cx: &mut App| {
+            window.with_content_mask(mask, |window| {
+                paint::in_round(bounds, round, || {
+                    within(&placed, laid.kinds.clone(), || {
+                        for at in &laid.drawn {
+                            laid.kids[*at as usize].element.paint(window, cx);
+                        }
+                    })
+                })
+            })
+        };
+        let text = (!sets_nothing(&computed)).then(|| computed.style.text.clone());
+        let interactivity = &mut self.interactivity;
+        let shown = self.drawing.as_ref().zip(laid.shown.as_ref());
+        paint::in_cells(&computed, bounds, || {
+            changed(&computed, bounds, window, |window| {
+                paint::beneath(&computed, bounds, window);
+                if let Some((drawing, shown)) = shown.filter(|_| computed.letters.visible) {
+                    let cut = clip(&computed, bounds, 1.).is_some();
+                    let inside = paint::inside(&computed, bounds, window);
+                    let corners = paint::radii(&computed, bounds);
+                    let how = Lies {
+                        bounds: inside,
+                        corners,
+                        turned: computed.turned,
+                        cut,
+                        zoom: computed.zoom,
+                    };
+                    shown.paint(drawing, how, window);
+                }
+                match interactivity {
+                    Some(own) => {
+                        let hitbox = lies.hitbox.as_ref();
+                        own.paint(
+                            id,
+                            inspector,
+                            bounds,
+                            hitbox,
+                            window,
+                            cx,
+                            |_, window, cx| draw(window, cx),
+                        );
+                    }
+                    None => window.with_text_style(text, |window| draw(window, cx)),
+                }
+                paint::over(&computed, bounds, window);
+            })
+        });
+    }
+}
+
+/// Whether text in an element is set as it is around that, so that it says nothing of it.
+fn sets_nothing(computed: &Computed) -> bool {
+    let around = around();
+    let same = around.is_some_and(|around| {
+        let around = around.computed();
+        Rc::ptr_eq(&around.letters, &computed.letters) && !around.cuts_text()
+    });
+    same && !computed.cuts_text() && computed.underline.is_none() && !computed.strikes
+}
+
+// ---------- before and after ----------
+/// What the sheet has stand before or after what is in an element.
+struct Beside {
+    computed: Rc<Computed>,
+    /// It is a slider's thumb, which stands at this share of its way.
+    thumb: Option<f32>,
+}
+
+impl Element for Beside {
+    type RequestLayoutState = Option<AnyElement>;
+    type PrepaintState = Bounds<Pixels>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Option<AnyElement>) {
+        let text = self.computed.content.clone();
+        let text = text.filter(|text| !text.is_empty());
+        let mut text = text.map(IntoElement::into_any_element);
+        let mut style = Style::default();
+        style.refine(&self.computed.style);
+        if let Some(share) = self.thumb {
+            let of = |length: gpui_kit::Length| match length {
+                gpui_kit::Length::Definite(length) => {
+                    length.to_pixels(px(0.).into(), window.rem_size())
+                }
+                gpui_kit::Length::Auto => px(0.),
+            };
+            style.position = gpui_kit::Position::Absolute;
+            style.inset.left = gpui_kit::relative(share).into();
+            style.margin.left = (of(style.size.width) * -share).into();
+            style.inset.top = gpui_kit::relative(0.5).into();
+            style.margin.top = (of(style.size.height) * -0.5).into();
+        }
+        let set = Some(self.computed.style.text.clone());
+        let layout = window.with_text_style(set, |window| {
+            let text = text.as_mut().map(|text| text.request_layout(window, cx));
+            window.request_layout(style, text, cx)
+        });
+        (layout, text)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        text: &mut Option<AnyElement>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Bounds<Pixels> {
+        let by = moved(&self.computed, bounds);
+        if let Some(text) = text {
+            window.with_element_offset(by, |window| text.prepaint(window, cx));
+        }
+        bounds + by
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        text: &mut Option<AnyElement>,
+        bounds: &mut Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let computed = self.computed.clone();
+        paint::in_cells(&computed, *bounds, || {
+            changed(&computed, *bounds, window, |window| {
+                paint::beneath(&computed, *bounds, window);
+                if let Some(text) = text {
+                    let set = Some(computed.style.text.clone());
+                    window.with_text_style(set, |window| text.paint(window, cx));
+                }
+            })
+        });
+    }
+}

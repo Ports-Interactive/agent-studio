@@ -1,0 +1,832 @@
+//! How a box is drawn: its shadows, what fills it, its line, and the corners of the look drawn in
+//! pixels, which GPUI's own boxes have none of.
+use crate::{
+    computed::{Computed, Layer, Outline, Paint, places, within},
+    draw::dots,
+    value::{Length, Sum},
+};
+use gpui_kit::{
+    BorderStyle, Bounds, BoxShadow, ContentMask, Corners, Edges, Hsla, PathBuilder, Pixels, Point,
+    Window, checkerboard, fill, linear_color_stop, linear_gradient, outline, point, px, quad, size,
+};
+use std::cell::{Cell, RefCell};
+
+thread_local! {
+    /// While a bar is drawn in cells: where they begin, how long each stretch is and how much of it
+    /// shows.
+    static CELLS: Cell<Option<(Pixels, Pixels, Pixels)>> = const { Cell::new(None) };
+}
+
+thread_local! {
+    /// The boxes with round corners around what is drawn that cut it there.
+    static ROUND: RefCell<Vec<(Bounds<Pixels>, Corners<Pixels>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Draws `draw` cut by the `corners` of `bounds`, if they are round.
+pub fn in_round<R>(
+    bounds: Bounds<Pixels>,
+    corners: Option<Corners<Pixels>>,
+    draw: impl FnOnce() -> R,
+) -> R {
+    let Some(corners) = corners.filter(|corners| *corners != Corners::default()) else {
+        return draw();
+    };
+    ROUND.with_borrow_mut(|round| round.push((bounds, corners)));
+    let result = draw();
+    ROUND.with_borrow_mut(|round| round.pop());
+    result
+}
+
+/// What of a box shows within those around it, with its corners as they cut them.
+pub fn clipped(
+    bounds: Bounds<Pixels>,
+    corners: Corners<Pixels>,
+) -> (Bounds<Pixels>, Corners<Pixels>) {
+    let (mut bounds, mut corners) = (bounds, corners);
+    ROUND.with_borrow(|round| {
+        for (around, own) in round {
+            let inside = bounds.intersect(around);
+            if inside.is_empty() {
+                continue;
+            }
+            // How far its sides stand from those of what cuts it.
+            let left = inside.left() - around.left();
+            let top = inside.top() - around.top();
+            let right = around.right() - inside.right();
+            let bottom = around.bottom() - inside.bottom();
+            let cut = |radius: Pixels, aside: Pixels, above: Pixels, now: Pixels| {
+                if aside >= radius || above >= radius {
+                    return now;
+                }
+                // How far down a side at `aside` the round corner begins, less what is above.
+                let at = |aside: Pixels| {
+                    let far = (radius - aside).as_f32();
+                    radius - px((radius.as_f32().powi(2) - far.powi(2)).max(0.).sqrt())
+                };
+                now.max((at(aside) - above).min(at(above) - aside))
+            };
+            corners = Corners {
+                top_left: cut(own.top_left, left, top, corners.top_left),
+                top_right: cut(own.top_right, right, top, corners.top_right),
+                bottom_right: cut(own.bottom_right, right, bottom, corners.bottom_right),
+                bottom_left: cut(own.bottom_left, left, bottom, corners.bottom_left),
+            };
+            bounds = inside;
+        }
+    });
+    (bounds, corners)
+}
+
+/// Draws `draw` in the cells `computed` asks for, from the left of `bounds`.
+pub fn in_cells<R>(computed: &Computed, bounds: Bounds<Pixels>, draw: impl FnOnce() -> R) -> R {
+    let Some((all, shows)) = computed.cells else {
+        return draw();
+    };
+    let before = CELLS.replace(Some((bounds.left(), px(all), px(shows))));
+    let result = draw();
+    CELLS.set(before);
+    result
+}
+
+/// The radii of a box as large as `bounds`, none larger than its sides leave room for.
+pub fn radii(computed: &Computed, bounds: Bounds<Pixels>) -> Corners<Pixels> {
+    let of = |radius: Length| within(radius, bounds.size.width).max(px(0.));
+    let [top_left, top_right, bottom_right, bottom_left] = computed.radii.map(of);
+    let corners = Corners {
+        top_left,
+        top_right,
+        bottom_right,
+        bottom_left,
+    };
+    corners.clamp_radii_for_quad_size(bounds.size)
+}
+
+/// A color as much brighter as `filter: brightness()` has it.
+fn lit(color: Hsla, computed: &Computed) -> Hsla {
+    if computed.brightness == 1. {
+        return color;
+    }
+    let mut shade = gpui_kit::Rgba::from(color);
+    for channel in [&mut shade.r, &mut shade.g, &mut shade.b] {
+        *channel = (*channel * computed.brightness).min(1.);
+    }
+    shade.into()
+}
+
+/// Draws what lies beneath the children of a box.
+pub fn beneath(computed: &Computed, bounds: Bounds<Pixels>, window: &mut Window) {
+    if !computed.letters.visible {
+        return;
+    }
+    if let Some(shape) = computed.shape.as_ref().or(computed.clip.as_ref()) {
+        return shaped(computed, shape, bounds, window);
+    }
+    let corners = radii(computed, bounds);
+    if computed.shadows.iter().any(|shadow| !shadow.inset) {
+        drop_shadows(computed, bounds, corners, window);
+    }
+    for layer in &computed.layers {
+        fill_layer(computed, layer, bounds, corners, window);
+    }
+    if computed.shadows.iter().any(|shadow| shadow.inset) {
+        window.paint_inset_shadows(bounds, corners, &computed.shadows);
+    }
+    if let Some(color) = computed.border {
+        let of = |width: &Option<gpui_kit::AbsoluteLength>| {
+            width.map_or(px(0.), |width| width.to_pixels(window.rem_size()))
+        };
+        let widths = &computed.style.border_widths;
+        let widths = Edges {
+            top: of(&widths.top),
+            right: of(&widths.right),
+            bottom: of(&widths.bottom),
+            left: of(&widths.left),
+        };
+        if [widths.top, widths.right, widths.bottom, widths.left]
+            .iter()
+            .any(|width| *width > px(0.))
+        {
+            let clear = gpui_kit::transparent_black();
+            let line = lit(color, computed);
+            window.paint_quad(quad(
+                bounds,
+                corners,
+                clear,
+                widths,
+                line,
+                BorderStyle::Solid,
+            ));
+        }
+    }
+}
+
+/// Draws the shadows a box casts, which lie around it alone: what is seen through it has none.
+fn drop_shadows(
+    computed: &Computed,
+    bounds: Bounds<Pixels>,
+    corners: Corners<Pixels>,
+    window: &mut Window,
+) {
+    let covers = |layer: &Layer| {
+        matches!(layer.paint, Paint::Plain(color) if color.a >= 1.) && layer.size.is_none()
+    };
+    if computed.layers.iter().any(covers) {
+        return window.paint_drop_shadows(bounds, corners, &computed.shadows);
+    }
+    window.paint_outer_shadows(bounds, corners, &computed.shadows);
+}
+
+/// Where what is in a box lies: within its line and its padding.
+pub fn inside(computed: &Computed, bounds: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
+    let padding = &computed.style.padding;
+    let of = |length: &Option<gpui_kit::DefiniteLength>| {
+        length.map_or(px(0.), |length| {
+            length.to_pixels(bounds.size.width.into(), window.rem_size())
+        })
+    };
+    Bounds::from_corners(
+        point(
+            bounds.left() + of(&padding.left),
+            bounds.top() + of(&padding.top),
+        ),
+        point(
+            bounds.right() - of(&padding.right),
+            bounds.bottom() - of(&padding.bottom),
+        ),
+    )
+}
+
+/// Draws what lies over them: the ring of what the keyboard is on.
+pub fn over(computed: &Computed, bounds: Bounds<Pixels>, window: &mut Window) {
+    let Some((wide, color, offset)) = computed.outline else {
+        return;
+    };
+    let scale = window.scale_factor();
+    let whole = |length: f32| px((length * scale).trunc() / scale);
+    let (wide, offset) = (whole(wide), whole(offset));
+    let around = bounds.dilate(offset + wide);
+    let corners = radii(computed, bounds).map(|radius| match *radius > px(0.) {
+        true => (*radius + offset + wide).max(px(0.)),
+        false => px(0.),
+    });
+    let ring = outline(around, color, BorderStyle::Solid)
+        .border_widths(wide)
+        .corner_radii(corners);
+    window.paint_quad(ring);
+}
+
+fn fill_layer(
+    computed: &Computed,
+    layer: &Layer,
+    bounds: Bounds<Pixels>,
+    corners: Corners<Pixels>,
+    window: &mut Window,
+) {
+    let mut area = bounds;
+    if layer.within_padding {
+        area = inside(computed, bounds, window);
+    }
+    let Some((wide, high)) = layer.size else {
+        return paint_in(computed, &layer.paint, area, corners, window);
+    };
+    let of = |length: Length, whole: Pixels| match length {
+        Length::Auto => whole,
+        length => within(length, whole),
+    };
+    let piece = size(of(wide, area.size.width), of(high, area.size.height));
+    // A share of where it stands is one of what it leaves free.
+    let first = point(
+        area.left() + within(layer.at.0, area.size.width - piece.width),
+        area.top() + within(layer.at.1, area.size.height - piece.height),
+    );
+    let mask = Some(ContentMask { bounds: area });
+    if !layer.repeats {
+        let own = Bounds::new(first, piece);
+        return window.with_content_mask(mask, |window| {
+            paint_in(computed, &layer.paint, own, Corners::default(), window)
+        });
+    }
+    // Small squares of two colors, in every other place.
+    if let Paint::Conic { stops } = &layer.paint
+        && let Some((color, _)) = stops.first()
+    {
+        return window.paint_quad(fill(
+            area,
+            checkerboard(*color, (piece.width / 2.).as_f32()),
+        ));
+    }
+    // Dots on a grid are drawn at once.
+    if let Paint::Radial { stops, .. } = &layer.paint
+        && let [(color, inner), .., (last, outer)] = stops.as_slice()
+        && last.a == 0.
+        && let (Some(Length::Of(inner)), Some(Length::Of(outer))) = (inner, outer)
+        && outer.px > 0.
+        && outer.px * 2. < piece.width.min(piece.height).as_f32()
+    {
+        let radius = (inner.px + outer.px) / 2.;
+        return window.with_content_mask(mask, |window| {
+            dots(area, piece, first, radius, lit(*color, computed), window)
+        });
+    }
+    window.with_content_mask(mask, |window| {
+        let mut top = first.y;
+        while top < area.bottom() {
+            let mut left = first.x;
+            while left < area.right() {
+                let own = Bounds::new(point(left, top), piece);
+                paint_in(computed, &layer.paint, own, Corners::default(), window);
+                left += piece.width.max(px(1.));
+            }
+            top += piece.height.max(px(1.));
+        }
+    });
+}
+
+/// Paints a box of one color, in cells while a bar is drawn in them.
+fn paint_plain(
+    bounds: Bounds<Pixels>,
+    corners: Corners<Pixels>,
+    color: impl Into<gpui_kit::Background>,
+    window: &mut Window,
+) {
+    let clear = gpui_kit::transparent_black();
+    let color = color.into();
+    let Some((from, all, shows)) = CELLS.get() else {
+        let edges = Edges::default();
+        let (bounds, corners) = clipped(bounds, corners);
+        return window.paint_quad(quad(
+            bounds,
+            corners,
+            color,
+            edges,
+            clear,
+            BorderStyle::Solid,
+        ));
+    };
+    let mut at = from
+        + all
+            * ((bounds.left() - from).as_f32() / all.as_f32())
+                .floor()
+                .max(0.);
+    while at < bounds.right() {
+        let own = Bounds::from_corners(
+            point(at.max(bounds.left()), bounds.top()),
+            point((at + shows).min(bounds.right()), bounds.bottom()),
+        );
+        if own.size.width > px(0.) {
+            window.paint_quad(fill(own, color));
+        }
+        at += all;
+    }
+}
+
+fn paint_in(
+    computed: &Computed,
+    paint: &Paint,
+    bounds: Bounds<Pixels>,
+    corners: Corners<Pixels>,
+    window: &mut Window,
+) {
+    match paint {
+        Paint::Plain(color) => {
+            if color.a > 0. {
+                paint_plain(bounds, corners, lit(*color, computed), window);
+            }
+        }
+        Paint::Linear {
+            angle,
+            stops,
+            repeats,
+        } => {
+            let angle = angle.rem_euclid(360.);
+            let across = (angle - 90.).abs() < 0.1 || (angle - 270.).abs() < 0.1;
+            let down = angle < 0.1 || (angle - 180.).abs() < 0.1;
+            let long = match across {
+                true => bounds.size.width,
+                false => bounds.size.height,
+            };
+            if !across && !down {
+                return slanted(bounds, angle, stops, window);
+            }
+            let mut stops = places(stops, long.as_f32());
+            if angle < 0.1 || (angle - 270.).abs() < 0.1 {
+                stops.reverse();
+                stops.iter_mut().for_each(|(_, at)| *at = 1. - *at);
+            }
+            // Two colors over all of it are one box, which keeps its corners.
+            if let [(from, 0.), (to, 1.)] = stops.as_slice()
+                && !repeats
+            {
+                let turn = if across { 90. } else { 180. };
+                let shades = linear_gradient(
+                    turn,
+                    linear_color_stop(lit(*from, computed), 0.),
+                    linear_color_stop(lit(*to, computed), 1.),
+                );
+                return paint_plain(bounds, corners, shades, window);
+            }
+            let ends = stops.last().map_or(1., |stop| stop.1);
+            let turns = match repeats {
+                true => (1. / ends.max(f32::EPSILON)).ceil() as usize,
+                false => 1,
+            };
+            let mut stretch = |from: f32, to: f32, first: Hsla, last: Hsla| {
+                let (from, to) = (from.clamp(0., 1.), to.clamp(0., 1.));
+                if to <= from || (first.a == 0. && last.a == 0.) {
+                    return;
+                }
+                let own = match across {
+                    true => Bounds::from_corners(
+                        point(bounds.left() + long * from, bounds.top()),
+                        point(bounds.left() + long * to, bounds.bottom()),
+                    ),
+                    false => Bounds::from_corners(
+                        point(bounds.left(), bounds.top() + long * from),
+                        point(bounds.right(), bounds.top() + long * to),
+                    ),
+                };
+                // Only what reaches the corners of the box is round there.
+                let own_corners = match (from == 0., to == 1., across) {
+                    (true, true, _) => corners,
+                    (true, false, true) => Corners {
+                        top_right: px(0.),
+                        bottom_right: px(0.),
+                        ..corners
+                    },
+                    (false, true, true) => Corners {
+                        top_left: px(0.),
+                        bottom_left: px(0.),
+                        ..corners
+                    },
+                    (true, false, false) => Corners {
+                        bottom_left: px(0.),
+                        bottom_right: px(0.),
+                        ..corners
+                    },
+                    (false, true, false) => Corners {
+                        top_left: px(0.),
+                        top_right: px(0.),
+                        ..corners
+                    },
+                    _ => Corners::default(),
+                };
+                if first == last {
+                    return paint_plain(own, own_corners, lit(first, computed), window);
+                }
+                let turn = if across { 90. } else { 180. };
+                let shades = linear_gradient(
+                    turn,
+                    linear_color_stop(lit(first, computed), 0.),
+                    linear_color_stop(lit(last, computed), 1.),
+                );
+                paint_plain(own, own_corners, shades, window);
+            };
+            for turn in 0..turns {
+                let from = turn as f32 * ends;
+                if !repeats && let Some((color, at)) = stops.first() {
+                    stretch(0., *at, *color, *color);
+                }
+                for pair in stops.windows(2) {
+                    stretch(from + pair[0].1, from + pair[1].1, pair[0].0, pair[1].0);
+                }
+                if !repeats && let Some((color, at)) = stops.last() {
+                    stretch(*at, 1., *color, *color);
+                }
+            }
+        }
+        Paint::Conic { stops } => {
+            if let Some((color, at)) = places(stops, 1.).first()
+                && *at > 0.
+                && color.a > 0.
+            {
+                slice(bounds, 0., *at, lit(*color, computed), window);
+            }
+            for pair in places(stops, 1.).windows(2) {
+                if pair[0].0.a > 0. && pair[0].0 == pair[1].0 {
+                    slice(
+                        bounds,
+                        pair[0].1,
+                        pair[1].1,
+                        lit(pair[0].0, computed),
+                        window,
+                    );
+                }
+            }
+            // The last color goes on to the end.
+            if let Some((color, at)) = places(stops, 1.).last()
+                && *at < 1.
+                && color.a > 0.
+            {
+                slice(bounds, *at, 1., lit(*color, computed), window);
+            }
+        }
+        Paint::Radial { stops, .. } => {
+            // Rings from the outside in: no surface here is large enough to show them.
+            let half = point(bounds.size.width / 2., bounds.size.height / 2.);
+            let reach = px(half.x.as_f32().hypot(half.y.as_f32()));
+            let stops = places(stops, reach.as_f32());
+            if let Some((color, _)) = stops.last() {
+                paint_plain(bounds, corners, lit(*color, computed), window);
+            }
+            let mask = Some(ContentMask { bounds });
+            window.with_content_mask(mask, |window| {
+                const RINGS: usize = 48;
+                for ring in (0..RINGS).rev() {
+                    let share = (ring as f32 + 0.5) / RINGS as f32;
+                    let after = stops.iter().position(|(_, at)| *at >= share);
+                    let color = match after {
+                        Some(0) => stops[0].0,
+                        Some(after) => {
+                            let ((from, a), (to, b)) = (stops[after - 1], stops[after]);
+                            let on = (share - a) / (b - a).max(f32::EPSILON);
+                            crate::value::between(from, to, on)
+                        }
+                        None => continue,
+                    };
+                    let radius = reach * ((ring + 1) as f32 / RINGS as f32);
+                    let middle = bounds.center();
+                    let own = Bounds::new(
+                        middle - point(radius, radius),
+                        size(radius * 2., radius * 2.),
+                    );
+                    paint_plain(own, Corners::all(radius), lit(color, computed), window);
+                }
+            });
+        }
+    }
+}
+
+/// A hard band across a box at a slant, as a cross is made of two.
+fn slanted(
+    bounds: Bounds<Pixels>,
+    angle: f32,
+    stops: &[(Hsla, Option<Length>)],
+    window: &mut Window,
+) {
+    let turn = angle.to_radians();
+    let (sin, cos) = (turn.sin(), turn.cos());
+    let (wide, high) = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
+    let long = (wide * sin).abs() + (high * cos).abs();
+    let middle = bounds.center();
+    let far = long.max(wide).max(high);
+    let mask = Some(ContentMask { bounds });
+    window.with_content_mask(mask, |window| {
+        for pair in places(stops, long).windows(2) {
+            let ((color, from), (next, to)) = (pair[0], pair[1]);
+            if color.a == 0. || color != next || to <= from {
+                continue;
+            }
+            // Along the gradient and across it.
+            let at = |along: f32, across: f32| {
+                let along = (along - 0.5) * long;
+                point(
+                    middle.x + px(along * sin + across * cos),
+                    middle.y + px(-along * cos + across * sin),
+                )
+            };
+            let mut path = PathBuilder::fill();
+            path.move_to(at(from, -far));
+            path.line_to(at(from, far));
+            path.line_to(at(to, far));
+            path.line_to(at(to, -far));
+            path.close();
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        }
+    });
+}
+
+/// A slice of the round a box holds, from one share of the way around it to another, from the top on.
+fn slice(bounds: Bounds<Pixels>, from: f32, to: f32, color: Hsla, window: &mut Window) {
+    let radius = bounds.size.width.min(bounds.size.height) / 2.;
+    if to - from >= 0.999 {
+        return window.paint_quad(fill(bounds, color).corner_radii(radius));
+    }
+    let middle = bounds.center();
+    let at = |share: f32| -> Point<Pixels> {
+        let turn = share * std::f32::consts::TAU;
+        middle + point(radius * turn.sin(), -radius * turn.cos())
+    };
+    let steps = ((to - from) * 48.).ceil().max(1.) as usize;
+    let mut path = PathBuilder::fill();
+    path.move_to(middle);
+    for step in 0..=steps {
+        path.line_to(at(from + (to - from) * step as f32 / steps as f32));
+    }
+    path.close();
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}
+
+// ---------- corners in steps ----------
+/// A shape as rows of whole pixels of the display: how high each reaches, and from where to where.
+#[derive(Clone, Debug, PartialEq)]
+struct Rows(Vec<Row>);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Row {
+    top: f32,
+    bottom: f32,
+    left: f32,
+    right: f32,
+}
+
+impl Rows {
+    /// The rows of an outline whose sides are upright and level, none of it wider further in.
+    fn of(shape: &Outline, bounds: Bounds<Pixels>, scale: f32) -> Self {
+        let at = |sum: Sum, from: Pixels, long: Pixels| {
+            let place = from.as_f32() + sum.px + long.as_f32() * sum.share;
+            // Sides stand on whole pixels of the display.
+            (place * scale).round()
+        };
+        let corners: Vec<(f32, f32)> = shape
+            .iter()
+            .map(|(x, y)| {
+                (
+                    at(*x, bounds.left(), bounds.size.width),
+                    at(*y, bounds.top(), bounds.size.height),
+                )
+            })
+            .collect();
+        let mut heights: Vec<f32> = corners.iter().map(|corner| corner.1).collect();
+        heights.sort_by(f32::total_cmp);
+        heights.dedup();
+        let rows = heights.windows(2).filter_map(|pair| {
+            let middle = (pair[0] + pair[1]) / 2.;
+            let mut sides: Vec<f32> = Vec::new();
+            for (at, from) in corners.iter().enumerate() {
+                let to = corners[(at + 1) % corners.len()];
+                if from.0 == to.0 && (from.1.min(to.1)..from.1.max(to.1)).contains(&middle) {
+                    sides.push(from.0);
+                }
+            }
+            let left = sides.iter().copied().fold(f32::INFINITY, f32::min);
+            let right = sides.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            (left < right).then_some(Row {
+                top: pair[0],
+                bottom: pair[1],
+                left,
+                right,
+            })
+        });
+        Self(rows.collect())
+    }
+
+    /// The same moved by so much and `by` larger on every side, or smaller below zero.
+    fn grown(&self, by: f32, dx: f32, dy: f32) -> Self {
+        if by == 0. {
+            let moved = self.0.iter().map(|row| Row {
+                top: row.top + dy,
+                bottom: row.bottom + dy,
+                left: row.left + dx,
+                right: row.right + dx,
+            });
+            return Self(moved.collect());
+        }
+        let mut edges: Vec<f32> = Vec::new();
+        for row in &self.0 {
+            edges.extend([row.top - by, row.top + by, row.bottom - by, row.bottom + by]);
+        }
+        edges.sort_by(f32::total_cmp);
+        edges.dedup();
+        let (first, last) = match (self.0.first(), self.0.last()) {
+            (Some(first), Some(last)) => (first.top, last.bottom),
+            _ => return Self(Vec::new()),
+        };
+        let rows = edges.windows(2).filter_map(|pair| {
+            let middle = (pair[0] + pair[1]) / 2.;
+            if middle < first - by || middle > last + by {
+                return None;
+            }
+            let near = self
+                .0
+                .iter()
+                .filter(|row| row.top - by.abs() < middle && row.bottom + by.abs() > middle);
+            // Larger, it reaches as far as the widest row near it; smaller, as the narrowest.
+            let (mut left, mut right): (Option<f32>, Option<f32>) = (None, None);
+            for row in near {
+                let pick = |now: Option<f32>, own: f32, least: bool| match now {
+                    Some(now) if least => now.min(own),
+                    Some(now) => now.max(own),
+                    None => own,
+                };
+                left = Some(pick(left, row.left, by > 0.));
+                right = Some(pick(right, row.right, by < 0.));
+            }
+            let (left, right) = (left? - by, right? + by);
+            (left < right).then_some(Row {
+                top: pair[0] + dy,
+                bottom: pair[1] + dy,
+                left: left + dx,
+                right: right + dx,
+            })
+        });
+        Self(rows.collect())
+    }
+
+    fn paint(&self, color: impl Into<gpui_kit::Background>, scale: f32, window: &mut Window) {
+        let color = color.into();
+        for row in &self.0 {
+            paint_row(
+                row.left, row.right, row.top, row.bottom, color, scale, window,
+            );
+        }
+    }
+
+    /// Paints what of it lies outside of `hole`.
+    fn paint_around(&self, hole: &Self, color: Hsla, scale: f32, window: &mut Window) {
+        let mut edges: Vec<f32> = Vec::new();
+        for row in self.0.iter().chain(&hole.0) {
+            edges.extend([row.top, row.bottom]);
+        }
+        edges.sort_by(f32::total_cmp);
+        edges.dedup();
+        let at = |rows: &Self, middle: f32| {
+            let row = rows
+                .0
+                .iter()
+                .find(|row| row.top < middle && row.bottom > middle);
+            row.copied()
+        };
+        for pair in edges.windows(2) {
+            let middle = (pair[0] + pair[1]) / 2.;
+            let Some(own) = at(self, middle) else {
+                continue;
+            };
+            let mut paint = |left: f32, right: f32| {
+                if left < right {
+                    paint_row(left, right, pair[0], pair[1], color.into(), scale, window);
+                }
+            };
+            match at(hole, middle) {
+                Some(hole) => {
+                    paint(own.left, hole.left.min(own.right));
+                    paint(hole.right.max(own.left), own.right);
+                }
+                None => paint(own.left, own.right),
+            }
+        }
+    }
+}
+
+fn paint_row(
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+    color: gpui_kit::Background,
+    scale: f32,
+    window: &mut Window,
+) {
+    let bounds = Bounds::from_corners(
+        point(px(left / scale), px(top / scale)),
+        point(px(right / scale), px(bottom / scale)),
+    );
+    window.paint_quad(fill(bounds, color));
+}
+
+/// Draws a box of another outline than a rounded one, whose shadows and lines follow that.
+fn shaped(computed: &Computed, shape: &Outline, bounds: Bounds<Pixels>, window: &mut Window) {
+    let scale = window.scale_factor();
+    let rows = Rows::of(shape, bounds, scale);
+    let whole = |length: Pixels| (length.as_f32() * scale).round();
+    let shadow = |shadow: &BoxShadow| {
+        (
+            whole(shadow.spread_radius),
+            whole(shadow.offset.x),
+            whole(shadow.offset.y),
+        )
+    };
+    for own in computed.shadows.iter().filter(|shadow| !shadow.inset) {
+        let (spread, x, y) = shadow(own);
+        if own.blur_radius > px(0.) {
+            // What is soft takes no steps.
+            let corners = Corners::all(px(5.));
+            window.paint_drop_shadows(bounds, corners, std::slice::from_ref(own));
+            continue;
+        }
+        rows.grown(spread, x, y)
+            .paint_around(&rows, own.color, scale, window);
+    }
+    for layer in &computed.layers {
+        match &layer.paint {
+            Paint::Plain(color) if layer.size.is_none() => {
+                if color.a > 0. {
+                    rows.paint(lit(*color, computed), scale, window);
+                }
+            }
+            _ => fill_layer(computed, layer, bounds, Corners::default(), window),
+        }
+    }
+    for own in computed.shadows.iter().filter(|shadow| shadow.inset) {
+        let (spread, x, y) = shadow(own);
+        let hole = rows.grown(-spread, x, y);
+        rows.paint_around(&hole, own.color, scale, window);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::rc::Rc;
+
+    fn stepped() -> Rows {
+        // Cut by two and one pixel at each corner.
+        let of = |px: f32, share: f32| Sum { px, share };
+        let shape: Outline = Rc::new([
+            (of(0., 0.), of(2., 0.)),
+            (of(1., 0.), of(2., 0.)),
+            (of(1., 0.), of(1., 0.)),
+            (of(2., 0.), of(1., 0.)),
+            (of(2., 0.), of(0., 0.)),
+            (of(-2., 1.), of(0., 0.)),
+            (of(-2., 1.), of(1., 0.)),
+            (of(-1., 1.), of(1., 0.)),
+            (of(-1., 1.), of(2., 0.)),
+            (of(0., 1.), of(2., 0.)),
+            (of(0., 1.), of(0., 1.)),
+            (of(0., 0.), of(0., 1.)),
+        ]);
+        Rows::of(
+            &shape,
+            Bounds::new(point(px(0.), px(0.)), size(px(10.), px(8.))),
+            1.,
+        )
+    }
+
+    fn told(rows: &Rows) -> Vec<[f32; 4]> {
+        rows.0
+            .iter()
+            .map(|row| [row.top, row.bottom, row.left, row.right])
+            .collect()
+    }
+
+    #[test]
+    fn corners_in_steps_are_rows() {
+        assert_eq!(
+            told(&stepped()),
+            [[0., 1., 2., 8.], [1., 2., 1., 9.], [2., 8., 0., 10.]]
+        );
+    }
+
+    #[test]
+    fn a_line_around_them_keeps_their_steps() {
+        assert_eq!(
+            told(&stepped().grown(1., 0., 0.)),
+            [
+                [-1., 0., 1., 9.],
+                [0., 1., 0., 10.],
+                [1., 2., -1., 11.],
+                [2., 3., -1., 11.],
+                [3., 7., -1., 11.],
+                [7., 9., -1., 11.]
+            ]
+        );
+        assert_eq!(
+            told(&stepped().grown(-1., 0., 0.)),
+            [[1., 2., 3., 7.], [2., 3., 2., 8.], [3., 7., 1., 9.]]
+        );
+    }
+}

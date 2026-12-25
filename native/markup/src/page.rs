@@ -1,0 +1,648 @@
+//! What elements are worked out with, and where each stands as the window is laid out: what it is in,
+//! what stood before it. An element is worked out once for each way it can stand and taken from there
+//! with every frame.
+use crate::{
+    computed::{Computed, Face, Setting, compute},
+    css::{Asks, Declaration, Sheet},
+    draw::Drawn,
+    names::Name,
+    select::{Among, Beside, Combinator, Seen, Sign, States},
+    value::Own,
+};
+use gpui_kit::{App, Font, Global, Window, px};
+use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
+use std::{
+    cell::{Cell, RefCell},
+    hash::{DefaultHasher, Hash, Hasher},
+    rc::Rc,
+};
+
+/// Finds the face of a family as the sheet writes it.
+pub type Faces = Rc<dyn Fn(&str, &App) -> Rc<Face>>;
+
+/// More ways to stand than any window has are the leavings of values that changed.
+const MOST: usize = 24_000;
+
+/// The sheet, what it goes by now, and what elements came to with both.
+pub struct Page {
+    sheet: Rc<Sheet>,
+    own: Rc<Own>,
+    faces: Faces,
+    scale: Cell<f32>,
+    /// Moves on as anything everything goes by changes.
+    revision: Cell<u64>,
+    worked: RefCell<FxHashMap<u64, Rc<Worked>>>,
+    asks: RefCell<FxHashMap<Sign, Asks>>,
+    pub(crate) drawn: Drawn,
+}
+
+impl Global for Page {}
+
+/// An element worked out, and what the sheet has stand in it before and after its own children.
+pub struct Worked {
+    pub own: Rc<Computed>,
+    pub before: Option<Rc<Computed>>,
+    pub after: Option<Rc<Computed>>,
+    pub thumb: Option<Rc<Computed>>,
+    pub hint: Option<Rc<Computed>>,
+}
+
+/// What a browser gives elements before any sheet does, as far as the window's have it.
+const TAGS: &str = "
+    div, p, h1, h2, h3, h4, h5, h6, ul, ol, li, dl, dt, dd, pre, header, footer, main, aside, nav,
+    section, article, form, fieldset, legend, figure, table, hr, textarea { display: block }
+    button, input, select, img, svg, canvas { display: inline-block }
+    svg { overflow: hidden }
+    button { text-align: center }
+    input { white-space: pre }
+    textarea { white-space: pre-wrap; overflow-wrap: break-word }
+    b, strong { font-weight: 700 }
+    i, em { font-style: italic }
+    small { font-size: smaller }
+    code, kbd, pre { font-family: monospace }
+    mark { background: #ffff00; color: #000000 }
+    s, del { text-decoration: line-through }
+    [hidden] { display: none }
+";
+
+impl Page {
+    /// Goes by `sheets`, one after another, and `own` from now on.
+    pub fn show(sheet: Rc<Sheet>, own: Rc<Own>, faces: Faces, cx: &mut App) {
+        let (scale, revision) = match cx.try_global::<Self>() {
+            Some(page) => (page.scale.get(), page.revision.get() + 1),
+            None => (1., 0),
+        };
+        cx.set_global(Self {
+            sheet,
+            own,
+            faces,
+            scale: Cell::new(scale),
+            revision: Cell::new(revision),
+            worked: RefCell::default(),
+            asks: RefCell::default(),
+            drawn: Drawn::default(),
+        });
+    }
+
+    /// Reads the sheets of a window, after what its elements have by their tags.
+    pub fn read(sources: &[&str]) -> Sheet {
+        let mut all = vec![TAGS];
+        all.extend_from_slice(sources);
+        Sheet::new(&all)
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision.get()
+    }
+
+    pub fn sheet(&self) -> &Rc<Sheet> {
+        &self.sheet
+    }
+
+    /// How many pixels of the display one of the window's is, which lines go by.
+    fn follow(&self, scale: f32) {
+        if self.scale.replace(scale) != scale {
+            self.worked.borrow_mut().clear();
+            self.drawn.borrow_mut().clear();
+            self.revision.set(self.revision.get() + 1);
+        }
+    }
+
+    fn asks(&self, sign: &Sign) -> Asks {
+        if let Some(asks) = self.asks.borrow().get(sign) {
+            return *asks;
+        }
+        let asks = self.sheet.asks(sign);
+        self.asks.borrow_mut().insert(sign.clone(), asks);
+        asks
+    }
+}
+
+/// An element where it stands.
+pub struct Placed {
+    sign: Rc<Sign>,
+    states: States,
+    among: Among,
+    holds: u128,
+    empty: bool,
+    parent: Option<Rc<Placed>>,
+    before: Option<Rc<Placed>>,
+    /// The same for the same element with every frame.
+    pub path: u64,
+    /// The same for every element that stands alike.
+    key: u64,
+    pub worked: Rc<Worked>,
+    pub asks: Asks,
+    /// How wide the nearest box around it is whose rules go by that.
+    room: Option<f32>,
+}
+
+impl Placed {
+    pub fn computed(&self) -> &Rc<Computed> {
+        &self.worked.own
+    }
+
+    pub fn states(&self) -> States {
+        self.states
+    }
+
+    /// The same for all that stand alike.
+    pub(crate) fn key(&self) -> u64 {
+        self.key
+    }
+}
+
+/// An element as it is about to be placed.
+struct Standing<'a> {
+    sign: &'a Sign,
+    states: States,
+    among: Among,
+    holds: u128,
+    empty: bool,
+    parent: Option<&'a Rc<Placed>>,
+    before: Option<&'a Rc<Placed>>,
+}
+
+/// Either, for the selectors: what is placed already or what is being placed.
+#[derive(Clone, Copy)]
+enum At<'a> {
+    Placed(&'a Placed),
+    New(&'a Standing<'a>),
+}
+
+/// Selectors walk from an element to those around it by reference, so what they are handed holds both.
+struct Eye<'a> {
+    at: At<'a>,
+    parent: std::cell::OnceCell<Option<Box<Eye<'a>>>>,
+    before: std::cell::OnceCell<Option<Box<Eye<'a>>>>,
+}
+
+impl<'a> Eye<'a> {
+    fn new(at: At<'a>) -> Self {
+        Self {
+            at,
+            parent: Default::default(),
+            before: Default::default(),
+        }
+    }
+}
+
+impl Seen for Eye<'_> {
+    fn sign(&self) -> &Sign {
+        match self.at {
+            At::Placed(placed) => &placed.sign,
+            At::New(new) => new.sign,
+        }
+    }
+
+    fn states(&self) -> States {
+        match self.at {
+            At::Placed(placed) => placed.states,
+            At::New(new) => new.states,
+        }
+    }
+
+    fn among(&self) -> Among {
+        match self.at {
+            At::Placed(placed) => placed.among,
+            At::New(new) => new.among,
+        }
+    }
+
+    fn holds(&self) -> u128 {
+        match self.at {
+            At::Placed(placed) => placed.holds,
+            At::New(new) => new.holds,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        match self.at {
+            At::Placed(placed) => placed.empty,
+            At::New(new) => new.empty,
+        }
+    }
+
+    fn parent(&self) -> Option<&Self> {
+        let parent = self.parent.get_or_init(|| {
+            let parent = match self.at {
+                At::Placed(placed) => placed.parent.as_deref(),
+                At::New(new) => new.parent.map(|parent| parent.as_ref()),
+            };
+            parent.map(|parent| Box::new(Eye::new(At::Placed(parent))))
+        });
+        parent.as_deref()
+    }
+
+    fn before(&self) -> Option<&Self> {
+        let before = self.before.get_or_init(|| {
+            let before = match self.at {
+                At::Placed(placed) => placed.before.as_deref(),
+                At::New(new) => new.before.map(|before| before.as_ref()),
+            };
+            before.map(|before| Box::new(Eye::new(At::Placed(before))))
+        });
+        before.as_deref()
+    }
+}
+
+/// How many of each tag there are.
+pub type Kinds = SmallVec<[(Option<Name>, u32); 4]>;
+
+/// A box whose children are being laid out.
+struct Step {
+    placed: Rc<Placed>,
+    children: Cell<u32>,
+    of: u32,
+    kinds: Kinds,
+    seen: RefCell<Kinds>,
+    last: RefCell<Option<Rc<Placed>>>,
+}
+
+thread_local!(static WALK: RefCell<Vec<Rc<Step>>> = const { RefCell::new(Vec::new()) });
+
+/// Does `within` while what it lays out stands in `placed`, which has these children.
+pub fn within<R>(placed: &Rc<Placed>, kinds: Kinds, within: impl FnOnce() -> R) -> R {
+    let of = kinds.iter().map(|(_, count)| count).sum();
+    let step = Rc::new(Step {
+        placed: placed.clone(),
+        children: Cell::new(0),
+        of,
+        kinds,
+        seen: RefCell::default(),
+        last: RefCell::default(),
+    });
+    WALK.with_borrow_mut(|walk| walk.push(step));
+    let result = within();
+    WALK.with_borrow_mut(|walk| walk.pop());
+    result
+}
+
+/// The element that what is drawn now stands in.
+pub fn around() -> Option<Rc<Placed>> {
+    WALK.with_borrow(|walk| walk.last().map(|step| step.placed.clone()))
+}
+
+/// Counts a child that is no element of the sheet's, such as a view.
+pub fn pass_over() {
+    WALK.with_borrow(|walk| {
+        if let Some(step) = walk.last() {
+            step.children.set(step.children.get() + 1);
+        }
+    });
+}
+
+/// One number of two, unlike that of any other two.
+fn stirred(one: u64, other: u64) -> u64 {
+    const FAR: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut own = (one ^ other.wrapping_mul(FAR)).wrapping_add(FAR);
+    own = (own ^ (own >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    own = (own ^ (own >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    own ^ (own >> 31)
+}
+
+/// What an element is placed with.
+pub struct New<'a> {
+    pub sign: &'a Rc<Sign>,
+    pub states: States,
+    pub key: Option<u64>,
+    pub empty: bool,
+    /// What it asks for by its attributes, which any rule outweighs.
+    pub hinted: &'a [Declaration],
+    /// The declarations of its own (`style="…"`).
+    pub said: &'a [Declaration],
+    /// Which of the `:has()` it is asked for hold.
+    pub holds: &'a dyn Fn(u128, &Sheet) -> u128,
+    /// What the pointer and the keyboard do to it, by its path, as far as the sheet asks.
+    pub touched: &'a mut dyn FnMut(u64, Asks, &mut Window, &mut App) -> States,
+}
+
+/// Places the next child of what is laid out now.
+pub fn place(new: New, window: &mut Window, cx: &mut App) -> Rc<Placed> {
+    let step = WALK.with_borrow(|walk| walk.last().cloned());
+    let page = cx.global::<Page>();
+    page.follow(window.scale_factor());
+    let asks = page.asks(new.sign);
+    let sheet = page.sheet.clone();
+    let holds = match asks.holds {
+        0 => 0,
+        asked => (new.holds)(asked, &sheet),
+    };
+    let tag = new.sign.tag;
+    let (at, parent, before) = match &step {
+        Some(step) => {
+            let at = step.children.replace(step.children.get() + 1);
+            (at, Some(&step.placed), step.last.borrow().clone())
+        }
+        None => (0, None, None),
+    };
+    let among = step.as_ref().map_or(
+        Among {
+            at: 0,
+            of: 1,
+            at_kind: 0,
+            of_kind: 1,
+        },
+        |step| {
+            let mut seen = step.seen.borrow_mut();
+            let known = seen.iter().position(|(kind, _)| *kind == tag);
+            let index = known.unwrap_or_else(|| {
+                seen.push((tag, 0));
+                seen.len() - 1
+            });
+            let at_kind = seen[index].1;
+            seen[index].1 += 1;
+            let of_kind = step.kinds.iter().find(|(kind, _)| *kind == tag);
+            Among {
+                at,
+                of: step.of.max(at + 1),
+                at_kind,
+                of_kind: of_kind.map_or(at_kind + 1, |(_, count)| *count),
+            }
+        },
+    );
+    let path = {
+        let around = match parent {
+            Some(parent) => parent.path,
+            None => window.current_view().as_u64(),
+        };
+        match new.key {
+            Some(key) => stirred(stirred(around, 1), key),
+            None => stirred(around, u64::from(at) << 1),
+        }
+    };
+    let states = new.states | (new.touched)(path, asks, window, cx);
+    let room = parent.and_then(|parent| match parent.worked.own.contains {
+        true => cx
+            .try_global::<Rooms>()?
+            .0
+            .borrow()
+            .get(&parent.path)
+            .copied(),
+        false => parent.room,
+    });
+    let standing = Standing {
+        sign: new.sign,
+        states,
+        among,
+        holds,
+        empty: new.empty,
+        parent,
+        before: before.as_ref().filter(|_| asks.before),
+    };
+    let key = {
+        let mut hash = DefaultHasher::new();
+        parent.map_or(0, |parent| parent.key).hash(&mut hash);
+        new.sign.hash(&mut hash);
+        states.0.hash(&mut hash);
+        holds.hash(&mut hash);
+        if asks.among {
+            among.hash(&mut hash);
+        }
+        if asks.empty {
+            new.empty.hash(&mut hash);
+        }
+        if let Some(before) = standing.before {
+            before.key.hash(&mut hash);
+        }
+        for own in new.hinted.iter().chain(new.said) {
+            own.value.hash(&mut hash);
+            format!("{:?}", own.what).hash(&mut hash);
+        }
+        // Whole pixels tell enough: rules change at one.
+        room.map(|room| room.round() as i64).hash(&mut hash);
+        hash.finish()
+    };
+    let page = cx.global::<Page>();
+    let known = page.worked.borrow().get(&key).cloned();
+    let worked = known.unwrap_or_else(|| {
+        let own = [new.hinted, new.said];
+        let worked = Rc::new(work_out(&standing, own, room, window, cx));
+        let page = cx.global::<Page>();
+        let mut all = page.worked.borrow_mut();
+        if all.len() >= MOST {
+            all.clear();
+        }
+        all.insert(key, worked.clone());
+        worked
+    });
+    let placed = Rc::new(Placed {
+        sign: new.sign.clone(),
+        states,
+        among,
+        holds,
+        empty: new.empty,
+        parent: parent.cloned(),
+        before: standing.before.cloned(),
+        path,
+        key,
+        worked,
+        asks,
+        room,
+    });
+    if let Some(step) = &step {
+        *step.last.borrow_mut() = Some(placed.clone());
+    }
+    placed
+}
+
+/// How wide the boxes are whose rules go by that, as they were laid out last.
+#[derive(Default)]
+struct Rooms(RefCell<FxHashMap<u64, f32>>);
+
+impl Global for Rooms {}
+
+/// Notes how wide a box came out whose rules go by that. The frame is drawn again before it shows
+/// where that changes them.
+pub fn note_room(path: u64, width: f32, window: &mut Window, cx: &mut App) {
+    let rooms = cx.default_global::<Rooms>();
+    let before = rooms.0.borrow_mut().insert(path, width);
+    let page = cx.global::<Page>();
+    let holds = |width: f32| {
+        let asked = page.sheet.rules.iter().filter_map(|rule| rule.within);
+        asked.map(|asked| asked.holds(width)).collect::<Vec<_>>()
+    };
+    let changes = match before {
+        Some(before) => before != width && holds(before) != holds(width),
+        None => holds(width).contains(&true),
+    };
+    if changes {
+        window.refresh();
+    }
+}
+
+fn work_out(
+    standing: &Standing,
+    [hinted, said]: [&[Declaration]; 2],
+    room: Option<f32>,
+    window: &mut Window,
+    cx: &App,
+) -> Worked {
+    let page = cx.global::<Page>();
+    let eye = Eye::new(At::New(standing));
+    let sheet = &page.sheet;
+    let mut matched: Vec<(u32, u32, Option<Beside>, &Declaration)> = Vec::new();
+    for at in sheet.candidates(standing.sign) {
+        let rule = &sheet.rules[at as usize];
+        let fits = rule
+            .within
+            .is_none_or(|asked| room.is_some_and(|room| asked.holds(room)));
+        if fits && rule.selector.matches(&eye) {
+            for declaration in rule.block.iter() {
+                let weight = rule.selector.weight + if declaration.important { 1 << 28 } else { 0 };
+                matched.push((weight, rule.order, rule.selector.beside, declaration));
+            }
+        }
+    }
+    // Before every rule, whatever that weighs.
+    matched.extend(hinted.iter().map(|declaration| (0, 0, None, declaration)));
+    for declaration in said {
+        // What an element says of itself weighs more than any rule that is not important.
+        let weight = (1 << 27) + if declaration.important { 1 << 28 } else { 0 };
+        matched.push((weight, u32::MAX, None, declaration));
+    }
+    matched.sort_by_key(|(weight, order, ..)| (*weight, *order));
+    let text = window.text_system().clone();
+    let zero = |font: &Font, size: f32| {
+        let id = text.resolve_font(font);
+        text.advance(id, px(size), '0')
+            .map_or(size * 0.6, |advance| advance.width.as_f32())
+    };
+    let setting = Setting {
+        scale: page.scale.get(),
+        face: &|family| (page.faces)(family, cx),
+        zero: &zero,
+    };
+    let of = |beside: Option<Beside>, around: Option<&Computed>| {
+        let said: Vec<&Declaration> = matched
+            .iter()
+            .filter(|(.., own, _)| *own == beside)
+            .map(|(.., declaration)| *declaration)
+            .collect();
+        let shows = beside.is_none() || !said.is_empty();
+        shows.then(|| compute(&said, around, &setting))
+    };
+    let first;
+    let around = match standing.parent {
+        Some(parent) => parent.computed().as_ref(),
+        None => {
+            // The page itself: what the sheet's own values are.
+            let mut root = compute(&[], None, &setting);
+            root.own = page.own.clone();
+            first = root;
+            &first
+        }
+    };
+    let own = Rc::new(of(None, Some(around)).expect("an element comes to something"));
+    let beside = |beside: Beside| {
+        let mut computed = of(Some(beside), Some(&own))?;
+        // `counter()` is only ever one of an element's own kind here.
+        if computed
+            .content
+            .as_ref()
+            .is_some_and(|text| text.starts_with("counter("))
+        {
+            computed.content = Some((standing.among.at_kind + 1).to_string().into());
+        }
+        let needs_content = matches!(beside, Beside::Before | Beside::After);
+        let shows = !needs_content || computed.content.is_some();
+        (shows && computed.kind != crate::computed::Kind::None).then(|| Rc::new(computed))
+    };
+    Worked {
+        before: beside(Beside::Before),
+        after: beside(Beside::After),
+        thumb: beside(Beside::Thumb),
+        hint: beside(Beside::Placeholder),
+        own,
+    }
+}
+
+impl crate::css::Width {
+    pub fn holds(self, width: f32) -> bool {
+        self.least.is_none_or(|least| width >= least) && self.most.is_none_or(|most| width <= most)
+    }
+}
+
+/// Something in an element, for its `:has()`.
+pub trait Inside {
+    fn sign(&self) -> &Sign;
+    /// How it is by itself, whatever the pointer does.
+    fn states(&self) -> States;
+    fn each_child(&self, each: &mut dyn FnMut(&dyn Inside, Among));
+}
+
+/// Which of the sheet's `:has()` in `asked` hold for `element`. Only what is there as it is placed
+/// counts: elements, not views, whose states nobody knows yet.
+pub fn held(asked: u128, sheet: &Sheet, element: &dyn Inside) -> u128 {
+    let mut holds = 0;
+    for (at, holding) in sheet.holdings.iter().enumerate() {
+        if asked & (1 << at) == 0 {
+            continue;
+        }
+        let any = holding.any.iter().any(|(combinator, selector)| {
+            let mut found = false;
+            look_for(element, *combinator, selector, None, &mut found);
+            found
+        });
+        if any {
+            holds |= 1 << at;
+        }
+    }
+    holds
+}
+
+/// Something in an element as the selectors of its `:has()` see it.
+struct Within<'a> {
+    element: &'a dyn Inside,
+    among: Among,
+    around: Option<&'a Within<'a>>,
+}
+
+impl Seen for Within<'_> {
+    fn sign(&self) -> &Sign {
+        self.element.sign()
+    }
+    fn states(&self) -> States {
+        self.element.states()
+    }
+    fn among(&self) -> Among {
+        self.among
+    }
+    fn holds(&self) -> u128 {
+        0
+    }
+    fn is_empty(&self) -> bool {
+        false
+    }
+    fn parent(&self) -> Option<&Self> {
+        self.around
+    }
+    fn before(&self) -> Option<&Self> {
+        None
+    }
+}
+
+fn look_for(
+    element: &dyn Inside,
+    combinator: Combinator,
+    selector: &crate::select::Selector,
+    around: Option<&Within>,
+    found: &mut bool,
+) {
+    element.each_child(&mut |child, among| {
+        if *found {
+            return;
+        }
+        let own = Within {
+            element: child,
+            among,
+            around,
+        };
+        if selector.matches(&own) {
+            *found = true;
+        } else if combinator == Combinator::Within {
+            look_for(child, combinator, selector, Some(&own), found);
+        }
+    });
+}

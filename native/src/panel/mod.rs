@@ -25,7 +25,7 @@ mod work;
 pub use page::{Where as PageWhere, result_name, result_page, view as page_view};
 pub use pull::{checks as pull_checks, mark as pull_mark};
 pub use pulls::{Pull, Pulls, State as PullState};
-pub use time::{bar as time_bar, split};
+pub use time::{Line, bar as time_bar, scale_of, split};
 
 use crate::{
     composer, customize,

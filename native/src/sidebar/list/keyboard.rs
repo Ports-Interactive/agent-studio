@@ -95,7 +95,7 @@ impl List {
         };
         window.defer(cx, move |window, cx| {
             if !reveal {
-                stays_out_of_view(&handle, cx);
+                stays_out_of_view(&handle, window, cx);
             }
             handle.focus(window, cx);
         });

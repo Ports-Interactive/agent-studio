@@ -55,6 +55,11 @@ struct Opened<'a> {
 
 fn open(chats: Vec<Value>, cx: &mut TestAppContext) -> Opened<'_> {
     let status = json!({ "installed": true, "auth": "ready" });
+    let runs = chats.iter().filter(|chat| chat["messages"][1]["status"] == "running");
+    let live = runs.map(|chat| {
+        json!({ "runId": chat["messages"][1]["runId"], "conversationId": chat["id"] })
+    });
+    let live: Vec<Value> = live.collect();
     let workspace = json!({
         "installation": { "id": "win", "computerId": "pc", "name": "Desktop", "platform": "windows" },
         "fleet": {
@@ -73,6 +78,7 @@ fn open(chats: Vec<Value>, cx: &mut TestAppContext) -> Opened<'_> {
             "lastProvider": "claude",
             "recentLocations": [{ "computerId": "pc", "environmentId": "win", "path": STUDIO }],
         },
+        "answers": { "live_runs": live },
         "conversations": chats,
         "accounts": { "statuses": { "c1": status } },
     });

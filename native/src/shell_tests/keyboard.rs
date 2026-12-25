@@ -2,22 +2,13 @@
 //! says to assistive technology what it is and what it is called.
 use super::{chat, chats_of, open, scene};
 use crate::{
-    identity::VERSION,
-    look::{self, appearance},
     model::Place,
     testing::{self, keys, place, settle},
     ui::Measures,
 };
-use gpui_kit::{Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
-use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    panic::{AssertUnwindSafe, catch_unwind},
-    sync::{
-        Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
-};
+use gpui_kit::{TestAppContext, VisualTestContext, px, size};
+use serde_json::json;
+use std::collections::BTreeSet;
 
 /// The saved workflow of the pictures that has every kind of step.
 const WORKFLOW: &str = "workflow:6a097e88-2598-4aca-8643-94cc05aa806a";
@@ -62,101 +53,6 @@ fn walk(cx: &mut VisualTestContext) -> Vec<Option<String>> {
         way.push(Some(format!("{role} {name}{unseen}")));
     }
     panic!("the keyboard never comes back: {way:#?}");
-}
-
-/// The least a window is that a picture shows, unless it says otherwise.
-const LEAST: [f64; 2] = [1200., 720.];
-
-/// A picture of a whole window: what it is over, how that looks, and what was done in it before.
-struct Shot {
-    name: String,
-    app: String,
-    place: Option<String>,
-    size: [f32; 2],
-    look: BTreeMap<String, String>,
-    /// Each names what is done and what with, and may say how far.
-    steps: Vec<([String; 2], f32)>,
-}
-
-/// The one that opens a picture of the samples, which the picture checks alone make.
-const OF_SAMPLES: &str = "whole-image";
-
-/// The pictures of whole windows.
-fn shots() -> Vec<Shot> {
-    let folder = format!("{}/scenes", super::PICTURES);
-    let files = std::fs::read_dir(folder).unwrap();
-    let files = files.map(|file| file.unwrap().path());
-    // Some scenes are written by a script that lies beside them.
-    let files = files.filter(|file| file.extension().is_some_and(|kind| kind == "json"));
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-    let mut shots = Vec::new();
-    for file in files {
-        let scenes = std::fs::read_to_string(file).unwrap();
-        let scenes = scenes.replace("$version", VERSION);
-        let scenes: Value = serde_json::from_str(&scenes).unwrap();
-        for (scene, of) in scenes.as_object().unwrap() {
-            let Some(app) = of["app"].as_str().filter(|_| scene != OF_SAMPLES) else {
-                continue;
-            };
-            let size = [0, 1].map(|axis| {
-                let own = of["window"][axis].as_f64();
-                let shown = of["size"][axis].as_f64().unwrap();
-                own.unwrap_or(shown.max(LEAST[axis])) as f32
-            });
-            let look = of["look"].is_object().then(|| of["look"].to_string());
-            let look = look.map(|look| (appearance::SETTINGS.to_owned(), look));
-            let look = BTreeMap::from_iter(look);
-            for (shot, steps) in of["shots"].as_object().unwrap() {
-                let steps = steps.as_array().unwrap().iter();
-                shots.push(Shot {
-                    name: format!("{scene}.{shot}"),
-                    app: app.to_owned(),
-                    place: of["place"].as_str().map(str::to_owned),
-                    size,
-                    look: look.clone(),
-                    steps: steps
-                        .map(|step| {
-                            let far = step[2].as_f64().unwrap_or_default();
-                            ([0, 1].map(|at| text(&step[at])), far as f32)
-                        })
-                        .collect(),
-                });
-            }
-        }
-    }
-    shots
-}
-
-/// Does what was done before a picture: `what` on what `on` names, `far` where that says.
-fn act([what, on]: [&str; 2], far: f32, cx: &mut VisualTestContext) {
-    let none = Modifiers::default();
-    match what {
-        "click" => testing::click(on, cx),
-        "wheel" => testing::turn(on, far, cx),
-        "menu" | "middle" | "hover" | "press" => {
-            let at = place(on, cx).unwrap_or_else(|| panic!("there is no {on}"));
-            cx.simulate_mouse_move(at.center(), None, none);
-            let button = match what {
-                "menu" => Some(MouseButton::Right),
-                "middle" => Some(MouseButton::Middle),
-                _ => None,
-            };
-            if let Some(button) = button {
-                cx.simulate_mouse_down(at.center(), button, none);
-                cx.simulate_mouse_up(at.center(), button, none);
-            }
-            settle(cx);
-        }
-        "key" => {
-            let key = on.replace("Arrow", "").replace('+', "-");
-            keys(&key.to_lowercase(), cx);
-        }
-        "type" => {
-            cx.simulate_input(on);
-            settle(cx);
-        }
-        _ => {}
-    }
 }
 
 /// Goes through what a window of the pictures shows, in an app of its own.
@@ -267,6 +163,7 @@ fn the_keyboard_goes_through_the_window_as_it_reads(cx: &mut TestAppContext) {
         "ComboBox Model",
         "ComboBox Reasoning",
     ];
+    println!("{way:#?}");
     let mut on = way.iter();
     for next in expected {
         assert!(
@@ -300,61 +197,4 @@ fn every_control_is_used_or_says_that_it_cannot() {
             assert!(off.iter().any(|line| line.starts_with("Button Send")), "{off:#?}");
         }
     }
-}
-
-/// Writes down what a picture's window reads aloud, and where the keyboard goes in it.
-fn read_aloud(shot: &Shot, into: &str) {
-    let mut cx = TestAppContext::single();
-    let (_, cx) = scene(&shot.app, shot.place.as_deref(), &mut cx);
-    let [wide, high] = shot.size;
-    if !shot.look.is_empty() {
-        cx.update(|_, cx| look::init(&shot.look, None, cx));
-    }
-    cx.simulate_resize(size(px(wide), px(high)));
-    settle(cx);
-    for ([what, on], far) in &shot.steps {
-        act([what, on], *far, cx);
-    }
-    let read = testing::told(cx).join("\n");
-    let dead = testing::dead(cx);
-    let tree = super::tree(cx);
-    let way = walk(cx).into_iter();
-    let way: Vec<String> = way.map(|at| at.unwrap_or("(nothing)".into())).collect();
-    let text = format!("The keyboard:\n{}\n\nRead:\n{read}\n", way.join("\n"));
-    let name = &shot.name;
-    std::fs::write(format!("{into}/{name}.txt"), text).unwrap();
-    std::fs::write(format!("{into}/{name}.json"), tree.to_string()).unwrap();
-    assert!(
-        dead.is_empty(),
-        "{name}: these can neither be used nor say so: {dead:#?}"
-    );
-}
-
-#[test]
-#[ignore = "writes down what is read in every window the pictures show, for whoever looks at it"]
-fn every_window_read_aloud() {
-    let into = std::env::var("ALOUD").expect("ALOUD names a folder");
-    let shots = shots();
-    let (next, failed) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
-    let reads = || {
-        while let Some(shot) = shots.get(next.fetch_add(1, Ordering::Relaxed)) {
-            let read = catch_unwind(AssertUnwindSafe(|| read_aloud(shot, &into)));
-            println!(
-                "{}{}",
-                shot.name,
-                if read.is_err() { " failed" } else { "" }
-            );
-            if read.is_err() {
-                failed.lock().unwrap().push(shot.name.clone());
-            }
-        }
-    };
-    std::thread::scope(|scope| {
-        for _ in 0..8 {
-            // As much room as the window's own thread has.
-            let thread = std::thread::Builder::new().stack_size(8 << 20);
-            thread.spawn_scoped(scope, reads).unwrap();
-        }
-    });
-    assert_eq!(failed.into_inner().unwrap(), [""; 0]);
 }

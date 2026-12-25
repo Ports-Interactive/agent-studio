@@ -157,10 +157,10 @@ pub fn shapes(window: &Window) -> Vec<String> {
 fn drawn(cx: &mut VisualTestContext) -> Vec<String> {
     // Some things are known only once a frame laid them out, and come with the one after it.
     const FRAMES: usize = 6;
-    cx.run_until_parked();
+    comes_to_rest(cx);
     for _ in 0..FRAMES {
         cx.update(|window, cx| window.simulate_next_frame(cx));
-        cx.run_until_parked();
+        comes_to_rest(cx);
     }
     cx.update(|window, _| shapes(window))
 }
@@ -239,7 +239,7 @@ pub fn settle(cx: &mut VisualTestContext) {
 pub fn place(name: &str, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
     cx.update(|_, cx| cx.global_mut::<Measures>().0.clear());
     cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
+    comes_to_rest(cx);
     cx.update(|_, cx| cx.global::<Measures>().0.get(name).copied())
 }
 
@@ -333,7 +333,7 @@ pub fn choose_all(cx: &mut VisualTestContext) {
 pub fn reads(cx: &mut VisualTestContext) -> Vec<String> {
     cx.simulate_accessibility_activation();
     cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
+    comes_to_rest(cx);
     told(cx)
 }
 

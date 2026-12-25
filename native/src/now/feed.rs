@@ -102,7 +102,7 @@ impl Feed {
         says: impl Into<SharedString>,
         cx: &mut Context<Self>,
     ) {
-        let at = cx.model().clock.read(cx).now();
+        let at = cx.now();
         let news = News {
             at,
             icon,
@@ -136,7 +136,7 @@ impl Feed {
                     return;
                 }
                 let row = cx.model().workspace.read(cx).row(chat).cloned();
-                let now = cx.model().clock.read(cx).now();
+                let now = cx.now();
                 let limited = row.is_some_and(|row| limits::at_limit(&row, now));
                 let (icon, says) = match status {
                     _ if limited => ("hourglass", "reached its limit"),

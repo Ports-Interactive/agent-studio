@@ -71,7 +71,7 @@ fn a_held_chat_goes_on_from_its_own_card_and_comes_back(cx: &mut TestAppContext)
         queued,
     );
     let (staged, cx) = open(workspace, is("held"), cx);
-    assert!(place("chat:held", cx).is_none(), "it is in History");
+    assert!(archived(&staged, "held"));
     click("held-said/continue", cx);
     let sent = staged.asked("send_message");
     assert_eq!(sent.len(), 1, "{sent:?}");

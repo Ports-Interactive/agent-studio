@@ -97,7 +97,7 @@ impl Board {
         let model = cx.model().clone();
         let workspace = model.workspace.read(cx);
         let settings = workspace.settings();
-        let now = model.clock.read(cx).now();
+        let now = cx.now();
         let nests = look::settings(cx).subchats != "off";
         let changed = self.read(workspace.rows());
         let hidden = workspace.rows().filter(|row| workflows::owns(&row.id, cx));

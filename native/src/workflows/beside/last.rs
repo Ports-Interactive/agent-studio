@@ -416,7 +416,7 @@ pub fn last_time(step: &Step, cx: &mut App) -> Option<El> {
         });
     };
     let (run, own) = (&came.run, came.step());
-    let now = cx.model().clock.read(cx).now();
+    let now = cx.now();
     let mut when = match came.tried {
         true => "Tried just now".to_owned(),
         false => run_time(Some(&run.started_at), now),

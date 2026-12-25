@@ -1,20 +1,6 @@
-//! The scenes, each laid out as the page of its name in ../page/scenes.
-mod bars;
-mod buttons;
-mod choices;
-mod colors;
-mod fields;
-mod history;
-mod icons;
-mod ink;
-mod marks;
-mod overlays;
-mod pickers;
-mod prose;
+//! The whole window over a workspace, as the design's page shows its sample world (../../mock), and what
+//! the checks in a window look at by itself: files, pictures, visuals and web pages.
 mod screens;
-mod scrolling;
-mod text;
-mod usage;
 pub mod viewers;
 pub mod web;
 mod workflows;
@@ -193,43 +179,6 @@ const NOW: format::Millis = 1_797_951_600_000;
 
 pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scene>> {
     let draw: Draw = match name {
-        "buttons" => Box::new(buttons::draw),
-        "text" => Box::new(text::draw),
-        "usage-panel" => {
-            usage::stage(cx);
-            Box::new(usage::panel)
-        }
-        }
-        "choices" => {
-            let state = cx.new(|_| choices::State::new());
-            Box::new(move |window, cx| choices::draw(&state, window, cx))
-        }
-        "fields" => {
-            let state = cx.new(|cx| fields::State::new(window, cx));
-            Box::new(move |window, cx| fields::draw(&state, window, cx))
-        }
-        "pickers" => {
-            let state = cx.new(|_| pickers::State::new());
-            Box::new(move |window, cx| pickers::draw(&state, window, cx))
-        }
-        "marks" => {
-            let state = cx.new(|_| "week".into());
-            Box::new(move |window, cx| marks::draw(&state, window, cx))
-        }
-        "colors" => {
-            let state = cx.new(|_| colors::State::new());
-            Box::new(move |window, cx| colors::draw(&state, window, cx))
-        }
-        "overlays" => {
-            let state = cx.new(|_| overlays::State::default());
-            Box::new(move |window, cx| overlays::draw(&state, window, cx))
-        }
-        "scrolling" => {
-            let state = cx.new(|cx| scrolling::State::new(window, cx));
-            Box::new(move |window, cx| scrolling::draw(&state, window, cx))
-        }
-        "ink" => Box::new(ink::draw),
-        "icons" => Box::new(icons::draw),
         "images" | "files" | "compared" | "media" | "broken" | "reading" | "far" | "photo" => {
             let state = viewers::State::new(name, cx);
             Box::new(move |window, cx| viewers::draw(&state, window, cx))
@@ -241,12 +190,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
         "attached" => {
             let state = viewers::State::new(name, cx);
             Box::new(move |_, cx| viewers::draw_attached(&state, cx))
-        }
-        "bars" => bars::draw(cx),
-        "rewind" | "undo-files" | "undone-files" | "undo-checking" | "undo-failed"
-        => {
-            history::open(name, cx);
-            Box::new(history::draw)
         }
         "swatches" => {
             let state = cx.new(web::Swatches::new);
@@ -270,7 +213,7 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
             cx.set_global(web::Shown(state.clone()));
             Box::new(move |window, cx| web::draw(&state, window, cx))
         }
-        name => prose::open(name, cx)?,
+        _ => return None,
     };
     Some(cx.new(|_| Scene(draw)))
 }
@@ -279,25 +222,7 @@ pub fn none(cx: &mut App) -> Entity<Scene> {
     cx.new(|_| Scene(Box::new(|_, _| div().into_any_element())))
 }
 
-/// What an area opened over the window, which the shell would lay there.
-pub fn over(cx: &App) -> AnyElement {
-    let over = cx.model().nav.read(cx).over();
-    let over: Vec<_> = over.map(|(_, view)| view.clone()).collect();
-    div().size_full().children(over).into_any_element()
-}
-
-/// What a page's scene places with `position: absolute`.
+/// What a scene places with `position: absolute`.
 pub fn at(left: f32, top: f32) -> gpui_kit::Div {
     div().absolute().left(px(left)).top(px(top))
-}
-
-/// What a page's scene places with `position: absolute` and lays out in a row.
-pub fn row(top: f32, gap: f32) -> gpui_kit::Div {
-    div()
-        .absolute()
-        .left(px(24.))
-        .top(px(top))
-        .flex()
-        .items_center()
-        .gap(px(gap))
 }

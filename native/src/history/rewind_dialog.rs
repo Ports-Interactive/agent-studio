@@ -87,7 +87,7 @@ impl Render for RewindDialog {
         let at = messages.iter().position(|message| message.id == self.chosen);
         let count = messages.len() - at.unwrap_or(messages.len());
         let (busy, own) = (self.busy, cx.entity());
-        let now = cx.model().clock.read(cx).now();
+        let now = cx.now();
         let choices = acts::yours(messages).rev().map(|message| {
             let (id, own) = (message.id.clone(), own.clone());
             let on = id == self.chosen;

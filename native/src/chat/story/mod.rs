@@ -451,6 +451,36 @@ pub fn compact(of: &Of, cx: &mut App) -> Option<Leaf> {
     Some(leaf(of.key("compaction"), version, || el("p.aside"), draw))
 }
 
+/// The entries of the reply `of` on the line that hangs from its print, each by its key among the pieces
+/// of its chat, with when it began, in milliseconds.
+pub fn entries(of: &Of, cx: &mut App) -> Vec<(SharedString, u64)> {
+    let Some((work, divided)) = work::worked_out(of, cx).zip(divided(of, cx)) else {
+        return Vec::new();
+    };
+    let (running, count) = (stops::is_open(of, cx), divided.parts.len());
+    let never = cx.own().chat.folds == Folds::Never;
+    let (mut found, mut at) = (Vec::new(), 0);
+    for (index, part) in divided.parts.iter().enumerate() {
+        let live = running && index + 1 == count;
+        let lane = Lane::reading(of, &work, part.key.clone(), live);
+        // What is over is folded unless its reader has it open.
+        if !live && !lane.left("history", cx).unwrap_or(never) {
+            continue;
+        }
+        for stretch in stretch::stretches(&lane, part, cx) {
+            if let Some(head) = &stretch.head {
+                at = head.from;
+                found.push((lane.key(&stretch.key), at));
+            }
+            for item in &stretch.items {
+                at = item.from.unwrap_or(at);
+                found.push((lane.key(&item.key), at));
+            }
+        }
+    }
+    found
+}
+
 /// The entry of the reply `of` that began last before `at`, in milliseconds into it: what folds it opens.
 pub fn moment(of: &Of, at: u64, cx: &mut App) -> Option<SharedString> {
     let work = work::worked_out(of, cx)?;

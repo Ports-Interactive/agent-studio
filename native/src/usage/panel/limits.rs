@@ -88,7 +88,7 @@ fn switch(connection: SharedString, cx: &mut App) {
     let Some(chat) = model.nav.read(cx).chat().cloned() else {
         return;
     };
-    let now = model.clock.read(cx).now();
+    let now = cx.now();
     let row = model.workspace.read(cx).row(&chat).cloned();
     if row.is_some_and(|row| limits::at_limit(&row, now)) {
         crate::composer::continue_after_limit(&chat, cx);

@@ -7,14 +7,12 @@
 use crate::{
     chat::{self, ChatPage},
     frame,
+    kit::{El, el, ib, icon, soft},
     look::HasLook,
     model::{Chat, HasModel, Phase as Opened, Place, Reading},
     motion::entering,
     now, panel, screens, settings, sidebar,
-    ui::{
-        Button, TextStyles as _, bar_room, error_banner, faded, icon, layered, measured, notice,
-        spinner,
-    },
+    ui::{TextStyles as _, bar_room, faded, layered, measured},
     usage, workflows,
 };
 use gpui_kit::{
@@ -195,28 +193,37 @@ impl Shown {
         }
     }
 
-    /// What the window has to say above what it shows.
-    fn banners(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// What the window has to say above what it shows: what is wrong until it no longer is, and what was
+    /// told until that is put away.
+    fn banners(&self, cx: &mut Context<Self>) -> Vec<El> {
+        let line = |says: SharedString, bad: bool| {
+            let mark = icon(if bad { "circle-alert" } else { "info" }, 15.);
+            el("div.told")
+                .class_if(bad, "bad")
+                .role(if bad { "alert" } else { "status" })
+                .says(says.clone())
+                .child(mark)
+                .child(el("span").child(says))
+                .child(el("span.gap"))
+        };
         let model = cx.model().clone();
         let workspace = model.workspace.read(cx);
         let mut banners = Vec::new();
         if let Opened::Failed(error) = workspace.phase() {
-            let again = Button::new("open-again", "Try again").on_click(cx.listener({
-                let workspace = model.workspace.clone();
-                move |_, _, _, cx| workspace.update(cx, |workspace, cx| workspace.open(cx))
-            }));
+            let again = model.workspace.clone();
+            let again = soft("Try again").class("small").key("open-again").press(
+                move |_, _, cx| again.update(cx, |workspace, cx| workspace.open(cx)),
+            );
             let said = format!("Could not load your workspace. {error}");
-            banners.push(error_banner(said, Some(again), cx).into_any_element());
+            banners.push(line(said.into(), true).child(again));
         }
-        if let Some(trouble) = workspace.trouble.clone() {
-            banners.push(error_banner(trouble, None, cx).into_any_element());
-        }
+        banners.extend(workspace.trouble.clone().map(|trouble| line(trouble, true)));
         if let Some(told) = model.nav.read(cx).notice().cloned() {
             let nav = model.nav.clone();
-            let dismiss = Button::icon("dismiss-notice", icon("x", 16.), "Dismiss notification")
-                .side(cx.look().control_sm)
-                .on_click(move |_, _, cx| nav.update(cx, |nav, cx| nav.dismiss(cx)));
-            banners.push(notice(told, Some(dismiss.into_any_element()), cx).into_any_element());
+            let away = ib("x", "Dismiss")
+                .key("dismiss-notice")
+                .press(move |_, _, cx| nav.update(cx, |nav, cx| nav.dismiss(cx)));
+            banners.push(line(told, false).child(away));
         }
         banners
     }
@@ -279,7 +286,7 @@ impl Render for Shown {
                 .flex_1()
                 .items_center()
                 .justify_center()
-                .child(spinner(18., look.text_faint, cx))
+                .child(el("i.light.work"))
                 .into_any_element()
         } else {
             if !stands {

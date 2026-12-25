@@ -30,7 +30,7 @@ pub(in crate::sidebar) fn agent(
 ) -> El {
     let model = cx.model().clone();
     let workspace = model.workspace.read(cx);
-    let now = model.clock.read(cx).now();
+    let now = cx.now();
     let found: Option<(Row, WorkingAgent, SharedString)> = workspace.row(chat).and_then(|row| {
         let board = of.shown.board.borrow();
         let voice = board.compared.voice(row, |id| workspace.row(id), now);

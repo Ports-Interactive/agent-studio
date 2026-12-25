@@ -17,7 +17,7 @@ use super::{
 use crate::{
     client::{Client, Told},
     format::Millis,
-    model::{Clock, Device, Nav, Workspace},
+    model::{Device, HasModel as _, Nav, Workspace},
     sidebar,
 };
 use agent_studio_core::workflows::{
@@ -72,7 +72,6 @@ pub struct Parts {
     pub workspace: Entity<Workspace>,
     pub nav: Entity<Nav>,
     pub device: Entity<Device>,
-    pub clock: Entity<Clock>,
 }
 
 pub struct Flows {
@@ -80,7 +79,6 @@ pub struct Flows {
     workspace: Entity<Workspace>,
     nav: Entity<Nav>,
     device: Entity<Device>,
-    clock: Entity<Clock>,
     state: State,
     /// Why the store cannot be read, or what the app says is wrong with it.
     error: SharedString,
@@ -160,7 +158,6 @@ impl Flows {
                 workspace: parts.workspace,
                 nav: parts.nav,
                 device: parts.device,
-                clock: parts.clock,
                 state: State::default(),
                 error: SharedString::default(),
                 summaries: BTreeMap::new(),
@@ -283,7 +280,7 @@ impl Flows {
         if listing.store != self.state.mode {
             return;
         }
-        let now = self.clock.read(cx).now();
+        let now = cx.now();
         self.ahead = listing.now - now;
         let first = !std::mem::replace(&mut self.listed, true);
         let changed = first
@@ -405,7 +402,7 @@ impl Flows {
 
     /// The time on the store's clock.
     pub fn now(&self, cx: &App) -> Millis {
-        self.clock.read(cx).now() + self.ahead
+        cx.now() + self.ahead
     }
 
     pub fn error(&self) -> &SharedString {

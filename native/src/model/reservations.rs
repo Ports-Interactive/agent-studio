@@ -4,7 +4,7 @@
 //! each other. The app says each time it changes (`studio-pc`), so nothing asks over and over, and
 //! nothing of it is kept.
 use super::{
-    clock::Clock,
+    HasModel as _,
     read::{each, json, maybe},
 };
 use crate::{client::Client, format::Millis};
@@ -354,7 +354,6 @@ impl Snapshot {
 }
 
 pub struct Reservations {
-    clock: Entity<Clock>,
     /// As the app told it last.
     told: Rc<Snapshot>,
     /// What shows of it: a build that only just began does not yet.
@@ -365,7 +364,7 @@ pub struct Reservations {
 }
 
 impl Reservations {
-    pub fn new(client: &Client, clock: &Entity<Clock>, cx: &mut App) -> Entity<Self> {
+    pub fn new(client: &Client, cx: &mut App) -> Entity<Self> {
         cx.new(|cx: &mut Context<Self>| {
             cx.subscribe(client.events(), |this, _, told, cx| {
                 if &*told.event == "studio-pc"
@@ -385,7 +384,6 @@ impl Reservations {
             })
             .detach();
             Self {
-                clock: clock.clone(),
                 told: Rc::default(),
                 shown: Rc::default(),
                 named: HashSet::new(),
@@ -414,7 +412,7 @@ impl Reservations {
     }
 
     fn show(&mut self, cx: &mut Context<Self>) {
-        let now = self.clock.read(cx).now();
+        let now = cx.now();
         let young = self.told.works.iter().map(Work::shows_at);
         let next = young.filter(|at| *at > now).min();
         self.held_back = next.map(|at| {

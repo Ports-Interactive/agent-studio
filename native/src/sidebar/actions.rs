@@ -164,7 +164,7 @@ fn put_away(id: &SharedString, cx: &mut App) -> Option<Moved> {
             open: open.clone(),
         }
     };
-    let now = format::iso(model.clock.read(cx).now());
+    let now = format::iso(cx.now());
     acts_on(&moved, cx);
     model.workspace.update(cx, |workspace, cx| {
         for chat in &moved {
@@ -195,7 +195,7 @@ fn put_away(id: &SharedString, cx: &mut App) -> Option<Moved> {
 /// Brings a chat of History back to Active, with those its agent started.
 pub fn bring_back(id: &SharedString, cx: &mut App) {
     let model = cx.model().clone();
-    let now = format::iso(model.clock.read(cx).now());
+    let now = format::iso(cx.now());
     let back: Vec<SharedString> = with_theirs(id, cx);
     acts_on(&back, cx);
     model.workspace.update(cx, |workspace, cx| {
@@ -371,7 +371,7 @@ pub fn snooze(id: &SharedString, cx: &mut App) -> bool {
     // One snoozed where it is, in History, is put away as much as one moved there.
     hold(id, cx);
     acts_on(std::slice::from_ref(id), cx);
-    let now = cx.model().clock.read(cx).now();
+    let now = cx.now();
     change_snoozes(id, |raw, last| snoozes::put(raw, id, now, last), cx);
     let own = id.clone();
     let undo = move |_: &mut Window, cx: &mut App| {
@@ -402,7 +402,7 @@ pub fn pin(id: &SharedString, cx: &mut App) {
     acts_on(std::slice::from_ref(id), cx);
     let on = !pinned(id, cx);
     let model = cx.model().clone();
-    let now = model.clock.read(cx).now();
+    let now = cx.now();
     model.workspace.update(cx, |workspace, cx| {
         workspace.change_settings(
             |raw| {
@@ -462,7 +462,7 @@ pub fn go_on(id: &SharedString, cx: &mut App) {
 /// Keeps the chat from going on by itself after the limit that stopped its last reply
 /// (`cancelContinue`).
 pub fn stay(id: &SharedString, cx: &mut App) {
-    let now = format::iso(cx.model().clock.read(cx).now());
+    let now = format::iso(cx.now());
     let off = move |plan: &mut Map<String, Value>| {
         if plan.get("off") != Some(&true.into()) {
             plan.insert("off".into(), true.into());
@@ -491,7 +491,7 @@ pub(super) fn place(
     cx: &mut App,
 ) {
     let model = cx.model().clone();
-    let now: Millis = model.clock.read(cx).now();
+    let now: Millis = cx.now();
     model.workspace.update(cx, |workspace, cx| {
         workspace.change_settings(
             |raw| {

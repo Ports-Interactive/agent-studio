@@ -31,6 +31,7 @@ use gpui_kit::{
 };
 use std::{
     cell::Cell,
+    collections::HashSet,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
     time::Duration,
@@ -136,7 +137,7 @@ impl MessageList {
             loop {
                 cx.background_executor().timer(DAYS).await;
                 let turned = list.update(cx, |list: &mut Self, cx| {
-                    let today = format::start_of_day(cx.model().clock.read(cx).now());
+                    let today = format::start_of_day(cx.now());
                     if std::mem::replace(&mut list.today, today) != today {
                         cx.notify();
                     }
@@ -166,7 +167,7 @@ impl MessageList {
             handle,
             lies,
             begins,
-            today: format::start_of_day(cx.model().clock.read(cx).now()),
+            today: format::start_of_day(cx.now()),
             look: cx.look(),
             slow: false,
             finder: None,
@@ -206,6 +207,14 @@ impl MessageList {
     pub fn is_empty(&self, cx: &App) -> bool {
         let chat = self.chat.read(cx);
         chat.reading == Reading::Whole && chat.messages.is_empty()
+    }
+
+    /// The pieces of it that show now, by their keys.
+    pub fn keys_on_screen(&self) -> HashSet<SharedString> {
+        self.handle.with(|column| {
+            let shown = column.shown().iter();
+            shown.map(|(at, _)| column.piece(*at).key.clone()).collect()
+        })
     }
 
     /// Its reader is at its end, or it follows that.

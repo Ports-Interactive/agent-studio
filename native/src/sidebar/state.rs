@@ -159,7 +159,7 @@ impl Lists {
 
     /// As `board`, for what is drawn: it is looked at anew only once something it is of changed.
     pub fn drawn(&mut self, cx: &mut Context<Self>) -> Rc<RefCell<Board>> {
-        let today = format::start_of_day(cx.model().clock.read(cx).now());
+        let today = format::start_of_day(cx.now());
         let looks = (today, look::settings(cx).subchats != "off");
         if self.looked.replace(looks) != Some(looks) {
             self.board.borrow_mut().look(&self.search, cx);

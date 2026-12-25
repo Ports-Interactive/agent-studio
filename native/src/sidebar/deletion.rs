@@ -240,17 +240,17 @@ fn split(
 /// said its worktree holds.
 fn delete(id: &SharedString, seen: Option<Held>, cx: &mut App) -> Task<Result<(), String>> {
     let all = with_theirs(id, cx);
-    let (runs, started) = split(id, all, cx);
+    let (runs, started) = split(id, all.clone(), cx);
     let id = id.clone();
     cx.spawn(async move |cx| {
         // The chats agents started for it go first, then the other runs of its comparison.
-        remove_each(&started, cx).await?;
+        remove_each(&started, &all, cx).await?;
         for run in runs.iter().filter(|run| **run != id) {
             stop(run, cx).await?;
-            remove(run, None, cx).await?;
+            remove(run, None, &all, cx).await?;
         }
         stop(&id, cx).await?;
-        remove(&id, seen, cx).await?;
+        remove(&id, seen, &all, cx).await?;
         // No agent's process of a run holds its worktree any more.
         cx.update(|cx| comparisons::deleted(&id, cx));
         Ok(())
@@ -267,7 +267,7 @@ pub fn delete_chats(chats: &[SharedString], cx: &mut App) {
         }
     }
     cx.spawn(async move |cx| {
-        if let Err(error) = remove_each(&all, cx).await {
+        if let Err(error) = remove_each(&all, &all, cx).await {
             let nav = cx.update(|cx| cx.model().nav.clone());
             let told = format!("Could not delete the conversations: {error}");
             nav.update(cx, |nav, cx| nav.tell(told, cx));
@@ -278,11 +278,15 @@ pub fn delete_chats(chats: &[SharedString], cx: &mut App) {
 
 /// Removes chats that go along with something else, one after another: a reply that cannot be stopped,
 /// as on a computer that is off, keeps none of them, and a worktree that holds work of its own stays,
-/// as nobody was asked about it.
-async fn remove_each(chats: &[SharedString], cx: &mut AsyncApp) -> Result<(), String> {
+/// as nobody was asked about it. `gone` go along with them.
+async fn remove_each(
+    chats: &[SharedString],
+    gone: &[SharedString],
+    cx: &mut AsyncApp,
+) -> Result<(), String> {
     for chat in chats {
         let _ = stop(chat, cx).await;
-        remove(chat, None, cx).await?;
+        remove(chat, None, gone, cx).await?;
     }
     Ok(())
 }
@@ -310,8 +314,14 @@ async fn stop(id: &SharedString, cx: &mut AsyncApp) -> Result<(), String> {
 }
 
 /// Lets go of everything the chat held, and of the chat once that is saved. One whose deletion could
-/// not be saved stays, with its worktree and what is kept of it.
-async fn remove(id: &SharedString, seen: Option<Held>, cx: &mut AsyncApp) -> Result<(), String> {
+/// not be saved stays, with its worktree and what is kept of it. The window never goes on to one of
+/// `gone`, which are deleted with it.
+async fn remove(
+    id: &SharedString,
+    seen: Option<Held>,
+    gone: &[SharedString],
+    cx: &mut AsyncApp,
+) -> Result<(), String> {
     let asked = cx.update(|cx| {
         let Model {
             client, workspace, ..
@@ -332,7 +342,7 @@ async fn remove(id: &SharedString, seen: Option<Held>, cx: &mut AsyncApp) -> Res
     let (deleted, next) = cx.update(|cx| {
         worktrees::deleting(id, seen, cx);
         acts_on(std::slice::from_ref(id), cx);
-        let next = next_after(id, std::slice::from_ref(id), cx);
+        let next = next_after(id, gone, cx);
         let workspace = cx.model().workspace.read(cx);
         let gone = id.clone();
         let forgets = move |raw: &mut serde_json::Map<String, Value>| forget(raw, &gone);

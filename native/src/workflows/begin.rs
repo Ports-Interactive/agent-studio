@@ -131,7 +131,7 @@ pub fn bind(scratch: &Scratch, text: &str, cx: &mut App) -> Result<Binding, Stri
         }
         None => {
             let id = new_id();
-            let now = format::iso(cx.model().clock.read(cx).now());
+            let now = format::iso(cx.now());
             let mut definition = new_definition(&name_from(text), user(cx), &now);
             definition.assistant = Some(assistant);
             let of = id.clone();
@@ -273,7 +273,7 @@ fn assist(chat: &SharedString, name: &str, cx: &mut App) -> Made {
         .unwrap_or_default();
     let mut names = [name.trim(), &*title].into_iter();
     let name = names.find(|name| !name.is_empty()).unwrap_or("New workflow");
-    let now = format::iso(cx.model().clock.read(cx).now());
+    let now = format::iso(cx.now());
     let mut definition = new_definition(name, user(cx), &now);
     definition.assistant = Some(Assistant {
         conversation_id: chat.to_string(),

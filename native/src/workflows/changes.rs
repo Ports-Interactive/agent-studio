@@ -308,7 +308,7 @@ impl Flows {
                     kind: Some("manual".into()),
                     ..engine::Firing::default()
                 });
-                let now = cx.model().clock.read(cx).now();
+                let now = cx.now();
                 let made = || new_id().to_string();
                 let run = static_run(&source, &start.inputs, driver, user(cx), firing, now, made);
                 flows.create_run(id.clone(), run, cx)
@@ -339,7 +339,7 @@ impl Flows {
             kind: Some(super::flows::TRY.into()),
             ..engine::Firing::default()
         };
-        let now = cx.model().clock.read(cx).now();
+        let now = cx.now();
         let made = || new_id().to_string();
         let run =
             static_run(&source, &start.inputs, driver, user(cx), Some(firing), now, made);
@@ -396,7 +396,7 @@ impl Flows {
         chat: Option<OrchestratorChat>,
         cx: &mut Context<Self>,
     ) -> Task<Result<(), String>> {
-        let now = cx.model().clock.read(cx).now();
+        let now = cx.now();
         let run = match chat {
             Some(chat) => mission.run_in(chat, now),
             None => mission.run(now),

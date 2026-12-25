@@ -1,7 +1,7 @@
 //! What was written and not sent (tests/drafts.spec.ts): it waits in its chat, through a restart of
 //! the app and what other devices do.
 use super::*;
-use crate::composer;
+use crate::{composer, sidebar};
 
 fn two() -> Value {
     workspace(vec![
@@ -189,7 +189,10 @@ fn deletes(stand: &mut Stand, id: &str, here: bool) {
     if here {
         stand.cx.update(|_, cx| {
             let workspace = cx.model().workspace.clone();
-            workspace.update(cx, |workspace, cx| workspace.remove_chats(&[id], cx));
+            let gone = [id];
+            workspace.update(cx, |workspace, cx| workspace.remove_chats(&gone, cx));
+            // Whoever deletes a chat says what shows after it.
+            sidebar::leaves(&gone[0], &gone, cx);
         });
     } else {
         stand.app.answers("adopt_chats", move |asked| {
@@ -237,7 +240,7 @@ fn what_is_written_in_a_chat_its_user_deletes_goes(cx: &mut TestAppContext) {
     let mut stand = open(two(), at(ONE), cx);
     stand.fill("Half a thought");
     deletes(&mut stand, ONE, true);
-    assert_eq!(stand.place(), Place::NewChat);
+    assert_eq!(stand.place(), at(TWO), "the next chat takes its place");
     assert_eq!(stand.text(), "");
     assert_eq!(stand.saved(), Vec::<String>::new());
 }

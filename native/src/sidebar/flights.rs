@@ -119,7 +119,7 @@ impl Flights {
     /// Sends off the messages this window has not shown yet.
     fn launch(&mut self, cx: &mut Context<Self>) {
         let messages = reservations::messages(cx);
-        let now = cx.model().clock.read(cx).now();
+        let now = cx.now();
         let fresh = self.stage.borrow_mut().travels.take(&messages, now);
         if fresh.is_empty() {
             return;

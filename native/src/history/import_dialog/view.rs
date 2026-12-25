@@ -134,7 +134,7 @@ impl ImportDialog {
                 "In History".into()
             }
             Some(_) => "Started here".into(),
-            None => when(chat, cx.model().clock.read(cx).now()),
+            None => when(chat, cx.now()),
         };
         let by_box = toggles.clone();
         let input = el("input")

@@ -275,7 +275,7 @@ impl Page {
                 draft_cards(Some(choice_of(&choice, &Live(cx))), place)
             }
             false => {
-                let now = format::iso(cx.model().clock.read(cx).now());
+                let now = format::iso(cx.now());
                 let definition = new_definition(NAME, user(cx), &now);
                 definition_cards(&definition, &[], &HashSet::new(), &Live(cx))
             }

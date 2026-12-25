@@ -110,7 +110,7 @@ pub fn now(goes: bool, cx: &mut App) -> Millis {
     let clock = cx.model().clock.clone();
     match goes {
         true => Clock::read(&clock, cx),
-        false => clock.read(cx).now(),
+        false => cx.now(),
     }
 }
 

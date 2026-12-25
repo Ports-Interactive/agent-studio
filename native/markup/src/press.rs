@@ -3,10 +3,10 @@
 use crate::touch::Touch;
 use gpui_kit::{
     AnyView, App, Bounds, ClickEvent, ElementId, FocusHandle, Global, InteractiveElement,
-    Interactivity, Pixels, SharedString, StatefulInteractiveElement, Window,
+    Interactivity, Pixels, SharedString, StatefulInteractiveElement, Window, WindowId,
     accesskit::{Role, Toggled},
 };
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
 /// A press of an element.
 pub struct Press<'a> {
@@ -131,16 +131,17 @@ pub(crate) fn hear(own: &mut Interactivity, touch: &Touch, path: u64, pressed: P
     });
 }
 
-/// The element that last came into view by itself, until it lets the keyboard go.
+/// The element of each window that last came into view by itself, until it lets the keyboard go.
 #[derive(Default)]
-struct Came(Option<FocusHandle>);
+struct Came(HashMap<WindowId, FocusHandle>);
 
 impl Global for Came {}
 
 /// `focus` takes the keyboard next without coming into view for it: its reader has the pointer on what
 /// shows, which stays under it.
-pub fn stays_out_of_view(focus: &FocusHandle, cx: &mut App) {
-    cx.set_global(Came(Some(focus.clone())));
+pub fn stays_out_of_view(focus: &FocusHandle, window: &Window, cx: &mut App) {
+    let came = cx.default_global::<Came>();
+    came.0.insert(window.window_handle().window_id(), focus.clone());
 }
 
 /// What takes the keyboard out of sight comes into view, once, as in a browser.
@@ -150,17 +151,18 @@ pub(crate) fn comes_into_view(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let came = cx.default_global::<Came>().0.as_ref() == Some(focus);
+    let id = window.window_handle().window_id();
+    let came = cx.default_global::<Came>().0.get(&id) == Some(focus);
     if !focus.is_focused(window) {
         if came {
-            cx.set_global(Came(None));
+            cx.default_global::<Came>().0.remove(&id);
         }
         return;
     }
     if came || !(window.last_input_was_keyboard() || window.is_a11y_active()) {
         return;
     }
-    cx.set_global(Came(Some(focus.clone())));
+    cx.default_global::<Came>().0.insert(id, focus.clone());
     let seen = window.sight();
     if seen.contains(&bounds.origin) && seen.contains(&bounds.bottom_right()) {
         return;

@@ -512,11 +512,8 @@ fn a_comparison_is_deleted_whole(cx: &mut TestAppContext) {
     click("menu/Delete", cx);
     click("delete-confirm", cx);
     assert_eq!(rows(cx), ["c"]);
-    assert_eq!(
-        shown(cx),
-        None,
-        "the run that was read gave way to a new chat"
-    );
+    let next = Some("c".into());
+    assert_eq!(shown(cx), next, "the run that was read gave way to the next chat");
     assert!(staged.chat("b").is_none());
     assert_eq!(staged.settings()["comparisons"], json!([]));
     assert_eq!(staged.asked("remove_comparison_worktrees").len(), 1);
@@ -542,7 +539,7 @@ fn chats_that_go_along_with_a_workflow_leave_what_nobody_saw(cx: &mut TestAppCon
     cx.update(|_, cx| super::super::delete_chats(&["worker".into()], cx));
     settle(cx);
     assert_eq!(rows(cx), ["other"]);
-    assert_eq!(shown(cx), None);
+    assert_eq!(shown(cx), Some("other".into()));
     // Its worktree goes only where it holds nothing.
     let asked = staged.asked("manage_repository");
     let mut requests = asked.iter().map(|asked| &asked["request"]);

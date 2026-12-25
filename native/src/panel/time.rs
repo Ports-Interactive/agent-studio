@@ -20,7 +20,7 @@ use crate::{
 };
 use gpui_kit::{
     App, Bounds, ClipboardItem, Entity, InteractiveElement as _, MouseMoveEvent, Pixels,
-    SharedString, StatefulInteractiveElement as _, Window,
+    SharedString, StatefulInteractiveElement as _, Window, px,
 };
 use std::{cell::Cell, collections::HashSet, rc::Rc};
 
@@ -168,8 +168,8 @@ pub fn tile(of: &Of, cx: &mut App) -> Vec<Child> {
     ]
 }
 
-/// A reply's time in order: what each stretch went to, and where the steps of its plan began. In
-/// milliseconds.
+/// A reply's time in order: what each stretch went to, as its computer recorded that and from there on as
+/// its calls tell, and where the steps of its plan began. In milliseconds.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Line {
     pub parts: Vec<(Family, f64, f64)>,
@@ -187,6 +187,17 @@ impl Line {
             took: took.unwrap_or(0.).max(1.),
             ..Self::default()
         };
+        let took = line.took;
+        let mut add = |family: Family, from: f64, to: f64| {
+            let to = to.min(took);
+            if to <= from {
+                return;
+            }
+            match line.parts.last_mut() {
+                Some((last, _, end)) if *last == family && from <= *end + 1. => *end = to,
+                _ => line.parts.push((family, from, to)),
+            }
+        };
         let spent = message.time_spent.as_ref();
         let mut at = 0.;
         if let Some(timeline) = spent.and_then(|spent| spent.timeline.as_ref()) {
@@ -194,20 +205,32 @@ impl Line {
                 let kind = timeline.kinds.get(run[0] as usize);
                 let family = kind.map_or(Family::Unknown, |kind| Kind::of(kind).family());
                 let to = at + run[1] as f64;
-                match line.parts.last_mut() {
-                    Some(last) if last.0 == family => last.2 = to,
-                    _ => line.parts.push((family, at, to)),
-                }
+                add(family, at, to);
                 at = to;
             }
         }
-        if at + 1. < line.took {
-            let family = match message.is_running() {
-                true if runs_a_call(message) => Family::Work,
-                true => Family::Model,
-                false => Family::Unknown,
+        if at < took {
+            let calls = message.tools().filter(|tool| tool.parent_id.is_none());
+            let mut calls: Vec<(f64, f64)> = calls
+                .filter_map(|tool| {
+                    let from = tool.start_ms? as f64;
+                    let runs = tool.status == ActivityStatus::Running && message.is_running();
+                    let to = if runs { took } else { from + tool.elapsed_ms? as f64 };
+                    (to > at).then_some((from.max(at), to))
+                })
+                .collect();
+            // Of one that ended without a word of its time nobody knows.
+            let between = match spent.is_none() && calls.is_empty() && !message.is_running() {
+                true => Family::Unknown,
+                false => Family::Model,
             };
-            line.parts.push((family, at, line.took));
+            calls.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (from, to) in calls {
+                add(between, at, from);
+                add(Family::Work, from.max(at), to);
+                at = at.max(to);
+            }
+            add(between, at, took);
         }
         let steps = spent
             .and_then(|spent| spent.steps.as_ref())
@@ -227,86 +250,127 @@ const SCALES: [f64; 15] = [
 type Goes = Rc<dyn Fn(f64, &mut Window, &mut App)>;
 type Said = Rc<dyn Fn(f64) -> String>;
 
-/// A reply's time as a bar, `scale` milliseconds long or as long as the next round time. `goes` leads to
-/// a moment of it that is pressed, and `said` tells what it did then.
-#[allow(clippy::too_many_arguments, reason = "each says one thing of the bar")]
-pub fn bar(
-    id: impl Into<SharedString>,
-    line: &Line,
+/// A reply's time as a bar.
+pub struct Bar<'a> {
+    id: SharedString,
+    line: &'a Line,
     scale: Option<f64>,
     tall: bool,
-    said: impl Fn(f64) -> String + 'static,
-    goes: Option<Goes>,
-    window: &mut Window,
-    cx: &mut App,
-) -> El {
-    let took = line.took;
-    let next = SCALES
-        .iter()
-        .map(|own| own * 1000.)
-        .find(|own| *own >= took * 1.04);
-    let all = scale.or(next).unwrap_or(took).max(1.);
-    let id: SharedString = id.into();
-    let over = window.use_keyed_state(id.clone(), cx, |_, _| None::<f64>);
-    let lies: Rc<Cell<Bounds<Pixels>>> = Rc::default();
-    let at = {
-        let lies = lies.clone();
-        move |x: Pixels| {
-            let own = lies.get();
-            let share = (x - own.left()) / own.size.width.max(gpui_kit::px(1.));
-            (f64::from(share) * all).clamp(0., took)
-        }
-    };
-    let parts = line.parts.iter().map(|(family, from, to)| {
-        let (left, wide) = (from / all * 100., (to.min(took) - from) / all * 100.);
-        let style = format!("left:{left}%;width:{}%", wide.max(0.15));
-        el("i").class(class(*family)).style(style)
-    });
-    let steps = line
-        .steps
-        .iter()
-        .map(|at| el("u").style(format!("left:{}%", at / all * 100.)));
-    let said: Said = Rc::new(said);
-    let tip = (*over.read(cx)).map(|at| {
-        el("span.tb-tip")
-            .class_if(at > all * 0.6, "left")
-            .style(format!("left:{}%", at / all * 100.))
-            .child(el("b").child(time(at / 1000.)))
-            .child(format!(" {}", said(at)))
-    });
-    let own = lies.clone();
-    let (moves, leaves) = (over.clone(), over);
-    let place = at.clone();
-    let whole = el("div.tb")
-        .key(id)
-        .class_if(tall, "tb-tall")
-        .lies(move |bounds, _, _| own.set(bounds))
-        .on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
-            let to = Some(place(event.position.x));
-            moves.update(cx, |over, cx| {
-                if *over != to {
-                    *over = to;
-                    cx.notify();
-                }
-            });
-        })
-        .on_hover(move |on, _, cx| {
-            if !on {
-                leaves.update(cx, |over, cx| {
-                    *over = None;
-                    cx.notify();
-                });
-            }
-        })
-        .child(el("span.tb-line").children(parts))
-        .children(steps)
-        .children(tip);
-    match goes {
-        Some(goes) => whole
+    view: Option<[f64; 2]>,
+    leads: Option<(Said, Goes)>,
+}
+
+/// The time `line` as a bar, as long as the next round time.
+pub fn bar(id: impl Into<SharedString>, line: &Line) -> Bar<'_> {
+    Bar {
+        id: id.into(),
+        line,
+        scale: None,
+        tall: false,
+        view: None,
+        leads: None,
+    }
+}
+
+/// How long a bar is that holds so many milliseconds: it grows in steps, so that what stands on it does
+/// not move with every second.
+pub fn scale_of(took: f64) -> f64 {
+    let mut scales = SCALES.iter().map(|own| own * 1000.);
+    scales.find(|own| *own >= took * 1.04).unwrap_or(took.max(1.))
+}
+
+impl Bar<'_> {
+    /// So many milliseconds long.
+    pub fn scale(mut self, scale: f64) -> Self {
+        self.scale = Some(scale);
+        self
+    }
+
+    pub fn tall(mut self) -> Self {
+        self.tall = true;
+        self
+    }
+
+    /// The part of the reply that is on screen, from and to so many milliseconds into it.
+    pub fn view(mut self, view: Option<[f64; 2]>) -> Self {
+        self.view = view;
+        self
+    }
+
+    /// A press leads to that moment of the reply, and the pointer is told what it did then.
+    pub fn leads(
+        mut self,
+        said: impl Fn(f64) -> String + 'static,
+        goes: impl Fn(f64, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.leads = Some((Rc::new(said), Rc::new(goes)));
+        self
+    }
+
+    pub fn draw(self, window: &mut Window, cx: &mut App) -> El {
+        let took = self.line.took;
+        let all = self.scale.unwrap_or_else(|| scale_of(took)).max(1.);
+        let share = move |ms: f64| ms / all * 100.;
+        let parts = self.line.parts.iter().map(|(family, from, to)| {
+            let wide = share(to.min(took) - from).max(0.15);
+            let style = format!("left:{}%;width:{wide}%", share(*from));
+            el("i").class(class(*family)).style(style)
+        });
+        let steps = self.line.steps.iter();
+        let steps = steps.map(|at| el("u").style(format!("left:{}%", share(*at))));
+        let view = self.view.map(|[from, to]| {
+            let wide = share(to - from).max(0.8);
+            el("b.tb-view").style(format!("left:{}%;width:{wide}%", share(from)))
+        });
+        let whole = el("div.tb").class_if(self.tall, "tb-tall");
+        let line = el("span.tb-line").children(parts);
+        let Some((said, goes)) = self.leads else {
+            return whole.key(self.id).child(line).children(steps).children(view);
+        };
+        let over = window.use_keyed_state(self.id.clone(), cx, |_, _| None::<f64>);
+        let tip = (*over.read(cx)).map(|at| {
+            let at = at.min(took);
+            el("span.tb-tip")
+                .class_if(at > all * 0.6, "left")
+                .style(format!("left:{}%", share(at)))
+                .child(el("b").child(time(at / 1000.)))
+                .child(format!(" {}", said(at)))
+        });
+        let lies: Rc<Cell<Bounds<Pixels>>> = Rc::default();
+        let own = lies.clone();
+        let (moves, leaves) = (over.clone(), over);
+        whole
+            .key(self.id)
             .role("button")
             .says("Go to a moment of this reply")
-            .press(move |press, window, cx| goes(at(press.event.position().x), window, cx)),
-        None => whole,
+            .lies(move |bounds, _, _| own.set(bounds))
+            .on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
+                let own = lies.get();
+                let along = (event.position.x - own.left()) / own.size.width.max(px(1.));
+                let to = Some((f64::from(along) * all).clamp(0., took));
+                moves.update(cx, |over, cx| {
+                    if *over != to {
+                        *over = to;
+                        cx.notify();
+                    }
+                });
+            })
+            .on_hover(move |on, _, cx| {
+                if !on {
+                    leaves.update(cx, |over, cx| {
+                        *over = None;
+                        cx.notify();
+                    });
+                }
+            })
+            .press(move |press, window, cx| {
+                let at = f64::from(press.along().unwrap_or(1.)) * all;
+                goes(at.min(took), window, cx);
+            })
+            .child(line)
+            .children(steps)
+            .children(view)
+            .children(tip)
     }
 }
 
@@ -709,11 +773,11 @@ fn reply(
     };
     let mut all: Vec<Child> = Vec::new();
     let key = format!("time/line/{id}");
-    let goes: Goes = {
-        let message = of.message(id);
-        Rc::new(move |at, _, cx| crate::chat::go_to_moment(&message, at as u64, cx))
+    let own = of.message(id);
+    let goes = move |at: f64, _: &mut Window, cx: &mut App| {
+        crate::chat::go_to_moment(&own, at as u64, cx);
     };
-    all.push(bar(key, &line, Some(took), true, said, Some(goes), window, cx).into());
+    all.push(bar(key, &line).scale(took).tall().leads(said, goes).draw(window, cx).into());
     let steps = marks.iter().enumerate().filter_map(|(at, step)| {
         let to = marks.get(at + 1).map_or(took, |next| next.at as f64);
         let title = step.title.clone()?;
@@ -814,4 +878,55 @@ fn reply(
         }
     }
     all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_bar_grows_in_steps() {
+        assert_eq!(scale_of(0.), 60_000.);
+        assert_eq!(scale_of(59_000.), 90_000.);
+        assert_eq!(scale_of(20_000_000.), 20_000_000.);
+    }
+
+    #[test]
+    fn its_calls_tell_what_was_not_recorded_yet() {
+        let call = |id: &str, from: u64, took: Option<u64>| {
+            json!({ "type": "activity", "text": "", "tool": { "id": id, "name": "Bash",
+                "category": "tool", "status": if took.is_some() { "complete" } else { "running" },
+                "startMs": from, "elapsedMs": took } })
+        };
+        let reply: Message = serde_json::from_value(json!({
+            "id": "r", "role": "assistant", "status": "running", "createdAt": "2026-12-22T15:00:00.000Z",
+            "blocks": [call("a", 1_000, Some(2_000)), call("b", 6_000, Some(1_000)), call("c", 9_000, None)],
+            "timeSpent": { "version": 1, "revision": 1, "runId": "r", "spent": {},
+                "timeline": { "kinds": ["waiting", "commands"], "runs": [0, 1_000, 1, 2_000, 0, 1_000] } },
+        }))
+        .unwrap();
+        let began = format::parse(&reply.created_at).unwrap();
+        assert_eq!(
+            Line::of(&reply, began + 10_000).parts,
+            [
+                (Family::Model, 0., 1_000.),
+                (Family::Work, 1_000., 3_000.),
+                (Family::Model, 3_000., 6_000.),
+                (Family::Work, 6_000., 7_000.),
+                (Family::Model, 7_000., 9_000.),
+                (Family::Work, 9_000., 10_000.),
+            ]
+        );
+    }
+
+    #[test]
+    fn nobody_knows_where_the_time_of_an_old_reply_went() {
+        let reply: Message = serde_json::from_value(json!({
+            "id": "r", "role": "assistant", "status": "complete", "blocks": [],
+            "createdAt": "2026-12-22T15:00:00.000Z", "durationMs": 5_000,
+        }))
+        .unwrap();
+        assert_eq!(Line::of(&reply, 0).parts, [(Family::Unknown, 0., 5_000.)]);
+    }
 }

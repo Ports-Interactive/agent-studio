@@ -115,7 +115,7 @@ pub struct Frame {
 }
 
 /// How high lines of code are for their size.
-const LEADING: f32 = 1.65;
+const LEADING: f32 = 1.6;
 /// How many columns a tab goes on to a multiple of.
 const TAB: usize = 8;
 
@@ -124,9 +124,9 @@ impl Frame {
         let size = sheet.code_size * sheet.scale;
         let (line, own) = (line(LEADING, size), reach(&sheet.code, size));
         Self {
-            border: sheet.border(1.),
-            above: sheet.px(14.),
-            beside: sheet.px(16.),
+            border: Unit::whole(0),
+            above: sheet.px(11.),
+            beside: sheet.px(14.),
             line,
             baseline: room(line, own).0,
         }

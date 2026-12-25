@@ -263,7 +263,7 @@ pub fn draw(of: &Of, pull: &Rc<Pull>, window: &mut Window, cx: &mut App) -> Vec<
     let busy = Pulls::of(cx).read(cx).is_busy(&pull.url);
     let now = match checks.going {
         true => cx.clock(),
-        false => cx.model().clock.read(cx).now(),
+        false => cx.now(),
     };
     let title = el("h3")
         .child(pull.title.clone())

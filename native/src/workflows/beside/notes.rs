@@ -119,7 +119,7 @@ fn form(side: &Entity<Side>, run: &SharedString, editing: &Editing) -> El {
 }
 
 fn card(side: &Entity<Side>, run: &SharedString, note: &Note, cx: &App) -> El {
-    let now = cx.model().clock.read(cx).now();
+    let now = cx.now();
     let name = if note.title.is_empty() { "Note" } else { &note.title };
     let author = match note.author {
         Author::User => "You",

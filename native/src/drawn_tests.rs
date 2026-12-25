@@ -364,13 +364,7 @@ fn a_window_at_rest_draws_nothing_but_the_time(cx: &mut TestAppContext) {
     frames(cx);
     let counts = counts();
     let names: BTreeSet<String> = counts.keys().cloned().collect();
-    let tells = [
-        "messages",
-        "row",
-        "sidebar/list",
-        "sidebar/line",
-        "sidebar/top",
-    ];
+    let tells = ["messages", "panel", "row", "sidebar/list", "sidebar/line"];
     assert_eq!(names, are(&tells));
     assert!(counts["shell"] <= 2, "{counts:?}");
 }

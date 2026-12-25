@@ -430,7 +430,7 @@ impl List {
             }
         };
         let model = cx.model().clone();
-        let now = model.clock.read(cx).now();
+        let now = cx.now();
         let watch = watch(cx).read(cx);
         let workspace = model.workspace.read(cx);
         let lists = known.read(cx);

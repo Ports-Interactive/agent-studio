@@ -439,7 +439,7 @@ impl Editor {
     /// The workflow as it is saved: by the user, now, and with a computer that watches its triggers.
     fn body(&self, cx: &App) -> Option<Arc<Definition>> {
         let mut body = (**self.draft.as_ref()?).clone();
-        body.updated_at = format::iso(cx.model().clock.read(cx).now());
+        body.updated_at = format::iso(cx.now());
         body.updated_by = Actor::User {
             environment_id: None,
         };
@@ -873,7 +873,7 @@ impl Editor {
         if self.draft.is_none() || on != self.is_paused() {
             return;
         }
-        let now = format::iso(cx.model().clock.read(cx).now());
+        let now = format::iso(cx.now());
         self.edit(
             |definition| {
                 definition.automatic = (!on).then_some(false);

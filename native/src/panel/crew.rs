@@ -435,7 +435,7 @@ pub fn list(
 ) -> Vec<Child> {
     let (on, past): (Vec<Entry>, Vec<Entry>) = all.into_iter().partition(|one| one.on);
     let now = match on.is_empty() {
-        true => cx.model().clock.read(cx).now(),
+        true => cx.now(),
         false => cx.clock(),
     };
     let mut shown: Vec<Child> = Vec::new();

@@ -383,7 +383,7 @@ fn work_left(running: &[SharedString], cx: &App) -> Waiting {
     let model = cx.model();
     let workspace = model.workspace.read(cx);
     let accounts = model.accounts.read(cx);
-    let now = model.clock.read(cx).now();
+    let now = cx.now();
     let mut chats: HashSet<SharedString> = running.iter().cloned().collect();
     // Messages held after a stopped or failed reply wait for their user, and hold nothing.
     let queued: HashSet<&SharedString> = workspace

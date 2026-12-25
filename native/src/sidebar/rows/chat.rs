@@ -58,7 +58,7 @@ pub(in crate::sidebar) fn chat(
         return el("div.row");
     };
     let own = cx.own();
-    let now = model.clock.read(cx).now();
+    let now = cx.now();
     let (compared, voice, mail) = {
         let board = of.shown.board.borrow();
         let workspace = model.workspace.read(cx);

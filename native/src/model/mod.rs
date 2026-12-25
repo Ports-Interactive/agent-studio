@@ -146,12 +146,11 @@ impl Model {
             workspace: workspace.clone(),
             nav: nav.clone(),
             device: device.clone(),
-            clock: clock.clone(),
         };
         Self {
             frame: Frame::new(&nav, &device, cx),
             flows: Flows::new(flows, cx),
-            background: Background::new(&client, &workspace, &accounts, &clock, cx),
+            background: Background::new(&client, &workspace, &accounts, cx),
             rounds: Rounds::new(looked_after, cx),
             sources: Sources::new(&client, &workspace, &next, &nav, &replies, cx),
             replies,
@@ -162,7 +161,7 @@ impl Model {
             clis,
             sign_ins,
             nav,
-            reservations: Reservations::new(&client, &clock, cx),
+            reservations: Reservations::new(&client, cx),
             resources: Resources::new(&client, cx),
             device,
             clock,
@@ -176,6 +175,8 @@ pub trait HasModel {
     fn model(&self) -> &Model;
     /// The time now, for what is being drawn: it is drawn again each second while it is on screen.
     fn clock(&mut self) -> Millis;
+    /// The time now, for what is worked out rather than drawn: whoever asks is not drawn again for it.
+    fn now(&self) -> Millis;
 }
 
 impl HasModel for App {
@@ -186,5 +187,9 @@ impl HasModel for App {
     fn clock(&mut self) -> Millis {
         let clock = self.model().clock.clone();
         Clock::read(&clock, self)
+    }
+
+    fn now(&self) -> Millis {
+        clock::now(self)
     }
 }

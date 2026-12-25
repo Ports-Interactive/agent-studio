@@ -240,7 +240,7 @@ fn line(of: &Of, own: &Listed) -> El {
 }
 
 pub fn draw(of: &Of, _: &mut Window, cx: &mut App) -> Vec<Child> {
-    let now = cx.model().clock.read(cx).now();
+    let now = cx.now();
     let mut all: Vec<Child> = Vec::new();
     let pulls = Pulls::of(cx);
     let own = pulls.read(cx).of_chat(&of.id).to_vec();

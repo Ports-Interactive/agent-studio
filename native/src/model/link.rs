@@ -198,7 +198,7 @@ impl Link {
                 self.error = None;
                 self.left = outcome.left;
                 self.notice = Some(outcome.notice).filter(|notice| !notice.is_empty());
-                self.synced_at = Some(cx.model().clock.read(cx).now());
+                self.synced_at = Some(cx.now());
                 self.probe = outcome.probe.or(self.probe.take());
             }
             Err(error) => self.error = Some(error.into()),

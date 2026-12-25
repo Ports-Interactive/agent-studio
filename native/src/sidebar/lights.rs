@@ -80,7 +80,7 @@ pub fn of(id: &SharedString, cx: &mut App) -> Light {
     let Some(row) = workspace.row(id).cloned() else {
         return quiet;
     };
-    let now = model.clock.read(cx).now();
+    let now = cx.now();
     let board = board.borrow();
     let runs: Vec<SharedString> = match board.compared.of(id) {
         Some(comparison) => {

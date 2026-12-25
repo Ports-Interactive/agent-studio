@@ -315,7 +315,7 @@ fn says(about: &About, connection: Option<&SharedString>, cx: &mut App) -> El {
         false => about.took,
     };
     let ended = about.began.zip(about.took).filter(|_| !about.live);
-    let now = cx.model().clock.read(cx).now();
+    let now = cx.now();
     let word = match about.outcome {
         _ if about.live => None,
         Outcome::Complete => None,

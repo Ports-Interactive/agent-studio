@@ -64,7 +64,7 @@ fn why(listed: &workflows::Listed, run: Option<&workflows::Listed>, cx: &App) ->
     let Some(last) = own.max_by_key(|run| run.began) else {
         return "Never ran".into();
     };
-    let now = cx.model().clock.read(cx).now();
+    let now = cx.now();
     let Some(at) = last.ended.or(last.began) else {
         return "Ran".into();
     };

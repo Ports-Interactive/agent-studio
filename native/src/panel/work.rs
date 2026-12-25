@@ -266,7 +266,7 @@ pub fn draw(of: &Of, window: &mut Window, cx: &mut App) -> Vec<Child> {
     let tiles = all.len();
     let pulls: Vec<Rc<super::Pull>> = Pulls::of(cx).read(cx).of_chat(&of.id).to_vec();
     if !pulls.is_empty() {
-        let now = cx.model().clock.read(cx).now();
+        let now = cx.now();
         let minis = pulls.iter().take(PULLS).map(|own| pull::mini(of, own, now));
         all.push(
             el("div.pr-minis")

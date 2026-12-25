@@ -77,7 +77,9 @@ fn says(card: &Card, long: Option<&String>) -> String {
         Status::Idle => card.issue.as_ref(),
         status => status.text(),
     };
-    let head = [&*card.title, status, &*card.count, long.map_or("", |long| long)];
+    // `1/3` reads as 1 of 3.
+    let count = card.count.replace('/', " of ");
+    let head = [&*card.title, status, &*count, long.map_or("", |long| long)];
     let does = card.says.iter().map(|part| part.draw().words(true));
     let ways = card.ways.iter().filter(|_| card.ways.len() > 1).map(|way| way.name.to_string());
     let head = head.into_iter().map(String::from);

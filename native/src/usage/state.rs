@@ -470,7 +470,7 @@ impl Usage {
             estimator: self.estimator.take().unwrap_or_default(),
             estimates,
             costs,
-            now: self.model.clock.read(cx).now(),
+            now: cx.now(),
         })
     }
 

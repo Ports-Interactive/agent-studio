@@ -221,7 +221,7 @@ impl Now {
 
     fn news(&mut self, _: &mut Window, cx: &mut Context<Self>) -> El {
         let news = feed(cx).read(cx).news().to_vec();
-        let now = cx.model().clock.read(cx).now();
+        let now = cx.now();
         let lines = news.into_iter().take(NEWS).enumerate().map(|(at, own)| {
             let name = match &own.of {
                 Of::Chat(id) => {

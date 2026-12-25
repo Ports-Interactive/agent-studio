@@ -208,7 +208,7 @@ impl Now {
     }
 
     fn waits(row: &Row, light: &Light, cx: &mut App) -> Vec<El> {
-        let now = cx.model().clock.read(cx).now();
+        let now = cx.now();
         let until = limits::limited_until(row).filter(|until| *until > now);
         // What it waits for in a few words, all of it on hover.
         let does = match until {
@@ -316,7 +316,7 @@ impl Now {
     pub(super) fn flow(run: &workflows::Listed, cx: &App) -> El {
         let own = run.id.clone();
         let glyph = if run.dynamic { "target" } else { "workflow" };
-        let now = cx.model().clock.read(cx).now();
+        let now = cx.now();
         let began = run
             .began
             .map(|at| format!("Workflow, started {}", usage::at(at, now)));

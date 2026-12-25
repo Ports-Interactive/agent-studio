@@ -135,7 +135,9 @@ fn the_key_for_a_new_chat_is_heard_everywhere_but_under_a_dialog(cx: &mut TestAp
     };
     assert_eq!(goes(is("first"), None, cx), Place::NewChat);
     assert_eq!(goes(is("first"), Some("message"), cx), Place::NewChat);
-    assert_eq!(goes(is("first"), Some("search"), cx), Place::NewChat);
+    // The search is what the keyboard is in while it shows.
+    assert_eq!(goes(is("first"), Some("search"), cx), is("first"));
+    keys("escape", cx);
     for page in [Place::Settings, Place::Now, Place::Usage] {
         assert_eq!(goes(page, None, cx), Place::NewChat);
     }

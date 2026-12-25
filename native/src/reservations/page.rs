@@ -402,7 +402,7 @@ impl Kept {
 
     /// Reads the history this computer kept.
     pub fn load(&mut self, cx: &mut Context<Self>) {
-        self.read_at = cx.model().clock.read(cx).now();
+        self.read_at = cx.now();
         let client = cx.model().client.clone();
         let lines = client.call::<Vec<Box<RawValue>>>("pc_history", json!({}));
         cx.spawn(async move |this, cx| {

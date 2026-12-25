@@ -86,11 +86,10 @@ impl Watch {
             accounts,
             background,
             nav,
-            clock,
             ..
         } = cx.model().clone();
         // A picture's or a test's clock stands elsewhere than this app's start.
-        let started = started.min(clock.read(cx).now());
+        let started = started.min(cx.now());
         cx.observe(&workspace, |watch, _, cx| watch.look_soon(cx))
             .detach();
         cx.observe(&accounts, |watch, _, cx| watch.look_soon(cx))
@@ -201,7 +200,7 @@ impl Watch {
         if !workspace.is_ready() {
             return;
         }
-        let now = model.clock.read(cx).now();
+        let now = cx.now();
         let find = |id: &str| workspace.row(id);
         let compared = Compared::new(&workspace.settings().comparisons);
         let monitored = kept_at_work(cx);
@@ -381,7 +380,7 @@ impl Watch {
     /// that lets go of a chat, or a day that begins, which History's headings are named from.
     fn wake_next(&mut self, again: Option<Millis>, cx: &mut Context<Self>) {
         let model = cx.model().clone();
-        let now = model.clock.read(cx).now();
+        let now = cx.now();
         let workspace = model.workspace.read(cx);
         let ends = workspace.rows().flat_map(|row| {
             let held = limits::held_until(row).filter(|_| row.archived);

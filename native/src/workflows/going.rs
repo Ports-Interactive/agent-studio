@@ -319,7 +319,7 @@ pub fn choose_kind(dynamic: bool, cx: &mut App) {
 /// if nothing is written in it.
 pub fn start_preset(preset: Preset, cx: &mut App) -> Task<()> {
     let id = new_id();
-    let now = format::iso(cx.model().clock.read(cx).now());
+    let now = format::iso(cx.now());
     let definition = preset.definition(user(cx), &now, &local_zone());
     let saved = flows(cx).update(cx, |flows, cx| flows.save_new(&id, definition, cx));
     cx.spawn(async move |cx: &mut AsyncApp| {

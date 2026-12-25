@@ -36,8 +36,9 @@ pub fn page_head(
     cx: &App,
 ) -> El {
     let mark: Option<Child> = glyph.map(|name| icon(name, 15.).into());
+    let name = name.into();
     let title = el("div.title")
         .children(mark)
-        .child(el("b.named").role("heading").child(name.into()));
+        .child(el("b.named").role("heading").says(name.clone()).child(name));
     head_of(vec![title], acts, true, window, cx)
 }

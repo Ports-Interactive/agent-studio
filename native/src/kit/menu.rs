@@ -403,7 +403,8 @@ impl Menu {
         };
         let to = match key.key.as_str() {
             "escape" => {
-                close_menu(window, cx);
+                // Once this is no longer its own turn: it is read as it goes.
+                window.defer(cx, close_menu);
                 return cx.stop_propagation();
             }
             _ if count == 0 => None,
@@ -467,7 +468,6 @@ impl Render for Menu {
             .key("menu")
             .role("menu")
             .says(self.now.label.clone())
-            .track_focus(&self.focus)
             .occlude()
             .on_key_down(cx.listener(move |menu, event: &KeyDownEvent, window, cx| {
                 menu.key(&names, event, window, cx);
@@ -479,7 +479,8 @@ impl Render for Menu {
             Some(wide) => own.style(format!("width:{}px", wide.as_f32())),
             None => own,
         };
-        let own = super::scrolled("menu-scroll", own, window, cx);
+        // Its own place for the keyboard, rather than that of what scrolls it, tells what is in it.
+        let own = super::scrolled("menu-scroll", own, window, cx).track_focus(&self.focus);
         el("div")
             .key("menu-place")
             .style("position:absolute;inset:0")

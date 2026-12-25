@@ -39,6 +39,9 @@ pub async fn run(
     if is_asked("pages") {
         pages_work(say, scale, cx).await?;
     }
+    if is_asked("made") {
+        crate::made::a_page_follows_the_look(say, scale, cx).await?;
+    }
     if is_asked("chat") {
         a_chat_scrolls(say, scale, cx).await?;
     }
@@ -63,7 +66,7 @@ async fn the_frame_follows_the_look(
 ) -> Result<()> {
     let stage = Stage::open("colors", [400., 300.], scale, cx).await?;
     let system = cx.update(|cx| {
-        look::prefer(Preference::System, cx);
+        look::set("mode", Preference::System.text(), cx);
         cx.window_appearance() == WindowAppearance::Dark
     });
     for (preference, dark) in [
@@ -72,7 +75,7 @@ async fn the_frame_follows_the_look(
         (Preference::System, system),
         (Preference::Light, false),
     ] {
-        cx.update(|cx| look::prefer(preference, cx));
+        cx.update(|cx| look::set("mode", preference.text(), cx));
         stage.rest(400, cx).await;
         let is_dark = stage.is_framed_dark()?;
         ensure!(
@@ -87,7 +90,7 @@ async fn the_frame_follows_the_look(
     say("ok - the frame of a window follows the look, and the system under System");
     another.close(cx).await;
     stage.close(cx).await;
-    cx.update(|cx| look::prefer(Preference::Dark, cx));
+    cx.update(|cx| look::set("mode", Preference::Dark.text(), cx));
     Ok(())
 }
 

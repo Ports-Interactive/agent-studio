@@ -1,5 +1,43 @@
 # Verification — 2026-09-08
 
+## Short builds run on while a measurement waits for a long job, on 2.0 — 2026-12-25
+
+The user: "does it still talk to other chats about build slots, computer reservations, etc at any moment? For the reservations is there any chance of the chats having to wait 20min+ still, when?" It had happened that morning: a chat reserved at 09:53 while another's test run of 30 minutes had just begun, and nineteen chats were held from 09:57 to 10:32. Offered to let the others' short builds and tests run on until such a job ends, the user: "Yes". On 2.0 alone, as with the two entries on reservations below.
+
+- Change ([RESERVATIONS.md](RESERVATIONS.md), Until the window opens): while work begun before a measurement holds the others keeps its window closed, they start whatever usually ends within five minutes, and nothing but light commands once that work has ended.
+  - How long each kind of build and test run takes is kept as it ends, in `reservations/times.json`.
+  - A build in line takes its slot meanwhile, and gives it back when the older work ends first.
+  - An agent refused while the long job paused hears from `pc_wait` as soon as what it wanted may start again.
+  - What came and went beside the older work is in no list of what kept a window closed, and takes no share of the blame for others' waiting. The history counts it (`meanwhile`).
+- Replayed before a line was written, and again with the finished code's own reading of every command, over the 101 measurements that had held Claude chats before their window since 25 November. Each of the 476 agents goes on with the commands it really ran afterwards, at their real length:
+
+  | | Agents waited | Waits of 20 minutes or more | On that morning |
+  | --- | --- | --- | --- |
+  | 2.0.1, installed | 129 hours | 148 | 18 hours |
+  | 2.0 since the entries below | 105 hours | 115 | 8 hours |
+  | With this change | 80 hours | 74 | 5 hours |
+
+  The windows open 1.5 minutes later on average, 12 at most, which is counted in. The gain is gone once the long job takes 1.7 times as long for what runs beside it. The replay cannot tell when a long job only waited, and takes it to work until it ended.
+- What that corrected: builds alone would have spared four hours, since an agent soon wants a command it gave more than two minutes, and those waited as well. 95% of them end within five minutes, so they run on too.
+- What still waits for twenty minutes: an agent whose own work is long or runs in the background, and everybody while a long measurement itself runs.
+- Real agents, on the final code, beside another chat's long job and a third that waits to measure:
+  - Claude Code 2.1.358 (Haiku) ran a build, and a command it gave 30 minutes, at once. Its command in the background was refused, and it quoted the refusal, which said what waits and what still runs.
+  - Codex 0.180.0 ran its build and heard nothing of the measurement.
+  - Both builds' times were kept with their kind, and the window opened as the long job ended.
+- An agent that had not seen the code read it for faults three times, after each round of fixes.
+  - First, nine faults. The worst could have kept a window closed for good: whether work is idle is told of a chat, not of its commands, so a chat's idle server woke with each build the chat was let in, counted as the older work, and let in the next one.
+  - Then seven, most of them in how that was mended: older work counted until its first pause, which held everybody for the rest of a long job that had waited for something once, and never came for a server that a chat kept busy. It counts now while it works by itself, told by the readings made while its chat ran nothing newer. What a sub-agent ran had vanished from the count once a message took over its reply, before this change as well.
+  - Then five, all smaller: a chat that replied again during the hold woke its old server as older work for some seconds; `cargo run`, which may start a game, was trusted at once; and two texts of `pc_wait` were wrong for a moment.
+- Each part of the rule was undone in turn, 117 in all, and a test noticed each, some of them only once tests were written for it.
+- Checks on the final code, on Windows 11, beside other chats' builds:
+  - `src-tauri`: `cargo fmt --check`, Clippy with warnings denied on all three crates, and the core's 1,383 tests, also built as the window has it. One had failed: a scheduled workflow's test ran it twice where a minute turned meanwhile, which happens once in twelve times. It is mended.
+  - `native`: `cargo fmt --check`, Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`, and 1,613 tests.
+  - The page: 1,773 unit tests, three of which ran out of time beside other work and passed alone, and the 13 browser tests that show reservations and live activity, in Edge and WebKit.
+  - In real windows on a desktop nobody sees: `native-window-smoke`, and `native-reply-smoke`, where a real Claude runs a command through the gate, each whole the first time.
+- Known and left: what a sub-agent sends to the background after a message took over its reply is followed by nobody, so a window can open beside it, as before; an older job no longer counts once its own chat has run something newer beside it for five minutes on end.
+- Not exercised: a chat inside WSL, but by tests with made-up readings; a day of several chats with it, which only the next beta brings.
+- Mine to choose, and not confirmed by the user: the five minutes; that commands other than builds and tests run on as well; that an engine's tests wait until they were timed five times, and games and editors always; that a chat that handed over what it held starts nothing more.
+
 ## A server its agent forgot holds nobody up for good on 2.0 — 2026-12-25
 
 The user: "the chat "Unexepcted Images Appearing Before Chat Ends" stuck all other chats due to a background work (from what I understood), can you investigate that as well?" and, of the three fixes offered, "Yes": the first on both branches (the entry below), the other two on 2.0 alone, as with what the entry after it tells.

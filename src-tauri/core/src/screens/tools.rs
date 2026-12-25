@@ -63,7 +63,7 @@ group: the user files screens in groups, which can hold groups of their own, in 
 
 const LIST_DESCRIPTION: &str = "List the screens this computer keeps: id, title, description, the folder their actions run in, their actions and MCP tools with the account that calls those first, how many of their jobs run, the group the Screens list files each in (names from the top) and whether this conversation can update the screen, with the groups a screen saved here can go in. Call it before reading or updating a screen.";
 
-const READ_DESCRIPTION: &str = "Read one saved screen whole: its title, description, group, html, actions, MCP tools with the account that calls them first, the values it saved with studio.save and its jobs, to change it and save it again with save_screen and the same id.";
+const READ_DESCRIPTION: &str = "Read one saved screen whole: its title, description, icon, group, html, actions, MCP tools with the account that calls them first, the values it saved with studio.save and its jobs, to change it and save it again with save_screen and the same id.";
 
 const SERVERS_DESCRIPTION: &str = "List the MCP servers an account has in a place of this computer, each with its state and tools (Codex reports each tool's description and input schema, Claude Code its name), as a screen's studio.mcp reaches them. where is 'windows', 'wsl' or a WSL distribution's name; omit it for where this conversation runs. account names the account to ask, by the name Connections gives it; otherwise the account a screen would call first answers. The result names that account and the others there.";
 
@@ -77,6 +77,7 @@ pub fn tools() -> Vec<Value> {
                 "id":{"type":"string","description":"The id of the screen to replace, from save_screen or list_screens. Omit it to create a screen."},
                 "title":{"type":"string","minLength":1},
                 "description":{"type":"string","description":"One line the Screens list shows."},
+                "icon":{"type":"string","description":"The Lucide icon the Screens list shows it by, such as flag, play or calendar-days. Omit it to leave a saved screen the one it has."},
                 "html":{"type":"string","minLength":1,"description":"The complete page, with inline CSS and JavaScript."},
                 "actions":{"type":"array","items":{
                     "type":"object","properties":{
@@ -435,6 +436,7 @@ async fn read(context: &Context, args: &Value) -> Result<String, String> {
         "id": screen.id,
         "title": screen.title,
         "description": screen.description,
+        "icon": screen.icon,
         "revision": screen.revision,
         "folder": screen.site.folder,
         "group": group,
@@ -862,6 +864,7 @@ mod tests {
             revision: 2,
             title: "PRs".into(),
             description: String::new(),
+            icon: None,
             html: "<p>x</p>".into(),
             actions: vec![],
             mcp_tools: vec![],

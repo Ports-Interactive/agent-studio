@@ -196,6 +196,8 @@ export const screenSummarySchema = z.object({
   revision: z.number().int().positive(),
   title: z.string(),
   description: z.string(),
+  // The Lucide icon lists show it by; hosts before icons, and screens without one, report none.
+  icon: z.string().optional(),
   environmentId: z.string().uuid(),
   project: z.string(),
   folder: z.string(),

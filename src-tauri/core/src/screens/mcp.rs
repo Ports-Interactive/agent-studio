@@ -1552,6 +1552,7 @@ mod tests {
             revision: 1,
             title: "Issues".into(),
             description: String::new(),
+            icon: None,
             html: "<p></p>".into(),
             actions: vec![],
             mcp_tools: vec![],

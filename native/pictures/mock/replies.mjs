@@ -78,6 +78,9 @@ export function replyOf(entry, chat, at, running, { id, iso, now, settings, root
       chapters.push({ at: from, title: part.title });
       if (part.to !== undefined && !entry.parts.slice(index).some((own) => own !== part && own.k === 'chapter')) chapters.push({ at: Math.round(part.to * 1000) });
     }
+    // The calls that asked, started a chat or published a page, where their cards stand.
+    const by = { ask: ['AskUserQuestion', part.done], approve: ['ExitPlanMode', part.done], chat: ['mcp__agent_studio__chat_start', true] }[part.k];
+    if (by) blocks.push({ type: 'activity', text: by[0], tool: { id: `claude:${part.id}`, revision: 1, category: 'tool', name: by[0], status: by[1] ? 'complete' : 'running', facts: [], sources: [], agents: [] } });
     if (part.k !== 'work') return;
     for (const call of part.calls) {
       if (call.t === 'think') blocks.push({ type: 'reasoning', id: call.id, revision: 1, text: call.text ?? '' });
@@ -87,7 +90,13 @@ export function replyOf(entry, chat, at, running, { id, iso, now, settings, root
       }
     }
   });
-  const questions = entry.parts.filter((part) => part.k === 'ask').map((part) => ({
+  const plan = (part) => ({
+    id: part.id, revision: 1, status: part.done ? 'answered' : 'pending',
+    planApproval: { action: 'exit', text: [`# ${part.title}`, ...part.steps.map((step, at) => `${at + 1}. ${step}`)].join('\n') },
+    questions: [{ id: 'approval', header: 'Plan mode', question: 'Approve this plan and allow implementation?', multiSelect: false, options: [{ label: 'Approve', description: '' }, { label: 'Decline', description: '' }] }],
+    ...(part.done ? { response: { requestId: part.id, skipped: false, answers: [{ id: 'approval', values: [part.done === 'ok' ? 'Approve' : 'Decline'] }] } } : {}),
+  });
+  const questions = entry.parts.filter((part) => part.k === 'ask' || part.k === 'approve').map((part) => part.k === 'approve' ? plan(part) : ({
     id: part.id,
     revision: 1, status: part.done ? 'answered' : 'pending',
     questions: part.list.map((q) => ({ id: q.ask, header: q.ask.slice(0, 12), question: q.ask, multiSelect: !!q.several, options: q.options.map(([label, description]) => ({ label, description: description ?? '' })) })),

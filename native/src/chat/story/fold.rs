@@ -1,7 +1,7 @@
 //! What of a running reply's work is folded, and how fast more of it comes: what is done folds once it
 //! has gone out of sight, so that nothing one reads moves by it, and what is new comes every few seconds
 //! at most, so that it can be read.
-use super::{items::Stretch, stretch::stretches};
+use super::{items::Stretch, stops::is_open, stretch::stretches};
 use crate::{
     chat::{Of, changed, parts::divided},
     look::{
@@ -47,8 +47,7 @@ pub fn folded(lane: &Lane, key: &SharedString, count: usize, cx: &App) -> usize 
     if let Some(open) = lane.left(&name(key), cx) {
         return if open { 0 } else { count };
     }
-    let runs = lane.message(cx).is_some_and(|message| message.is_running());
-    if !runs || cx.own().chat.folds != Folds::Steps {
+    if !is_open(&lane.of, cx) || cx.own().chat.folds != Folds::Steps {
         return 0;
     }
     let work = lane.work.borrow();
@@ -63,8 +62,7 @@ pub fn fold_done(of: &Of, cx: &mut App) {
     let Some(divided) = divided(of, cx) else {
         return;
     };
-    let runs = of.read(cx).is_some_and(|message| message.is_running());
-    if !runs {
+    if !is_open(of, cx) {
         return;
     }
     for part in &divided.parts {

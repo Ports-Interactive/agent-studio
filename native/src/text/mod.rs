@@ -89,6 +89,7 @@ enum Tone {
     Answer,
     Comment,
     Reasoning,
+    Card,
 }
 
 /// `source`, Markdown, as a reply's answer shows it (`.prose`). It takes the width it is given.
@@ -129,6 +130,12 @@ impl Markdown {
     /// As a reply's reasoning, smaller and quieter yet (`.reasoning-text`).
     pub fn reasoning(mut self) -> Self {
         self.tone = Tone::Reasoning;
+        self
+    }
+
+    /// As the words of a card, in the interface's letters, whose headings are as large as they are.
+    pub fn card(mut self) -> Self {
+        self.tone = Tone::Card;
         self
     }
 
@@ -177,7 +184,7 @@ impl Tone {
     fn color(self, look: &Tokens) -> Hsla {
         match self {
             Self::Answer => look.text_prose,
-            Self::Comment => look.text_secondary,
+            Self::Comment | Self::Card => look.text_secondary,
             Self::Reasoning => look.text_muted,
         }
     }
@@ -185,7 +192,8 @@ impl Tone {
     fn size(self, look: &Tokens) -> Pixels {
         match self {
             Self::Reasoning => look.chat_px(13.),
-            _ => look.chat_size,
+            Self::Card => look.text_base,
+            Self::Answer | Self::Comment => look.chat_size,
         }
     }
 }
@@ -244,7 +252,10 @@ impl RenderOnce for Markdown {
             notes: Told(cx.new(|_| layout::Notes::new())),
             reads: None,
         });
-        let sheet = Sheet::new(&look, self.tone.size(&look));
+        let sheet = match self.tone {
+            Tone::Card => Sheet::of_card(&look),
+            tone => Sheet::new(&look, tone.size(&look)),
+        };
         let (above, below) = match &self.block {
             Some(block) => {
                 let own = &block.parts[block.number];

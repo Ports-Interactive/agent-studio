@@ -147,7 +147,7 @@ const browser = await chromium.launch({ channel: 'msedge' });
 try {
   const page = await browser.newPage();
   await page.goto(`${served.address}test.html`);
-  await page.waitForTimeout(500);
+  await page.waitForFunction("typeof drawn !== 'undefined' && typeof startOver !== 'undefined' && document.querySelector('.as')");
   const world = await page.evaluate(`(() => { S.pace = 0; startOver(true); return { ...(${read})(), EXTRAS: (${extras})() }; })()`);
   await writeFile(out, `${JSON.stringify(workspace(world), null, 1)}\n`);
   console.log(`${world.CHATS.length} chats, ${world.SESSIONS.length} sessions in ${out}`);

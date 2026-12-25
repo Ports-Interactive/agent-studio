@@ -15,7 +15,6 @@ mod overlays;
 mod panels;
 mod pickers;
 mod prose;
-mod questions;
 mod reservations;
 mod resources;
 mod screens;
@@ -192,18 +191,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
         "workflows-canvas" => {
             let canvases = workflows::canvases(window, cx);
             Box::new(move |_, cx| workflows::draw(&canvases, cx))
-        }
-        "questions" => {
-            questions::open(cx);
-            Box::new(questions::draw_questions)
-        }
-        "plans" => {
-            questions::open_plans(cx);
-            Box::new(questions::draw_plans)
-        }
-        "requests" => {
-            questions::open_requests(cx);
-            Box::new(questions::draw_requests)
         }
         "artifact" | "visual-large" | "claude-page" | "subagent" => {
             cx.set_global(Ready(panels::is_shown));

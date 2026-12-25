@@ -57,7 +57,7 @@ pub fn reply(of: &Of, at: usize, cx: &mut App) -> Option<Around> {
     let work = work::worked_out(of, cx)?;
     let divided = divided(of, cx)?;
     let message = of.read(cx)?;
-    let running = message.is_running();
+    let open = stops::is_open(of, cx);
     let tiled = own.chat.marks == Marks::Tile;
     let reads = own.chat.work == Shows::Read;
     let id = of.message.clone();
@@ -83,7 +83,7 @@ pub fn reply(of: &Of, at: usize, cx: &mut App) -> Option<Around> {
     let mut story = around(move || if reads { el("div.story") } else { el("div") });
     let mut shown = answer::Shown::beside(&divided.places);
     let works = divided.parts.iter().any(|part| part.works) && own.chat.work != Shows::Line;
-    let mut cards = Cards::of(of, works, cx);
+    let mut cards = Cards::of(of, open, works, cx);
     story.extend(switched(of, at, cx));
     story.extend(who(of, cx));
     story.extend(mismatch(of, cx));
@@ -93,8 +93,8 @@ pub fn reply(of: &Of, at: usize, cx: &mut App) -> Option<Around> {
         if part.steer.is_some() {
             story.extend(people::steered(of, part, cx));
         }
-        let lane = Lane::reading(of, &work, part.key.clone(), running && last);
-        if running && last {
+        let lane = Lane::reading(of, &work, part.key.clone(), open && last);
+        if open && last {
             let cards = std::mem::take(&mut cards);
             trail(of, part, &lane, &divided.answer, &mut shown, cards, &mut story, cx);
         } else {
@@ -112,7 +112,9 @@ pub fn reply(of: &Of, at: usize, cx: &mut App) -> Option<Around> {
             story.push(outs);
         }
     }
-    story.extend(after::after(of, cx));
+    if !open {
+        story.extend(after::after(of, cx));
+    }
     Some(article.child(story))
 }
 
@@ -239,6 +241,8 @@ fn trail(
     }
     own_trail.extend(prose(said, false));
     own_trail.extend(cards.rest());
+    let stopped = stops::stopped(of, cx);
+    own_trail.extend(stopped.map(|own| entry::placed(own, false)));
     own_trail.extend(head);
     story.push(own_trail);
 }
@@ -389,7 +393,7 @@ pub fn compact(of: &Of, cx: &mut App) -> Option<Leaf> {
 pub fn moment(of: &Of, at: u64, cx: &mut App) -> Option<SharedString> {
     let work = work::worked_out(of, cx)?;
     let divided = divided(of, cx)?;
-    let running = of.read(cx)?.is_running();
+    let running = stops::is_open(of, cx);
     let count = divided.parts.len();
     let mut found: Option<(Rc<Lane>, SharedString, SharedString)> = None;
     for (index, part) in divided.parts.iter().enumerate() {

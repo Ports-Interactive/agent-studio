@@ -159,7 +159,7 @@ pub fn approval(
     let failed = error(&key, &state.error);
     let waits = asker.is_waited_for(request) && sent.is_none();
     let plan = |text: &SharedString| {
-        el("div.prose").put(markdown(format!("{key}/text"), text.clone()))
+        el("div").put(markdown(format!("{key}/text"), text.clone()).card())
     };
     if !waits {
         let answered = request.response.as_ref().and_then(|response| {
@@ -250,7 +250,7 @@ pub fn proposed(of: &Of, plan: &ProposedPlan, running: bool, asks: bool) -> El {
         .class_if(!asks, "is-told")
         .role("region")
         .says("Proposed plan")
-        .child(el("div.prose").put(markdown(format!("{key}/text"), plan.text.clone())))
+        .child(el("div").put(markdown(format!("{key}/text"), plan.text.clone()).card()))
         .children(note.or(short).map(|note| el("small").child(note)))
         .children(acts)
 }

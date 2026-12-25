@@ -62,11 +62,9 @@ pub struct Cards {
 }
 
 impl Cards {
-    /// The cards of the reply `of`, whose work `shows` them where it is over.
-    pub fn of(of: &Of, shows: bool, cx: &mut App) -> Self {
-        let Some(runs) = of.read(cx).map(|message| message.is_running()) else {
-            return Self::default();
-        };
+    /// The cards of the reply `of`, which `runs` or stands as it did then, or whose work `shows` them
+    /// where it is over.
+    pub fn of(of: &Of, runs: bool, shows: bool, cx: &mut App) -> Self {
         let mut cards = Self {
             folds: !runs && shows,
             ..Self::default()

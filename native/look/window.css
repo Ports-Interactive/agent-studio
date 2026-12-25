@@ -16,7 +16,7 @@
 /* ---------- the chat ---------- */
 .as .day { display: flex; justify-content: center; margin: 4px 0 -6px; color: var(--text-faint); font: 400 var(--fs-s) / 1.4 var(--ui); }
 .as .story > .aside { padding: 0 0 6px 32px; } .as .aside.is-warn { color: var(--warning); } .as .aside.is-bad { color: var(--danger); } .as .aside > span { min-width: 0; } .as .asides { display: grid; gap: 4px; }
-.as .thought { min-width: 0; } .as .en > div { min-width: 0; }
+.as .after b.del { color: var(--danger); } .as .thought { min-width: 0; } .as .en > div { min-width: 0; }
 .as .mine-files { padding: 2px 0 7px; } .as .mine > .st-head { min-width: 180px; }
 .as .mail-from { display: block; border-radius: var(--r1); text-align: left; } .as .mail-from:hover b { color: var(--text); }
 .as .naming > div { flex: 1; }
@@ -31,7 +31,7 @@
 .as .steps { display: grid; gap: calc(9px * var(--air)); } .as .reply > div:not(.story) .en { display: block; padding: 0; } .as .reply > div:not(.story) .en::before { display: none; } .as .reply > div:not(.story) .en > .sg, .as .reply > div:not(.story) .en > span:empty { display: none; }
 
 /* What is asked: a plan that was decided keeps its text, and a form names the page it would open. */
-.as .ask.is-told { background: var(--surface-1); box-shadow: inset 0 0 0 1px var(--border); } .as .ask .prose { font: 400 var(--chat-fs) / var(--leading) var(--read); color: var(--text-prose); }
+.as .ask.is-told { background: var(--surface-1); box-shadow: inset 0 0 0 1px var(--border); }
 .as button.aside { border-radius: var(--r1); text-align: left; } .as button.aside:hover { color: var(--text-secondary); }
 .as code.address { padding: 6px 10px; border-radius: var(--r1); background: var(--code-bg); color: var(--text-secondary); overflow-wrap: anywhere; }
 .as .hold > time { color: var(--text-muted); }

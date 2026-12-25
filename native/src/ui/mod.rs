@@ -76,7 +76,7 @@ pub use code::CodeStyles;
 pub use code_lines::{
     Code, CodeLines, Line, Lines, Numbers, Set, code_leading, code_lines, longest, syntax_color,
 };
-pub use color_picker::{ColorPicker, color_picker};
+pub use color_picker::{ColorPicker, color_body, color_picker};
 pub use cover::{Cover, cover};
 pub use cut::{Cut, cut};
 pub use dialog::{

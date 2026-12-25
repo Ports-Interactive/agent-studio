@@ -96,10 +96,15 @@ fn look_at(row: &Row, cx: &mut App) -> Option<Repository> {
 pub fn chip(row: &Row, cx: &mut App) -> Option<El> {
     let repository = look_at(row, cx);
     let now = repository.as_ref().and_then(|own| own.current.clone());
-    let made = row.worktree.as_ref().map(|worktree| worktree.branch.clone());
+    let made = row
+        .worktree
+        .as_ref()
+        .map(|worktree| worktree.branch.clone());
     let apart = made.is_some();
     let branch = now.or(made)?;
-    let main = repository.and_then(|own| own.default).unwrap_or("main".into());
+    let main = repository
+        .and_then(|own| own.default)
+        .unwrap_or("main".into());
     if branch == main && !apart {
         return None;
     }
@@ -123,7 +128,10 @@ fn open(chat: &SharedString, press: &Press, window: &mut Window, cx: &mut App) {
     let first = finds.focus_handle(cx);
     let chat = chat.clone();
     let holds = move |window: &mut Window, cx: &mut App| listed(&chat, &finds, window, cx);
-    menu("branch", press).label("Branch").first(&first).open(holds, window, cx);
+    menu("branch", press)
+        .label("Branch")
+        .first(&first)
+        .open(holds, window, cx);
 }
 
 fn listed(
@@ -151,7 +159,10 @@ fn listed(
                 () if branch.remote.is_some() => "remote",
                 () => "",
             };
-            let entry = item(branch.name.clone()).icon("git-branch").note(note).off(runs);
+            let entry = item(branch.name.clone())
+                .icon("git-branch")
+                .note(note)
+                .off(runs);
             let is_on = on.as_ref() == Some(&branch.name);
             let entry = if is_on { entry.on(true) } else { entry };
             let (chat, folder, to) = (chat.clone(), folder.clone(), branch.name.clone());
@@ -165,32 +176,15 @@ fn listed(
                 .into()
         })
         .collect();
-    let makes = found.is_empty() && !written.is_empty();
-    let new = match makes {
-        true => format!("New branch “{written}”"),
-        false => "New branch".to_owned(),
+    let new = {
+        let (chat, folder) = (chat.clone(), folder.clone());
+        let named = found.is_empty().then_some(written);
+        makes(named, move |named, cx| begin(&chat, &folder, named, cx)).off(runs)
     };
-    let (own, of) = (chat.clone(), folder.clone());
-    let new = item(new).icon("plus").off(runs).press(move |window, cx| {
-        if makes {
-            let made = begin(&own, &of, &written, cx);
-            cx.spawn(async move |cx| {
-                if let Err(why) = made.await {
-                    cx.update(|cx| kit::tell(why, cx));
-                }
-            })
-            .detach();
-            return;
-        }
-        let (own, of) = (own.clone(), of.clone());
-        name("New branch", "Create").ask(
-            move |branch, _, cx| begin(&own, &of, &branch, cx),
-            window,
-            cx,
-        );
-    });
     let list = scrolled("branches", el("div.menu-list").children(found), window, cx);
-    let find = field(finds, "Find a branch").class("menu-find").key("branch-find");
+    let find = field(finds, "Find a branch")
+        .class("menu-find")
+        .key("branch-find");
     let mut all: Vec<Child> = vec![find.into(), list.into(), el("hr").into(), new.into()];
     if let Some(on) = on {
         let copies = item("Copy the name").icon("copy");
@@ -199,9 +193,45 @@ fn listed(
     if row.worktree.is_none() && !runs {
         let chat = chat.clone();
         let moves = item("Move to a worktree").icon("folder-git-2");
-        all.push(moves.press(move |_, cx| move_apart(&chat, &folder, cx)).into());
+        all.push(
+            moves
+                .press(move |_, cx| move_apart(&chat, &folder, cx))
+                .into(),
+        );
     }
     all
+}
+
+/// What makes a branch: the one that was looked for and is none, under those words, or one its maker names.
+pub(super) fn makes(
+    sought: Option<String>,
+    begin: impl Fn(&str, &mut App) -> Task<Result<(), SharedString>> + Clone + 'static,
+) -> kit::Item {
+    let sought = sought.filter(|named| !named.is_empty());
+    let says = match &sought {
+        Some(named) => format!("New branch “{named}”"),
+        None => "New branch".to_owned(),
+    };
+    item(says).icon("plus").press(move |window, cx| {
+        let Some(named) = &sought else {
+            let begin = begin.clone();
+            let run = move |named: SharedString, _: &mut Window, cx: &mut App| begin(&named, cx);
+            return name("New branch", "Create").ask(run, window, cx);
+        };
+        let made = begin(named, cx);
+        cx.spawn(async move |cx| {
+            if let Err(why) = made.await {
+                cx.update(|cx| kit::tell(why, cx));
+            }
+        })
+        .detach();
+    })
+}
+
+/// The name a branch gets from the words it was called by.
+pub(super) fn called(named: &str) -> String {
+    let words: Vec<&str> = named.split_whitespace().collect();
+    words.join("-")
 }
 
 /// Has `chat` go on in a worktree of its own, on a new branch from where its folder is. What was not
@@ -209,7 +239,10 @@ fn listed(
 fn move_apart(chat: &SharedString, folder: &Location, cx: &mut App) {
     let title = {
         let workspace = cx.model().workspace.read(cx);
-        workspace.row(chat).map(|row| row.title.clone()).unwrap_or_default()
+        workspace
+            .row(chat)
+            .map(|row| row.title.clone())
+            .unwrap_or_default()
     };
     let name = worktree_name(&title);
     let made = repository::create(&folder.environment_id, &folder.path, chat, &name, None, cx);
@@ -283,8 +316,7 @@ fn begin(
     named: &str,
     cx: &mut App,
 ) -> Task<Result<(), SharedString>> {
-    let words: Vec<&str> = named.split_whitespace().collect();
-    let branch = words.join("-");
+    let branch = called(named);
     let made = repository::begin(&folder.environment_id, &folder.path, &branch, cx);
     let (chat, folder) = (chat.clone(), folder.clone());
     cx.spawn(async move |cx| {

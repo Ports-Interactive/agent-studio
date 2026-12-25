@@ -6,7 +6,9 @@ use crate::{
     model::{HasModel, Location},
 };
 use futures::channel::oneshot;
-use gpui_kit::{App, AppContext as _, Context, FocusHandle, IntoElement, Render, SharedString, Window};
+use gpui_kit::{
+    App, AppContext as _, Context, FocusHandle, IntoElement, Render, SharedString, Window,
+};
 
 /// What the dialog is called among what lies over the window.
 pub(super) const DIALOG: &str = "switch-branch";
@@ -110,7 +112,8 @@ impl SwitchBranch {
                     own.update(cx, |dialog, cx| dialog.go(Some(Handling::Discard), cx));
                 };
                 let asks = sure("Discard the changes?", "Discard").danger();
-                asks.text("They cannot be brought back.").ask(runs, window, cx);
+                asks.text("They cannot be brought back.")
+                    .ask(runs, window, cx);
             }
             _ => dialog.go(Some(handling), cx),
         });
@@ -124,7 +127,11 @@ impl SwitchBranch {
             .class_if(handling == Handling::Discard, "danger")
             .disabled(self.busy.is_some())
             .child(el("span").child(name))
-            .child(el("small").child(if busy { "On its way…".to_owned() } else { note }))
+            .child(el("small").child(if busy {
+                "On its way…".to_owned()
+            } else {
+                note
+            }))
             .press(move |_, window, cx| does(window, cx))
     }
 }
@@ -185,7 +192,11 @@ impl Render for SwitchBranch {
                             .press(move |_, window, cx| goes(window, cx)),
                     )
                     .child(cancel("Cancel", shuts).disabled(busy));
-                dialog = dialog.first(&self.first).children(working).child(says).child(acts);
+                dialog = dialog
+                    .first(&self.first)
+                    .children(working)
+                    .child(says)
+                    .child(acts);
             }
         }
         let error = self.error.clone();

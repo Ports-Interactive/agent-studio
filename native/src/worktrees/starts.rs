@@ -213,7 +213,12 @@ impl Starts {
                         .get(&of)
                         .is_none_or(|known| *known.repository != read)
                 {
-                    starts.known.insert(of.clone(), Known { repository: Arc::new(read) });
+                    starts.known.insert(
+                        of.clone(),
+                        Known {
+                            repository: Arc::new(read),
+                        },
+                    );
                     cx.notify();
                 }
                 let known = starts.known.get(&of);

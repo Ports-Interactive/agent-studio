@@ -242,12 +242,12 @@ fn files(of: &Of, pull: &Rc<Pull>, window: &mut Window, cx: &mut App) -> Vec<Chi
                         .hunks
                         .is_none()
                         .then_some("GitHub shows no lines of it."),
+                    undone: false,
                 };
                 let shown = changes::Shown {
                     file: &file,
                     version: (Rc::as_ptr(&files).addr(), at),
                     first: false,
-                    undone: false,
                     whole: None,
                 };
                 all.push(changes::file(of, shown, window, cx).into());

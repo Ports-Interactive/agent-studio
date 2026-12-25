@@ -42,10 +42,16 @@ fn held(own: &Entity<Composer>, cx: &mut App) -> Vec<Child> {
     let plans = standing.settings.plans();
     let mut all: Vec<Child> = vec![
         entry("Images", "image")
-            .keys(if cfg!(target_os = "macos") { "\u{2318} V" } else { "Ctrl V" })
+            .keys(if cfg!(target_os = "macos") {
+                "\u{2318} V"
+            } else {
+                "Ctrl V"
+            })
             .press(super::pictures::open)
             .into(),
-        entry("Templates", "file-text").press(templates::open).into(),
+        entry("Templates", "file-text")
+            .press(templates::open)
+            .into(),
         entry("Skills and commands", "sparkles")
             .keys("/")
             .press(writes(|held| match held.starts_with('/') {
@@ -56,9 +62,11 @@ fn held(own: &Entity<Composer>, cx: &mut App) -> Vec<Child> {
         entry("A file of the project", "files")
             .keys("@")
             .off(!names_files)
-            .press(writes(|held| match held.is_empty() || held.ends_with(char::is_whitespace) {
-                true => format!("{held}@"),
-                false => format!("{held} @"),
+            .press(writes(|held| {
+                match held.is_empty() || held.ends_with(char::is_whitespace) {
+                    true => format!("{held}@"),
+                    false => format!("{held} @"),
+                }
             }))
             .into(),
         line(),

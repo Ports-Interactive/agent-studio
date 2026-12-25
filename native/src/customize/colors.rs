@@ -31,10 +31,12 @@ fn first(own: &Arranged, mode: Mode, themes: &[Theme]) -> Theme {
 
 /// What a theme is called where there is little room.
 fn short(name: &str) -> &str {
-    let whole = ["Dark", "Light", "Mocha", "Latte"].into_iter().find_map(|end| {
-        name.strip_suffix(end)?.strip_suffix(' ')
-    });
-    whole.filter(|name| name.chars().count() >= 9).unwrap_or(name)
+    let whole = ["Dark", "Light", "Mocha", "Latte"]
+        .into_iter()
+        .find_map(|end| name.strip_suffix(end)?.strip_suffix(' '));
+    whole
+        .filter(|name| name.chars().count() >= 9)
+        .unwrap_or(name)
 }
 
 /// The themes for the dark, for the light, or for both under System.
@@ -73,7 +75,9 @@ fn of_mode(own: &Arranged, mode: Mode, name: &'static str, cx: &mut App) -> El {
             .pressed(on)
             .child(swatch)
             .child(
-                el("span").title(theme.name.clone()).child(format!("{}{changed}", short(&theme.name))),
+                el("span")
+                    .title(theme.name.clone())
+                    .child(format!("{}{changed}", short(&theme.name))),
             )
             .press(move |_, _, cx| {
                 look::change(cx, |own| *own.paint_mut(mode) = Paint::of(id.clone()));
@@ -90,8 +94,14 @@ fn of_mode(own: &Arranged, mode: Mode, name: &'static str, cx: &mut App) -> El {
         });
         el("span.look-box").child(button).children(away)
     };
-    let presets = PRESETS.iter().filter(|theme| theme.mode == mode).map(|theme| card(theme, false));
-    let own = mine.iter().filter(|theme| theme.mode == mode).map(|theme| card(theme, true));
+    let presets = PRESETS
+        .iter()
+        .filter(|theme| theme.mode == mode)
+        .map(|theme| card(theme, false));
+    let own = mine
+        .iter()
+        .filter(|theme| theme.mode == mode)
+        .map(|theme| card(theme, true));
     let cards: Vec<El> = presets.chain(own).collect();
     choice(name).child(el("div.themes").children(cards))
 }
@@ -101,7 +111,9 @@ fn forget(theme: &Theme, cx: &mut App) {
     let (before, id, mode) = (look::themes(cx), theme.id.clone(), theme.mode);
     look::change_themes(cx, |themes| themes.retain(|own| own.id != id));
     if look::chosen(cx).paint(mode).theme == id {
-        look::change(cx, |own| *own.paint_mut(mode) = Paint::of(default_theme(mode)));
+        look::change(cx, |own| {
+            *own.paint_mut(mode) = Paint::of(default_theme(mode))
+        });
     }
     let says = format!("\u{201c}{}\u{201d} is gone.", theme.name);
     let back = move |_: &mut Window, cx: &mut App| {
@@ -117,7 +129,12 @@ fn forget(theme: &Theme, cx: &mut App) {
 /// One color: what it is now, changed where that is pressed. One that was changed can go back.
 fn well(id: &'static str, name: &'static str, cx: &mut App) -> El {
     let (own, mode) = (look::chosen(cx), look::mode(cx));
-    let shown = own.theme(mode, &look::themes(cx)).look().shown.get(id).copied();
+    let shown = own
+        .theme(mode, &look::themes(cx))
+        .look()
+        .shown
+        .get(id)
+        .copied();
     let now = shown.unwrap_or(Rgb::new(136., 136., 136.));
     let changed = own.paint(mode).colors.contains_key(id);
     let key = |part: &str| SharedString::from(format!("color/{id}{part}"));
@@ -150,7 +167,11 @@ fn well(id: &'static str, name: &'static str, cx: &mut App) -> El {
                 });
                 vec![kit::Child::Any(picks.into_any_element())]
             };
-            menu("color", press).label(name).ends().wide(px(264.)).open(holds, window, cx);
+            menu("color", press)
+                .label(name)
+                .ends()
+                .wide(px(264.))
+                .open(holds, window, cx);
         });
     el("div.well").child(label).children(back)
 }
@@ -170,7 +191,9 @@ pub(super) fn wells(name: &'static str, cx: &mut App) -> El {
             .style(format!("background:{color}"))
             .press(move |_, _, cx| {
                 look::change(cx, |own| {
-                    own.paint_mut(mode).colors.insert("accent".into(), color.into());
+                    own.paint_mut(mode)
+                        .colors
+                        .insert("accent".into(), color.into());
                 });
             })
     });
@@ -192,7 +215,11 @@ pub(super) fn contrast(name: &'static str, window: &mut Window, cx: &mut App) ->
     let now = look::chosen(cx).paint(mode).contrast;
     let says = match now {
         0. => "Normal".to_owned(),
-        now => format!("{}{}%", if now > 0. { "+" } else { "\u{2212}" }, (now.abs() * 100.).round()),
+        now => format!(
+            "{}{}%",
+            if now > 0. { "+" } else { "\u{2212}" },
+            (now.abs() * 100.).round()
+        ),
     };
     let put = move |to: f64, cx: &mut App| {
         look::drift(cx, |own| own.paint_mut(mode).contrast = to);
@@ -262,7 +289,9 @@ pub(super) fn acts(cx: &mut App) -> El {
                 keep(&name, mode, cx);
                 Task::ready(Ok(()))
             };
-            kit::name("Keep as a theme", "Keep").value(names.clone()).ask(run, window, cx);
+            kit::name("Keep as a theme", "Keep")
+                .value(names.clone())
+                .ask(run, window, cx);
         }));
         let back = small(soft(format!("Back to {}", base.name)), "theme-back");
         all.push(back.press(move |_, _, cx| {
@@ -284,10 +313,14 @@ pub(super) fn acts(cx: &mut App) -> El {
                 });
                 Task::ready(Ok(()))
             };
-            kit::name("Rename the theme", "Rename").value(name.clone()).ask(run, window, cx);
+            kit::name("Rename the theme", "Rename")
+                .value(name.clone())
+                .ask(run, window, cx);
         }));
     }
-    let copies = el("button.soft").child(icon("copy", 13.)).child("Copy as text");
+    let copies = el("button.soft")
+        .child(icon("copy", 13.))
+        .child("Copy as text");
     all.push(small(copies, "theme-copy").press(move |_, _, cx| {
         let own = look::chosen(cx);
         let themes = look::themes(cx);

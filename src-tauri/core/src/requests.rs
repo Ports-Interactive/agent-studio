@@ -6,6 +6,7 @@ use crate::{
     context, folder_icons, folders, live_usage, mentions, models, pool, profiles, providers,
     runner, sends, sign_in, titles, tool_output, undo, usage, App,
 };
+use serde::Deserialize;
 use std::{collections::BTreeMap, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
@@ -339,18 +340,38 @@ pub async fn release(app: &App, conversation: &str, closed: bool) -> Result<(), 
     Ok(())
 }
 
-/// Takes back the files a reply edited, or with `commit` off tells which it would. `by`: the
+/// An Undo of a reply's file edits, as a window or another device asks for it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Undo {
+    pub conversation_id: String,
+    pub run_id: String,
+    #[serde(default)]
+    pub connection_id: Option<String>,
+    /// Without it this tells which files it would take back.
+    pub commit: bool,
+    /// Those files alone, by the names it told. A look that names none tells of each file whether it can
+    /// be undone, rather than fail for one that cannot.
+    #[serde(default)]
+    pub files: Option<Vec<String>>,
+    /// The edits of every reply of the chat, not of this one alone.
+    #[serde(default)]
+    pub whole: Option<bool>,
+    /// The receipt of the Undo that is taken back again.
+    #[serde(default)]
+    pub back: Option<String>,
+}
+
+/// Takes back files a reply edited, brings them back, or tells which it would. `by`: the
 /// interface that asked marks its own copy of the chat, and every other interface hears of the
 /// chat it changed; one another device asked for, every interface hears of, and a reload of a
 /// window refuses it at no time.
 pub async fn undo_files(
     app: App,
-    conversation: String,
-    run: String,
-    connection: Option<String>,
-    commit: bool,
+    asked: Undo,
     by: crate::chats::By,
 ) -> Result<undo::Preview, String> {
+    let conversation = asked.conversation_id.clone();
     let runs = app.state::<runner::Runs>();
     let operation = uuid::Uuid::new_v4().to_string();
     let cancel = CancellationToken::new();
@@ -364,21 +385,16 @@ pub async fn undo_files(
                 .await?
         }
     }
-    let result = undo(&app, &conversation, &run, connection.as_deref(), commit, by).await;
+    let result = undo(&app, asked, by).await;
     runs.forget(&operation);
     // What its chat waited to send goes now.
     app.state::<sends::Sends>().wake();
     result
 }
 
-async fn undo(
-    app: &App,
-    chat: &str,
-    run: &str,
-    connection: Option<&str>,
-    commit: bool,
-    by: crate::chats::By,
-) -> Result<undo::Preview, String> {
+async fn undo(app: &App, asked: Undo, by: crate::chats::By) -> Result<undo::Preview, String> {
+    let (chat, connection) = (&*asked.conversation_id, asked.connection_id.as_deref());
+    let commit = asked.commit;
     let root = app
         .path()
         .app_local_data_dir()
@@ -396,12 +412,19 @@ async fn undo(
     if messages.iter().any(|m| m.status == "running") {
         return Err("Wait for the response to finish before Undo".into());
     }
-    if !messages
-        .iter()
-        .any(|m| m.role == "assistant" && m.run_id == run)
-    {
+    let replies = messages.iter().filter(|m| m.role == "assistant");
+    let mut runs: Vec<String> = replies
+        .filter_map(|m| m.run_id.as_str().map(str::to_owned))
+        .collect();
+    if !runs.contains(&asked.run_id) {
         return Err("The response is no longer in this conversation".into());
     }
+    // A reply saved before replies had runs edited nothing that was recorded.
+    runs.retain(|run| match asked.whole == Some(true) {
+        true => uuid::Uuid::parse_str(run).is_ok(),
+        false => *run == asked.run_id,
+    });
+    runs.dedup();
     let provider = conversation.settings["provider"]
         .as_str()
         .ok_or("Invalid provider")?;
@@ -432,52 +455,52 @@ async fn undo(
     if commit {
         app.state::<pool::Pool>().release(chat).await;
     }
-    let preview = profiles::scope(profile, async {
+    let scopes = profiles::scope(profile, async {
         let at = location.as_ref();
         let mut scopes = vec![providers::sessions::location_scope(provider, at)?];
         // What it edited before it moved to a worktree is in the folder that was made from.
         let before = at.and_then(|at| crate::worktrees::chats::made_from(&root, at));
         if let Some(before) = before {
-            scopes.push(providers::sessions::location_scope(provider, Some(&before))?);
+            scopes.push(providers::sessions::location_scope(
+                provider,
+                Some(&before),
+            )?);
         }
-        undo::apply(&root, chat, run, &scopes, commit)
+        Ok::<_, String>(scopes)
     })
     .await?;
-    if preview.undone {
-        // The session goes on, and its next reply is told the files changed under it.
-        let _ = providers::sessions::note_files_undone(&root, chat);
-        // The receipt is saved here even if whoever asked is gone before the answer reaches it.
+    let (data, of, back) = (root.clone(), chat.to_owned(), asked.back.clone());
+    let mut preview = crate::panics::spawn_blocking(move || {
+        let ask = undo::Ask {
+            runs: &runs,
+            files: asked.files.as_deref(),
+            back: back.as_deref(),
+            commit,
+        };
+        undo::apply(&data, &of, &scopes, &ask)
+    })
+    .await
+    .map_err(|_| "Undo stopped working. Try again.")??;
+    // The session goes on, and its next reply is told the files changed under it.
+    for went in &preview.went {
+        let found = preview.found.iter().find(|found| found.run == went.run);
+        let left = found.is_some_and(|found| found.all || !found.files.is_empty());
+        let _ = providers::sessions::note_files(&root, chat, &went.run, went.back, left);
+    }
+    let tells = |found: &undo::Found| found.all || !found.files.is_empty();
+    if !preview.went.is_empty() || preview.found.iter().any(tells) {
+        // What is undone is saved here even if whoever asked is gone before the answer reaches it.
         // Undoing again changes nothing.
-        let run = run.to_owned();
-        crate::chats::change_own(app, Some(chat), by, move |text, _| {
-            Ok((
-                crate::workspace_file::Edited {
-                    text: undone(text, &run),
-                    index: None,
-                },
-                (),
-            ))
+        let found = std::mem::take(&mut preview.found);
+        let marks = crate::chats::change_own(app, Some(chat), by, move |text, _| {
+            let (text, marks) = crate::relay_sync::undone::mark(text, &found);
+            Ok((crate::workspace_file::Edited { text, index: None }, marks))
         })
         .await
         .map_err(|_| "Files were undone, but their status could not be saved. Retry Undo.")?;
+        preview.marks = marks.unwrap_or_default();
     }
     Ok(preview)
-}
-
-/// The chat's text with the files of its reply `run` marked as taken back, or none when they are.
-fn undone(chat: &str, run: &str) -> Option<String> {
-    let mut conversation: serde_json::Value = serde_json::from_str(chat).ok()?;
-    let message = conversation["messages"]
-        .as_array_mut()?
-        .iter_mut()
-        .find(|message| message["runId"] == run)?;
-    if message["filesUndone"] == true {
-        return None;
-    }
-    message["filesUndone"] = true.into();
-    let revision = conversation["historyRevision"].as_u64().unwrap_or(0) + 1;
-    conversation["historyRevision"] = revision.into();
-    serde_json::to_string(&conversation).ok()
 }
 
 /// Signs in to an account's CLI. Claude Code and Codex sign in without a terminal: their page opens
@@ -530,25 +553,4 @@ pub async fn sign_in(
         sign_ins.start(start, notify, open).await.map(Some)
     })
     .await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::{json, Value};
-
-    #[test]
-    fn a_reply_s_files_are_marked_undone_once() {
-        let chat = json!({"id": "chat", "messages": [
-            {"id": "a", "role": "assistant", "runId": "one"},
-            {"id": "b", "role": "assistant", "runId": "two"},
-        ]});
-        let marked = undone(&chat.to_string(), "two").unwrap();
-        let read: Value = serde_json::from_str(&marked).unwrap();
-        assert_eq!(read["historyRevision"], 1);
-        assert_eq!(read["messages"][1]["filesUndone"], true);
-        assert!(read["messages"][0].get("filesUndone").is_none());
-        assert_eq!(undone(&marked, "two"), None);
-        assert_eq!(undone(&marked, "three"), None);
-    }
 }

@@ -77,7 +77,7 @@ fn newest_first(of: &Of, files: &[Changed], cx: &App) -> Vec<Changed> {
 /// How many files the chat changed, and the agent's memories.
 pub fn count(of: &Of, cx: &mut App) -> usize {
     let own = of_chat(of, cx);
-    own.files.files.len() + own.memories.files.len()
+    own.files.standing().count() + own.memories.standing().count()
 }
 
 /// The folder paths show within.
@@ -87,7 +87,8 @@ pub fn folder(of: &Of, cx: &App) -> Option<SharedString> {
 }
 
 pub fn sums(files: &[Changed]) -> [usize; 2] {
-    let counts = files.iter().filter_map(|file| file.counts);
+    let counts = files.iter().filter(|file| !file.undone);
+    let counts = counts.filter_map(|file| file.counts);
     counts.fold([0, 0], |[added, removed], (more, less)| {
         [added + more as usize, removed + less as usize]
     })
@@ -111,7 +112,9 @@ pub fn bar(files: &[Changed]) -> El {
 /// The small instrument that sums it up.
 pub fn tile(of: &Of, cx: &mut App) -> Vec<Child> {
     let own = of_chat(of, cx);
-    let files = &newest_first(of, &own.files.files, cx);
+    let mut files = newest_first(of, &own.files.files, cx);
+    files.retain(|file| !file.undone);
+    let files = &files;
     let small = |text: String| el("small").child(text);
     let name = el("small").child("Changes");
     if files.is_empty() {
@@ -141,14 +144,15 @@ pub fn file_name(path: &str) -> &str {
 }
 
 /// What a file's row says of what became of it, beside its lines.
-fn word(file: &Changed, undone: bool) -> Option<&'static str> {
-    match file.kind {
-        _ if undone => Some("Undone"),
+fn words(file: &Changed) -> impl Iterator<Item = &'static str> + use<> {
+    let became = match file.kind {
         ChangeKind::Added => Some("New"),
         ChangeKind::Deleted => Some("Deleted"),
         ChangeKind::Renamed => Some("Renamed"),
         ChangeKind::Modified => None,
-    }
+    };
+    let undone = file.undone.then_some("Undone");
+    became.into_iter().chain(undone)
 }
 
 /// One changed file as a list has it.
@@ -158,7 +162,6 @@ pub struct Shown<'a> {
     pub version: (usize, usize),
     /// Its lines show unless its reader folded them.
     pub first: bool,
-    pub undone: bool,
     /// What leads to all of it, and whether the project has it.
     pub whole: Option<At>,
 }
@@ -169,9 +172,9 @@ pub fn file(of: &Of, shown: Shown, window: &mut Window, cx: &mut App) -> El {
         file,
         version,
         first,
-        undone,
         whole,
     } = shown;
+    let undone = file.undone;
     let path = file.path.clone();
     // It is known by its place in the folder.
     let own = relative_path(&path, folder(of, cx).as_deref());
@@ -188,19 +191,15 @@ pub fn file(of: &Of, shown: Shown, window: &mut Window, cx: &mut App) -> El {
         Some(was) => format!("{was} → {path}"),
         None => path.to_string(),
     };
-    let word = word(file, undone);
     let came = file.counts.map(|(added, removed)| match removed {
         0 => format!("+{added}"),
         _ => format!("+{added} {}", crate::kit::minus(removed as usize)),
     });
-    let says = [
-        Some(file_name(&path).to_owned()),
-        word.map(str::to_owned),
-        came,
-    ];
-    let says: Vec<String> = says.into_iter().flatten().collect();
+    let mut says = vec![file_name(&path).to_owned()];
+    says.extend(words(file).map(str::to_owned));
+    says.extend(came);
     let says = says.join(", ");
-    let small = word.map(|word| el("small").child(word));
+    let small = words(file).map(|word| el("small").child(word));
     let counts = file
         .counts
         .map(|(added, removed)| nums(added as usize, removed as usize));
@@ -270,7 +269,7 @@ fn listed(
     of: &Of,
     files: &[Changed],
     parted: &Rc<Parted>,
-    [opens, undone]: [bool; 2],
+    opens: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<Child> {
@@ -280,7 +279,6 @@ fn listed(
             file: own,
             version: (Rc::as_ptr(parted).addr(), at),
             first: opens && at == 0,
-            undone,
             whole: whole(of, own, cx),
         };
         all.push(file(of, shown, window, cx).into());
@@ -307,10 +305,6 @@ pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<
     let chosen = chosen.filter(|id| of.chat.read(cx).message(id).is_some());
     let reply = chosen.or_else(|| last(of, cx));
     let whole = at.is_none() && of.side.read(cx).changes.whole;
-    let undone = {
-        let message = reply.as_ref().and_then(|id| of.chat.read(cx).message(id));
-        !whole && message.is_some_and(|message| message.files_undone)
-    };
     let run = reply
         .as_ref()
         .and_then(|id| of.chat.read(cx).message(id)?.run_id.clone());
@@ -320,7 +314,7 @@ pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<
         (None, false) => Rc::default(),
     };
     let (files, memories) = (&parted.files, &parted.memories);
-    let [added, removed] = if undone { [0, 0] } else { sums(&files.files) };
+    let [added, removed] = sums(&files.files);
     let scopes = {
         let (side, id) = (of.side.clone(), of.id.clone());
         let list = vec![
@@ -352,14 +346,7 @@ pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<
         if !memories.files.is_empty() {
             let count = el("small").child(memories.files.len().to_string());
             own.push(el("h4").child("Memories").child(count).into());
-            own.extend(listed(
-                of,
-                &memories.files,
-                &parted,
-                [remembers, undone],
-                window,
-                cx,
-            ));
+            own.extend(listed(of, &memories.files, &parted, remembers, window, cx));
         }
         own
     };
@@ -368,7 +355,7 @@ pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<
     } else {
         files.files.clone()
     };
-    let edited = listed(of, &shown, &parted, [!remembers, undone], window, cx);
+    let edited = listed(of, &shown, &parted, !remembers, window, cx);
     let (first, then) = match remembers {
         true => (remembered, edited),
         false => (edited, remembered),
@@ -385,17 +372,19 @@ pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<
     if files.limited {
         all.push(el("p.none").child("Some changes were not recorded.").into());
     }
-    let changed = !files.files.is_empty() || !memories.files.is_empty();
-    if changed && !undone {
+    let stands = files.standing().chain(memories.standing()).next();
+    if stands.is_some() {
         let runs = of.runs(cx);
         let id = of.id.clone();
-        let run = run.filter(|_| !whole);
         let undo = el("button.soft")
             .key("changes/undo")
             .disabled(runs)
             .child(icon("undo-2", 14.))
             .child("Undo edits")
-            .press(move |_, _, cx| history::undo_files(&id, run.as_ref(), cx));
+            .press(move |_, _, cx| match whole {
+                true => history::undo_all(&id, cx),
+                false => history::undo_files(&id, run.as_ref(), cx),
+            });
         let undo = if runs {
             undo.title("Once this reply has ended")
         } else {

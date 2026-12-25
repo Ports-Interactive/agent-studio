@@ -201,6 +201,7 @@ impl Messages for Says {
         changes.hash(&mut made);
         work::generation(&self.of.message, cx).hash(&mut made);
         work::is_carried(&self.of, cx).hash(&mut made);
+        cx.own().chat.thoughts.hash(&mut made);
         made.finish()
     }
 

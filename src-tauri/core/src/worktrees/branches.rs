@@ -401,14 +401,28 @@ async fn lines_changed(place: &Place, top: &str) -> (u64, u64) {
 pub(super) async fn begin(place: &Place, folder: &str, name: &str) -> Result<(), String> {
     let repository = read(place, folder).await?.ok_or(NOT_A_REPOSITORY)?;
     let top = &repository.top;
-    let named = git(place, top, &["check-ref-format", "--branch", name], &[], None).await;
+    let named = git(
+        place,
+        top,
+        &["check-ref-format", "--branch", name],
+        &[],
+        None,
+    )
+    .await;
     if named.is_err() {
         return Err(format!("“{name}” cannot name a branch."));
     }
     if repository.find(name).is_ok() {
         return Err(format!("There is a branch {name} already."));
     }
-    let made = git(place, top, &["switch", "--quiet", "--create", name], &[], None).await;
+    let made = git(
+        place,
+        top,
+        &["switch", "--quiet", "--create", name],
+        &[],
+        None,
+    )
+    .await;
     // A hook that fails after the switch changes nothing about it.
     match made {
         Err(_) if on(place, top).await.as_deref() == Some(name) => Ok(()),
@@ -860,7 +874,10 @@ mod tests {
             branches(&repo).await.current.as_deref(),
             Some("night-colors")
         );
-        assert!(repo.join("mine.txt").exists(), "what is not committed stays");
+        assert!(
+            repo.join("mine.txt").exists(),
+            "what is not committed stays"
+        );
         for wrong in ["feature", "night-colors", "-c", "a..b", "two words", ""] {
             let refused = begin(&Place::Here, &folder, wrong).await;
             assert!(refused.is_err(), "{wrong:?}");

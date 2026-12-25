@@ -3,7 +3,7 @@
 use super::{Of, Pulls, changes, crew, pull, show_context, show_limits, show_time, time};
 use crate::{
     chat::open_chat,
-    format::{self, Look},
+    format,
     kit::{Child, El, el, ib_of, icon, time as took},
     look::{
         HasLook,
@@ -248,7 +248,7 @@ fn mail(of: &Of, cx: &App) -> Vec<Mail> {
 }
 
 fn mails(of: &Of, cx: &App) -> Vec<Child> {
-    let mail = mail(of, cx);
+    let (mail, now) = (mail(of, cx), cx.now());
     if mail.is_empty() {
         return Vec::new();
     }
@@ -267,10 +267,7 @@ fn mails(of: &Of, cx: &App) -> Vec<Child> {
             .disabled(own.chat.is_none())
             .child(icon(if own.out { "arrow-up-right" } else { "mail" }, 15.))
             .child(name)
-            .children(
-                own.at
-                    .map(|at| el("time").child(format::time(at, Look::Time))),
-            )
+            .children(own.at.map(|at| el("time").child(super::when(at, now))))
             .press(move |_, _, cx| {
                 if let Some(chat) = &own.chat {
                     open_chat(chat.clone(), cx);

@@ -32,7 +32,9 @@ const LEVEL: &str = "level";
 /// A model by its own name: the one the CLI chooses by itself is called what it stands for.
 pub(super) fn plain_name(name: &SharedString) -> SharedString {
     let own = name.strip_prefix("CLI default").map(str::trim_start);
-    let own = own.and_then(|rest| rest.strip_prefix('·')).map(str::trim_start);
+    let own = own
+        .and_then(|rest| rest.strip_prefix('·'))
+        .map(str::trim_start);
     own.map_or_else(|| name.clone(), |own| own.to_owned().into())
 }
 
@@ -41,7 +43,10 @@ fn persistence(settings: &ChatSettings, model: Option<&ModelInfo>, drives: bool)
     // An orchestrator's turns end, for its workflow to wake it with what happened.
     let can = settings.provider == Provider::Codex && !drives;
     let offered = model.is_some_and(|model| model.persistent);
-    (can && (settings.persists() || offered), settings.persists() && !drives)
+    (
+        can && (settings.persists() || offered),
+        settings.persists() && !drives,
+    )
 }
 
 /// What a button that shows who answers holds: the print, the name and the level.
@@ -52,7 +57,10 @@ pub fn faces(settings: &ChatSettings, size: f32, cx: &mut App) -> (Vec<Child>, S
     let payer = payer(settings, cx);
     let (_, persists) = persistence(settings, model, false);
     let level = stairs::level_name(settings, persists);
-    let account = payer.as_ref().map(|(name, _)| format!("{name}, ")).unwrap_or_default();
+    let account = payer
+        .as_ref()
+        .map(|(name, _)| format!("{name}, "))
+        .unwrap_or_default();
     let says = format!("{account}{name}, {level} reasoning");
     let mark = print(
         &ModelMark::of(settings.provider, &name),
@@ -60,7 +68,10 @@ pub fn faces(settings: &ChatSettings, size: f32, cx: &mut App) -> (Vec<Child>, S
         payer.map(|(_, color)| color),
     );
     let level = stairs::level_mark(settings, model, persists);
-    (vec![mark.into(), el("span").child(name).into(), level.into()], says.into())
+    (
+        vec![mark.into(), el("span").child(name).into(), level.into()],
+        says.into(),
+    )
 }
 
 /// Has the accounts that can be chosen looked at again, as their list opens.
@@ -113,9 +124,14 @@ pub fn pick_model(press: &kit::Press, window: &mut Window, cx: &mut App) {
                 super::focus(cx);
             })
         };
-        others.map(|other| entry(other).into()).collect::<Vec<Child>>()
+        others
+            .map(|other| entry(other).into())
+            .collect::<Vec<Child>>()
     };
-    kit::menu("pick", press).label("Model").ends().open(holds, window, cx);
+    kit::menu("pick", press)
+        .label("Model")
+        .ends()
+        .open(holds, window, cx);
 }
 
 /// The models of the account, each by its print.
@@ -142,7 +158,11 @@ fn models(target: &Target, settings: &ChatSettings, models: &[ModelInfo]) -> El 
             .press(move |_, _, cx| target.choose_model(&id, cx))
     });
     let drawn: Vec<El> = drawn.collect();
-    el("div.models").key("models").role("radiogroup").says("Model").children(drawn)
+    el("div.models")
+        .key("models")
+        .role("radiogroup")
+        .says("Model")
+        .children(drawn)
 }
 
 fn level(
@@ -157,7 +177,14 @@ fn level(
     let name = stairs::level_name(settings, persistence.1);
     el("div.level")
         .child(el("span").child("Reasoning").child(el("b").child(name)))
-        .child(stairs::stairs(target, settings, model, persistence, window, cx))
+        .child(stairs::stairs(
+            target,
+            settings,
+            model,
+            persistence,
+            window,
+            cx,
+        ))
 }
 
 /// Whether the chat the window shows drives a dynamic workflow, whose turns end for it to be woken.
@@ -173,11 +200,18 @@ fn menu(target: &Target, window: &mut Window, cx: &mut App) -> El {
         return whole;
     };
     let fresh = !target.has_begun(cx);
-    let agents = if fresh { offers::agents(cx) } else { Vec::new() };
+    let agents = if fresh {
+        offers::agents(cx)
+    } else {
+        Vec::new()
+    };
     let listed = Target::models(&settings, cx);
     let model = listed.iter().find(|model| model.id == settings.model);
     let tabs = (agents.len() > 1).then(|| {
-        let list = agents.iter().map(|agent| (*agent, agent.name().into(), None)).collect();
+        let list = agents
+            .iter()
+            .map(|agent| (*agent, agent.name().into(), None))
+            .collect();
         let target = target.clone();
         tabs("Agent", &settings.provider, list, move |agent, _, cx| {
             target.choose_agent(agent, cx);
@@ -189,8 +223,8 @@ fn menu(target: &Target, window: &mut Window, cx: &mut App) -> El {
         .key("agents")
     });
     let accounts = accounts::accounts(target, &settings, fresh, window, cx);
-    let offers_fast = settings.provider != Provider::Gemini
-        && model.is_some_and(|model| model.fast_mode);
+    let offers_fast =
+        settings.provider != Provider::Gemini && model.is_some_and(|model| model.fast_mode);
     let of = target.clone();
     let fast = switch(
         "Fast, for more credits",
@@ -214,7 +248,9 @@ fn menu(target: &Target, window: &mut Window, cx: &mut App) -> El {
 impl Composer {
     /// The settings its button shows, none while nothing can be chosen yet.
     fn engine_settings(&self) -> Option<ChatSettings> {
-        self.standing.as_ref().map(|standing| standing.settings.clone())
+        self.standing
+            .as_ref()
+            .map(|standing| standing.settings.clone())
     }
 
     /// Whether nothing can be chosen for the next message.
@@ -230,7 +266,10 @@ impl Composer {
         let fast = settings.fast() && self.offers_fast();
         let lies = self.opens.engine.clone();
         let button = |key: &'static str| {
-            el("button.engine").key(key).attr("aria-haspopup", "menu").disabled(self.is_fixed())
+            el("button.engine")
+                .key(key)
+                .attr("aria-haspopup", "menu")
+                .disabled(self.is_fixed())
         };
         let opens = |press: &kit::Press, window: &mut Window, cx: &mut App| {
             open(Target::Next, kit::menu(MENU, press).ends(), window, cx);

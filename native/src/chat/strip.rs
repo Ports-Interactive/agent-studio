@@ -129,17 +129,15 @@ pub fn strip(
 /// What the reply changed, and how far its plan is.
 fn facts(of: &Of, cx: &mut App) -> El {
     let edited = work::edited_by(of, cx);
-    let files = &edited.files.files;
-    let counts = files.iter().filter_map(|file| file.counts);
-    let (add, del) = counts.fold((0, 0), |(add, del), own| (add + own.0, del + own.1));
+    let edited = edited.files.edited();
     let message = of.message.clone();
-    let changed = (!files.is_empty()).then(|| {
+    let changed = (edited.files > 0).then(|| {
         el("button")
             .key("strip/files")
             .title("Its changes")
             .child(icon("file-pen", 14.))
-            .child(files.len().to_string())
-            .child(nums(add as usize, del as usize))
+            .child(edited.files.to_string())
+            .child(nums(edited.added as usize, edited.removed as usize))
             .press(move |_, _, cx| {
                 let at = frame::At::of("reply", message.clone());
                 frame::show_in_panel(Tab::Changes, Some(at), cx);

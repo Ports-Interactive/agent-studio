@@ -47,8 +47,13 @@ pub fn begin(cx: &mut App) {
 /// is drawn anew.
 pub fn follow(cx: &mut App) {
     let frame = cx.model().frame.read(cx);
-    let edit = frame.edit.as_ref().filter(|edit| edit.look && edit.tab == "parts");
-    let arranges = edit.filter(|_| !frame.picking).and_then(|edit| Bar::of_part(&edit.part));
+    let edit = frame
+        .edit
+        .as_ref()
+        .filter(|edit| edit.look && edit.tab == "parts");
+    let arranges = edit
+        .filter(|_| !frame.picking)
+        .and_then(|edit| Bar::of_part(&edit.part));
     let edits = frame.edit.is_some();
     let picking = frame.picking;
     let opens = edits && !parts::edits();
@@ -74,7 +79,10 @@ pub fn choose(id: &str, cx: &mut App) {
             let behind = nav.behind().clone();
             let chat = match behind {
                 Place::Chat(_) => Some(behind),
-                _ => sidebar::active_chats(cx).into_iter().next().map(Place::Chat),
+                _ => sidebar::active_chats(cx)
+                    .into_iter()
+                    .next()
+                    .map(Place::Chat),
             };
             let chat = chat.unwrap_or(Place::NewChat);
             model.nav.update(cx, |nav, cx| nav.go(chat, cx));

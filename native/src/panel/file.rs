@@ -112,7 +112,7 @@ fn merged(text: &str, hunks: &[Hunk], path: &str) -> Vec<Row> {
 fn changed(of: &Of, path: &str, cx: &mut App) -> (usize, Option<Changed>) {
     let folder = changes::folder(of, cx).unwrap_or_default();
     let parted = changes::of_chat(of, cx);
-    let mut files = parted.files.files.iter().chain(&parted.memories.files);
+    let mut files = parted.files.standing().chain(parted.memories.standing());
     let own =
         files.find(|file| relative_path(&file.path, Some(&folder)).replace('\\', "/") == path);
     (Rc::as_ptr(&parted).addr(), own.cloned())

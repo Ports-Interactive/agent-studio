@@ -173,10 +173,11 @@ fn scrolling_a_page_draws_none_of_its_parts(cx: &mut TestAppContext) {
                 let page = [holds, "usage", "tabs"].contains(&name) || AROUND.contains(&name);
                 page || name.starts_with("sidebar/")
             };
-            // The one that tells how long chats have worked goes on by the second.
+            // Those that come into sight are drawn then, two of a page's at most, and the one that
+            // tells how long chats have worked goes on by the second.
             let parts: Vec<_> = drew
                 .iter()
-                .filter(|own| !around(own.0) && *own.1 > 1)
+                .filter(|own| !around(own.0) && *own.1 > 2)
                 .collect();
             assert!(parts.is_empty(), "{page} by {by}: {drew:?}");
         }

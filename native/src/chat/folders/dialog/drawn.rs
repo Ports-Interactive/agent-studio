@@ -6,8 +6,8 @@ use super::{
 };
 use crate::{
     kit::{
-        Child, El, Press, cancel, dialog, el, field, go, ib_of, icon, item, menu, sideways,
-        switch, tabs,
+        Child, El, Press, cancel, dialog, el, field, go, ib_of, icon, item, menu, sideways, switch,
+        tabs,
     },
     model::HasModel,
     ui::scroll_list,
@@ -42,16 +42,24 @@ impl FolderDialog {
             let holds = |view: &&crate::model::settings::ComputerView| {
                 view.environments.iter().any(|own| own.id == place.id)
             };
-            let view = views.iter().find(holds).filter(|view| view.environments.len() == 1);
+            let view = views
+                .iter()
+                .find(holds)
+                .filter(|view| view.environments.len() == 1);
             let name = view.map_or(&place.name, |view| &view.name).clone();
             (place.id.clone(), name, None)
         });
         let list: Vec<_> = list.collect();
         let computers = (list.len() > 1).then(|| {
             let own = cx.weak_entity();
-            tabs("Computer", &self.environment, list, move |id, window, cx| {
-                let _ = own.update(cx, |own, cx| own.choose_environment(id, window, cx));
-            })
+            tabs(
+                "Computer",
+                &self.environment,
+                list,
+                move |id, window, cx| {
+                    let _ = own.update(cx, |own, cx| own.choose_environment(id, window, cx));
+                },
+            )
             .key("folders/computers")
         });
         let own = cx.weak_entity();
@@ -92,18 +100,30 @@ impl FolderDialog {
             }
         }
         let own = cx.weak_entity();
-        let places = ib_of("hard-drive", 15., "Places").key("folders/places").press(
-            move |press, window, cx| {
+        let places = ib_of("hard-drive", 15., "Places")
+            .key("folders/places")
+            .press(move |press, window, cx| {
                 let own = own.clone();
                 let holds = move |_: &mut Window, cx: &mut App| {
                     let held = own.update(cx, |own, cx| own.places(cx));
                     held.unwrap_or_default()
                 };
-                menu("places", press).label("Places").ends().open(holds, window, cx);
-            },
-        );
-        let path = el("div.f-path").role("navigation").says("Folder").child(up).children(crumbs);
-        sideways("folders/way", path.child(el("span.gap")).child(places), window, cx)
+                menu("places", press)
+                    .label("Places")
+                    .ends()
+                    .open(holds, window, cx);
+            });
+        let path = el("div.f-path")
+            .role("navigation")
+            .says("Folder")
+            .child(up)
+            .children(crumbs);
+        sideways(
+            "folders/way",
+            path.child(el("span.gap")).child(places),
+            window,
+            cx,
+        )
     }
 
     /// The folders chosen last, and the computer's own places.
@@ -111,14 +131,26 @@ impl FolderDialog {
         let mut all: Vec<Child> = Vec::new();
         let entry = |name: SharedString, glyph: &str, path: SharedString| {
             let opens = Self::opens(path.clone(), cx);
-            let own = item(name).icon(glyph).press(move |window, cx| opens(window, cx));
-            if path.is_empty() { own } else { own.title(path) }
+            let own = item(name)
+                .icon(glyph)
+                .press(move |window, cx| opens(window, cx));
+            if path.is_empty() {
+                own
+            } else {
+                own.title(path)
+            }
         };
-        let recent = self.environment().map(|place| recent_in(&self.recent, place));
+        let recent = self
+            .environment()
+            .map(|place| recent_in(&self.recent, place));
         let recent = recent.unwrap_or_default();
         if !recent.is_empty() {
             all.push(el("h5").child("Recent").into());
-            all.extend(recent.into_iter().map(|(name, path)| entry(name, "folder", path).into()));
+            all.extend(
+                recent
+                    .into_iter()
+                    .map(|(name, path)| entry(name, "folder", path).into()),
+            );
         }
         all.push(el("h5").child("Places").into());
         all.push(entry("Home".into(), "house", SharedString::default()).into());
@@ -138,7 +170,11 @@ impl FolderDialog {
         let Some(entry) = entries.and_then(|entries| entries.get(place)) else {
             return el("span");
         };
-        let glyph = if entry.repository { "folder-git-2" } else { "folder" };
+        let glyph = if entry.repository {
+            "folder-git-2"
+        } else {
+            "folder"
+        };
         let opens = Self::opens(entry.path.clone(), cx);
         // The keyboard goes along them as over one list.
         let on = at == self.at && self.list.is_focused(window);
@@ -169,9 +205,7 @@ impl FolderDialog {
                     .child(icon("chevron-right", 13.))
                     .press(move |_, window, cx| opens(window, cx))
             }
-            Some(Line::Says(words)) => {
-                el("p.none").key("folders/says").child(words.clone())
-            }
+            Some(Line::Says(words)) => el("p.none").key("folders/says").child(words.clone()),
             Some(Line::Loads) => el("p.none").key("folders/says").child("Looks…"),
             None => el("span"),
         };
@@ -206,7 +240,12 @@ impl Render for FolderDialog {
             }
         });
         let error = self.error.clone();
-        let error = error.map(|error| el("p.error").key("folders/error").role("alert").child(error));
+        let error = error.map(|error| {
+            el("p.error")
+                .key("folders/error")
+                .role("alert")
+                .child(error)
+        });
         let find = field(&self.filter, "Filter, or paste a path").key("folders/filter");
         let own = cx.weak_entity();
         let uses = go("Use this folder")

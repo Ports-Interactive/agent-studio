@@ -2,11 +2,15 @@
 //! its cost by itself, its estimated share of its account's limits, and what the account's credits
 //! did while it ran.
 use super::{
+    credits::CREDIT_USD,
     estimate::{share_label, totals},
     spend::{account_changes, earlier_usage, reply_tokens},
     state,
 };
-use crate::model::{Chat, Message, Provider};
+use crate::{
+    kit::dollars,
+    model::{Chat, Message, Provider},
+};
 use gpui_kit::{App, SharedString};
 
 /// A share of a limit of an account's that a reply used, estimated.
@@ -51,6 +55,39 @@ pub struct Total {
     pub cost: Option<f64>,
 }
 
+/// What the `weight` of a record comes to in dollars, where its provider tells no cost itself: a Codex
+/// reply's credits, or a Gemini reply's tokens at list prices, as the report of costs has them.
+fn worked_out(provider: Provider, weight: f64) -> Option<f64> {
+    match provider {
+        Provider::Codex => Some(weight * CREDIT_USD),
+        Provider::Gemini => Some(weight),
+        Provider::Claude => None,
+    }
+}
+
+/// A cost as it is written: about so much, where it was worked out from prices.
+fn written(usd: f64, worked_out: bool) -> String {
+    format!("{}{}", if worked_out { "~" } else { "" }, dollars(usd))
+}
+
+impl Spend {
+    /// What it cost, as it is written, where that is known.
+    pub fn cost(&self) -> Option<String> {
+        self.usd.map(|usd| written(usd, self.estimated))
+    }
+}
+
+/// What the replies of `chat` cost altogether, as it is written, where that is known.
+pub fn chat_cost(chat: &Chat) -> Option<String> {
+    let told = super::chat_total(chat.settings.provider, &chat.messages).cost;
+    let worked = || {
+        let records = chat.spent();
+        let costs = records.iter().filter_map(|own| worked_out(own.provider, own.weight?));
+        costs.reduce(|all, own| all + own)
+    };
+    told.map(|cost| written(cost, false)).or_else(|| Some(written(worked()?, true)))
+}
+
 /// What the reply `message` of `chat` used and cost.
 pub fn spend(chat: &Chat, message: &Message, cx: &App) -> Spend {
     let settings = message.settings.as_deref();
@@ -67,12 +104,16 @@ pub fn spend(chat: &Chat, message: &Message, cx: &App) -> Spend {
         .and_then(|at| earlier_usage(&chat.messages, at));
     let tokens = reply_tokens(provider, usage, earlier);
     let run = message.run_id.as_ref().unwrap_or(&message.id);
-    let own = (chat.settings.provider == Provider::Claude).then(|| {
+    let weight = {
         let records = chat.spent();
         let mut records = records.iter().rev();
-        records.find(|record| record.run == *run)?.weight
-    });
+        records.find(|record| record.run == *run).and_then(|own| own.weight)
+    };
+    let own = weight.filter(|_| chat.settings.provider == Provider::Claude);
     let reported = usage.and_then(|usage| usage.cost_usd);
+    let told = own.filter(|_| reported.is_some()).or(reported);
+    let worked = weight.filter(|_| told.is_none());
+    let worked = worked.and_then(|weight| worked_out(provider, weight));
     let estimate = state::held(cx);
     let uses = estimate
         .as_ref()
@@ -95,8 +136,8 @@ pub fn spend(chat: &Chat, message: &Message, cx: &App) -> Spend {
         output: tokens.output,
         cached_input: tokens.cached_input,
         reasoning: tokens.reasoning,
-        usd: own.flatten().filter(|_| reported.is_some()).or(reported),
-        estimated: false,
+        usd: told.or(worked),
+        estimated: worked.is_some(),
         credits: usage.and_then(|usage| usage.session_credits),
         limits: limits.collect(),
         changes: changes

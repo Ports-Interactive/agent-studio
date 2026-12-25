@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { undoFiles } from '$lib/transport';
+  import type { UndoneMark } from '$lib/undone-edits';
   import ConnectionDialog from './ConnectionDialog.svelte';
   let {
     conversationId,
@@ -15,7 +16,7 @@
     connectionId?: string;
     close: () => void;
     prepare: () => Promise<void>;
-    applied: () => Promise<void>;
+    applied: (marks: UndoneMark[]) => Promise<void>;
   } = $props();
   let files = $state<string[]>([]);
   // Checking can be abandoned; once files are being restored, the dialog stays open.
@@ -23,6 +24,7 @@
   let busy = $state(false);
   let error = $state('');
   let undone = $state(false);
+  let marks: UndoneMark[] = [];
   onMount(() => {
     let disposed = false;
     void (async () => {
@@ -33,7 +35,8 @@
         if (disposed) return;
         files = preview.files;
         undone = preview.undone;
-        if (undone) await applied();
+        marks = preview.marks;
+        if (marks.length) await applied(marks);
       } catch (e) {
         if (!disposed) error = String(e);
       } finally {
@@ -53,8 +56,9 @@
       if (!undone) {
         const result = await undoFiles(conversationId, runId, connectionId, true);
         undone = result.undone;
+        marks = result.marks;
       }
-      await applied();
+      await applied(marks);
       close();
     } catch (e) {
       error = String(e);

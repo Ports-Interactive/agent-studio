@@ -38,7 +38,10 @@ fn the_arrows_move_through_the_list_and_escape_closes_it(cx: &mut TestAppContext
     stand.click("message");
     stand.types("/");
     let all = stand.options().unwrap();
-    assert!(all.len() > 10 && all[0] == "/new" && all[2] == "/plan", "{all:?}");
+    assert!(
+        all.len() > 10 && all[0] == "/new" && all[2] == "/plan",
+        "{all:?}"
+    );
     stand.press("up");
     stand.press("down");
     stand.press("down");

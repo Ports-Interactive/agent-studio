@@ -15,6 +15,7 @@ import { mergeVisualizations } from './visualizations.ts';
 import { mergeArtifactRecords } from './artifact-records.ts';
 import { mergeMessageFiles } from './sent-files.ts';
 import { mergeScreenCards } from './screens.ts';
+import { mergeUndone } from './undone-edits.ts';
 import { mergeQuestions } from './questions.ts';
 import { mergeElicitations } from './elicitations.ts';
 import { mergeSteering, mergeSteeringPlaces } from './steering.ts';
@@ -231,6 +232,7 @@ function retainQuestions(selected: Conversation, other?: Conversation): Conversa
         !previous.proposedPlans?.length &&
         !previous.fileChanges &&
         !previous.filesUndone &&
+        !previous.undoneEdits &&
         !previous.accountUsage &&
         !previous.usageLimit &&
         !previous.rerouted &&
@@ -254,7 +256,7 @@ function retainQuestions(selected: Conversation, other?: Conversation): Conversa
       ...(message.compactions || previous.compactions
         ? { compactions: mergeCompactions(message.compactions, previous.compactions) }
         : {}),
-      ...(message.filesUndone || previous.filesUndone ? { filesUndone: true } : {}),
+      ...mergeUndone(message, previous),
       blocks: mergeActivityBlocks(
         message.blocks,
         previous.blocks.filter((b) => b.type === 'reasoning'),
@@ -475,7 +477,7 @@ function sameRun(
     messages.push({
       ...selected,
       ...(a.tookOver || b.tookOver ? { tookOver: a.tookOver ?? b.tookOver } : {}),
-      ...(a.filesUndone || b.filesUndone ? { filesUndone: true } : {}),
+      ...mergeUndone(a, b),
       ...(a.proposedPlans || b.proposedPlans
         ? { proposedPlans: mergeProposedPlans(a.proposedPlans, b.proposedPlans) }
         : {}),
@@ -962,6 +964,8 @@ export type RelayJob = {
     | 'release'
     | 'screens'
     | 'repository'
+    | 'pulls'
+    | 'project'
     | 'signIn'
     | 'signInCode';
   args: Record<string, unknown>;

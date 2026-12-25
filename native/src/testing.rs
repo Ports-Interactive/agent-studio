@@ -65,9 +65,8 @@ pub fn stage_over(cx: &mut TestAppContext) -> &mut VisualTestContext {
         let nav = cx.model().nav.read(cx);
         let over: Vec<_> = nav.over().map(|(_, view)| view.clone()).collect();
         let page = crate::kit::page(cx);
-        over.into_iter()
-            .fold(page, |page, view| page.put(view))
-            .into_any_element()
+        let page = over.into_iter().fold(page, |page, view| page.put(view));
+        page.put(crate::kit::over(cx)).into_any_element()
     });
     cx.simulate_resize(size(px(1200.), px(1000.)));
     settle(cx);
@@ -161,7 +160,7 @@ pub fn shapes(window: &Window) -> Vec<String> {
 }
 
 /// What the window shows once nothing more comes of what was done but with time.
-fn drawn(cx: &mut VisualTestContext) -> Vec<String> {
+pub fn drawn(cx: &mut VisualTestContext) -> Vec<String> {
     // Some things are known only once a frame laid them out, and come with the one after it.
     const FRAMES: usize = 6;
     comes_to_rest(cx);

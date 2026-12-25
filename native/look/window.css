@@ -59,7 +59,7 @@
 /* ---------- the chat ---------- */
 .as .day { display: flex; justify-content: center; margin: 4px 0 -6px; color: var(--text-faint); font: 400 var(--fs-s) / 1.4 var(--ui); }
 .as .story > .aside { padding: 0 0 6px 32px; } .as .aside.is-warn { color: var(--warning); } .as .aside.is-bad { color: var(--danger); } .as .aside > span { min-width: 0; } .as .asides { display: grid; gap: 4px; }
-.as .after b.del { color: var(--danger); } .as .hovered.on { opacity: 1; } .as .thought { min-width: 0; } .as .en > div { min-width: 0; }
+.as .after b.del { color: var(--danger); } .as .after { margin-left: -7px; } .as .after > button:first-of-type { margin-left: 0; } .as .after > .stopped:first-child { padding-left: 7px; } .as .after > .stopped + button:first-of-type { margin-left: -7px; } .as .more-cards { display: flex; } .as .hovered.on { opacity: 1; } .as .thought { min-width: 0; } .as .en > div { min-width: 0; }
 .as .mine > .st-head { min-width: 180px; }
 .as .mail-from { display: block; border-radius: var(--r1); text-align: left; } .as .mail-from:hover b { color: var(--text); }
 .as .naming > div { flex: 1; }
@@ -78,7 +78,7 @@
 .as .st-path { display: flex; min-width: 0; } .as .st-path i { flex: 0 10000 auto; overflow: hidden; text-overflow: ellipsis; } .as .st-path span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
 .as .path { display: flex; justify-content: flex-end; max-width: none; direction: ltr; } .as .path i { flex: 0 10000 auto; overflow: hidden; text-overflow: ellipsis; font-style: normal; } .as .path span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; } .as .keyed dd.path { flex: 1; min-width: 0; margin-left: 24px; }
 .as .look-in.ends { display: flex; flex-direction: column; justify-content: flex-end; } .as .look-in.ends > .look-think { flex: none; min-height: 100%; white-space: pre-line; overflow-wrap: anywhere; } .as .call-in > .look-think { background: none; }
-.as .by-steps { display: grid; gap: calc(9px * var(--air)); } .as .reply > div:not(.story) .en { display: block; padding: 0; } .as .reply > div:not(.story) .en::before { display: none; } .as .reply > div:not(.story) .en > .sg, .as .reply > div:not(.story) .en > span:empty { display: none; }
+.as .by-steps { display: grid; gap: calc(11px * var(--air)); } .as .reply > div:not(.story) .en { display: block; padding: 0; } .as .reply > div:not(.story) .en::before { display: none; } .as .reply > div:not(.story) .en > .sg, .as .reply > div:not(.story) .en > span:empty { display: none; }
 
 /* What is asked: a plan that was decided keeps its text, and a form names the page it would open. */
 .as .ask.is-told { background: var(--surface-1); box-shadow: inset 0 0 0 1px var(--border); }
@@ -133,3 +133,5 @@
 .as .zooms { position: relative; width: 100%; height: 100%; } .as .zooms:focus-visible { outline-offset: -2px; }
 .as .v-whole { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; width: 100%; height: 100%; min-height: 0; } .as .v-whole > .model3d { max-height: 100%; } .as .v-whole > .shows { width: min(100%, 980px); }
 .as .beside-in { position: relative; display: grid; width: 100%; min-width: 0; } .as .beside-in.whole { grid-template: minmax(0, 1fr) / minmax(0, 1fr); height: 100%; overflow: hidden; background: var(--code-bg); } .as .beside-in .model3d.big { width: 100%; }
+/* The files of an Undo are told as one group, and stand apart as what is right in a dialog does. */
+.as .undo-files { display: grid; gap: 11px; }

@@ -1,11 +1,13 @@
-//! Host-owned undo checkpoints. The caller supplies identities only, never paths or patches.
+//! Host-owned undo checkpoints. The caller supplies identities only, never paths or patches: which files of
+//! a checkpoint it means it says by the names a look at that told. What an Undo took back comes back by its
+//! receipt.
 use crate::{
     protocol::file_changes::{FilePatch, Snapshot},
     providers::RunRequest,
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     io::{Read, Write},
     path::{Component, Path, PathBuf},
@@ -16,6 +18,15 @@ struct Entry {
     path: PathBuf,
     before: Option<String>,
     after: Option<String>,
+    /// What the reply's recorded edits call it, for telling which of them are undone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    names: Vec<String>,
+    /// The files a rename made one share it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group: Option<usize>,
+    /// The receipt of the Undo that took it back, empty from a release that gave none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    undone: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
 struct Record {
@@ -26,11 +37,52 @@ struct Record {
     files: Vec<Entry>,
     state: String,
 }
-#[derive(Clone, Debug, Serialize)]
+/// What an Undo did, or would do.
+#[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preview {
+    /// The files it is about by their names, those left to undo while there are any.
     files: Vec<String>,
+    /// Every one of them is undone.
     pub undone: bool,
+    parts: Vec<Part>,
+    /// What brings back what this Undo took.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<String>,
+    /// How the replies are marked in their chat now, for an interface that shows a copy of it.
+    pub marks: Vec<crate::relay_sync::undone::Marked>,
+    #[serde(skip)]
+    pub found: Vec<Found>,
+    /// The replies whose files changed now, or since one that was cut short.
+    #[serde(skip)]
+    pub went: Vec<Went>,
+}
+
+/// A reply some files of which were undone, or brought back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Went {
+    pub run: String,
+    pub back: bool,
+}
+
+/// A file as Undo has it, with the name it had before where a reply renamed it: both go together.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Part {
+    name: String,
+    /// What the replies' recorded edits call it.
+    paths: Vec<String>,
+    undone: bool,
+    /// It is not as the reply left it, so it cannot be undone.
+    changed: bool,
+}
+
+/// What of a reply is undone, by its checkpoint.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    pub run: String,
+    pub files: Vec<String>,
+    pub all: bool,
 }
 
 fn read(path: &Path) -> Result<Option<String>, String> {
@@ -219,9 +271,19 @@ fn checkpoint(
     snapshot: &Snapshot,
 ) -> Result<Vec<Entry>, String> {
     let mut states: BTreeMap<PathBuf, (Option<String>, Option<String>)> = BTreeMap::new();
+    let mut names: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
+    let mut called = |path: &Path, name: &str| {
+        let names = names.entry(path.into()).or_default();
+        if !names.iter().any(|known| known == name) {
+            names.push(name.into());
+        }
+    };
+    // The files each rename made one.
+    let mut groups: Vec<BTreeSet<PathBuf>> = Vec::new();
     for edit in snapshot.edits.iter().rev() {
         for patch in edit.files.iter().rev() {
             let path = path_for(&root, reported_root, &patch.path)?;
+            called(&path, &patch.path);
             if !states.contains_key(&path) {
                 let content = read(&path)?;
                 states.insert(path.clone(), (content.clone(), content));
@@ -229,8 +291,19 @@ fn checkpoint(
             let current = states.get(&path).unwrap().0.as_deref();
             let original = reverse(current, patch)?;
             if let Some(previous) = &patch.previous_path {
+                let name = previous;
                 let previous = path_for(&root, reported_root, previous)?;
                 if previous != path {
+                    called(&previous, name);
+                    let mut one = BTreeSet::from([path.clone(), previous.clone()]);
+                    groups.retain(|group| {
+                        let apart = group.is_disjoint(&one);
+                        if !apart {
+                            one.extend(group.iter().cloned());
+                        }
+                        apart
+                    });
+                    groups.push(one);
                     if !states.contains_key(&previous) {
                         let content = read(&previous)?;
                         states.insert(previous.clone(), (content.clone(), content));
@@ -250,6 +323,9 @@ fn checkpoint(
         .into_iter()
         .filter(|(_, (a, b))| a != b)
         .map(|(path, (before, after))| Entry {
+            names: names.remove(&path).unwrap_or_default(),
+            group: groups.iter().position(|group| group.contains(&path)),
+            undone: None,
             path,
             before,
             after,
@@ -258,7 +334,11 @@ fn checkpoint(
 }
 
 fn save(path: &Path, record: &Record) -> Result<(), String> {
-    let bytes = serde_json::to_vec(record).map_err(|_| "Cannot encode Undo checkpoint")?;
+    write_json(path, record)
+}
+
+fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
+    let bytes = serde_json::to_vec(value).map_err(|_| "Cannot encode Undo checkpoint")?;
     let parent = path.parent().ok_or("Invalid checkpoint path")?;
     std::fs::create_dir_all(parent).map_err(|_| "Cannot create Undo storage")?;
     let mut file =
@@ -393,80 +473,500 @@ fn write_content(path: &Path, content: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-/// Takes back what the reply `run` edited, or with `commit` off tells which files it would. The chat works
-/// in one of the places `scopes` names, or did before it moved to a worktree of it.
-pub fn apply(
+/// One Undo, or the taking back of one. Whoever asks names replies and files as a look at them told, never
+/// paths to write or what to write there: those are the checkpoints' alone.
+pub struct Ask<'a> {
+    /// The replies whose edits it is about, in the order they were made.
+    pub runs: &'a [String],
+    /// The files it takes back, by the names of their parts; all of them where it names none.
+    pub files: Option<&'a [String]>,
+    /// The Undo whose files come back, by its receipt.
+    pub back: Option<&'a str>,
+    /// Without it nothing changes.
+    pub commit: bool,
+}
+
+/// A checkpoint as it is saved, and where.
+struct Held {
+    file: PathBuf,
+    record: Record,
+}
+
+/// What one Undo does, written down before it changes a file, so that one that was cut short is finished
+/// before anything else is undone.
+#[derive(Serialize, Deserialize)]
+struct Journal {
+    receipt: String,
+    back: bool,
+    writes: Vec<Swap>,
+    /// The entries whose files it undoes or brings back: a reply's run, and which of its files.
+    entries: Vec<(String, usize)>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+struct Swap {
+    root: PathBuf,
+    path: PathBuf,
+    from: Side,
+    to: Side,
+}
+/// The content of a file on one side of a reply's edits.
+#[derive(Clone, Serialize, Deserialize)]
+struct Side {
+    run: String,
+    file: usize,
+    before: bool,
+}
+
+type Records = BTreeMap<String, Held>;
+
+impl Side {
+    fn content<'a>(&self, records: &'a Records) -> Result<&'a Option<String>, String> {
+        let held = records.get(&self.run);
+        let entry = held.and_then(|held| held.record.files.get(self.file));
+        let entry = entry.ok_or("Invalid Undo checkpoint")?;
+        Ok(if self.before {
+            &entry.before
+        } else {
+            &entry.after
+        })
+    }
+}
+
+impl Record {
+    /// Tells each file that is undone, as releases before files could be chosen told it of all at once.
+    fn settle(&mut self) -> Result<(), String> {
+        let told = self.files.iter().any(|entry| entry.undone.is_some());
+        let whole = self.state == "undone";
+        if !whole && (told || self.state != "applying") {
+            return Ok(());
+        }
+        for entry in self.files.iter_mut().filter(|entry| entry.undone.is_none()) {
+            // One such a release began and never finished left some of the files restored.
+            if whole || read(&checked(&self.root, &entry.path)?)? == entry.before {
+                entry.undone = Some(String::new());
+            }
+        }
+        Ok(())
+    }
+
+    fn all_undone(&self) -> bool {
+        self.files.iter().all(|entry| entry.undone.is_some())
+    }
+
+    /// An earlier release finishes what is "applying" from either side of each file, so it takes back the
+    /// rest of a reply some files of which are undone.
+    fn state(&self) -> &'static str {
+        match self.files.iter().any(|entry| entry.undone.is_some()) {
+            _ if self.all_undone() => "undone",
+            true => "applying",
+            false => "ready",
+        }
+    }
+
+    /// A file as it is told, from the folder of the chat on.
+    fn name(&self, entry: &Entry) -> String {
+        let path = entry.path.strip_prefix(&self.root);
+        path.unwrap_or(&entry.path).to_string_lossy().into_owned()
+    }
+
+    /// What of the reply is undone, by the names its edits have for the files.
+    fn found(&self) -> Found {
+        let undone = self.files.iter().filter(|entry| entry.undone.is_some());
+        let names = undone.flat_map(|entry| match entry.names.is_empty() {
+            true => vec![self.name(entry).replace('\\', "/")],
+            false => entry.names.clone(),
+        });
+        let mut files: Vec<String> = Vec::new();
+        for name in names {
+            if !files.contains(&name) {
+                files.push(name);
+            }
+        }
+        Found {
+            run: self.run.clone(),
+            files,
+            all: self.all_undone(),
+        }
+    }
+}
+
+/// What tells one file from another: Windows knows it whatever the case of its name.
+fn key(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    if cfg!(windows) {
+        path.to_lowercase()
+    } else {
+        path.into_owned()
+    }
+}
+
+fn journal_of(data: &Path, conversation: &str) -> PathBuf {
+    let folder = data.join("undo").join("pending");
+    folder.join(format!("{conversation}.json"))
+}
+
+fn load(data: &Path, run: &str) -> Result<Option<Held>, String> {
+    let file = data.join("undo").join(format!("{run}.json"));
+    let Some(text) = read(&file)? else {
+        return Ok(None);
+    };
+    let record = serde_json::from_str(&text).map_err(|_| "Invalid Undo checkpoint")?;
+    Ok(Some(Held { file, record }))
+}
+
+/// Notes what `journal` did in the checkpoints, and is done with it.
+fn note(journal: &Journal, records: &mut Records, file: &Path) -> Result<(), String> {
+    for (run, at) in &journal.entries {
+        let held = records.get_mut(run);
+        let entry = held.and_then(|held| held.record.files.get_mut(*at));
+        let entry = entry.ok_or("Invalid Undo checkpoint")?;
+        entry.undone = (!journal.back).then(|| journal.receipt.clone());
+    }
+    for held in records.values_mut() {
+        if journal
+            .entries
+            .iter()
+            .any(|(run, _)| *run == held.record.run)
+        {
+            held.record.state = held.record.state().into();
+            save(&held.file, &held.record)?;
+        }
+    }
+    std::fs::remove_file(file).map_err(|_| "Cannot finish Undo".into())
+}
+
+impl Journal {
+    fn went(&self) -> Vec<Went> {
+        let mut went: Vec<Went> = Vec::new();
+        for (run, _) in &self.entries {
+            if went.iter().all(|known| known.run != *run) {
+                went.push(Went {
+                    run: run.clone(),
+                    back: self.back,
+                });
+            }
+        }
+        went
+    }
+}
+
+/// Finishes the Undo of the chat that was cut short, if one was. A file somebody changed since stays.
+fn finish(data: &Path, conversation: &str) -> Result<Vec<Went>, String> {
+    let file = journal_of(data, conversation);
+    let Some(text) = read(&file)? else {
+        return Ok(Vec::new());
+    };
+    let journal: Journal = serde_json::from_str(&text).map_err(|_| "Invalid Undo checkpoint")?;
+    let mut records = Records::new();
+    for (run, _) in &journal.entries {
+        if !records.contains_key(run) {
+            // One whose checkpoint is gone has nothing to be finished by.
+            let Some(held) = load(data, run)? else {
+                std::fs::remove_file(&file).map_err(|_| "Cannot finish Undo")?;
+                return Ok(Vec::new());
+            };
+            records.insert(run.clone(), held);
+        }
+    }
+    for write in &journal.writes {
+        checked(&write.root, &write.path)?;
+        if read(&write.path)? == *write.from.content(&records)? {
+            write_content(&write.path, write.to.content(&records)?.as_deref()).map_err(|e| {
+                format!("{e}. Some files may already be restored; retry to finish Undo.")
+            })?;
+        }
+    }
+    note(&journal, &mut records, &file)?;
+    Ok(journal.went())
+}
+
+/// Changes every file or none of them.
+fn change(
     data: &Path,
     conversation: &str,
-    run: &str,
-    scopes: &[crate::providers::sessions::Fingerprint],
-    commit: bool,
-) -> Result<Preview, String> {
-    uuid::Uuid::parse_str(conversation).map_err(|_| "Invalid conversation id")?;
-    uuid::Uuid::parse_str(run).map_err(|_| "Invalid run id")?;
-    let path = data.join("undo").join(format!("{run}.json"));
-    let bytes = read(&path)?.ok_or("No complete Undo checkpoint is available on this computer for that response. Older responses, private files, shell edits, and incomplete diffs cannot be undone here.")?;
-    let mut record: Record = serde_json::from_str(&bytes).map_err(|_| "Invalid Undo checkpoint")?;
-    let here = scopes.iter().any(|scope| scope.matches(&record.scope));
-    if record.conversation != conversation || record.run != run || !here {
-        return Err("Undo checkpoint belongs to a different conversation or computer".into());
+    journal: &Journal,
+    records: &mut Records,
+) -> Result<(), String> {
+    let file = journal_of(data, conversation);
+    write_json(&file, journal)?;
+    let mut done: Vec<&Swap> = Vec::new();
+    let mut failed = None;
+    for write in &journal.writes {
+        let went = checked(&write.root, &write.path).and_then(|_| {
+            if read(&write.path)? != *write.from.content(records)? {
+                return Err("A file changed meanwhile".into());
+            }
+            write_content(&write.path, write.to.content(records)?.as_deref())
+        });
+        if let Err(error) = went {
+            failed = Some(error);
+            break;
+        }
+        done.push(write);
     }
-    if record.files.is_empty() {
-        return Err("This response has no reversible file changes".into());
-    }
-    let preview = Preview {
-        files: record
-            .files
-            .iter()
-            .map(|e| {
-                e.path
-                    .strip_prefix(&record.root)
-                    .unwrap_or(&e.path)
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .collect(),
-        undone: record.state == "undone",
+    let Some(error) = failed else {
+        return note(journal, records, &file);
     };
-    if preview.undone {
-        return Ok(preview);
-    }
-    // Validate every file before changing any of them. An interrupted transaction can
-    // finish only if each file still matches one of its two recorded states.
-    for entry in &record.files {
-        checked(&record.root, &entry.path)?;
-        let current = read(&entry.path)?;
-        if current != entry.after && !(record.state == "applying" && current == entry.before) {
+    for write in done.into_iter().rev() {
+        let returned = write.from.content(records);
+        let returned = returned.and_then(|before| write_content(&write.path, before.as_deref()));
+        if returned.is_err() {
             return Err(format!(
-                "{} has changed since this response. Undo was not applied.",
-                entry.path.file_name().unwrap_or_default().to_string_lossy()
+                "{error}. Some files may already be restored; retry to finish Undo."
             ));
         }
     }
-    if !commit {
-        return Ok(preview);
+    let _ = std::fs::remove_file(&file);
+    Err(format!("{error}. No file was changed."))
+}
+
+/// The entries of one file, in the order of the replies that edited it: which checkpoint, and which of its
+/// files.
+type Chain = Vec<(usize, usize)>;
+
+/// Files that are undone together: one alone, or one with the name it had before.
+struct Unit {
+    name: String,
+    chains: Vec<Chain>,
+}
+
+struct Looked {
+    held: Vec<Held>,
+    units: Vec<Unit>,
+}
+
+impl Looked {
+    fn of(held: Vec<Held>) -> Self {
+        let mut chains: BTreeMap<String, Chain> = BTreeMap::new();
+        for (which, own) in held.iter().enumerate() {
+            for (at, entry) in own.record.files.iter().enumerate() {
+                chains
+                    .entry(key(&entry.path))
+                    .or_default()
+                    .push((which, at));
+            }
+        }
+        // Files belong together that a reply renamed, or that are called the same in the folder of the chat
+        // and in the worktree it moved to.
+        let mut units: Vec<Unit> = Vec::new();
+        let entry = |(which, at): (usize, usize)| &held[which].record.files[at];
+        for chain in chains.into_values() {
+            let last = chain[chain.len() - 1];
+            let name = held[last.0].record.name(entry(last));
+            let is_one = |unit: &Unit| {
+                let mut others = unit.chains.iter().flatten();
+                unit.name == name
+                    || others.any(|other| {
+                        chain.iter().any(|own| {
+                            let group = entry(*own).group;
+                            own.0 == other.0 && group.is_some() && group == entry(*other).group
+                        })
+                    })
+            };
+            let (with, apart): (Vec<Unit>, Vec<Unit>) = units.into_iter().partition(is_one);
+            let mut whole: Vec<Chain> = with.into_iter().flat_map(|unit| unit.chains).collect();
+            whole.push(chain);
+            // It is called what it is called now, or was last.
+            let newest = whole.iter().map(|chain| chain[chain.len() - 1]);
+            let named = newest.max_by_key(|own| (entry(*own).after.is_some(), own.0));
+            let named = named.unwrap_or(last);
+            units = apart;
+            units.push(Unit {
+                name: held[named.0].record.name(entry(named)),
+                chains: whole,
+            });
+        }
+        units.sort_by(|a, b| a.name.cmp(&b.name));
+        Self { held, units }
     }
-    record.state = "applying".into();
-    save(&path, &record)?;
-    for entry in &record.files {
-        checked(&record.root, &entry.path)?;
-        let current = read(&entry.path)?;
-        if current == entry.before {
+
+    fn entry(&self, (which, at): (usize, usize)) -> &Entry {
+        &self.held[which].record.files[at]
+    }
+
+    /// The entries of `chain` that `counts`, if any.
+    fn those(&self, chain: &Chain, counts: impl Fn(&Entry) -> bool) -> Option<Chain> {
+        let those = chain.iter().copied().filter(|own| counts(self.entry(*own)));
+        let those: Chain = those.collect();
+        (!those.is_empty()).then_some(those)
+    }
+
+    /// What undoing the entries of `chain` changes, or with `back` bringing them back. Fails where the file
+    /// is not as they left it.
+    fn write(&self, chain: &Chain, back: bool) -> Result<Swap, String> {
+        let (first, last) = (chain[0], chain[chain.len() - 1]);
+        let side = |own: (usize, usize), before: bool| Side {
+            run: self.held[own.0].record.run.clone(),
+            file: own.1,
+            before,
+        };
+        let (from, to) = match back {
+            false => (side(last, false), side(first, true)),
+            true => (side(first, true), side(last, false)),
+        };
+        let is = match back {
+            false => &self.entry(last).after,
+            true => &self.entry(first).before,
+        };
+        let (root, path) = (&self.held[last.0].record.root, &self.entry(last).path);
+        checked(root, path)?;
+        let follow = chain.windows(2);
+        let mut follow = follow.map(|two| (self.entry(two[0]), self.entry(two[1])));
+        if read(path)? != *is || follow.any(|(one, next)| one.after != next.before) {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            return Err(match back {
+                false => {
+                    format!("{name} has changed since this response. Undo was not applied.")
+                }
+                true => format!("{name} has changed since Undo. Nothing was brought back."),
+            });
+        }
+        Ok(Swap {
+            root: root.clone(),
+            path: path.clone(),
+            from,
+            to,
+        })
+    }
+
+    fn part(&self, unit: &Unit) -> Part {
+        let entries = || unit.chains.iter().flatten().map(|own| self.entry(*own));
+        let mut paths: Vec<String> = Vec::new();
+        for name in entries().flat_map(|entry| &entry.names) {
+            if !paths.contains(name) {
+                paths.push(name.clone());
+            }
+        }
+        let left = unit.chains.iter();
+        let left: Vec<Chain> = left
+            .filter_map(|chain| self.those(chain, |entry| entry.undone.is_none()))
+            .collect();
+        Part {
+            name: unit.name.clone(),
+            paths,
+            undone: left.is_empty(),
+            changed: left.iter().any(|chain| self.write(chain, false).is_err()),
+        }
+    }
+
+    fn preview(&self, receipt: Option<String>) -> Preview {
+        let parts: Vec<Part> = self.units.iter().map(|unit| self.part(unit)).collect();
+        let undone = parts.iter().all(|part| part.undone);
+        let listed = parts.iter().filter(|part| undone || !part.undone);
+        Preview {
+            files: listed.map(|part| part.name.clone()).collect(),
+            undone,
+            parts,
+            receipt,
+            marks: Vec::new(),
+            found: self.held.iter().map(|held| held.record.found()).collect(),
+            went: Vec::new(),
+        }
+    }
+}
+
+/// Takes back what the replies of `ask` edited, brings back what an Undo took, or only tells which files
+/// that would be. The chat works in one of the places `scopes` names, or did before it moved to a worktree of
+/// it.
+pub fn apply(
+    data: &Path,
+    conversation: &str,
+    scopes: &[crate::providers::sessions::Fingerprint],
+    ask: &Ask,
+) -> Result<Preview, String> {
+    uuid::Uuid::parse_str(conversation).map_err(|_| "Invalid conversation id")?;
+    let finished = finish(data, conversation)?;
+    let mut preview = looked_at(data, conversation, scopes, ask)?;
+    preview.went.extend(finished);
+    Ok(preview)
+}
+
+fn looked_at(
+    data: &Path,
+    conversation: &str,
+    scopes: &[crate::providers::sessions::Fingerprint],
+    ask: &Ask,
+) -> Result<Preview, String> {
+    let alone = ask.runs.len() == 1;
+    let mut held = Vec::new();
+    for run in ask.runs {
+        uuid::Uuid::parse_str(run).map_err(|_| "Invalid run id")?;
+        let Some(mut own) = load(data, run)? else {
+            continue;
+        };
+        let record = &own.record;
+        let here = scopes.iter().any(|scope| scope.matches(&record.scope));
+        if record.conversation != conversation || record.run != *run || !here {
+            if alone {
+                return Err(
+                    "Undo checkpoint belongs to a different conversation or computer".into(),
+                );
+            }
             continue;
         }
-        if current != entry.after {
-            return Err("A file changed during Undo. Some files may already be restored; retry after reviewing the files.".into());
+        own.record.settle()?;
+        if alone || !own.record.files.is_empty() {
+            held.push(own);
         }
-        write_content(&entry.path, entry.before.as_deref()).map_err(|e| {
-            format!("{e}. Some files may already be restored; retry to finish Undo.")
-        })?;
     }
-    record.state = "undone".into();
-    save(&path, &record)?;
-    Ok(Preview {
-        undone: true,
-        ..preview
-    })
+    if held.is_empty() {
+        return Err("No complete Undo checkpoint is available on this computer for that response. Older responses, private files, shell edits, and incomplete diffs cannot be undone here.".into());
+    }
+    let looked = Looked::of(held);
+    if looked.units.is_empty() {
+        return Err("This response has no reversible file changes".into());
+    }
+    let mut chosen: Vec<Chain> = Vec::new();
+    match (ask.back, ask.files) {
+        (Some(receipt), _) => {
+            let chains = looked.units.iter().flat_map(|unit| &unit.chains);
+            chosen.extend(chains.filter_map(|chain| {
+                looked.those(chain, |entry| entry.undone.as_deref() == Some(receipt))
+            }));
+        }
+        // A look at each file says of it alone that it changed.
+        (None, Some(_)) if !ask.commit => return Ok(looked.preview(None)),
+        (None, files) => {
+            if let Some(name) = files
+                .into_iter()
+                .flatten()
+                .find(|name| looked.units.iter().all(|unit| unit.name != **name))
+            {
+                return Err(format!(
+                    "{name} is no longer among these edits. Reopen Undo."
+                ));
+            }
+            let units = looked.units.iter();
+            let units = units.filter(|unit| files.is_none_or(|files| files.contains(&unit.name)));
+            let chains = units.flat_map(|unit| &unit.chains);
+            chosen.extend(
+                chains.filter_map(|chain| looked.those(chain, |entry| entry.undone.is_none())),
+            );
+        }
+    }
+    // Every file is looked at before any of them changes.
+    let back = ask.back.is_some();
+    let writes = chosen.iter().map(|chain| looked.write(chain, back));
+    let writes = writes.collect::<Result<Vec<Swap>, String>>()?;
+    if !ask.commit || writes.is_empty() {
+        return Ok(looked.preview(None));
+    }
+    let Looked { held, .. } = &looked;
+    let entries = chosen.iter().flatten();
+    let entries = entries.map(|(which, at)| (held[*which].record.run.clone(), *at));
+    let journal = Journal {
+        receipt: uuid::Uuid::new_v4().to_string(),
+        back,
+        writes,
+        entries: entries.collect(),
+    };
+    let order: Vec<String> = held.iter().map(|held| held.record.run.clone()).collect();
+    let mut records: Records = order.iter().cloned().zip(looked.held).collect();
+    change(data, conversation, &journal, &mut records)?;
+    let held = order.iter().filter_map(|run| records.remove(run)).collect();
+    let mut preview = Looked::of(held).preview((!back).then(|| journal.receipt.clone()));
+    preview.went = journal.went();
+    Ok(preview)
 }
 
 #[cfg(test)]
@@ -476,6 +976,22 @@ mod tests {
     use crate::providers::sessions::Fingerprint;
     fn place(name: &str) -> Fingerprint {
         Fingerprint::of(&[("path", name.into()), ("computer", "here".into())]).unwrap()
+    }
+    fn undo(
+        data: &Path,
+        conversation: &str,
+        run: &str,
+        at: &str,
+        commit: bool,
+    ) -> Result<Preview, String> {
+        let runs = [run.to_owned()];
+        let ask = Ask {
+            runs: &runs,
+            files: None,
+            back: None,
+            commit,
+        };
+        apply(data, conversation, &[place(at)], &ask)
     }
     fn patch(path: &str, before: &str, after: &str) -> FilePatch {
         FilePatch {
@@ -497,6 +1013,75 @@ mod tests {
             uuid::Uuid::new_v4().to_string(),
             uuid::Uuid::new_v4().to_string(),
         )
+    }
+    /// A chat's folder, whose replies edited it one after another.
+    struct Desk {
+        dir: tempfile::TempDir,
+        conversation: String,
+        runs: Vec<String>,
+    }
+    impl Desk {
+        fn new() -> Self {
+            let (dir, conversation, _) = fixture();
+            std::fs::create_dir(dir.path().join("project")).unwrap();
+            Self {
+                dir,
+                conversation,
+                runs: Vec::new(),
+            }
+        }
+        fn write(&self, file: &str, content: &str) {
+            std::fs::write(self.dir.path().join("project").join(file), content).unwrap();
+        }
+        fn read(&self, file: &str) -> Option<String> {
+            std::fs::read_to_string(self.dir.path().join("project").join(file)).ok()
+        }
+        fn replies(&mut self, patches: Vec<FilePatch>) -> String {
+            let run = uuid::Uuid::new_v4().to_string();
+            record(self.dir.path(), &self.conversation, &run, patches);
+            self.runs.push(run.clone());
+            run
+        }
+        fn ask(
+            &self,
+            runs: &[String],
+            files: Option<&[&str]>,
+            back: Option<&str>,
+            commit: bool,
+        ) -> Result<Preview, String> {
+            let files = files.map(|files| files.iter().map(|file| file.to_string()).collect());
+            let files: Option<Vec<String>> = files;
+            let ask = Ask {
+                runs,
+                files: files.as_deref(),
+                back,
+                commit,
+            };
+            apply(
+                self.dir.path(),
+                &self.conversation,
+                &[place("project")],
+                &ask,
+            )
+        }
+        fn saved(&self, run: &str) -> serde_json::Value {
+            let file = self.dir.path().join("undo").join(format!("{run}.json"));
+            serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+        }
+        fn save(&self, run: &str, record: &serde_json::Value) {
+            let file = self.dir.path().join("undo").join(format!("{run}.json"));
+            std::fs::write(file, record.to_string()).unwrap();
+        }
+        fn is_pending(&self) -> bool {
+            journal_of(self.dir.path(), &self.conversation).exists()
+        }
+    }
+    /// Each part by its name, and whether it is undone or changed.
+    fn parts(preview: &Preview) -> Vec<(&str, bool, bool)> {
+        let parts = preview.parts.iter();
+        parts
+            .map(|part| (&*part.name, part.undone, part.changed))
+            .collect()
     }
     fn record(root: &Path, conversation: &str, run: &str, patches: Vec<FilePatch>) {
         let project = root.join("project").canonicalize().unwrap();
@@ -537,34 +1122,32 @@ mod tests {
                 patch("b.txt", "before", "after"),
             ],
         );
-        let preview = apply(dir.path(), &conversation, &run, &[place("project")], false).unwrap();
+        let preview = undo(dir.path(), &conversation, &run, "project", false).unwrap();
         assert_eq!(preview.files.len(), 2);
         assert_eq!(
             std::fs::read_to_string(project.join("a.txt")).unwrap(),
             "after\n"
         );
         std::fs::write(project.join("b.txt"), "user edit\n").unwrap();
-        assert!(
-            apply(dir.path(), &conversation, &run, &[place("project")], true)
-                .unwrap_err()
-                .contains("changed")
-        );
+        assert!(undo(dir.path(), &conversation, &run, "project", true)
+            .unwrap_err()
+            .contains("changed"));
         assert_eq!(
             std::fs::read_to_string(project.join("a.txt")).unwrap(),
             "after\n"
         );
         std::fs::write(project.join("b.txt"), "after\n").unwrap();
-        assert!(apply(dir.path(), &conversation, &run, &[place("other")], true).is_err());
-        assert!(apply(
+        assert!(undo(dir.path(), &conversation, &run, "other", true).is_err());
+        assert!(undo(
             dir.path(),
             &uuid::Uuid::new_v4().to_string(),
             &run,
-            &[place("project")],
+            "project",
             true
         )
         .is_err());
         assert!(
-            apply(dir.path(), &conversation, &run, &[place("project")], true)
+            undo(dir.path(), &conversation, &run, "project", true)
                 .unwrap()
                 .undone
         );
@@ -574,7 +1157,7 @@ mod tests {
         );
         std::fs::write(project.join("a.txt"), "later user work").unwrap();
         assert!(
-            apply(dir.path(), &conversation, &run, &[place("project")], true)
+            undo(dir.path(), &conversation, &run, "project", true)
                 .unwrap()
                 .undone
         );
@@ -628,7 +1211,7 @@ mod tests {
                 patch("renamed.txt", "middle", "final"),
             ],
         );
-        apply(dir.path(), &conversation, &run, &[place("project")], true).unwrap();
+        undo(dir.path(), &conversation, &run, "project", true).unwrap();
         assert!(!project.join("new.txt").exists());
         assert!(!project.join("renamed.txt").exists());
         assert_eq!(
@@ -677,7 +1260,7 @@ mod tests {
             patches.push(patch(&format!("f{index}.txt"), "before", "after"));
         }
         record(dir.path(), &conversation, &run, patches);
-        let preview = apply(dir.path(), &conversation, &run, &[place("project")], true).unwrap();
+        let preview = undo(dir.path(), &conversation, &run, "project", true).unwrap();
         assert_eq!(preview.files.len(), 41);
         assert_eq!(
             std::fs::read_to_string(project.join("large.txt")).unwrap(),
@@ -706,9 +1289,383 @@ mod tests {
         save(&path, &r).unwrap();
         std::fs::write(project.join("a.txt"), "before\n").unwrap();
         assert!(
-            apply(dir.path(), &conversation, &run, &[place("project")], true)
+            undo(dir.path(), &conversation, &run, "project", true)
                 .unwrap()
                 .undone
         );
+    }
+
+    #[test]
+    fn chosen_files_are_undone_and_brought_back_alone() {
+        let mut desk = Desk::new();
+        for file in ["a.txt", "b.txt", "c.txt"] {
+            desk.write(file, "after\n");
+        }
+        let files = ["a.txt", "b.txt", "c.txt"];
+        let run = desk.replies(files.map(|file| patch(file, "before", "after")).into());
+        let runs = [run.clone()];
+        // One its user changed since is told of, and keeps nobody from undoing the others.
+        desk.write("c.txt", "own\n");
+        let look = desk.ask(&runs, Some(&[]), None, false).unwrap();
+        let (left, changed) = (("a.txt", false, false), ("c.txt", false, true));
+        assert_eq!(parts(&look), [left, ("b.txt", false, false), changed]);
+        assert!(desk
+            .ask(&runs, None, None, false)
+            .unwrap_err()
+            .contains("c.txt has changed"));
+        assert!(desk
+            .ask(&runs, Some(&["a.txt", "c.txt"]), None, true)
+            .is_err());
+        assert_eq!(
+            desk.read("a.txt").unwrap(),
+            "after\n",
+            "none of them changed"
+        );
+        assert!(desk
+            .ask(&runs, Some(&["../a.txt"]), None, true)
+            .unwrap_err()
+            .contains("no longer"));
+
+        let undone = desk.ask(&runs, Some(&["a.txt"]), None, true).unwrap();
+        assert_eq!(
+            parts(&undone),
+            [("a.txt", true, false), ("b.txt", false, false), changed]
+        );
+        assert_eq!(
+            (undone.undone, &undone.files),
+            (false, &vec!["b.txt".into(), "c.txt".into()])
+        );
+        assert_eq!(
+            undone.found,
+            [Found {
+                run: run.clone(),
+                files: vec!["a.txt".into()],
+                all: false
+            }]
+        );
+        assert_eq!(
+            undone.went,
+            [Went {
+                run: run.clone(),
+                back: false
+            }]
+        );
+        assert_eq!(
+            (desk.read("a.txt").unwrap(), desk.read("b.txt").unwrap()),
+            ("before\n".into(), "after\n".into())
+        );
+
+        let second = desk.ask(&runs, Some(&["b.txt"]), None, true).unwrap();
+        // Each Undo brings back what it took, whatever was undone besides.
+        let receipt = undone.receipt.unwrap();
+        let back = desk.ask(&runs, None, Some(&receipt), true).unwrap();
+        assert_eq!(
+            parts(&back),
+            [("a.txt", false, false), ("b.txt", true, false), changed]
+        );
+        assert_eq!(
+            (desk.read("a.txt").unwrap(), desk.read("b.txt").unwrap()),
+            ("after\n".into(), "before\n".into())
+        );
+        assert_eq!(back.receipt, None);
+        assert_eq!(back.went, [Went { run, back: true }]);
+        // Once is enough.
+        assert_eq!(
+            desk.ask(&runs, None, Some(&receipt), true).unwrap().went,
+            []
+        );
+        // What its user wrote since is not written over.
+        desk.write("b.txt", "own\n");
+        let error = desk
+            .ask(&runs, None, second.receipt.as_deref(), true)
+            .unwrap_err();
+        assert_eq!(
+            error,
+            "b.txt has changed since Undo. Nothing was brought back."
+        );
+        assert!(!desk.is_pending());
+    }
+    #[test]
+    fn a_renamed_file_goes_back_whole_and_made_and_deleted_ones_come_again() {
+        let mut desk = Desk::new();
+        desk.write("new.txt", "new\n");
+        desk.write("renamed.txt", "after\n");
+        desk.write("other.txt", "after\n");
+        let hunk = |old: u64, new: u64, line: &str| Hunk {
+            old_start: old,
+            old_lines: old,
+            new_start: new,
+            new_lines: new,
+            lines: vec![line.into()],
+        };
+        let of = |path: &str, kind: &str, hunk: Hunk| FilePatch {
+            path: path.into(),
+            kind: kind.into(),
+            previous_path: None,
+            hunks: Some(vec![hunk]),
+        };
+        let mut renamed = patch("renamed.txt", "before", "after");
+        renamed.kind = "renamed".into();
+        renamed.previous_path = Some("old.txt".into());
+        let run = desk.replies(vec![
+            of("new.txt", "added", hunk(0, 1, "+new")),
+            of("gone.txt", "deleted", hunk(1, 0, "-gone")),
+            renamed,
+            patch("other.txt", "before", "after"),
+        ]);
+        let runs = [run];
+        let look = desk.ask(&runs, Some(&[]), None, false).unwrap();
+        let named: Vec<&str> = look.parts.iter().map(|part| &*part.name).collect();
+        assert_eq!(named, ["gone.txt", "new.txt", "other.txt", "renamed.txt"]);
+        let mut paths = look.parts[3].paths.clone();
+        paths.sort();
+        assert_eq!(paths, ["old.txt", "renamed.txt"]);
+        let undone = desk
+            .ask(
+                &runs,
+                Some(&["gone.txt", "new.txt", "renamed.txt"]),
+                None,
+                true,
+            )
+            .unwrap();
+        let all = ["new.txt", "gone.txt", "old.txt", "renamed.txt", "other.txt"];
+        let there = |desk: &Desk| all.map(|file| desk.read(file));
+        let of = |text: &str| Some(text.to_owned());
+        assert_eq!(
+            there(&desk),
+            [None, of("gone\n"), of("before\n"), None, of("after\n")]
+        );
+        desk.ask(&runs, None, undone.receipt.as_deref(), true)
+            .unwrap();
+        assert_eq!(
+            there(&desk),
+            [of("new\n"), None, None, of("after\n"), of("after\n")]
+        );
+    }
+    #[test]
+    fn the_edits_of_a_whole_chat_are_undone_together() {
+        let mut desk = Desk::new();
+        desk.write("a.txt", "one\n");
+        desk.write("b.txt", "after\n");
+        let first = desk.replies(vec![
+            patch("a.txt", "zero", "one"),
+            patch("b.txt", "before", "after"),
+        ]);
+        desk.write("a.txt", "two\n");
+        let second = desk.replies(vec![patch("a.txt", "one", "two")]);
+        let nothing = uuid::Uuid::new_v4().to_string();
+        let runs = [first.clone(), nothing, second.clone()];
+        // By itself the first reply's file is no longer as it left it.
+        let look = desk.ask(&runs[..1], Some(&[]), None, false).unwrap();
+        assert_eq!(
+            parts(&look),
+            [("a.txt", false, true), ("b.txt", false, false)]
+        );
+        let look = desk.ask(&runs, Some(&[]), None, false).unwrap();
+        assert_eq!(
+            parts(&look),
+            [("a.txt", false, false), ("b.txt", false, false)]
+        );
+        // What was undone before stays so when the whole is brought back.
+        desk.ask(&runs[2..], None, None, true).unwrap();
+        assert_eq!(desk.read("a.txt").unwrap(), "one\n");
+        let whole = desk.ask(&runs, None, None, true).unwrap();
+        assert!(whole.undone);
+        assert_eq!(
+            whole
+                .found
+                .iter()
+                .map(|found| found.all)
+                .collect::<Vec<_>>(),
+            [true, true]
+        );
+        assert_eq!(
+            (desk.read("a.txt").unwrap(), desk.read("b.txt").unwrap()),
+            ("zero\n".into(), "before\n".into())
+        );
+        let back = desk
+            .ask(&runs, None, whole.receipt.as_deref(), true)
+            .unwrap();
+        assert_eq!(
+            (desk.read("a.txt").unwrap(), desk.read("b.txt").unwrap()),
+            ("one\n".into(), "after\n".into())
+        );
+        assert_eq!(
+            back.found.iter().map(|found| found.all).collect::<Vec<_>>(),
+            [false, true]
+        );
+        // Both replies' edits of a file go in one step.
+        let mut desk = Desk::new();
+        desk.write("a.txt", "one\n");
+        desk.replies(vec![patch("a.txt", "zero", "one")]);
+        desk.write("a.txt", "two\n");
+        desk.replies(vec![patch("a.txt", "one", "two")]);
+        let runs = desk.runs.clone();
+        let whole = desk.ask(&runs, Some(&["a.txt"]), None, true).unwrap();
+        assert_eq!(desk.read("a.txt").unwrap(), "zero\n");
+        desk.ask(&runs, None, whole.receipt.as_deref(), true)
+            .unwrap();
+        assert_eq!(desk.read("a.txt").unwrap(), "two\n");
+        // Unless somebody else edited it between them.
+        let mut desk = Desk::new();
+        desk.write("a.txt", "one\n");
+        desk.replies(vec![patch("a.txt", "zero", "one")]);
+        desk.write("a.txt", "three\n");
+        desk.replies(vec![patch("a.txt", "own", "three")]);
+        let look = desk.ask(&desk.runs, Some(&[]), None, false).unwrap();
+        assert_eq!(parts(&look), [("a.txt", false, true)]);
+    }
+    #[test]
+    fn one_that_was_cut_short_is_finished_before_anything_else() {
+        let mut desk = Desk::new();
+        for file in ["a.txt", "b.txt", "c.txt"] {
+            desk.write(file, "after\n");
+        }
+        let files = ["a.txt", "b.txt", "c.txt"];
+        let run = desk.replies(files.map(|file| patch(file, "before", "after")).into());
+        let side = |file: usize, before: bool| Side {
+            run: run.clone(),
+            file,
+            before,
+        };
+        let project = desk.dir.path().join("project").canonicalize().unwrap();
+        let journal = |back: bool| Journal {
+            receipt: "it".into(),
+            back,
+            writes: (0..2)
+                .map(|at| Swap {
+                    root: project.clone(),
+                    path: project.join(files[at]),
+                    from: side(at, back),
+                    to: side(at, !back),
+                })
+                .collect(),
+            entries: vec![(run.clone(), 0), (run.clone(), 1)],
+        };
+        let cut_short = |desk: &Desk, back: bool| {
+            write_json(
+                &journal_of(desk.dir.path(), &desk.conversation),
+                &journal(back),
+            )
+            .unwrap();
+        };
+        // The first of two files was restored when the app ended.
+        cut_short(&desk, false);
+        desk.write("a.txt", "before\n");
+        let runs = [run.clone()];
+        let look = desk.ask(&runs, Some(&[]), None, false).unwrap();
+        assert_eq!(
+            parts(&look),
+            [
+                ("a.txt", true, false),
+                ("b.txt", true, false),
+                ("c.txt", false, false)
+            ]
+        );
+        assert_eq!(desk.read("b.txt").unwrap(), "before\n");
+        assert_eq!(
+            look.went,
+            [Went {
+                run: run.clone(),
+                back: false
+            }]
+        );
+        assert!(!desk.is_pending());
+        // The same as they are brought back, and one written in since is left alone.
+        cut_short(&desk, true);
+        desk.write("a.txt", "own\n");
+        let look = desk.ask(&runs, Some(&[]), None, false).unwrap();
+        assert_eq!(
+            parts(&look),
+            [
+                ("a.txt", false, true),
+                ("b.txt", false, false),
+                ("c.txt", false, false)
+            ]
+        );
+        assert_eq!(
+            (desk.read("a.txt").unwrap(), desk.read("b.txt").unwrap()),
+            ("own\n".into(), "after\n".into())
+        );
+    }
+    #[test]
+    fn a_file_that_cannot_be_written_leaves_the_others_as_they_were() {
+        let mut desk = Desk::new();
+        desk.write("a.txt", "after\n");
+        desk.write("b.txt", "after\n");
+        let run = desk.replies(vec![
+            patch("a.txt", "before", "after"),
+            patch("b.txt", "before", "after"),
+        ]);
+        let mut held = load(desk.dir.path(), &run).unwrap().unwrap();
+        let looked = Looked::of(vec![load(desk.dir.path(), &run).unwrap().unwrap()]);
+        let writes = looked.units.iter().flat_map(|unit| &unit.chains);
+        let mut writes: Vec<Swap> = writes
+            .map(|chain| looked.write(chain, false).unwrap())
+            .collect();
+        // Its folder went as the files were being changed.
+        writes[1].path = writes[1].root.join("gone").join("b.txt");
+        let journal = Journal {
+            receipt: "it".into(),
+            back: false,
+            writes,
+            entries: vec![(run.clone(), 0), (run.clone(), 1)],
+        };
+        held.record.settle().unwrap();
+        let mut records = Records::from([(run.clone(), held)]);
+        let error =
+            change(desk.dir.path(), &desk.conversation, &journal, &mut records).unwrap_err();
+        assert!(error.ends_with("No file was changed."), "{error}");
+        assert_eq!(desk.read("a.txt").unwrap(), "after\n");
+        assert!(!desk.is_pending());
+        assert_eq!(desk.saved(&run)["state"], "ready");
+    }
+    #[test]
+    fn checkpoints_go_between_this_release_and_earlier_ones() {
+        // What a release before this one saved: the paths and both sides of each file, and no more.
+        let earlier = |record: &serde_json::Value, state: &str| {
+            let mut record = record.clone();
+            record["state"] = state.into();
+            for file in record["files"].as_array_mut().unwrap() {
+                let file = file.as_object_mut().unwrap();
+                file.retain(|name, _| ["path", "before", "after"].contains(&name.as_str()));
+            }
+            record
+        };
+        let mut desk = Desk::new();
+        desk.write("a.txt", "after\n");
+        desk.write("b.txt", "after\n");
+        let run = desk.replies(vec![
+            patch("a.txt", "before", "after"),
+            patch("b.txt", "before", "after"),
+        ]);
+        let runs = [run.clone()];
+        let whole = desk.saved(&run);
+        desk.save(&run, &earlier(&whole, "ready"));
+        let undone = desk.ask(&runs, Some(&["a.txt"]), None, true).unwrap();
+        assert_eq!(undone.found[0].files, ["a.txt"], "named from the folder on");
+        // An earlier release takes "applying" for one that was cut short, each file on either of its two
+        // sides, and finishes it.
+        assert_eq!(desk.saved(&run)["state"], "applying");
+        desk.write("b.txt", "before\n");
+        desk.save(&run, &earlier(&whole, "undone"));
+        let look = desk.ask(&runs, Some(&[]), None, false).unwrap();
+        assert!(look.undone);
+        // Neither has a receipt, so neither comes back by one.
+        assert_eq!(desk.ask(&runs, None, Some("x"), true).unwrap().went, []);
+        // One such a release left half done: what is restored is, and the rest is still to undo.
+        desk.write("b.txt", "after\n");
+        desk.save(&run, &earlier(&whole, "applying"));
+        let look = desk.ask(&runs, Some(&[]), None, false).unwrap();
+        assert_eq!(
+            parts(&look),
+            [("a.txt", true, false), ("b.txt", false, false)]
+        );
+        let undone = desk.ask(&runs, None, None, true).unwrap();
+        assert!(undone.undone);
+        assert_eq!(desk.saved(&run)["state"], "undone");
+        desk.ask(&runs, None, undone.receipt.as_deref(), true)
+            .unwrap();
+        assert_eq!(desk.saved(&run)["state"], "applying");
     }
 }

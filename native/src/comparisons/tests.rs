@@ -83,10 +83,11 @@ fn open<'a>(folder: &str, chats: Vec<Value>, cx: &'a mut TestAppContext) -> Open
         let page = page.get_or_insert_with(|| cx.new(|cx| ChatPage::new(window, cx)));
         let over = cx.model().nav.read(cx).over();
         let over: Vec<AnyView> = over.map(|(_, view)| view.clone()).collect();
-        let whole = crate::kit::page(cx).put(
-            div().flex().flex_col().size_full().child(page.clone()),
-        );
-        over.into_iter().fold(whole, |whole, over| whole.put(over)).into_any_element()
+        let whole =
+            crate::kit::page(cx).put(div().flex().flex_col().size_full().child(page.clone()));
+        over.into_iter()
+            .fold(whole, |whole, over| whole.put(over))
+            .into_any_element()
     });
     Opened { staged, cx }
 }
@@ -386,10 +387,16 @@ fn who_answers_a_run_is_chosen_by_its_chip(cx: &mut TestAppContext) {
     let settings = |app: &mut Opened| -> Vec<ChatSettings> {
         app.cx.update(|_, cx| {
             let draft = Comparing::draft(cx).unwrap();
-            draft.choices.iter().map(|choice| choice.settings.clone()).collect()
+            draft
+                .choices
+                .iter()
+                .map(|choice| choice.settings.clone())
+                .collect()
         })
     };
-    let id = app.cx.update(|_, cx| Comparing::draft(cx).unwrap().choices[1].id.clone());
+    let id = app
+        .cx
+        .update(|_, cx| Comparing::draft(cx).unwrap().choices[1].id.clone());
     let before = settings(&mut app);
     app.click(&format!("run/{id}/open"));
     app.click("level/high");
@@ -397,7 +404,10 @@ fn who_answers_a_run_is_chosen_by_its_chip(cx: &mut TestAppContext) {
     keys("escape", app.cx);
     let after = settings(&mut app);
     assert_eq!(after[0], before[0]);
-    assert_eq!((&*after[1].reasoning, after[1].fast_mode), ("high", Some(true)));
+    assert_eq!(
+        (&*after[1].reasoning, after[1].fast_mode),
+        ("high", Some(true))
+    );
     let next = app.cx.update(|_, cx| cx.model().next.read(cx).settings(cx));
     assert_ne!(&*next.reasoning, "high");
     // With one run left there is nothing to compare.

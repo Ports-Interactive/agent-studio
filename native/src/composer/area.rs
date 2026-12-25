@@ -3,7 +3,10 @@
 use super::{images::Source, view::Composer};
 use crate::{
     comparisons, customize,
-    frame::{self, keys::{self, Does}},
+    frame::{
+        self,
+        keys::{self, Does},
+    },
     kit::{self, El, Press, el, item, typed_area},
     look::{
         self, HasLook,
@@ -171,8 +174,14 @@ impl Composer {
             return cx.notify();
         }
         // The message queued last comes back to be changed.
-        let last = self.standing.as_ref().and_then(|standing| standing.queue.last().cloned());
-        if !on && self.content.is_empty() && let Some(last) = last {
+        let last = self
+            .standing
+            .as_ref()
+            .and_then(|standing| standing.queue.last().cloned());
+        if !on
+            && self.content.is_empty()
+            && let Some(last) = last
+        {
             cx.stop_propagation();
             self.takes_back = Some(last);
             cx.notify();
@@ -197,7 +206,9 @@ impl Composer {
 
     /// Whether it is that of a new chat, with room for more to be written.
     fn is_big(&self) -> bool {
-        self.standing.as_ref().is_some_and(|standing| standing.scratch.is_some())
+        self.standing
+            .as_ref()
+            .is_some_and(|standing| standing.scratch.is_some())
     }
 
     fn text(&self, cx: &mut Context<Self>) -> El {
@@ -208,7 +219,9 @@ impl Composer {
         let says = self.placeholder(cx);
         let focuses = self.field.clone();
         let written = self.lies.clone();
-        let text = typed_area(&self.field, "Message").rows(rows).grows(px(MOST));
+        let text = typed_area(&self.field, "Message")
+            .rows(rows)
+            .grows(px(MOST));
         el("textarea")
             .key("message")
             .lies(move |bounds, _, _| written.set(bounds))
@@ -244,7 +257,11 @@ impl Composer {
             },
             () if blocked == Some(true) => "What should change?",
             () if blocked == Some(false) => "Answer, or write something else",
-            () if standing.running.as_ref().is_some_and(|running| !running.waits) => {
+            () if standing
+                .running
+                .as_ref()
+                .is_some_and(|running| !running.waits) =>
+            {
                 self.goes_where(cx)
             }
             () if row.is_some_and(|row| row.latest_reply().is_some_and(super::is_plan)) => {
@@ -259,10 +276,17 @@ impl Composer {
     fn starts(&self, cx: &mut Context<Self>) -> Option<El> {
         let standing = self.standing.as_ref().filter(|_| self.is_big())?;
         let compares = comparisons::comparing(cx);
-        let starts = if compares { Vec::new() } else { worktrees::starts(cx) };
+        let starts = if compares {
+            Vec::new()
+        } else {
+            worktrees::starts(cx)
+        };
         let payer = super::engine::payer(&standing.settings, cx);
         let payer = payer.map(|(name, color)| {
-            el("span.start-who").key("start/account").child(kit::dot(color, None)).child(name)
+            el("span.start-who")
+                .key("start/account")
+                .child(kit::dot(color, None))
+                .child(name)
         });
         let computer = crate::chat::computer_choice(cx).filter(|_| !compares);
         Some(
@@ -283,18 +307,21 @@ impl Composer {
             .class_if(self.is_big(), "big")
             .role("form")
             .says("Message")
-            .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, window, cx| {
-                // The text has a menu of its own.
-                if lies.get().contains(&event.position) {
-                    return;
-                }
-                cx.stop_propagation();
-                let holds = |_: &mut Window, _: &mut App| {
-                    let entry = item("Customize this").icon("paintbrush");
-                    vec![entry.press(|_, cx| frame::customize("composer", cx)).into()]
-                };
-                kit::menu_here("part", event.position).open(holds, window, cx);
-            })
+            .on_mouse_down(
+                MouseButton::Right,
+                move |event: &MouseDownEvent, window, cx| {
+                    // The text has a menu of its own.
+                    if lies.get().contains(&event.position) {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    let holds = |_: &mut Window, _: &mut App| {
+                        let entry = item("Customize this").icon("paintbrush");
+                        vec![entry.press(|_, cx| frame::customize("composer", cx)).into()]
+                    };
+                    kit::menu_here("part", event.position).open(holds, window, cx);
+                },
+            )
             .children(self.offers(window, cx))
             .children(self.goal(cx))
             .children(self.waiting(cx))
@@ -336,4 +363,3 @@ impl Render for Composer {
             .children(self.limits(cx))
     }
 }
-

@@ -2434,6 +2434,29 @@
       "filesUndone": {
        "type": "boolean"
       },
+      "undoneEdits": {
+       "type": "object",
+       "properties": {
+        "revision": {
+         "type": "integer",
+         "exclusiveMinimum": 0,
+         "maximum": 9007199254740991
+        },
+        "files": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        "all": {
+         "type": "boolean"
+        }
+       },
+       "required": [
+        "revision",
+        "files"
+       ]
+      },
       "workflow": {
        "type": "object",
        "properties": {
@@ -5123,6 +5146,29 @@
         },
         "filesUndone": {
          "type": "boolean"
+        },
+        "undoneEdits": {
+         "type": "object",
+         "properties": {
+          "revision": {
+           "type": "integer",
+           "exclusiveMinimum": 0,
+           "maximum": 9007199254740991
+          },
+          "files": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          },
+          "all": {
+           "type": "boolean"
+          }
+         },
+         "required": [
+          "revision",
+          "files"
+         ]
         },
         "workflow": {
          "type": "object",

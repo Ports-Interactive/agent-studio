@@ -696,6 +696,17 @@ describe('real HTTP relay', () => {
     expect((await f.call('POST', 'jobs', job)).status).toBe(200);
     expect((await f.call('GET', 'jobs', undefined, f.source)).body).toEqual([]);
     expect((await f.call('GET', 'jobs', undefined, f.target)).body[0].args).toEqual(job.args);
+    // Which of the files its computer told, those of the whole chat, or the Undo to bring back.
+    for (const more of [
+      { files: ['src/a.ts'] },
+      { whole: true },
+      { back: crypto.randomUUID() },
+    ]) {
+      const chosen = { ...job, id: crypto.randomUUID(), args: { ...job.args, ...more } };
+      expect((await f.call('POST', 'jobs', chosen)).status).toBe(200);
+      const taken = await f.call('GET', 'jobs', undefined, f.target);
+      expect(taken.body[0].args).toEqual(chosen.args);
+    }
   });
   it('routes a chat closed on another device to its host with only its identities', async () => {
     const f = await fixture();

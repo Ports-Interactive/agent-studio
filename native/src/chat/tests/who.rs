@@ -79,20 +79,26 @@ fn chat_instructions_are_kept_with_the_chat(cx: &mut TestAppContext) {
     instructions(shown.cx);
     shown.cx.simulate_input("Answer in one line.");
     settle(shown.cx);
-    click("instructions/fallback", shown.cx);
-    shown.cx.simulate_input("sonnet,,haiku");
+    click("instructions/json", shown.cx);
+    click("instructions/schema", shown.cx);
+    shown.cx.simulate_input("{ no");
+    settle(shown.cx);
+    click("instructions/budget", shown.cx);
+    shown.cx.simulate_input("many");
     keys("enter", shown.cx);
-    assert!(
-        shown.place("chat-instructions").is_some(),
-        "that names no models"
-    );
+    assert!(shown.place("chat-instructions").is_some(), "neither is any use");
     choose_all(shown.cx);
-    shown.cx.simulate_input("sonnet, haiku");
+    shown.cx.simulate_input("32000");
+    keys("enter", shown.cx);
+    assert!(shown.place("chat-instructions").is_some(), "the schema is none yet");
+    click("instructions/json", shown.cx);
+    click("instructions/budget", shown.cx);
     keys("enter", shown.cx);
     assert!(shown.place("chat-instructions").is_none());
     let (settings, _) = shown.next();
     assert_eq!(settings["instructions"], "Answer in one line.");
-    assert_eq!(settings["fallbackModel"], "sonnet,haiku");
+    assert_eq!(settings["maxThinkingTokens"], 32000);
+    assert_eq!(settings["outputSchema"], Value::Null);
 }
 
 /// They are those of the chat they were opened for: an alert leads to another while they are open.

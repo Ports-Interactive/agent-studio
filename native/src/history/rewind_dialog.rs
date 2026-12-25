@@ -1,24 +1,25 @@
-//! Rewind conversation (RewindDialog.svelte): which of the user's messages `/rewind` goes back to before.
+//! Rewind: which of the user's messages `/rewind` goes back to before, the last of them first.
 use super::acts;
 use crate::{
+    chat::said_at,
+    kit::{Child, cancel, dialog, el, error, go, many},
     model::{Chat, HasModel, Message},
-    ui::{Button, Choice, Kind, dialog, dialog_actions, dialog_error, dialog_text, picker},
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, SharedString,
-    Styled, Window, div, px,
+    App, AppContext as _, Context, Entity, FocusHandle, IntoElement, Render, SharedString, Window,
 };
-use std::rc::Rc;
 
 const NAME: &str = "rewind";
+/// How much of a message tells which it is.
+const SAID: usize = 300;
 
 struct RewindDialog {
     id: SharedString,
     chat: Entity<Chat>,
-    choices: Rc<Vec<Choice>>,
     chosen: SharedString,
     busy: bool,
     error: Option<SharedString>,
+    first: FocusHandle,
 }
 
 /// Whether the chat has a message of the user's to go back to.
@@ -27,15 +28,13 @@ pub fn has_choices(chat: &str, cx: &App) -> bool {
     held.is_some_and(|chat| acts::yours(&chat.read(cx).messages).next().is_some())
 }
 
-/// What the message, the `at`th of the user's, is called in the list.
-fn named(at: usize, message: &Message) -> String {
-    let text: String = message.text().chars().take(100).collect();
-    let text = if text.is_empty() {
-        "Image message"
-    } else {
-        &text
-    };
-    format!("{}. {text}", at + 1)
+/// What the message is called in the list.
+fn named(message: &Message) -> String {
+    let text: String = message.text().chars().take(SAID).collect();
+    match text.trim().is_empty() {
+        true => "Pictures alone".into(),
+        false => text,
+    }
 }
 
 pub fn open(chat: &SharedString, cx: &mut App) {
@@ -45,19 +44,14 @@ pub fn open(chat: &SharedString, cx: &mut App) {
     };
     let view = cx.new(|cx: &mut Context<RewindDialog>| {
         super::close_elsewhere(NAME, cx);
-        let messages = &held.read(cx).messages;
-        let choices = acts::yours(messages).enumerate();
-        let choices =
-            choices.map(|(at, message)| Choice::new(message.id.clone(), named(at, message)));
-        let choices: Vec<Choice> = choices.collect();
-        let chosen = acts::yours(messages).next_back();
+        let chosen = acts::yours(&held.read(cx).messages).next_back();
         RewindDialog {
             id: chat.clone(),
             chosen: chosen.map(|message| message.id.clone()).unwrap_or_default(),
             chat: held,
-            choices: Rc::new(choices),
             busy: false,
             error: None,
+            first: cx.focus_handle().tab_stop(true),
         }
     });
     model.nav.update(cx, |nav, cx| nav.open(NAME, view, cx));
@@ -88,48 +82,51 @@ impl RewindDialog {
 }
 
 impl Render for RewindDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let messages = &self.chat.read(cx).messages;
-        let at = messages
-            .iter()
-            .position(|message| message.id == self.chosen);
+        let at = messages.iter().position(|message| message.id == self.chosen);
         let count = messages.len() - at.unwrap_or(messages.len());
-        let what = if count == 1 { "message" } else { "messages" };
-        let busy = self.busy;
-        let choose = cx.processor(|dialog: &mut Self, id: SharedString, _, cx| {
-            dialog.chosen = id;
-            cx.notify();
+        let (busy, own) = (self.busy, cx.entity());
+        let now = cx.model().clock.read(cx).now();
+        let choices = acts::yours(messages).rev().map(|message| {
+            let (id, own) = (message.id.clone(), own.clone());
+            let on = id == self.chosen;
+            let text = named(message);
+            let choice = el("button")
+                .key(SharedString::from(format!("rewind/to/{id}")))
+                .role("radio")
+                .says(text.clone())
+                .aria(on)
+                .disabled(busy)
+                .child(el("span").child(text))
+                .children(said_at(&message.created_at, now).map(|at| el("small").child(at)))
+                .press(move |_, _, cx| {
+                    own.update(cx, |dialog, cx| {
+                        dialog.chosen = id.clone();
+                        cx.notify();
+                    });
+                });
+            Child::from(if on { choice.focused_by(&self.first) } else { choice })
         });
-        let chooses = picker(
-            "rewind/message",
-            "Rewind to message",
-            self.choices.clone(),
-            self.chosen.clone(),
-        )
-        .field()
-        .disabled(busy)
-        .on_change(move |id, window, cx| choose(id.clone(), window, cx));
-        let cancel = Button::new("rewind/cancel", "Cancel")
-            .disabled(busy)
-            .on_click(|_, _, cx| super::close(NAME, cx));
-        let confirm = Button::new("rewind/confirm", if busy { "Rewinding…" } else { "Rewind" })
-            .kind(Kind::Primary)
-            .disabled(busy)
-            .on_click(cx.listener(|dialog, _, _, cx| dialog.confirm(cx)));
-        let says = format!("{count} {what} will be set aside; files unchanged.");
-        let error = self.error.clone();
-        dialog(NAME, "Rewind conversation")
+        let choices: Vec<Child> = choices.collect();
+        let list = el("div.choices").role("radiogroup").says("To which message").children(choices);
+        let aside = format!("{} set aside, files stay", many(count, "message", "messages"));
+        let close = |_: &mut Window, cx: &mut App| super::close(NAME, cx);
+        dialog(NAME, "Rewind")
             .busy(busy)
-            .on_close(|_, cx| super::close(NAME, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(18.))
-                    .child(chooses)
-                    .child(dialog_text(cx).child(says))
-                    .children(error.map(|error| dialog_error(error, cx)))
-                    .child(dialog_actions(cx).child(cancel).child(confirm)),
+            .first(&self.first)
+            .on_close(close)
+            .child(list)
+            .children(self.error.clone().map(error))
+            .foot(el("small").child(aside))
+            .foot(el("span.gap"))
+            .foot(cancel("Cancel", close).key("rewind/cancel").disabled(busy))
+            .foot(
+                go(if busy { "Rewinding…" } else { "Rewind" })
+                    .key("rewind/confirm")
+                    .disabled(busy || at.is_none())
+                    .press(move |_, _, cx| own.update(cx, |dialog, cx| dialog.confirm(cx))),
             )
+            .draw(window, cx)
     }
 }

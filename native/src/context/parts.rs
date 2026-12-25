@@ -1,4 +1,5 @@
 //! What the lists of what an agent is given are drawn with.
+pub use crate::kit::error as trouble;
 use crate::{
     kit::{Child, El, Press, el},
     model::HasModel,
@@ -11,11 +12,6 @@ use gpui_kit::{
 /// A quiet line of words.
 pub fn quiet(text: impl Into<SharedString>) -> El {
     el("p.none").child(text.into())
-}
-
-/// Says what went wrong.
-pub fn trouble(error: SharedString) -> El {
-    el("p.error").role("alert").says(error.clone()).child(error)
 }
 
 /// A name with a few more words under it.

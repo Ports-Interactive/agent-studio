@@ -612,17 +612,28 @@ fn a_chat_s_branch_stands_in_its_head_and_is_changed_there(cx: &mut TestAppConte
         json!({ "branches": on })
     };
     // The repository's main branch says nothing of itself. The folder is looked at once.
+    let before = app.calls("branches").len();
     shows("one", &mut app);
     assert!(!app.shows("branch"));
-    assert_eq!(app.calls("branches").len(), 1);
+    assert_eq!(app.calls("branches").len(), before + 1);
     settle(app.cx);
-    assert_eq!(app.calls("branches").len(), 1);
+    assert_eq!(app.calls("branches").len(), before + 1);
     // Another does, once a reply that put the folder on it ended.
     answers(&app.staged, on("develop"));
     app.staged.ends("busy-run", "complete");
     shows("busy", &mut app);
     assert!(app.shows("branch"));
+    // It can go on in a worktree of its own, which its next message works in.
     app.click("branch");
+    app.click("menu/Move to a worktree");
+    let made = &app.calls("create")[0];
+    assert_eq!((&made["id"], &made["path"], &made["name"]), (&json!("busy"), &json!(STUDIO), &json!("chat-busy")));
+    let moved = app.staged.chat("busy").unwrap();
+    assert_eq!(moved["location"]["path"], r"C:\data\chat-busy-1a2b3c");
+    assert_eq!(moved["worktree"]["folder"], STUDIO);
+    assert_eq!(moved["worktree"]["branch"], "agent-studio/chat-busy-1a2b3c");
+    app.click("branch");
+    assert!(!app.shows("menu/Move to a worktree"), "it is in one");
     app.click("menu/main");
     assert!(app.shows("switch-branch"), "every chat of the folder is told of first");
     answers(&app.staged, on("main"));

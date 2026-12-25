@@ -34,6 +34,16 @@ pub fn clock(at: &str) -> Option<SharedString> {
     Some(format::time(format::parse(at)?, Look::Time2).into())
 }
 
+/// When a message was written, with its day unless that is the one of `now`.
+pub fn said_at(at: &str, now: Millis) -> Option<SharedString> {
+    let time = format::parse(at)?;
+    let clock = format::time(time, Look::Time2);
+    if format::start_of_day(time) == format::start_of_day(now) {
+        return Some(clock.into());
+    }
+    Some(format!("{}, {clock}", format::time(time, Look::MonthDay)).into())
+}
+
 /// A time within the reply that began at `began`, with its day once that is another.
 pub fn clock_within(at: &str, began: &str) -> Option<SharedString> {
     let time = format::parse(at)?;

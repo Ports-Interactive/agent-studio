@@ -5,7 +5,7 @@
 //! after another. What stands is the last frame of its card, which nothing draws again: all else in the
 //! window goes by the next place already, so a press there would be that one's.
 use crate::{
-    chat::ChatPage,
+    chat::{self, ChatPage},
     frame,
     look::HasLook,
     model::{Chat, HasModel, Phase as Opened, Place, Reading},
@@ -123,11 +123,16 @@ impl Shown {
                 _late: late,
             });
         }
-        let is_read = |chat: &Entity<Chat>| chat.read(cx).reading != Reading::Reading;
-        let came = self.goes.as_ref().is_none_or(|goes| {
-            goes.late
-                || (goes.chat.as_ref().is_none_or(is_read) && !cx.model().nav.read(cx).awaits())
-        });
+        let came = match &self.goes {
+            Some(goes) if !goes.late => {
+                let chat = goes.chat.clone();
+                let is_read = |chat: &Entity<Chat>| chat.read(cx).reading != Reading::Reading;
+                chat.as_ref().is_none_or(is_read)
+                    && !cx.model().nav.read(cx).awaits()
+                    && !chat.is_some_and(|chat| chat::awaits(&chat, cx))
+            }
+            _ => true,
+        };
         if came || self.place.is_none() {
             self.place = Some(place.clone());
             // The page that stood goes with its place, and what that showed.

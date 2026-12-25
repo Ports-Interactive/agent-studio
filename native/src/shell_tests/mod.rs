@@ -143,6 +143,7 @@ pub fn open(
         shell.clone().into_any_element()
     });
     cx.simulate_resize(size(px(1200.), px(900.)));
+    cx.update(|window, _| window.activate_window());
     cx.simulate_accessibility_activation();
     settle(cx);
     (staged, cx)

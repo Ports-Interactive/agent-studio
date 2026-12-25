@@ -302,10 +302,14 @@ fn scrolling_the_chat_draws_its_messages_alone(cx: &mut TestAppContext) {
 fn what_a_reply_writes_draws_its_message_alone(cx: &mut TestAppContext) {
     let (staged, cx) = open(cx);
     let says = |text: &str| staged.says("run", vec![json!({ "kind": "text", "text": text })]);
-    says("So far, so good. One word");
+    says("So far, so good. One");
     frames(cx);
     parts();
-    says("So far, so good. One word more");
+    // It is read by the sentence: half of one draws nothing of it.
+    says("So far, so good. One more");
+    cx.run_until_parked();
+    assert_eq!(parts(), are(&["messages"]));
+    says("So far, so good. One more sentence. And");
     cx.run_until_parked();
     let counts = counts();
     assert_eq!(

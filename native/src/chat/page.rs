@@ -83,9 +83,12 @@ impl ChatPage {
                     .messages
                     .as_ref()
                     .map(|list| list.read(cx).id().clone());
-                // One deleted here gives way as that is done.
+                // One deleted here gives way as that is done. What is being written in one another
+                // device deleted goes on in a new chat, which the message box opens.
                 let here = |id: &SharedString| cx.model().workspace.read(cx).deleted_here(id);
-                if let Some(shown) = shown.filter(|id| gone.contains(id) && !here(id)) {
+                if let Some(shown) = shown.filter(|id| gone.contains(id) && !here(id))
+                    && composer::is_empty(cx)
+                {
                     sidebar::leaves(&shown, gone, cx);
                 }
             }),

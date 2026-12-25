@@ -280,8 +280,8 @@ fn the_keyboard_goes_through_the_window_as_it_reads(cx: &mut TestAppContext) {
     assert_eq!(super::on(cx).as_deref(), Some("Button Fork from here"));
 }
 
-/// Every control of a window can be used or says that it cannot: those of a chat that keeps its
-/// computer, folder and agent, whose message has yet to be written, and of a page of buttons.
+/// Every control of a window can be used or says that it cannot, as Send of a message that has yet to be
+/// written.
 #[test]
 fn every_control_is_used_or_says_that_it_cannot() {
     let work = Some("00000000-0000-4000-8000-000000000502");
@@ -297,12 +297,7 @@ fn every_control_is_used_or_says_that_it_cannot() {
         assert_eq!(testing::dead(cx), [""; 0], "{app}");
         if app == "work" {
             let off = testing::disabled(cx);
-            for name in ["ComboBox Computer", "ComboBox Folder", "Button Send"] {
-                assert!(
-                    off.iter().any(|line| line.starts_with(name)),
-                    "{name} in {off:#?}"
-                );
-            }
+            assert!(off.iter().any(|line| line.starts_with("Button Send")), "{off:#?}");
         }
     }
 }

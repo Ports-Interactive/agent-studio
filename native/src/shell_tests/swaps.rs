@@ -58,7 +58,8 @@ impl Drawn {
         // The tests' own text system draws no letter.
         for (text, bounds) in window.drawn_texts() {
             // An account is asked again as its page shows, which says so.
-            let is_news = text == "Updating…" || text.starts_with("Checked ");
+            let news = ["Updating…", "Checking…"];
+            let is_news = news.contains(&&*text) || text.starts_with("Checked ");
             if !is_news && bounds.origin.x.as_f32() * window.scale_factor() >= left {
                 *marks.entry(format!("{text:?} at {bounds:?}")).or_default() += 1;
             }

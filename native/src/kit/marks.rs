@@ -158,6 +158,12 @@ pub fn danger(says: impl Into<SharedString>) -> El {
     el("p.bad").role("alert").child(says.into())
 }
 
+/// Why something could not be done, in a dialog or beside what it was asked with.
+pub fn error(says: impl Into<SharedString>) -> El {
+    let says = says.into();
+    el("p.error").role("alert").says(says.clone()).child(says)
+}
+
 /// A row whose whole width does `press`.
 pub fn press_row(row: El, press: impl Fn(&Press, &mut Window, &mut App) + 'static) -> El {
     row.press(press)

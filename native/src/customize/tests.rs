@@ -427,11 +427,11 @@ fn the_window_opens_on_what_was_chosen_for_that(cx: &mut TestAppContext) {
         let count = cx.update(|_, cx| cx.model().nav.read(cx).tabs().len());
         (at(cx), count)
     };
-    // One that has written something already is left where they are.
+    // One that has written something already is left where they are, with the tabs of the last time.
     click("message", cx);
     cx.simulate_input("Look");
     settle(cx);
-    assert_eq!(starts("last", cx), (Place::NewChat, 1));
+    assert_eq!(starts("last", cx), (Place::NewChat, 3));
     keys("ctrl-a backspace", cx);
     assert_eq!(starts("new", cx), (Place::NewChat, 3));
     assert_eq!(starts("last", cx), (Place::Chat("first".into()), 2));

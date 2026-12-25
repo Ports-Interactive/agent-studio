@@ -223,7 +223,7 @@ fn more(of: &Of, own: &ChatSettings, window: &mut Window, cx: &mut App) -> Vec<C
                     .class("code")
                     .into(),
             );
-            all.extend(wrong.map(|says| Child::from(trouble(says.into()))));
+            all.extend(wrong.map(|says| Child::from(trouble(says))));
         }
     }
     if own.provider == Provider::Claude {
@@ -250,7 +250,7 @@ fn more(of: &Of, own: &ChatSettings, window: &mut Window, cx: &mut App) -> Vec<C
         let line = field(&budget, "Tokens it may think").style("width:110px");
         all.push(opt("Tokens it may think", None, vec![line.into()]).into());
         if wrong {
-            all.push(trouble("Use a whole number.".into()).into());
+            all.push(trouble("Use a whole number.").into());
         }
     }
     let _ = window;

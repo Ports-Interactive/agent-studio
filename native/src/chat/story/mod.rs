@@ -39,19 +39,71 @@ use crate::{
         HasLook,
         arranged::{Folds, Marks, Work as Shows},
     },
-    model::{HasModel, Message, limits, names},
+    client::Host,
+    model::{Chat, HasModel, Message, limits, names},
     ui::{ModelMark, made_of},
     work::{self, lane::Lane},
 };
 use cards::Cards;
 use entry::card;
-use gpui_kit::{App, SharedString, Window};
+use gpui_kit::{App, Entity, SharedString, Window};
+use items::Sort;
 use std::rc::Rc;
 use tree::{Around, Leaf, Node, around, leaf};
 
 /// The element the messages of a chat stand in, with nothing in it yet.
 pub fn column() -> Around {
     around(|| el("div.col").attr("data-part", "messages"))
+}
+
+/// Whether the end of `chat`, which is about to show, still waits for what its last calls printed: that
+/// takes another room than is kept for it, and what stands above would move as it comes. Asks for it.
+pub fn awaits(chat: &Entity<Chat>, cx: &mut App) -> bool {
+    /// More of them than a view of the chat holds.
+    const LAST: usize = 16;
+    let of = {
+        let own = chat.read(cx);
+        let Some(last) = own.messages.last().filter(|message| message.is_reply()) else {
+            return false;
+        };
+        Of {
+            chat: chat.clone(),
+            chat_id: own.id.clone(),
+            message: last.id.clone(),
+            last: true,
+            read_only: false,
+        }
+    };
+    // The work of one that ended is folded, unless its reader has it otherwise.
+    if !stops::is_open(&of, cx) && cx.own().chat.folds != Folds::Never {
+        return false;
+    }
+    let Some((work, divided)) = work::worked_out(&of, cx).zip(divided(&of, cx)) else {
+        return false;
+    };
+    let Some(part) = divided.parts.last() else {
+        return false;
+    };
+    let lane = Lane::reading(&of, &work, part.key.clone(), true);
+    // Another computer takes its time.
+    let connection = lane.connection(cx);
+    if cx.model().workspace.read(cx).host_of(connection.as_deref()) != Host::Here {
+        return false;
+    }
+    let calls: Vec<usize> = {
+        let work = work.borrow();
+        work.timeline.calls.iter().rev().take(LAST).copied().collect()
+    };
+    let mut waits = false;
+    for at in calls {
+        let tool = lane.message(cx).and_then(|message| Some(lane.call(message, at)?.into_owned()));
+        let Some(tool) = tool.filter(|tool| Sort::of(tool).prints()) else {
+            continue;
+        };
+        let read = came::returned(&lane, &tool, cx);
+        waits |= read.is_some_and(|read| read.shown.is_none() && read.failed.is_none());
+    }
+    waits
 }
 
 /// The reply `of` in its elements, or none where it is none.

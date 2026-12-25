@@ -1,7 +1,8 @@
 //! The branch a chat works on, beside its name in the head: its worktree's, or the one its folder is on
-//! where that is not the repository's main one. Its menu puts the folder on another branch or a new one.
+//! where that is not the repository's main one. Its menu puts the folder on another branch or a new one,
+//! and has the chat go on in a worktree of its own.
 use super::{
-    repository::{self, Repository, Switched},
+    repository::{self, Repository, Switched, worktree_name},
     switch::SwitchBranch,
 };
 use crate::{
@@ -13,6 +14,7 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, Focusable as _, Global, SharedString, Task, Window,
     base::input::InputState,
 };
+use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
 /// A folder's repository, as it was after which message of which chat.
@@ -194,7 +196,45 @@ fn listed(
         let copies = item("Copy the name").icon("copy");
         all.push(copies.press(move |_, cx| copy(on.to_string(), cx)).into());
     }
+    if row.worktree.is_none() && !runs {
+        let chat = chat.clone();
+        let moves = item("Move to a worktree").icon("folder-git-2");
+        all.push(moves.press(move |_, cx| move_apart(&chat, &folder, cx)).into());
+    }
     all
+}
+
+/// Has `chat` go on in a worktree of its own, on a new branch from where its folder is. What was not
+/// committed stays in the folder, and its session goes along with its next message.
+fn move_apart(chat: &SharedString, folder: &Location, cx: &mut App) {
+    let title = {
+        let workspace = cx.model().workspace.read(cx);
+        workspace.row(chat).map(|row| row.title.clone()).unwrap_or_default()
+    };
+    let name = worktree_name(&title);
+    let made = repository::create(&folder.environment_id, &folder.path, chat, &name, None, cx);
+    let (chat, from) = (chat.clone(), folder.path.clone());
+    let workspace = cx.model().workspace.clone();
+    cx.spawn(async move |cx| {
+        let made = made.await;
+        cx.update(|cx| {
+            let made = match made {
+                Ok(made) => made,
+                Err(why) => return kit::tell(why, cx),
+            };
+            let change = |raw: &mut Map<String, Value>| {
+                raw["location"]["path"] = json!(made.path);
+                let mut worktree = json!({ "id": chat, "folder": from, "branch": made.branch });
+                if let Some(base) = &made.base {
+                    worktree["base"] = json!(base);
+                }
+                raw.insert("worktree".into(), worktree);
+            };
+            workspace.update(cx, |workspace, cx| workspace.change_chat(&chat, change, cx));
+            kit::tell("The next message works in a worktree.", cx);
+        });
+    })
+    .detach();
 }
 
 /// Looks at the folder of `chat` again, whose branch changed.

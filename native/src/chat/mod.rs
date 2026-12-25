@@ -37,12 +37,14 @@ mod switches;
 mod tests;
 
 pub use answer::placed;
+pub use days::said_at;
 pub use story::agent_work;
 #[cfg(test)]
 pub use find::held as search_held;
 pub use find::{FindNext, FindPrevious, open as open_find};
 pub use folders::{FolderAsk, ask_for_folder, choose_place, computer_choice};
 pub use instructions::show as show_instructions;
+pub use story::awaits;
 pub use list::{beside, follow};
 pub use notes::open_chat;
 pub use page::{Card, ChatPage};

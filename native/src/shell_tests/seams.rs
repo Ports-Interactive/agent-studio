@@ -5,7 +5,6 @@ use crate::{
     format,
     model::{HasModel, Place, staged::Staged},
     settings::Played,
-    sidebar,
     testing::{self, choose, click, keys, place, settle},
 };
 use gpui_kit::{SharedString, TestAppContext, VisualTestContext, px, size};
@@ -40,11 +39,11 @@ fn held(id: &str) -> Value {
 fn words_are_looked_for_in_a_chat_alone(cx: &mut TestAppContext) {
     let chats = vec![chat("one", "14:00", json!({}))];
     let (_, cx) = open(chats_of(chats, json!({})), is("one"), cx);
-    for from in ["message", "search"] {
+    for from in ["message", "chat:one"] {
         click(from, cx);
         let before = on(cx);
         keys("ctrl-f", cx);
-        assert_eq!(on(cx).as_deref(), Some("SearchInput Find"), "from {from}");
+        assert_eq!(on(cx).as_deref(), Some("TextInput Find in chat"), "from {from}");
         keys("escape", cx);
         assert_eq!(on(cx), before);
         assert!(place("find-close", cx).is_none());
@@ -55,11 +54,6 @@ fn words_are_looked_for_in_a_chat_alone(cx: &mut TestAppContext) {
         keys("ctrl-f f3", cx);
         assert!(place("find-close", cx).is_none());
     }
-}
-
-/// Whether assistive technology reads `line` in the window.
-fn says(line: &str, cx: &mut VisualTestContext) -> bool {
-    testing::told(cx).iter().any(|told| told == line)
 }
 
 fn archived(staged: &Staged, chat: &str) -> bool {
@@ -77,15 +71,14 @@ fn a_held_chat_goes_on_from_its_own_card_and_comes_back(cx: &mut TestAppContext)
         queued,
     );
     let (staged, cx) = open(workspace, is("held"), cx);
-    assert!(says("Tab Active 1", cx), "it is in History");
+    assert!(place("chat:held", cx).is_none(), "it is in History");
     click("held-said/continue", cx);
     let sent = staged.asked("send_message");
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!(sent[0]["ask"]["conversationId"], "held");
     assert_eq!(sent[0]["ask"]["message"]["sentBy"], "limit");
     assert!(!archived(&staged, "held"));
-    assert!(says("Tab Active 2", cx), "the lists have it back");
-    assert!(place("chat:held", cx).is_some());
+    assert!(place("chat:held", cx).is_some(), "the list has it back");
     assert_eq!(staged.settings()["queuedMessages"][0]["id"], "later");
 }
 
@@ -102,21 +95,19 @@ fn a_held_chat_whose_account_cannot_answer_opens_instead(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-fn a_copy_of_a_chat_ends_the_search_that_hides_it(cx: &mut TestAppContext) {
+fn a_copy_of_a_chat_opens_in_the_list_of_chats(cx: &mut TestAppContext) {
     let chats = vec![
         chat("first", "14:00", json!({})),
         chat("second", "13:00", json!({})),
     ];
     let (_, cx) = open(chats_of(chats, json!({})), is("first"), cx);
-    click("search", cx);
-    keys("s e c", cx);
-    assert!(place("chat:first", cx).is_none() && place("chat:second", cx).is_some());
-    click("fork", cx);
+    click("list/history", cx);
+    choose("more", "Fork", cx);
     let Place::Chat(copy) = shown(cx) else {
         panic!("the copy opens");
     };
     assert_ne!(copy, "first");
-    assert_eq!(cx.update(|_, cx| sidebar::search(cx)), "");
+    click("list/chats", cx);
     assert!(place(&format!("chat:{copy}"), cx).is_some());
 }
 
@@ -251,7 +242,7 @@ fn the_app_restarts_to_update_once_everything_is_saved(cx: &mut TestAppContext) 
     }
     click("message", cx);
     keys("h i", cx);
-    click("pin", cx);
+    choose("more", "Pin", cx);
     click("sidebar-update", cx);
     assert!(asked().is_empty(), "nothing is lost with the window");
     staged.lets_go("save_drafts");

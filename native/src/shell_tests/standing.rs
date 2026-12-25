@@ -271,12 +271,12 @@ fn what_stands_answers_no_press(cx: &mut TestAppContext) {
 fn a_place_that_stands_fades_in_to_its_end(cx: &mut TestAppContext) {
     let (staged, cx) = open(chats_of(plain(), json!({})), at("one"), cx);
     passes_by(&["two", "three", "four", "five", "six"], cx);
-    // How much of the card shows: what else fades is smaller.
+    // How much of the card shows: what else fades is smaller, and the side panel stands beside a chat.
     let faded = |cx: &mut VisualTestContext| {
         cx.update(|window, _| {
-            let half = window.viewport_size().width.as_f32() * window.scale_factor() / 2.;
+            let wide = window.viewport_size().width.as_f32() * window.scale_factor() / 3.;
             let groups = window.rendered_scene().group_opacities.iter();
-            let groups = groups.filter(|edge| edge.bounds.size.width.as_f32() > half);
+            let groups = groups.filter(|edge| edge.bounds.size.width.as_f32() > wide);
             groups.filter_map(|edge| edge.opacity).fold(1., f32::min)
         })
     };

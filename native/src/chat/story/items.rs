@@ -53,6 +53,11 @@ impl Sort {
         matches!(self, Self::Test | Self::Build | Self::Run)
     }
 
+    /// Whether what it printed shows under its line.
+    pub fn prints(self) -> bool {
+        self.runs() || self == Self::Find
+    }
+
     /// What the calls of a finished reply come to is counted by.
     pub fn icon(self, tool: &Tool) -> &'static str {
         match self {

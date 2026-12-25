@@ -161,6 +161,15 @@ pub fn head(
     if does.call.is_some_and(shows) {
         return None;
     }
+    // What it thinks is told where that shows, as far as it has come.
+    let last = stretches.iter().rev().find_map(|own| own.items.last());
+    if let Some(What::Thought(at)) = last.map(|item| &item.what)
+        && does.call.is_none()
+        && does.waits.is_none()
+        && of.read(cx).and_then(thinking).is_some_and(|(own, _)| own == *at)
+    {
+        return None;
+    }
     let version = made_of((&does.verb, &does.what, does.since, does.waits));
     Some(
         leaf(of.key("now"), version, || el("section.en.head-en"), move |own, _, cx| {

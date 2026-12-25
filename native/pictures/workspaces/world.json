@@ -78963,30 +78963,55 @@
    ]
   },
   "relay_request": {
-   "status": 200,
-   "body": {
-    "role": "admin",
-    "workspaceId": "space 0",
-    "workspaces": [
-     {
-      "id": "space 0",
-      "name": "Mine",
-      "role": "admin",
-      "enabled": true
-     },
-     {
-      "id": "space 1",
-      "name": "Family",
-      "role": "member",
-      "enabled": true
-     },
-     {
-      "id": "space 2",
-      "name": "Old laptop",
-      "role": "member",
-      "enabled": false
-     }
-    ]
+   "$by": "path",
+   "v1/devices": {
+    "status": 200,
+    "body": {
+     "alerts": true,
+     "devices": [
+      {
+       "id": "phone",
+       "kind": "phone",
+       "name": "iPhone",
+       "seen": 1798124160000,
+       "alerts": true
+      },
+      {
+       "id": "laptop",
+       "kind": "computer",
+       "name": "Browser on macOS",
+       "seen": 1798030680000,
+       "alerts": false
+      }
+     ]
+    }
+   },
+   "v1/workspace-admin": {
+    "status": 200,
+    "body": {
+     "role": "admin",
+     "workspaceId": "space 0",
+     "workspaces": [
+      {
+       "id": "space 0",
+       "name": "Mine",
+       "role": "admin",
+       "enabled": true
+      },
+      {
+       "id": "space 1",
+       "name": "Family",
+       "role": "member",
+       "enabled": true
+      },
+      {
+       "id": "space 2",
+       "name": "Old laptop",
+       "role": "member",
+       "enabled": false
+      }
+     ]
+    }
    }
   },
   "manage_pulls": {

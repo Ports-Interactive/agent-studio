@@ -67,7 +67,7 @@ fn why(listed: &workflows::Listed, run: Option<&workflows::Listed>, cx: &App) ->
         return format!("Never ran{next}").into();
     };
     let now = cx.now();
-    let Some(at) = last.ended.or(last.began) else {
+    let Some(at) = last.began.or(last.ended) else {
         return "Ran".into();
     };
     let clock = format::time(at, format::Look::Time);

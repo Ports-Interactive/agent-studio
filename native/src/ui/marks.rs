@@ -1,8 +1,5 @@
 //! The small signs of the window: the colors of accounts, and the agents' glyphs and theirs.
-use crate::{
-    look::{Tokens, parsed},
-    model::Provider,
-};
+use crate::{look::Tokens, model::Provider};
 use gpui_kit::{Font, FontFallbacks, Hsla, font};
 
 /// The color a palette's name for one stands for, `--account-<name>` (`accountColorValue`): one a
@@ -39,14 +36,4 @@ pub fn provider_glyph(provider: Provider) -> &'static str {
         Provider::Claude => "✳\u{fe0e}",
         Provider::Gemini => "✦",
     }
-}
-
-/// The color it is drawn in, on a tint of it.
-pub fn provider_color(provider: Provider) -> Hsla {
-    let color = match provider {
-        Provider::Codex => "#b9ddcc",
-        Provider::Claude => "#dda987",
-        Provider::Gemini => "#a9bff0",
-    };
-    parsed(color, gpui_kit::white())
 }

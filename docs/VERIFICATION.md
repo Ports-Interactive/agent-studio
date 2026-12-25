@@ -1,5 +1,46 @@
 # Verification — 2026-09-08
 
+## A server its agent forgot holds nobody up for good on 2.0 — 2026-12-25
+
+The user: "the chat "Unexepcted Images Appearing Before Chat Ends" stuck all other chats due to a background work (from what I understood), can you investigate that as well?" and, of the three fixes offered, "Yes": the first on both branches (the entry below), the other two on 2.0 alone, as with what the entry after it tells.
+
+- What happened, from the history of reservations, both chats' transcripts and the servers' logs of 2026-12-24:
+  - That chat's agent had started two page servers for its browser tests and left them running. Two measurements waited for them, one server each: from 22:07 for 22 minutes with nine chats behind, and from 23:18 for 18 minutes with eleven. For about the last eleven minutes of each, nothing else was in the way.
+  - The agent sat in `pc_wait` for the measurement that waited for its server, and nothing told it so. The chat that measured heard after ten minutes and asked it to hand over.
+  - It did, both times within two seconds, and both agents heard that nothing of it was left. The server ran on and still counted: a hand-over closed what a chat had let go of, not what its own reply still ran in the background.
+  - Claude Code's two-hour limit on background commands ended the first, and the user's Stop the second.
+- Changes, each told in [RESERVATIONS.md](RESERVATIONS.md):
+  - Handing over has the chat's own CLI stop what it runs in the background, and says what stopped, what did not, and what the measurement still waits for.
+  - A window that waits for nothing but work that goes on until it is stopped tells that work's chat after 20 seconds, and the chat that measures a minute later.
+  - `pc_release` with `background: true` stops that work and nothing else. A bare one still releases only what the chat holds.
+- How often, in the month before: of 306 reservations, 93 waited 20 seconds or more for nothing but background work. 47 of those waited for builds, tests and pipelines, of which nobody is told, ten for a server, for 79 minutes in all with up to eleven chats behind, and 36 for work whose command does not say. The answer the user had said four, by a narrower count.
+- Judged on the 10,660 commands agents had left in the background in that month: 387 read as going on, all but one of them servers, and 117 of the 124 that their agents called a server are among them.
+- Real agents, on the final code, each of which starts a page server that works for nobody and then waits for another chat's measurement. Three runs of each, all passed, on a computer at full load:
+  - Claude Code 2.1.358 (Haiku): told 21 to 22 seconds after the reservation, and read it at once. It called `pc_release` with `background: true`, Claude Code ended the server, and the window opened after 24 to 26 seconds.
+  - Codex 0.180.0: told 22 to 25 seconds after it began to wait, and its server ended the same way 7 seconds later. The chat's next reply went on in the same thread.
+  - Two runs before these failed by the check's own doing, which is mended: Claude had asked for the computer in the same message as it started the server, before anybody had reserved it, and beside other chats' builds the server got as little as an eighth of a core and read as idle.
+- An agent that had not seen the code read it for faults, and found seven groups of them, all in what this change added. The worst: a window could open beside what a chat started after it had handed over; a bare `pc_release` of a chat that was told of its server would have stopped its work and closed its editor rather than give up its place in line; and a notice nobody had read yet was lost when one reading found the server idle. A second read, of those fixes, found seven more, of which the worst was that a hand-over stopped a Monitor watching GitHub or CI. All are fixed.
+- Each fix was undone in turn, 25 in all, and a test noticed each, two of them only once a test was written for it.
+- Found on the way, and there before: a test of a parked CLI failed about once in 25 runs, on the code before this change as well, since its stand-in read a file in the moment Windows still held it. It waits for the file now, and passed 50 times in a row.
+- Checks on the final code, merged with `development` at c667c4ed, on Windows 11, beside other chats' builds:
+  - `src-tauri`: `cargo fmt --check`, Clippy with warnings denied on all three crates, and the core's 1,347 tests. Built as the window has it, 1,346 of them passed; the last, which measures what real programs use, failed beside two other suites and passed five times in a row alone.
+  - `native`: `cargo fmt --check`, Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`, and 1,613 tests.
+  - The page: `npm run check`, 1,773 unit tests, eight of which ran out of time at first and passed alone, and the 13 browser tests that show reservations and live activity, in Edge and WebKit.
+  - In real windows on a desktop nobody sees: `native-window-smoke`, and `native-reply-smoke`, where a real Claude runs a command through the gate. The second passed whole four times in eight. Three times a window did not come, or did not answer, within 20 seconds, with the computer at 100% CPU: the app's own report of one shows its window thread inside Windows' UI Automation (`a11y_init`), waiting for another process, which nothing here touches. Once Haiku answered with one of the two words it was asked for.
+- Not exercised: a server inside WSL; a day of several chats with it, which only the next beta brings.
+- Mine to choose, and not confirmed by the user: the 20 seconds and the minute; that builds, tests and pipelines tell nobody, however long they take; that a Monitor which only watches goes on; that a chat that handed over waits before the others do.
+
+## A page server that a build left working for nobody — 2026-12-25
+
+The user asked why one chat had held all the others up: "the chat "Unexepcted Images Appearing Before Chat Ends" stuck all other chats due to a background work (from what I understood), can you investigate that as well?" Its agent had left two page servers running, and two measurements waited for them, 22 and 18 minutes, with nine and eleven chats behind. Of the causes, this one is in the page's own set-up. The others are in what a hand-over and a wait tell and do, and are mended on 2.0 alone, as the user chose.
+
+- Cause: Node on Windows (24.19.0, libuv 1.52.1) reads a watched folder that was deleted without end: `fs.watch` on one fired 120,000 events a second and took 0.79 of a core until it was closed. `npm run build` deletes `build`, which the page server watched, so a server that nobody used never went idle again.
+- Change: `build` is among what the page server leaves unwatched (`vite.config.js`).
+- Measured, a page server that nobody used beside a real build of its page: at most 0.01 of a core before, and 1.02 after the build, 1.15 after a second and 0.81 later, until it ended. With the change, 0.00 after a build and later.
+- Test: `src/lib/page-server.test.ts` starts a Vite server that watches as the page server does, and looks at what it watches. Without the change it names `build`.
+- Checks, all of them, as for any change to how the page is built: `npm run check`; 1,751 unit tests; the build; all 860 browser tests in Edge and WebKit, of which four ran out of time beside other chats' builds and passed on a server that had served its page before; `cargo fmt --check`, Clippy with warnings denied and 1,332 Rust tests.
+- Not exercised: the page servers of other projects on this computer, which watch whatever their own set-up has them watch.
+
 ## What chats wait for on 2.0 costs them less time and attention — 2026-12-25
 
 The user asked for a review of reservations: "Sometimes I have a feeling it's taking too much time, I had a day where one chat was holding others for 20min+, also for build slots and reservation it seems like it's communicating it to the chats which I'm slightly concerned may "unfocus" the model on what they're doing". Then, of the fixes it offered: "Yes, build these, but on 2.0 only."

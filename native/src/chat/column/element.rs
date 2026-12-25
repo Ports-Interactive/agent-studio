@@ -8,7 +8,7 @@ use super::{
 use crate::{
     kit::standing,
     text::{self, Found, InRegion},
-    ui::{kept_but_for, made_of, scroll_column, typing},
+    ui::{kept_but_for, made_of, scroll_column, sliding_but_for, typing},
 };
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, EntityId,
@@ -374,6 +374,9 @@ pub(super) struct ColumnElement {
     beside: [bool; 2],
 }
 
+/// How many times as high as the view a row is at most that is moved as it was drawn.
+const HIGHEST: f64 = 2.;
+
 /// What a row's text is found under, below its key.
 fn row_id(key: &SharedString) -> ElementId {
     (ElementId::from(key.clone()), "row").into()
@@ -383,11 +386,13 @@ fn row_id(key: &SharedString) -> ElementId {
 /// is `found` in it marked.
 ///
 /// It stays as it was drawn while it is the same piece in the same place, with the same marks: what is
-/// hovered in one, or comes to another, draws that alone.
+/// hovered in one, or comes to another, draws that alone. Where it `slides` it is moved so too, all of it
+/// drawn for that, out of sight as well.
 pub(super) fn row_content(
     at: At,
     piece: &Piece,
     [left, width]: [Pixels; 2],
+    slides: bool,
     but_words: Option<(EntityId, u64)>,
     found: Option<Found>,
     window: &mut Window,
@@ -398,18 +403,13 @@ pub(super) fn row_content(
         .points
         .as_ref()
         .is_some_and(|message| is_pointed(message, cx));
-    let row = kept_but_for(
-        "row",
-        row_id(&piece.key),
-        width,
-        (
-            made_of((piece.made(), told, &found, standing(cx), more)),
-            chat.as_slice(),
-        ),
-        move |window, cx| draw(window, cx),
-        window,
-        cx,
-    );
+    let of = made_of((piece.made(), told, &found, standing(cx), more));
+    let (id, of) = (row_id(&piece.key), (of, chat.as_slice()));
+    let draw = move |window: &mut Window, cx: &mut App| draw(window, cx);
+    let row = match slides {
+        true => sliding_but_for("row", id, width, of, draw, window, cx),
+        false => kept_but_for("row", id, width, of, draw, window, cx),
+    };
     text::piece(at.number(), div().pl(left).child(row)).found(found)
 }
 
@@ -540,11 +540,17 @@ impl Element for ColumnElement {
         let (messages, column) = (self.messages.clone(), handle.clone());
         let but_words = messages.but_words(cx);
         let across = [left, width];
+        // What is chosen as the view moves goes by where the text lies.
+        let chooses = text::is_choosing(window, cx);
+        let most = f64::from(bounds.size.height.as_f32()) * HIGHEST;
         // The row of a piece, with what is found in it.
         let lay = |at: At, piece: &Piece, focus: FocusHandle, window: &mut Window, cx: &mut App| {
             let message = column.with(|column| column.id(at.message).clone());
             let found = messages.found(&message, &piece.key, cx);
-            let content = row_content(at, piece, across, but_words, found, window, cx);
+            // One much higher than what shows of it is made anew, of what is in sight alone.
+            let high = column.with(|column| column.height(at));
+            let slides = piece.slides && !chooses && high.is_some_and(|high| high <= most);
+            let content = row_content(at, piece, across, slides, but_words, found, window, cx);
             LaidRow::new(focus, piece.key.clone(), content)
         };
         let mut elements: HashMap<At, LaidRow> = HashMap::new();

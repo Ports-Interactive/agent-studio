@@ -235,9 +235,9 @@ fn files(of: &Of, pull: &Rc<Pull>, window: &mut Window, cx: &mut App) -> Vec<Chi
                     path: patch.path.clone(),
                     previous: patch.previous_path.clone(),
                     kind: ChangeKind::of(&patch.kind),
-                    hunks: patch.hunks.clone().unwrap_or_default(),
+                    hunks: patch.hunks.clone().unwrap_or_default().into(),
                     counts: Some((own.added, own.removed)),
-                    around: Vec::new(),
+                    around: Default::default(),
                     unavailable: patch
                         .hunks
                         .is_none()

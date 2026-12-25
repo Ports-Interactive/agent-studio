@@ -1,7 +1,7 @@
 //! What a chat does, as the one light that its row, its tab and Now show: whether it needs its user,
 //! works, waits for something, or has ended with something they have not seen. Its shape says as much
 //! as its color. An envelope takes its place while a message from another chat waits in it.
-use super::{actions, marks, state::lists, watch::watch};
+use super::{actions, marks, state::board, watch::watch};
 use crate::{
     format::{self, Millis},
     kit::{El, el, icon},
@@ -126,7 +126,7 @@ pub fn says(
 
 /// The light of the chat `id`: of a comparison, that of the run that speaks for it.
 pub fn of(id: &SharedString, cx: &mut App) -> Light {
-    let board = lists(cx).update(cx, |lists, cx| lists.board(cx));
+    let board = board(cx);
     let watch = watch(cx);
     let model = cx.model().clone();
     let workspace = model.workspace.read(cx);
@@ -142,7 +142,10 @@ pub fn of(id: &SharedString, cx: &mut App) -> Light {
         }
         None => vec![id.clone()],
     };
-    let voice: Row = board.compared.voice(&row, |id| workspace.row(id), now).clone();
+    let voice: Row = board
+        .compared
+        .voice(&row, |id| workspace.row(id), now)
+        .clone();
     let mail = board.mail.get(id).is_some_and(|mail| !mail.is_empty());
     drop(board);
     let unread = watch.read(cx).is_unread(id);
@@ -164,7 +167,12 @@ pub fn of(id: &SharedString, cx: &mut App) -> Light {
     };
     let waits = marks.iter().find(waits);
     if let Some(waits) = waits {
-        let brief = waits.title.split(": ").next().unwrap_or_default().to_owned();
+        let brief = waits
+            .title
+            .split(": ")
+            .next()
+            .unwrap_or_default()
+            .to_owned();
         return lit(State::Waits(0.5), waits.title.to_string()).in_short(brief);
     }
     if let Some(reply) = reply {
@@ -220,7 +228,9 @@ pub fn of(id: &SharedString, cx: &mut App) -> Light {
 /// The light of the workflow or run `id`.
 pub fn of_flow(id: &str, cx: &App) -> Light {
     let runs = workflows::running(cx);
-    let mut own = runs.iter().filter(|run| run.id == id || run.definition.as_deref() == Some(id));
+    let mut own = runs
+        .iter()
+        .filter(|run| run.id == id || run.definition.as_deref() == Some(id));
     let run = own.next_back();
     let (state, why) = match run {
         Some(run) if run.asks => (Some(State::Asks), "Waits for you"),
@@ -233,7 +243,7 @@ pub fn of_flow(id: &str, cx: &App) -> Light {
 
 /// The chats of Active in the order the list has them, whatever is folded there.
 pub fn active_chats(cx: &mut App) -> Vec<SharedString> {
-    let board = lists(cx).update(cx, |lists, cx| lists.board(cx));
+    let board = board(cx);
     let board = board.borrow();
     let group = &board.groups.active;
     let pinned = group.pinned.iter().map(|chat| chat.id.clone());
@@ -245,8 +255,14 @@ pub fn active_chats(cx: &mut App) -> Vec<SharedString> {
 
 /// The chats that lie under the row of `id`, which its agent started.
 pub fn under(id: &SharedString, cx: &mut App) -> Vec<SharedString> {
-    let board = lists(cx).update(cx, |lists, cx| lists.board(cx));
-    board.borrow().under.rows.get(id).cloned().unwrap_or_default()
+    let board = board(cx);
+    board
+        .borrow()
+        .under
+        .rows
+        .get(id)
+        .cloned()
+        .unwrap_or_default()
 }
 
 fn open(id: &SharedString, cx: &mut App) {
@@ -273,7 +289,9 @@ pub fn step(on: bool, cx: &mut App) {
 /// Opens the next chat that needs its user, and answers whether there is one.
 pub fn next_that_needs(cx: &mut App) -> bool {
     let all = active_chats(cx).into_iter();
-    let all: Vec<_> = all.flat_map(|id| [vec![id.clone()], under(&id, cx)].concat()).collect();
+    let all: Vec<_> = all
+        .flat_map(|id| [vec![id.clone()], under(&id, cx)].concat())
+        .collect();
     let need: Vec<SharedString> = all.into_iter().filter(|id| of(id, cx).needs()).collect();
     let shown = cx.model().nav.read(cx).chat().cloned();
     let at = shown.and_then(|shown| need.iter().position(|id| *id == shown));

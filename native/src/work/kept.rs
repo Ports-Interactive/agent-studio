@@ -165,14 +165,4 @@ impl Work {
         let known = self.edits.get(tool).and_then(|at| changes.edits.get(*at));
         known.filter(|edit| edit.id == tool)
     }
-
-    /// The latest call of the sub-agents that `agents` names as they run, which says what they do.
-    pub fn latest_of<'a>(
-        &self,
-        agents: impl Iterator<Item = &'a crate::model::Agent>,
-    ) -> Option<usize> {
-        let running = agents.filter(|agent| agent.status == ActivityStatus::Running);
-        let calls = running.filter_map(|agent| self.timeline.calls_of.get(&agent.id));
-        calls.filter_map(|calls| calls.last().copied()).max()
-    }
 }

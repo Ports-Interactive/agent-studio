@@ -5,7 +5,7 @@ use super::{message::*, read::json};
 use gpui_kit::SharedString;
 use serde::Deserialize;
 use serde_json::value::RawValue;
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 /// Several of a reply's events.
 #[derive(Clone, Debug, Default)]
@@ -51,7 +51,7 @@ pub enum Event {
     Error(Option<SharedString>),
     Plan(Box<Plan>),
     ProposedPlan(ProposedPlan),
-    FileChanges(Box<FileChanges>),
+    FileChanges(Arc<FileChanges>),
     Visualization(Visualization),
     Artifact(ArtifactRecord),
     PublishedArtifact {

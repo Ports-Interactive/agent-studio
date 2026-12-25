@@ -64,7 +64,7 @@ impl ColumnElement {
             let piece = self.handle.with(|column| column.piece(at).clone());
             let found = self.messages.found(&goal.message, &goal.row, cx);
             let (across, but_words) = ([left, width], self.messages.but_words(cx));
-            let row = row_content(at, &piece, across, but_words, found, window, cx);
+            let row = row_content(at, &piece, across, false, but_words, found, window, cx);
             let mut row = div().id(goal.row.clone()).child(row).into_any_element();
             let high = row.layout_as_root(space, window, cx).height;
             // It is gone again before the frame is laid out.

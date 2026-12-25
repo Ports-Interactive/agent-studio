@@ -11,8 +11,8 @@ pub use kept::{Kept, Need, Showing, Source, kept, known};
 use super::corners::cover_corners;
 use crate::look::HasLook;
 use gpui_kit::{
-    App, Bounds, Corners, ElementId, Entity, Hsla, IntoElement, ParentElement, Pixels, Point,
-    RenderOnce, Styled, Window, canvas, div,
+    App, Bounds, Corners, ElementId, Entity, Hsla, IntoElement, Pixels, Point, RenderOnce, Styled,
+    Window, canvas,
 };
 
 /// How a picture fills its box.
@@ -49,12 +49,6 @@ pub fn shown(id: impl Into<ElementId>, kept: &Entity<Kept>) -> Shown {
         checked: true,
         pixelated: false,
     }
-}
-
-/// Stands for a picture that could not be read, beneath the words that say so. It draws nothing, but
-/// one that nothing shows is let go of after a while, and the next frame would read it again.
-pub fn unread(id: impl Into<ElementId>, kept: &Entity<Kept>) -> impl IntoElement {
-    div().absolute().inset_0().child(shown(id, kept))
 }
 
 impl Shown {

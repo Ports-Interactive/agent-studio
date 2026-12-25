@@ -9,7 +9,7 @@ use crate::{
     model::{ActivityStatus, FileChanges, FilePatch, Hunk, Message},
 };
 use gpui_kit::SharedString;
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ChangeKind {
@@ -38,9 +38,9 @@ pub struct Changed {
     /// Where it was before, for one that moved.
     pub previous: Option<SharedString>,
     pub kind: ChangeKind,
-    pub hunks: Vec<Hunk>,
+    pub hunks: Arc<Vec<Hunk>>,
     /// The same with the lines around them, as far as its edits told of these.
-    pub around: Vec<Hunk>,
+    pub around: Arc<Vec<Hunk>>,
     /// Lines added and removed, where they are known.
     pub counts: Option<(u64, u64)>,
     /// Why there is no diff of it.
@@ -467,8 +467,8 @@ fn combined(steps: &[Step]) -> Option<Changed> {
     let sum = |lines: fn(&Hunk) -> u64| hunks.iter().map(lines).sum();
     Some(Changed {
         counts: Some((sum(|hunk| hunk.new_lines), sum(|hunk| hunk.old_lines))),
-        around: followed.around(&hunks),
-        hunks,
+        around: followed.around(&hunks).into(),
+        hunks: hunks.into(),
         ..file
     })
 }
@@ -497,7 +497,7 @@ fn unrecorded(message: &Message) -> Vec<FilePatch> {
 /// The edits of a reply, apart from its message, for adding them up off the window's thread.
 #[derive(Clone, Debug, Default)]
 pub struct Edits {
-    recorded: Option<FileChanges>,
+    recorded: Option<Arc<FileChanges>>,
     /// The files a reply saved before edits were recorded names.
     older: Vec<FilePatch>,
     undone: Undone,
@@ -541,7 +541,7 @@ impl Message {
 
 impl Edits {
     pub fn of(message: &Message) -> Self {
-        let recorded = message.file_changes.as_deref().cloned();
+        let recorded = message.file_changes.clone();
         Self {
             older: match recorded {
                 Some(_) => Vec::new(),
@@ -651,17 +651,6 @@ impl Changes {
                 added: sum.added + added,
                 removed: sum.removed + removed,
             }
-        })
-    }
-
-    /// Lines added to and removed from the files that were there before.
-    pub fn counts(&self) -> (u64, u64) {
-        let there = self
-            .standing()
-            .filter(|file| file.kind != ChangeKind::Added);
-        there.fold((0, 0), |(added, removed), file| {
-            let (more, fewer) = file.counts.unwrap_or_default();
-            (added + more, removed + fewer)
         })
     }
 }

@@ -130,7 +130,10 @@ impl Around {
                 make: self.make.clone(),
                 begins: self.begins.clone(),
                 before: before.or_else(|| above.then(|| other.clone())),
-                after: signs.get(at + 1).cloned().or_else(|| below.then(|| other.clone())),
+                after: signs
+                    .get(at + 1)
+                    .cloned()
+                    .or_else(|| below.then(|| other.clone())),
             });
             match node {
                 Node::Around(around) => around.lay([false; 2], levels, pieces),
@@ -149,10 +152,15 @@ impl Leaf {
         holds: impl Fn(El, AnyElement) -> El + 'static,
     ) -> Self {
         let draw = piece.draw.clone();
-        let mut own = leaf(piece.key.clone(), piece.version, make, move |own, window, cx| {
-            let held = draw(window, cx);
-            holds(own, held)
-        });
+        let mut own = leaf(
+            piece.key.clone(),
+            piece.version,
+            make,
+            move |own, window, cx| {
+                let held = draw(window, cx);
+                holds(own, held)
+            },
+        );
         own.of = Some(piece);
         own
     }
@@ -236,6 +244,8 @@ impl Leaf {
         if let Some(message) = self.points {
             piece = piece.shows_more(message);
         }
+        // What it holds may be a page.
+        piece.slides = self.of.as_ref().is_none_or(|of| of.slides);
         piece.words = self.words || self.of.as_ref().is_some_and(|of| of.words);
         if self.whole || self.of.is_some() {
             piece.made = match &self.of {

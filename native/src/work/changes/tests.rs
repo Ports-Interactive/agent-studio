@@ -36,7 +36,7 @@ fn edited(before: &str, after: &str) -> FilePatch {
 fn reply(files: Vec<FilePatch>) -> Message {
     Message {
         role: Role::Assistant,
-        file_changes: Some(Box::new(FileChanges {
+        file_changes: Some(Arc::new(FileChanges {
             revision: 1,
             edits: vec![FileEdit {
                 id: "edit".into(),
@@ -192,7 +192,7 @@ fn edits_over_one_another_come_to_the_file_they_left() {
         let mut offset = 0;
         if let Some(file) = changes.files.first() {
             assert_eq!(file.unavailable, None, "trial {trial}");
-            for hunk in &file.hunks {
+            for hunk in file.hunks.iter() {
                 let start = hunk.old_start as i64 - i64::from(hunk.old_lines > 0) + offset;
                 let added = hunk.lines.iter().filter_map(|line| line.strip_prefix('+'));
                 let start = start as usize;
@@ -228,7 +228,7 @@ fn lines_keep_their_numbers_after_an_insertion_and_beside_what_nobody_touched() 
         of(hunk(4, 4, &["third"], &["updated"])),
     ]);
     assert_eq!(
-        changes.files[0].hunks,
+        *changes.files[0].hunks,
         [
             hunk(1, 2, &[], &["inserted"]),
             hunk(3, 4, &["third"], &["updated"]),
@@ -256,7 +256,7 @@ fn lines_keep_their_numbers_after_an_insertion_and_beside_what_nobody_touched() 
         of(hunk(2, 2, &["one", "two"], &["old"])),
     ]);
     assert_eq!(
-        changes.files[0].hunks,
+        *changes.files[0].hunks,
         [hunk(5, 5, &["five"], &["changed"])]
     );
     let lines: Vec<_> = diff_lines(&with_context)
@@ -343,7 +343,7 @@ fn a_diff_is_never_made_up() {
     );
     let file = &all(&[reply(vec![far])]).files[0];
     assert_eq!(file.unavailable, None);
-    assert_eq!(file.hunks, [hunk(200_000, 200_000, &["a"], &["b"])]);
+    assert_eq!(*file.hunks, [hunk(200_000, 200_000, &["a"], &["b"])]);
     let many = (0..250).map(|at| FilePatch {
         path: format!("src/{at}.ts").into(),
         ..edited("a", "b")
@@ -371,7 +371,7 @@ fn no_changes_are_told_from_changes_nobody_recorded() {
         ..hunk(1, 1, &["a"], &["b"])
     };
     let file = patch("a", "modified", vec![no_break.clone()]);
-    assert_eq!(all(&[reply(vec![file])]).files[0].hunks, [no_break]);
+    assert_eq!(*all(&[reply(vec![file])]).files[0].hunks, [no_break]);
 }
 
 #[test]

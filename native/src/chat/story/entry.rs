@@ -43,9 +43,12 @@ pub fn entry(lane: &Rc<Lane>, item: &Item, shows: Shows, cx: &App) -> Leaf {
     };
     let (own, what) = (lane.clone(), item.what.clone());
     let (of, held) = (lane.clone(), item.what.clone());
-    leaf(lane.key(&item.key), version, sign, move |section, window, cx| {
-        draw(&own, &what, shows, section, window, cx)
-    })
+    leaf(
+        lane.key(&item.key),
+        version,
+        sign,
+        move |section, window, cx| draw(&own, &what, shows, section, window, cx),
+    )
     .told_whole()
     .words(matches!(item.what, What::Said(_)))
     .says(move |cx| said(&of, &held, cx))
@@ -57,7 +60,9 @@ pub fn card(piece: Piece, free: bool) -> Leaf {
         true => || el("section.en.card-en.free").child(el("span")),
         false => || el("section.en.card-en").child(el("span")),
     };
-    Leaf::holding(piece, sign, |section, card| section.child(el("div").put(card)))
+    Leaf::holding(piece, sign, |section, card| {
+        section.child(el("div").put(card))
+    })
 }
 
 /// As `card`, for a card of the story's own.
@@ -83,9 +88,7 @@ fn draw(
             let words = markdown(lane.key(format_args!("said/{at}")), text);
             let words = words.artifacts(artifacts(lane, cx));
             let words = words.on_failure(work::failing);
-            section
-                .child(el("span"))
-                .child(el("div.prose").put(words))
+            section.child(el("span")).child(el("div.prose").put(words))
         }
         What::Thought(at) => thought(lane, *at, shows, section, cx),
         What::Note(at) => {
@@ -104,9 +107,7 @@ fn draw(
                 Some((compaction, message.is_running()))
             });
             let own = found.map(|(compaction, runs)| compacted(&compaction, runs));
-            section
-                .child(el("span"))
-                .child(el("div").children(own))
+            section.child(el("span")).child(el("div").children(own))
         }
         What::Looks(calls) if calls.len() > 1 => looks(lane, calls, section, window, cx),
         What::Looks(calls) | What::Step(calls) => steps(lane, calls, section, window, cx),
@@ -175,12 +176,14 @@ fn thought(lane: &Rc<Lane>, at: usize, shows: Shows, section: El, cx: &App) -> E
 /// Where the context was compacted, or how far that is.
 pub fn compacted(own: &Compaction, runs: bool) -> El {
     if runs && compaction::is_running(own) {
-        let before = own.pre_tokens.map(|before| {
-            el("small").child(format!("{} of context", tokens(before as f64)))
-        });
-        return el("div.hold.compacting")
-            .child(el("i.light.work"))
-            .child(el("span").child(el("b").child("Compacting")).children(before));
+        let before = own
+            .pre_tokens
+            .map(|before| el("small").child(format!("{} of context", tokens(before as f64))));
+        return el("div.hold.compacting").child(el("i.light.work")).child(
+            el("span")
+                .child(el("b").child("Compacting"))
+                .children(before),
+        );
     }
     let sizes = match (own.pre_tokens, own.post_tokens) {
         (Some(before), Some(after)) => {
@@ -211,7 +214,9 @@ fn looks(
         let Some(message) = lane.message(cx) else {
             return section;
         };
-        let told = calls.iter().filter_map(|at| Told::of(lane, message, *at, cx));
+        let told = calls
+            .iter()
+            .filter_map(|at| Told::of(lane, message, *at, cx));
         told.collect()
     };
     let Some(first) = told.first() else {
@@ -253,10 +258,17 @@ fn looks(
         rows.push(el("li").child(row).children(holds));
     }
     section
-        .child(sign(if told.len() > 1 { "files" } else { "file-text" }, false, runs, bad))
-        .child(el("div").child(head).children((!rows.is_empty()).then(|| {
-            el("ul.looked").children(rows)
-        })))
+        .child(sign(
+            if told.len() > 1 { "files" } else { "file-text" },
+            false,
+            runs,
+            bad,
+        ))
+        .child(
+            el("div")
+                .child(head)
+                .children((!rows.is_empty()).then(|| el("ul.looked").children(rows))),
+        )
 }
 
 /// A step, or the changes of one file one after another.
@@ -268,7 +280,9 @@ fn steps(
     cx: &mut App,
 ) -> El {
     let Some(told) = lane.message(cx).map(|message| {
-        let told = calls.iter().filter_map(|at| Told::of(lane, message, *at, cx));
+        let told = calls
+            .iter()
+            .filter_map(|at| Told::of(lane, message, *at, cx));
         told.collect::<Vec<_>>()
     }) else {
         return section;
@@ -281,7 +295,10 @@ fn steps(
     let runs = told.iter().any(Told::runs);
     let bad = told.iter().any(|own| own.is_bad());
     // Those who work for it are listed themselves.
-    let (last, all) = (told.last().unwrap_or(first), told.iter().map(|own| &own.tool));
+    let (last, all) = (
+        told.last().unwrap_or(first),
+        told.iter().map(|own| &own.tool),
+    );
     let all: Vec<&Tool> = all.collect();
     let started: usize = all.iter().map(|tool| tool.agents.len()).sum();
     let head = match last.sort == Sort::Agents && started > 0 && !bad {
@@ -316,7 +333,7 @@ fn steps(
 
 /// One of the steps a group sums up.
 enum Step {
-    Call(Told),
+    Call(Box<Told>),
     /// What it thought between them, by its block.
     Thought(usize),
 }
@@ -325,7 +342,7 @@ impl Step {
     fn of(lane: &Lane, message: &Message, at: usize, cx: &App) -> Option<Self> {
         match message.blocks.get(at)? {
             Block::Reasoning(_) => Some(Self::Thought(at)),
-            _ => Told::of(lane, message, at, cx).map(Self::Call),
+            _ => Told::of(lane, message, at, cx).map(|told| Self::Call(told.into())),
         }
     }
 
@@ -360,7 +377,9 @@ fn group(
     cx: &mut App,
 ) -> El {
     let Some((steps, sum)) = lane.message(cx).map(|message| {
-        let steps = calls.iter().filter_map(|at| Step::of(lane, message, *at, cx));
+        let steps = calls
+            .iter()
+            .filter_map(|at| Step::of(lane, message, *at, cx));
         let failed = |tool: &Tool| Some(came::score(lane, message, tool, cx)?.failed);
         (steps.collect::<Vec<_>>(), summed(message, calls, failed))
     }) else {
@@ -371,14 +390,22 @@ fn group(
     };
     let open = shows_steps(lane, &name, cx);
     let is_edit = |own: &&Step| matches!(own, Step::Call(told) if told.sort == Sort::Edit);
-    let sum_icon = steps.iter().find(is_edit).or(steps.last()).map_or("terminal", Step::icon);
+    let sum_icon = steps
+        .iter()
+        .find(is_edit)
+        .or(steps.last())
+        .map_or("terminal", Step::icon);
     let (of, named) = (lane.clone(), name.clone());
     let head = el("button.work-sum")
         .key(lane.key(&name))
         .expanded(open)
         .child(icon(sum_icon, 15.))
         .child(el("span").child(sum))
-        .child(icon("chevron-right", 13.).class("turn").class_if(open, "down"))
+        .child(
+            icon("chevron-right", 13.)
+                .class("turn")
+                .class_if(open, "down"),
+        )
         .press(move |_, _, cx| of.set_open(&named, !open, cx));
     let mut rows: Vec<El> = Vec::new();
     for own in steps.iter().filter(|_| open) {
@@ -416,7 +443,11 @@ fn row(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -> El {
     });
     let took = told.tool.own_elapsed().unwrap_or(0) as f64 / 1000.;
     let helps = Some(told.tool.agents.len()).filter(|count| *count > 0);
-    let failed = told.score.as_ref().map(|score| score.failed).filter(|failed| *failed > 0);
+    let failed = told
+        .score
+        .as_ref()
+        .map(|score| score.failed)
+        .filter(|failed| *failed > 0);
     let verb = match told.sort {
         Sort::Agents if helps.is_some() => "Started".into(),
         Sort::Test if told.score.is_some() => "Tested".into(),
@@ -437,7 +468,10 @@ fn row(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -> El {
         .child(el("span").child(verb))
         .children(what.map(|what: SharedString| el("code").child(what)))
         .children(changed.map(|(add, del)| nums(add, del)))
-        .children(bad.clone().map(|bad| el("span.nums").child(el("b.del").child(bad))))
+        .children(
+            bad.clone()
+                .map(|bad| el("span.nums").child(el("b.del").child(bad))),
+        )
         .child(el("time").child(time(took.max(1.))))
         .press(flips(lane, &name));
     let mut holds = Vec::new();
@@ -473,7 +507,9 @@ fn said(lane: &Rc<Lane>, what: &What, cx: &mut App) -> Vec<Said> {
         What::Looks(calls) | What::Step(calls) | What::Group(calls) => calls,
     };
     let steps: Vec<Step> = lane.message(cx).map_or(Vec::new(), |message| {
-        let steps = calls.iter().filter_map(|at| Step::of(lane, message, *at, cx));
+        let steps = calls
+            .iter()
+            .filter_map(|at| Step::of(lane, message, *at, cx));
         steps.collect()
     });
     // What is folded says nothing.
@@ -482,9 +518,7 @@ fn said(lane: &Rc<Lane>, what: &What, cx: &mut App) -> Vec<Said> {
         (What::Looks(_), [Step::Call(first), _, ..]) => {
             !lane.is_open(&format!("looks:{}", first.tool.id), cx)
         }
-        (What::Group(_), all) => {
-            group_name(all).is_none_or(|name| !shows_steps(lane, &name, cx))
-        }
+        (What::Group(_), all) => group_name(all).is_none_or(|name| !shows_steps(lane, &name, cx)),
         _ => false,
     };
     if folded {
@@ -510,7 +544,10 @@ fn said(lane: &Rc<Lane>, what: &What, cx: &mut App) -> Vec<Said> {
                 continue;
             }
         };
-        let name = first.clone().filter(|_| is_step).unwrap_or_else(|| opened(&own.tool));
+        let name = first
+            .clone()
+            .filter(|_| is_step)
+            .unwrap_or_else(|| opened(&own.tool));
         let open = lane.is_open(&name, cx);
         if is_step || open {
             said.extend(came::said(lane, own, open, cx));

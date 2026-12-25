@@ -59,7 +59,7 @@ pub use icon::icon;
 pub use kept::drawn;
 pub use kept::{counts_on_the_model, draws, kept, kept_but_for, made_of, sliding_but_for};
 pub use layer::layered;
-pub use marks::{account_color, glyph_font, provider_color, provider_glyph};
+pub use marks::{account_color, glyph_font, provider_glyph};
 pub use menu::{Item, Menu, asks_menu, menu, pointed};
 pub use model_mark::ModelMark;
 pub use ring::{ringed, shows_focus};

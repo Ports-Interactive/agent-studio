@@ -791,6 +791,11 @@ fn reads_a_variable(words: &[String]) -> bool {
             .is_none_or(|operator| OPERATORS.contains(&operator.to_ascii_lowercase().as_str()))
 }
 
+/// Whether one of a command's `statements` only reads.
+pub(super) fn is_light_part(words: &[String]) -> bool {
+    !words.is_empty() && light_part(words, Rules { landing: false })
+}
+
 fn light_part(words: &[String], rules: Rules) -> bool {
     // What an `if` left once its condition and blocks read as light (`without_blocks`).
     if words

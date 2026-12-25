@@ -16,7 +16,7 @@ pub mod vars;
 
 pub use arranged::Arranged;
 pub use sheet::Mode;
-pub use tokens::{Curve, Tokens, mix, parsed};
+pub use tokens::{Curve, Tokens, mix};
 
 use appearance::{Appearance, Preference, ZOOM_STEPS};
 use gpui_kit::{
@@ -479,11 +479,11 @@ mod tests {
             init(&kept, Some(keep), cx);
             let look = cx.look();
             assert_eq!(look.mode, Mode::Light);
-            assert_eq!(look.bg, parsed("#f8f1e3", look.text));
+            assert_eq!(Some(look.bg), sheet::color("#f8f1e3"));
             assert_eq!(look.text_base, gpui_kit::px(15.));
             set("mode", "dark", cx);
             assert_eq!(cx.look().mode, Mode::Dark);
-            assert_eq!(cx.look().bg, parsed("#111113", look.text));
+            assert_eq!(Some(cx.look().bg), sheet::color("#111113"));
             step_zoom(Some(true), cx);
             assert_eq!(cx.own().zoom, 1.1);
         });

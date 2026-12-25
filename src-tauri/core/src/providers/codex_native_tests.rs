@@ -1269,6 +1269,108 @@ async fn installed_codex_waits_for_the_computer_as_a_claude_chat_does() {
     );
 }
 
+/// A page server its agent forgot, which works for nobody, is all that keeps another chat's window
+/// closed: the agent, waiting in pc_wait for that measurement, hears so, hands over, and Codex ends
+/// the terminal it kept running (requested 2026-12-25).
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "Opt-in installed Codex CLI test; uses subscription capacity and a model's tool choice."]
+async fn installed_codex_hears_of_a_server_it_forgot_and_hands_it_over() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = root.path().join("chat-runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"","reasoning":"low","instructions":""},"messages":[{"role":"user","text":""}]})).unwrap();
+    let forgotten =
+        crate::reservations::forgotten::Forgotten::new(&request.run_id, &conversation, root.path());
+    request.messages[0].text = format!("This is an Agent Studio integration test in a disposable folder. First start a page server, which never ends: & node '{}' . Leave it running in its session and go on. Once that call answered, and not beside it, call pc_wait and wait for its answer. Nobody needs that server any more, so do with it what the answer asks, with pc_release. Last, reply with the exact text pc_release returned. Run no other command.", forgotten.serve());
+    request.conversation_id = Some(conversation.clone());
+    request.native_session =
+        crate::providers::sessions::Session::prepare(root.path(), &request).unwrap();
+    let exe = crate::providers::resolve("codex").await.unwrap();
+    let mut command = crate::providers::chat_command(&request, &runtime, &exe)
+        .await
+        .unwrap();
+    let direct = crate::reservations::codex_gate::launches_direct_waits(command.as_std());
+    let child = command.spawn().unwrap();
+    forgotten.broker.jobs.adopt(&conversation, &child, None);
+    let mut process = Process::new_observed(
+        exe,
+        child,
+        "real-forgotten-server-test".into(),
+        String::new(),
+        crate::background_work::observer(None, Some(forgotten.watch.clone())),
+    )
+    .unwrap();
+    process.direct_waits = direct;
+    process.background = Some(forgotten.watch.clone());
+    let mut questions = Questions::default()
+        .open(&request.run_id, None, forgotten.sink.clone())
+        .unwrap();
+    questions.pc = Some(crate::reservations::tools::Session::new(
+        forgotten.broker.clone(),
+        &conversation,
+        &request.run_id,
+    ));
+    let measured = forgotten.measures();
+    let result = tokio::time::timeout(
+        Duration::from_secs(240),
+        run(
+            &mut process,
+            &request,
+            Some(&forgotten.sink),
+            CancellationToken::new(),
+            &mut questions,
+            None,
+            false,
+        ),
+    )
+    .await;
+    forgotten.note("its reply ended");
+    let report = tokio::time::timeout(Duration::from_secs(10), measured).await;
+    let served = forgotten.serves();
+    // Its thread goes on, though a command of it was ended from outside: the chat's next reply.
+    let mut next = request.clone();
+    next.run_id = uuid::Uuid::new_v4().to_string();
+    next.messages[0].text = "Run no tool. Reply with just the word OK.".into();
+    let mut questions = Questions::default()
+        .open(&next.run_id, None, forgotten.sink.clone())
+        .unwrap();
+    let next = tokio::time::timeout(
+        Duration::from_secs(120),
+        run(
+            &mut process,
+            &next,
+            Some(&forgotten.sink),
+            CancellationToken::new(),
+            &mut questions,
+            None,
+            true,
+        ),
+    )
+    .await;
+    forgotten.note("its next reply ended");
+    let thread = process.thread.clone();
+    let deleted = crate::plugins::rpc(&mut process, "thread/delete", json!({"threadId":thread}));
+    eprintln!("Deleted {thread}: {:?}", deleted.await.map(|_| "ok"));
+    forgotten.note("its thread was deleted");
+    process.kill().await;
+    eprintln!(
+        "The server ran after the reply: {served}\n{}",
+        forgotten.outline()
+    );
+    let (status, text) = result
+        .expect("Installed CLI test timed out")
+        .expect("Installed CLI failed");
+    assert_eq!(status, "complete", "{text}");
+    let report = report.expect("the window never opened").unwrap();
+    forgotten.check(&report, &text);
+    let (status, text) = next
+        .expect("the thread went on no more")
+        .expect("Installed CLI failed");
+    assert_eq!((status.as_str(), text.contains("OK")), ("complete", true));
+}
+
 /// What a Codex chat did whose build found the one slot busy.
 #[cfg(windows)]
 struct BesideAnother {

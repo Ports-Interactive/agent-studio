@@ -221,12 +221,8 @@ fn asked_for(messages: &[crate::model::Message], row: &Row) -> String {
     }
 }
 
-/// See `workflows::from_chat`.
-pub fn from_chat(chat: &SharedString, dynamic: bool, cx: &mut App) {
-    convert(chat, "", dynamic, cx);
-}
-
-/// The same for a static workflow that is called `name`, or as its chat without one.
+/// Makes a workflow of the chat `chat`: a dynamic one that goes on by itself, or a static one that is
+/// called `name`, or as its chat without one.
 pub fn convert(chat: &SharedString, name: &str, dynamic: bool, cx: &mut App) {
     if convertible(chat, cx).is_none_or(|can| can.busy || dynamic && !can.dynamic) {
         return;

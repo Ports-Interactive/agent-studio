@@ -1,7 +1,6 @@
 //! The line a model is of, which has a print of its own (kit/drawings.rs), and the version that runs.
-use super::provider_color;
-use crate::{look::Tokens, model::Provider};
-use gpui_kit::{Hsla, SharedString};
+use crate::model::Provider;
+use gpui_kit::SharedString;
 
 /// A model line with a print of its own (`assets/prints/<line>.svg`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -51,29 +50,6 @@ impl ModelLine {
             Hydrogen => "hydrogen",
             Argon => "argon",
             Gemini => "gemini",
-        }
-    }
-
-    /// The color its mark is tinted with, `--model-<line>`, or its provider's where it has none.
-    fn tint(self, look: &Tokens) -> Hsla {
-        match self {
-            Haiku => look.model_haiku,
-            Sonnet => look.model_sonnet,
-            Opus => look.model_opus,
-            Fable => look.model_fable,
-            Mythos => look.model_mythos,
-            Astra => look.model_astra,
-            Sol => look.model_sol,
-            Luna => look.model_luna,
-            Terra => look.model_terra,
-            Flash => look.model_flash,
-            Pro => look.model_pro,
-            Neon => look.model_neon,
-            Carbon => look.model_carbon,
-            Hydrogen => look.model_hydrogen,
-            Argon => look.model_argon,
-            Gpt => provider_color(Provider::Codex),
-            Gemini => provider_color(Provider::Gemini),
         }
     }
 }
@@ -147,14 +123,6 @@ impl ModelMark {
         };
         let is_other = name.to_ascii_lowercase().contains(called);
         mark(named(name, lines).or(is_other.then_some(other)), version)
-    }
-
-    /// The color it is tinted with.
-    pub fn tint(&self, look: &Tokens) -> Hsla {
-        match self.line {
-            Some(line) => line.tint(look),
-            None => provider_color(self.provider),
-        }
     }
 }
 

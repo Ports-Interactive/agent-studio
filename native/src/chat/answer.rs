@@ -139,6 +139,7 @@ fn prose(of: &Of, key: &str, block: TextBlock, ends: bool) -> Piece {
     })
     .told_whole()
     .words()
+    .slides()
     .says(move |_| vec![said.said()])
 }
 

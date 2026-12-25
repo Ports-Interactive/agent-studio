@@ -51,6 +51,11 @@ impl Starters {
         above
     }
 
+    /// How many chats `id` started itself.
+    pub fn count(&self, id: &str) -> usize {
+        self.by.values().filter(|by| **by == id).count()
+    }
+
     /// The chats `id` started, and those they started.
     pub fn from(&self, id: &str) -> Vec<SharedString> {
         let below = |chat: &&SharedString| self.above(chat).iter().any(|above| *above == id);

@@ -71,6 +71,7 @@ const others = {
 const mine = () => {
   const own = kind('mine'), images = [0, 1].map((at) => ({ id: `own ${at}`, name: `${at}.png`, mediaType: 'image/png', data: picture(five.toolId, at + 2).data }));
   return { conversations: [...world.conversations, { ...own, messages: own.messages.map((one) => (one.role === 'user' ? { ...one, images } : one)) }] };
+};
 /** The chat whose reply runs, once that ended, with `more` in place of what the reply has. */
 const ended = (more = {}) =>
   world.conversations.map((one) => {

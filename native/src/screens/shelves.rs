@@ -336,15 +336,6 @@ impl Shelves {
         groups.flatten().cloned().collect()
     }
 
-    /// How many there are, once a computer answered: a list that was not read never says none.
-    pub fn count(&self) -> Option<usize> {
-        let read = |(_, shelf): &(SharedString, Shelf)| shelf.checked.is_some();
-        self.computers
-            .iter()
-            .any(read)
-            .then(|| self.screens().count())
-    }
-
     pub fn is_loading(&self) -> bool {
         self.computers.iter().any(|(_, shelf)| shelf.loading)
     }

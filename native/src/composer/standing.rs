@@ -6,7 +6,7 @@ use crate::{
     history,
     model::{
         Chat, ChatSettings, Flow, Goal, HasModel, Location, Message, Provider, Row, accounts,
-        settings::QueuedMessage,
+        limits, settings::QueuedMessage,
     },
     workflows,
 };
@@ -340,6 +340,12 @@ pub fn goal(chat: &Chat) -> Option<&Goal> {
     let goal = chat.messages.iter().rev().find(told)?.goal.as_ref()?;
     let stands = goal.cleared != Some(true) && !goal.objective.trim().is_empty();
     (chat.settings.provider == Provider::Codex && stands).then_some(goal)
+}
+
+/// Whether something went wrong with `reply` that waits for its user. After a usage limit its chat goes on
+/// by itself.
+pub fn has_failed(reply: &Message) -> bool {
+    reply.status == crate::model::Status::Error && limits::limit_of(reply).is_none()
 }
 
 /// Whether the reply `reply` is a plan Codex proposed in Plan mode that nothing followed yet

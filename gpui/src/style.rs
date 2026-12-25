@@ -174,6 +174,109 @@ pub struct GridTemplate {
     pub min_size: GridTemplateMinSize,
 }
 
+/// How large a track of a grid gets, one end of CSS's `minmax()`.
+#[derive(Copy, Clone, PartialEq, Debug, JsonSchema, Serialize, Deserialize)]
+pub enum TrackBound {
+    /// `auto`
+    Auto,
+    /// `min-content`
+    MinContent,
+    /// `max-content`
+    MaxContent,
+    /// A length, or a share of the grid.
+    Length(DefiniteLength),
+    /// A share of what is left, `fr`: only as the most a track gets.
+    Fraction(f32),
+}
+
+/// A track of a grid: the least and the most it gets.
+#[derive(Copy, Clone, PartialEq, Debug, JsonSchema, Serialize, Deserialize)]
+pub struct Track {
+    /// The least it gets.
+    pub min: TrackBound,
+    /// The most it gets.
+    pub max: TrackBound,
+}
+
+/// How often tracks are repeated, CSS's `repeat()`.
+#[derive(Copy, Clone, PartialEq, Eq, Debug, JsonSchema, Serialize, Deserialize)]
+pub enum TrackRepeat {
+    /// So many times.
+    Times(u16),
+    /// As often as the grid has room for.
+    Fill,
+    /// The same, and those nothing lies in are left out.
+    Fit,
+}
+
+/// A part of what CSS's `grid-template-columns` and `grid-template-rows` list.
+#[derive(Clone, PartialEq, Debug, JsonSchema, Serialize, Deserialize)]
+pub enum GridTracks {
+    /// One track.
+    One(Track),
+    /// Tracks that are repeated.
+    Repeat(TrackRepeat, Vec<Track>),
+}
+
+/// Which way a grid goes on with what has no place of its own.
+#[derive(Copy, Clone, Default, PartialEq, Eq, Debug, JsonSchema, Serialize, Deserialize)]
+pub enum GridFlow {
+    /// Row by row.
+    #[default]
+    Row,
+    /// Column by column.
+    Column,
+}
+
+/// A share of what a length goes by, and so many pixels more.
+#[derive(Clone, Copy, Debug, Default, PartialEq, JsonSchema, Serialize, Deserialize)]
+pub struct CalcSum {
+    /// The share, 1 for all of it.
+    pub share: f32,
+    /// The pixels added to that, or taken off it below zero.
+    pub pixels: f32,
+}
+
+/// A length that neither pixels nor a share alone say, as CSS `calc()`, `min()` and `max()` do.
+#[derive(Clone, Copy, Debug, PartialEq, JsonSchema, Serialize, Deserialize)]
+pub enum Calc {
+    /// The sum of both.
+    Sum(CalcSum),
+    /// The smaller of two.
+    Least(CalcSum, CalcSum),
+    /// The larger of two.
+    Most(CalcSum, CalcSum),
+}
+
+/// The lengths of a style that are worked out as it is laid out. Each stands for the field of
+/// [`Style`] it is named after: a width and a height, or the top, right, bottom and left.
+#[derive(Clone, Debug, Default, PartialEq, JsonSchema, Serialize, Deserialize)]
+#[allow(missing_docs)]
+pub struct CalcLengths {
+    pub size: [Option<Calc>; 2],
+    pub min_size: [Option<Calc>; 2],
+    pub max_size: [Option<Calc>; 2],
+    pub flex_basis: Option<Calc>,
+    pub inset: [Option<Calc>; 4],
+    pub margin: [Option<Calc>; 4],
+    pub padding: [Option<Calc>; 4],
+}
+
+/// A grid whose tracks are written as CSS writes them, in place of `grid_cols` and `grid_rows`.
+#[derive(Clone, Default, PartialEq, Debug, JsonSchema, Serialize, Deserialize)]
+pub struct GridLayout {
+    /// `grid-template-columns`
+    pub columns: Vec<GridTracks>,
+    /// `grid-template-rows`
+    pub rows: Vec<GridTracks>,
+    /// `grid-auto-columns`
+    pub auto_columns: Vec<Track>,
+    /// `grid-auto-rows`
+    pub auto_rows: Vec<Track>,
+    /// `grid-auto-flow`
+    pub flow: GridFlow,
+}
+
 /// The CSS styling that can be applied to an element via the `Styled` trait
 #[derive(Clone, Refineable, Debug)]
 #[refineable(Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -259,6 +362,10 @@ pub struct Style {
     pub align_content: Option<AlignContent>,
     /// How should contained within this item be aligned in the main/inline axis
     pub justify_content: Option<JustifyContent>,
+    /// How the children of a grid are aligned in the inline axis
+    pub justify_items: Option<JustifyItems>,
+    /// How this node is aligned in the inline axis of a grid. Falls back to the parent's `justify_items`
+    pub justify_self: Option<JustifySelf>,
     /// How large should the gaps between items in a flex container be?
     #[refineable]
     pub gap: Size<DefiniteLength>,
@@ -311,6 +418,12 @@ pub struct Style {
 
     /// The grid location of this element
     pub grid_location: Option<GridLocation>,
+
+    /// A grid's tracks as CSS writes them, in place of `grid_cols` and `grid_rows`
+    pub grid_layout: Option<std::sync::Arc<GridLayout>>,
+
+    /// Lengths that add a share and pixels, each in place of the field it is named after
+    pub calcs: Option<std::sync::Arc<CalcLengths>>,
 
     /// Whether to draw a red debugging outline around this element
     #[cfg(debug_assertions)]
@@ -800,6 +913,8 @@ impl Default for Style {
             align_self: None,
             align_content: None,
             justify_content: None,
+            justify_items: None,
+            justify_self: None,
             // Flexbox
             flex_direction: FlexDirection::Row,
             flex_wrap: FlexWrap::NoWrap,
@@ -817,6 +932,8 @@ impl Default for Style {
             grid_rows: None,
             grid_cols: None,
             grid_location: None,
+            grid_layout: None,
+            calcs: None,
 
             #[cfg(debug_assertions)]
             debug: false,

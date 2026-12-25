@@ -3,10 +3,10 @@
 use crate::touch::Touch;
 use gpui_kit::{
     AnyView, App, Bounds, ClickEvent, ElementId, FocusHandle, Global, InteractiveElement,
-    Interactivity, Pixels, SharedString, StatefulInteractiveElement, Window,
+    Interactivity, Pixels, SharedString, StatefulInteractiveElement, Window, WindowId,
     accesskit::{Role, Toggled},
 };
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
 /// A press of an element.
 pub struct Press<'a> {
@@ -128,16 +128,21 @@ pub(crate) fn hear(own: &mut Interactivity, touch: &Touch, path: u64, pressed: P
     });
 }
 
-/// The element that last came into view by itself, until it lets the keyboard go.
+/// The element that last came into view by itself, until it lets the keyboard go: one for each window,
+/// each of which has something with the keyboard.
 #[derive(Default)]
-struct Came(Option<FocusHandle>);
+struct Came {
+    by: HashMap<WindowId, FocusHandle>,
+    /// One that is to take the keyboard without it.
+    stays: Option<FocusHandle>,
+}
 
 impl Global for Came {}
 
 /// `focus` takes the keyboard next without coming into view for it: its reader has the pointer on what
 /// shows, which stays under it.
 pub fn stays_out_of_view(focus: &FocusHandle, cx: &mut App) {
-    cx.set_global(Came(Some(focus.clone())));
+    cx.default_global::<Came>().stays = Some(focus.clone());
 }
 
 /// What takes the keyboard out of sight comes into view, once, as in a browser.
@@ -147,17 +152,23 @@ pub(crate) fn comes_into_view(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let came = cx.default_global::<Came>().0.as_ref() == Some(focus);
+    let own = window.window_handle().window_id();
+    let all = cx.default_global::<Came>();
+    let (here, stays) = (all.by.get(&own) == Some(focus), all.stays.as_ref() == Some(focus));
     if !focus.is_focused(window) {
-        if came {
-            cx.set_global(Came(None));
+        if here {
+            all.by.remove(&own);
+        }
+        if stays {
+            all.stays = None;
         }
         return;
     }
+    let came = here || stays;
     if came || !(window.last_input_was_keyboard() || window.is_a11y_active()) {
         return;
     }
-    cx.set_global(Came(Some(focus.clone())));
+    cx.default_global::<Came>().by.insert(own, focus.clone());
     let seen = window.sight();
     if seen.contains(&bounds.origin) && seen.contains(&bounds.bottom_right()) {
         return;

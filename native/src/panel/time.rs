@@ -126,15 +126,17 @@ fn runs_a_call(message: &Message) -> bool {
     last.is_some_and(|tool| tool.status == ActivityStatus::Running)
 }
 
-/// The time by who spent it, as one bar.
+/// The time by who spent it, as one bar, which is empty while none is known.
 pub fn split(spent: &Spent, tall: bool) -> El {
     let says = spent
         .shares()
         .map(|(name, _, _, share)| format!("{name} {}%", share.round()));
     let says: Vec<String> = says.collect();
-    el("div.split")
-        .class_if(tall, "tall")
-        .title(says.join(", "))
+    let bar = el("div.split").class_if(tall, "tall");
+    if spent.all() <= 0. {
+        return bar;
+    }
+    bar.title(says.join(", "))
         .children(spent.shares().map(|(_, class, _, share)| {
             el("i")
                 .class(class)

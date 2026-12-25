@@ -429,7 +429,9 @@ impl Kept {
         };
         let when = when(record.asked_at, self.read_at);
         let whose = title(&record.conversation_id, cx);
-        let says = format!("{}, {whose}, {when}{beside}", record.purpose);
+        let does = if record.window_ms.is_some() { "Measured" } else { "Waited" };
+        let took = time(record.window_ms.unwrap_or(record.waited()) as f64 / 1000.);
+        let says = format!("{}, {whose}, {when}{beside}, {does}, {took}", record.purpose);
         let history = self.history.clone();
         let read_at = self.read_at;
         el("button.line")
@@ -438,8 +440,8 @@ impl Kept {
             .title(whose)
             .child(sign("gauge"))
             .child(named(label(&record.purpose)).child(el("small").child(format!("{when}{beside}"))))
-            .child(el("span.nums").child(if record.window_ms.is_some() { "Measured" } else { "Waited" }))
-            .child(el("time").child(time(record.window_ms.unwrap_or(record.waited()) as f64 / 1000.)))
+            .child(el("span.nums").child(does))
+            .child(el("time").child(took))
             .press(move |_, window, cx| record::open(history.clone(), at, read_at, window, cx))
     }
 

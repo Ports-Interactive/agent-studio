@@ -74,7 +74,7 @@ fn a_chat_that_is_being_prepared_waits_and_can_be_called_off(cx: &mut TestAppCon
     stand.click("send");
     let preparing = stand.cx.update(|_, cx| worktrees::preparing(cx));
     assert!(preparing.unwrap().can_stop);
-    assert_eq!(stand.button(), ("Send message", false));
+    assert_eq!(stand.button(), ("Send", false));
     stand.click("message");
     stand.types("ignored");
     assert_eq!(stand.text(), "Fix the login", "its text waits too");
@@ -82,7 +82,7 @@ fn a_chat_that_is_being_prepared_waits_and_can_be_called_off(cx: &mut TestAppCon
     settle(stand.cx);
     assert_eq!(stand.place(), Place::NewChat);
     assert_eq!(stand.text(), "Fix the login");
-    assert_eq!(stand.button(), ("Send message", true));
+    assert_eq!(stand.button(), ("Send", true));
     assert!(stand.sent().is_empty());
 }
 
@@ -144,10 +144,10 @@ fn other_chats_take_messages_while_one_is_prepared(cx: &mut TestAppContext) {
     stand.app.holds("manage_repository");
     stand.fill("Fix the login");
     stand.click("send");
-    assert_eq!(stand.button(), ("Send message", false));
+    assert_eq!(stand.button(), ("Send", false));
     stand.chat(ONE);
     stand.fill("Meanwhile");
-    assert_eq!(stand.button(), ("Send message", true));
+    assert_eq!(stand.button(), ("Send", true));
     stand.press("enter");
     assert_eq!(stand.last_text(), "Meanwhile");
     stand.chat(TWO);
@@ -205,7 +205,6 @@ fn a_task_stays_as_it_is_while_its_runs_are_prepared(cx: &mut TestAppContext) {
     let mut stand = open_with(workspace(vec![]), Place::NewChat, repositories, cx);
     stand.fill("Fix the parser");
     stand.click("compare");
-    stand.click("compare-add");
     stand.app.holds("create_comparison_worktrees");
     stand.click("send");
     assert!(stand.cx.update(|_, cx| comparisons::preparing(cx)));
@@ -225,7 +224,6 @@ fn what_another_device_writes_while_runs_are_prepared_stays_a_new_chat(cx: &mut 
     let mut stand = open_with(workspace(vec![]), Place::NewChat, repositories, cx);
     stand.fill("Fix the parser");
     stand.click("compare");
-    stand.click("compare-add");
     stand.app.holds("create_comparison_worktrees");
     stand.click("send");
     written_elsewhere(&mut stand, "Fix the parser today");
@@ -243,12 +241,11 @@ fn what_another_device_writes_while_runs_are_prepared_stays_a_new_chat(cx: &mut 
 fn the_accounts_wait_while_the_user_chooses_between_them(cx: &mut TestAppContext) {
     let mut stand = open_page(workspace(vec![]), Place::NewChat, cx);
     let picking = |stand: &mut Stand| {
-        stand
-            .cx
-            .update(|_, cx| crate::composer::view::shown(cx).picking)
+        let menu = stand.cx.update(|_, cx| crate::kit::open_menu(cx));
+        menu.is_some_and(|menu| menu.read_with(stand.cx, |menu, _| menu.kind() == "engine"))
     };
     assert!(!picking(&mut stand));
-    stand.click("agent");
+    stand.click("engine");
     assert!(picking(&mut stand));
     stand.press("escape");
     assert!(!picking(&mut stand));
@@ -261,11 +258,7 @@ fn a_task_goes_to_every_run_of_its_comparison(cx: &mut TestAppContext) {
     stand.click("compare");
     assert!(stand.cx.update(|_, cx| comparisons::comparing(cx)));
     assert!(stand.shows("compare-runs"));
-    // One run compares with nothing, and the task stays.
-    stand.click("send");
-    assert!(stand.sent().is_empty());
-    assert_eq!(stand.text(), "Fix the parser");
-    stand.click("compare-add");
+    // It begins with who answers and another beside that.
     stand.click("send");
     let sent = stand.sent();
     assert_eq!(sent.len(), 2);

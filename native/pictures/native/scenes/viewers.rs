@@ -2,7 +2,7 @@
 //! ../../workspaces/files.json, made by ../../shown.mjs.
 use super::{NOW, Ready, at, web::samples};
 use agent_studio_native::{
-    chat::{Of, collapsed},
+    chat::Of,
     client::Client,
     model::{HasModel, Image, Model, Place, staged::Staged},
     ui::measured,
@@ -210,7 +210,7 @@ fn are_shown(count: usize, cx: &App) -> bool {
 /// A visual at its marker in the answer.
 pub fn draw_visual(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
     let piece = viewers::visual(&state.of, "visual", cx).expect("the reply has it");
-    let pieces = collapsed(vec![piece]);
+    let pieces = vec![piece];
     let shown = (pieces[0].draw)(window, cx);
     let shown = at(24., 24.).w(px(360.)).child(measured("visual", shown));
     div().size_full().child(shown).into_any_element()
@@ -222,7 +222,7 @@ pub fn draw(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
     let pieces: Vec<_> = groups
         .flat_map(|id| viewers::files(&state.of, id, cx))
         .collect();
-    let pieces = collapsed(pieces);
+    let pieces = pieces;
     let shown = pieces.iter().map(|piece| (piece.draw)(window, cx));
     let shown: Vec<_> = shown.collect();
     let over: Vec<AnyView> = {

@@ -1,25 +1,17 @@
-//! ComparisonDialog.svelte: putting a picked run's changes into the comparison's folder, or removing
+//! Putting a picked run's changes into the comparison's folder, or removing
 //! its worktrees, on the computer that made them.
 use super::list;
 use crate::{
     format,
-    look::HasLook,
+    kit::{El, cancel, dialog, el, go},
     model::{HasModel, folder_name, settings::Comparison},
-    ui::{
-        Button, Kind, TextStyles, Width, dialog, dialog_actions, dialog_error, dialog_room,
-        dialog_text, scroll_box,
-    },
-    worktrees::path_in,
 };
-use gpui_kit::{
-    App, AppContext as _, Context, FontWeight, IntoElement, ParentElement, Render, Role,
-    SharedString, Styled, Window, div, prelude::*, px,
-};
+use gpui_kit::{App, AppContext as _, Context, IntoElement, Render, SharedString, Window};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// What the dialog is called among what lies over the window.
-const DIALOG: &str = "comparison";
+const DIALOG: &str = "comparison-dialog";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Doing {
@@ -192,106 +184,48 @@ pub(super) fn remove(
 
 impl Render for ComparisonDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = cx.look();
         let apply = self.doing == Doing::Apply;
-        let (title, does, doing) = match self.doing {
-            Doing::Apply => ("Apply to folder", "Apply", "Applying…"),
-            Doing::Remove => ("Remove worktrees", "Remove", "Removing…"),
+        let (title, does) = match self.doing {
+            Doing::Apply => (format!("Apply to {}", self.folder), "Apply"),
+            Doing::Remove => ("Remove the worktrees?".to_owned(), "Remove"),
         };
-        let said = match self.doing {
-            Doing::Apply => format!(
-                "The picked run's changes go into {} as uncommitted changes.",
-                self.folder
-            ),
-            Doing::Remove => format!(
-                "The worktrees of {} runs and their branches are removed, with every change in them.",
+        let says = match () {
+            () if !apply => Some(format!(
+                "The worktrees of {} runs go, with their branches and every change in them.",
                 self.runs.len()
-            ),
-        };
-        let status = match () {
-            () if !apply => None,
-            () if self.checking => Some("Checking the run's worktree…"),
+            )),
+            () if self.checking => Some("Looks at what the run changed…".into()),
             () if self.files.is_empty() && self.error.is_none() => {
-                Some("This run changed no files.")
+                Some("This run changed no files.".into())
             }
             () => None,
         };
-        let status = status.map(|status| {
-            let status = dialog_text(cx).id("status").child(status);
-            status.role(Role::Status)
+        let says = says.map(|says| el(if apply { "p.none" } else { "p" }).key("says").child(says));
+        let files = self.files.iter().map(|file| {
+            let path = el("span").title(file.path.clone()).child(file.path.clone());
+            el("div.line")
+                .child(el("span.name").child(path))
+                .child(el("small").child(file.status.clone()))
         });
-        let files = (!self.files.is_empty()).then(|| {
-            // Beside each file's status, within the list's border and padding.
-            let status = look.text_px(64.);
-            let room = dialog_room(Width::Form, window, cx) - status - px(10. + 24. + 2.);
-            let rows = self.files.iter().map(|file| {
-                let path = path_in(&file.path, room, look.text_sm, window, cx);
-                let color = match &*file.status {
-                    "added" => look.diff_add_text,
-                    "deleted" => look.diff_remove_text,
-                    _ => look.text_muted,
-                };
-                div()
-                    .flex()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(status)
-                            .text_color(color)
-                            .child(file.status.clone()),
-                    )
-                    .child(div().min_w(px(0.)).child(path))
+        let files: Vec<El> = files.collect();
+        let error = self.error.clone();
+        let error = error.map(|error| el("p.error").key("error").role("alert").child(error));
+        let own = cx.weak_entity();
+        let confirms = go(if self.busy { "On its way…" } else { does })
+            .class_if(!apply, "danger")
+            .key("confirm")
+            .disabled(self.busy || !self.is_ready())
+            .press(move |_, _, cx| {
+                let _ = own.update(cx, |dialog, cx| dialog.confirm(cx));
             });
-            let rows: Vec<_> = rows.collect();
-            let list = div()
-                .id("files")
-                .role(Role::List)
-                .aria_label("Files to change")
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .px(px(12.))
-                .py(px(8.))
-                .children(rows);
-            scroll_box("compare-files")
-                .max_h(px(240.))
-                .border_1()
-                .border_color(look.border)
-                .rounded(look.radius_md)
-                .bg(look.surface_1)
-                .text_color(look.text)
-                .font(look.code.font(FontWeight(400.)))
-                .text_size(look.text_sm)
-                .leading(look.leading_normal)
-                .child(list)
-        });
-        let kind = if apply { Kind::Primary } else { Kind::Danger };
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap(px(18.))
-            .child(dialog_text(cx).child(said))
-            .children(status)
+        let whole = dialog(DIALOG, title).busy(self.busy).on_close(|_, cx| close(cx));
+        let whole = if apply { whole } else { whole.size("small") };
+        whole
+            .children(says)
             .children(files)
-            .children(self.error.clone().map(|error| dialog_error(error, cx)))
-            .child(
-                dialog_actions(cx)
-                    .child(
-                        Button::new("cancel", "Cancel")
-                            .disabled(self.busy)
-                            .on_click(|_, _, cx| close(cx)),
-                    )
-                    .child(
-                        Button::new("confirm", if self.busy { doing } else { does })
-                            .kind(kind)
-                            .disabled(self.busy || !self.is_ready())
-                            .on_click(cx.listener(|dialog, _, _, cx| dialog.confirm(cx))),
-                    ),
-            );
-        dialog(DIALOG, title)
-            .busy(self.busy)
-            .on_close(|_, cx| close(cx))
-            .child(content)
+            .children(error)
+            .foot(cancel("Cancel", |_, cx| close(cx)).disabled(self.busy))
+            .foot(confirms)
+            .draw(window, cx)
     }
 }

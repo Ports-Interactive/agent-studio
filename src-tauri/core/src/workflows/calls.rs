@@ -67,9 +67,15 @@ fn respond(app: &App, call: &Call, text: String, error: bool) {
 }
 
 fn answer_now(app: &App, call: Call) {
-    // The chats agents start need no workflow store.
+    // The chats agents start need no workflow store, nor does where their time went.
     if crate::started_chats::answers(&call.tool) {
         return crate::started_chats::answer(app, call);
+    }
+    if call.tool == crate::time_report::tool::NAME {
+        return match crate::time_report::answer(app, &call) {
+            Ok(text) => respond(app, &call, text, false),
+            Err(text) => respond(app, &call, text, true),
+        };
     }
     let flows = app.state::<Workflows>();
     // The first look chooses the store and claims the runs this computer drives.

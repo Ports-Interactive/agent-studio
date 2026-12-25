@@ -189,6 +189,11 @@ fn add(uses: &mut Vec<Use>, used: Use) {
     }
 }
 
+/// The replies of `chats` that tell something of what they used, as costs and limits go by.
+pub fn used(chats: &[Records]) -> impl Iterator<Item = &Record> {
+    chats.iter().flat_map(|chat| chat.iter()).filter(|record| record.used)
+}
+
 /// How much of each limit the replies and the chats of a workspace used.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Estimate {
@@ -236,7 +241,7 @@ impl Estimator {
         now: f64,
     ) -> Estimate {
         let mut holders: HashMap<&SharedString, Vec<&SharedString>> = HashMap::new();
-        for record in chats.iter().flat_map(|chat| chat.iter()) {
+        for record in self::used(chats) {
             let chats = holders.entry(&record.run).or_default();
             if !chats.contains(&&record.chat) {
                 chats.push(&record.chat);
@@ -272,7 +277,7 @@ impl Estimator {
         let mut seen: HashSet<&SharedString> = HashSet::new();
         let mut accounts: Met<SharedString, AccountReplies<'a>> = Met::new();
         let mut lines: HashMap<&SharedString, SharedString> = HashMap::new();
-        for record in chats.iter().flat_map(|chat| chat.iter()) {
+        for record in self::used(chats) {
             // A fork's or a conflict copy's replies are the same runs.
             if !seen.insert(&record.run) {
                 continue;

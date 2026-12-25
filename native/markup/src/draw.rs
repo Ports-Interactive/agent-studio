@@ -402,7 +402,13 @@ fn read(text: &str, id: u32) -> Drawing {
 
 // ---------- as it stands ----------
 /// What was drawn, kept by the page it was drawn for.
-pub type Drawn = RefCell<FxHashMap<(u64, u32), Rc<Shown>>>;
+#[derive(Default)]
+pub(crate) struct Drawings {
+    /// By where it stands and which drawing it is.
+    placed: FxHashMap<(u64, u32), Rc<Shown>>,
+    /// By which drawing it is and how it comes out: the same wherever that is, with one raster.
+    shown: FxHashMap<(u32, u64), Rc<Shown>>,
+}
 
 impl Drawing {
     /// What it comes to where `placed` stands.
@@ -413,25 +419,29 @@ impl Drawing {
         cx: &mut App,
     ) -> Rc<Shown> {
         let key = (placed.key(), self.id);
-        let known = cx.global::<Page>().drawn.borrow().get(&key).cloned();
+        let known = cx.global::<Page>().drawn.borrow().placed.get(&key).cloned();
         if let Some(shown) = known {
             return shown;
         }
         let mut marks = Vec::new();
         // How much of the whole shows is the element's own to draw.
         self.gather(placed, &self.parts, 1., &mut marks, window, cx);
-        let shown = Rc::new(Shown {
-            one: one_color(&marks),
-            name: format!("drawing-{}-{:x}", self.id, form_of(&marks)).into(),
-            marks,
-            pictures: RefCell::default(),
-        });
+        let own = (self.id, form_of(&marks, true));
         let page = cx.global::<Page>();
         let mut drawn = page.drawn.borrow_mut();
-        if drawn.len() > 8_000 {
-            drawn.clear();
+        if drawn.placed.len() > 8_000 {
+            *drawn = Drawings::default();
         }
-        drawn.insert(key, shown.clone());
+        let shown = drawn.shown.entry(own).or_insert_with(|| {
+            Rc::new(Shown {
+                one: one_color(&marks),
+                name: format!("drawing-{}-{:x}", self.id, form_of(&marks, false)).into(),
+                marks,
+                pictures: RefCell::default(),
+            })
+        });
+        let shown = shown.clone();
+        drawn.placed.insert(key, shown.clone());
         shown
     }
 
@@ -529,22 +539,22 @@ impl Drawing {
     }
 }
 
-/// A number for how `marks` come out whatever color they are in, the same wherever that is: a mask is
-/// rasterized once for all of the window.
-fn form_of(marks: &[Mark]) -> u64 {
+/// A number for how `marks` come out, in their colors or in whatever one there is: a mask is one for all
+/// of them.
+fn form_of(marks: &[Mark], colors: bool) -> u64 {
     let mut hash = DefaultHasher::new();
-    let strength = |shade: &Shade| match shade {
-        Shade::Plain(color) => color.a.to_bits(),
-        Shade::Along { .. } => 0,
+    let ink = |shade: &Shade| match shade {
+        Shade::Plain(color) if !colors => format!("{}", color.a),
+        shade => format!("{shade:?}"),
     };
     for mark in marks {
         Rc::as_ptr(&mark.path).hash(&mut hash);
         let fill = mark.fill.as_ref();
-        fill.map(|(shade, even_odd)| (strength(shade), *even_odd))
+        fill.map(|(shade, even_odd)| (ink(shade), *even_odd))
             .hash(&mut hash);
         let stroke = mark.stroke.as_ref();
         stroke
-            .map(|(shade, stroke)| (strength(shade), format!("{stroke:?}")))
+            .map(|(shade, stroke)| (ink(shade), format!("{stroke:?}")))
             .hash(&mut hash);
         (mark.opacity.to_bits(), mark.fixed).hash(&mut hash);
     }
@@ -597,7 +607,8 @@ mod tests {
         cx.update(|_, cx| {
             let page = cx.global::<crate::Page>();
             let drawn = page.drawn.borrow();
-            names.borrow_mut().extend(drawn.values().map(|shown| shown.name.clone()));
+            let shown = drawn.placed.values();
+            names.borrow_mut().extend(shown.map(|shown| shown.name.clone()));
         });
         let mut names = names.take();
         assert_eq!(names.len(), 3);

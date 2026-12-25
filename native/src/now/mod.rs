@@ -10,11 +10,11 @@ pub use feed::{Feed, News, Of, feed};
 use crate::{
     format::Millis,
     frame,
-    kit::{El, Tone, el, icon, item, menu_here, meter, scrolled_by, slides, switch, time},
+    kit::{El, Tone, el, icon, item, menu_here, meter, scrolled_by, slides_but_for, switch, time},
     look::{HasLook, arranged::NowKind},
     model::{Chat, HasModel, Place, Resources, resources::Split},
     sidebar::{self, Standing},
-    ui::draws,
+    ui::{draws, made_of},
     usage, workflows,
 };
 use gpui_kit::{
@@ -111,7 +111,11 @@ impl Now {
                 Some(("Memory", held.used / all * 100.)),
                 usage.gpu.map(|gpu| ("Graphics", used(gpu))),
             ];
-            let gauges = gauges.into_iter().flatten().map(|(name, used)| {
+            let gauges: Vec<(&str, f64)> = gauges.into_iter().flatten().collect();
+            let says = gauges.iter().fold(String::from("This computer"), |says, (name, used)| {
+                format!("{says}, {name} {}%", used.round())
+            });
+            let gauges = gauges.into_iter().map(|(name, used)| {
                 el("span")
                     .title(format!("{name} {}%", used.round()))
                     .child(el("small").child(name))
@@ -120,6 +124,7 @@ impl Now {
             el("button")
                 .key("now/computer")
                 .title("This computer")
+                .says(says)
                 .child(icon("cpu", 16.))
                 .child(el("span.trio").children(gauges))
                 .press(|_, _, cx| frame::go_usage("computer", cx))
@@ -219,12 +224,20 @@ impl Render for Now {
         let head = frame::page_head("Now", Some("inbox"), does, window, cx);
         let (wide, measures) = usage::wide_in("now", window, cx);
         let shown = shutdown.read(cx).is_on();
+        // Each is drawn again for what it shows alone, not for this page, which is drawn as it scrolls.
+        let but_for = &[cx.entity_id()][..];
+        let glance = (made_of((own.computer, own.accounts)), but_for);
+        let board = (made_of((shown, own.kind == NowKind::List)), but_for);
         let parts = [
-            (own.computer || own.accounts)
-                .then(|| slides("now/glance", "now/glance", wide, own.accounts, Self::instruments, window, cx)),
-            Some(slides("now/board", "now/board", wide, shown, Self::board, window, cx)),
-            (own.feed && !feed(cx).read(cx).news().is_empty())
-                .then(|| slides("now/news", "now/news", wide, 0, Self::news, window, cx)),
+            (own.computer || own.accounts).then(|| {
+                let name = "now/glance";
+                slides_but_for(name, name, wide, glance, Self::instruments, window, cx)
+            }),
+            Some(slides_but_for("now/board", "now/board", wide, board, Self::board, window, cx)),
+            (own.feed && !feed(cx).read(cx).news().is_empty()).then(|| {
+                let name = "now/news";
+                slides_but_for(name, name, wide, (0, but_for), Self::news, window, cx)
+            }),
         ];
         let page = el("div.page.now")
             .key("now-page")

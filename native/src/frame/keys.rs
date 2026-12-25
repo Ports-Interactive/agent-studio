@@ -188,7 +188,7 @@ fn run(does: Does, window: &mut Window, cx: &mut App) -> bool {
         Now => model.nav.update(cx, |nav, cx| nav.go(Place::Now, cx)),
         Panel if chat.is_some() => toggle_panel(window, cx),
         Find if chat.is_some() => crate::chat::open_find(cx),
-        Plan => return composer::toggle_plan(cx),
+        Plan => return composer::plan_key(window, cx),
         Next => sidebar::step(true, cx),
         Prev => sidebar::step(false, cx),
         Needs => {
@@ -229,6 +229,14 @@ pub fn pressed(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool 
         own.map_or(does.first(), String::as_str) == told
     });
     let covered = cx.model().nav.read(cx).over().next().is_some();
+    // Alt with a digit chooses a project for a new chat.
+    let starts = *cx.model().nav.read(cx).place() == Place::NewChat && !covered;
+    if starts && does.is_none()
+        && let Some(at) = told.strip_prefix("Alt ").and_then(|key| key.parse::<usize>().ok())
+        && at > 0
+    {
+        return crate::chat::choose_place(at - 1, window, cx);
+    }
     match does {
         Some(Search) if !covered || crate::palette::is_open(cx) => {
             crate::palette::toggle(window, cx);

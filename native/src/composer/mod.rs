@@ -3,7 +3,8 @@
 //! it or stops the reply.
 //!
 //! `Composer` (view.rs) holds what is written as the draft of its chat (drafts/), and is drawn by
-//! area.rs, above.rs and row.rs. writing.rs says what changes it, sending.rs what its button and keys
+//! area.rs with above.rs, row.rs, the button of who answers (engine/), what completes the text
+//! (offers.rs) and the limits under it (limits.rs). writing.rs says what changes it, sending.rs what its button and keys
 //! do, waiting.rs what becomes of the messages behind a running reply, and send.rs what a chat sends
 //! without it: Retry, Continue after a usage limit, a plan's implementation, a goal's resume and a
 //! compaction.
@@ -13,8 +14,13 @@ mod assist;
 mod balance;
 mod commands;
 mod drafts;
+mod engine;
 mod images;
+mod limits;
 mod mentions;
+mod offers;
+mod pictures;
+mod plus;
 mod queue;
 mod returned;
 mod row;
@@ -40,6 +46,8 @@ pub use unshared::{follow_queues, sends_behind};
 pub use view::Composer;
 
 use crate::{
+    kit::{self, Child, Press},
+    look,
     model::{HasModel, How, Place, Start},
     worktrees,
 };
@@ -48,8 +56,20 @@ use drafts::{
     saved::{Content, Key},
 };
 use futures::future::BoxFuture;
-use gpui_kit::{App, Context, Window};
+use gpui_kit::{
+    App, Context, Focusable as _, IntoElement as _, SharedString, Window, px,
+};
 use view::Shown;
+
+/// What stands under the messages of a chat, in a column `wide` wide: what keeps the next message from
+/// going, the message box, and the limits under it.
+pub fn below(wide: f32, _: &mut Window, cx: &mut App) -> Vec<Child> {
+    let composer = view::shown(cx).composer.clone();
+    let composer = composer.and_then(|(_, composer)| composer.upgrade());
+    let of = kit::standing(cx);
+    let composer = composer.map(|composer| composer.kept(px(wide), of));
+    composer.map(|own| Child::Any(own.into_any_element())).into_iter().collect()
+}
 
 /// Has the composer the window shows do `what`, once whatever goes on now is done.
 fn with_shown(
@@ -119,19 +139,13 @@ pub fn is_empty(cx: &App) -> bool {
     written(cx).is_none_or(Content::is_empty)
 }
 
-/// `text` as `insert` would leave the message.
-fn with_draft(text: &str, cx: &App) -> String {
-    let held = written(cx).map(|content| &*content.text);
-    templates::fields::appended(held.unwrap_or_default(), text)
-}
-
-/// Opens a new chat, its composer ready. The keyboard stays where it is, as on the sidebar's tabs,
-/// but one that begins in a folder or on a computer of its user's choice gives it to the composer.
+/// Opens a new chat, its composer ready. The keyboard goes to it where the look's behavior has writing
+/// begin there with +, and stays where it is for one the window begins by itself.
 pub fn new_chat(start: Start, cx: &mut App) {
-    let placed = start.is_placed();
+    let writes = !start.quiet && look::acts(cx).plus;
     let next = cx.model().next.clone();
     next.update(cx, |next, cx| next.start(start, cx));
-    if placed {
+    if writes {
         focus(cx);
     }
 }
@@ -147,21 +161,28 @@ pub fn new_chat_in_tab(start: Start, cx: &mut App) {
     new_chat(start, cx);
 }
 
+/// The key that has the next message plan first was pressed. It is that only in the message box, or where
+/// nothing has the keyboard: elsewhere Shift+Tab goes back, as in any window.
+pub fn plan_key(window: &mut Window, cx: &mut App) -> bool {
+    let shown = view::shown(cx).composer.clone();
+    let composer = shown.and_then(|(_, composer)| composer.upgrade());
+    let own = composer.map(|composer| composer.read(cx).field.focus_handle(cx));
+    let now = window.focused(cx);
+    now.is_none_or(|now| Some(now) == own) && toggle_plan(cx)
+}
+
 /// Has the next message plan first, or no longer. Answers whether the window shows a chat.
 pub fn toggle_plan(cx: &mut App) -> bool {
-    let shows = view::shown(cx).composer.is_some();
-    with_shown(
-        |composer, _, cx| {
-            composer.change(
-                |settings| {
-                    let plans = settings.plan_mode == Some(true);
-                    settings.plan_mode = Some(!plans);
-                },
-                cx,
-            );
-        },
-        cx,
-    );
+    let shows = cx.model().nav.read(cx).shows_chat() && view::shown(cx).composer.is_some();
+    if shows {
+        with_shown(
+            |composer, _, cx| {
+                let plans = composer.standing.as_ref().is_some_and(|it| it.settings.plans());
+                composer.plan(!plans, cx);
+            },
+            cx,
+        );
+    }
     shows
 }
 
@@ -206,9 +227,15 @@ pub fn saved(cx: &mut App) -> BoxFuture<'static, ()> {
     Box::pin(saved)
 }
 
-/// The toolbar's Agent picker opened or closed. While its list is open a new chat stays on the
-/// account it shows, whatever the accounts' usage does (Start on the least used account).
-pub fn picks_agent(open: bool, cx: &mut App) {
-    view::shown(cx).picking = open;
-    with_shown(|composer, _, cx| composer.weigh(cx), cx);
+/// Opens the menu of who answers for the run `id` of the new chat that compares.
+pub fn pick_run(id: &SharedString, press: &Press, window: &mut Window, cx: &mut App) {
+    let at = kit::menu(engine::MENU, press);
+    engine::open(engine::Target::Run(id.clone()), at, window, cx);
+}
+
+pub use engine::faces;
+
+/// Opens the menu of who answers the chat the window shows.
+pub fn pick_account(cx: &mut App) {
+    with_shown(|composer, window, cx| composer.open_engine(window, cx), cx);
 }

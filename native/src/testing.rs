@@ -233,8 +233,13 @@ pub fn places(names: &str, cx: &mut VisualTestContext) -> Vec<(String, Bounds<Pi
     })
 }
 
+#[track_caller]
 pub fn click(name: &str, cx: &mut VisualTestContext) {
-    let place = place(name, cx).unwrap_or_else(|| panic!("there is no {name}"));
+    let place = place(name, cx).unwrap_or_else(|| {
+        let near = name.split(['/', ':']).next().unwrap_or(name);
+        let near: Vec<String> = places(near, cx).into_iter().map(|(name, _)| name).collect();
+        panic!("there is no {name}, of {near:?}")
+    });
     let window = cx.update(|window, _| Bounds::new(point(px(0.), px(0.)), window.viewport_size()));
     assert!(
         window.contains(&place.center()),
@@ -320,6 +325,13 @@ pub fn silent(cx: &mut VisualTestContext) -> Vec<String> {
     let is_told = |text: &str| {
         // One that is cut where its room ends is told whole.
         let text = text.trim().trim_end_matches('…');
+        // `2/5` is told as 2 of 5.
+        let written = text.split_once('/').filter(|(one, all)| {
+            let count = |part: &str| !part.is_empty() && part.chars().all(|own| own.is_ascii_digit());
+            count(one) && count(all)
+        });
+        let written = written.map(|(one, all)| format!("{one} of {all}"));
+        let text = written.as_deref().unwrap_or(text);
         let within = |line: &String| {
             line.match_indices(text).any(|(at, _)| {
                 let before = line[..at].chars().next_back();
@@ -392,7 +404,7 @@ fn told_nodes(cx: &mut VisualTestContext) -> Vec<(String, serde_json::Value)> {
         let node = &nodes[id];
         let aria = &node["aria"];
         let mut line = aria["role"].as_str().unwrap_or_default().to_owned();
-        for part in ["label", "value"] {
+        for part in ["label", "value", "placeholder"] {
             if let Some(text) = aria[part].as_str().filter(|text| !text.is_empty()) {
                 line = format!("{line} {text}");
             }

@@ -6,7 +6,7 @@ use crate::{
     model::{HasModel, Model, Place, Provider, staged::Staged},
     shell::Shell,
     testing::{
-        choose, choose_all, click, dead, disabled, focused, keys, place, reads, settle, silent,
+        choose, choose_all, click, dead, disabled, keys, place, reads, settle, silent,
         stage, told_now,
     },
 };
@@ -246,8 +246,8 @@ fn waits(id: &str, connection: &str, provider: &str) -> Value {
 #[gpui_kit::test]
 fn each_account_stands_once_with_how_it_is_on_each_computer(cx: &mut TestAppContext) {
     let mut page = open(far(true, json!(["signIn", "server"]), &[]), cx);
-    page.is_read("Signed in on Desktop");
-    page.is_read("Personal on VPS: Connected");
+    page.is_read("Personal on Desktop: Signed in");
+    page.is_read("Personal on VPS: Signed in");
     page.is_read("Second on VPS: Sign-in needed");
     assert!(page.can("Sign Second in on Desktop"));
     // Antigravity keeps no accounts apart on Linux.
@@ -425,14 +425,14 @@ fn an_account_is_added_and_its_sign_in_can_be_tried_again(cx: &mut TestAppContex
     page.staged.holds("sign_in");
     page.click("add-account/submit");
     page.is_read("Adds…");
-    page.staged.release("change_workspace", Ok(json!(0)));
+    page.staged.lets_go("change_workspace");
     settle(page.cx);
     // It goes on with its sign-in, on the computer that was chosen.
     assert!(!page.has("account-name") && page.has("sign-in"));
     page.is_read("Sign in on Desktop");
     let colors = page.staged.settings()["accountColors"].clone();
     let colors: Vec<_> = colors.as_array().unwrap().iter().map(|own| own["color"].clone()).collect();
-    assert!(colors.contains(&json!("pink")));
+    assert!(colors.contains(&json!("pink")), "{colors:?}");
     page.click("sign-in/open");
     page.staged
         .release("sign_in", Err("The browser did not open.".into()));
@@ -492,7 +492,10 @@ fn what_cannot_be_saved_changes_nothing_and_says_why(cx: &mut TestAppContext) {
 fn an_account_is_renamed_colored_signed_out_and_removed(cx: &mut TestAppContext) {
     let mut page = open(desktop(json!({})), cx);
     page.click("account/a2");
-    assert_eq!(focused(page.cx).as_deref(), Some("edit-account-name"));
+    // Its name is written in at once.
+    page.cx.simulate_input("!");
+    settle(page.cx);
+    page.is_read("TextInput Name !Second");
     page.write("edit-account-name", "  Company ");
     // The arrows go through the palette, and End to its last color.
     page.click("color/orange");
@@ -599,7 +602,7 @@ fn a_cli_is_installed_in_a_distribution_whose_accounts_join_it(cx: &mut TestAppC
     let mut page = open(with_ubuntu(&["codex"]), cx);
     page.is_read("WSL · Ubuntu, WSL running");
     page.is_read("Install Claude on WSL · Ubuntu");
-    page.is_read("Signed in on WSL · Ubuntu");
+    page.is_read(" on WSL · Ubuntu: Signed in");
 
     page.staged
         .answers("install_cli", |_| Err("curl is not installed.".into()));
@@ -767,7 +770,7 @@ fn the_relay_is_joined_and_left(cx: &mut TestAppContext) {
     page.write("relay-url", "https://relay.example.com/");
     page.write("relay-key", "short");
     page.click("pair/submit");
-    page.is_read("A private workspace key has at least 32 characters.");
+    page.is_read("The key of a workspace has at least 32 characters.");
     assert!(page.staged.asked("relay_connect").is_empty());
     page.write("relay-key", &"k".repeat(43));
     page.staged.answers(

@@ -99,6 +99,7 @@ fn sheet(style: &TextStyle, scale: f32, window: &Window) -> Rc<Sheet> {
         tight: 1.,
         tracking: 0.,
         leans: true,
+        flat: false,
         chat: face.clone(),
         code: face,
     })

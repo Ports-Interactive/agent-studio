@@ -1,26 +1,15 @@
-//! SwitchBranchDialog.svelte: puts a new chat's folder on another branch when that is the user's to
-//! decide, since uncommitted changes are in the way or other chats work in the folder.
+//! Puts a new chat's folder on another branch when that is the user's to decide, since uncommitted
+//! changes are in the way or other chats work in the folder.
 use super::repository::{self, Changes, Handling, Switched};
 use crate::{
-    look::HasLook,
+    kit::{El, cancel, dialog, el, go, nums, shut_dialog, sure},
     model::{HasModel, Location},
-    ui::{Button, Kind, TextStyles, dialog, dialog_actions, dialog_error, dialog_text},
 };
 use futures::channel::oneshot;
-use gpui_kit::{
-    App, AppContext as _, ClickEvent, Context, FontWeight, HighlightStyle, IntoElement,
-    ParentElement, Render, SharedString, Styled, StyledText, Window, div, px,
-};
+use gpui_kit::{App, AppContext as _, Context, FocusHandle, IntoElement, Render, SharedString, Window};
 
 /// What the dialog is called among what lies over the window.
 pub(super) const DIALOG: &str = "switch-branch";
-
-/// What it is doing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Busy {
-    Switching,
-    With(Handling),
-}
 
 pub(super) struct SwitchBranch {
     environment: SharedString,
@@ -32,9 +21,10 @@ pub(super) struct SwitchBranch {
     working: usize,
     /// What the folder has uncommitted, once that is in the way.
     changes: Option<Changes>,
-    discarding: bool,
-    busy: Option<Busy>,
+    /// It switches, with the changes handled so.
+    busy: Option<Option<Handling>>,
     error: Option<SharedString>,
+    first: FocusHandle,
     /// Told what became of the switch, or none once it was given up.
     close: Option<oneshot::Sender<Option<Switched>>>,
 }
@@ -47,6 +37,7 @@ impl SwitchBranch {
         working: usize,
         changes: Option<Changes>,
         close: oneshot::Sender<Option<Switched>>,
+        cx: &App,
     ) -> Self {
         Self {
             environment: folder.environment_id.clone(),
@@ -55,9 +46,9 @@ impl SwitchBranch {
             current,
             working,
             changes,
-            discarding: false,
             busy: None,
             error: None,
+            first: cx.focus_handle().tab_stop(true),
             close: Some(close),
         }
     }
@@ -72,15 +63,14 @@ impl SwitchBranch {
         if let Some(close) = self.close.take() {
             let _ = close.send(switched);
         }
-        let nav = cx.model().nav.clone();
-        nav.update(cx, |nav, cx| nav.close(DIALOG, cx));
+        shut_dialog(DIALOG, cx);
     }
 
     fn go(&mut self, handling: Option<Handling>, cx: &mut Context<Self>) {
         if self.busy.is_some() {
             return;
         }
-        self.busy = Some(handling.map_or(Busy::Switching, Busy::With));
+        self.busy = Some(handling);
         self.error = None;
         cx.notify();
         let asked = repository::switch(&self.environment, &self.path, &self.branch, handling, cx);
@@ -99,164 +89,107 @@ impl SwitchBranch {
         .detach();
     }
 
-    /// What a button does that switches, the changes handled as `handling` says.
+    /// Does `act` as a button is pressed.
     fn does(
-        handling: Option<Handling>,
         cx: &Context<Self>,
-    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + use<> {
-        let dialog = cx.weak_entity();
-        move |_, _, cx| {
-            let _ = dialog.update(cx, |dialog, cx| dialog.go(handling, cx));
+        act: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> impl Fn(&mut Window, &mut App) + Clone + 'static {
+        let (dialog, act) = (cx.weak_entity(), std::rc::Rc::new(act));
+        move |window, cx| {
+            let _ = dialog.update(cx, |dialog, cx| act(dialog, window, cx));
         }
     }
 
-    /// What one does that asks whether to lose the changes, or goes back from it.
-    fn discards(
-        on: bool,
-        cx: &Context<Self>,
-    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + use<> {
-        let dialog = cx.weak_entity();
-        move |_, _, cx| {
-            let _ = dialog.update(cx, |dialog, cx| {
-                dialog.discarding = on;
-                cx.notify();
-            });
-        }
-    }
-
-    /// What is in the way, with the current branch in bold.
-    fn said(&self, cx: &App) -> Vec<gpui_kit::Div> {
-        let look = cx.look();
-        let bold = HighlightStyle {
-            color: Some(look.text),
-            font_weight: Some(FontWeight(600.)),
-            ..HighlightStyle::default()
-        };
-        let named = |before: &str, after: String| {
-            let from = before.len();
-            let at = from..from + self.current.len();
-            let text = format!("{before}{}{after}", self.current);
-            StyledText::new(text).with_highlights([(at, bold)])
-        };
-        if self.discarding {
-            let lost = " will be lost. This cannot be undone.".to_owned();
-            return vec![dialog_text(cx).child(named("The uncommitted changes on ", lost))];
-        }
-        let mut said = Vec::new();
-        if let Some(changes) = self.changes {
-            let files = if changes.files == 1 { "file" } else { "files" };
-            let text = format!(" has uncommitted changes in {} {files}", changes.files);
-            let count = |sign: char, lines: u64| format!("{sign}{lines}");
-            let lines = (changes.additions > 0 || changes.deletions > 0).then(|| {
-                // Smaller, its letters stand on the line of those before it.
-                let leading = look.leading_normal;
-                let stands = |face: &crate::look::fonts::Face, size: gpui_kit::Pixels| {
-                    let room = size * leading - face.line(size, look.scale);
-                    room / 2. + face.baseline(size, look.scale)
+    /// One way to handle what is not committed: its name, and what becomes of it.
+    fn way(&self, handling: Handling, name: &'static str, note: String, cx: &Context<Self>) -> El {
+        let busy = self.busy == Some(Some(handling));
+        let does = Self::does(cx, move |dialog, window, cx| match handling {
+            Handling::Discard => {
+                let own = cx.entity();
+                let runs = move |_: &mut Window, cx: &mut App| {
+                    own.update(cx, |dialog, cx| dialog.go(Some(Handling::Discard), cx));
                 };
-                let down =
-                    stands(&look.interface, look.text_base) - stands(&look.code, look.text_sm);
-                let more = count('+', changes.additions);
-                let fewer = count('−', changes.deletions);
-                let colored = |color| HighlightStyle {
-                    color: Some(color),
-                    ..HighlightStyle::default()
-                };
-                let (from, to) = (more.len() + 1, more.len() + 1 + fewer.len());
-                let marks = [
-                    (0..more.len(), colored(look.diff_add_text)),
-                    (from..to, colored(look.diff_remove_text)),
-                ];
-                div()
-                    .flex_none()
-                    .mt(down)
-                    .ml(px(6.))
-                    .font(look.code.font(FontWeight(400.)))
-                    .text_size(look.text_sm)
-                    .leading(leading)
-                    .whitespace_nowrap()
-                    .child(StyledText::new(format!("{more} {fewer}")).with_highlights(marks))
-            });
-            let text = dialog_text(cx)
-                .flex()
-                .flex_wrap()
-                .items_start()
-                .child(div().min_w(px(0.)).child(named("", text)))
-                .children(lines);
-            said.push(text);
-        }
-        if self.working > 0 {
-            let chats = match self.working {
-                1 => "Another chat is".to_owned(),
-                several => format!("{several} other chats are"),
-            };
-            said.push(dialog_text(cx).child(format!("{chats} working in this folder.")));
-        }
-        said
+                let asks = sure("Discard the changes?", "Discard").danger();
+                asks.text("They cannot be brought back.").ask(runs, window, cx);
+            }
+            _ => dialog.go(Some(handling), cx),
+        });
+        let key = match handling {
+            Handling::Stash => "stash",
+            Handling::Commit => "commit",
+            Handling::Discard => "discard",
+        };
+        el("button")
+            .key(key)
+            .class_if(handling == Handling::Discard, "danger")
+            .disabled(self.busy.is_some())
+            .child(el("span").child(name))
+            .child(el("small").child(if busy { "On its way…".to_owned() } else { note }))
+            .press(move |_, window, cx| does(window, cx))
     }
 }
 
 impl Render for SwitchBranch {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (busy, is_busy) = (self.busy, self.busy.is_some());
-        let while_busy = |of: Handling, does: &'static str, name: &'static str| {
-            if busy == Some(Busy::With(of)) {
-                does
-            } else {
-                name
-            }
-        };
-        let buttons = if self.discarding {
-            let name = if is_busy {
-                "Discarding…"
-            } else {
-                "Discard changes"
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let busy = self.busy.is_some();
+        let code = |name: &SharedString| el("code").child(name.clone());
+        let working = (self.working > 0).then(|| {
+            let chats = match self.working {
+                1 => "Another chat works in this folder.".to_owned(),
+                several => format!("{several} other chats work in this folder."),
             };
-            vec![
-                Button::new("back", "Back").on_click(Self::discards(false, cx)),
-                Button::new("discard", name)
-                    .kind(Kind::Danger)
-                    .on_click(Self::does(Some(Handling::Discard), cx)),
-            ]
-        } else {
-            let give_up = cx.listener(|dialog, _, _, cx| dialog.finish(None, cx));
-            let mut buttons = vec![Button::new("cancel", "Cancel").on_click(give_up)];
-            if self.changes.is_some() {
-                let commit = while_busy(Handling::Commit, "Committing…", "Commit as WIP");
-                let stash = while_busy(Handling::Stash, "Stashing…", "Stash changes");
-                buttons.extend([
-                    Button::new("discards", "Discard changes").on_click(Self::discards(true, cx)),
-                    Button::new("commit", commit).on_click(Self::does(Some(Handling::Commit), cx)),
-                    Button::new("stash", stash)
-                        .kind(Kind::Primary)
-                        .on_click(Self::does(Some(Handling::Stash), cx)),
-                ]);
-            } else {
-                let name = if is_busy { "Switching…" } else { "Switch" };
-                buttons.push(
-                    Button::new("switch", name)
-                        .kind(Kind::Primary)
-                        .on_click(Self::does(None, cx)),
+            el("p").child(chats)
+        });
+        let shuts = Self::does(cx, |dialog, _, cx| dialog.finish(None, cx));
+        let mut dialog = dialog(DIALOG, format!("Switch to {}", self.branch))
+            .size("small")
+            .busy(busy)
+            .on_close(shuts.clone());
+        match self.changes {
+            Some(changes) => {
+                let files = if changes.files == 1 { "file" } else { "files" };
+                let text = format!(
+                    " has changes in {} {files} that are not committed. ",
+                    changes.files
                 );
+                let lines = nums(changes.additions as usize, changes.deletions as usize);
+                let says = el("p").child(code(&self.current)).child(text).child(lines);
+                let ways = el("div.choices")
+                    .child(self.way(
+                        Handling::Stash,
+                        "Stash them",
+                        "To take out again later".into(),
+                        cx,
+                    ))
+                    .child(self.way(
+                        Handling::Commit,
+                        "Commit them as WIP",
+                        format!("On {}", self.current),
+                        cx,
+                    ))
+                    .child(self.way(Handling::Discard, "Discard them", "For good".into(), cx));
+                dialog = dialog.child(says).children(working).child(ways);
             }
-            buttons
-        };
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .children(self.said(cx))
-            .children(self.error.clone().map(|error| dialog_error(error, cx)))
-            .child(
-                dialog_actions(cx)
-                    .children(buttons.into_iter().map(|button| button.disabled(is_busy))),
-            );
-        let dialog_ = cx.weak_entity();
-        dialog(DIALOG, format!("Switch to {}", self.branch))
-            .busy(is_busy)
-            .on_close(move |_, cx| {
-                let _ = dialog_.update(cx, |dialog, cx| dialog.finish(None, cx));
-            })
-            .child(content)
+            None => {
+                let says = el("p")
+                    .child("Every chat in this folder then works on ")
+                    .child(code(&self.branch))
+                    .child(".");
+                let goes = Self::does(cx, |dialog, _, cx| dialog.go(None, cx));
+                let acts = el("div.acts")
+                    .child(
+                        go(if busy { "Switches…" } else { "Switch" })
+                            .key("switch")
+                            .focused_by(&self.first)
+                            .disabled(busy)
+                            .press(move |_, window, cx| goes(window, cx)),
+                    )
+                    .child(cancel("Cancel", shuts).disabled(busy));
+                dialog = dialog.first(&self.first).children(working).child(says).child(acts);
+            }
+        }
+        let error = self.error.clone();
+        let error = error.map(|error| el("p.error").key("switch-error").role("alert").child(error));
+        dialog.children(error).draw(window, cx)
     }
 }

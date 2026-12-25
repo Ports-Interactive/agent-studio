@@ -23,27 +23,28 @@ fn a_template_is_written_and_filled_in_after_the_draft(cx: &mut TestAppContext) 
     let mut stand = open(workspace(vec![]), Place::NewChat, cx);
     stand.fill("Existing draft  ");
     stand.click("templates");
-    assert!(stand.shows("templates-empty"));
-    // Its first button has the keyboard, then its name's field.
+    assert!(!stand.shows("template-search/none"));
+    // A new one begins with what is written, and its name has the keyboard.
     stand.click("new-template");
     stand.types("Review a change");
     stand.click("template-text");
+    crate::testing::choose_all(stand.cx);
     stand.types("Review {{change}}. Focus on {{areas to check}}. {{ change }}");
-    assert!(stand.shows("template-inputs"));
     stand.click("save-template");
     let saved = kept(&stand);
     assert_eq!(saved[0]["name"], "Review a change");
     let id = saved[0]["id"].as_str().unwrap().to_owned();
 
     // Nothing goes in while a field is empty.
-    stand.click(&format!("template/{id}"));
+    stand.click(&format!("template/{id}/use"));
     stand.click("insert-template");
-    assert!(stand.shows("input-templates"));
+    assert!(stand.shows("templates-dialog"));
+    stand.click("template-field/change");
     stand.types("Login flow");
     stand.click("template-field/areas to check");
     stand.types("{{change}} $& <b>");
     stand.click("insert-template");
-    assert!(!stand.shows("input-templates"));
+    assert!(!stand.shows("templates-dialog"));
     let result = "Existing draft  \n\nReview Login flow. Focus on {{change}} $& <b>. Login flow";
     assert_eq!(stand.text(), result);
     assert_eq!(stand.caret(), result.len());
@@ -84,15 +85,16 @@ fn a_template_is_edited_and_deleted(cx: &mut TestAppContext) {
     assert_eq!(saved[0]["name"], "Explain a topic");
     assert_eq!(saved[0]["id"], TEMPLATE);
 
-    stand.click(&row("/delete"));
-    stand.click("keep-template");
-    assert_eq!(kept(&stand).as_array().unwrap().len(), 1);
-    stand.click(&row("/delete"));
+    stand.click(&row("/edit"));
     stand.click("delete-template");
-    assert!(stand.shows("templates-empty"));
+    stand.press("escape");
+    assert_eq!(kept(&stand).as_array().unwrap().len(), 1);
+    stand.click("delete-template");
+    stand.click("sure/yes");
+    assert!(!stand.shows(&row("")));
     assert_eq!(kept(&stand), json!([]));
     stand.press("escape");
-    assert!(!stand.shows("input-templates"));
+    assert!(!stand.shows("templates-dialog"));
 }
 
 #[gpui_kit::test]
@@ -125,9 +127,9 @@ fn a_template_another_device_changed_is_not_written_over(cx: &mut TestAppContext
 fn templates_close_with_the_chat_they_were_opened_over(cx: &mut TestAppContext) {
     let mut stand = open(with_template("Notes", "Notes"), Place::NewChat, cx);
     stand.click("templates");
-    assert!(stand.shows("input-templates"));
+    assert!(stand.shows("templates-dialog"));
     stand.go(Place::Settings);
-    assert!(!stand.shows("input-templates"));
+    assert!(!stand.shows("templates-dialog"));
 }
 
 #[gpui_kit::test]

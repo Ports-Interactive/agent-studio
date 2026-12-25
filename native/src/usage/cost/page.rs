@@ -233,7 +233,7 @@ impl CostPage {
                 .child(el("span").children(bars))
                 .child(el("small").child(if named { column.mark.clone() } else { "".into() }))
         });
-        el("div.columns").role("img").says(chart.label.clone()).children(columns)
+        el("div.columns").role("group").says(chart.label.clone()).children(columns)
     }
 
     fn list(view: &Rc<View>, split: Split, cx: &Context<Self>) -> Vec<El> {
@@ -325,7 +325,7 @@ impl CostPage {
         let compared = heat.both.then(|| {
             el("p.none").child("Compared with what each account and model normally takes")
         });
-        let heat = el("div.heat").role("img").says(heat.label.clone()).children(grid);
+        let heat = el("div.heat").role("group").says(heat.label.clone()).children(grid);
         [el("h4").child("By hour of the day"), heat].into_iter().chain(compared).collect()
     }
 

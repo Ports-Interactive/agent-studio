@@ -103,13 +103,21 @@ export class FileViewer {
     if (placed) return placed.describe();
     return this.#kept?.at === element ? this.#kept.picture : undefined;
   }
-  /** The files the one on show is stepped through with, in the order the chat shows them. */
+  /**
+   * The files the one on show is stepped through with, in the order the chat shows them: none for
+   * one that folded away with its reply's work, and of the replies' none in a closed Work history.
+   */
   ordered(): Element[] {
-    const shown = this.current && this.#files.get(this.current);
+    const shown = this.current?.isConnected && this.#files.get(this.current);
     if (!shown) return [];
     const among = shown.among?.();
+    const shows = (element: Element) =>
+      element.isConnected &&
+      (among !== undefined ||
+        element === this.current ||
+        !element.closest('details:not([open])'));
     return [...this.#files]
-      .filter(([element, placed]) => element.isConnected && placed.among?.() === among)
+      .filter(([element, placed]) => placed.among?.() === among && shows(element))
       .map(([element]) => element)
       .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
   }

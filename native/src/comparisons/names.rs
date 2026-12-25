@@ -19,7 +19,10 @@ pub(super) struct Account {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Named {
+    /// Its model and how it answers in one line, and each by itself.
     pub label: SharedString,
+    pub model: SharedString,
+    pub level: SharedString,
     pub mark: ModelMark,
     pub account: Option<Account>,
 }
@@ -36,6 +39,7 @@ pub(super) fn named(settings: &ChatSettings, model: Option<SharedString>, cx: &m
     let fast = settings.fast().then_some("Fast");
     let parts = [Some(&*model), Some(&*level), fast].into_iter().flatten();
     let parts: Vec<&str> = parts.filter(|part| !part.is_empty()).collect();
+    let how: Vec<&str> = parts.iter().skip(1).copied().collect();
     let look = cx.look();
     let index = cx.model().workspace.read(cx).settings();
     let connection = settings.connection_id.as_deref();
@@ -50,6 +54,8 @@ pub(super) fn named(settings: &ChatSettings, model: Option<SharedString>, cx: &m
     });
     Named {
         label: parts.join(" · ").into(),
+        level: how.join(", ").into(),
+        model: model.clone(),
         mark: ModelMark::of(settings.provider, &model),
         account,
     }

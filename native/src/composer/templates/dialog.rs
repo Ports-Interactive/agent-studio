@@ -1,44 +1,59 @@
-//! The dialog of templates: their list, one being written, and one whose fields are filled in over
-//! the message it would make.
+//! The dialog of templates: their list, one being written, and one whose blanks are filled in over the
+//! message it would make.
 use super::{change, fields};
 use crate::{
     composer,
-    look::{HasLook, Tokens},
-    model::{HasModel, new_id, settings::InputTemplate},
-    motion::fading,
-    ui::{
-        Button, Held, Kind, TextStyles, Touchable, Width, dialog, dialog_actions, field, icon,
-        measured, ringed, scroll_box, text_area,
+    kit::{
+        El, area, cancel, dialog, el, field, go, ib, icon, open_dialog, shut_dialog, soft, sure,
+        typed_area,
     },
+    model::{HasModel, new_id, settings::InputTemplate},
 };
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, FocusHandle, Focusable as _,
-    IntoElement, ParentElement, Render, Role, SharedString, Styled, Window,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _,
+    IntoElement, MouseButton, Render, SharedString, Window,
     base::input::{InputEvent, InputState, TextareaState},
-    div,
-    prelude::*,
     px,
 };
 use std::collections::BTreeMap;
 
 /// What lies over the window is called this.
-const NAME: &str = "input-templates";
-const TITLE: &str = "Input templates";
+const NAME: &str = "templates-dialog";
+/// How high a blank grows with what is written in it.
+const BLANK: f32 = 160.;
 
 /// Opens the templates over the chat the window shows.
 pub fn open(window: &mut Window, cx: &mut App) {
     let templates = cx.new(|cx| Templates::new(window, cx));
-    let nav = cx.model().nav.clone();
-    nav.update(cx, |nav, cx| nav.open(NAME, templates, cx));
+    open_dialog(NAME, templates.clone(), window, cx);
+    templates.update(cx, |templates, cx| templates.show(Shows::Library, window, cx));
+}
+
+/// Writes the template `id` into the message, once its blanks are filled in where it has any.
+pub fn fill(id: &str, window: &mut Window, cx: &mut App) {
+    let kept = Templates::kept(cx).iter().find(|template| *template.id == *id).cloned();
+    let Some(template) = kept else { return };
+    if names(&template).is_empty() {
+        return composer::insert(&template.body, cx);
+    }
+    let templates = cx.new(|cx| Templates::new(window, cx));
+    open_dialog(NAME, templates.clone(), window, cx);
+    templates.update(cx, |templates, cx| {
+        templates.alone = true;
+        templates.fill(template, window, cx);
+    });
 }
 
 fn close(cx: &mut App) {
-    let nav = cx.model().nav.clone();
-    nav.update(cx, |nav, cx| nav.close(NAME, cx));
+    shut_dialog(NAME, cx);
     composer::focus(cx);
 }
 
-/// A field being filled in: its name, and what is written for it.
+fn names(template: &InputTemplate) -> Vec<String> {
+    fields::names(&template.body).unwrap_or_default()
+}
+
+/// A blank being filled in: its name, and what is written for it.
 type Filled = (SharedString, Entity<TextareaState>);
 
 enum Shows {
@@ -53,76 +68,44 @@ struct Templates {
     query: Entity<InputState>,
     name: Entity<InputState>,
     body: Entity<TextareaState>,
-    /// The template whose deletion waits to be confirmed.
-    deleting: Option<InputTemplate>,
+    /// It was opened to fill in one of them alone, and shows no list.
+    alone: bool,
     error: Option<&'static str>,
     /// The button that goes on, which has the keyboard where there is nothing to write in.
     goes_on: FocusHandle,
 }
 
 /// `name` over its field.
-fn labelled(name: impl Into<SharedString>, field: impl IntoElement, look: &Tokens) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .gap(px(7.))
-        .sized(look.text_sm, look)
-        .weight(500.)
-        .text_color(look.text_secondary)
-        .child(name.into())
-        .child(field)
-        .into_any_element()
+fn labelled(name: impl Into<SharedString>, field: El) -> El {
+    el("label.f").child(el("span").child(name.into())).child(field)
 }
 
-fn trouble(text: &'static str, look: &Tokens) -> AnyElement {
-    let line = div()
-        .id("template-error")
-        .role(Role::Alert)
-        .aria_label(text)
-        .flex_none()
-        .text_color(look.danger)
-        .text_size(look.text_sm)
-        .leading(look.leading_snug)
-        .child(text);
-    measured("template-error", line).into_any_element()
+fn trouble(text: &'static str) -> El {
+    el("p.error").key("template-error").role("alert").child(text)
 }
 
-/// What the dialog shows, down a column that scrolls between its title and its buttons.
-fn body(children: Vec<AnyElement>) -> AnyElement {
-    let column = div()
-        .flex()
-        .flex_col()
-        .gap(px(14.))
-        // The ring around a focused control is wider than the control.
-        .p(px(6.))
-        .pb(px(12.))
-        .children(children);
-    let scrolls = scroll_box("template-body").gutter().flex_1().min_h(px(0.));
-    measured("template-body", scrolls.mx(px(-6.)).child(column)).into_any_element()
+fn capital(name: &str) -> String {
+    let mut letters = name.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
 }
 
 impl Templates {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let line = |placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>| {
-            let line = cx.new(|cx| {
-                let mut line = InputState::new(window, cx);
-                line.set_placeholder(placeholder, window, cx);
-                line
-            });
+            let line = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
             cx.observe(&line, |_, _, cx| cx.notify()).detach();
             line
         };
-        let query = line("Search templates", window, cx);
-        let name = line("e.g. Review a change", window, cx);
+        let query = line("Find", window, cx);
+        let name = line("", window, cx);
         cx.subscribe_in(&name, window, |templates, _, event, window, cx| {
             if let InputEvent::PressEnter { .. } = event {
                 templates.save(window, cx);
             }
         })
         .detach();
-        let example = "Review {{change}}. Focus on {{areas to check}}.";
-        let body = Self::area(example, window, cx);
+        let body = Self::area(window, cx);
         let workspace = cx.model().workspace.clone();
         cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
         // It goes with the chat whose message it fills in.
@@ -139,40 +122,34 @@ impl Templates {
             query,
             name,
             body,
-            deleting: None,
+            alone: false,
             error: None,
-            goes_on: cx.focus_handle(),
+            goes_on: cx.focus_handle().tab_stop(true),
         }
     }
 
-    fn area(
-        placeholder: impl Into<SharedString>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<TextareaState> {
-        let placeholder = placeholder.into();
-        let area = cx.new(|cx| {
-            let mut area = TextareaState::new(window, cx);
-            area.set_placeholder(placeholder, window, cx);
-            area
-        });
+    fn area(window: &mut Window, cx: &mut Context<Self>) -> Entity<TextareaState> {
+        let area = cx.new(|cx| TextareaState::new(window, cx));
         cx.observe(&area, |_, _, cx| cx.notify()).detach();
         area
     }
 
-    fn show(&mut self, shows: Shows, window: &mut Window, cx: &mut Context<Self>) {
-        (self.deleting, self.error) = (None, None);
-        let first = match &shows {
-            Shows::Library if Self::kept(cx).is_empty() => self.goes_on.clone(),
+    /// What of it has the keyboard first.
+    fn first(&self, cx: &App) -> FocusHandle {
+        match &self.shows {
             Shows::Library => self.query.focus_handle(cx),
             Shows::Edit(_) => self.name.focus_handle(cx),
-            Shows::Fill(_, fields) => match fields.first() {
-                Some((_, field)) => field.focus_handle(cx),
+            Shows::Fill(_, blanks) => match blanks.first() {
+                Some((_, blank)) => blank.focus_handle(cx),
                 None => self.goes_on.clone(),
             },
-        };
+        }
+    }
+
+    fn show(&mut self, shows: Shows, window: &mut Window, cx: &mut Context<Self>) {
+        self.error = None;
         self.shows = shows;
-        first.focus(window, cx);
+        self.first(cx).focus(window, cx);
         cx.notify();
     }
 
@@ -186,24 +163,30 @@ impl Templates {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let written = template.clone().unwrap_or_default();
-        self.name.update(cx, |name, cx| {
-            name.set_value(written.name, window, cx);
+        // A new one begins with what is written in the message.
+        let written = template.clone().unwrap_or_else(|| InputTemplate {
+            body: composer::written(cx).map(|own| own.text.clone()).unwrap_or_default(),
+            ..InputTemplate::default()
         });
-        self.body.update(cx, |body, cx| {
-            body.set_value(written.body, window, cx);
-        });
+        self.name.update(cx, |name, cx| name.set_value(written.name, window, cx));
+        self.body.update(cx, |body, cx| body.set_value(written.body, window, cx));
         self.show(Shows::Edit(template), window, cx);
     }
 
+    /// Goes on with `template`: to its blanks, or right into the message where it has none.
+    fn take(&mut self, template: InputTemplate, window: &mut Window, cx: &mut Context<Self>) {
+        if !names(&template).is_empty() {
+            return self.fill(template, window, cx);
+        }
+        composer::insert(&template.body, cx);
+        close(cx);
+    }
+
     fn fill(&mut self, template: InputTemplate, window: &mut Window, cx: &mut Context<Self>) {
-        let names = fields::names(&template.body).unwrap_or_default();
-        let fields = names.into_iter().map(|name| {
-            let field = Self::area(format!("Enter {name}"), window, cx);
-            (SharedString::from(name), field)
-        });
-        let fields = fields.collect();
-        self.show(Shows::Fill(template, fields), window, cx);
+        let blanks = names(&template).into_iter();
+        let blanks = blanks.map(|name| (SharedString::from(name), Self::area(window, cx)));
+        let blanks = blanks.collect();
+        self.show(Shows::Fill(template, blanks), window, cx);
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -227,32 +210,17 @@ impl Templates {
             body,
         };
         match change(Some(template), previous.as_ref(), cx) {
-            Ok(()) => self.goes_back(window, cx),
+            Ok(()) => {
+                self.query.update(cx, |query, cx| query.set_value("", window, cx));
+                self.show(Shows::Library, window, cx);
+            }
             Err(error) => self.error = Some(error),
         }
         cx.notify();
     }
 
-    fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(template) = &self.deleting else {
-            return;
-        };
-        match change(None, Some(template), cx) {
-            Ok(()) => self.show(Shows::Library, window, cx),
-            Err(error) => self.error = Some(error),
-        }
-        cx.notify();
-    }
-
-    /// Back to the whole list, after a template was saved.
-    fn goes_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.query
-            .update(cx, |query, cx| query.set_value("", window, cx));
-        self.show(Shows::Library, window, cx);
-    }
-
-    /// Adds a field where the caret is, its name selected to be written over.
-    fn add_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Adds a blank where the caret is, its name selected to be written over.
+    fn add_blank(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.body.update(cx, |body, cx| {
             let name = fields::another(&body.value());
             let at = body.selected_range().start + 2;
@@ -262,358 +230,172 @@ impl Templates {
         });
     }
 
-    /// The template being filled in, with what is written for its fields.
-    fn filled(&self, cx: &App) -> Result<String, &'static str> {
-        let Shows::Fill(template, fields) = &self.shows else {
+    /// What the template being filled in comes to. `shown`: a blank nothing is written for yet shows as
+    /// dots.
+    fn filled(&self, shown: bool, cx: &App) -> Result<String, &'static str> {
+        let Shows::Fill(template, blanks) = &self.shows else {
             return Ok(String::new());
         };
-        let values: BTreeMap<String, String> = fields
+        let values: BTreeMap<String, String> = blanks
             .iter()
-            .map(|(name, field)| (name.to_string(), field.read(cx).value().to_string()))
+            .map(|(name, blank)| {
+                let value = blank.read(cx).value().to_string();
+                let value = if shown && value.is_empty() { "…".into() } else { value };
+                (name.to_string(), value)
+            })
             .collect();
         fields::filled(&template.body, &values)
     }
 
-    /// Whether a field has nothing written in it.
+    /// Whether a blank has nothing written in it.
     fn misses(&self, cx: &App) -> bool {
-        let Shows::Fill(_, fields) = &self.shows else {
+        let Shows::Fill(_, blanks) = &self.shows else {
             return true;
         };
-        let mut fields = fields.iter();
-        fields.any(|(_, field)| field.read(cx).value().trim().is_empty())
+        blanks.iter().any(|(_, blank)| blank.read(cx).value().trim().is_empty())
     }
 
-    fn insert(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    fn insert(&mut self, cx: &mut Context<Self>) {
         if self.misses(cx) {
             return;
         }
-        if let Ok(text) = self.filled(cx) {
+        if let Ok(text) = self.filled(false, cx) {
             composer::insert(&text, cx);
             close(cx);
         }
     }
 
-    fn library(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let look = cx.look();
+    fn does(
+        cx: &Context<Self>,
+        act: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> impl Fn(&crate::kit::Press, &mut Window, &mut App) + 'static {
+        let own = cx.weak_entity();
+        move |_, window, cx| {
+            let _ = own.update(cx, |own, cx| act(own, window, cx));
+        }
+    }
+
+    fn row(&self, template: InputTemplate, cx: &mut Context<Self>) -> El {
+        let key = |part: &str| SharedString::from(format!("template/{}{part}", template.id));
+        let words = el("span.name")
+            .child(el("span").child(template.name.clone()))
+            .child(el("small").child(template.body.replace('\n', " ")));
+        let (taken, edited) = (template.clone(), template.clone());
+        let takes = Self::does(cx, move |own, window, cx| own.take(taken.clone(), window, cx));
+        let edits = Self::does(cx, move |own, window, cx| {
+            own.edit(Some(edited.clone()), window, cx);
+        });
+        el("div.line")
+            .key(key(""))
+            .child(
+                el("button.line-in")
+                    .key(key("/use"))
+                    .says(template.name.clone())
+                    .child(words)
+                    .press(takes),
+            )
+            .child(
+                ib("pencil", "Edit")
+                    .says(format!("Edit {}", template.name))
+                    .key(key("/edit"))
+                    .press(edits),
+            )
+    }
+
+    fn library(&self, cx: &mut Context<Self>) -> Vec<El> {
         let kept = Self::kept(cx).to_vec();
-        if kept.is_empty() {
-            let none = div()
-                .text_color(look.text)
-                .text_size(look.text_md)
-                .leading(look.leading_normal)
-                .weight(600.)
-                .child("No templates yet");
-            return div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .gap(px(10.))
-                .p(px(24.))
-                .child(icon("file-text", 28.).color(look.text_faint))
-                .child(measured("templates-empty", none))
-                .into_any_element();
-        }
-        let written = self.query.read(cx).value().to_lowercase();
-        let found = kept.into_iter();
-        let found = found.filter(|template| template.name.to_lowercase().contains(&written));
-        let rows = found.map(|template| self.row(template, window, cx));
-        let rows: Vec<AnyElement> = rows.collect();
-        let none = rows.is_empty().then(|| {
-            div()
-                .text_color(look.text_muted)
-                .text_size(look.text_base)
-                .leading(look.leading_normal)
-                .child("No templates match your search.")
-        });
-        let list = div()
-            .id("template-list")
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap(px(4.))
-            .children(rows)
-            .children(none);
-        let search = field("template-search", "Find a template", &self.query)
-            .clears()
-            .labelled();
-        let mut shown = vec![
-            labelled("Find a template", search, &look),
-            list.into_any_element(),
-        ];
-        shown.extend(self.deletion(cx));
-        shown.extend(self.error.map(|error| trouble(error, &look)));
-        body(shown)
-    }
-
-    fn row(
-        &self,
-        template: InputTemplate,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let look = cx.look();
-        let id = ElementId::from(SharedString::from(format!("template/{}", template.id)));
-        let inputs = fields::names(&template.body).unwrap_or_default().len();
-        let name = template.name.clone();
-        let uses = Held::new((id.clone(), "use"), None, true, window, cx);
-        let ground = match uses.hovered() {
-            true => look.hover,
-            false => look.hover.opacity(0.),
+        let sought = self.query.read(cx).value().to_lowercase();
+        let none = match kept.is_empty() {
+            true => "No templates yet.",
+            false => "No template by that name.",
         };
-        let ground = fading(&uses.id, "background", ground, window, cx);
-        let words = div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .min_w(px(0.))
-            .child(
-                div()
-                    .sized(look.text_base, &look)
-                    .weight(500.)
-                    .child(name.clone()),
-            )
-            .child(
-                div()
-                    .text_color(look.text_muted)
-                    .sized(look.text_xs, &look)
-                    .child(format!("{inputs} inputs")),
-            );
-        let filled = template.clone();
-        let use_it = div()
-            .id(uses.id.clone())
-            .role(Role::Button)
-            .aria_label(format!("Use {name}"))
-            .touches(&uses.touch)
-            .track_focus(&uses.focus.clone().tab_stop(true))
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .w_full()
-            .px(px(10.))
-            .py(px(8.))
-            .rounded(look.radius_md)
-            .bg(ground)
-            .cursor_pointer()
-            .on_click(cx.listener(move |templates, _, window, cx| {
-                templates.fill(filled.clone(), window, cx);
-            }))
-            .child(icon("file-text", 18.).color(look.accent_strong))
-            .child(words);
-        let edited = template.clone();
-        let edit = Button::icon(
-            (id.clone(), "edit"),
-            icon("pencil", 16.),
-            format!("Edit {name}"),
-        );
-        let edit = edit.on_click(cx.listener(move |templates, _, window, cx| {
-            templates.edit(Some(edited.clone()), window, cx);
-        }));
-        let delete = Button::icon(
-            (id.clone(), "delete"),
-            icon("trash", 16.),
-            format!("Delete {name}"),
-        );
-        let delete = delete.on_click(cx.listener(move |templates, _, _, cx| {
-            (templates.deleting, templates.error) = (Some(template.clone()), None);
-            cx.notify();
-        }));
-        let row = div()
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .p(px(2.))
-            .pr(px(4.))
-            .border_1()
-            .border_color(look.border)
-            .rounded(look.radius_lg)
-            .bg(look.hover)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .child(ringed(use_it, &uses, look.radius_md)),
-            )
-            .child(measured(format!("{id}/edit"), edit))
-            .child(measured(format!("{id}/delete"), delete));
-        measured(id.to_string(), row).into_any_element()
-    }
-
-    /// Asks whether to delete a template.
-    fn deletion(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let look = cx.look();
-        let template = self.deleting.as_ref()?;
-        let keep = Button::new("keep-template", "Cancel deletion");
-        let keep = keep.on_click(cx.listener(|templates, _, _, cx| {
-            templates.deleting = None;
-            cx.notify();
-        }));
-        let delete = Button::new("delete-template", "Delete template").kind(Kind::Danger);
-        let delete =
-            delete.on_click(cx.listener(|templates, _, window, cx| templates.delete(window, cx)));
-        let asks = div()
-            .id("confirm-deletion")
-            .role(Role::Group)
-            .aria_label("Confirm template deletion")
-            .flex_none()
-            .p(px(14.))
-            .border_1()
-            .border_color(look.danger_border)
-            .rounded(look.radius_lg)
-            .bg(look.danger_soft)
-            .child(
-                div()
-                    .mb(px(12.))
-                    .text_size(look.text_base)
-                    .leading(look.leading_normal)
-                    .child(format!("Delete “{}”?", template.name)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .child(keep)
-                    .child(delete),
-            );
-        Some(measured("confirm-deletion", asks).into_any_element())
-    }
-
-    fn editor(&self, cx: &mut Context<Self>) -> AnyElement {
-        let look = cx.look();
-        let name = field("template-name", "Template name", &self.name).labelled();
-        let text = text_area("template-text", "Template text", &self.body).rows(8);
-        let text = text.labelled().spelled().between(px(64.), px(320.));
-        let add = Button::new("add-field", "Add input field").leading(icon("plus", 14.));
-        let add =
-            add.on_click(cx.listener(|templates, _, window, cx| templates.add_field(window, cx)));
-        let mut shown = vec![
-            labelled("Template name", name, &look),
-            labelled("Template text", text, &look),
-            div().flex().flex_none().child(add).into_any_element(),
-        ];
-        match fields::names(&self.body.read(cx).value()) {
-            Err(wrong) => shown.push(trouble(wrong, &look)),
-            Ok(names) if names.is_empty() => {}
-            Ok(names) => {
-                let names = names.into_iter().map(|name| {
-                    div()
-                        .px(px(8.))
-                        .py(px(2.))
-                        .border_1()
-                        .border_color(look.accent_border)
-                        .rounded(look.radius_full)
-                        .bg(look.accent_soft)
-                        .text_color(look.accent_text)
-                        .font_family(look.code.family.clone())
-                        .sized(look.text_xs, &look)
-                        .child(name)
-                });
-                let inputs = div()
-                    .id("template-inputs")
-                    .role(Role::Group)
-                    .aria_label("Template inputs")
-                    .flex()
-                    .flex_none()
-                    .flex_wrap()
-                    .gap(px(6.))
-                    .children(names);
-                shown.push(measured("template-inputs", inputs).into_any_element());
-            }
-        }
-        shown.extend(self.error.map(|error| trouble(error, &look)));
-        body(shown)
-    }
-
-    fn filling(&self, fields: &[Filled], cx: &mut Context<Self>) -> AnyElement {
-        let look = cx.look();
-        let inputs = fields.iter().map(|(name, field)| {
-            let id = SharedString::from(format!("template-field/{name}"));
-            let area = text_area(id, name.clone(), field).labelled().spelled();
-            labelled(name.clone(), area.between(px(64.), px(320.)), &look)
-        });
-        let mut shown: Vec<AnyElement> = inputs.collect();
-        let (preview, wrong) = match self.filled(cx) {
-            Ok(text) => (composer::with_draft(&text, cx), None),
-            Err(wrong) => (String::new(), Some(wrong)),
+        let holds = |template: &InputTemplate| {
+            let text = format!("{}{}", template.name, template.body).to_lowercase();
+            text.contains(&sought)
         };
-        let text = div()
-            .px(px(12.))
-            .py(px(10.))
-            .text_size(look.text_base)
-            .leading(look.leading_normal)
-            .child(preview);
-        let text = scroll_box("template-preview")
-            .max_h(px(220.))
-            .border_1()
-            .border_color(look.border)
-            .rounded(look.radius_md)
-            .bg(look.hover)
-            .child(text);
-        let preview = div()
-            .flex_none()
-            .pt(px(14.))
-            .border_t_1()
-            .border_color(look.border)
-            .child(
-                div()
-                    .mb(px(8.))
-                    .text_color(look.text_muted)
-                    .sized(look.text_xs, &look)
-                    .weight(600.)
-                    .letter_spacing(look.tracking_tight, &look)
-                    .child("Message preview"),
-            )
-            .child(measured("template-preview", text));
-        shown.push(preview.into_any_element());
-        shown.extend(wrong.map(|wrong| trouble(wrong, &look)));
-        body(shown)
+        let found = kept.into_iter().filter(holds);
+        let rows: Vec<El> = found.map(|template| self.row(template, cx)).collect();
+        let none = rows.is_empty().then(|| el("p.none").child(none));
+        let find = field(&self.query, "Find a template").key("template-search");
+        [find].into_iter().chain(rows).chain(none).collect()
+    }
+
+    fn editor(&self, cx: &mut Context<Self>) -> Vec<El> {
+        let wrong = fields::names(&self.body.read(cx).value()).err().or(self.error);
+        let name = field(&self.name, "Name").key("template-name");
+        let text = area(&self.body, "Text", 7).key("template-text");
+        let fields = [labelled("Name", name), labelled("Text", text)];
+        fields.into_iter().chain(wrong.map(trouble)).collect()
+    }
+
+    fn filling(&self, blanks: &[Filled], cx: &mut Context<Self>) -> Vec<El> {
+        let fields = blanks.iter().map(|(name, blank)| {
+            let focuses = blank.clone();
+            let own = typed_area(blank, name.clone()).rows(1).grows(px(BLANK)).spelled();
+            let own = el("textarea.field")
+                .key(SharedString::from(format!("template-field/{name}")))
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    focuses.focus_handle(cx).focus(window, cx);
+                    window.prevent_default();
+                })
+                .child(own);
+            labelled(capital(name), own)
+        });
+        let shown = match self.filled(true, cx) {
+            Ok(text) => el("p.d-preview").key("template-preview").child(text),
+            Err(wrong) => trouble(wrong),
+        };
+        fields.chain([shown]).collect()
     }
 
     /// What it can do, at its foot.
-    fn actions(&self, cx: &mut Context<Self>) -> Div {
-        let actions = dialog_actions(cx).flex_none().mt(px(6.));
-        let back = |cx: &mut Context<Self>| {
-            Button::new("templates/cancel", "Cancel").on_click(cx.listener(
-                |templates, _, window, cx| {
-                    templates.show(Shows::Library, window, cx);
-                },
-            ))
-        };
+    fn foot(&self, cx: &mut Context<Self>) -> Vec<El> {
         match &self.shows {
             Shows::Library => {
-                let new = Button::new("new-template", "New template")
-                    .kind(Kind::Primary)
-                    .leading(icon("plus", 16.))
-                    .track_focus(&self.goes_on);
-                actions
-                    .child(Button::new("templates/done", "Close").on_click(|_, _, cx| close(cx)))
-                    .child(new.on_click(cx.listener(|templates, _, window, cx| {
-                        templates.edit(None, window, cx);
-                    })))
+                let new = el("button.soft").key("new-template").child(icon("plus", 14.));
+                let writes = Self::does(cx, |own, window, cx| own.edit(None, window, cx));
+                vec![new.child("New template").press(writes)]
             }
-            Shows::Edit(_) => {
-                let wrong = fields::names(&self.body.read(cx).value()).is_err();
-                let save = Button::new("save-template", "Save template")
-                    .kind(Kind::Primary)
-                    .disabled(wrong);
-                actions.child(back(cx)).child(save.on_click(cx.listener(
-                    |templates, _, window, cx| {
-                        templates.save(window, cx);
-                    },
-                )))
+            Shows::Edit(previous) => {
+                let ready = !self.name.read(cx).value().trim().is_empty()
+                    && !self.body.read(cx).value().trim().is_empty();
+                let mut foot = Vec::new();
+                if let Some(template) = previous.clone() {
+                    let own = cx.entity();
+                    let delete = soft("Delete").class("danger").key("delete-template");
+                    foot.push(delete.press(move |_, window, cx| {
+                        let (own, template) = (own.clone(), template.clone());
+                        let title = format!("Delete “{}”?", template.name);
+                        let deletes = move |window: &mut Window, cx: &mut App| {
+                            own.update(cx, |own, cx| {
+                                match change(None, Some(&template), cx) {
+                                    Ok(()) => own.show(Shows::Library, window, cx),
+                                    Err(error) => own.error = Some(error),
+                                }
+                                cx.notify();
+                            });
+                        };
+                        sure(title, "Delete").danger().ask(deletes, window, cx);
+                    }));
+                    foot.push(el("span.gap"));
+                }
+                let blank = Self::does(cx, |own, window, cx| own.add_blank(window, cx));
+                foot.push(soft("Add a blank").key("add-field").press(blank));
+                let saves = Self::does(cx, |own, window, cx| own.save(window, cx));
+                foot.push(go("Save").key("save-template").disabled(!ready).press(saves));
+                foot
             }
             Shows::Fill(..) => {
-                let insert = Button::new("insert-template", "Insert into message")
-                    .kind(Kind::Primary)
-                    .disabled(self.misses(cx) || self.filled(cx).is_err())
-                    .track_focus(&self.goes_on);
-                actions.child(back(cx)).child(insert.on_click(cx.listener(
-                    |templates, _, window, cx| {
-                        templates.insert(window, cx);
-                    },
-                )))
+                let off = self.misses(cx) || self.filled(false, cx).is_err();
+                let inserts = Self::does(cx, |own, _, cx| own.insert(cx));
+                vec![
+                    cancel("Cancel", |_, cx| close(cx)),
+                    go("Into the message")
+                        .key("insert-template")
+                        .focused_by(&self.goes_on)
+                        .disabled(off)
+                        .press(inserts),
+                ]
             }
         }
     }
@@ -621,29 +403,22 @@ impl Templates {
 
 impl Render for Templates {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (title, shown) = match &self.shows {
-            Shows::Library => (TITLE.into(), self.library(window, cx)),
+        let (title, body) = match &self.shows {
+            Shows::Library => ("Templates".into(), self.library(cx)),
             Shows::Edit(None) => ("New template".into(), self.editor(cx)),
-            Shows::Edit(Some(_)) => ("Edit template".into(), self.editor(cx)),
-            Shows::Fill(template, fields) => (template.name.clone(), self.filling(fields, cx)),
+            Shows::Edit(Some(_)) => ("Template".into(), self.editor(cx)),
+            Shows::Fill(template, blanks) => (template.name.clone(), self.filling(blanks, cx)),
         };
-        let actions = self.actions(cx);
-        let dialog = dialog(NAME, title)
-            .width(Width::Tall)
-            .close_name("Close input templates")
-            .on_close(|_, cx| close(cx))
-            .child(shown)
-            .child(actions);
-        if matches!(self.shows, Shows::Library) {
-            return dialog;
+        let first = self.first(cx);
+        let mut whole = dialog(NAME, title).first(&first).on_close(|_, cx| close(cx));
+        if !matches!(self.shows, Shows::Library) && !self.alone {
+            let own = cx.weak_entity();
+            whole = whole.back(move |window, cx| {
+                let _ = own.update(cx, |own, cx| own.show(Shows::Library, window, cx));
+            });
         }
-        let back = Button::icon(
-            "templates/back",
-            icon("arrow-left", 18.),
-            "Back to templates",
-        );
-        dialog.before(back.on_click(cx.listener(|templates, _, window, cx| {
-            templates.show(Shows::Library, window, cx);
-        })))
+        let foot = self.foot(cx);
+        let whole = whole.children(body);
+        foot.into_iter().fold(whole, |whole, own| whole.foot(own)).draw(window, cx)
     }
 }

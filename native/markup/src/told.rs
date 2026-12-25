@@ -100,6 +100,11 @@ pub(crate) fn within_called<R>(
     result
 }
 
+/// Whether what is laid out now stands in something that is one thing with all that is in it.
+pub(crate) fn is_part_of_one() -> bool {
+    CALLED.with_borrow(|around| around.iter().any(|called| called.whole))
+}
+
 /// Whether `name` holds `words`, whole ones.
 fn holds(name: &str, words: &str) -> bool {
     let joins = |beside: Option<char>, own: Option<char>| {

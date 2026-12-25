@@ -447,7 +447,7 @@ fn estimate_case(case: &Value) -> (Value, Value) {
     let again = estimator.estimate(&chats, &keys, &live, now as f64 / 1000.);
     assert_eq!(estimate, again);
     let facts = facts(&mut estimator, &chats, &keys, &live, now);
-    let records = chats.iter().flat_map(|chat| chat.iter()).map(|record| {
+    let records = super::estimate::used(&chats).map(|record| {
         let waits: Vec<f64> = record
             .waits
             .iter()

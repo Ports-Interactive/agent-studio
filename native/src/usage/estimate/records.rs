@@ -49,6 +49,8 @@ pub struct Record {
     pub timed: bool,
     /// Where its time went, once it recorded any.
     pub times: Option<Times>,
+    /// Something of what it used is known, which costs and limits go by: of the rest only its time is.
+    pub used: bool,
     /// What it cost by itself: a Claude or Gemini reply in USD, a Codex reply in credits.
     pub weight: Option<f64>,
     pub before: Option<Reading>,
@@ -419,7 +421,9 @@ fn record(
     let model = reported.or(reply.model_name).unwrap_or(sent.model);
     let weight = weight(sent, reply.usage, previous, model);
     // A reply whose account could not be read still cost what it says.
-    if reply.observed.is_none() && weight.is_none() && !running {
+    let used = reply.observed.is_some() || weight.is_some() || running;
+    let times = Times::of(reply.time, reply.duration_ms);
+    if !used && times.is_none() {
         return None;
     }
     let reading = |of: fn(&AccountUsage) -> &Option<UsagePoint>| {
@@ -449,7 +453,8 @@ fn record(
         end: (!running).then(ended),
         waits: waits(reply.time, start),
         timed: reply.time.is_some_and(|time| time.timeline.is_some()),
-        times: Times::of(reply.time, reply.duration_ms),
+        times,
+        used,
         weight,
         before,
         after,

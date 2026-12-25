@@ -152,7 +152,7 @@ fn each_chat_stands_where_what_it_does_has_it(cx: &mut TestAppContext) {
     assert_eq!(column("work", cx), ["works"]);
     assert_eq!(column("wait", cx), ["waits"]);
     assert_eq!(column("done", cx), ["ends"]);
-    for text in ["Needs you", "Move the store", "studio", "Usage limit, back", "It is done."] {
+    for text in ["Needs you", "Move the store", "studio", "Usage limit, back", "Its answer is ready."] {
         is_read(text, cx);
     }
     // Its plan leads to where that shows.
@@ -261,7 +261,10 @@ fn what_happened_is_told_until_the_app_ends(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_computer_is_turned_off_once_all_finish_where_that_is_asked(cx: &mut TestAppContext) {
     let chats = vec![chat("works", "Move the store", "14:55", runs(json!({})))];
-    let (_, cx) = open(chats, json!({}), cx);
+    let (staged, cx) = open(chats, json!({}), cx);
+    for call in ["set_shutdown_watch", "shutdown_watch"] {
+        staged.answers(call, |_| Ok(json!({ "running": [] })));
+    }
     let on = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             let shutdown = sidebar::shutdown(cx);

@@ -341,10 +341,20 @@ fn given(text: Option<&String>) -> Option<&str> {
         .filter(|text| !text.is_empty())
 }
 
-/// The chat an agent names by its id, the start of it, or its title, among those it started.
-fn named(studio: &Studio, starter: &str, wanted: &str) -> Result<Arc<Value>, String> {
+/// A title an agent names a chat by, alone or as Agent Studio names one: the chat "Title".
+fn title_named(wanted: &str) -> &str {
+    let title = wanted
+        .strip_prefix("the chat ")
+        .or_else(|| wanted.strip_prefix("The chat "))
+        .unwrap_or(wanted);
+    let title = title.trim_start_matches(['"', '\'', '“', '‘']);
+    title.trim_end_matches(['"', '\'', '”', '’'])
+}
+
+/// The places of the chats an agent names, among those of these ids and titles: by its id, the start
+/// of it, or its title.
+pub(crate) fn matching(chats: &[(String, String)], wanted: &str) -> Vec<usize> {
     static ID: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let chats = started_by_chat(studio, starter);
     // As Agent Studio names chats: the chat "Title" (id 1a2b3c4d).
     let id = ID
         .get_or_init(|| {
@@ -353,56 +363,52 @@ fn named(studio: &Studio, starter: &str, wanted: &str) -> Result<Arc<Value>, Str
         .captures(wanted)
         .map_or(wanted.to_owned(), |found| found[1].to_owned());
     let id = js::trim(&id).to_lowercase();
-    let title = wanted
-        .strip_prefix("the chat ")
-        .or_else(|| wanted.strip_prefix("The chat "))
-        .unwrap_or(wanted);
-    let title = title.trim_start_matches(['"', '\'', '“', '‘']);
-    let title = title.trim_end_matches(['"', '\'', '”', '’']);
-    let id_of = |chat: &Value| text(chat, "id").unwrap_or_default().to_owned();
-    let matches = [
-        chats
-            .iter()
-            .filter(|chat| id_of(chat) == id)
-            .cloned()
-            .collect::<Vec<_>>(),
-        chats
-            .iter()
-            .filter(|chat| js::length(&id) >= 4 && id_of(chat).starts_with(&id))
-            .cloned()
-            .collect(),
-        chats
-            .iter()
-            .filter(|chat| same(text(chat, "title").unwrap_or_default(), title))
-            .cloned()
-            .collect(),
+    let title = title_named(wanted);
+    let places = |fits: &dyn Fn(&str, &str) -> bool| -> Vec<usize> {
+        let chats = chats.iter().enumerate();
+        let found = chats.filter(|(_, (id, title))| fits(id, title));
+        found.map(|(at, _)| at).collect()
+    };
+    let by = [
+        places(&|known, _| known == id),
+        places(&|known, _| js::length(&id) >= 4 && known.starts_with(&id)),
+        places(&|_, known| same(known, title)),
     ];
-    match matches.into_iter().find(|found| !found.is_empty()) {
-        Some(found) if found.len() == 1 => Ok(found[0].clone()),
-        Some(found) => {
-            let ids: Vec<String> = found.iter().map(|chat| id_of(chat)).collect();
-            Err(format!(
-                "Several chats you started are called \"{title}\": {}. Name one by its id.",
-                ids.join(", ")
-            ))
-        }
-        None if chats.is_empty() => {
+    let found = by.into_iter().find(|found| !found.is_empty());
+    found.unwrap_or_default()
+}
+
+/// The chat an agent names among those it started.
+fn named(studio: &Studio, starter: &str, wanted: &str) -> Result<Arc<Value>, String> {
+    let chats = started_by_chat(studio, starter);
+    let ids: Vec<(String, String)> = chats
+        .iter()
+        .map(|chat| {
+            let field = |name| text(chat, name).unwrap_or_default().to_owned();
+            (field("id"), field("title"))
+        })
+        .collect();
+    match matching(&ids, wanted).as_slice() {
+        [one] => Ok(chats[*one].clone()),
+        [] if chats.is_empty() => {
             Err("This chat started no other chat. chat_start starts one.".into())
         }
-        None => {
-            let listed: Vec<String> = chats
+        [] => {
+            let listed: Vec<String> = ids
                 .iter()
-                .map(|chat| {
-                    format!(
-                        "\"{}\" ({})",
-                        text(chat, "title").unwrap_or_default(),
-                        id_of(chat)
-                    )
-                })
+                .map(|(id, title)| format!("\"{title}\" ({id})"))
                 .collect();
             Err(format!(
                 "No chat you started is called \"{wanted}\". You started {}.",
                 listed.join(", ")
+            ))
+        }
+        several => {
+            let several: Vec<&str> = several.iter().map(|at| ids[*at].0.as_str()).collect();
+            Err(format!(
+                "Several chats you started are called \"{}\": {}. Name one by its id.",
+                title_named(wanted),
+                several.join(", ")
             ))
         }
     }
@@ -1695,6 +1701,30 @@ mod tests {
         let mut brought = saved;
         brought["messages"][0]["senders"][0]["chatId"] = "other".into();
         assert_eq!(run_for_starter(&brought), None);
+    }
+
+    #[test]
+    fn an_agent_names_a_chat_by_its_id_the_start_of_it_or_its_title() {
+        let chats = [
+            ("5eed985a-1", "Fix the login"),
+            ("5eed985a-2", "Review"),
+            ("8c4d2c9c-3", "review "),
+        ];
+        let chats = chats.map(|(id, title)| (id.to_owned(), title.to_owned()));
+        for (wanted, places) in [
+            ("5eed985a-2", vec![1]),
+            (" 8C4D ", vec![2]),
+            // Too short for the start of an id.
+            ("8c4", vec![]),
+            ("5eed985a", vec![0, 1]),
+            ("fix the LOGIN", vec![0]),
+            ("the chat \"Fix the login\"", vec![0]),
+            ("The chat “Review” (id 8c4d2c9c-3)", vec![2]),
+            ("Review", vec![1, 2]),
+            ("Fix", vec![]),
+        ] {
+            assert_eq!(matching(&chats, wanted), places, "{wanted}");
+        }
     }
 
     #[test]

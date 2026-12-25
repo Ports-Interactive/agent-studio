@@ -125,8 +125,11 @@ fn a_build_or_a_run_waits_for_room_others_hold() {
             { "conversationId": "gamer", "label": "`Run-Game.ps1`", "weight": "run", "since": 8,
                 "why": "room", "need": 8 * GB },
         ],
-        "grants": [{ "conversationId": "stamina", "weight": "build", "bytes": 12 * GB,
-            "since": 3, "label": "Rebuild the candidate `Build.ps1 -Candidate`" }],
+        "grants": [
+            { "conversationId": "stamina", "weight": "build", "bytes": 12 * GB, "since": 3,
+                "label": "Rebuild the candidate `Build.ps1 -Candidate`" },
+            { "conversationId": "gamer", "weight": "light", "bytes": 2 * GB, "since": 5 },
+        ],
         "builds": {
             "running": [
                 { "conversationId": "stamina",
@@ -161,7 +164,19 @@ fn a_build_or_a_run_waits_for_room_others_hold() {
         Some("It needs 8.0 GB of free memory to start")
     );
     assert_eq!(game.work_heading, Some("Memory held by"));
-    assert_eq!(game.work[0].bytes, Some(12 * GB));
+    // What another agent of its own chat runs holds memory too.
+    let held: Vec<_> = game
+        .work
+        .iter()
+        .map(|work| (work.chat.as_deref(), work.bytes))
+        .collect();
+    assert_eq!(
+        held,
+        [
+            (Some("stamina"), Some(12 * GB)),
+            (Some("gamer"), Some(2 * GB))
+        ]
+    );
     assert_eq!(
         facts(&game),
         [
@@ -175,6 +190,15 @@ fn a_build_or_a_run_waits_for_room_others_hold() {
         slot_reason(&now.slots[at], &now.slots, now.builds.as_ref()).unwrap()
     };
     assert_eq!(reason(0, Why::Line), "1 build waits ahead of it");
+    // The builds of a chat's sub-agents each have a place of their own.
+    let places = read(json!({ "slots": [
+        { "id": "slot-1", "conversationId": "builder", "label": "a", "since": 1, "why": "slots" },
+        { "id": "slot-2", "conversationId": "builder", "label": "b", "since": 2, "why": "line" },
+        { "id": "slot-3", "conversationId": "builder", "label": "c", "since": 3, "why": "line" },
+    ] }));
+    let ahead = |at: usize| slot_reason(&places.slots[at], &places.slots, None).unwrap();
+    assert_eq!(ahead(1), "1 build waits ahead of it");
+    assert_eq!(ahead(2), "2 builds wait ahead of it");
     assert_eq!(
         reason(0, Why::Ramp),
         "The last build started is still taking its memory"

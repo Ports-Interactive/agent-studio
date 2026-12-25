@@ -43,7 +43,10 @@ fn shows(cx: &App) -> bool {
 struct Cell {
     class: &'static str,
     mark: Child,
+    /// All of how the account is there, which is its name.
     says: String,
+    /// The same without the account's name, beside which it stands.
+    title: String,
     off: bool,
 }
 
@@ -190,7 +193,10 @@ impl Matrix {
             let (page, own) = (cx.weak_entity(), view.clone());
             el("button")
                 .key(SharedString::from(format!("computer/{}", view.id)))
-                .says(format!("{}, {state}", view.name))
+                .says(match &says {
+                    says if says == state => format!("{}, {state}", view.name),
+                    says => format!("{}, {state}, {}", view.name, first_large(says)),
+                })
                 .title(format!("{}, {state}", view.name))
                 .child(icon(standing.icon(view), 15.))
                 .child(el("b").child(name))
@@ -271,7 +277,10 @@ impl Matrix {
     fn cell(account: &Account, view: &ComputerView, cx: &App) -> El {
         let standing = Standing::of(cx);
         let own = standing.connections_on(&account.id, Some(&view.id)).first().copied();
-        let named = |says: &str| format!("{} on {}: {says}", account.name, view.name);
+        let named = |says: &str| {
+            let says = format!("on {}: {says}", view.name);
+            (format!("{} {says}", account.name), first_large(&says))
+        };
         let plus = || -> Child { icon("plus", 14.).into() };
         let sign_ins = cx.model().sign_ins.read(cx);
         let cell = match own {
@@ -284,21 +293,30 @@ impl Matrix {
                 }
                 let connectable = standing.connectable(account);
                 let off = !connectable.iter().any(|own| own.id == view.id);
-                let (state, _) = standing.state(view);
-                let why = if off { format!(": {}", first_small(state)) } else { String::new() };
+                let why = match standing.state(view) {
+                    _ if !off => String::new(),
+                    (state, false) => format!(": {}", first_small(state)),
+                    // Its CLI is not known there, or that computer signs in by itself.
+                    _ => format!(": only on {} itself", view.name),
+                };
                 Cell {
                     class: "",
                     mark: plus(),
                     says: format!("Sign {} in on {}{why}", account.name, view.name),
+                    title: format!("Sign in on {}{why}", view.name),
                     off,
                 }
             }
-            Some(own) if sign_ins.waits(&own.id) => Cell {
-                class: "busy",
-                mark: el("i.light.work").into(),
-                says: named("finish signing in in your browser"),
-                off: false,
-            },
+            Some(own) if sign_ins.waits(&own.id) => {
+                let (says, title) = named("finish signing in in your browser");
+                Cell {
+                    class: "busy",
+                    mark: el("i.light.work").into(),
+                    says,
+                    title,
+                    off: false,
+                }
+            }
             Some(own) => {
                 let status = standing.status(own);
                 let check = || -> Child { icon("check", 14.).into() };
@@ -310,13 +328,23 @@ impl Matrix {
                     Status::NoCli => ("off", icon("download", 14.).into()),
                     _ => ("warn", warns()),
                 };
+                // What its CLI said of it, where that is no more than signed in.
+                let known = standing.status_of(&own.id).filter(|_| standing.is_here(&own.environment_id));
+                let why = known.map(|known| known.detail.as_ref()).filter(|why| !why.is_empty());
+                let (says, title) = match (status, why) {
+                    (Status::Connected, _) => {
+                        (named("Signed in").0, format!("Signed in on {}", view.name))
+                    }
+                    (Status::CheckFailed | Status::NoCli | Status::Unsure, Some(why)) => {
+                        named(&format!("{}. {why}", status.text()))
+                    }
+                    _ => named(status.text()),
+                };
                 Cell {
                     class,
                     mark,
-                    says: match status {
-                        Status::Connected => format!("Signed in on {}", view.name),
-                        status => named(status.text()),
-                    },
+                    says,
+                    title,
                     off: false,
                 }
             }
@@ -333,8 +361,8 @@ impl Matrix {
             (account.provider, account.id.clone(), view.clone(), account.name.clone());
         let button = el("button.mx")
             .key(SharedString::from(format!("cell/{id}/{}", view.id)))
-            .says(cell.says.clone())
-            .title(cell.says)
+            .says(cell.says)
+            .title(cell.title)
             .disabled(cell.off)
             .child(cell.mark);
         let button = match cell.class {

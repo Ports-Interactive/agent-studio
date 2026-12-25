@@ -15,7 +15,6 @@ use crate::{
         next::ScratchesChanged,
         settings::{Worktree, list_of},
     },
-    ui::Choice,
 };
 use futures::{FutureExt, channel::oneshot, future::Shared};
 use gpui_kit::{
@@ -24,7 +23,6 @@ use gpui_kit::{
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
-    rc::Rc,
     sync::Arc,
 };
 
@@ -51,31 +49,10 @@ impl Prepared {
 
 type Outcome = Result<Option<Prepared>, String>;
 
-/// A repository, with its branches as the picker takes them.
+/// A repository as its computer last read it.
 #[derive(Clone)]
 pub(super) struct Known {
     pub repository: Arc<Repository>,
-    pub options: Rc<Vec<Choice>>,
-    pub notes: Rc<HashMap<SharedString, SharedString>>,
-}
-
-impl Known {
-    fn new(repository: Repository) -> Self {
-        let listed = repository.listed();
-        let option = |branch: &&repository::Branch| Choice {
-            hint: branch.worktree.clone(),
-            ..Choice::new(branch.name.clone(), branch.name.clone())
-        };
-        let notes = listed.iter().filter_map(|branch| {
-            let note = repository.note(branch)?;
-            Some((branch.name.clone(), note))
-        });
-        Self {
-            options: Rc::new(listed.iter().map(option).collect()),
-            notes: Rc::new(notes.collect()),
-            repository: Arc::new(repository),
-        }
-    }
 }
 
 type Reading = Shared<Task<Option<Arc<Repository>>>>;
@@ -236,7 +213,7 @@ impl Starts {
                         .get(&of)
                         .is_none_or(|known| *known.repository != read)
                 {
-                    starts.known.insert(of.clone(), Known::new(read));
+                    starts.known.insert(of.clone(), Known { repository: Arc::new(read) });
                     cx.notify();
                 }
                 let known = starts.known.get(&of);
@@ -486,8 +463,9 @@ async fn start(starts: &WeakEntity<Starts>, begun: &Begun, cx: &mut AsyncApp) ->
         let current = repository.current.as_ref().or(repository.commit.as_ref());
         let current = current.cloned().unwrap_or_default();
         let (close, closed) = oneshot::channel();
-        let asks = SwitchBranch::new(folder, &branch.name, current, working, changes, close);
-        cx.update(|cx| asks.open(cx));
+        cx.update(|cx| {
+            SwitchBranch::new(folder, &branch.name, current, working, changes, close, cx).open(cx);
+        });
         switched = closed.await.ok().flatten();
     }
     let Some(switched) = switched.filter(|_| wanted(cx)) else {

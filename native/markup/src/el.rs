@@ -15,7 +15,7 @@ use crate::{
     paint,
     press::{By, Hooks, Press, Pressed, comes_into_view, hear, role_of, toggled},
     select::{Among, Sign, States},
-    told::{is_called_by_its_words, told, within_called},
+    told::{is_called_by_its_words, is_part_of_one, told, within_called},
     touch::{BY_POINTER, Touch, follow, touch, touches},
 };
 use gpui_kit::{
@@ -466,6 +466,22 @@ impl El {
         self
     }
 
+    /// A number for what the rules see of it: its sign, how it is by itself, and those in it.
+    pub fn told(&self) -> u64 {
+        let mut hash = DefaultHasher::new();
+        self.sign.hash(&mut hash);
+        self.states.0.hash(&mut hash);
+        for own in &self.said {
+            own.value.hash(&mut hash);
+        }
+        for child in &self.children {
+            if let Child::El(el) = child {
+                el.told().hash(&mut hash);
+            }
+        }
+        hash.finish()
+    }
+
     /// Has the checks told where it lies, by `number` (`notes::taken`).
     pub fn note(mut self, number: u32) -> Self {
         self.note = Some(number);
@@ -564,6 +580,14 @@ impl El {
             let words = asked.then(|| self.words(true).trim().to_owned())?;
             (presses || !words.is_empty()).then(|| words.into())
         });
+        // One that is called something is told of, whatever it is.
+        let role = match role {
+            None if listens && says.is_some() && !is_part_of_one() => {
+                let _ = By(self.interactivity()).role(Role::Label);
+                Some(Role::Label)
+            }
+            role => role,
+        };
         self.called = role.zip(says.clone()).filter(|_| listens);
         if let Some(own) = &mut self.interactivity {
             if presses && own.a11y_role().is_none() {
@@ -761,15 +785,25 @@ struct Sorting<'a> {
     tells: bool,
 }
 
-/// The words of a line, with a space for each box among them.
+/// The words of a line, apart where one of its elements ends or begins between two of them, and where a
+/// box stands.
 fn words_of(line: &[Piece]) -> String {
     let mut words = String::new();
+    let mut apart = false;
     for piece in line {
-        match piece {
-            Piece::Text(text, letters, _) if letters.visible => words.push_str(text),
-            Piece::Box(..) => words.push(' '),
-            _ => {}
+        let Piece::Text(text, letters, _) = piece else {
+            apart = true;
+            continue;
+        };
+        if !letters.visible {
+            continue;
         }
+        let joins = |letter: Option<char>| letter.is_some_and(char::is_alphanumeric);
+        if apart && joins(words.chars().next_back()) && joins(text.chars().next()) {
+            words.push(' ');
+        }
+        words.push_str(text);
+        apart = false;
     }
     words
 }

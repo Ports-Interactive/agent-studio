@@ -3,7 +3,7 @@
 use super::{
     assist::Chosen,
     drafts::saved::Content,
-    images::{self, Images, Source},
+    images::{self, Attached, Images, Source},
     view::Composer,
 };
 use crate::model::{Mention, Provider};
@@ -118,6 +118,10 @@ impl Composer {
                 self.writes(&rest, rest.len(), window, cx);
                 self.command(&command, window, cx);
             }
+            Chosen::Fills(template, rest) => {
+                self.writes(&rest, rest.len(), window, cx);
+                super::templates::fill(&template, window, cx);
+            }
         }
     }
 
@@ -179,6 +183,19 @@ impl Composer {
             });
         })
         .detach();
+    }
+
+    /// Attaches images this computer holds already.
+    pub(super) fn attach_again(&mut self, images: Vec<Attached>, cx: &mut Context<Self>) {
+        if images.is_empty() || self.is_leaving(cx) {
+            return;
+        }
+        self.trouble = None;
+        self.content.images.extend(images);
+        self.keep(cx);
+        self.weigh(cx);
+        self.watch_stop(cx);
+        cx.notify();
     }
 
     /// Takes an attached image off.

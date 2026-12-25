@@ -1,0 +1,77 @@
+//! The page of a chat: its head, with its name, its project and the pieces its user put there, and how it
+//! stands beside a workflow.
+use super::*;
+use crate::{chat::Card, look};
+use std::cell::Cell;
+
+#[gpui_kit::test]
+fn a_chat_is_renamed_in_its_head(cx: &mut TestAppContext) {
+    let mut shown = open(json!({ "conversations": [long("one", 1)] }), Place::Chat("one".into()), cx);
+    click("name", shown.cx);
+    assert!(shown.place("naming").is_some());
+    choose_all(shown.cx);
+    shown.cx.simulate_input("The tide");
+    keys("enter", shown.cx);
+    assert!(shown.place("naming").is_none());
+    assert_eq!(shown.app.chat("one").unwrap()["title"], "The tide");
+    // Escape leaves it as it was, and so does an empty name.
+    click("name", shown.cx);
+    choose_all(shown.cx);
+    shown.cx.simulate_input("Another");
+    keys("escape", shown.cx);
+    click("name", shown.cx);
+    choose_all(shown.cx);
+    keys("backspace enter", shown.cx);
+    assert_eq!(shown.app.chat("one").unwrap()["title"], "The tide");
+}
+
+#[gpui_kit::test]
+fn the_head_has_the_pieces_its_user_put_there(cx: &mut TestAppContext) {
+    let mut shown = open(json!({ "conversations": [long("one", 1)] }), Place::Chat("one".into()), cx);
+    assert!(shown.place("archive").is_some() && shown.place("more").is_some());
+    assert!(shown.place("find").is_none());
+    shown.cx.update(|_, cx| look::set("head", json!(["find", "more"]), cx));
+    settle(shown.cx);
+    assert!(shown.place("archive").is_none());
+    click("find", shown.cx);
+    settle(shown.cx);
+    assert!(shown.place("find-close").is_some(), "the finder opened");
+}
+
+#[gpui_kit::test]
+fn a_limited_chat_says_when_it_goes_on_and_can_be_kept_from_it(cx: &mut TestAppContext) {
+    let mut shown = open(pictured(), Place::Chat(id(204).into()), cx);
+    let reply = shown.app.chat(&id(204)).unwrap()["messages"][1]["id"].clone();
+    let reply = reply.as_str().unwrap().to_owned();
+    assert!(shown.place(&format!("{reply}/limit")).is_some());
+    let cancel = format!("{reply}/limit/cancel");
+    click(&cancel, shown.cx);
+    let plan = shown.app.chat(&id(204)).unwrap()["messages"][1]["autoContinue"].clone();
+    assert_eq!(plan["off"], true);
+    assert!(shown.place(&cancel).is_none(), "it no longer goes on");
+}
+
+/// Beside a workflow's graph the chat is a part of its page, which has the head and the side panel.
+#[gpui_kit::test]
+fn a_chat_beside_a_workflows_graph_has_no_head_of_its_own(cx: &mut TestAppContext) {
+    let mut shown = open(pictured(), Place::Chat(id(201).into()), cx);
+    let lie_in = |card: Option<Card>, shown: &mut Shown<'_>| {
+        shown
+            .page
+            .update(shown.cx, |page, cx| page.lie_in(card, cx));
+        settle(shown.cx);
+    };
+    assert!(shown.place("chat/head").is_some());
+    let closes: Rc<Cell<bool>> = Rc::default();
+    let own = closes.clone();
+    let card = Card {
+        close: Some(Rc::new(move |_, _| own.set(true))),
+        home: None,
+    };
+    lie_in(Some(card), &mut shown);
+    assert!(shown.place("chat/head").is_none());
+    assert!(shown.place("message-box").is_some());
+    lie_in(None, &mut shown);
+    assert!(shown.place("chat/head").is_some());
+    assert!(!closes.get());
+}

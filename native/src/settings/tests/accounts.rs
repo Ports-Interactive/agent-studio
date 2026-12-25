@@ -56,11 +56,11 @@ fn new_chats_begin_with_a_model_on_the_account_last_used_or_the_least_used(cx: &
     assert_eq!(preference("balanceAccounts", cx), Some(json!(true)));
     assert!(balanced(cx), "the new chat that is open follows at once");
     // Which of them it is chosen from is Usage's to say.
-    assert!(reads(cx).iter().any(|line| line.contains("3 of 3")));
+    assert!(reads(cx).iter().any(|line| line.contains("2 of 2")));
     cx.update(|_, cx| include(&["two".into()], false, cx));
     settle(cx);
     assert_eq!(preference("balanceExcludedConnections", cx), Some(json!(["two"])));
-    assert!(reads(cx).iter().any(|line| line.contains("2 of 3")));
+    assert!(reads(cx).iter().any(|line| line.contains("1 of 2")));
     // Turned off, what was left out is kept for when it is turned on again.
     choose("balance", "The account used last", cx);
     assert_eq!(preference("balanceAccounts", cx), None);

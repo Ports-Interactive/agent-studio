@@ -210,7 +210,7 @@ impl Programs {
             }
         };
         let says = COLUMNS.iter().fold(name.to_string(), |says, (column, name)| {
-            format!("{says}, {name} {}", column.says(&owner.uses))
+            format!("{says}, {name} {}", figure_of(*column, &owner.uses))
         });
         let (press, menu) = (toggles.clone(), toggles);
         let opens = chat.clone();

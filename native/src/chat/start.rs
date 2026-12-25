@@ -1,0 +1,108 @@
+//! A chat that has no message yet: the projects it can work in over the message box, and where it makes
+//! a workflow, of which kind.
+use super::folders;
+use crate::{
+    composer::Composer,
+    frame,
+    kit::{El, el, icon, scrolled_by, standing, tabs},
+    model::HasModel,
+    workflows::{self, Preset},
+};
+use gpui_kit::{
+    App, Entity, ExternalImages, ExternalPaths, ExternalText, InteractiveElement as _,
+    ScrollHandle, SharedString, Window, div, px,
+};
+
+/// The page of a new chat. `scroll` is where it was scrolled to.
+pub fn start(
+    composer: &Entity<Composer>,
+    scroll: &ScrollHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
+    let wide = frame::page_wide(window, cx);
+    let takes_drops = composer.read(cx).takes_drops(cx);
+    let text = composer.clone();
+    let drops = (takes_drops && cx.has_active_drag()).then(|| drops(composer, cx));
+    el("div.view")
+        .key("chat")
+        .role("region")
+        .says("New chat")
+        // A field under the pointer takes the text before the chat does.
+        .can_drop(move |_, _, _| takes_drops)
+        .on_drop(move |own: &ExternalText, window, cx| {
+            text.update(cx, |composer, cx| composer.drop_text(own, window, cx));
+        })
+        .child(frame::page_head("New chat", None, Vec::new(), window, cx))
+        .child(begin(composer, wide, scroll, window, cx))
+        .children(drops)
+}
+
+/// What a new chat shows on a page or in a card `wide` wide: its projects over the message box.
+pub fn begin(
+    composer: &Entity<Composer>,
+    wide: f32,
+    scroll: &ScrollHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
+    let flow = cx.model().next.read(cx).scratch().and_then(|scratch| scratch.flow.clone());
+    // One that changes a workflow works where that does.
+    let places = flow.as_ref().is_none_or(|flow| flow.id.is_none()).then(|| folders::places(cx));
+    let kind = flow.filter(|flow| flow.id.is_none()).map(|flow| flow.mission);
+    let kinds = kind.map(|dynamic| {
+        let list = vec![
+            (false, "Static".into(), Some("The same steps each time".into())),
+            (true, "Dynamic".into(), Some("A goal".into())),
+        ];
+        tabs("Kind", &dynamic, list, |dynamic, _, cx| workflows::choose_kind(dynamic, cx))
+            .class("evenly")
+            .key("welcome/kind")
+    });
+    let presets = kind.is_some_and(|dynamic| !dynamic).then(|| {
+        let presets = Preset::ALL.map(|preset| {
+            el("button.soft.small")
+                .key(SharedString::from(format!("welcome/{}", preset.name())))
+                .child(icon(preset.icon(), 14.))
+                .child(preset.name())
+                .press(move |_, _, cx| workflows::start_preset(preset, cx).detach())
+        });
+        el("div.acts").role("group").says("Start from").children(presets)
+    });
+    let (wide, of) = (px(frame::column_wide(wide, window, cx)), standing(cx));
+    let column = el("div.col")
+        .children(places)
+        .children(kinds)
+        .children(presets)
+        .put(composer.clone().kept(wide, of));
+    scrolled_by("welcome", scroll, el("div.start").key("welcome").child(column), window, cx)
+}
+
+/// Takes the files and the pictures dragged over the page, and says so.
+fn drops(composer: &Entity<Composer>, cx: &mut App) -> gpui_kit::AnyElement {
+    use gpui_kit::{IntoElement as _, prelude::*};
+    const OVER: &str = "chat/drops";
+    let says = composer.read(cx).takes_files(cx);
+    let (files, images) = (composer.clone(), composer.clone());
+    let overlay = div()
+        .absolute()
+        .inset_0()
+        .invisible()
+        .group_drag_over::<ExternalPaths>(OVER, |style| style.visible())
+        .group_drag_over::<ExternalImages>(OVER, |style| style.visible())
+        .child(el("div.dropping").child(says));
+    div()
+        .id(OVER)
+        .group(OVER)
+        .absolute()
+        .inset_0()
+        .on_drop(move |own: &ExternalPaths, window, cx| {
+            let own = own.paths().to_vec();
+            files.update(cx, |composer, cx| composer.drop_files(own, window, cx));
+        })
+        .on_drop(move |own: &ExternalImages, window, cx| {
+            images.update(cx, |composer, cx| composer.drop_images(own, window, cx));
+        })
+        .child(overlay)
+        .into_any_element()
+}

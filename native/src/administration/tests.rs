@@ -2,7 +2,7 @@
 use crate::{
     kit,
     model::{HasModel, Model, Place, staged::Staged},
-    testing::{choose, click, keys, place, settle, stage},
+    testing::{choose, click, keys, place, settle, stage, told_now},
 };
 use gpui_kit::{IntoElement, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
@@ -166,7 +166,7 @@ fn a_workspace_is_renamed_and_closed(cx: &mut TestAppContext) {
     click("administration/save", cx);
     let wants = json!({ "name": "Ana Maria", "role": "member" });
     assert_eq!(changes(&staged), [("PUT /ana".to_owned(), wants)]);
-    assert!(is_shown("administration/feedback", cx));
+    assert_eq!(told_now(cx).as_deref(), Some("Saved."));
     click("administration/ana/manage", cx);
     click("administration/may-sign-in", cx);
     click("administration/confirm", cx);

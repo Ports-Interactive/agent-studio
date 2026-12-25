@@ -332,25 +332,6 @@ impl Standing {
     pub fn begins_flow(&self) -> bool {
         self.flow.as_ref().is_some_and(|flow| flow.id.is_none())
     }
-
-    /// What the empty field says.
-    pub fn placeholder(&self, comparing: bool) -> String {
-        let name = self.settings.provider.name();
-        if comparing {
-            return "Describe the task…".into();
-        }
-        match (&self.running, &self.flow) {
-            (Some(running), _) if !running.waits && running.persistent && running.rests => {
-                format!("Message {name} to wake it…")
-            }
-            (Some(running), _) if !running.waits && !running.persistent => {
-                format!("Message {name} after this reply…")
-            }
-            (_, Some(flow)) if flow.id.is_none() && flow.mission => "Describe the goal…".into(),
-            (_, Some(flow)) if flow.id.is_none() => "Describe the workflow…".into(),
-            _ => format!("Message {name}…"),
-        }
-    }
 }
 
 /// The goal of a Codex chat as its latest reply that told of one left it (`chatGoal`).

@@ -1,0 +1,75 @@
+//! The chats a reply's agent started, as cards under what it said: each opens its chat and says how it
+//! stands meanwhile.
+use super::tree::{Leaf, leaf};
+use crate::{
+    chat::{Of, notes::open_chat},
+    format,
+    kit::{El, el, print, time},
+    model::{HasModel, Row, started::{Standing, standing}},
+    sidebar,
+    ui::made_of,
+};
+use gpui_kit::{App, SharedString, Window};
+
+/// What a card says of how its chat stands.
+fn words(stands: Standing) -> &'static str {
+    match stands {
+        Standing::Working => "Working",
+        Standing::Asking => "Needs you",
+        Standing::Idle => "",
+        Standing::Complete => "Finished",
+        Standing::Error => "Failed",
+        Standing::Cancelled => "Stopped",
+        Standing::Limited => "Usage limit",
+    }
+}
+
+/// The chats the reply `of` started, the oldest first.
+fn started_by(of: &Of, cx: &App) -> Vec<SharedString> {
+    let run = of.read(cx).and_then(|message| message.run_id.clone());
+    let Some(run) = run else {
+        return Vec::new();
+    };
+    let workspace = cx.model().workspace.read(cx);
+    let mut started: Vec<&Row> = workspace
+        .rows()
+        .filter(|row| {
+            let by = row.started_by.as_ref();
+            by.is_some_and(|by| by.chat_id == of.chat_id && by.run_id.as_ref() == Some(&run))
+        })
+        .collect();
+    started.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+    started.into_iter().map(|row| row.id.clone()).collect()
+}
+
+/// A card for each chat the reply started.
+pub fn cards(of: &Of, cx: &App) -> Vec<Leaf> {
+    let own = started_by(of, cx).into_iter().map(|id| {
+        let key = of.key(format_args!("started/{id}"));
+        let name = key.clone();
+        leaf(key, made_of(&id), || el("button.card"), move |card, _, cx| {
+            draw(&id, card.key(name.clone()), cx)
+        })
+    });
+    own.collect()
+}
+
+fn draw(id: &SharedString, card: El, cx: &mut App) -> El {
+    let workspace = cx.model().workspace.clone();
+    let Some(row) = workspace.read(cx).row(id).cloned() else {
+        return card;
+    };
+    let light = sidebar::light_of(id, cx);
+    let used = sidebar::used(&row, &row, cx);
+    let stands = standing(&row);
+    let reply = row.latest_reply().filter(|_| stands == Standing::Working);
+    let began = reply.and_then(|reply| format::parse(&reply.created_at));
+    let runs = began.map(|began| (cx.clock() - began).max(0) as f64 / 1000.);
+    let chat = id.clone();
+    card.child(print(&used.mark, 18., used.account))
+        .child(el("b").child(row.title.clone()))
+        .children((stands != Standing::Idle).then(|| el("small").child(words(stands))))
+        .children(runs.map(|runs| el("time").child(time(runs))))
+        .children(light.draw())
+        .press(move |_: &crate::kit::Press, _: &mut Window, cx| open_chat(chat.clone(), cx))
+}

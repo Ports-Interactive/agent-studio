@@ -9,16 +9,36 @@ use crate::{
 };
 use gpui_kit::{
     AnyView, App, AppContext as _, Bounds, Context, ElementId, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
-    Render, SharedString, Styled as _, Window, canvas,
+    InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent,
+    Pixels, Render, SharedString, Styled as _, Window, actions, canvas,
 };
 use std::{cell::Cell, rc::Rc};
 
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
+actions!(around, [Onward, Back]);
+
+/// Where Tab is heard before the window's own way through all of it.
+const AROUND: &str = "Around";
+
+pub(super) fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("tab", Onward, Some(AROUND)),
+        KeyBinding::new("shift-tab", Back, Some(AROUND)),
+    ]);
+}
+
+/// Has Tab stay within `own`, whose place for the keyboard is `focus`.
+pub(super) fn keeps_the_keyboard(own: El, focus: &FocusHandle) -> El {
+    let (onward, back) = (focus.clone(), focus.clone());
+    own.key_context(AROUND)
+        .on_action(move |_: &Onward, window, cx| go_around(&onward, false, window, cx))
+        .on_action(move |_: &Back, window, cx| go_around(&back, true, window, cx))
+}
+
 /// Goes on to the next place for the keyboard within `focus`, or to the one before, and around at its
 /// end.
-pub(super) fn go_around(focus: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
+fn go_around(focus: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
     let mut seen: Vec<FocusHandle> = Vec::new();
     loop {
         match back {
@@ -138,17 +158,14 @@ impl Dialog {
         web::look_behind(window, cx);
         let shut = self.close.clone().filter(|_| !self.busy);
         let lies = Rc::new(Cell::new(Bounds::<Pixels>::default()));
-        let (own, around) = (lies.clone(), focus.clone());
+        let own = lies.clone();
         let escapes = shut.clone();
         let keys = move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
-            match event.keystroke.key.as_str() {
-                "escape" => {
-                    if let Some(shut) = &escapes {
-                        shut(window, cx);
-                    }
-                }
-                "tab" => go_around(&around, event.keystroke.modifiers.shift, window, cx),
-                _ => return,
+            if event.keystroke.key != "escape" {
+                return;
+            }
+            if let Some(shut) = &escapes {
+                shut(window, cx);
             }
             cx.stop_propagation();
         };
@@ -181,7 +198,7 @@ impl Dialog {
             Some(class) => panel.class(class),
             None => panel,
         };
-        let panel = panel
+        let panel = keeps_the_keyboard(panel, &focus)
             .key(self.id.clone())
             .role("dialog")
             .says(self.title)

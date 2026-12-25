@@ -1,7 +1,7 @@
 //! A chat or a workflow as Now has it: its name, what it does, and what can be answered there.
 use super::Now;
 use crate::{
-    chat::Of,
+    chat::{Of, Piece},
     composer, format, frame,
     kit::{El, dot, el, icon, item, menu, print, rich, soft},
     look::HasLook,
@@ -142,7 +142,10 @@ impl Now {
             last: true,
             read_only: workflows::read_only(id, cx),
         };
-        let pieces = questions::pieces(&of, cx);
+        let asked = questions::asked(&of, cx).into_iter();
+        let asked = asked.filter(|own| own.waits).map(|own| own.card);
+        let mut pieces: Vec<Piece> = asked.collect();
+        pieces.extend(questions::others(&of, cx));
         if pieces.is_empty() {
             return vec![el("p.does").child(el("span").child("Reads what it asks…"))];
         }

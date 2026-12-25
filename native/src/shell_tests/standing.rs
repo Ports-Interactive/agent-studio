@@ -146,7 +146,7 @@ fn a_page_rests_while_another_place_shows(cx: &mut TestAppContext) {
     let is_reported = |cx: &mut VisualTestContext| cx.update(|_, cx| usage::is_reported(cx));
 
     // The report is worked out while it shows in a window one can see.
-    cx.update(|_, cx| go(Place::Usage, cx));
+    cx.update(|_, cx| crate::frame::go_usage("costs", cx));
     settle(cx);
     assert!(is_reported(cx));
     cx.simulate_visibility_change(WindowVisibility::Hidden);

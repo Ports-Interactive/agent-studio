@@ -4,6 +4,7 @@ use super::*;
 use crate::{
     chat::{Of, Piece},
     format::{self, Look},
+    kit,
     model::{Model, Place, staged::Staged},
     testing::{click, keys, place, reads, settle, silent, stage, stage_page},
     usage,
@@ -70,11 +71,8 @@ fn opened<'a>(state: Value, history: Vec<Value>, cx: &'a mut TestAppContext) -> 
             let over = cx.model().nav.read(cx).over();
             over.map(|(_, view)| view.clone()).collect()
         };
-        div()
-            .size_full()
-            .child(div().w(px(560.)).children(cards))
-            .children(over)
-            .into_any_element()
+        let page = kit::page(cx).put(div().w(px(560.)).children(cards));
+        over.into_iter().fold(page, |page, view| page.put(view)).into_any_element()
     });
     let mut opened = Opened { staged, cx };
     opened.tells(state);
@@ -289,8 +287,8 @@ fn the_page_tells_who_holds_the_computer_and_what_waits(cx: &mut TestAppContext)
         "Build the editor Tools/Build.ps1 -Editor, Chunk benchmark, 12 GB set aside, Runs, 2m 00s",
         "A build of yours: cl.exe with 6 compilers",
         "Tools/Build.ps1, Level art",
-        "Landing of github.com/simpx-tech/bluevox",
-        "Holds it, 1m 00s",
+        "Landing of github.com/simpx-tech/bluevox, Chunk benchmark, Final pipeline and push, Holds it, \
+         1m 00s",
     ]);
     opened.never("Nothing runs now.");
     assert_eq!(silent(opened.cx), Vec::<String>::new());
@@ -306,8 +304,10 @@ fn each_measurement_it_kept_opens_and_tells_why_it_waited(cx: &mut TestAppContex
     opened.reads(&[
         &format!("Benchmark of chunk meshing, Chunk benchmark, {first}, other work ran beside it"),
         &format!("Profile the build, Chunk benchmark, {second}, never opened"),
-        "Landing of github.com/simpx-tech/bluevox, Level art, Merge and push",
-        "waited 5s, Held, 55s",
+        &format!(
+            "Landing of github.com/simpx-tech/bluevox, Level art, Merge and push, {first}, waited 5s, \
+             Held, 55s"
+        ),
     ]);
 
     // One: why it waited, who handed over, what was stopped, how busy it all was.
@@ -439,14 +439,12 @@ fn a_running_reply_tells_what_it_waits_for_and_then_what_it_runs(cx: &mut TestAp
         "Waiting for the computer: Another chat reserved it: Frame timing"
     );
     opened.reads(&[
-        "Group Waiting for the computer",
-        "Label Waiting for 30s",
+        "Status",
+        "Label Waiting for the computer",
+        "Label Run the tests npm test",
         "Label Another chat reserved the computer to measure: Frame timing",
-        "Label Its measurement waits for",
-        "ListItem Chunk benchmark Rebuild the candidate Build.ps1 -Candidate 1m 30s",
-        "Button Chunk benchmark",
-        "Label Waiting to run: Run the tests npm test",
-        "Button Reservations",
+        "Label 30s",
+        "Button What runs",
     ]);
 
     // Its build waits for a slot, then runs: the card of the wait gives way to the quiet one.
@@ -458,13 +456,11 @@ fn a_running_reply_tells_what_it_waits_for_and_then_what_it_runs(cx: &mut TestAp
             "slots": 1 },
     }));
     opened.reads(&[
-        "Group Waiting for a build slot",
-        "Label Waiting for 1m 5s",
+        "Label Waiting for a build slot",
+        "Label Build the candidate Tools/Build.ps1 -Candidate",
+        "Label A build of yours: cl.exe with 6 compilers",
         "Label One build runs at a time here",
-        "Label Builds running",
-        "ListItem A build of yours: cl.exe with 6 compilers",
-        "Label Waiting to run: Build the candidate Tools/Build.ps1 -Candidate",
-        "Label Place: First",
+        "Label 1m 05s",
     ]);
     opened.tells(json!({
         "buildSlots": 4,
@@ -473,23 +469,12 @@ fn a_running_reply_tells_what_it_waits_for_and_then_what_it_runs(cx: &mut TestAp
         "slots": [{ "conversationId": "physics", "label": "`Tools/Build.ps1`", "since": NOW,
             "why": "memory", "need": 10 * GB }],
     }));
-    assert_eq!(opened.cards(), ["art-reply/under-way"]);
+    // What it builds its step says.
+    assert_eq!(opened.cards(), [""; 0]);
     // The call that waits is no longer of it, and keeps its row.
     assert_eq!(opened.reply(|of, cx| takes_row(of, cx)), None);
     assert_eq!(opened.reply(|of, cx| live_label(of, cx)), None);
     assert_eq!(marks(&mut opened)[0].0, MarkKind::Build);
-    opened.reads(&[
-        "Group Under way on this computer",
-        "Group Building",
-        "Label For 0s",
-        "Button Reservations",
-        "ListItem Build the candidate Tools/Build.ps1 -Candidate",
-        "Label Memory: 9.0 GB set aside",
-        "Label Build slots: 1 of 4 in use",
-        "Label Waited: 21s",
-        "Label Waiting for room: Physics tuning",
-        "Button Physics tuning",
-    ]);
 
     // Nothing is left of it once it ended.
     opened.tells(json!({}));
@@ -498,15 +483,15 @@ fn a_running_reply_tells_what_it_waits_for_and_then_what_it_runs(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn a_chat_named_in_a_card_opens(cx: &mut TestAppContext) {
+fn a_card_leads_to_what_runs_on_this_computer(cx: &mut TestAppContext) {
     let mut opened = opened(json!({}), Vec::new(), cx);
     opened.tells(json!({
-        "works": [{ "conversationId": "art", "weight": "build", "label": "`cargo build`",
-            "since": NOW, "waitedMs": 1000 }],
-        "slots": [{ "conversationId": "physics", "label": "`Tools/Build.ps1`", "since": NOW,
+        "slots": [{ "conversationId": "art", "label": "`Tools/Build.ps1`", "since": NOW,
             "why": "slots" }],
     }));
-    let name = opened.named("/physics");
+    let name = opened.named("/what-runs");
     click(&name, opened.cx);
-    assert_eq!(opened.place(), Place::Chat("physics".into()));
+    assert_eq!(opened.place(), Place::Usage);
+    let page = opened.cx.update(|_, cx| cx.model().frame.read(cx).usage.to_string());
+    assert_eq!(page, "computer");
 }

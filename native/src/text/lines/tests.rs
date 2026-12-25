@@ -59,6 +59,7 @@ pub fn sheet() -> Sheet {
         tight: 1.2,
         tracking: 0.,
         leans: true,
+        flat: false,
         chat: face.clone(),
         code: face,
     }

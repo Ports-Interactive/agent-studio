@@ -123,16 +123,44 @@ pub fn run_need(peaks: &[u64]) -> u64 {
 /// The least a build of a measured kind is asked to have free, however little it took before.
 pub const BUILD_LEAST: u64 = 2 << 30;
 
+/// From how many peaks on a kind's highest is left out of what its builds need (`build_need`).
+pub const OUTLIER_FROM: usize = 5;
+/// How many peaks the same command must have in other repositories to size a build that has none in
+/// its own (`build_need_elsewhere`).
+pub const ELSEWHERE_FROM: usize = 5;
+
 /// What a build whose kind took `peaks` of memory at its most the last times needs free to start
 /// beside others, and is granted (requested 2026-12-06, after an incremental `cargo build` in one
 /// repository was granted the 26 GB an Unreal build of another could have used, and held it back):
 /// the most it took, a quarter more and half a gigabyte, between `BUILD_LEAST` and `GRANT_MOST`.
-/// None before any is known: such a build is admitted and granted as every build was.
+/// Of `OUTLIER_FROM` peaks or more the highest is left out (requested 2026-12-24): one full build
+/// sized the next ten, a `cargo check` that took 4 GB asking for 18, and 87% of the builds refused
+/// for memory would have fit in what was free. Judged on 947 builds, that asks 6.4 GB on average
+/// where the highest asked 8.8, for 3.1 taken, and is too little for 9% of them rather than 6%, by
+/// 1.6 GB in the median either way. None before any is known.
 pub fn build_need(peaks: &[u64]) -> Option<u64> {
-    peaks
-        .iter()
-        .max()
-        .map(|most| (most + most / 4 + (512 << 20)).clamp(BUILD_LEAST, GRANT_MOST))
+    let mut highest = peaks.to_vec();
+    highest.sort_unstable_by(|a, b| b.cmp(a));
+    highest
+        .get(usize::from(peaks.len() >= OUTLIER_FROM))
+        .map(|most| with_spare(*most))
+}
+
+/// What a build needs whose kind was never measured in its repository, such as a new clone's, from
+/// the `peaks` of the same command in others: what nine in ten of them took, with the same spare.
+/// It was granted up to `GRANT_MOST` until 2026-12-24, which held every other build back. None
+/// before `ELSEWHERE_FROM` are known: such a build is admitted and granted as every build was.
+pub fn build_need_elsewhere(peaks: &[u64]) -> Option<u64> {
+    let mut lowest = peaks.to_vec();
+    lowest.sort_unstable();
+    let at = (lowest.len() * 9 / 10).min(lowest.len().saturating_sub(1));
+    let most = lowest.get(at).filter(|_| lowest.len() >= ELSEWHERE_FROM);
+    most.map(|most| with_spare(*most))
+}
+
+/// A build that takes `most` needs a quarter more and half a gigabyte.
+fn with_spare(most: u64) -> u64 {
+    (most + most / 4 + (512 << 20)).clamp(BUILD_LEAST, GRANT_MOST)
 }
 
 /// Whether a build of a measured kind that `need`s that much free may start now, with `running`
@@ -251,7 +279,7 @@ const RUN_SCRIPTS: &[&str] = &["run-game", "run-net", "run-tests", "run-editor"]
 /// anything else, a build script's dry run (`-WhatIf`) included. Of several commands, the
 /// heaviest. Light commands never ask anything.
 pub fn weight(command: &str) -> Option<Weight> {
-    light::parts(command)
+    light::statements(command)
         .iter()
         .filter_map(|part| part_weight(part))
         .max_by_key(|weight| weight.rank())
@@ -276,29 +304,27 @@ enum Core<'a> {
 }
 
 fn core(words: &[String]) -> Option<Core<'_>> {
-    let mut words: Vec<&String> = words.iter().skip_while(|w| light::assignment(w)).collect();
+    let mut words = light::bare(words);
     // `& "Tools/Build.ps1"`, `pwsh -File Tools/Build.ps1`, `cmd /c build.bat`, `sudo make`.
-    while let Some(first) = words.first() {
+    while let Some((first, rest)) = words.split_first() {
         let program = light::program_name(first);
         if !RUNNERS.contains(&program.as_str()) {
             break;
         }
-        words.remove(0);
         // What a shell runs is its first script, else what follows its options.
-        if let Some(at) = words.iter().position(|w| script(w)) {
-            words.drain(..at);
+        if let Some(at) = rest.iter().position(|w| script(w)) {
+            words = &rest[at..];
             break;
         }
-        while words.first().is_some_and(|w| option(w)) {
-            words.remove(0);
-        }
-        if let [line] = words.as_slice() {
+        let options = rest.iter().take_while(|w| option(w)).count();
+        words = light::bare(&rest[options..]);
+        if let [line] = words {
             if line.contains(char::is_whitespace) {
                 return Some(Core::Line(line));
             }
         }
     }
-    (!words.is_empty()).then_some(Core::Words(words))
+    (!words.is_empty()).then(|| Core::Words(words.iter().collect()))
 }
 
 fn part_weight(words: &[String]) -> Option<Weight> {
@@ -332,7 +358,7 @@ const SIGNATURE_VALUES: &[&str] = &["-mode", "-run"];
 /// -nullrhi`, under which the broker keeps the memory runs of that kind took at their most
 /// (`run_need`). None for a command that is not a run.
 pub fn signature(command: &str) -> Option<String> {
-    light::parts(command)
+    light::statements(command)
         .iter()
         .find_map(|part| match core(part)? {
             Core::Line(line) => signature(line),
@@ -420,7 +446,7 @@ pub fn build_signature(command: &str) -> Option<String> {
 /// Adds the kind of each build `command` runs to `kinds`, once each and in order; None when
 /// anything else in it weighs (`build_signature`).
 fn driver_builds(command: &str, kinds: &mut Vec<String>) -> Option<()> {
-    for part in light::parts(command) {
+    for part in light::statements(command) {
         match core(&part) {
             None => {}
             Some(Core::Line(line)) => driver_builds(line, kinds)?,
@@ -693,6 +719,20 @@ mod tests {
             "cd src-tauri && cargo build",
             r#"bash -lc "cargo build --release""#,
             "CARGO_TARGET_DIR=target-qa cargo build",
+            // Where a build stands says nothing of what it takes: of a month's 12,494 builds and
+            // runs, 2,738 stood in one of these and started without asking for a slot.
+            "timeout 1700 cargo build --release -p bv-cli 2>&1 | tail -2",
+            "sudo timeout 60 make",
+            "(cargo test --lib 2>&1 | tail -3)",
+            "for p in core cli; do cargo test -q -p $p; done",
+            "cd src-tauri; if ($?) { cargo test }",
+            "$out = cargo test 2>&1",
+            "out=\"$(cargo build 2>&1)\"; echo \"$out\"",
+            "TARGET=\"$(cygpath -m /tmp)/t\" npx tauri build --debug",
+            "Measure-Command { cargo run --release }",
+            "run() { cargo test -- \"$1\"; }; run a; run b",
+            "find . -name Cargo.toml | xargs -I % cargo build --manifest-path %",
+            "$b = '.\\Tools\\Build.ps1'; & $b -Target Bluevox",
         ] {
             assert!(is_build(command), "{command}");
         }
@@ -709,9 +749,19 @@ mod tests {
             "cmake -S . -B build",
             "Get-Content Build.ps1",
             r"powershell -File .\Tools\Run-Tests.ps1 -Filter Bluevox.Water",
+            // What only names one, or writes of one.
+            "command -v make",
+            "git commit -m 'Run (cargo test) before a push'",
+            r"$f = 'Tools\Build.ps1'; Get-Content $f -Raw",
+            "cat >> notes.md <<'EOF'\ncargo test --release\nEOF",
+            "node - <<'EOF'\nmake('x', { build: true });\nEOF",
         ] {
             assert!(!is_build(command), "{command}");
         }
+        assert_eq!(
+            build_signature("timeout 900 cargo clippy; (time cargo test --release)").as_deref(),
+            Some("cargo clippy, cargo test --release")
+        );
     }
 
     #[test]
@@ -1024,6 +1074,23 @@ mod tests {
         );
         assert_eq!(build_need(&[300 << 20]), Some(BUILD_LEAST));
         assert_eq!(build_need(&[60 << 30]), Some(GRANT_MOST));
+        // One full build among many small ones no longer sizes the next ten.
+        let mut checks = vec![4 << 30, 2 << 30, 14 << 30, 3 << 30];
+        assert_eq!(
+            build_need(&checks),
+            Some((14 << 30) + (7 << 29) + (1 << 29))
+        );
+        checks.push(4 << 30);
+        assert_eq!(build_need(&checks), Some((5 << 30) + (512 << 20)));
+        // A kind new in its repository goes by the same command in others, once they tell enough.
+        assert_eq!(build_need_elsewhere(&[]), None);
+        assert_eq!(build_need_elsewhere(&[4 << 30; 4]), None);
+        let mut elsewhere = vec![2 << 30; 9];
+        elsewhere.extend([4 << 30, 20 << 30]);
+        assert_eq!(
+            build_need_elsewhere(&elsewhere),
+            Some((5 << 30) + (512 << 20))
+        );
         // Alone always; beside others with a slot and what it needs, however recently the last
         // build began.
         assert!(admits_sized(0, Some(1 << 30), 32, 4 << 30));

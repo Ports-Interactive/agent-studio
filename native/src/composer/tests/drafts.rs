@@ -54,16 +54,21 @@ fn each_chat_keeps_its_unsent_draft(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_new_chat_takes_the_keyboard_only_when_it_is_given(cx: &mut TestAppContext) {
+fn a_new_chat_takes_the_keyboard_where_its_user_has_it_so(cx: &mut TestAppContext) {
     let mut stand = open(workspace(vec![]), Place::NewChat, cx);
     stand.click("fast");
     stand.new_chat();
     stand.types("a");
+    assert_eq!(stand.text(), "a");
+    stand.cx.update(|_, cx| crate::look::set("do.plus", json!(false), cx));
+    stand.click("fast");
+    stand.new_chat();
+    stand.types("b");
     assert_eq!(stand.text(), "", "what had it keeps it");
     stand.cx.update(|_, cx| composer::focus(cx));
     settle(stand.cx);
-    stand.types("a");
-    assert_eq!(stand.text(), "a");
+    stand.types("b");
+    assert_eq!(stand.text(), "b");
 }
 
 #[gpui_kit::test]
@@ -291,20 +296,25 @@ fn what_others_put_in_the_composer_joins_what_is_there(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn the_field_grows_with_its_text_up_to_half_the_window(cx: &mut TestAppContext) {
+fn the_text_grows_with_what_is_written_and_then_scrolls(cx: &mut TestAppContext) {
     let mut stand = open(two(), at(ONE), cx);
     let height = |stand: &mut Stand| place("message", stand.cx).unwrap().size.height;
     let rest = height(&mut stand);
     stand.fill("One\nTwo\nThree");
-    assert_eq!(height(&mut stand), rest, "three lines fit at rest");
+    let three = height(&mut stand);
+    assert!(three > rest * 2.);
     stand.fill(&"A line\n".repeat(6));
-    let grown = height(&mut stand);
-    assert!(grown > rest);
+    assert!(height(&mut stand) > three);
     stand.fill(&"A line\n".repeat(80));
     let full = height(&mut stand);
-    assert!(full > grown && full < px(350.), "{full}");
-    let whole = place("composer", stand.cx).unwrap();
-    assert!(whole.size.height <= px(352.), "{whole:?}");
+    assert!(full > three && full <= px(220.), "{full}");
     stand.fill("");
     assert_eq!(height(&mut stand), rest);
+    // A new chat has room for more, and so does every one in the tall shape.
+    stand.new_chat();
+    assert!(height(&mut stand) >= three);
+    stand.chat(ONE);
+    stand.cx.update(|_, cx| crate::look::set("composer", json!("tall"), cx));
+    settle(stand.cx);
+    assert_eq!(height(&mut stand), three);
 }

@@ -20,6 +20,7 @@ mod figures;
 mod growing;
 mod kept;
 mod limits;
+mod line;
 mod meter;
 mod meter_bar;
 mod pace;
@@ -49,6 +50,8 @@ pub fn is_reported(cx: &mut App) -> bool {
 pub use bars::{Columns, columns};
 pub use estimate::records;
 pub use page::{at, limit_cards, purses, read_all, stands, while_shown, wide_in};
+pub use limits::Slot;
+pub use line::{Share, context_of, limits_of};
 pub use panel::{details, panel};
 pub use reply::{LimitShare, Spend, Total, spend};
 

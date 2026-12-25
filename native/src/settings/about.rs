@@ -53,10 +53,12 @@ impl About {
         let day = day.map(|at| format::time(at, Look::Date)).unwrap_or_default();
         let current = version == VERSION;
         let says = if current { "Current".to_owned() } else { day.clone() };
+        let named = if current { format!("{version}, Current, {day}") } else { format!("{version}, {day}") };
         let (own, toggled) = (cx.weak_entity(), version.clone());
         let heading = el("button.file-sum")
             .key(SharedString::from(format!("release/{version}")))
             .expanded(open)
+            .says(named)
             .title(day)
             .child(icon("chevron-right", 13.).class("turn").class_if(open, "down"))
             .child(el("span").child(version))

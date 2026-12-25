@@ -39,7 +39,9 @@ mod top;
 mod watch;
 mod wire;
 
-pub use actions::{can_archive, dismiss, end_snooze, go_on, open, pin, pinned, snoozed, stay};
+pub use actions::{
+    bring_back, can_archive, dismiss, end_snooze, go_on, open, pin, pinned, snoozed, stay,
+};
 pub use deletion::{ask_to_delete, delete_chats};
 pub use lights::{
     Light, State as LightState, next_that_needs, of as light_of, of_flow as flow_light_of, step,
@@ -71,6 +73,13 @@ use std::{cell::RefCell, rc::Rc};
 pub use top::{brand, list_of, lit};
 
 actions!(sidebar, [NewConversation]);
+
+/// The icons models chose for folders.
+pub fn folder_icons(cx: &mut App) -> crate::model::folder_icons::FolderIcons {
+    let board = lists(cx).update(cx, |lists, cx| lists.board(cx));
+    let board = board.borrow();
+    board.icons.clone()
+}
 
 /// Moves the open chat `id` to History, as its toolbar's button does, and answers whether it moved
 /// (`actions::archive`). The button leaves with the chat, so the keyboard goes on in the composer of

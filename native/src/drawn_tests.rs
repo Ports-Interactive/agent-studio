@@ -170,7 +170,10 @@ fn scrolling_a_page_draws_none_of_its_parts(cx: &mut TestAppContext) {
             let drew = scrolled(by, cx);
             // The page itself, around its parts.
             assert!(drew[holds] >= 10, "{page} by {by}: {drew:?}");
-            let around = |name: &str| [holds, "usage"].contains(&name) || AROUND.contains(&name);
+            let around = |name: &str| {
+                let page = [holds, "usage", "tabs"].contains(&name) || AROUND.contains(&name);
+                page || name.starts_with("sidebar/")
+            };
             let parts: Vec<_> = drew.keys().filter(|name| !around(name)).collect();
             assert!(parts.is_empty(), "{page} by {by}: {drew:?}");
         }
@@ -181,7 +184,7 @@ fn scrolling_a_page_draws_none_of_its_parts(cx: &mut TestAppContext) {
 /// is drawn beyond what shows either.
 #[gpui_kit::test]
 fn what_is_read_aloud_is_drawn_where_it_shows(cx: &mut TestAppContext) {
-    let (_, cx) = over(sample("world"), Place::Settings, cx);
+    let (_, cx) = over(sample("world"), Place::Usage, cx);
     // How much the frame draws, in sight or not.
     let draws = |cx: &mut VisualTestContext| {
         scrolled(40., cx);

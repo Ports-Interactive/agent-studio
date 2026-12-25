@@ -49,6 +49,8 @@ native/pictures/mock/all-looks.sh                        # every look that was d
   look goes by is a class of the parent.
 - What an entity of its own draws takes its look from where it stands: a kept view has to be drawn again
   as that changes (`kit::kept`, `kit::kept_but_for`, `kit::sliding`, which see to it).
+- Text is told to assistive technology wherever it stands, unless what it is in is called by it: a button, a
+  heading, a cell. What has a `title` or `says` is told of by that.
 - Text that is chosen, markdown and code are the app's own (`src/text`), set with the look's letters.
 
 ## How a part of the window is written
@@ -80,6 +82,9 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
   needs a `.key` if it answers anything.
 - `kit::icon(name, size)` has the page's 182 icons in lines and in pixels, and falls back to
   `native/assets/icons`. `kit::print(&ModelMark, size, account color)`. `kit::css(color)` writes a color.
+- `kit::slides(name, id, width, of, Self::part, window, cx)` is a part of a page that scrolls, moved as it was
+  drawn and drawn again only as what it reads or `of` changes; `slides_but_for` where the page that scrolls and
+  the part are one entity. It is made as it is laid out, so a rule of `@container` reaches it.
 - `kit::scrolled(id, el, window, cx)` scrolls an element whose sheet says `overflow: auto`;
   `scrolled_by` with a handle of one's own; `sideways`.
 - `kit::field(&InputState, label)`, `kit::area(&TextareaState, label, rows)`, and `typed`/`typed_area` for a
@@ -108,8 +113,8 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
 
 `shell.rs` lays the window out, `frame/` holds what stands where, `Nav` (`model/nav.rs`) which place shows.
 
-- `Place`: `NewChat`, `Chat(id)`, `Now`, `Usage`, `Settings`, `Workflow(id)`, `Screen`; `Connections` until
-  Settings has its accounts. `nav.go(place)` shows one in the tab that is looked into in passing,
+- `Place`: `NewChat`, `Chat(id)`, `Now`, `Usage`, `Settings`, `Workflow(id)`, `Screen`. The accounts and
+  computers are a page of Settings (`frame::go_setting("accounts", cx)`). `nav.go(place)` shows one in the tab that is looked into in passing,
   `nav.go_as(place, How { apart, keep }, cx)` in one of its own, `nav.keep(cx)` has the tab stay once
   something was done there, `nav.becomes(place, cx)` turns a new chat's tab into the chat's.
 - `frame::go(place, apart, cx)`, `frame::go_usage("costs", cx)`, `frame::go_setting("agents", cx)`,
@@ -130,6 +135,8 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
 | Rule | Why |
 |---|---|
 | `.tt-tab` has `max-width: 212px` | The layout library takes what is in a box for its largest size, where a browser takes its `flex-basis` |
+| `.news > li`, `.d-list > li` have a `::before` of their own (`window.css`) | A browser draws the points of a list by itself |
+| `.mx-row` has as many columns as there are computers (`--n`, `window.css`) | The page has its three |
 
 ## Decisions
 
@@ -180,7 +187,7 @@ area under [State](#state). Nothing is pushed.
 | Chat | `chat.js` (Chat, its cards), `history.js`, `side.js` (Head) | `chat/`, `work/`, `questions/`, `text/` |
 | Message box and new chat | `chat.js` (Composer, engine, limits, Start), `dialogs.js` | `composer/`, `worktrees/`, `comparisons/`, `chat/welcome.rs`, `chat/folders/` |
 | Side panel | `panel.js` | `panels/`, `viewers/`, `context/`, `usage/time/`, `usage/panel/` |
-| Usage, Settings, Now | `pages.js`, `dialogs.js` (accounts, computers) | `usage/cost/`, `resources/`, `reservations/window`, `settings/`, `connections/`, `administration/`, `now/` |
+| Usage, Settings, Now | `pages.js`, `dialogs.js` (accounts, computers) | `now/`, `usage/page/`, `usage/cost/`, `resources/`, `reservations/page.rs`, `settings/`, `connections/`, `administration/`, `history/import_dialog/` |
 | Customize | `studio.js`, `look.js` | `customize/`, `look/` |
 | Workflows and screens | `flows.js`, `steps.js`, `screens.js`, `made.js` | `workflows/`, `screens/`, `native/web/` |
 
@@ -195,7 +202,7 @@ area under [State](#state). Nothing is pushed.
 | Chat | to do |
 | Message box and new chat | to do |
 | Side panel | to do |
-| Usage, Settings, Now | to do |
+| Usage, Settings, Now, the dialogs of accounts and computers | done, with their tests |
 | Customize | to do |
 | Workflows and screens | to do |
 

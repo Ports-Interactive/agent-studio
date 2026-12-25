@@ -41,6 +41,7 @@ pub async fn run(
     }
     if is_asked("chat") {
         a_chat_scrolls(say, scale, cx).await?;
+        crate::carried::a_visual_is_carried_along(say, scale, cx).await?;
     }
     if is_asked("files") {
         crate::files::files_work(say, scale, cx).await?;

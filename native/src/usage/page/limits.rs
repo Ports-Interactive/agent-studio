@@ -194,8 +194,12 @@ pub(super) const AGENTS: [Provider; 3] = [Provider::Claude, Provider::Codex, Pro
 /// Every account as one small bar, by agent: how high the limit stands that would stop it first.
 pub fn purses(cx: &mut App) -> Option<El> {
     let rows = rows(None, cx);
+    let mut all = String::from("Limits of every account");
     let groups = AGENTS.into_iter().filter_map(|agent| {
         let own = rows.iter().filter(|row| row.provider == agent);
+        if rows.iter().any(|row| row.provider == agent) {
+            all.push_str(&format!(", {}", agent.name()));
+        }
         let bars: Vec<El> = own
             .map(|row| {
                 let first = row.tightest();
@@ -206,6 +210,7 @@ pub fn purses(cx: &mut App) -> Option<El> {
                     }
                     _ => row.name.to_string(),
                 };
+                all.push_str(&format!(", {says}"));
                 let shown = first.map_or(Tone::Plain, |limit| tone(&limit.pace));
                 el("i")
                     .attr("data-tone", shown.word())
@@ -222,6 +227,7 @@ pub fn purses(cx: &mut App) -> Option<El> {
         el("button.purses")
             .key("purses")
             .title("Limits of every account")
+            .says(all)
             .children(groups)
             .press(|_, _, cx| crate::frame::go_usage("limits", cx))
     })

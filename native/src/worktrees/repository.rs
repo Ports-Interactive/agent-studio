@@ -66,17 +66,6 @@ impl Repository {
         let chosen = chosen.and_then(|name| self.find(name));
         chosen.map(|branch| &branch.name).or(self.current.as_ref())
     }
-
-    /// What tells a branch from the others beside its name.
-    pub fn note(&self, branch: &Branch) -> Option<SharedString> {
-        if self.current.as_ref() == Some(&branch.name) {
-            return Some("Current".into());
-        }
-        if branch.worktree.is_some() {
-            return Some("Worktree".into());
-        }
-        branch.remote.clone()
-    }
 }
 
 /// What becomes of a folder's uncommitted changes before it is put on another branch.
@@ -337,14 +326,6 @@ mod tests {
         assert_eq!(
             names(None, None),
             ["newest", "main", "elsewhere", "feature"]
-        );
-        let noted = repository(Some("feature"), Some("main"));
-        let notes = noted.listed().into_iter().map(|branch| noted.note(branch));
-        let notes: Vec<Option<SharedString>> = notes.collect();
-        let note = |text: &'static str| Some(SharedString::from(text));
-        assert_eq!(
-            notes,
-            [note("Current"), None, note("origin"), note("Worktree")]
         );
     }
 

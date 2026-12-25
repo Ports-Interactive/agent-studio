@@ -19,6 +19,13 @@ pub struct Press<'a> {
 }
 
 impl Press<'_> {
+    /// How far along the element it is, from 0 at its left to 1, for one the pointer made.
+    pub fn along(&self) -> Option<f32> {
+        let at = (!self.by_keys()).then(|| self.event.position())?;
+        let wide = self.bounds.size.width.as_f32().max(1.);
+        Some(((at.x - self.bounds.left()).as_f32() / wide).clamp(0., 1.))
+    }
+
     /// Whether a key or assistive technology pressed it, rather than the pointer.
     pub fn by_keys(&self) -> bool {
         matches!(self.event, ClickEvent::Keyboard(_))
@@ -64,6 +71,7 @@ pub(crate) fn role_of(role: &str) -> Role {
         "group" => Role::Group,
         "heading" => Role::Heading,
         "img" => Role::Image,
+        "label" => Role::Label,
         "link" => Role::Link,
         "list" => Role::List,
         "listbox" => Role::ListBox,
@@ -76,6 +84,7 @@ pub(crate) fn role_of(role: &str) -> Role {
         "menuitemradio" => Role::MenuItemRadio,
         "meter" => Role::Meter,
         "navigation" => Role::Navigation,
+        "note" => Role::Note,
         "option" => Role::ListBoxOption,
         "paragraph" => Role::Paragraph,
         "progressbar" => Role::ProgressIndicator,

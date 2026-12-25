@@ -290,7 +290,7 @@ fn the_window_tells_who_holds_the_computer_and_what_waits(cx: &mut TestAppContex
         "Label Reserved for 5.0s",
         "Button Open chat",
         "Label Benchmark again",
-        "Label Other chats' new commands and tool calls wait. It measures once the work below ends.",
+        "Label Other chats' new heavy work waits. It measures once the work below ends.",
         "Heading Its measurement waits for",
         "ListItem Level art npm test 5s",
         "Button Open Level art",

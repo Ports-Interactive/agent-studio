@@ -22,6 +22,8 @@ pub fn field(state: &Entity<InputState>, label: impl Into<SharedString>) -> El {
         .key(("field", state.entity_id()))
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             focuses.focus_handle(cx).focus(window, cx);
+            // The box around it has the keyboard only through its text.
+            window.prevent_default();
         })
         .child(typed(state, label))
 }
@@ -33,6 +35,8 @@ pub fn area(state: &Entity<TextareaState>, label: impl Into<SharedString>, rows:
         .key(("area", state.entity_id()))
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             focuses.focus_handle(cx).focus(window, cx);
+            // The box around it has the keyboard only through its text.
+            window.prevent_default();
         })
         .child(typed_area(state, label).rows(rows))
 }

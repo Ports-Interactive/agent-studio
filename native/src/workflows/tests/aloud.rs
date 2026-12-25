@@ -6,9 +6,9 @@ use crate::testing::{dead, silent_from};
 #[track_caller]
 fn all_is_told(when: &str, shown: &mut Shown) {
     let page = shown.place("workflow-page").expect("a workflow shows").left();
-    // A day's first letter and a model's mark are told by their names.
+    // A day's first letter and a model's mark are told by their names, and the room for an answer by its own.
     let mut silent = silent_from(page, shown.cx);
-    silent.retain(|text| text.trim().chars().count() > 1);
+    silent.retain(|text| text.trim().chars().count() > 1 && text != "Or in your own words");
     assert_eq!(silent, Vec::<String>::new(), "{when}");
     let dead = dead(shown.cx);
     assert_eq!(dead, Vec::<String>::new(), "{when}");

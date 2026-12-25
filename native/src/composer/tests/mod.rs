@@ -1,7 +1,10 @@
 //! What one does with the composer, over an app a test plays: writing in it and leaving what is
 //! written, its lists, sending, steering and stopping, images and templates. Ported from 1.x's
 //! browser tests.
+mod acts;
+mod asked;
 mod drafts;
+mod engine;
 mod images;
 mod lists;
 mod sending;
@@ -243,11 +246,13 @@ fn draws(
     let (_, cx) = stage(cx, move |window, cx| {
         let over = cx.model().nav.read(cx).over();
         let over: Vec<_> = over.map(|(_, view)| view.clone()).collect();
-        div()
-            .size_full()
-            .child(draw(window, cx))
-            .children(over)
-            .into_any_element()
+        let whole = crate::kit::page(cx).put(draw(window, cx));
+        over.into_iter().fold(whole, |whole, over| whole.put(over)).into_any_element()
+    });
+    cx.update(|_, cx| {
+        // Every tool there is, as a reader who wants them all has them.
+        let tools = ["plus", "mode", "fast", "attach", "templates", "compare", "branch"];
+        crate::look::set("tools", json!(tools), cx);
     });
     settle(cx);
     cx

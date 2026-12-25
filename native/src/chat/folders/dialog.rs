@@ -1,12 +1,10 @@
 //! The dialog itself: the way to the folder shown, what it holds, and the keyboard over both.
 mod drawn;
-mod entries;
-mod plain;
 
 use super::{Entry, FolderAsk, Listing, NAME, Place, paths};
 use crate::model::{HasModel, Location, settings::Environment};
 use gpui_kit::{
-    App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyDownEvent,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, KeyDownEvent,
     ListAlignment, ListState, SharedString, Task, Window, base::input::InputState, px,
 };
 use serde_json::json;
@@ -16,8 +14,6 @@ use std::collections::HashMap;
 const HIDDEN: &str = "studio-folder-browser-hidden";
 /// How much more of a long list than shows is laid out.
 const OVERDRAW: f32 = 200.;
-/// How much shows of what the dialog held while another folder opens.
-const DIMMED: f32 = 0.55;
 
 /// A row of the list.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,16 +42,11 @@ pub struct FolderDialog {
     saving: Option<Task<()>>,
     error: Option<SharedString>,
     hidden: bool,
-    /// The path is typed instead of shown.
-    editing: bool,
-    typed: Entity<InputState>,
     filter: Entity<InputState>,
     query: String,
     lines: Vec<Line>,
     rows: ListState,
     list: FocusHandle,
-    /// What a row has that the keyboard is not at.
-    elsewhere: FocusHandle,
     /// The line the keyboard is at.
     at: usize,
 }
@@ -73,17 +64,9 @@ impl FolderDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let field = |placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>| {
-            let state = cx.new(|cx| {
-                let mut state = InputState::new(window, cx);
-                state.set_placeholder(placeholder, window, cx);
-                state
-            });
-            cx.observe(&state, |this, _, cx| this.typed_on(cx)).detach();
-            state
-        };
-        let typed = field("Enter an absolute path", window, cx);
-        let filter = field("Filter or paste a path", window, cx);
+        let says = "Filter, or paste a path";
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder(says));
+        cx.observe(&filter, |this, _, cx| this.typed_on(cx)).detach();
         let from = ask.from.as_ref();
         let of = |place: &Environment| {
             from.filter(|from| {
@@ -109,14 +92,11 @@ impl FolderDialog {
             saving: None,
             error: None,
             hidden,
-            editing: false,
-            typed,
             filter,
             query: String::new(),
             lines: Vec::new(),
             rows: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
             list: cx.focus_handle(),
-            elsewhere: cx.focus_handle(),
             at: 0,
         };
         if !this.environment.is_empty() {
@@ -188,7 +168,6 @@ impl FolderDialog {
                     self.places.insert(self.environment.clone(), places);
                 }
                 self.listing = Some(listing);
-                self.editing = false;
                 self.query.clear();
                 self.filter
                     .update(cx, |filter, cx| filter.set_value("", window, cx));
@@ -198,9 +177,6 @@ impl FolderDialog {
             Err(error) => {
                 self.listing = None;
                 self.error = Some(error.into());
-                if self.editing {
-                    self.typed.focus_handle(cx).focus(window, cx);
-                }
             }
         }
         self.relist();
@@ -236,11 +212,11 @@ impl FolderDialog {
                 if folders.is_empty() {
                     lines.extend(match () {
                         () if !self.query.is_empty() && jump.is_none() => {
-                            says(format!("No folders match “{}”.", self.query.trim()))
+                            says("Nothing by that name.".into())
                         }
-                        () if entries.is_empty() => says("No subfolders.".into()),
+                        () if entries.is_empty() => says("No folders inside.".into()),
                         () if jump.is_none() => {
-                            says(format!("All {} subfolders are hidden.", entries.len()))
+                            says("All of its folders are hidden.".into())
                         }
                         () => None,
                     });
@@ -249,7 +225,7 @@ impl FolderDialog {
             }
             None if self.loading.is_some() => lines.push(Line::Loads),
             None if self.error.is_none() => {
-                lines.extend(says("Choose a place or enter a path.".into()));
+                lines.extend(says("Choose a place, or paste a path.".into()));
             }
             None => {}
         }
@@ -283,7 +259,6 @@ impl FolderDialog {
         }
         self.environment = id;
         self.listing = None;
-        self.editing = false;
         self.query.clear();
         self.filter
             .update(cx, |filter, cx| filter.set_value("", window, cx));
@@ -299,30 +274,21 @@ impl FolderDialog {
         cx.notify();
     }
 
+    /// Puts the path of the folder that is open into the field, to be changed.
     fn edit_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy() {
             return;
         }
-        self.editing = true;
         let path = self.path.clone();
-        self.typed.update(cx, |typed, cx| {
-            typed.set_value(path, window, cx);
-            typed.select_all(window, cx);
+        self.filter.update(cx, |filter, cx| {
+            filter.set_value(path, window, cx);
+            filter.select_all(window, cx);
         });
-        self.typed.focus_handle(cx).focus(window, cx);
+        self.filter.focus_handle(cx).focus(window, cx);
         cx.notify();
     }
 
-    fn submit_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let typed = self.typed.read(cx).value().to_string();
-        let home = self.home().map(|home| home.as_ref());
-        let path = paths::expand_home(&typed, home);
-        if !path.is_empty() {
-            self.load(path.into(), window, cx);
-        }
-    }
-
-    fn accept(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn accept(&mut self, cx: &mut Context<Self>) {
         let (Some(path), Some(place)) = (self.usable().cloned(), self.environment()) else {
             return;
         };
@@ -383,22 +349,13 @@ impl FolderDialog {
                     self.list.focus(window, cx);
                 }
             }
+            "backspace" if self.query.is_empty() => match self.parent() {
+                Some(parent) => self.load(parent, window, cx),
+                None => return,
+            },
             "escape" if !self.query.is_empty() => {
                 self.filter
                     .update(cx, |filter, cx| filter.set_value("", window, cx));
-            }
-            _ => return,
-        }
-        cx.stop_propagation();
-        cx.notify();
-    }
-
-    fn path_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "enter" if !self.busy() => self.submit_path(window, cx),
-            "escape" if self.listing.is_some() => {
-                self.editing = false;
-                self.filter.focus_handle(cx).focus(window, cx);
             }
             _ => return,
         }

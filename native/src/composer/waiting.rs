@@ -76,6 +76,78 @@ impl Composer {
         }
     }
 
+    /// Whether the running reply can take the queued message `item` as it runs.
+    pub(super) fn can_steer(&self, item: &QueuedMessage) -> bool {
+        let running = self.standing.as_ref().and_then(|it| it.running.as_ref());
+        let Some(running) = running.filter(|running| running.steers()) else {
+            return false;
+        };
+        let plain = item.images.is_empty() && item.mentions.is_empty();
+        item.held != Some(true)
+            && item.skills.is_empty()
+            && !self.is_steering()
+            && !item.text.trim_start().starts_with('/')
+            && (plain || running.carries())
+    }
+
+    /// Has the queued message `item` go to the running reply rather than after it. One that reply does
+    /// not take comes back into the box.
+    pub(super) fn steer_queued(
+        &mut self,
+        item: QueuedMessage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.steering_queued = Some(item.id.clone());
+        self.take_back(vec![item], window, cx);
+    }
+
+    /// Sends the message `back`, which left its queue, to the running reply of `chat`. Answers whether
+    /// there is one that takes it.
+    fn steer_returned(
+        &mut self,
+        chat: &SharedString,
+        back: &Returning,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let standing = self.standing.as_ref().filter(|it| it.chat.as_ref() == Some(chat));
+        let running = standing.and_then(|it| it.running.clone());
+        let Some(running) = running.filter(|running| running.steers()) else {
+            return false;
+        };
+        let post = Post {
+            text: back.text.clone(),
+            images: back.images.clone(),
+            mentions: back.mentions.clone(),
+            ..Post::default()
+        };
+        let answer = self.steers.send(&running, &post, cx);
+        self.watch_stop(cx);
+        let (chat, back) = (chat.clone(), back.clone());
+        cx.spawn_in(window, async move |composer, cx| {
+            let answer = answer.await;
+            let _ = composer.update_in(cx, |composer, _, cx| {
+                composer.steers.answered(&running.run.unwrap_or_default(), answer.is_ok());
+                if let Err(error) = answer {
+                    // What the reply did not take is written on.
+                    let key = Key::chat(&chat);
+                    let content = composer.drafts.read(cx).content(&key);
+                    let content = returned::ahead(&chat, content, back, cx);
+                    let drafts = composer.drafts.clone();
+                    drafts.update(cx, |drafts, cx| drafts.replace(&key, content, cx));
+                    if composer.standing.as_ref().is_some_and(|it| it.key == key) {
+                        composer.trouble = Some(error.into());
+                    }
+                }
+                composer.watch_stop(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        true
+    }
+
     /// Takes queued messages back into their chat's composer, ahead of its draft. Each is held
     /// first, so that no computer sends it meanwhile; one sent before its hold arrived stays sent.
     pub(super) fn take_back(
@@ -156,6 +228,16 @@ impl Composer {
             return;
         }
         let ids: Vec<SharedString> = back.iter().map(|(id, _)| id.clone()).collect();
+        let steers = self.steering_queued.take().filter(|id| ids == [id.clone()]);
+        if steers.is_some() && unread == 0 && self.steer_returned(chat, &back[0].1, window, cx) {
+            model.workspace.update(cx, |workspace, cx| {
+                workspace.change_settings(
+                    |raw| queue::remove(list_of(raw, "queuedMessages"), &ids),
+                    cx,
+                );
+            });
+            return send::sync_now(cx);
+        }
         let several = back.len() > 1;
         // Each goes ahead of what is there, so the oldest goes last and comes first.
         let key = Key::chat(chat);

@@ -3,13 +3,10 @@
 use super::*;
 use crate::{
     model::{HasModel, Mention, Model, Place, Start, staged::Staged},
+    kit,
     testing::{click, focused, keys, place, settle, stage},
-    ui::Button,
 };
-use gpui_kit::{
-    AnyView, Modifiers, ParentElement, TestAppContext, VisualTestContext, div, point,
-    prelude::FluentBuilder, px,
-};
+use gpui_kit::{AnyView, IntoElement as _, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 use std::{cell::RefCell, rc::Rc};
 
@@ -89,18 +86,21 @@ fn open(chats: Vec<Value>, cx: &mut TestAppContext) -> Opened<'_> {
         staged
     });
     answers(&staged, json!({}));
-    let (_, cx) = stage(cx, |window, cx| {
+    let (_, cx) = stage(cx, |_, cx| {
         let over: Vec<AnyView> = {
             let over = cx.model().nav.read(cx).over();
             over.map(|(_, view)| view.clone()).collect()
         };
-        div()
-            .pt(px(400.))
-            .children(tool(window, cx))
-            .children(notice(window, cx))
-            .child(Button::new("after", "After"))
-            .when(!over.is_empty(), |this| this.children(over))
-            .into_any_element()
+        let said = preparing(cx).map(|preparing| {
+            let stop = preparing.can_stop.then(|| {
+                kit::soft("Cancel").key("stop-start").press(|_, _, cx| give_up(cx))
+            });
+            kit::el("p").key("start").child(preparing.status).children(stop)
+        });
+        let note = kit::el("div.start-note").children(starts(cx));
+        let whole = kit::page(cx).child(note).children(said);
+        let whole = whole.child(kit::soft("After").key("after").press(|_, _, _| {}));
+        over.into_iter().fold(whole, |whole, over| whole.put(over)).into_any_element()
     });
     Opened { staged, cx }
 }
@@ -171,15 +171,6 @@ impl Opened<'_> {
         click(name, self.cx);
     }
 
-    /// Presses the far end of the row Worktree stands in, below the branches.
-    fn click_worktree(&mut self) {
-        let list = place("branch/popover", self.cx).expect("the branches are open");
-        let at = list.bottom_right() - point(px(30.), px(20.));
-        self.cx.simulate_mouse_move(at, None, Modifiers::default());
-        self.cx.simulate_click(at, Modifiers::default());
-        settle(self.cx);
-    }
-
     fn keys(&mut self, pressed: &str) {
         keys(pressed, self.cx);
     }
@@ -215,13 +206,12 @@ fn a_new_chat_starts_in_a_worktree_made_from_the_branch_chosen(cx: &mut TestAppC
     assert_eq!((&plain.id, &*plain.location.path), (&None, STUDIO));
     assert_eq!(plain.worktree, None);
 
-    // Worktree sits below the branches, and leaves them open.
-    app.click("branch");
-    app.click_worktree();
-    assert!(app.shows("branch/popover"));
+    app.click("start/worktree");
     assert_eq!(app.scratch().worktree, Some(true));
-    app.click("branch/options/develop");
-    assert!(!app.shows("branch/popover"));
+    app.click("start/branch");
+    assert!(app.shows("menu/main") && app.shows("menu/fix-login"));
+    app.click("menu/develop");
+    assert!(!app.shows("menu"));
     assert_eq!(app.scratch().branch.as_deref(), Some("develop"));
     assert!(app.calls("create").is_empty() && app.calls("switch").is_empty());
 
@@ -276,21 +266,22 @@ fn a_folder_is_put_on_another_branch_with_its_changes_stashed_or_not(cx: &mut Te
         &app.staged,
         json!({ "switch": in_the_way, "switch stash": { "result": "done" } }),
     );
-    app.click("branch");
-    app.click("branch/options/develop");
+    app.click("start/branch");
+    app.click("menu/develop");
     let told = app.prepares("Look around");
     assert!(app.shows("switch-branch") && told.borrow().is_none());
     // Giving up starts nothing.
-    app.click("cancel");
+    app.click("switch-branch/close");
     assert!(!app.shows("switch-branch"));
     assert_eq!(answered(&told), Ok(None));
     assert_eq!(app.scratch().branch.as_deref(), Some("develop"));
 
     // Discarding is confirmed once more.
     let told = app.prepares("Look around");
-    app.click("discards");
-    assert!(app.shows("discard") && !app.shows("stash"));
-    app.click("back");
+    app.click("discard");
+    assert!(app.shows("sure") && app.calls("switch").len() == 2);
+    app.keys("escape");
+    assert!(!app.shows("sure") && app.shows("switch-branch"));
     app.click("stash");
     assert!(!app.shows("switch-branch"));
     let start = answered(&told).unwrap().unwrap();
@@ -363,8 +354,8 @@ fn a_start_that_fails_says_why_and_one_given_up_leaves_nothing(cx: &mut TestAppC
     let preparing = app.cx.update(|_, cx| preparing(cx)).unwrap();
     assert_eq!(&*preparing.status, "Making the worktree…");
     assert!(preparing.can_stop);
-    app.click("branch");
-    assert!(!app.shows("branch/popover"), "its branch no longer changes");
+    app.click("start/branch");
+    assert!(!app.shows("menu"), "its branch no longer changes");
     app.click("stop-start");
     assert_eq!(answered(&told), Ok(None));
     assert_eq!(app.cx.update(|_, cx| super::preparing(cx)), None);
@@ -413,28 +404,28 @@ fn only_a_new_chat_in_a_git_repository_has_them(cx: &mut TestAppContext) {
         vec![chat("apart", r"C:\data\fix-1a2b3c", Some("w1"), false)],
         cx,
     );
-    assert!(app.shows("branch"));
+    assert!(app.shows("start/branch"));
     // The folder stopped being one, which coming back to the window shows.
     answers(
         &app.staged,
         json!({ "branches": { "repository": false, "branches": [] } }),
     );
-    app.cx.deactivate_window();
-    app.cx.update(|window, _| window.activate_window());
+    // As the message box does once its user comes back to the window.
+    app.cx.update(|_, cx| look_again(cx));
     settle(app.cx);
-    assert!(!app.shows("branch"));
+    assert!(!app.shows("start/branch"));
     answers(&app.staged, json!({}));
-    app.cx.deactivate_window();
-    app.cx.update(|window, _| window.activate_window());
+    // As the message box does once its user comes back to the window.
+    app.cx.update(|_, cx| look_again(cx));
     settle(app.cx);
-    assert!(app.shows("branch"));
-    // A chat that works in a worktree shows that, and one in no folder nothing.
+    assert!(app.shows("start/branch"));
+    // A chat that began has none, and one in no folder neither.
     app.cx.update(|_, cx| {
         let nav = cx.model().nav.clone();
         nav.update(cx, |nav, cx| nav.go(Place::Chat("apart".into()), cx));
     });
     settle(app.cx);
-    assert!(app.shows("worktree") && !app.shows("branch"));
+    assert!(!app.shows("start/branch"));
     app.cx.update(|_, cx| {
         let next = cx.model().next.clone();
         next.update(cx, |next, cx| {
@@ -448,46 +439,38 @@ fn only_a_new_chat_in_a_git_repository_has_them(cx: &mut TestAppContext) {
         });
     });
     settle(app.cx);
-    assert!(!app.shows("worktree") && !app.shows("branch"));
+    assert!(!app.shows("start/worktree") && !app.shows("start/branch"));
 }
 
 #[gpui_kit::test]
 fn the_keys_go_through_the_branches_into_worktree_and_on(cx: &mut TestAppContext) {
     let mut app = open(vec![], cx);
     app.keys("tab");
-    assert_eq!(focused(app.cx).as_deref(), Some("branch"));
-    app.keys("enter tab");
-    assert_eq!(focused(app.cx).as_deref(), Some("worktree/box"));
-    // Enter leaves it alone, as in a page: only Space sets it.
+    assert_eq!(focused(app.cx).as_deref(), Some("start/branch"));
+    // The field of its menu has the keyboard, and finds what is typed.
     app.keys("enter");
-    assert_eq!(app.scratch().worktree, None);
-    app.keys("space");
-    assert_eq!(app.scratch().worktree, Some(true));
-    assert!(app.shows("branch/popover"));
-    // Back in the field, what is typed finds branches.
-    app.keys("shift-tab");
     app.cx.simulate_input("dev");
     settle(app.cx);
-    assert!(app.shows("branch/options/develop") && !app.shows("branch/options/main"));
-    app.keys("tab escape");
-    assert!(!app.shows("branch/popover"));
-    assert_eq!(focused(app.cx).as_deref(), Some("branch"));
-    // Tab from Worktree goes on past the button.
-    app.keys("down tab tab");
-    assert!(!app.shows("branch/popover"));
+    assert!(app.shows("menu/develop") && !app.shows("menu/main"));
+    app.keys("escape");
+    assert!(!app.shows("menu"));
+    assert_eq!(focused(app.cx).as_deref(), Some("start/branch"));
+    app.keys("tab space");
+    assert_eq!(app.scratch().worktree, Some(true));
+    app.keys("tab");
     assert_eq!(focused(app.cx).as_deref(), Some("after"));
 }
 
 #[gpui_kit::test]
-fn a_press_on_worktree_leaves_the_field_the_keyboard(cx: &mut TestAppContext) {
+fn the_first_branch_found_is_taken_by_enter(cx: &mut TestAppContext) {
     let mut app = open(vec![], cx);
-    app.click("branch");
-    app.click("worktree/box");
+    app.click("start/branch");
     app.cx.simulate_input("sea");
     settle(app.cx);
-    assert!(app.shows("branch/options/feature/search"));
-    assert!(!app.shows("branch/options/main"));
+    assert!(app.shows("menu/feature/search"));
+    assert!(!app.shows("menu/main"));
     app.keys("enter");
+    assert!(!app.shows("menu"));
     assert_eq!(app.scratch().branch.as_deref(), Some("feature/search"));
 }
 

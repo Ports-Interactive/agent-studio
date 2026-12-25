@@ -151,8 +151,12 @@ fn valid_answer(request: &Request, answer: &Answer) -> bool {
     if request.plan_approval.is_some() {
         return answer.answers.len() == 1
             && answer.answers[0].id == "approval"
-            && answer.answers[0].values.len() == 1
-            && matches!(answer.answers[0].values[0].as_str(), "Approve" | "Decline");
+            && match answer.answers[0].values.as_slice() {
+                [value] => matches!(value.as_str(), "Approve" | "Decline"),
+                // Sent back with what should change.
+                [value, words] => value == "Decline" && filled(words),
+                _ => false,
+            };
     }
     answer.answers.len() == request.questions.len()
         && request.questions.iter().all(|q| {

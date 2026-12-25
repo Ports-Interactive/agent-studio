@@ -70,8 +70,8 @@ pub struct ToolActivity {
     /// the call runs: the rest is the call's own time.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub write_ms: Option<u64>,
-    /// Claude Code holds the call back until calls before it in its message end (`queue`): it
-    /// has not begun.
+    /// The call has not begun: Claude Code holds it back until calls before it in its message end,
+    /// or Agent Studio's gate until there is room for its work (`queue`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub waiting: bool,
     /// How much of `elapsed_ms` the call waited so, once it began: past `write_ms`, the rest is
@@ -474,6 +474,29 @@ fn chat_tool(tool: &mut ToolActivity, name: &str, input: &Value) {
         }
     }
 }
+/// What a call that reads where time went does (`time_report`), when `name` is one, by its name
+/// without Claude's server prefix. Its answer is kept as other calls' are.
+fn time_tool(tool: &mut ToolActivity, name: &str, input: &Value) -> bool {
+    if name.strip_prefix("mcp__agent_studio__").unwrap_or(name) != crate::time_report::tool::NAME {
+        return false;
+    }
+    tool.name = if crate::time_report::tool::lists(input) {
+        "List chats with their time"
+    } else {
+        "Read the time report"
+    }
+    .into();
+    tool.operation = Some("timeReport".into());
+    for (key, label) in [("chat", "Chat"), ("find", "Text")] {
+        if let Some(value) = field(input, key) {
+            fact(tool, label, value);
+        }
+    }
+    if let Some(reply) = input["reply"].as_i64() {
+        fact(tool, "Reply", reply.to_string());
+    }
+    true
+}
 /// What a reservation's release says of its measurement (`reservations`): its report's
 /// Measurement line, which says whether it ran beside other heavy work and whose.
 fn measurement(tool: &mut ToolActivity, report: &str) {
@@ -657,6 +680,8 @@ pub struct ToolDecoder {
     /// the records of those Claude Code holds back (`queue`).
     batches: HashMap<Option<String>, queue::Batch>,
     waiting: std::collections::HashSet<String>,
+    /// The records of the calls Agent Studio's gate holds, by the request of the hook each waits in.
+    gated: HashMap<String, String>,
     /// Sub-agents that run: since when, and what each ran before this stretch.
     agent_clocks: HashMap<String, (std::time::Instant, u64)>,
     /// What the agent said it will do after its next rest, and what it had done until then, which
@@ -732,6 +757,7 @@ impl ToolDecoder {
                 if let Some(workflow) = workflow_name(&name) {
                     workflow_tool(&mut tool, workflow, &item["arguments"]);
                 }
+                time_tool(&mut tool, &name, &item["arguments"]);
                 // Agent Studio's own tools show their arguments and results in other panels.
                 if studio_tool(&name) {
                     tool.detail = Some(
@@ -912,10 +938,12 @@ impl ToolDecoder {
         }
         // Only a call that has not begun waits: one that ended, or went on in the background,
         // has begun, whatever its turn seemed.
-        tool.waiting =
-            tool.status == "running" && !tool.background && self.waiting.contains(&tool.id);
+        tool.waiting = tool.status == "running"
+            && !tool.background
+            && (self.waiting.contains(&tool.id) || self.gated.values().any(|id| *id == tool.id));
         if !tool.waiting {
             self.waiting.remove(&tool.id);
+            self.gated.retain(|_, id| *id != tool.id);
         }
         self.time_tool(&mut tool);
         if let Some(index) = self.tools.iter().position(|t| t.id == tool.id) {
@@ -1422,6 +1450,10 @@ impl ToolDecoder {
             workflow_name(name).filter(|_| name.starts_with("mcp__agent_studio__"))
         {
             workflow_tool(&mut tool, workflow, input);
+            self.publish(tool, out);
+            return;
+        }
+        if name.starts_with("mcp__agent_studio__") && time_tool(&mut tool, name, input) {
             self.publish(tool, out);
             return;
         }
@@ -2291,6 +2323,49 @@ mod tests {
         let started = codex.codex_server(&json!({"method":"item/started","params":{"threadId":"root","turnId":"turn","item":{"type":"dynamicToolCall","id":"call","tool":"chat_start","arguments":{"title":"Review of the diff","message":"Read it."},"status":"inProgress"}}}), "root");
         assert_eq!(started[0].name, "Start a chat");
         assert_eq!(started[0].detail(), Some("Review of the diff"));
+    }
+    #[test]
+    fn a_read_of_the_time_report_says_what_it_reads_and_keeps_its_answer() {
+        let mut d = ToolDecoder::default();
+        for (id, input) in [
+            ("own", json!({})),
+            ("one", json!({"chat":"Fix the login","reply":-2})),
+            ("list", json!({"find":""})),
+        ] {
+            d.decode("claude", &json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":id,"name":"mcp__agent_studio__time_report","input":input}]}}));
+        }
+        let names: Vec<&str> = d.tools.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Read the time report",
+                "Read the time report",
+                "List chats with their time"
+            ]
+        );
+        for tool in &d.tools {
+            assert_eq!(tool.operation.as_deref(), Some("timeReport"));
+            assert_eq!(tool.wait(), Some(Wait::Tool));
+        }
+        let facts: Vec<(&str, &str)> = d.tools[1]
+            .facts
+            .iter()
+            .map(|f| (f.label.as_str(), f.value.as_str()))
+            .collect();
+        assert_eq!(facts, [("Chat", "Fix the login"), ("Reply", "-2")]);
+        // The report stays with the call, for its reader to open.
+        d.decode("claude", &json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"own","content":[{"type":"text","text":"# Time report: Fix the login"}]}]}}));
+        assert_eq!(d.tools[0].status, "complete");
+        assert_eq!(d.take_outputs()[0].stdout, "# Time report: Fix the login");
+        // A Codex chat's call reads the same.
+        let mut codex = ToolDecoder::default();
+        let read = codex.codex_server(&json!({"method":"item/started","params":{"threadId":"root","turnId":"turn","item":{"type":"dynamicToolCall","id":"call","tool":"time_report","arguments":{"reply":3},"status":"inProgress"}}}), "root");
+        assert_eq!(read[0].name, "Read the time report");
+        assert_eq!(read[0].operation.as_deref(), Some("timeReport"));
+        assert!(read[0]
+            .facts
+            .iter()
+            .any(|f| f.label == "Reply" && f.value == "3"));
     }
     #[test]
     fn a_wait_for_a_workflow_run_reads_as_one_and_waits_on_its_agents() {

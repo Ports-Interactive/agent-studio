@@ -1,0 +1,69 @@
+{
+ "shown-running": {
+  "app": "shown",
+  "place": "00000000-0000-4000-8000-000000000301",
+  "size": [
+   1200,
+   1520
+  ],
+  "window": [
+   1200,
+   1520
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "messages": ".chat-scroll",
+   "mark": ".message:not(.user) .message-avatar",
+   "heading": ".message:not(.user) .message-heading"
+  },
+  "shots": {
+   "rest": []
+  }
+ },
+ "shown-report": {
+  "app": "shown",
+  "place": "00000000-0000-4000-8000-000000000302",
+  "size": [
+   1200,
+   1420
+  ],
+  "window": [
+   1200,
+   1420
+  ],
+  "whole": true,
+  "samples": true,
+  "measures": {
+   "messages": ".chat-scroll",
+   "00000000-0000-4000-8000-000000003022/work//history": ".message:not(.user) .activity-summary > summary"
+  },
+  "shots": {
+   "rest": [],
+   "history": [
+    [
+     "click",
+     "00000000-0000-4000-8000-000000003022/work//history"
+    ],
+    [
+     "away"
+    ]
+   ]
+  },
+  "differs": [
+   {
+    "why": "Edge leaves a dot here and there in a picture it draws smaller as the history opens",
+    "shots": [
+     "history"
+    ],
+    "at": [
+     349,
+     316,
+     513,
+     320
+    ],
+    "bits": true
+   }
+  ]
+ }
+}

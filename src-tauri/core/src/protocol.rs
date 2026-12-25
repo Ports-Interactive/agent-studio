@@ -708,6 +708,27 @@ impl Decoder {
             })
             .collect()
     }
+    /// Agent Studio's own gate holds the call its hook `request` asks about
+    /// (`reservations::tools`): it waits to begin.
+    pub fn gate_holds(&mut self, request: &Value) -> Vec<RunEvent> {
+        self.tools
+            .gate_holds(request)
+            .into_iter()
+            .map(|tool| RunEvent::Tool {
+                tool: Box::new(tool),
+            })
+            .collect()
+    }
+    /// The gate answers a hook: a call it held begins, or its result says why it did not.
+    pub fn gate_answers(&mut self, answer: &Value) -> Vec<RunEvent> {
+        self.tools
+            .gate_answers(answer)
+            .into_iter()
+            .map(|tool| RunEvent::Tool {
+                tool: Box::new(tool),
+            })
+            .collect()
+    }
     pub fn decode(&mut self, provider: &str, line: &str) -> Vec<RunEvent> {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             return vec![];

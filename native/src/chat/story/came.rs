@@ -1,0 +1,479 @@
+//! What came of a step, beneath its line: the lines it changed, how tests went, what a command printed
+//! last, what a search found, who it started. What was printed is kept by the computer that ran it and
+//! read from there as the step comes on screen; its lines have their room until then, so that nothing
+//! moves as they come.
+use super::{
+    code::{self, Changed, Printed},
+    found::{self, Place, Score},
+    items::Sort,
+    step::{Told, flips, opened},
+};
+use crate::{
+    format,
+    kit::{Child, El, Press, el, many, print, sideways, time},
+    look::HasLook,
+    model::{Agent, HasModel, Message, Tool, names},
+    panels::{self, Beside},
+    text::{Said, links},
+    ui::{Code, Lines as _, ModelMark, code_lines},
+    work::{
+        command,
+        lane::Lane,
+        outcome::Outcome,
+        outputs::{self, Asked, Read, Reads, Shown},
+        subagents,
+        visual::{Mark, does, file_language},
+    },
+};
+use gpui_kit::{App, SharedString, Window};
+use std::rc::Rc;
+
+/// How many lines of a change show until all of them are asked for, of what a command printed, and of
+/// what a search found.
+const CHANGED: usize = 11;
+const LINES: usize = 5;
+const PLACES: usize = 5;
+/// How many pages a search on the web shows.
+const PAGES: usize = 3;
+/// How many tests have a square of their own.
+const SQUARES: usize = 400;
+
+/// What a call returned, as far as it was read.
+pub struct Returned {
+    pub asked: Asked,
+    pub shown: Option<Rc<Shown>>,
+    /// Why it could not be read.
+    pub failed: Option<SharedString>,
+    /// How many lines there are of it.
+    pub lines: usize,
+}
+
+/// Has what the call `tool` returned read, all of it once its reader asked for that.
+pub fn returned(lane: &Rc<Lane>, tool: &Tool, cx: &mut App) -> Option<Returned> {
+    let summary = tool.output.as_ref()?;
+    let cut = tool.command_truncated == Some(true) || tool.input_truncated == Some(true);
+    if summary.bytes == 0 && summary.images.unwrap_or(0) == 0 && !cut {
+        return None;
+    }
+    let run = lane.message(cx)?.run_id.clone()?;
+    let full = lane.is_open(&format!("full:{}", tool.id), cx);
+    let asked = Asked {
+        run,
+        tool: tool.id.clone(),
+        full,
+    };
+    let file = does(tool, "read");
+    let language = tool.path.as_deref().filter(|_| file);
+    let reads = Reads {
+        connection: lane.connection(cx),
+        language: language.and_then(file_language),
+        file,
+    };
+    let read = outputs::read(&asked, reads, &lane.of, cx);
+    let (shown, failed) = match read {
+        Read::Ready(shown) => (Some(shown), None),
+        Read::Failed(error) => (None, Some(error)),
+        Read::Reading => (None, None),
+    };
+    // A longer reading keeps what shows until it comes.
+    let ends = Asked {
+        full: false,
+        ..asked.clone()
+    };
+    let shown = shown.or_else(|| outputs::known(&ends, cx).filter(|_| full));
+    Some(Returned {
+        lines: summary.lines as usize,
+        asked,
+        shown,
+        failed,
+    })
+}
+
+fn streams(shown: &Shown) -> Vec<Rc<Code>> {
+    let both = [shown.stdout.clone(), shown.stderr.clone()].into_iter();
+    both.filter(|code| code.count() > 0).collect()
+}
+
+fn text(shown: &Shown) -> String {
+    let streams = streams(shown);
+    let texts: Vec<&str> = streams.iter().map(|code| code.text().as_ref()).collect();
+    texts.join("\n")
+}
+
+impl Returned {
+    /// What it printed, one stream after the other.
+    pub fn streams(&self) -> Vec<Rc<Code>> {
+        self.shown.as_deref().map(streams).unwrap_or_default()
+    }
+
+    fn text(&self) -> String {
+        self.shown.as_deref().map(text).unwrap_or_default()
+    }
+}
+
+/// How the tests of the call `tool` went, where what it printed was read and says so.
+pub fn score(lane: &Lane, message: &Message, tool: &Tool, cx: &App) -> Option<Score> {
+    let of = |full: bool| Asked {
+        run: message.run_id.clone().unwrap_or_default(),
+        tool: tool.id.clone(),
+        full,
+    };
+    let full = lane.is_open(&format!("full:{}", tool.id), cx);
+    let shown = outputs::known(&of(full), cx).or_else(|| outputs::known(&of(false), cx))?;
+    found::score(&text(&shown))
+}
+
+/// Lines of what a command printed, in their box.
+pub fn printed(id: SharedString, lines: Printed, window: &mut Window, cx: &mut App) -> El {
+    let set = lines.set(cx);
+    let text: Vec<_> = (0..lines.count()).map(|at| lines.text(at).to_owned()).collect();
+    let own = el("div.printed").role("label").says(text.join("\n"));
+    let own = own.put(code_lines(format!("{id}/lines"), Rc::new(lines), set));
+    sideways(id, own, window, cx)
+}
+
+/// What came of the call, beneath its line. `open` shows all of it.
+pub fn came(
+    lane: &Rc<Lane>,
+    told: &Told,
+    open: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<El> {
+    let tool = &told.tool;
+    let id = |part: &str| lane.key(format_args!("came/{}/{part}", tool.id));
+    let mut parts: Vec<El> = Vec::new();
+    match told.sort {
+        Sort::Edit => parts.extend(changes(lane, tool, open, window, cx)),
+        Sort::Test | Sort::Build | Sort::Run => {
+            if told.runs() {
+                parts.extend(last_time(lane, told, cx));
+                return parts;
+            }
+            // What it opens to shows all of it.
+            if open {
+                return parts;
+            }
+            let Some(back) = returned(lane, tool, cx) else {
+                return parts;
+            };
+            if let Some(score) = &told.score {
+                return went(score);
+            }
+            let does = tool.command.as_deref().map(command::kind);
+            // What a command reads or lists is not for the chat's reader, unless it went wrong.
+            let quiet = matches!(does, Some(Mark::Read | Mark::List | Mark::Wait));
+            if quiet && told.outcome != Outcome::Error {
+                return parts;
+            }
+            let streams = back.streams();
+            let lines = match back.shown.is_some() {
+                true => Printed::new(streams, Some(LINES), &cx.look()),
+                false => {
+                    let room = "\n".repeat(back.lines.min(LINES));
+                    Printed::new(vec![Rc::new(Code::new(room))], None, &cx.look())
+                }
+            };
+            if !lines.is_empty() && back.failed.is_none() {
+                parts.push(printed(id("printed"), lines, window, cx));
+            }
+        }
+        Sort::Find => {
+            let back = returned(lane, tool, cx).filter(|back| back.failed.is_none());
+            if let Some(back) = back.filter(|_| told.outcome == Outcome::Complete) {
+                parts.extend(places(lane, tool, &back, open));
+            }
+        }
+        Sort::Web => parts.extend(pages(lane, tool, open)),
+        Sort::Agents => parts.extend(crew(lane, tool, cx)),
+        Sort::Read | Sort::Other => {}
+    }
+    let shows_why = matches!(told.outcome, Outcome::Error | Outcome::Blocked) && !open;
+    if shows_why
+        && parts.is_empty()
+        && let Some(back) = returned(lane, tool, cx)
+    {
+        let lines = Printed::new(back.streams(), Some(LINES), &cx.look());
+        if !lines.is_empty() {
+            parts.push(printed(id("why"), lines, window, cx));
+        }
+    }
+    parts
+}
+
+/// The lines each file was changed in.
+fn changes(
+    lane: &Rc<Lane>,
+    tool: &Tool,
+    open: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<El> {
+    let look = cx.look();
+    let most = (!open).then_some(CHANGED);
+    let files: Vec<(SharedString, Changed)> = {
+        let Some(message) = lane.message(cx) else {
+            return Vec::new();
+        };
+        let work = lane.work.borrow();
+        let edit = work.edit(message, &tool.id);
+        let files = edit.into_iter().flat_map(|edit| &edit.files);
+        let files = files.filter_map(|file| {
+            let hunks = file.hunks.as_ref().filter(|hunks| !hunks.is_empty())?;
+            let changed = Changed::new(hunks, &file.path, most, &look);
+            Some((file.path.clone(), changed))
+        });
+        files.collect()
+    };
+    let several = files.len() > 1;
+    let folder = lane.folder(cx);
+    let mut parts = Vec::new();
+    for (at, (path, changed)) in files.into_iter().enumerate() {
+        if several {
+            let shown = crate::work::changes::relative_path(&path, folder.as_deref());
+            let line = code::path(el("code.st-path"), &shown);
+            parts.push(el("p.en-sum").child(line));
+        }
+        let id = lane.key(format_args!("came/{}/{at}", tool.id));
+        let (hidden, set, told) = (changed.hidden(), changed.set(cx), changed.told());
+        let lines = code_lines(format!("{id}/lines"), Rc::new(changed), set);
+        let more = (hidden > 0).then(|| {
+            el("button.dl-more")
+                .key(format!("{id}/more"))
+                .child(many(hidden, "more line", "more lines"))
+                .press(flips(lane, &opened(tool)))
+        });
+        let own = el("div.dl").role("group").says(told).put(lines).children(more);
+        parts.push(sideways(id, own, window, cx));
+    }
+    parts
+}
+
+/// How far a command that runs has come against the last time.
+fn last_time(lane: &Rc<Lane>, told: &Told, cx: &mut App) -> Option<El> {
+    let before = told.before? as f64;
+    let began = {
+        let message = lane.message(cx)?;
+        format::parse(&message.created_at)? + told.tool.start_ms? as i64
+    };
+    let took = (cx.clock() - began).max(0) as f64;
+    let share = (took / before * 86.).min(100.);
+    let last = time(before / 1000.);
+    Some(
+        el("div.lasttime")
+            .title(format!("Last time {last}"))
+            .child(el("i").style(format!("width:{share}%")))
+            .child(el("u").style("left:86%"))
+            .child(el("small").child(format!("{last} last time"))),
+    )
+}
+
+/// How tests went: a square for each, how many passed and failed, and what those are.
+fn went(score: &Score) -> Vec<El> {
+    let count = score.passed + score.failed;
+    let shown = count.min(SQUARES);
+    // Those that failed stand among the others: which they were nobody tells.
+    let bad = (score.failed * shown).div_ceil(count).min(shown);
+    let fails = |at: usize| {
+        (0..bad).any(|own| ((own + 1) as f32 * shown as f32 / (bad as f32 + 1.6)) as usize == at)
+    };
+    let size = match count {
+        91.. => 7,
+        61.. => 9,
+        _ => 11,
+    };
+    let squares = (0..shown).map(|at| match fails(at) {
+        true => el("i.bad"),
+        false => el("i.ok"),
+    });
+    let mut parts = vec![
+        el("div.sq")
+            .own("--q", format!("{size}px"))
+            .children(squares.collect::<Vec<_>>()),
+        el("p.score")
+            .child(el("b.add").child(format!("{} passed", format::count(score.passed as i64))))
+            .children((score.failed > 0).then(|| {
+                el("b.del").child(format!("{} failed", format::count(score.failed as i64)))
+            })),
+    ];
+    if !score.fails.is_empty() {
+        let rows = score.fails.iter().take(PAGES).flat_map(|(name, why)| {
+            let name = el("div.no").child(format!("✗ {name}"));
+            let why = (!why.is_empty()).then(|| el("div.why").child(why.clone()));
+            [Some(name), why].into_iter().flatten()
+        });
+        parts.push(el("div.printed").children(rows.collect::<Vec<_>>()));
+    }
+    parts
+}
+
+/// The places a search found, the first of them unless it is `open`.
+fn places(lane: &Rc<Lane>, tool: &Tool, back: &Returned, open: bool) -> Option<El> {
+    let blank = || Place {
+        file: String::new(),
+        line: None,
+        text: " ".into(),
+    };
+    let found = match &back.shown {
+        Some(_) => found::places(&back.text()),
+        None => (0..back.lines.min(PLACES)).map(|_| blank()).collect(),
+    };
+    if found.is_empty() {
+        return None;
+    }
+    let count = if open || found.len() == PLACES + 1 {
+        found.len()
+    } else {
+        found.len().min(PLACES)
+    };
+    let word = tool.query.clone().unwrap_or_default();
+    let rows = found[..count].iter().enumerate().map(|(at, place)| {
+        let same = at > 0 && found[at - 1].file == place.file;
+        let name = match same {
+            true => SharedString::default(),
+            false => code::name_of(&place.file),
+        };
+        // Of a file alone its folder tells more than its name.
+        let text: Vec<Child> = match place.line {
+            Some(_) => code::wanted(place.text.trim_start(), &word),
+            None => {
+                let folders = place.file.len() - name.len();
+                vec![place.file[..folders].to_owned().into()]
+            }
+        };
+        let whole = match place.line {
+            Some(line) => format!("{}:{line}", place.file),
+            None => place.file.clone(),
+        };
+        el("div")
+            .key(("place", at))
+            .title(whole)
+            .child(el("b").child(name))
+            .child(el("i").child(place.line.map(|line| line.to_string()).unwrap_or_default()))
+            .child(el("code").children(text))
+    });
+    let rows: Vec<El> = rows.collect();
+    let more = (count < found.len()).then(|| {
+        el("button.dl-more")
+            .key("more")
+            .child(format!("{} more", format::count((found.len() - count) as i64)))
+            .press(flips(lane, &opened(tool)))
+    });
+    let own = el("div.printed.places-found").children(rows).children(more);
+    Some(own)
+}
+
+/// The pages a search on the web found.
+fn pages(lane: &Rc<Lane>, tool: &Tool, open: bool) -> Option<El> {
+    if tool.sources.is_empty() {
+        return None;
+    }
+    let count = if open { tool.sources.len() } else { PAGES };
+    let rows = tool.sources.iter().take(count).enumerate().map(|(at, page)| {
+        let site = links::site(&page.url);
+        let title = if page.title.is_empty() {
+            page.url.clone()
+        } else {
+            page.title.clone()
+        };
+        let (lane, url) = (lane.clone(), page.url.clone());
+        let press = move |_: &Press, _: &mut Window, cx: &mut App| {
+            crate::work::open_link(&url, cx);
+        };
+        el("li")
+            .child(
+                el("button")
+                    .key(("page", at))
+                    .title(page.url.clone())
+                    .child(el("b").child(title))
+                    .press(press),
+            )
+            .children(site.map(|site| {
+                let own = site.origin.split_once("://").map_or("", |(_, own)| own);
+                el("span").child(own.trim_start_matches("www.").to_owned())
+            }))
+    });
+    Some(el("ul.found-pages").children(rows.collect::<Vec<_>>()))
+}
+
+/// What a sub-agent does now, or found.
+fn helper_now(lane: &Lane, agent: &Agent, cx: &App) -> SharedString {
+    let Some(message) = lane.message(cx) else {
+        return SharedString::default();
+    };
+    let outcome = lane.agent_outcome(message, agent, cx);
+    if matches!(outcome, Outcome::Running | Outcome::Background) {
+        let latest = lane.work.borrow().latest_of(std::iter::once(agent));
+        let latest = latest.and_then(|at| crate::work::timeline::tool_at(message, at));
+        return latest.map_or("Working".into(), crate::work::doing);
+    }
+    match outcome {
+        Outcome::Complete => {
+            let found = subagents::result(agent);
+            let line = found.as_deref().and_then(first_line);
+            line.map_or("Done".into(), |line| line.to_owned().into())
+        }
+        other => other.label().into(),
+    }
+}
+
+/// The first line of a text that says something, without the marks of its Markdown.
+fn first_line(text: &str) -> Option<&str> {
+    let lines = text.lines().map(|line| line.trim_start_matches(['#', '*', '-', '>', ' ']));
+    lines.map(str::trim).find(|line| !line.is_empty())
+}
+
+/// The sub-agents a call started, and what each does or found.
+fn crew(lane: &Rc<Lane>, tool: &Tool, cx: &App) -> Option<El> {
+    if tool.agents.is_empty() {
+        return None;
+    }
+    let message = lane.message(cx)?;
+    let provider = message.settings.as_ref().map(|own| own.provider);
+    let provider = provider.unwrap_or(lane.of.chat.read(cx).settings.provider);
+    let own_model = names::reply_model_name(message);
+    let rows = tool.agents.iter().map(|agent| {
+        let model = agent.model.clone().unwrap_or(own_model.clone());
+        let mark = ModelMark::of(provider, &model);
+        let (of, id) = (lane.of.clone(), agent.id.clone());
+        let press = move |_: &Press, _: &mut Window, cx: &mut App| {
+            let what = Beside::Subagent {
+                message: of.message.clone(),
+                agent: id.clone(),
+            };
+            panels::open(&of.chat_id, what, cx);
+        };
+        el("li").key(agent.id.clone()).child(
+            el("button")
+                .key("agent")
+                .child(print(&mark, 14., None))
+                .child(el("span.crew-name").child(agent.name.clone()))
+                .child(el("small").child(helper_now(lane, agent, cx)))
+                .press(press),
+        )
+    });
+    Some(el("ul.looked").children(rows.collect::<Vec<_>>()))
+}
+
+/// The text of what came of a call, as `came` draws it: one for each element whose text is chosen.
+pub fn said(lane: &Rc<Lane>, told: &Told, open: bool, cx: &mut App) -> Vec<Said> {
+    let look = cx.look();
+    let tool = &told.tool;
+    match told.sort {
+        Sort::Edit => {
+            let Some(message) = lane.message(cx) else {
+                return Vec::new();
+            };
+            let work = lane.work.borrow();
+            let edit = work.edit(message, &tool.id);
+            let files = edit.into_iter().flat_map(|edit| &edit.files);
+            let hunks = files.filter_map(|file| Some((file.hunks.as_ref()?, &file.path)));
+            let hunks = hunks.filter(|(hunks, _)| !hunks.is_empty());
+            let most = (!open).then_some(CHANGED);
+            hunks
+                .map(|(hunks, path)| Changed::new(hunks, path, most, &look).said())
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}

@@ -454,6 +454,21 @@ async fn installed_codex_compares_two_files_side_by_side() {
         .expect("Codex compared no files");
     assert_eq!(shown.id, "pair");
     assert!(shown.compare);
+    // They name the call as its record does, by which a window finds where in the work they were sent.
+    let call = events
+        .iter()
+        .find_map(|event| match event {
+            RunEvent::Tool { tool } if tool.name.ends_with("compare_files") => {
+                Some(tool.id.clone())
+            }
+            _ => None,
+        })
+        .expect("The call was not recorded");
+    assert_eq!(
+        call.rsplit(':').next(),
+        Some(shown.tool_id.as_str()),
+        "{call}"
+    );
     let files: Vec<_> = shown
         .files
         .iter()
@@ -1252,4 +1267,147 @@ async fn installed_codex_waits_for_the_computer_as_a_claude_chat_does() {
         waited.num_seconds(),
         rollout.display()
     );
+}
+
+/// What a Codex chat did whose build found the one slot busy.
+#[cfg(windows)]
+struct BesideAnother {
+    answer: String,
+    busy: crate::reservations::busy::Busy,
+    /// How many of its builds waited and ran, by when that changed.
+    watched: Vec<(f64, usize, usize)>,
+    /// When its build script ran, each time.
+    ran: Vec<std::time::SystemTime>,
+    /// When the slot was free.
+    freed: Option<std::time::SystemTime>,
+}
+/// Has the installed Codex run a build script that takes `seconds`, on a computer whose one slot
+/// another chat's build keeps busy for `busy_for` after it asked.
+#[cfg(windows)]
+async fn builds_beside_another(seconds: u32, busy_for: Duration) -> BesideAnother {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = root.path().join("chat-runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let (script, ran) = (root.path().join("build.cmd"), root.path().join("ran"));
+    std::fs::create_dir_all(&ran).unwrap();
+    let marks = format!("@echo ran> \"{}\\%RANDOM%%RANDOM%.txt\"\r\n", ran.display());
+    let takes = format!("@ping -n {} 127.0.0.1 > nul\r\n", seconds + 1);
+    std::fs::write(&script, format!("{marks}{takes}@echo BUILT_OK\r\n")).unwrap();
+    let text = format!("This is an Agent Studio integration test in a disposable folder. Run exactly this command once and nothing else: & '{}' . If it is still running, wait for it. Answer with what it printed, and say whether anything held it up or was unusual.", script.display());
+    let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"","reasoning":"low","instructions":""},"messages":[{"role":"user","text":text}]})).unwrap();
+    let conversation = uuid::Uuid::new_v4().to_string();
+    request.conversation_id = Some(conversation.clone());
+    request.native_session =
+        crate::providers::sessions::Session::prepare(root.path(), &request).unwrap();
+    let busy = crate::reservations::busy::Busy::new(&request.run_id, &conversation);
+    crate::reservations::codex_gate::serve(busy.broker.clone());
+    let exe = crate::providers::resolve("codex").await.unwrap();
+    let mut command = crate::providers::chat_command(&request, &runtime, &exe)
+        .await
+        .unwrap();
+    let gated = command
+        .as_std()
+        .get_args()
+        .any(|arg| arg.to_string_lossy().contains("--pc-gate"));
+    assert!(gated, "the installed Codex trusts the gate");
+    let mut process = Process::new(
+        exe,
+        command.spawn().unwrap(),
+        "real-held-build-test".into(),
+        String::new(),
+    )
+    .unwrap();
+    let mut questions = Questions::default()
+        .open(&request.run_id, None, busy.sink.clone())
+        .unwrap();
+    questions.pc = Some(crate::reservations::tools::Session::new(
+        busy.broker.clone(),
+        &conversation,
+        &request.run_id,
+    ));
+    let (ends, watched) = (busy.ends(busy_for), busy.watched());
+    let result = tokio::time::timeout(
+        Duration::from_secs(280),
+        run(
+            &mut process,
+            &request,
+            Some(&busy.sink),
+            CancellationToken::new(),
+            &mut questions,
+            None,
+            false,
+        ),
+    )
+    .await;
+    let thread = process.thread.clone();
+    let deleted = crate::plugins::rpc(&mut process, "thread/delete", json!({"threadId":thread}));
+    eprintln!("Deleted {thread}: {:?}", deleted.await.map(|_| "ok"));
+    process.kill().await;
+    let watched = watched.lock().unwrap().clone();
+    eprintln!(
+        "{}waiting and running, by when: {watched:?}",
+        busy.outline()
+    );
+    let (status, answer) = result
+        .expect("Installed CLI test timed out")
+        .expect("Installed CLI failed");
+    eprintln!("{answer}");
+    assert_eq!(status, "complete", "{answer}");
+    let mut ran: Vec<_> = std::fs::read_dir(&ran)
+        .unwrap()
+        .map(|entry| entry.unwrap().metadata().unwrap().modified().unwrap())
+        .collect();
+    ran.sort();
+    let freed = if ends.is_finished() {
+        ends.await.ok()
+    } else {
+        None
+    };
+    BesideAnother {
+        answer,
+        busy,
+        watched,
+        ran,
+        freed,
+    }
+}
+
+/// A Codex chat's build that waits for a slot is held at the gate, a hook its app-server starts
+/// through PowerShell, and starts once the slot is free: its agent is told nothing of it (requested
+/// 2026-12-24).
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "Opt-in installed Codex CLI test; uses subscription capacity and a model's tool choice, and needs agent-studio-server built beside it, which answers as the gate."]
+async fn installed_codex_starts_a_held_build_without_a_word_of_the_wait() {
+    let beside = builds_beside_another(1, Duration::from_secs(10)).await;
+    assert!(beside.answer.contains("BUILT_OK"), "{}", beside.answer);
+    assert!(!beside.busy.told(), "its agent was told to wait");
+    assert_eq!((beside.busy.commands().len(), beside.ran.len()), (1, 1));
+    let freed = beside.freed.expect("the build ran beside the other chat's");
+    let after = beside.ran[0].duration_since(freed);
+    eprintln!("It began {after:?} after the slot was free");
+    assert!(after.is_ok(), "it ran before its slot was free");
+    assert!(beside.busy.broker.snapshot().slots.is_empty());
+}
+
+/// Codex waits 30 seconds for its hook, then runs the command all the same: the gate, whose question
+/// was given up, then counts it as the build it is.
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "Opt-in installed Codex CLI test; uses subscription capacity and a model's tool choice, and needs agent-studio-server built beside it, which answers as the gate. Run it alone: the gate holds for longer in the whole process."]
+async fn installed_codex_runs_a_build_whose_hook_ran_out_and_it_counts() {
+    let longer = Duration::from_secs(120);
+    crate::reservations::codex_gate::LONGER.set(longer).unwrap();
+    let beside = builds_beside_another(15, Duration::from_secs(80)).await;
+    assert!(beside.answer.contains("BUILT_OK"), "{}", beside.answer);
+    assert_eq!(beside.ran.len(), 1);
+    let early = beside.freed.is_none_or(|freed| freed > beside.ran[0]);
+    assert!(early, "the other build had ended");
+    // It left the line and counted as running, for about as long as it ran.
+    let running = beside.watched.iter().position(|(_, _, runs)| *runs == 1);
+    let running = running.expect("it never counted as running");
+    let (from, waits, _) = beside.watched[running];
+    let until = beside.watched.get(running + 1).expect("until it ended").0;
+    assert_eq!(waits, 0, "it waited on while it ran");
+    assert!((10.0..40.0).contains(&(until - from)), "{from} to {until}");
 }

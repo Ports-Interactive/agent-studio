@@ -493,6 +493,15 @@ impl Model {
                 Some(why) => Err(why.to_owned()),
                 None => Ok(answer.clone()),
             };
+            // Some tell another thing for each of what one of their arguments names.
+            if let Some(by) = answer.as_ref().ok().and_then(|own| own["$by"].as_str()) {
+                let (by, all) = (by.to_owned(), answer.unwrap_or_default());
+                staged.answers(name, move |asked| {
+                    let own = asked[&by].as_str().and_then(|of| all.get(of));
+                    own.cloned().ok_or_else(|| "It is not kept.".to_owned())
+                });
+                continue;
+            }
             staged.answers(name, move |_| answer.clone());
         }
         let client = staged.client(cx);

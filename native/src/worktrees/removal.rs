@@ -2,24 +2,16 @@
 //! whose next message makes it again, and the ones deleted chats leave (`releaseWorktree`,
 //! `dropWorktree` and `dropDeleted` in src/routes/+page.svelte).
 use super::{
-    path_in,
     repository::{self, Held},
     starts::{Starts, answers_about},
 };
 use crate::{
     client::Host,
-    look::HasLook,
+    kit::{cancel, dialog, el, go},
     model::{HasModel, Row, settings::Worktree},
-    ui::{
-        Button, Kind, TextStyles, Width, dialog, dialog_actions, dialog_error, dialog_room,
-        dialog_text,
-    },
 };
 use futures::future::BoxFuture;
-use gpui_kit::{
-    App, AppContext as _, Context, FontWeight, IntoElement, ParentElement, Render, Role,
-    SharedString, Styled, Task, TextRun, Window, div, prelude::*, px,
-};
+use gpui_kit::{App, AppContext as _, Context, IntoElement, Render, SharedString, Task, Window};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -204,101 +196,42 @@ impl Removal {
 
 impl Render for Removal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = cx.look();
         let lost = self.held.as_ref().and_then(Held::lost);
-        let said = match (&lost, self.held) {
+        let says = match (&lost, self.held) {
             (Some(lost), _) => {
-                let text = dialog_text(cx).id("lost").role(Role::Alert);
-                let text = text.text_color(look.warning);
-                Some(text.child(format!("{lost} will be lost.")))
+                Some(el("p.error").key("lost").role("alert").child(format!("{lost} will be lost.")))
             }
-            (None, Some(_)) => Some(
-                dialog_text(cx)
-                    .id("again")
-                    .child("The chat's next message makes it again."),
-            ),
-            (None, None) if self.error.is_none() => Some(
-                dialog_text(cx)
-                    .id("checking")
-                    .role(Role::Status)
-                    .child("Checking the worktree…"),
-            ),
+            (None, None) if self.error.is_none() => {
+                Some(el("p.d-note").key("checking").role("status").child("Looks at what it holds…"))
+            }
             _ => None,
         };
-        // The names share one column, as wide as the wider of them.
-        let size = look.text_sm;
-        let wide = |name: &'static str| {
-            let run = TextRun {
-                len: name.len(),
-                font: look.font(400.),
-                color: look.text_muted,
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let shaped = window
-                .text_system()
-                .shape_line(name.into(), size, &[run], None);
-            shaped.width
-        };
-        let names = look.holding(wide("Branch").max(wide("Folder")));
-        let room = dialog_room(Width::Form, window, cx) - names - px(14.);
-        let [branch, path] =
-            [&self.branch, &self.path].map(|value| path_in(value, room, size, window, cx));
-        let fact = |name: &'static str, value: SharedString| {
-            div()
-                .flex()
-                .gap(px(14.))
-                .child(
-                    div()
-                        .flex_none()
-                        .w(names)
-                        .sized(size, &look)
-                        .text_color(look.text_muted)
-                        .child(name),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .font(look.code.font(FontWeight(400.)))
-                        .text_size(size)
-                        .line_height(look.code.line(size, look.scale))
-                        .child(value),
-                )
-        };
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap(px(18.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(fact("Branch", branch))
-                    .child(fact("Folder", path)),
-            )
-            .children(said)
-            .children(self.error.clone().map(|error| dialog_error(error, cx)))
-            .child(
-                dialog_actions(cx)
-                    .child(
-                        Button::new("cancel", "Cancel")
-                            .disabled(self.busy)
-                            .on_click(|_, _, cx| close(cx)),
-                    )
-                    .child(
-                        Button::new("remove", if self.busy { "Removing…" } else { "Remove" })
-                            .kind(Kind::Danger)
-                            .disabled(self.busy || self.held.is_none())
-                            .on_click(cx.listener(|removal, _, _, cx| removal.confirm(cx))),
-                    ),
-            );
-        dialog(DIALOG, "Remove worktree")
+        let text = el("p")
+            .key("again")
+            .title(self.path.clone())
+            .child("The folder of ")
+            .child(el("code").child(self.branch.clone()))
+            .child(" goes. The branch stays, and the next message makes the folder again.");
+        let error = self.error.clone();
+        let error = error.map(|error| el("p.error").key("remove-error").role("alert").child(error));
+        let own = cx.weak_entity();
+        let removes = go(if self.busy { "Removes…" } else { "Remove" })
+            .class("danger")
+            .key("remove")
+            .disabled(self.busy || self.held.is_none())
+            .press(move |_, _, cx| {
+                let _ = own.update(cx, |removal, cx| removal.confirm(cx));
+            });
+        dialog(DIALOG, "Remove the worktree?")
+            .size("small")
             .busy(self.busy)
             .on_close(|_, cx| close(cx))
-            .child(content)
+            .child(text)
+            .children(says)
+            .children(error)
+            .foot(cancel("Cancel", |_, cx| close(cx)).disabled(self.busy))
+            .foot(removes)
+            .draw(window, cx)
     }
 }
 

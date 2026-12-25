@@ -3,7 +3,6 @@
 use super::Side;
 use crate::{
     kit::{Child, El, el, go, ib, rich},
-    look::HasLook,
     model::{
         Elicitation, HasModel, Message, Question, QuestionAnswer, QuestionItem, QuestionOption,
     },
@@ -88,7 +87,6 @@ fn sends(run: &SharedString) -> Send {
 
 /// What the chats of the run's agents wait on, from their running replies.
 fn asking(run: &Run, cx: &App) -> Vec<Asking> {
-    let around = cx.look().text_sm;
     let at_work = run
         .agents
         .iter()
@@ -124,7 +122,6 @@ fn asking(run: &Run, cx: &App) -> Vec<Asking> {
                     connection: connection.or_else(|| own.clone()),
                     running: true,
                     send: None,
-                    around,
                 },
                 questions,
                 forms,
@@ -219,10 +216,10 @@ fn asks(asking: &Asking, window: &mut Window, cx: &mut App) -> El {
     let mut cards: Vec<Child> = Vec::new();
     for asked in &asking.questions {
         let card = questions::ask(&asking.asker, asked, window, cx);
-        cards.extend(card.map(Child::Any));
+        cards.push(card.into());
     }
     for form in &asking.forms {
-        cards.push(Child::Any(questions::elicit(&asking.asker, form, window, cx)));
+        cards.push(questions::elicit(&asking.asker, form, window, cx).into());
     }
     el("div.w-asks")
         .key(SharedString::from(format!("asks/{}", asking.asker.chat)))
@@ -247,7 +244,6 @@ pub fn waiting(
         connection: None,
         running: true,
         send: Some(sends(id)),
-        around: cx.look().text_sm,
     };
     let mut cards: Vec<Child> = Vec::new();
     for asked in run.questions.iter().filter(|asked| asked.pending()) {
@@ -255,7 +251,7 @@ pub fn waiting(
             cards.push(confirm(side, id, asked, cx).into());
         } else {
             let card = questions::ask(&asker, &request(asked), window, cx);
-            cards.extend(card.map(Child::Any));
+            cards.push(card.into());
         }
     }
     for asking in asking(run, cx) {

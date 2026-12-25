@@ -75,6 +75,9 @@ pub const EVENT: &str = "studio-pc";
 /// How often a reservation looks at the computer while it waits or is open, and builds waiting
 /// for a slot look at what runs.
 const TICK: Duration = Duration::from_secs(2);
+/// How long a window or a turn a sub-agent asked for goes unheard before its chat's own agent hears
+/// of it: that sub-agent may be gone, of which Codex says nothing.
+const UNHEARD: Duration = Duration::from_secs(60);
 /// How long a build slot a chat was given waits for its build to start.
 const GRANT: Duration = Duration::from_secs(120);
 /// How long other chats' work in progress must stay idle (`machine::IDLE_CORE`) before a window
@@ -332,6 +335,8 @@ pub struct TurnView {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SlotView {
+    /// The place in line: each agent of a chat has its own.
+    pub id: String,
     pub conversation_id: String,
     /// The build it asked to run.
     pub label: String,
@@ -446,9 +451,9 @@ struct State {
     /// Chats waiting in `pc_wait` for the computer to be free, kept until no reservation they
     /// overlap is left to report them.
     waits: Vec<Wait>,
-    /// How many `pc_wait` calls of each chat run now. They hear what comes for the chat
-    /// themselves; a chat that does not wait hears it as a message (`grant_news`).
-    listening: HashMap<String, usize>,
+    /// The `pc_wait` calls that run now, each by its chat and the sub-agent that made it. They hear
+    /// what comes themselves; an agent that does not wait hears it as a message (`grant_news`).
+    listening: Vec<(String, Option<String>)>,
     /// Calls the gate refused, which Claude Code reports as started before it asks the gate:
     /// they never ran, so they count for nothing until they end.
     refused: HashSet<String>,
@@ -468,13 +473,14 @@ struct State {
     prepared: Vec<Stopping>,
     /// Named reservations in the order they were asked for: the first of each name holds it.
     turns: Vec<Turn>,
-    /// Chats whose builds wait for a slot, first come first served.
+    /// Builds waiting for a slot and runs waiting for room, first come first served, a place for
+    /// each agent (`Asker`).
     slots: Vec<SlotWait>,
     /// When the last build started, which the next one beside it gives time to grow.
     last_build: Option<Instant>,
-    /// The memory each chat's build or run was granted as it started, held until it ends, so
-    /// that what starts beside it leaves it room (`builds::grant`, requested 2026-11-26).
-    grants: HashMap<String, Grant>,
+    /// The memory each build or run was granted as it started, held until it ends, so that what
+    /// starts beside it leaves it room (`builds::grant`, requested 2026-11-26), oldest first.
+    grants: Vec<Grant>,
     /// What replies left running in the background as they ended, which the window shows until
     /// their chats' CLIs no longer list it (`works`).
     left: Vec<Left>,
@@ -484,6 +490,8 @@ struct State {
     released: HashMap<String, (String, Instant)>,
     /// What readings found of each chat's work, which a window does not wait for while idle.
     idle: HashMap<String, Idle>,
+    /// When each call of the last `IDLE_FOR` began: too lately for a reading to call it idle.
+    began: HashMap<String, Instant>,
     /// The last reading of the computer, with the chats' jobs then, from which the next measures
     /// each chat's work (`machine::work`).
     last: Option<(machine::Reading, jobs::Members)>,
@@ -572,6 +580,8 @@ struct Turn {
     name: String,
     landing: bool,
     conversation: String,
+    /// The sub-agent that asked for it; none for the chat's own agent.
+    agent: Option<String>,
     run_id: String,
     purpose: String,
     asked: Instant,
@@ -617,11 +627,88 @@ fn peer_chat(state: &State, target: &peers::Target) -> Option<(String, Option<St
 }
 /// What a chat refused a Git landing step hears, when it holds no landing turn.
 const LANDING_STEPS: &str = " Git's landing steps (add, commit, fetch, merge, pull and push) run even then for a chat that holds its repository's landing turn: once your pipeline has passed and you land, take it with pc_reserve and landing: true, then run them.";
-/// A chat whose build waits for a slot (`builds`), or whose run waits for room.
+/// Who asks this computer for something: a chat's own agent, or one of its sub-agents by the id its
+/// CLI gives that one. Each waits in line for its own work (requested 2026-12-24: a chat's
+/// sub-agents shared one place, so a slot that came told them all, and one took it while the others
+/// were refused again and went to the end of the line).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Asker<'a> {
+    pub chat: &'a str,
+    pub agent: Option<&'a str>,
+}
+impl<'a> From<&'a str> for Asker<'a> {
+    /// The chat's own agent.
+    fn from(chat: &'a str) -> Self {
+        Self { chat, agent: None }
+    }
+}
+
+impl<'a> From<&'a String> for Asker<'a> {
+    fn from(chat: &'a String) -> Self {
+        Self::from(chat.as_str())
+    }
+}
+
+/// How much a command or an MCP tool call loads the computer, to a measurement that holds others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Load {
+    /// It reads, lists, searches or asks Git (`light`): it runs even beside an open window.
+    Light,
+    /// It builds, tests and draws nothing, and its agent expects it to end soon (`Start::brief`): it
+    /// runs while work begun before keeps the window closed (`Reservation::waits_for_older_work`).
+    Brief,
+    Heavy,
+}
+
+/// A command an agent wants to start, as its CLI's gate asks (`Broker::start`).
+pub struct Start<'a> {
+    pub asker: Asker<'a>,
+    pub command: &'a str,
+    /// Where it runs, as its CLI reports it, then its chat's folder: a build is sized by what builds
+    /// of its kind took in the repository of the first this computer reads (`build_kind`).
+    pub folders: &'a [&'a Path],
+    /// The tool activity identity of the call asking, which never ran when it must wait.
+    pub call: Option<&'a str>,
+    /// The name the asking agent calls `pc_wait` by.
+    pub wait: &'a str,
+    /// Its agent waits for it, and gave it no more time than a command gets unasked. Of the 62,600
+    /// such commands agents ran in a month that neither only read nor built, tested or drew, 98%
+    /// ended within half a minute and 1% took more than one; of the 21,100 given more time a
+    /// quarter did (2026-12-24).
+    pub brief: bool,
+}
+/// Why the gate keeps a command from starting.
+#[derive(Debug)]
+pub struct Refusal {
+    /// What its agent hears.
+    pub reason: String,
+    /// Its place in line, when all it waits for is a build slot or room to run in.
+    pub place: Option<u64>,
+}
+
+/// A measurement holds the work the gate looked for room for (`Broker::slot`).
+struct HeldNow;
+
+/// A call the gate turned back, by its tool activity identity, with the reply that reported it and
+/// how: it never ran, and counts for nothing. One the gate held rather than refused begins as it was
+/// reported, once there is room for its work (`Broker::begins`).
+struct HeldCall {
+    id: String,
+    reported: Option<(String, Call)>,
+}
+/// An agent whose build waits for a slot (`builds`), or whose run waits for room.
 struct SlotWait {
+    /// Its place in line, by which the gate and the window tell it from others of its chat.
+    id: u64,
     conversation: String,
+    /// The sub-agent whose work it is; none for the chat's own agent.
+    agent: Option<String>,
+    /// The call that asked last.
+    held: Option<HeldCall>,
     label: String,
     weight: builds::Weight,
+    /// It draws on the GPU (`builds::renders`), so a measurement of GPU work alone holds it too.
+    renders: bool,
     since: Instant,
     since_at: u64,
     /// When a slot was kept for it, with the memory it is granted when it starts.
@@ -641,6 +728,14 @@ struct SlotWait {
     told: bool,
 }
 impl SlotWait {
+    fn of(&self, asker: Asker) -> bool {
+        self.conversation == asker.chat && self.agent.as_deref() == asker.agent
+    }
+    /// Whether it is where `asker` waits with work of `weight`: its builds wait in one place, and its
+    /// runs, which take no slot, in another.
+    fn is_for(&self, asker: Asker, weight: builds::Weight) -> bool {
+        self.of(asker) && self.weight == weight
+    }
     /// How long it waited: until a slot was kept for it, or until `now`.
     fn waited(&self, now: Instant) -> Duration {
         self.granted
@@ -648,15 +743,24 @@ impl SlotWait {
             .saturating_duration_since(self.since)
     }
 }
-/// Memory a chat's build or run was granted (`builds::grant`), held until that work ends: its
+/// Memory an agent's build or run was granted (`builds::grant`), held until that work ends: its
 /// call ended (or never started), the chat's compilers stopped and `builds::RAMP` passed.
 struct Grant {
+    id: u64,
+    conversation: String,
+    /// The sub-agent whose work it is; none for the chat's own agent.
+    agent: Option<String>,
+    /// No other work of its chat held memory beside it, so what the chat's processes used was its
+    /// own (`keep_peak`).
+    alone: bool,
     weight: builds::Weight,
     bytes: u64,
     at: Instant,
     at_ms: u64,
     /// How long its work waited for its slot, or for room, before it started.
     waited: Duration,
+    /// The call that asked for it, which may be reported as running only later.
+    asked: Option<String>,
     /// The call that took it, once it reported running.
     call: Option<String>,
     /// That call ended, or the reply that asked for it did; a background build goes on, and so
@@ -676,7 +780,46 @@ struct Grant {
     /// The work that took it, for the window: its command, then its call's label once reported.
     label: Option<String>,
 }
+/// The calls replies left running in the background as they ended (`Left`).
+fn left_running(state: &State) -> HashSet<String> {
+    state.left.iter().map(|left| left.id.clone()).collect()
+}
+/// What work is granted as it starts (`Broker::hold_grant`).
+struct Granting {
+    weight: builds::Weight,
+    bytes: u64,
+    waited: Duration,
+    signature: Option<String>,
+    base: Option<u64>,
+}
+/// The grant the call `call` of `chat` took: the one it asked for, else one whose call nothing
+/// names.
+fn grant_of_call<'a>(grants: &'a mut [Grant], chat: &str, call: &str) -> Option<&'a mut Grant> {
+    let mut of_chat = grants.iter_mut().filter(|g| g.conversation == chat);
+    let mut unnamed = None;
+    of_chat
+        .find_map(|grant| {
+            if [&grant.call, &grant.asked]
+                .iter()
+                .any(|id| id.as_deref() == Some(call))
+            {
+                return Some(grant);
+            }
+            if grant.call.is_none() && grant.asked.is_none() && !grant.ended {
+                unnamed.get_or_insert(grant);
+            }
+            None
+        })
+        .or(unnamed)
+}
 impl Grant {
+    /// Whether the call that took it is one of `calls`.
+    fn is_of(&self, calls: &HashSet<String>) -> bool {
+        self.call.as_ref().is_some_and(|call| calls.contains(call))
+    }
+    fn of(&self, asker: Asker) -> bool {
+        self.conversation == asker.chat && self.agent.as_deref() == asker.agent
+    }
     /// How long its work waited before it started, for the window: a second or more.
     fn waited_ms(&self) -> Option<u64> {
         (self.waited >= Duration::from_secs(1)).then(|| ms(self.waited))
@@ -691,6 +834,9 @@ struct Running {
 struct Message {
     from: Option<String>,
     to: String,
+    /// The sub-agent of that chat it is for: what came for that one's own work. None for the chat's
+    /// own agent, which reads everything else.
+    agent: Option<String>,
     text: String,
     /// The chat holding the computer asks the reader to hand over what it holds.
     hand_over: bool,
@@ -744,6 +890,8 @@ struct Reader {
     conversation: String,
     sink: Option<Sink>,
     thread: Option<String>,
+    /// Where it hears what its own agent waits for at the gate (`Broker::on_hold`).
+    held: Option<tools::Held>,
 }
 /// A chat asked to hand over what it holds before a window opens.
 struct Ask {
@@ -808,6 +956,8 @@ struct Wait {
 struct Reservation {
     id: String,
     conversation: String,
+    /// The sub-agent that reserved, which measures; none for the chat's own agent.
+    agent: Option<String>,
     run_id: String,
     purpose: String,
     scope: Scope,
@@ -839,6 +989,39 @@ struct Reservation {
     /// Processes other chats' programs started while its window was open, held until it ends.
     frozen: Vec<Frozen>,
     measure: machine::Window,
+}
+impl Reservation {
+    /// Whether it holds a build or a run of `conversation`, or other heavy work of it that
+    /// `renders` or not: that of every chat but its own, from when it began to, and but one asked to
+    /// hand over, which finishes what it needs first. One of GPU work alone holds only what renders.
+    fn holds(&self, conversation: &str, renders: bool) -> bool {
+        self.holding.is_some()
+            && (self.scope == Scope::Computer || renders)
+            && self.conversation != conversation
+            && !self
+                .asks
+                .iter()
+                .any(|a| a.conversation == conversation && a.ended.is_none() && !a.closing)
+    }
+
+    /// Whether it holds other chats' work with its window still closed by work that ran as it began
+    /// to. A brief command delays that window by nothing then, so it runs (requested 2026-12-24,
+    /// after a month in which a third of the time chats were held passed before any window opened,
+    /// for commands that took 3 seconds in the median once they ran). Once that work has ended every
+    /// new command waits, so the window opens as the last brief ones end.
+    fn waits_for_older_work(&self) -> bool {
+        // Work that paused, and was idle meanwhile, is as old as it was.
+        let ran = |key: &str, by: Instant| {
+            let mut spans = self.blockers.iter();
+            spans.any(|span| span.key == key && span.from <= by)
+        };
+        self.opened.is_none()
+            && self.holding.is_some_and(|holding| {
+                self.blockers
+                    .iter()
+                    .any(|span| span.until.is_none() && ran(&span.key, holding))
+            })
+    }
 }
 /// A process another chat's program started while a window was open (`hold`).
 struct Frozen {
@@ -1116,14 +1299,75 @@ impl Broker {
 
     /// A reply of `conversation` reads its messages, shown with `sink` when it has one.
     pub fn attach(&self, run_id: &str, conversation: &str, sink: Option<Sink>) {
-        self.lock().readers.insert(
-            run_id.into(),
-            Reader {
+        let mut state = self.lock();
+        let reader = state
+            .readers
+            .entry(run_id.into())
+            .or_insert_with(|| Reader {
                 conversation: conversation.into(),
-                sink,
+                sink: None,
                 thread: None,
-            },
-        );
+                held: None,
+            });
+        reader.sink = sink;
+    }
+
+    /// Where the reply `run_id` hears what its own agent waits for at the gate.
+    pub fn hears(&self, run_id: &str, held: tools::Held) {
+        if let Some(reader) = self.lock().readers.get_mut(run_id) {
+            reader.held = Some(held);
+        }
+    }
+
+    /// The gate holds a call of `asker` for `reason`, or no longer: the chat's reply counts the time
+    /// its own agent waits so. A sub-agent's is that sub-agent's time.
+    pub fn on_hold(&self, asker: Asker, reason: Option<&'static str>) {
+        if asker.agent.is_some() {
+            return;
+        }
+        let heard: Vec<tools::Held> = self
+            .lock()
+            .readers
+            .values()
+            .filter(|r| r.conversation == asker.chat)
+            .filter_map(|r| r.held.clone())
+            .collect();
+        for held in heard {
+            held(reason);
+        }
+    }
+
+    /// The sub-agent `asker` ended: a build it waited a slot for will not start, and nobody reads
+    /// what came for it.
+    pub fn agent_ended(&self, asker: Asker) {
+        if asker.agent.is_none() {
+            return;
+        }
+        let snapshot = {
+            let mut state = self.lock();
+            let theirs = |m: &Message| m.to == asker.chat && m.agent.as_deref() == asker.agent;
+            state.messages.retain(|m| !theirs(m));
+            // What it reserved is its chat's own agent's to hear of now.
+            for reservation in state.queue.iter_mut() {
+                let its = reservation.conversation == asker.chat;
+                reservation
+                    .agent
+                    .take_if(|a| its && Some(a.as_str()) == asker.agent);
+            }
+            for turn in state.turns.iter_mut() {
+                let its = turn.conversation == asker.chat;
+                turn.agent
+                    .take_if(|a| its && Some(a.as_str()) == asker.agent);
+            }
+            let waiting = state.slots.len();
+            end_slot_waits(&mut state, |w| w.of(asker), "agent");
+            (state.slots.len() != waiting).then(|| self.view(&state))
+        };
+        self.flush();
+        if let Some(snapshot) = snapshot {
+            self.publish(snapshot);
+            self.regrant();
+        }
     }
 
     pub fn detach(&self, run_id: &str) {
@@ -1144,6 +1388,20 @@ impl Broker {
             .readers
             .values()
             .any(|r| r.conversation == conversation && r.thread.as_deref() == Some(thread))
+    }
+
+    /// `thread` when it is that of a sub-agent of the Codex chat `conversation`, whose own agent works
+    /// in another.
+    pub fn sub_agent<'t>(&self, conversation: &str, thread: Option<&'t str>) -> Option<&'t str> {
+        let thread = thread?;
+        let state = self.lock();
+        let mut own = state
+            .readers
+            .values()
+            .filter(|r| r.conversation == conversation)
+            .filter_map(|r| r.thread.as_deref())
+            .peekable();
+        (own.peek().is_some() && own.all(|own| own != thread)).then_some(thread)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -1218,10 +1476,7 @@ impl Broker {
             );
             let waiting = state.slots.len();
             end_slot_waits(&mut state, |w| w.conversation == conversation, "closed");
-            let granted = state.grants.contains_key(conversation);
-            if granted {
-                self.end_grant(&mut state, conversation);
-            }
+            let granted = self.end_grants(&mut state, |g| g.conversation == conversation);
             let left = state.left.len();
             state.left.retain(|l| l.conversation != conversation);
             let mut cars = 0;
@@ -1273,57 +1528,51 @@ impl Broker {
         if !(tool.runs_command() || tool.is_monitor() || tool.connected().is_some()) {
             return;
         }
+        // A call held back until those before it in its message end has not begun. Counted as
+        // running, one behind its own `pc_wait` took the slot that wait was for, and four of them
+        // stopped every build of this computer for two hours (2026-12-22); behind a refusal, one
+        // kept the window closed that its wait waited for.
+        if tool.waiting {
+            return;
+        }
         let mut regrant = false;
         let update = {
             // Whether it builds or runs, which the window shows while it goes on (`works`).
             let mut weighed = false;
             let mut state = self.lock();
+            let state = &mut *state;
             if state.refused.contains(&tool.id) {
                 if tool.status != "running" {
                     state.refused.remove(&tool.id);
+                    return;
+                }
+                // Codex may report a call only once its gate holds it, which begins it as reported.
+                let held = state
+                    .slots
+                    .iter_mut()
+                    .filter_map(|w| w.held.as_mut())
+                    .find(|h| h.id == tool.id && h.reported.is_none());
+                if let (Some(held), Some(run)) = (held, state.runs.get(run_id)) {
+                    let call = reported_call(tool, &state.turns, &run.conversation);
+                    held.reported = Some((run_id.into(), call));
                 }
                 return;
             }
-            let state = &mut *state;
             let Some(run) = state.runs.get_mut(run_id) else {
                 return;
             };
             if tool.status == "running" {
-                // As its agent wrote it: a CLI hook may put a line of its own before it.
-                let command = light::own(tool.command().unwrap_or_default());
-                let read = (command.len(), tool.detail().map_or(0, str::len));
                 if run
                     .calls
                     .get(&tool.id)
-                    .is_some_and(|call| call.read == read)
+                    .is_some_and(|call| call.read == lengths(tool))
                 {
                     return;
                 }
-                let light = match tool.connected() {
-                    Some((server, _)) => light::remote_server(server),
-                    None => {
-                        !command.is_empty()
-                            && (light::is_light(&command)
-                                || (landing_in(&state.turns, &run.conversation)
-                                    && light::is_landing_light(&command)))
-                    }
-                };
-                let weight = (!light).then(|| builds::weight(&command)).flatten();
-                // A server's tool may drive a program that renders, as unreal-mcp drives an
-                // editor's.
-                let renders = !light && (tool.connected().is_some() || builds::renders(&command));
-                let earlier = run.calls.insert(
-                    tool.id.clone(),
-                    Call {
-                        label: label_of(tool),
-                        light,
-                        renders,
-                        weight,
-                        run: weight.and_then(|_| builds::run_kind(&command)),
-                        since: epoch_ms(),
-                        read,
-                    },
-                );
+                let call = reported_call(tool, &state.turns, &run.conversation);
+                let weight = call.weight;
+                let earlier = run.calls.insert(tool.id.clone(), call);
+                let begins = earlier.is_none();
                 // Its description may follow its command, which began it.
                 if let Some(earlier) = earlier.filter(|call| call.weight.is_some()) {
                     weighed = true;
@@ -1334,12 +1583,15 @@ impl Broker {
                 // The call that took its chat's grant holds it, and names it.
                 if weight.is_some() {
                     weighed = true;
-                    if let Some(grant) = state.grants.get_mut(&run.conversation).filter(|g| {
-                        (g.call.is_none() && !g.ended) || g.call.as_deref() == Some(&tool.id)
-                    }) {
+                    if let Some(grant) =
+                        grant_of_call(&mut state.grants, &run.conversation, &tool.id)
+                    {
                         grant.call = Some(tool.id.clone());
                         grant.label = Some(label_of(tool));
                     }
+                }
+                if begins {
+                    began(state, &tool.id);
                 }
             } else {
                 match run.calls.remove(&tool.id) {
@@ -1349,8 +1601,8 @@ impl Broker {
                 regrant = weighed;
                 if let Some(grant) = state
                     .grants
-                    .get_mut(&run.conversation)
-                    .filter(|g| g.call.as_deref() == Some(tool.id.as_str()))
+                    .iter_mut()
+                    .find(|g| g.call.as_deref() == Some(tool.id.as_str()))
                 {
                     grant.ended = true;
                 }
@@ -1566,15 +1818,16 @@ impl Broker {
         let waiting = state.slots.len();
         end_slot_waits(state, |w| w.conversation == conversation, "reply");
         ended |= state.slots.len() != waiting;
-        // Its work's grant ends with that work: a build left in the background holds it while it
-        // compiles (`settle_grants`).
-        if let Some(grant) = state.grants.get_mut(conversation) {
-            grant.ended = true;
-        }
         // A game, an editor or tests still left running are no work of its any more.
         state.left.retain(|left| {
             left.conversation != conversation || left.call.weight != Some(builds::Weight::Run)
         });
+        // Its work's grant ends with that work: a build left in the background holds it while it
+        // compiles, but not while the program it built runs on, as `cargo run`'s may for hours
+        // (`settle_grants`).
+        for grant in state.grants.iter_mut() {
+            grant.ended |= grant.conversation == conversation;
+        }
         for reservation in state.queue.iter_mut() {
             for ask in reservation
                 .asks
@@ -1604,6 +1857,7 @@ impl Broker {
                 state.messages.push(Message {
                     from: None,
                     to: from,
+                    agent: None,
                     text: format!(
                         "Your message to {} was not read: its reply ended first. pc_status lists what it left running, which pc_stop stops.",
                         self.named(conversation)
@@ -1678,6 +1932,7 @@ impl Broker {
             state.messages.push(Message {
                 from: Some(from.into()),
                 to: to.clone(),
+                agent: None,
                 text: text.trim().into(),
                 hand_over,
                 sent: Some(sent),
@@ -1712,26 +1967,38 @@ impl Broker {
     /// Whether a message waits for `conversation` to read it.
     fn has_mail(&self, conversation: &str) -> bool {
         let mut state = self.lock();
-        self.grant_news(&mut state, conversation);
-        state.messages.iter().any(|m| m.to == conversation)
+        self.grant_news(&mut state, conversation.into());
+        state
+            .messages
+            .iter()
+            .any(|m| m.to == conversation && m.agent.is_none())
     }
 
-    /// What came for `conversation` that no `pc_wait` of its own runs to hear: its window opened,
-    /// its turn came, a slot or room was kept for it. The chat hears it as a message, with its
-    /// next tool call or at once while its reply only waits (requested 2026-12-16: an agent may
+    /// What came for `asker` that no `pc_wait` runs to hear: its chat's window opened or turn came,
+    /// which the chat's own agent hears, or a slot or room was kept for its work. It hears it as a
+    /// message, with its next tool call or at once while its reply only waits (requested
+    /// 2026-12-16: an agent may
     /// work on rather than wait, as a Codex agent does beside a wait it left running, as long as
     /// it keeps no other chat waiting; until then only `pc_wait` told it, and a chat that held the
     /// computer, a turn or a kept slot without knowing it held the others up for nothing).
-    fn grant_news(&self, state: &mut State, conversation: &str) {
-        if state.listening.contains_key(conversation) {
-            return;
-        }
+    fn grant_news(&self, state: &mut State, asker: Asker) {
+        let conversation = asker.chat;
+        // A wait of this agent's own tells it. What comes for its chat, a window or a turn, is for the
+        // agent that asked for it to hear, whatever others of its chat wait for meanwhile; and for its
+        // chat's own once that one left it unheard for a while (`UNHEARD`).
+        let listens = state
+            .listening
+            .iter()
+            .any(|(chat, agent)| chat == conversation && agent.as_deref() == asker.agent);
+        let asked = |chat: &str, agent: &Option<String>, came: Option<Instant>| {
+            let unheard = || came.is_some_and(|at| at.elapsed() >= UNHEARD);
+            let for_it = agent.as_deref() == asker.agent;
+            !listens && chat == conversation && (for_it || (asker.agent.is_none() && unheard()))
+        };
         let mut news = vec![];
-        if let Some(mine) = state
-            .queue
-            .first_mut()
-            .filter(|r| r.conversation == conversation && r.opened.is_some() && r.told != r.opened)
-        {
+        if let Some(mine) = state.queue.first_mut().filter(|r| {
+            asked(&r.conversation, &r.agent, r.opened) && r.opened.is_some() && r.told != r.opened
+        }) {
             mine.told = mine.opened;
             news.push(format!(
                 "The window of your reservation ({}) is open: no other chat runs busy work now, and their new commands and MCP tool calls wait until you call pc_release. Run every measured run of the series now, then release at once.",
@@ -1741,7 +2008,8 @@ impl Broker {
         for turn in state
             .turns
             .iter_mut()
-            .filter(|t| t.conversation == conversation && t.granted.is_some() && !t.told)
+            .filter(|t| asked(&t.conversation, &t.agent, t.granted))
+            .filter(|t| t.granted.is_some() && !t.told)
         {
             turn.told = true;
             news.push(format!(
@@ -1754,17 +2022,17 @@ impl Broker {
         for wait in state
             .slots
             .iter_mut()
-            .filter(|w| w.conversation == conversation && !w.told)
+            .filter(|w| w.of(asker) && !w.told && !listens)
         {
             let Some(at) = wait.granted else { continue };
             wait.told = true;
             let left = duration(GRANT.saturating_sub(at.elapsed()));
             news.push(match wait.weight {
                 builds::Weight::Run => format!(
-                    "Room for a game or test run is free for this chat: run it now. The room waits {left} for it."
+                    "Room for your game or test run is free: run it now. The room waits {left} for it."
                 ),
                 _ => format!(
-                    "A build slot is free for this chat: run your build now. The slot waits {left} for it."
+                    "A build slot is free for you: run your build now. The slot waits {left} for it."
                 ),
             });
         }
@@ -1772,6 +2040,7 @@ impl Broker {
             state.messages.push(Message {
                 from: None,
                 to: conversation.into(),
+                agent: asker.agent.map(String::from),
                 text,
                 hand_over: false,
                 sent: None,
@@ -1779,18 +2048,29 @@ impl Broker {
         }
     }
 
-    /// Takes the messages waiting for `conversation`, as text for its agent, and shows each in its
+    /// Takes the messages waiting for `asker`, as text for that agent, and shows a chat's own in its
     /// reply's Work history. None when none waits.
-    pub fn deliver(&self, conversation: &str) -> Option<String> {
+    pub fn deliver<'a>(&self, asker: impl Into<Asker<'a>>) -> Option<String> {
+        self.take_messages(asker.into(), false)
+    }
+
+    /// `deliver`, also of what other chats wrote to the chat of a sub-agent that `waits` in
+    /// `pc_wait`: the chat's own agent may only read it once that sub-agent is done.
+    fn take_messages(&self, asker: Asker, waits: bool) -> Option<String> {
+        let conversation = asker.chat;
         let (text, sink, shown, snapshot) = {
             let mut state = self.lock();
-            self.grant_news(&mut state, conversation);
-            if !state.messages.iter().any(|m| m.to == conversation) {
+            self.grant_news(&mut state, asker);
+            let mine = |m: &Message| {
+                m.to == conversation
+                    && (m.agent.as_deref() == asker.agent || (waits && m.agent.is_none()))
+            };
+            if !state.messages.iter().any(mine) {
                 return None;
             }
             let (mine, rest): (Vec<Message>, Vec<Message>) = std::mem::take(&mut state.messages)
                 .into_iter()
-                .partition(|m| m.to == conversation);
+                .partition(mine);
             state.messages = rest;
             let now = Instant::now();
             let mut texts = vec![];
@@ -1830,6 +2110,10 @@ impl Broker {
                     ),
                     None => format!("Agent Studio: {}", message.text),
                 });
+                // What came for a sub-agent's own work is no message of the reply's.
+                if message.agent.is_some() {
+                    continue;
+                }
                 shown.push((
                     format!("studio-message:{conversation}:{}", state.next),
                     from,
@@ -2380,25 +2664,27 @@ impl Broker {
     /// Reserves the computer for `conversation`'s reply `run_id`, or brings up to date the
     /// reservation it has. The answer says where it stands.
     #[cfg(test)]
-    pub fn reserve(
+    pub fn reserve<'a>(
         self: &Arc<Self>,
         run_id: &str,
-        conversation: &str,
+        asker: impl Into<Asker<'a>>,
         purpose: &str,
         minutes: Option<f64>,
     ) -> String {
-        self.reserve_scoped(run_id, conversation, purpose, minutes, Scope::Computer)
+        self.reserve_scoped(run_id, asker, purpose, minutes, Scope::Computer)
     }
 
     /// Reserves as `reserve` does, what `scope` names: the computer, or its GPU work alone.
-    pub fn reserve_scoped(
+    pub fn reserve_scoped<'a>(
         self: &Arc<Self>,
         run_id: &str,
-        conversation: &str,
+        asker: impl Into<Asker<'a>>,
         purpose: &str,
         minutes: Option<f64>,
         scope: Scope,
     ) -> String {
+        let asker = asker.into();
+        let (conversation, agent) = (asker.chat, asker.agent.map(String::from));
         let (text, snapshot) = {
             let mut state = self.lock();
             let now = Instant::now();
@@ -2419,6 +2705,7 @@ impl Broker {
                     existing.purpose = purpose.trim().into();
                 }
                 existing.minutes = minutes.or(existing.minutes);
+                existing.agent = agent;
                 existing.run_id = run_id.into();
                 existing.scope = scope;
             } else {
@@ -2433,6 +2720,7 @@ impl Broker {
                 state.queue.push(Reservation {
                     id,
                     conversation: conversation.into(),
+                    agent,
                     run_id: run_id.into(),
                     purpose: purpose.trim().into(),
                     scope,
@@ -2683,15 +2971,17 @@ impl Broker {
 
     /// Takes a turn at the named reservation `key` (`named`) for `conversation`'s reply
     /// `run_id`, or brings up to date the turn it has. The answer says where it stands.
-    pub fn take_turn(
+    pub fn take_turn<'a>(
         &self,
         run_id: &str,
-        conversation: &str,
+        asker: impl Into<Asker<'a>>,
         key: &str,
         name: &str,
         landing: bool,
         purpose: &str,
     ) -> String {
+        let asker = asker.into();
+        let (conversation, agent) = (asker.chat, asker.agent.map(String::from));
         let (text, snapshot) = {
             let mut state = self.lock();
             let now = Instant::now();
@@ -2702,6 +2992,7 @@ impl Broker {
             {
                 Some(turn) => {
                     turn.purpose = purpose.trim().into();
+                    turn.agent = agent;
                     turn.run_id = run_id.into();
                     turn.orphaned = None;
                 }
@@ -2714,6 +3005,7 @@ impl Broker {
                         name: name.trim().into(),
                         landing,
                         conversation: conversation.into(),
+                        agent,
                         run_id: run_id.into(),
                         purpose: purpose.trim().into(),
                         asked: now,
@@ -2927,6 +3219,7 @@ impl Broker {
                 state.messages.push(Message {
                     from: None,
                     to,
+                    agent: None,
                     text,
                     hand_over: false,
                     sent: None,
@@ -2941,6 +3234,7 @@ impl Broker {
                 state.messages.push(Message {
                     from: None,
                     to: holder,
+                    agent: None,
                     text: format!(
                         "{name} went to the next chat in line: this chat held it while the work it ran ({label}) used no CPU for {}, and {} for it. End that work if it hung, and ask for the turn again with pc_reserve when you need it.",
                         duration(quiet),
@@ -3074,6 +3368,7 @@ impl Broker {
             state.messages.push(Message {
                 from: None,
                 to: ask.conversation.clone(),
+                agent: None,
                 text: format!(
                     "{} no longer needs you to hand over: its measurement ended.",
                     capitalized(&self.named(holder))
@@ -3090,9 +3385,9 @@ impl Broker {
         report
     }
 
-    /// Whether a command `conversation` wants to start must wait: the reason to give, or None.
-    /// `call` is the tool activity identity of the call asking, which then never ran, and `wait`
-    /// the name the asking agent calls `pc_wait` by.
+    /// Whether a command `conversation`'s own agent wants to start must wait: the reason to give, or
+    /// None. `call` is the tool activity identity of the call asking, which then never ran, and
+    /// `wait` the name the asking agent calls `pc_wait` by.
     pub fn gate(
         &self,
         conversation: &str,
@@ -3100,12 +3395,19 @@ impl Broker {
         call: Option<&str>,
         wait: &str,
     ) -> Option<String> {
-        self.gate_in(conversation, command, &[], call, wait)
+        let start = Start {
+            asker: conversation.into(),
+            command,
+            folders: &[],
+            call,
+            wait,
+            brief: false,
+        };
+        self.start(&start).map(|refusal| refusal.reason)
     }
 
-    /// `gate` for a command that runs in the first of `folders` this computer reads, as its CLI
-    /// reports where it runs: a build there is sized by what builds of its kind took in that
-    /// folder's repository (`build_kind`).
+    /// `gate` for a command that runs in the first of `folders` this computer reads.
+    #[cfg(test)]
     pub fn gate_in(
         &self,
         conversation: &str,
@@ -3114,38 +3416,132 @@ impl Broker {
         call: Option<&str>,
         wait: &str,
     ) -> Option<String> {
-        let own = light::own(command);
+        let start = Start {
+            asker: conversation.into(),
+            command,
+            folders,
+            call,
+            wait,
+            brief: false,
+        };
+        self.start(&start).map(|refusal| refusal.reason)
+    }
+
+    /// Whether the command `start` names must wait, and why; None once it may start, which then
+    /// holds what it was granted.
+    pub fn start(&self, start: &Start) -> Option<Refusal> {
+        let conversation = start.asker.chat;
+        let own = light::own(start.command);
         let landing = landing_in(&self.lock().turns, conversation);
         let steps = !light::is_light(&own) && light::is_landing_light(&own);
         let light = light::is_light(&own) || (landing && steps);
         let renders = !light && builds::renders(&own);
-        let asked = || command_label(&own);
-        if let Some(mut reason) = self.hold(
-            conversation,
-            light,
-            renders,
-            Asked::Command,
-            call,
-            wait,
-            asked,
-        ) {
-            if steps {
-                reason.push_str(LANDING_STEPS);
-            }
-            return Some(reason);
-        }
-        let weight = (!light).then(|| builds::weight(&own)).flatten()?;
-        let kind = (weight == builds::Weight::Build)
-            .then(|| build_kind(&own, folders))
+        let weight = (!light).then(|| builds::weight(&own)).flatten();
+        let load = match light {
+            true => Load::Light,
+            false if start.brief && weight.is_none() && !renders => Load::Brief,
+            false => Load::Heavy,
+        };
+        let kind = (weight == Some(builds::Weight::Build))
+            .then(|| build_kind(&own, start.folders))
             .flatten();
-        self.slot(conversation, &own, weight, kind, call, wait)
+        loop {
+            let asked = || command_label(&own);
+            if let Some(mut reason) = self.hold(
+                conversation,
+                load,
+                renders,
+                Asked::Command,
+                start.call,
+                start.wait,
+                asked,
+            ) {
+                if steps {
+                    reason.push_str(LANDING_STEPS);
+                }
+                return Some(Refusal {
+                    reason,
+                    place: None,
+                });
+            }
+            match self.slot(start, &own, weight?, renders, kind.clone()) {
+                Ok(answer) => return answer,
+                // It opened its window meanwhile, beside which this build would have begun.
+                Err(HeldNow) => continue,
+            }
+        }
+    }
+
+    /// Waits until a slot or room is kept for the place `place` in line, or until `most` has passed:
+    /// the gate holds the place's call meanwhile. A measurement that begins to hold it ends the wait
+    /// as well, for its agent to hear of that. Returns whether that place is still there, which goes
+    /// with its chat's reply.
+    pub async fn room(&self, place: u64, most: Duration) -> bool {
+        let mut changes = self.version.subscribe();
+        let until = tokio::time::Instant::now() + most;
+        loop {
+            {
+                let state = self.lock();
+                let Some(wait) = state.slots.iter().find(|w| w.id == place) else {
+                    return false;
+                };
+                let first = state.queue.first();
+                if wait.granted.is_some()
+                    || first.is_some_and(|r| r.holds(&wait.conversation, wait.renders))
+                {
+                    return true;
+                }
+            }
+            tokio::select! {
+                changed = changes.changed() => if changed.is_err() { return true },
+                _ = tokio::time::sleep_until(until) => return true,
+            }
+        }
+    }
+
+    /// The gate's question about the call held at `place` in line was given up: its place goes to the
+    /// next. One that `runs` all the same, as Codex runs the command of a hook that took too long,
+    /// counts as running from now on, or from when its CLI reports it.
+    pub fn give_up(&self, place: u64, runs: bool) {
+        let snapshot = {
+            let mut state = self.lock();
+            let at = state.slots.iter().position(|w| w.id == place);
+            at.map(|at| {
+                let wait = state.slots.remove(at);
+                slot_wait_ended(&mut state, &wait, "stopped");
+                if let Some(held) = wait.held.filter(|_| runs) {
+                    state.refused.remove(&held.id);
+                    report_begun(&mut state, &held.id, held.reported);
+                }
+                self.view(&state)
+            })
+        };
+        self.flush();
+        if let Some(snapshot) = snapshot {
+            self.publish(snapshot);
+            self.regrant();
+        }
     }
 
     /// What a build of `kind` needs free and is granted (`builds::build_need`), once builds of its
-    /// kind were measured.
+    /// kind were measured, or else, in a repository where none was, builds by the same command in
+    /// others (`builds::build_need_elsewhere`).
     fn sized(state: &State, kind: Option<&str>) -> Option<u64> {
-        kind.and_then(|kind| state.peaks.get(kind))
-            .and_then(|peaks| builds::build_need(peaks))
+        let kind = kind?;
+        let own = state.peaks.get(kind);
+        if let Some(need) = own.and_then(|peaks| builds::build_need(peaks)) {
+            return Some(need);
+        }
+        let (command, _) = kind.split_once(" in ")?;
+        let same = |kind: &str| kind.split_once(" in ").is_some_and(|(c, _)| c == command);
+        let elsewhere: Vec<u64> = state
+            .peaks
+            .iter()
+            .filter(|(kind, _)| same(kind))
+            .flat_map(|(_, peaks)| peaks)
+            .copied()
+            .collect();
+        builds::build_need_elsewhere(&elsewhere)
     }
 
     /// What a run of kind `signature` needs free to start (`builds::run_need`), from what runs of
@@ -3158,21 +3554,22 @@ impl Broker {
         )
     }
 
-    /// Whether a build or a run `conversation` wants to start waits (`builds`): the reason to
-    /// give, or None. A slot kept for the chat is its work's; otherwise builds take their turns
-    /// first come first served, and one starts while the builds running leave room for it, on the
-    /// memory the grants of the work started before it leave. A build of a few files or a run
-    /// needs room of its own only, and a build of a measured `kind` what builds of its kind took
-    /// (`builds::build_need`). What starts is granted its memory, held until it ends.
+    /// Whether the build or run `start` names, whose agent wrote it as `command`, waits
+    /// (`builds`): the reason to give, or None. A slot kept for its agent is its work's; otherwise
+    /// builds take their turns first come first served, and one starts while the builds running
+    /// leave room for it, on the memory the grants of the work started before it leave. A build of
+    /// a few files or a run needs room of its own only, and a build of a measured `kind` what
+    /// builds of its kind took (`builds::build_need`). What starts is granted its memory, held
+    /// until it ends.
     fn slot(
         &self,
-        conversation: &str,
+        start: &Start,
         command: &str,
         weight: builds::Weight,
+        renders: bool,
         kind: Option<String>,
-        call: Option<&str>,
-        wait: &str,
-    ) -> Option<String> {
+    ) -> Result<Option<Refusal>, HeldNow> {
+        let (asker, call, wait) = (start.asker, start.call, start.wait);
         let reading = self.read();
         let members = reading.as_ref().map(|_| self.jobs.members());
         let owners = reading
@@ -3183,14 +3580,21 @@ impl Broker {
         let base = reading
             .as_ref()
             .zip(owners.as_ref())
-            .map(|(r, o)| chat_memory(r, o, |c| c == conversation))
-            .map(|used| used.get(conversation).copied().unwrap_or(0));
+            .map(|(r, o)| chat_memory(r, o, |c| c == asker.chat))
+            .map(|used| used.get(asker.chat).copied().unwrap_or(0));
+        let held_now = |state: &State| {
+            let first = state.queue.first();
+            first.is_some_and(|r| r.holds(asker.chat, renders))
+        };
         {
             let mut state = self.lock();
+            if held_now(&state) {
+                return Err(HeldNow);
+            }
             if let Some(index) = state
                 .slots
                 .iter()
-                .position(|w| w.conversation == conversation && w.granted.is_some())
+                .position(|w| w.is_for(asker, weight) && w.granted.is_some())
             {
                 let kept = state.slots.remove(index);
                 let now = Instant::now();
@@ -3198,28 +3602,29 @@ impl Broker {
                     state.last_build = Some(now);
                 }
                 slot_wait_ended(&mut state, &kept, "started");
-                self.hold_grant(
-                    &mut state,
-                    conversation,
-                    kept.weight,
-                    kept.bytes,
-                    now,
-                    kept.waited(now),
-                    kept.signature.clone(),
+                let granting = Granting {
+                    weight: kept.weight,
+                    bytes: kept.bytes,
+                    waited: kept.waited(now),
+                    signature: kept.signature,
                     base,
-                );
-                name_grant(&mut state, conversation, call, command);
+                };
+                self.begins(&mut state, start, command, kept.held, granting, now);
                 let snapshot = self.view(&state);
                 drop(state);
                 self.flush();
                 self.publish(snapshot);
                 self.look();
-                return None;
+                return Ok(None);
             }
         }
-        let (reason, snapshot) = {
+        let (refusal, snapshot) = {
             let mut state = self.lock();
             let now = Instant::now();
+            // What this agent's last work held is free for its next, however lately that began. A
+            // build it left in the background may compile on.
+            let left = left_running(&state);
+            self.end_grants(&mut state, |g| g.of(asker) && g.ended && !g.is_of(&left));
             let build = weight == builds::Weight::Build;
             let running = running_builds(&state, reading.as_ref().zip(owners.as_ref()), call);
             let kept: Vec<&SlotWait> = state.slots.iter().filter(|w| w.granted.is_some()).collect();
@@ -3228,13 +3633,16 @@ impl Broker {
                 .filter(|w| w.weight == builds::Weight::Build)
                 .count();
             let kept_bytes: u64 = kept.iter().map(|w| w.bytes).sum();
-            // A build waits behind the builds in line; other work only for room.
+            // A build waits behind the builds in line, but those a measurement holds until it ends,
+            // as one of its own chat's beside its open window; other work only for room.
+            let first = state.queue.first();
+            let held = |w: &&SlotWait| first.is_some_and(|r| r.holds(&w.conversation, w.renders));
             let ahead = if build {
                 state
                     .slots
                     .iter()
-                    .take_while(|w| w.conversation != conversation)
-                    .filter(|w| w.weight == builds::Weight::Build)
+                    .take_while(|w| !w.is_for(asker, weight))
+                    .filter(|w| w.weight == builds::Weight::Build && !held(w))
                     .count()
             } else {
                 0
@@ -3244,10 +3652,10 @@ impl Broker {
             let available = available(&state, reading.as_ref(), owners.as_ref())
                 .map(|a| a.saturating_sub(kept_bytes));
             let holding = !state.grants.is_empty() || !kept.is_empty();
-            // Other chats' work holding memory that may soon free, which a build short of room
+            // Other agents' work holding memory that may soon free, which a build short of room
             // for two compilers waits a while for.
-            let others_hold = state.grants.keys().any(|c| c != conversation)
-                || kept.iter().any(|w| w.conversation != conversation);
+            let others_hold =
+                state.grants.iter().any(|g| !g.of(asker)) || kept.iter().any(|w| !w.of(asker));
             let since = state.last_build.map(|at| now.saturating_duration_since(at));
             let taken = running.len() + granted;
             // A run's kind, or a build's in its repository, whose peaks tell what it takes.
@@ -3263,12 +3671,10 @@ impl Broker {
             };
             let need = sized.unwrap_or_else(|| Self::need(&state, signature.as_deref()));
             let bytes = sized.unwrap_or_else(|| builds::grant(weight, available, need));
-            let asked = state
-                .slots
-                .iter()
-                .find(|w| w.conversation == conversation)
-                .map(|w| w.since);
-            let waited = asked.map_or(Duration::ZERO, |at| now.saturating_duration_since(at));
+            let mine = state.slots.iter().position(|w| w.is_for(asker, weight));
+            let waited = mine.map_or(Duration::ZERO, |at| {
+                now.saturating_duration_since(state.slots[at].since)
+            });
             let admitted = ahead == 0
                 && match sized {
                     Some(need) => builds::admits_sized(taken, available, cores, need),
@@ -3281,33 +3687,45 @@ impl Broker {
                 && sized.is_none()
                 && builds::waits_for_more(bytes, others_hold, waited);
             if admitted && !few {
-                end_slot_waits(&mut state, |w| w.conversation == conversation, "started");
+                let held = mine.and_then(|at| {
+                    let wait = state.slots.remove(at);
+                    slot_wait_ended(&mut state, &wait, "started");
+                    wait.held
+                });
                 // A build of a measured kind is granted what it will take: none waits for it to grow.
                 if build && sized.is_none() {
                     state.last_build = Some(now);
                 }
-                self.hold_grant(
-                    &mut state,
-                    conversation,
+                let granting = Granting {
                     weight,
                     bytes,
-                    now,
                     waited,
                     signature,
                     base,
-                );
-                name_grant(&mut state, conversation, call, command);
+                };
+                self.begins(&mut state, start, command, held, granting, now);
                 let snapshot = self.view(&state);
                 drop(state);
                 self.flush();
                 self.publish(snapshot);
                 self.look();
-                return None;
+                return Ok(None);
             }
-            // It never ran, though Claude Code reported it as started, its description with it.
-            let label = refused_call(&mut state, call)
-                .map(|refused| refused.label)
+            // It never ran, though Claude Code reported it as started, its description with it. One
+            // the gate held so far keeps what it was reported as.
+            let reported = refused_call(&mut state, call);
+            let label = reported
+                .as_ref()
+                .map(|(_, refused)| refused.label.clone())
                 .filter(|reported| reported.contains('`'))
+                .or_else(|| {
+                    let wait = &state.slots[mine?];
+                    let same = wait
+                        .held
+                        .as_ref()
+                        .is_some_and(|h| Some(h.id.as_str()) == call);
+                    same.then(|| wait.label.clone())
+                })
                 .unwrap_or_else(|| command_label(command));
             // What the work started before it holds and has not taken yet, which is not free.
             let held = free
@@ -3326,7 +3744,7 @@ impl Broker {
                     "line",
                     format!(
                         "{} {} before it",
-                        plural(ahead, "chat's build waits", "chats' builds wait"),
+                        plural(ahead, "build waits", "builds wait"),
                         if ahead == 1 {
                             "its turn"
                         } else {
@@ -3360,7 +3778,7 @@ impl Broker {
                     "memory",
                     match (sized, &signature) {
                         (Some(need), Some(kind)) => format!(
-                            "a build needs {} of free memory (commit), from what builds of its kind (`{kind}`) took at their most, and {} is free{beside}",
+                            "a build needs {} of free memory (commit), from what builds of its kind (`{kind}`) took lately, and {} is free{beside}",
                             machine::bytes(need),
                             machine::bytes(available.unwrap_or_default())
                         ),
@@ -3402,33 +3820,50 @@ impl Broker {
                     ),
                 )
             };
-            match state
-                .slots
-                .iter_mut()
-                .find(|w| w.conversation == conversation)
-            {
-                Some(waiting) => {
+            let call = call.map(|id| HeldCall {
+                id: id.into(),
+                reported,
+            });
+            let place = match mine {
+                Some(at) => {
+                    let waiting = &mut state.slots[at];
                     waiting.why = code;
+                    waiting.renders = renders;
                     waiting.need = need;
                     waiting.sized = sized.is_some();
                     waiting.signature = signature.clone();
                     waiting.label = label;
+                    // The call it held before, asked again, was reported then.
+                    let same = matches!((&waiting.held, &call), (Some(a), Some(b)) if a.id == b.id);
+                    if !same {
+                        waiting.held = call;
+                    }
+                    waiting.id
                 }
-                None => state.slots.push(SlotWait {
-                    conversation: conversation.into(),
-                    label,
-                    weight,
-                    since: now,
-                    since_at: epoch_ms(),
-                    granted: None,
-                    bytes: 0,
-                    need,
-                    signature: signature.clone(),
-                    sized: sized.is_some(),
-                    why: code,
-                    told: false,
-                }),
-            }
+                None => {
+                    state.next += 1;
+                    let id = state.next;
+                    state.slots.push(SlotWait {
+                        id,
+                        conversation: asker.chat.into(),
+                        agent: asker.agent.map(String::from),
+                        held: call,
+                        label,
+                        weight,
+                        renders,
+                        since: now,
+                        since_at: epoch_ms(),
+                        granted: None,
+                        bytes: 0,
+                        need,
+                        signature: signature.clone(),
+                        sized: sized.is_some(),
+                        why: code,
+                        told: false,
+                    });
+                    id
+                }
+            };
             note_builds(&mut state, &running, cores, available);
             let list = running
                 .iter()
@@ -3449,80 +3884,136 @@ impl Broker {
                     format!(" ({})", list.join("; "))
                 }
             );
+            let reason = if weight == builds::Weight::Run {
+                format!(
+                    "This run did not start: {builds_now}, and {why}. Call {wait}, which returns once there is room for it, then run the same command again. Meanwhile keep working on what does not need it."
+                )
+            } else {
+                format!(
+                    "This build did not run: {builds_now}, and {why}. Call {wait}, which returns once a build slot is free for it, then run the same command again. Meanwhile keep working on what does not need the build."
+                )
+            };
             (
-                if weight == builds::Weight::Run {
-                    format!(
-                        "This run did not start: {builds_now}, and {why}. Call {wait}, which returns once there is room for it, then run the same command again. Meanwhile keep working on what does not need it."
-                    )
-                } else {
-                    format!(
-                        "This build did not run: {builds_now}, and {why}. Call {wait}, which returns once a build slot is free for this chat, then run the same command again. Meanwhile keep working on what does not need the build."
-                    )
+                Refusal {
+                    reason,
+                    place: Some(place),
                 },
                 self.view(&state),
             )
         };
         self.publish(snapshot);
         self.look();
-        Some(reason)
+        Ok(Some(refusal))
     }
 
-    /// Holds `bytes` of memory for `conversation`'s work of `weight` that starts now, and tells
-    /// its build script (the chat's `AGENT_STUDIO_PC_GRANT` file, `grant_file`).
-    #[allow(clippy::too_many_arguments)]
-    fn hold_grant(
+    /// The work of `start`, whose agent wrote it as `command`, begins now with what `granting` says.
+    /// A call the gate held until there was room for it, `held`, counts as running from here on.
+    fn begins(
         &self,
         state: &mut State,
-        conversation: &str,
-        weight: builds::Weight,
-        bytes: u64,
+        start: &Start,
+        command: &str,
+        held: Option<HeldCall>,
+        granting: Granting,
         now: Instant,
-        waited: Duration,
-        signature: Option<String>,
-        base: Option<u64>,
     ) {
-        let at_ms = epoch_ms();
-        // A grant its chat's earlier work held ends here, its run's peak kept.
-        if let Some(earlier) = state.grants.remove(conversation) {
-            self.keep_peak(state, earlier, now);
+        if let Some(call) = start.call {
+            state.refused.remove(call);
+            let reported = held.filter(|h| h.id == call).and_then(|h| h.reported);
+            report_begun(state, call, reported);
         }
-        state.grants.insert(
-            conversation.into(),
-            Grant {
-                weight,
-                bytes,
-                at: now,
-                at_ms,
-                waited,
-                call: None,
-                ended: false,
-                train: conversation.starts_with(train::PREFIX),
-                compiled: false,
-                signature,
-                base,
-                peak: 0,
-                label: None,
-            },
-        );
-        if let Some(folder) = self.grants_folder() {
-            let record = serde_json::json!({
-                "bytes": bytes,
-                "weight": weight.name(),
-                "grantedAt": at_ms,
-            });
-            if std::fs::create_dir_all(&folder).is_ok() {
-                let _ = std::fs::write(
-                    folder.join(format!("{}.json", file_safe(conversation))),
-                    record.to_string(),
-                );
+        self.hold_grant(state, start.asker, granting, now);
+        name_grant(state, start.call, command);
+    }
+
+    /// Holds memory for `asker`'s work that starts now, and tells its build script (the chat's
+    /// `AGENT_STUDIO_PC_GRANT` file, `grant_file`).
+    fn hold_grant(&self, state: &mut State, asker: Asker, granting: Granting, now: Instant) {
+        // What this agent's earlier work held ends here, its peak kept, unless that work goes on in
+        // the background; another agent of the chat holds its own.
+        let on: HashSet<String> = state
+            .runs
+            .values()
+            .flat_map(|run| run.calls.keys())
+            .chain(state.left.iter().map(|left| &left.id))
+            .cloned()
+            .collect();
+        self.end_grants(state, |g| {
+            g.of(asker) && !g.call.as_ref().is_some_and(|call| on.contains(call))
+        });
+        state.next += 1;
+        let id = state.next;
+        let Granting {
+            weight,
+            bytes,
+            waited,
+            signature,
+            mut base,
+        } = granting;
+        let mut alone = true;
+        for grant in state.grants.iter_mut() {
+            if grant.conversation == asker.chat {
+                grant.alone = false;
+                alone = false;
+                // What its other agents' work uses is theirs, and gone from its chat once it ends:
+                // counted as this one's base, it would hide what this one takes.
+                base = base
+                    .zip(grant.base)
+                    .map(|(now, then)| now.min(then))
+                    .or(base);
             }
+        }
+        state.grants.push(Grant {
+            id,
+            conversation: asker.chat.into(),
+            agent: asker.agent.map(String::from),
+            alone,
+            weight,
+            bytes,
+            at: now,
+            at_ms: epoch_ms(),
+            waited,
+            asked: None,
+            call: None,
+            ended: false,
+            train: asker.chat.starts_with(train::PREFIX),
+            compiled: false,
+            signature,
+            base,
+            peak: 0,
+            label: None,
+        });
+        self.write_grant(state, asker.chat);
+    }
+
+    /// Writes what `chat`'s newest work was granted where its build scripts read it
+    /// (`grant_file`), and takes that file away once the chat's work holds nothing.
+    fn write_grant(&self, state: &State, chat: &str) {
+        let Some(folder) = self.grants_folder() else {
+            return;
+        };
+        let file = folder.join(format!("{}.json", file_safe(chat)));
+        let newest = state.grants.iter().rfind(|g| g.conversation == chat);
+        let Some(grant) = newest else {
+            let _ = std::fs::remove_file(file);
+            return;
+        };
+        let record = json!({
+            "bytes": grant.bytes,
+            "weight": grant.weight.name(),
+            "grantedAt": grant.at_ms,
+        });
+        if std::fs::create_dir_all(&folder).is_ok() {
+            let _ = std::fs::write(file, record.to_string());
         }
     }
 
     /// Lets go of the grants whose work ended: its call ended, or went with the reply that reported
-    /// it and was not left running (`Left`), or never started within `GRANT`, the chat's compilers
-    /// stopped (a background build runs on after its call ended), and `builds::RAMP` passed since it
-    /// was granted. Returns whether any ended.
+    /// it and was not left running (`Left`), or never started within `GRANT`, and the chat's
+    /// compilers stopped (a build a command left in the background runs on after it) unless they may
+    /// be those of other work of the chat. One whose compilers were never seen had `builds::RAMP`
+    /// to start them: a build that compiled and ended held its memory that long too until
+    /// 2026-12-24, though half of them take less. Returns whether any ended.
     fn settle_grants(
         &self,
         state: &mut State,
@@ -3550,14 +4041,14 @@ impl Broker {
             chat_memory(reading, owners, |chat| {
                 state
                     .grants
-                    .get(chat)
-                    .is_some_and(|grant| grant.signature.is_some())
+                    .iter()
+                    .any(|grant| grant.conversation == chat && grant.signature.is_some())
             })
         });
-        for (conversation, grant) in state.grants.iter_mut() {
-            grant.compiled |= compiling.contains(conversation);
+        for grant in state.grants.iter_mut() {
+            grant.compiled |= compiling.contains(&grant.conversation);
             if let (Some(used), Some(_)) = (&used, &grant.signature) {
-                let now_used = used.get(conversation).copied().unwrap_or(0);
+                let now_used = used.get(&grant.conversation).copied().unwrap_or(0);
                 let base = *grant.base.get_or_insert(now_used);
                 grant.peak = grant.peak.max(now_used.saturating_sub(base));
             }
@@ -3569,47 +4060,68 @@ impl Broker {
             .chain(state.left.iter().map(|left| &left.id))
             .map(String::as_str)
             .collect();
-        let ended: Vec<String> = state
+        let age = |grant: &Grant| now.saturating_duration_since(grant.at);
+        // A train's grant is its build's, however long the train takes to start it.
+        let done = |grant: &Grant| {
+            if grant.train {
+                grant.ended || grant.compiled
+            } else {
+                grant.ended
+                    || match &grant.call {
+                        Some(call) => !calls.contains(call.as_str()),
+                        None => age(grant) >= GRANT,
+                    }
+            }
+        };
+        let goes_on: HashSet<&str> = state
             .grants
             .iter()
-            .filter(|(conversation, grant)| {
-                let age = now.saturating_duration_since(grant.at);
-                // A train's grant is its build's, however long the train takes to start it.
-                let done = if grant.train {
-                    grant.ended || grant.compiled
-                } else {
-                    grant.ended
-                        || match &grant.call {
-                            Some(call) => !calls.contains(call.as_str()),
-                            None => age >= GRANT,
-                        }
-                };
-                done && age >= builds::RAMP && !compiling.contains(*conversation)
-            })
-            .map(|(conversation, _)| conversation.clone())
+            .filter(|grant| !done(grant))
+            .map(|grant| grant.conversation.as_str())
             .collect();
-        for conversation in &ended {
-            self.end_grant(state, conversation);
-        }
-        !ended.is_empty()
+        let left = left_running(state);
+        let ended: HashSet<u64> = state
+            .grants
+            .iter()
+            .filter(|grant| {
+                let chat = grant.conversation.as_str();
+                // Its chat's compilers may be those of other work of it, unless it was left running.
+                let others = goes_on.contains(chat) && !grant.is_of(&left);
+                done(grant)
+                    && (grant.compiled || age(grant) >= builds::RAMP)
+                    && (!compiling.contains(chat) || others)
+            })
+            .map(|grant| grant.id)
+            .collect();
+        self.end_grants(state, |grant| ended.contains(&grant.id))
     }
 
-    fn end_grant(&self, state: &mut State, conversation: &str) {
-        if let Some(grant) = state.grants.remove(conversation) {
-            self.keep_peak(state, grant, Instant::now());
+    /// Lets go of the grants `over` picks, and returns whether there were any.
+    fn end_grants(&self, state: &mut State, over: impl Fn(&Grant) -> bool) -> bool {
+        let (gone, kept): (Vec<Grant>, Vec<Grant>) = std::mem::take(&mut state.grants)
+            .into_iter()
+            .partition(|grant| over(grant));
+        state.grants = kept;
+        let (now, ended) = (Instant::now(), !gone.is_empty());
+        let chats: HashSet<String> = gone.iter().map(|g| g.conversation.clone()).collect();
+        for grant in gone {
+            self.keep_peak(state, grant, now);
         }
-        if let Some(folder) = self.grants_folder() {
-            let _ = std::fs::remove_file(folder.join(format!("{}.json", file_safe(conversation))));
+        for chat in chats {
+            self.write_grant(state, &chat);
         }
+        ended
     }
 
     /// Keeps what a run or a build that held `grant` took at its most among its kind's peaks, once
     /// it ran long enough to be read (`PEAK_AFTER`), and saves them beside the history. A build's
     /// counts only once its chat's compilers were seen: one that compiled nothing, or one inside
-    /// WSL, whose compilers this computer does not see, would teach its kind to ask too little.
+    /// WSL, whose compilers this computer does not see, would teach its kind to ask too little. One
+    /// beside other work of its chat counts for nothing: nobody can tell what was whose.
     fn keep_peak(&self, state: &mut State, grant: Grant, now: Instant) {
         let Some(kind) = grant.signature else { return };
         if grant.peak == 0
+            || !grant.alone
             || now.saturating_duration_since(grant.at) < PEAK_AFTER
             || (grant.weight == builds::Weight::Build && !grant.compiled)
         {
@@ -3657,6 +4169,20 @@ impl Broker {
             "unused",
         );
         let mut changed = state.slots.len() != waiting;
+        // What a measurement holds waits until it ends, in its place: a slot kept for it is free for
+        // the measuring chat, which alone builds meanwhile. One of GPU work alone lets every chat
+        // build.
+        let held: Vec<bool> = {
+            let first = state.queue.first();
+            let holds = |w: &SlotWait| first.is_some_and(|r| r.holds(&w.conversation, w.renders));
+            state.slots.iter().map(holds).collect()
+        };
+        for (wait, _) in state.slots.iter_mut().zip(&held).filter(|(_, held)| **held) {
+            changed |= wait.granted.is_some();
+            wait.granted = None;
+            wait.bytes = 0;
+            wait.told = false;
+        }
         let mut taken = running
             + state
                 .slots
@@ -3668,25 +4194,12 @@ impl Broker {
         }
         let mut holding =
             !state.grants.is_empty() || state.slots.iter().any(|w| w.granted.is_some());
-        // While a measurement holds the computer, only its own chat may build; one of GPU work
-        // alone lets every chat build.
-        let holder = state
-            .queue
-            .first()
-            .filter(|r| r.holding.is_some() && r.scope == Scope::Computer)
-            .map(|r| r.conversation.clone());
         // Builds take their turns; a run or a build of a few files behind one that waits starts
         // when there is room for it.
         let mut builds_wait = false;
-        for index in 0..state.slots.len() {
-            if state.slots[index].granted.is_some() {
+        for (index, held) in held.into_iter().enumerate() {
+            if held || state.slots[index].granted.is_some() {
                 continue;
-            }
-            if holder
-                .as_ref()
-                .is_some_and(|holder| *holder != state.slots[index].conversation)
-            {
-                break;
             }
             let weight = state.slots[index].weight;
             let build = weight == builds::Weight::Build;
@@ -3713,12 +4226,16 @@ impl Broker {
             };
             // Short of room for two compilers while other work holds memory, a build waits a
             // while for it, and the builds behind it with it.
-            let asking = state.slots[index].conversation.as_str();
-            let others_hold = state.grants.keys().any(|c| c != asking)
+            let asking = &state.slots[index];
+            let asker = Asker {
+                chat: &asking.conversation,
+                agent: asking.agent.as_deref(),
+            };
+            let others_hold = state.grants.iter().any(|g| !g.of(asker))
                 || state
                     .slots
                     .iter()
-                    .any(|w| w.granted.is_some() && w.conversation != asking);
+                    .any(|w| w.granted.is_some() && !w.of(asker));
             let waited = now.saturating_duration_since(state.slots[index].since);
             if build && !sized && builds::waits_for_more(bytes, others_hold, waited) {
                 state.slots[index].why = "compilers";
@@ -3753,9 +4270,10 @@ impl Broker {
         wait: &str,
     ) -> Option<String> {
         let light = server == "agent_studio" || light::remote_server(server);
+        let load = if light { Load::Light } else { Load::Heavy };
         let asked = || format!("{} of {}", shortened(tool, 80), shortened(server, 80));
         // A server here may drive a program that renders, as unreal-mcp drives an editor's.
-        self.hold(conversation, light, !light, Asked::Tool, call, wait, asked)
+        self.hold(conversation, load, !light, Asked::Tool, call, wait, asked)
     }
 
     /// A job Agent Studio runs for a workflow (`WORKFLOW`, `SCREEN`) at the gate, as `id`.
@@ -3805,11 +4323,12 @@ impl Broker {
                     )]),
                 },
             );
+            began(&mut state, id);
             if weight.is_some() {
                 if let Some(grant) = state
                     .grants
-                    .get_mut(id)
-                    .filter(|g| g.call.is_none() && !g.ended)
+                    .iter_mut()
+                    .find(|g| g.conversation == id && g.call.is_none() && !g.ended)
                 {
                     grant.call = Some(id.into());
                     grant.label = Some(label);
@@ -3835,8 +4354,8 @@ impl Broker {
             let waiting = state.slots.len();
             end_slot_waits(&mut state, |w| w.conversation == id, "stopped");
             let stopped = state.slots.len() != waiting;
-            if let Some(grant) = state.grants.get_mut(id) {
-                grant.ended = true;
+            for grant in state.grants.iter_mut() {
+                grant.ended |= grant.conversation == id;
             }
             let weighed = ran
                 .as_ref()
@@ -3866,7 +4385,7 @@ impl Broker {
     fn hold(
         &self,
         conversation: &str,
-        light: bool,
+        load: Load,
         renders: bool,
         asked: Asked,
         call: Option<&str>,
@@ -3875,19 +4394,14 @@ impl Broker {
     ) -> Option<String> {
         let (reason, snapshot) = {
             let mut state = self.lock();
-            let first = state.queue.first_mut()?;
             // While it waits for a lull, other chats work on.
-            first.holding?;
-            // A measurement of GPU work alone holds only what renders.
-            if first.scope == Scope::Gpu && !renders {
-                return None;
-            }
-            // A chat asked to hand over finishes what it needs first.
-            let handing = first
-                .asks
-                .iter()
-                .any(|a| a.conversation == conversation && a.ended.is_none() && !a.closing);
-            if first.conversation == conversation || handing || light {
+            let first = state.queue.first_mut()?;
+            let passes = match load {
+                Load::Light => true,
+                Load::Brief => first.waits_for_older_work(),
+                Load::Heavy => false,
+            };
+            if passes || !first.holds(conversation, renders) {
                 return None;
             }
             // A command waited once however often its call asks.
@@ -3895,7 +4409,7 @@ impl Broker {
                 first.refused += 1;
             }
             // As Claude Code reported it before it asked: a first report may lack its command.
-            let refused = refused_call(&mut state, call);
+            let refused = refused_call(&mut state, call).map(|(_, call)| call);
             let weighed = refused.as_ref().is_some_and(|call| call.weight.is_some());
             let label = refused
                 .map(|call| call.label)
@@ -3920,7 +4434,13 @@ impl Broker {
             Asked::Command => ("This command", "run the same command again"),
             Asked::Tool => ("This tool call", "make the same call again"),
         };
+        // What of theirs runs until the work begun before it has ended.
+        let older = first.waits_for_older_work() && first.scope == Scope::Computer;
         let (reserved, others) = match first.scope {
+            Scope::Computer if older => (
+                "this computer for a performance measurement",
+                "other chats' builds, tests, games, long commands and MCP tool calls wait until it ends",
+            ),
             Scope::Computer => (
                 "this computer for a performance measurement",
                 "other chats' commands and MCP tool calls wait until it ends",
@@ -3930,8 +4450,13 @@ impl Broker {
                 "other chats' games, editors, browser tests and MCP tool calls of programs here wait until it ends, while builds and headless tests run on",
             ),
         };
+        let meanwhile = if older {
+            "Meanwhile work on: commands that neither build, test nor draw still run for now, in the foreground and with no raised timeout."
+        } else {
+            "Meanwhile keep reading and editing files; light commands such as git status, ls and rg still run."
+        };
         format!(
-            "{what} did not run: {} reserved {reserved} ({}), and {others}, {}. Call {wait}, which returns once the computer is free, then {again}. Meanwhile keep reading and editing files; light commands such as git status, ls and rg still run.",
+            "{what} did not run: {} reserved {reserved} ({}), and {others}, {}. Call {wait}, which returns once the computer is free, then {again}. {meanwhile}",
             self.chat(&first.conversation),
             first.purpose,
             match first.opened {
@@ -3948,17 +4473,20 @@ impl Broker {
         )
     }
 
-    /// Waits for `conversation`'s turn: the window of its own reservation, or else for no other
-    /// chat to hold the computer. The answer says how long it waited and what for.
+    /// Waits for what `asker` waits for: the window of its chat's own reservation, or else for no
+    /// other chat to hold the computer, its chat's turn at a name, or a slot or room for the build
+    /// or run the gate turned back from that agent. The answer says how long it waited and what for.
     /// `reason` hears what the chat waits for while it waits, for its reply's time report: the
     /// computer (`held`), a build slot (`slot`) or its turn at a name (`turn`), and None once it
     /// no longer waits.
-    pub async fn wait(
+    pub async fn wait<'a>(
         &self,
-        conversation: &str,
+        asker: impl Into<Asker<'a>>,
         cancel: &CancellationToken,
         reason: &(dyn Fn(Option<&'static str>) + Send + Sync),
     ) -> Result<String, String> {
+        let asker = asker.into();
+        let conversation = asker.chat;
         let mut changes = self.version.subscribe();
         let began = Instant::now();
         // What comes for the chat once this wait began, the wait tells it (`grant_news`); what
@@ -3973,7 +4501,7 @@ impl Broker {
             }
             (
                 state.queue.iter().any(|r| r.conversation == conversation),
-                state.slots.iter().any(|w| w.conversation == conversation),
+                state.slots.iter().any(|w| w.of(asker)),
                 state
                     .turns
                     .iter()
@@ -4003,13 +4531,13 @@ impl Broker {
         }
         let result = loop {
             // A message ends the wait: the agent reads it, and waits again when it must.
-            if let Some(messages) = self.deliver(conversation) {
-                let status = self.wait_status(conversation);
+            if let Some(messages) = self.take_messages(asker, true) {
+                let status = self.wait_status(asker);
                 // What became of its branch was told now.
                 self.lock().outcomes.remove(conversation);
                 break Ok(format!("{messages}\n\n{status}"));
             }
-            listening.get_or_insert_with(|| Listening::new(self, conversation));
+            listening.get_or_insert_with(|| Listening::new(self, asker));
             let step = {
                 let mut state = self.lock();
                 let asked = state
@@ -4022,10 +4550,10 @@ impl Broker {
                         })
                     })
                     .map(|first| (first.conversation.clone(), first.purpose.clone()));
-                let held = state
-                    .queue
-                    .first()
-                    .is_some_and(|r| r.conversation != conversation && r.holding.is_some());
+                let place = place_of(&state, asker);
+                let held = holds_wait(&state, asker);
+                // A sub-agent whose build waits for a slot waits for nothing its chat is in line for.
+                let builds = asker.agent.is_some() && place.is_some();
                 if let Some((holder, purpose)) = asked {
                     Step::Done(format!(
                         "{} asked this chat to hand over what it holds for its measurement ({purpose}). Your commands run again until you do: finish what you need, then call pc_release.",
@@ -4040,7 +4568,10 @@ impl Broker {
                     {
                         None => Step::Ended,
                         Some(0) if state.queue[0].opened.is_some() => {
-                            state.queue[0].told = state.queue[0].opened;
+                            // The agent that reserved hears it too, where another waited.
+                            if state.queue[0].agent.as_deref() == asker.agent {
+                                state.queue[0].told = state.queue[0].opened;
+                            }
                             Step::Opened(self.opened_text(&state.queue[0], began.elapsed()))
                         }
                         // Holding other chats' new work with its window closed, it says what the
@@ -4057,17 +4588,18 @@ impl Broker {
                         }
                         Some(_) => Step::Wait("held", false),
                     }
-                } else if state
-                    .turns
-                    .iter()
-                    .any(|t| t.conversation == conversation && t.granted.is_none())
+                } else if !builds
+                    && state
+                        .turns
+                        .iter()
+                        .any(|t| t.conversation == conversation && t.granted.is_none())
                 {
                     // Its turn first: a measurement holding the computer meanwhile holds its
                     // commands, not this wait, which its time report counts as waiting for its
                     // turn and the measurement's report leaves out (until 2026-11-26 the hold came
                     // first: 43 of one chat's 172 minutes in line read as held).
                     Step::Wait("turn", false)
-                } else if has_car(&state, conversation) {
+                } else if !builds && has_car(&state, conversation) {
                     // Its branch on a merge train, which lands it or gives it back: its time
                     // report counts this as waiting for its turn at the landing.
                     Step::Wait("turn", false)
@@ -4086,11 +4618,7 @@ impl Broker {
                     } else {
                         Step::Wait("held", false)
                     }
-                } else if let Some(wait) = state
-                    .slots
-                    .iter_mut()
-                    .find(|w| w.conversation == conversation)
-                {
+                } else if let Some(wait) = place.map(|at| &mut state.slots[at]) {
                     let after = if slot {
                         format!(" after {}", duration(began.elapsed()))
                     } else {
@@ -4099,11 +4627,11 @@ impl Broker {
                     wait.told |= wait.granted.is_some();
                     match (wait.granted, wait.weight) {
                         (Some(at), builds::Weight::Run) => Step::Done(format!(
-                            "Room for a game or test run is free for this chat{after}: run it now. The room waits {} for it.",
+                            "Room for your game or test run is free{after}: run it now. The room waits {} for it.",
                             duration(GRANT.saturating_sub(at.elapsed()))
                         )),
                         (Some(at), _) => Step::Done(format!(
-                            "A build slot is free for this chat{after}: run your build now. The slot waits {} for it.",
+                            "A build slot is free for you{after}: run your build now. The slot waits {} for it.",
                             duration(GRANT.saturating_sub(at.elapsed()))
                         )),
                         (None, _) => Step::Wait("slot", false),
@@ -4114,7 +4642,7 @@ impl Broker {
                         .iter_mut()
                         .filter(|t| t.conversation == conversation && turns.contains(&t.key))
                         .map(|t| {
-                            t.told = true;
+                            t.told |= t.agent.as_deref() == asker.agent;
                             t.name.clone()
                         })
                         .collect();
@@ -4219,15 +4747,15 @@ impl Broker {
             .collect()
     }
 
-    /// Where `conversation` stands, for an agent that went on working beside its `pc_wait`
+    /// Where `asker` stands, for an agent that went on working beside its `pc_wait`
     /// (`tools::CodexWait`), with what its own reservation does to the others meanwhile. An agent
     /// that still waits for something hears not to end its turn instead, which a Claude chat's
     /// `pc_wait`, holding its turn until it returns, never lets it do (requested 2026-12-16).
-    fn went_on_status(&self, conversation: &str) -> String {
+    fn went_on_status(&self, asker: Asker) -> String {
         let holds = self.lock().queue.first().is_some_and(|r| {
-            r.conversation == conversation && r.holding.is_some() && r.opened.is_none()
+            r.conversation == asker.chat && r.holding.is_some() && r.opened.is_none()
         });
-        let status = self.wait_status(conversation);
+        let status = self.wait_status(asker);
         let mut text = status.to_string();
         if holds {
             text.push_str(" Meanwhile your reservation holds other chats' new commands and MCP tool calls: wait for your window now, or call pc_release and reserve again once you are ready to measure.");
@@ -4238,8 +4766,9 @@ impl Broker {
         text
     }
 
-    /// Where `conversation` stands after reading its messages in `pc_wait`.
-    fn wait_status(&self, conversation: &str) -> &'static str {
+    /// Where `asker` stands after reading its messages in `pc_wait`.
+    fn wait_status(&self, asker: Asker) -> &'static str {
+        let conversation = asker.chat;
         let state = self.lock();
         match state
             .queue
@@ -4259,13 +4788,13 @@ impl Broker {
                 {
                     "Your commands and tool calls run again until you hand over with pc_release."
                 }
-                Some(first) if first.holding.is_some() => {
+                Some(_) if holds_wait(&state, asker) => {
                     "The computer is still reserved: call pc_wait again before running a command or an MCP tool call."
                 }
                 _ if state
                     .slots
                     .iter()
-                    .any(|w| w.conversation == conversation && w.granted.is_none()) =>
+                    .any(|w| w.of(asker) && w.granted.is_none()) =>
                 {
                     "Your build still waits for a slot: call pc_wait again before running it."
                 }
@@ -4408,6 +4937,7 @@ impl Broker {
                 .slots
                 .iter()
                 .map(|w| SlotView {
+                    id: format!("slot-{}", w.id),
                     conversation_id: w.conversation.clone(),
                     label: w.label.clone(),
                     weight: w.weight.name(),
@@ -4475,8 +5005,8 @@ impl Broker {
                 let mut grants: Vec<GrantView> = state
                     .grants
                     .iter()
-                    .map(|(conversation, grant)| GrantView {
-                        conversation_id: conversation.clone(),
+                    .map(|grant| GrantView {
+                        conversation_id: grant.conversation.clone(),
                         weight: grant.weight.name(),
                         bytes: grant.bytes,
                         since: grant.at_ms,
@@ -4561,11 +5091,11 @@ impl Broker {
             "Reserved, and the window is open: no other chat runs busy work now. Measure, then call pc_release.".into()
         } else if mine.holding.is_none() {
             format!(
-                "Reserved: your window opens at the first moment no other chat runs busy work: a command, an MCP tool call or background work its reply waits on, unless it has stayed idle, as a watcher between its checks does. Until then other chats work on, and if no such moment comes within {}, their new commands and MCP tool calls wait from then on, except light ones such as git status. Call pc_wait: it returns once the window opens.",
+                "Reserved: your window opens at the first moment no other chat runs busy work: a command, an MCP tool call or background work its reply waits on, unless it has stayed idle, as a watcher between its checks does. Until then other chats work on, and if no such moment comes within {}, their new builds, tests, games, long commands and MCP tool calls wait from then on, and every new command but light ones such as git status once what ran then has ended. Call pc_wait: it returns once the window opens.",
                 duration(self.settings().lull())
             )
         } else {
-            "Reserved: from now on other chats' commands and MCP tool calls wait, except light commands such as git status. Call pc_wait: it returns once the work below has finished or gone idle and the window opens.".into()
+            "Reserved: from now on other chats' builds, tests, games, long commands and MCP tool calls wait, and every new command but light ones such as git status once the work below has ended. Call pc_wait: it returns once that work has finished or gone idle and the window opens.".into()
         };
         if mine.scope == Scope::Gpu {
             text.push_str(" This reservation is of GPU work alone: only other chats' games, editors, browser tests and MCP tool calls of programs here keep its window closed or wait, and their builds and headless tests run on beside it.");
@@ -4649,16 +5179,17 @@ impl Broker {
                     }
                 }
                 Some(first) if first.holding.is_none() => format!(
-                    "{} reserved the computer ({}) and waits for a moment when no other chat runs heavy work. Other chats' commands and MCP tool calls still run; in {} without such a moment, their new ones wait until its measurement ends.",
+                    "{} reserved the computer ({}) and waits for a moment when no other chat runs heavy work. Other chats' commands and MCP tool calls still run; in {} without such a moment, their new builds, tests, games and long commands wait until its measurement ends.",
                     capitalized(&self.named(&first.conversation)),
                     first.purpose,
                     lull_left(first)
                 ),
                 Some(first) => format!(
-                    "{} holds the computer ({}); {}. Other chats' commands and MCP tool calls wait until it ends: call pc_wait before running one.",
+                    "{} holds the computer ({}); {}. Other chats' {} wait until it ends: call pc_wait before running one.",
                     capitalized(&self.named(&first.conversation)),
                     first.purpose,
-                    if first.opened.is_some() { "its window is open" } else { "it waits for other chats' busy commands and tool calls to finish or go idle" }
+                    if first.opened.is_some() { "its window is open" } else { "it waits for other chats' busy commands and tool calls to finish or go idle" },
+                    if first.waits_for_older_work() { "builds, tests, games, long commands and MCP tool calls" } else { "commands and MCP tool calls" }
                 ),
             };
             if state.queue.first().is_some_and(|r| r.scope == Scope::Gpu) {
@@ -5544,6 +6075,7 @@ impl Broker {
                         name: format!("the landing of {repository}"),
                         landing: true,
                         conversation: id.clone(),
+                        agent: None,
                         run_id: format!("{id}:{turn}"),
                         purpose: format!("merge train of {}", plural(cars, "branch", "branches")),
                         asked: now,
@@ -5570,13 +6102,19 @@ impl Broker {
             if came
                 && !measuring
                 && !state.slots.iter().any(|w| w.conversation == id)
-                && !state.grants.contains_key(&id)
+                && !state.grants.iter().any(|g| g.conversation == id)
             {
                 let label = format!("the merge train of {}", state.lines[&id].repository);
+                state.next += 1;
+                let place = state.next;
                 state.slots.push(SlotWait {
+                    id: place,
                     conversation: id.clone(),
+                    agent: None,
+                    held: None,
                     label,
                     weight: builds::Weight::Build,
+                    renders: false,
                     since: now,
                     since_at: epoch_ms(),
                     granted: None,
@@ -5617,9 +6155,15 @@ impl Broker {
             let kept = state.slots.remove(index);
             state.last_build = Some(now);
             slot_wait_ended(state, &kept, "started");
-            let waited = kept.waited(now);
-            self.hold_grant(state, &id, kept.weight, kept.bytes, now, waited, None, None);
-            if let Some(grant) = state.grants.get_mut(&id) {
+            let granting = Granting {
+                weight: kept.weight,
+                bytes: kept.bytes,
+                waited: kept.waited(now),
+                signature: None,
+                base: None,
+            };
+            self.hold_grant(state, id.as_str().into(), granting, now);
+            if let Some(grant) = state.grants.last_mut() {
                 grant.label = Some(kept.label.clone());
             }
             state.next += 1;
@@ -5795,6 +6339,7 @@ impl Broker {
                 state.messages.push(Message {
                     from: None,
                     to: to.into(),
+                    agent: None,
                     text,
                     hand_over: false,
                     sent: None,
@@ -5869,6 +6414,7 @@ impl Broker {
                     state.messages.push(Message {
                         from: None,
                         to: chat,
+                        agent: None,
                         text: format!(
                             "{branch} of {repository} moved{}: a merge train landed {}. Fetch it and merge it into your branch before you push.",
                             sha.as_deref()
@@ -5897,9 +6443,7 @@ impl Broker {
                 None => vec![],
             };
             // Its command ended, and what it ran with it.
-            if state.grants.contains_key(&line_id) {
-                self.end_grant(&mut state, &line_id);
-            }
+            self.end_grants(&mut state, |g| g.conversation == line_id);
             let car_record = |car: &train::Car, outcome: &str, reason: Option<&String>| {
                 json!({
                     "id": car.id,
@@ -6108,38 +6652,29 @@ impl Drop for Ticket {
     }
 }
 
-/// Ends a chat's wait when `pc_wait` returns, is stopped or its reply goes.
-/// A `pc_wait` of `conversation` under way, which tells its chat what comes for it, so that no
-/// message does (`grant_news`). It counts until the wait ends, whatever ends it.
+/// A `pc_wait` of an agent under way, which tells it what comes, so that no message does
+/// (`grant_news`). It counts until the wait ends, whatever ends it.
 struct Listening<'a> {
     broker: &'a Broker,
-    conversation: String,
+    who: (String, Option<String>),
 }
 impl<'a> Listening<'a> {
-    fn new(broker: &'a Broker, conversation: &str) -> Self {
-        *broker
-            .lock()
-            .listening
-            .entry(conversation.into())
-            .or_default() += 1;
-        Self {
-            broker,
-            conversation: conversation.into(),
-        }
+    fn new(broker: &'a Broker, asker: Asker) -> Self {
+        let who = (asker.chat.to_string(), asker.agent.map(String::from));
+        broker.lock().listening.push(who.clone());
+        Self { broker, who }
     }
 }
 impl Drop for Listening<'_> {
     fn drop(&mut self) {
         let mut state = self.broker.lock();
-        if let Some(count) = state.listening.get_mut(&self.conversation) {
-            *count -= 1;
-            if *count == 0 {
-                state.listening.remove(&self.conversation);
-            }
+        if let Some(at) = state.listening.iter().position(|who| *who == self.who) {
+            state.listening.swap_remove(at);
         }
     }
 }
 
+/// Ends a chat's wait when `pc_wait` returns, is stopped or its reply goes.
 struct WaitGuard<'a> {
     broker: &'a Broker,
     id: u64,
@@ -6233,6 +6768,7 @@ fn wake_holders(state: &mut State, now: Instant) -> bool {
     messages.extend(told.iter().map(|(_, to, text)| Message {
         from: None,
         to: (*to).clone(),
+        agent: None,
         text: text.clone(),
         hand_over: false,
         sent: None,
@@ -6281,9 +6817,9 @@ fn running_builds(
         }
     }
     // So does one left running in the background, which its grant tells.
-    for (chat, grant) in &state.grants {
+    for grant in &state.grants {
         if grant.weight == builds::Weight::Light {
-            tracked.insert(chat.clone());
+            tracked.insert(grant.conversation.clone());
         }
     }
     if let Some((reading, owners)) = machine {
@@ -6334,32 +6870,33 @@ fn cores() -> u32 {
 }
 
 /// A call the gate refused, which Claude Code reported as started before it asked the gate: it
-/// never ran, so it counts for nothing until it ends. Returns it as it was reported.
-fn refused_call(state: &mut State, call: Option<&str>) -> Option<Call> {
+/// never ran, so it counts for nothing until it ends. Returns it as it was reported, with its reply.
+fn refused_call(state: &mut State, call: Option<&str>) -> Option<(String, Call)> {
     let call = call?;
     state.refused.insert(call.into());
     let mut refused = None;
-    for run in state.runs.values_mut() {
+    for (run_id, run) in state.runs.iter_mut() {
         if let Some(removed) = run.calls.remove(call) {
-            refused = Some(removed);
+            refused = Some((run_id.clone(), removed));
         }
     }
     refused
 }
 
-/// Gives the grant `conversation`'s work just took to the call that asked, whose end then ends it,
-/// when Claude Code reported that call before asking the gate, as it does; a call reported only
-/// later takes it then (`Broker::tool`). Until 2026-12-16 only the latter happened, so a Claude
-/// chat's grant outlived a short build and left a game or a test run, after `GRANT`. Names it for
-/// the window too: by that call, with its description, else by `command`.
-fn name_grant(state: &mut State, conversation: &str, call: Option<&str>, command: &str) {
+/// Gives the grant just taken to the call that asked, whose end then ends it, when Claude Code
+/// reported that call before asking the gate, as it does; a call reported only later takes it then
+/// (`Broker::tool`). Until 2026-12-16 only the latter happened, so a Claude chat's grant outlived a
+/// short build and left a game or a test run, after `GRANT`. Names it for the window too: by that
+/// call, with its description, else by `command`.
+fn name_grant(state: &mut State, call: Option<&str>, command: &str) {
     let reported = call.and_then(|id| {
         let call = state.runs.values().find_map(|run| run.calls.get(id))?;
         Some((id.to_string(), call.label.clone()))
     });
-    if let Some(grant) = state.grants.get_mut(conversation) {
-        let (call, label) = reported.unzip();
-        grant.call = call;
+    if let Some(grant) = state.grants.last_mut() {
+        let (reported, label) = reported.unzip();
+        grant.asked = call.map(String::from);
+        grant.call = reported;
         grant.label = Some(
             label
                 .filter(|label| label.contains('`'))
@@ -6368,16 +6905,47 @@ fn name_grant(state: &mut State, conversation: &str, call: Option<&str>, command
     }
 }
 
+/// The lengths of the command, as its agent wrote it, and of the description a call was reported
+/// with (`Call::read`): a CLI hook may put a line of its own before the command.
+fn lengths(tool: &ToolActivity) -> (usize, usize) {
+    let command = light::own(tool.command().unwrap_or_default());
+    (command.len(), tool.detail().map_or(0, str::len))
+}
+
+/// The call `tool` reports as running, in the chat `conversation` holding what `turns` say.
+fn reported_call(tool: &ToolActivity, turns: &[Turn], conversation: &str) -> Call {
+    let command = light::own(tool.command().unwrap_or_default());
+    let light = match tool.connected() {
+        Some((server, _)) => light::remote_server(server),
+        None => {
+            !command.is_empty()
+                && (light::is_light(&command)
+                    || (landing_in(turns, conversation) && light::is_landing_light(&command)))
+        }
+    };
+    let weight = (!light).then(|| builds::weight(&command)).flatten();
+    Call {
+        label: label_of(tool),
+        light,
+        // A server's tool may drive a program that renders, as unreal-mcp drives an editor's.
+        renders: !light && (tool.connected().is_some() || builds::renders(&command)),
+        weight,
+        run: weight.and_then(|_| builds::run_kind(&command)),
+        since: epoch_ms(),
+        read: lengths(tool),
+    }
+}
+
 /// The builds and runs under way (`WorkView`), earliest first: the calls of running replies and of
 /// workflows' jobs, what replies left running in the background, and the merge trains' builds,
 /// which their grants tell.
 fn works(state: &State) -> Vec<WorkView> {
     let called = |conversation: &String, id: &String, call: &Call| {
-        // Its chat's grant, when this call took it.
+        // The grant this call took.
         let grant = state
             .grants
-            .get(conversation)
-            .filter(|grant| grant.call.as_ref() == Some(id));
+            .iter()
+            .find(|grant| grant.call.as_ref() == Some(id));
         Some(WorkView {
             conversation_id: conversation.clone(),
             weight: call.weight?.name(),
@@ -6409,9 +6977,9 @@ fn works(state: &State) -> Vec<WorkView> {
             state
                 .grants
                 .iter()
-                .filter(|(_, grant)| grant.train)
-                .map(|(train, grant)| WorkView {
-                    conversation_id: train.clone(),
+                .filter(|grant| grant.train)
+                .map(|grant| WorkView {
+                    conversation_id: grant.conversation.clone(),
                     weight: grant.weight.name(),
                     run: None,
                     label: grant.label.clone().unwrap_or_default(),
@@ -6458,6 +7026,45 @@ fn command_label(command: &str) -> String {
         .find(|l| !l.is_empty() && !light::hook_line(l))
         .map(|line| format!("`{}`", shortened(line, 160)))
         .unwrap_or_else(|| "a build".into())
+}
+
+/// Where `asker` waits for a slot or for room: its place that has one, or else its first.
+fn place_of(state: &State, asker: Asker) -> Option<usize> {
+    let mut own = (0..state.slots.len()).filter(|at| state.slots[*at].of(asker));
+    let kept = own.clone().find(|at| state.slots[*at].granted.is_some());
+    kept.or_else(|| own.next())
+}
+
+/// Whether a measurement holds what `asker` waits for: its build or run in line, else what it was
+/// refused, which one of GPU work alone holds where it renders.
+fn holds_wait(state: &State, asker: Asker) -> bool {
+    let renders = place_of(state, asker).is_none_or(|at| state.slots[at].renders);
+    let first = state.queue.first();
+    first.is_some_and(|r| r.holds(asker.chat, renders))
+}
+
+/// The call `id`, which the gate held as `reported`, begins now, in the reply that reported it.
+fn report_begun(state: &mut State, id: &str, reported: Option<(String, Call)>) {
+    let Some((run_id, reported)) = reported else {
+        return;
+    };
+    if let Some(run) = state.runs.get_mut(&run_id) {
+        let begun = Call {
+            since: epoch_ms(),
+            ..reported
+        };
+        run.calls.insert(id.into(), begun);
+        began(state, id);
+    }
+}
+
+/// The call `id` begins now (`State::began`).
+fn began(state: &mut State, id: &str) {
+    let now = Instant::now();
+    state
+        .began
+        .retain(|_, at| now.saturating_duration_since(*at) < IDLE_FOR);
+    state.began.insert(id.into(), now);
 }
 
 /// Whether `conversation`'s work has stayed idle by every reading that can tell (`Idle`): on this
@@ -6569,6 +7176,12 @@ fn heard_work(
 
 /// The work other chats run now: their commands, and the background work their CLIs keep.
 fn items(state: &State, background: &[BackgroundWork], now: Instant) -> Vec<Item> {
+    // What a chat did before its call began says nothing of that call: a window opened beside a test
+    // run of a second, whose chat had been thinking until then.
+    let lasted = |key: &str| {
+        let at = state.began.get(key);
+        at.is_none_or(|at| now.saturating_duration_since(*at) >= IDLE_FOR)
+    };
     let mut items: Vec<Item> = state
         .runs
         .values()
@@ -6582,7 +7195,7 @@ fn items(state: &State, background: &[BackgroundWork], now: Instant) -> Vec<Item
                 renders: call.renders,
                 in_progress: true,
                 background: false,
-                idle,
+                idle: idle && lasted(id),
             })
         })
         .collect();
@@ -6622,7 +7235,7 @@ fn items(state: &State, background: &[BackgroundWork], now: Instant) -> Vec<Item
             renders: builds::renders(&work.label),
             in_progress: running.contains(work.conversation.as_str()),
             background: true,
-            idle: idle_now(state, &work.conversation, now),
+            idle: idle_now(state, &work.conversation, now) && lasted(&work.id),
         });
     }
     items.sort_by(|a, b| a.conversation.cmp(&b.conversation).then(a.key.cmp(&b.key)));
@@ -6974,18 +7587,25 @@ fn available(
         return Some(free);
     }
     let used = owners
-        .map(|owners| chat_memory(reading, owners, |chat| state.grants.contains_key(chat)))
+        .map(|owners| {
+            chat_memory(reading, owners, |chat| {
+                state.grants.iter().any(|g| g.conversation == chat)
+            })
+        })
         .unwrap_or_default();
-    let untaken: u64 = state
-        .grants
-        .iter()
-        .map(|(chat, grant)| {
-            let taken = used
-                .get(chat.as_str())
-                .copied()
-                .unwrap_or(0)
-                .saturating_sub(grant.base.unwrap_or(0));
-            grant.bytes.saturating_sub(taken)
+    // What each chat's work was granted together, and what its processes used before the first of it
+    // began: which of its agents took what, nothing tells.
+    let mut chats: HashMap<&str, (u64, u64)> = HashMap::new();
+    for grant in &state.grants {
+        let (bytes, base) = chats.entry(&grant.conversation).or_insert((0, u64::MAX));
+        *bytes += grant.bytes;
+        *base = (*base).min(grant.base.unwrap_or(0));
+    }
+    let untaken: u64 = chats
+        .into_iter()
+        .map(|(chat, (bytes, base))| {
+            let taken = used.get(chat).copied().unwrap_or(0).saturating_sub(base);
+            bytes.saturating_sub(taken)
         })
         .sum();
     Some(free.saturating_sub(untaken))
@@ -7120,5 +7740,7 @@ pub fn duration(time: Duration) -> String {
     }
 }
 
+#[cfg(test)]
+pub(crate) mod busy;
 #[cfg(test)]
 mod tests;

@@ -8,6 +8,7 @@ pub use submission::{Carried, Submission};
 use super::{
     commands::{self, Command, Kind},
     mentions,
+    offers::Offer,
     standing::Standing,
 };
 use crate::{
@@ -15,9 +16,10 @@ use crate::{
     model::{
         HasModel, Mention, Provider,
         read::each,
+        settings::InputTemplate,
         sources::{Changed, Inventory, Selection},
     },
-    ui::{Choice, Offered},
+    ui::Offered,
 };
 use futures::{FutureExt, future::Shared};
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Task};
@@ -42,6 +44,7 @@ struct Seen {
     available: bool,
     persistent: bool,
     busy: bool,
+    templates: Vec<InputTemplate>,
 }
 
 /// What a search for a mention found.
@@ -97,6 +100,8 @@ pub enum Chosen {
     Names(Written, Mention),
     /// The app does this command, and the rest stays in the field.
     Does(SharedString, String),
+    /// The template of this id is filled in, and the rest stays in the field.
+    Fills(SharedString, String),
 }
 
 /// What the list says, whichever of the two it is.
@@ -104,8 +109,8 @@ pub struct Listed {
     pub label: &'static str,
     /// It names files or apps, rather than commands.
     pub names: bool,
-    pub heading: String,
-    pub options: Vec<Choice>,
+    pub options: Vec<Offer>,
+    /// What it says while it offers nothing.
     pub empty: SharedString,
 }
 
@@ -163,7 +168,6 @@ impl Assist {
         cx: &mut Context<Self>,
     ) {
         let seen = Seen {
-            text,
             caret,
             asks: {
                 let model = cx.model();
@@ -174,6 +178,11 @@ impl Assist {
             available: standing.available,
             persistent,
             busy: standing.running.is_some(),
+            templates: match text.starts_with('/') {
+                true => cx.model().workspace.read(cx).settings().input_templates.clone(),
+                false => Vec::new(),
+            },
+            text,
         };
         if seen == self.seen && !typed {
             return;
@@ -341,11 +350,20 @@ impl Assist {
         }
     }
 
+    /// Whether `text` begins with a command that is offered.
+    pub fn names_command(&self, text: &str) -> bool {
+        let token = commands::token(text);
+        token.is_some_and(|token| {
+            self.commands().iter().any(|own| own.name.strip_prefix('/') == Some(token))
+        })
+    }
+
     fn commands(&self) -> Vec<Command> {
         let seen = &self.seen;
         let given = self.given.as_deref().filter(|_| seen.available);
         let mut all = commands::choices(seen.asks.provider, given, seen.persistent);
         all.retain(|command| !seen.busy || command.name != "/instructions");
+        all.extend(commands::of_templates(&seen.templates));
         all
     }
 
@@ -371,36 +389,41 @@ impl Assist {
             return Some(Listed {
                 label: "Commands and skills",
                 names: false,
-                heading: heading("Commands and skills", loading),
                 options: commands::listed(&commands::filtered(&self.commands(), written)),
                 empty: match &self.trouble {
-                    _ if loading => "Loading commands and skills…".into(),
+                    _ if loading => "Looks for commands and skills…".into(),
                     Some(trouble) => trouble.clone(),
-                    None => "No matching commands or skills".into(),
+                    None => "Nothing by that name.".into(),
                 },
             });
         };
         let apps = query.kind == mentions::Kind::App;
-        let (label, none) = match apps {
-            true => ("Apps", "No matching enabled apps"),
-            false => ("Files", "No matching files"),
+        let (label, icon, none) = match apps {
+            true => ("Apps", "shapes", "No app by that name."),
+            false => ("Files", "file-text", "No file by that name."),
         };
         let choice = |mention: Mention| {
-            let choice = match apps {
-                true => Choice::new(mention.path.clone(), mention.token).detail(mention.name),
-                false => Choice::new(mention.path.clone(), mention.name),
+            let (name, note) = match apps {
+                true => (mention.token, Some(mention.name)),
+                false => (mention.name, None),
             };
-            choice.hint(mention.path)
+            Offer {
+                id: mention.path.clone(),
+                group: label.into(),
+                title: Some(mention.path),
+                icon,
+                name,
+                note,
+            }
         };
         let searching = self.search.is_some();
         Some(Listed {
             label,
             names: true,
-            heading: heading(label, searching),
             options: self.mentioned(&query).into_iter().map(choice).collect(),
             empty: match &self.lost {
                 _ if !seen.available => "Connect the selected agent to search mentions.".into(),
-                _ if searching => "Searching…".into(),
+                _ if searching => "Looks…".into(),
                 Some(lost) => lost.clone(),
                 None => none.into(),
             },
@@ -465,6 +488,10 @@ impl Assist {
         let text = self.seen.text.clone();
         let end = commands::token(&text).map_or(self.seen.caret, |token| token.len() + 1);
         let rest = text[end..].trim_start();
+        if command.kind == Kind::Template {
+            let id = SharedString::from(id.trim_start_matches("template:").to_owned());
+            return Some(Chosen::Fills(id, rest.to_owned()));
+        }
         if command.kind == Kind::App {
             let name = SharedString::from(command.name[1..].to_owned());
             return Some(match &*name {
@@ -484,12 +511,5 @@ impl Assist {
         };
         self.chosen = Some(command);
         Some(Chosen::Writes(written))
-    }
-}
-
-fn heading(label: &str, loading: bool) -> String {
-    match loading {
-        true => format!("{label} · Loading…"),
-        false => label.to_owned(),
     }
 }

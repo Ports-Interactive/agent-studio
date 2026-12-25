@@ -146,6 +146,19 @@ struct End {
     plus: Option<Point>,
 }
 
+/// What everything was laid out from last: while that stays, so does where everything lies.
+struct LaidFrom {
+    graph: Rc<Cards>,
+    /// How often a card came to another height.
+    measured: u64,
+    moved: HashMap<SharedString, (f64, f64)>,
+    wide: f64,
+    edits: bool,
+}
+
+/// The cards of a graph, each with what it is drawn from as a number.
+type Counted = Rc<Vec<(Rc<Card>, u64)>>;
+
 pub struct Canvas {
     label: SharedString,
     /// What its place is remembered by.
@@ -153,6 +166,9 @@ pub struct Canvas {
     pub(super) shows: Shows,
     /// How high each card is in the graph, by what it was drawn from.
     heights: HashMap<SharedString, (u64, f64)>,
+    measured: u64,
+    laid_from: Option<LaidFrom>,
+    counted: Option<(Rc<Cards>, Counted)>,
     pub(super) laid: Rc<Laid>,
     routes: Rc<Vec<(SharedString, Went, Route)>>,
     ends: Rc<Vec<End>>,
@@ -195,6 +211,9 @@ impl Canvas {
             chosen: shows.selected.iter().cloned().collect(),
             shows,
             heights: HashMap::new(),
+            measured: 0,
+            laid_from: None,
+            counted: None,
             laid: Rc::default(),
             routes: Rc::default(),
             ends: Rc::default(),
@@ -688,10 +707,56 @@ impl Canvas {
         self.kept(cx).or(first).map_or(FIRST, |view| view.z)
     }
 
+    /// The cards of its graph, which are the same ones for as long as that is.
+    fn counted(&mut self) -> Counted {
+        let graph = &self.shows.graph;
+        if let Some((_, counted)) = self.counted.as_ref().filter(|(of, _)| Rc::ptr_eq(of, graph)) {
+            return counted.clone();
+        }
+        let counted = graph.cards.iter().map(|card| (Rc::new(card.clone()), card.made()));
+        let counted: Counted = Rc::new(counted.collect());
+        self.counted = Some((graph.clone(), counted.clone()));
+        counted
+    }
+
+    /// The card `id` is `high` as it is drawn from `made`.
+    fn measures(&mut self, id: &SharedString, made: u64, high: f64) {
+        let before = self.heights.insert(id.clone(), (made, high));
+        if before.is_none_or(|(_, before)| before != high) {
+            self.measured += 1;
+        }
+    }
+
     /// Works out where everything lies, each card as high as it was drawn. Answers how large the graph
     /// should be.
     fn arrange(&mut self, cx: &App) -> f64 {
         let (wide, _) = self.size();
+        let stays = self.laid_from.as_ref().is_some_and(|from| {
+            Rc::ptr_eq(&from.graph, &self.shows.graph)
+                && (from.measured, from.wide, from.edits)
+                    == (self.measured, wide, self.shows.edits)
+                && from.moved == self.moved
+        });
+        if !stays {
+            self.lay(wide);
+            self.laid_from = Some(LaidFrom {
+                graph: self.shows.graph.clone(),
+                measured: self.measured,
+                moved: self.moved.clone(),
+                wide,
+                edits: self.shows.edits,
+            });
+        }
+        let resized = std::mem::take(&mut self.resized);
+        self.shown = match self.kept(cx) {
+            Some(view) if resized => view.held(&self.all(), self.size()),
+            Some(view) => view,
+            None => View::whole(&self.all(), self.size()),
+        };
+        self.shown.z
+    }
+
+    fn lay(&mut self, wide: f64) {
         let mut graph = (*self.shows.graph).clone();
         for card in &mut graph.cards {
             if let Some(away) = self.moved.get(&card.id) {
@@ -738,13 +803,6 @@ impl Canvas {
         self.laid = Rc::new(laid);
         self.routes = Rc::new(routes);
         self.ends = Rc::new(ends);
-        let resized = std::mem::take(&mut self.resized);
-        self.shown = match self.kept(cx) {
-            Some(view) if resized => view.held(&self.all(), self.size()),
-            Some(view) => view,
-            None => View::whole(&self.all(), self.size()),
-        };
-        self.shown.z
     }
 
     fn tools(&self, cx: &mut Context<Self>) -> El {
@@ -863,7 +921,13 @@ struct Field {
 
 impl Field {
     /// The card `card` as it is drawn, laid out to know how high it is.
-    fn card(&self, card: &Card, wide: f64, window: &mut Window, cx: &mut App) -> (AnyElement, f64) {
+    fn card(
+        &self,
+        (card, made): &(Rc<Card>, u64),
+        wide: f64,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (AnyElement, f64) {
         let z = self.z;
         let (runs, stands, focus) = self.canvas.update(cx, |canvas, cx| {
             let stands = Stands {
@@ -877,8 +941,8 @@ impl Field {
             (canvas.shows.runs, stands, focus)
         });
         let wide = window.pixel_snap(px((wide * z) as f32));
-        let made = node::made(card, runs, stands);
-        let (own, canvas) = (Rc::new(card.clone()), self.canvas.clone());
+        let made = node::made(*made, runs, stands);
+        let (own, canvas) = (card.clone(), self.canvas.clone());
         // The whole graph is as large as this, its letters as well.
         let world = el("div.w-world")
             .key(SharedString::from(format!("world/{}", card.id)))
@@ -1123,22 +1187,22 @@ impl Element for Field {
     ) -> (Ground, gpui_kit::Hitbox) {
         let graph = self.canvas.read(cx).shows.graph.clone();
         let many = graph.cards.len() > MANY;
+        let cards = self.canvas.update(cx, |canvas, _| canvas.counted());
         let mut drawn: HashMap<SharedString, AnyElement> = HashMap::new();
         // How large the graph is goes by how high its cards are, which are measured at that size.
         self.z = self.canvas.read(cx).guessed(cx);
         for more in (0..3).rev() {
             let looks = crate::ui::made_of((kit::standing(cx), self.z.to_bits()));
-            for (at, card) in graph.cards.iter().enumerate() {
-                let made = crate::ui::made_of((card.made(), looks));
+            for (at, own) in cards.iter().enumerate() {
+                let (card, made) = own;
+                let made = crate::ui::made_of((made, looks));
                 let known = self.canvas.read(cx).heights.get(&card.id).copied();
                 if many && known.is_some_and(|(known, _)| known == made) {
                     continue;
                 }
-                let (part, high) = self.card(card, width(&graph, at), window, cx);
+                let (part, high) = self.card(own, width(&graph, at), window, cx);
                 drawn.insert(card.id.clone(), part);
-                self.canvas.update(cx, |canvas, _| {
-                    canvas.heights.insert(card.id.clone(), (made, high));
-                });
+                self.canvas.update(cx, |canvas, _| canvas.measures(&card.id, made, high));
             }
             let wants = self.canvas.update(cx, |canvas, cx| canvas.arrange(cx));
             if more == 0 || (wants - self.z).abs() < 0.002 {
@@ -1169,16 +1233,17 @@ impl Element for Field {
         let laid = self.canvas.read(cx).laid.clone();
         // What lies near the canvas, those the pointer moves over the others.
         let near = ground.clip.dilate(ground.clip.size.height);
-        let mut order: Vec<(usize, &Card)> = graph.cards.iter().enumerate().collect();
-        order.sort_by_key(|(_, card)| self.canvas.read(cx).moved.contains_key(&card.id));
-        for (at, card) in order {
+        let mut order: Vec<(usize, &(Rc<Card>, u64))> = cards.iter().enumerate().collect();
+        order.sort_by_key(|(_, (card, _))| self.canvas.read(cx).moved.contains_key(&card.id));
+        for (at, own) in order {
+            let card = &own.0;
             let Some(spot) = laid.at.get(&card.id) else { continue };
             let corner = ground.place((spot.left(), spot.y));
             let extent = size(px((spot.w * z) as f32), px((spot.h * z) as f32));
             let bounds = Bounds::new(corner, extent);
             let part = match drawn.remove(&card.id) {
                 Some(part) => part,
-                None if near.intersects(&bounds) => self.card(card, width(&graph, at), window, cx).0,
+                None if near.intersects(&bounds) => self.card(own, width(&graph, at), window, cx).0,
                 None => continue,
             };
             measure(|| format!("card/{}", card.id), bounds, cx);

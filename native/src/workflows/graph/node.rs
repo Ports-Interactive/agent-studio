@@ -88,8 +88,8 @@ fn says(card: &Card, long: Option<&String>) -> String {
 }
 
 /// What a card looks like, as a number that changes with it.
-pub fn made(card: &Card, runs: bool, stands: Stands) -> u64 {
-    made_of((card.made(), runs, stands))
+pub fn made(card: u64, runs: bool, stands: Stands) -> u64 {
+    made_of((card, runs, stands))
 }
 
 /// The card, `wide` pixels of the window wide. `runs` where it is one of a run.

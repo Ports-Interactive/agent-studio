@@ -1420,7 +1420,8 @@ impl RenderOnce for ScrollColumn {
         let hears = self.keys;
         let axes = [false, true];
         let shown = [false, overflows(&self.handle, Axis::Vertical)];
-        let bar = shown[1].then(|| bar(Axis::Vertical, &kept, &self.handle, window, cx));
+        // It lies over what it scrolls, and takes no room from that.
+        let bar = shown[1].then(|| thumb(Axis::Vertical, &kept, &self.handle, cx));
         let (keyed, pressed) = (kept.clone(), self.handle.clone());
         self.outer
             .relative()
@@ -1448,7 +1449,6 @@ impl RenderOnce for ScrollColumn {
                     .flex_auto()
                     .w_full()
                     .min_h(px(0.))
-                    .pr(bar_room(window))
                     .child(wheel(&kept, &self.handle, axes, Some(shown)))
                     .children(self.hears)
                     .child(self.column),

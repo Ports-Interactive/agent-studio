@@ -467,7 +467,7 @@ impl Real {
     async fn menu(&self, part: &str, cx: &mut AsyncApp) -> Result<Value> {
         self.shows(&self.long, cx).await?;
         self.settles(cx).await;
-        let at = self.stage.middle("model", cx).await?;
+        let at = self.stage.middle("engine", cx).await?;
         let watching = Watching::begin(&self.stage, true, cx)?;
         for _ in 0..6 {
             self.stage.click_at(at, cx).await;

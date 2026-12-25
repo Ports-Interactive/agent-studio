@@ -35,3 +35,35 @@
 .as .w-leads { display: flex; flex-wrap: wrap; gap: 2px 16px; } .as .w-open .bad { color: var(--danger); } .as .w-open .bad pre { font: 400 var(--code-fs) / 1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; } .as .w-said, .as .w-goal-text { width: 100%; white-space: pre-line; overflow-wrap: anywhere; } .as .w-goal-text { color: var(--text); } .as .w-link { justify-self: start; }
 .as .w-log time { display: flex; align-items: center; justify-content: flex-end; gap: 8px; } .as .w-log small { color: var(--text-muted); } .as .w-log button:first-child > small { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .as button.w-task { width: calc(100% + 16px); text-align: start; } .as button.w-task:hover { background: var(--hover); } .as button.w-task .name > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .as .w-ready { display: flex; align-items: center; gap: 14px; color: var(--text-muted); }
+
+/* ---------- the chat ---------- */
+.as .day { display: flex; justify-content: center; margin: 4px 0 -6px; color: var(--text-faint); font: 400 var(--fs-s) / 1.4 var(--ui); }
+.as .story > .aside { padding: 0 0 6px 32px; } .as .aside.is-warn { color: var(--warning); } .as .aside.is-bad { color: var(--danger); } .as .aside > span { min-width: 0; } .as .asides { display: grid; gap: 4px; }
+.as .after b.del { color: var(--danger); } .as .hovered.on { opacity: 1; } .as .thought { min-width: 0; } .as .en > div { min-width: 0; }
+.as .mine-files { padding: 2px 0 7px; } .as .mine > .st-head { min-width: 180px; }
+.as .mail-from { display: block; border-radius: var(--r1); text-align: left; } .as .mail-from:hover b { color: var(--text); }
+.as .naming > div { flex: 1; }
+.as .finder-in { flex: 1; min-width: 0; }
+.as .dropping > div { flex: 1; }
+
+/* What a step holds once it is open: what it was asked, what it was given and what came back. */
+.as .in-says { padding: 3px 0; color: var(--text-secondary); font-size: var(--fs); }
+.as .in-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 14px; margin: 0; padding: 4px 0; font-size: var(--fs-s); } .as .in-facts dt { color: var(--text-faint); } .as .in-facts dd { margin: 0; min-width: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+.as .printed-box { position: relative; } .as .printed.held { position: relative; padding: 7px 0 7px 12px; overflow: hidden; } .as .in-copy { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; background: var(--code-bg); opacity: 0; } .as :is(.printed-box, .printed):hover > .in-copy, .as .in-copy:focus-visible { opacity: 1; } .as .printed-box > .dl-more { padding-left: 12px !important; }
+.as .looked li > :is(.printed-box, .in-facts, .aside, .printed) { margin-left: 21px; }
+.as .steps { display: grid; gap: calc(9px * var(--air)); } .as .reply > div:not(.story) .en { display: block; padding: 0; } .as .reply > div:not(.story) .en::before { display: none; } .as .reply > div:not(.story) .en > .sg, .as .reply > div:not(.story) .en > span:empty { display: none; }
+
+/* What is asked: a plan that was decided keeps its text, and a form names the page it would open. */
+.as .ask.is-told { background: var(--surface-1); box-shadow: inset 0 0 0 1px var(--border); }
+.as button.aside { border-radius: var(--r1); text-align: left; } .as button.aside:hover { color: var(--text-secondary); }
+.as code.address { padding: 6px 10px; border-radius: var(--r1); background: var(--code-bg); color: var(--text-secondary); overflow-wrap: anywhere; }
+.as .hold > time { color: var(--text-muted); }
+.as .start .box-in { display: flex; flex-direction: column; gap: 14px; } .as .start .box-in > .strip { margin-bottom: 0; }
+.as .strip.is-held { background: var(--warning-soft); box-shadow: inset 0 0 0 1px var(--warning-border); color: var(--text-secondary); } .as .strip .ic { color: var(--text-muted); } .as .strip.is-held .ic { color: var(--warning); }
+.as .composer .d-note { display: flex; align-items: center; gap: 10px; } .as .send.stopping, .as .engine[disabled], .as .steer[disabled], .as .ib[disabled], .as .places [disabled], .as .run-chip [disabled], .as .choices [disabled], .as .quiet[disabled] { opacity: 0.5; }
+.as .offers .none { padding: 7px 10px; } .as .thumbs .drawn { display: grid; place-items: center; background: var(--surface-2); color: var(--text-muted); } .as .queue > li > .ic { color: var(--text-muted); }
+.as .runs .switch { min-height: 30px; margin-left: 6px; color: var(--text-muted); font-size: var(--fs-s); } .as .f-list .line.on { background: var(--hover); }
+.as .composer textarea { overflow: visible; } .as .f-list { display: block; overflow: hidden; } .as .f-list .name > span { min-height: calc(var(--fs) * 1.5); } .as .menu > .menu-find { display: block; width: auto; }
+.as .field:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.as .engine > span:not(.print, .lvl) { overflow: hidden; text-overflow: ellipsis; } .as .engine { flex: 0 1 auto; min-width: 58px; }
+.as .compare-asked .short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; } .as .compare-asked :is(small, .link) { margin-left: 8px; } .as .compare-in .acts { color: var(--text-muted); font: 400 var(--fs-s) / 1.5 var(--ui); }

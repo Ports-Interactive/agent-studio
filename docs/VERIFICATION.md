@@ -1,5 +1,107 @@
 # Verification — 2026-09-08
 
+## What chats wait for on 2.0 costs them less time and attention — 2026-12-25
+
+The user asked for a review of reservations: "Sometimes I have a feeling it's taking too much time, I had a day where one chat was holding others for 20min+, also for build slots and reservation it seems like it's communicating it to the chats which I'm slightly concerned may "unfocus" the model on what they're doing". Then, of the fixes it offered: "Yes, build these, but on 2.0 only."
+
+- What a month showed (25 November to 24 December, from `reservations/history.jsonl` and the transcripts of every Claude chat):
+  - Chats were held 192.4 hours for measurements, 62.7 of them before any window had opened, for commands that took 3 seconds in the median once they ran.
+  - 398 of the 1,245 commands held only read.
+  - 57% of the waits for a build slot or room ended within 30 seconds and 81% within two minutes, and each cost its agent a refusal, a `pc_wait` and its command again.
+  - On 2026-12-22 four agents that wrote `pc_wait` and a build in one message held every slot from 15:39 to 17:46 and again until 18:59, with 13 chats stuck behind them: a call that had not begun counted as a build under way.
+- Changes, each told in [RESERVATIONS.md](RESERVATIONS.md):
+  - A call that has not begun counts as no work.
+  - Commands that only read pass, with `sed`, `awk`, `2>&1`, comments and a POSIX shell's loops in them too.
+  - A build or a run that only waits for a slot or for room is held at the gate for up to two minutes without a word to its agent, 20 seconds in Codex.
+  - Until a measurement's window opens, only what may outlast the work it waits for waits.
+  - Builds are sized by the second highest of what their kind took, a new repository's by what the same command took elsewhere, and give their memory back as their compilers stop.
+  - Each sub-agent has a place in line, a slot, a grant and a `pc_wait` of its own.
+  - `pc_reserve` says that frame times need the whole computer. It named them as what GPU-only reservations are for.
+- An agent that had not seen the code read it for faults twice and found nineteen, seven of which were there before in some form. All are fixed, and each that is no matter of display has a test that fails without its fix (14 and 8 tests, with each round's fixes undone). Among them:
+  - A measuring chat's own build waited behind builds its own window held. The history has it: on 2026-12-22, with 19 chats waiting, one gave its measurement up over it.
+  - A window could open beside a test run of a second, whose chat had been thinking until then and so counted as idle.
+  - A build in a loop, in parentheses or behind `timeout` asked for nothing, and could now have started beside a measurement as a brief command. Every command of the month was read again: 2,738 of its 12,494 builds and runs had started so. They ask as the others do now, while a text that only names a build no longer does.
+  - A sub-agent waiting in `pc_wait` as a message took its chat's reply over was never answered, and a hand-over whose reply was stopped kept the window that waited for it closed for good.
+  - Tests an agent went on with while its build waited took the build's place in line with them.
+  - A build refused beside a GPU-only measurement, which holds no build, waited for that measurement's end while its slot came and went.
+- Judged on that month's data:
+  - All 196,247 commands through the new rule for reading: 97,607 light where 41,502 were, and none of the builds and runs among them.
+  - Through the new rule for builds: 2,738 more found and 44 no longer, 43 of them notes, pages and scripts nobody ran in that command. 580,000 random lines made it neither panic nor hang, and the slowest real command takes 3 ms.
+  - The new sizes over the 947 builds measured: 6.4 GB asked on average where it was 8.8, for 3.1 taken; too little for 9% rather than 6%, by 1.6 GB in the median.
+- Real agents, on the final code, with another chat's build in the one slot:
+  - Claude Code 2.1.358 (Haiku): a build held for 40 seconds ran once, and its agent, asked whether anything had held it up, said "Nothing held it up". Two sub-agents built one after the other, held for 8 and 38 seconds, and neither was told.
+  - Codex 0.180.0: a build held for 10 seconds began 0.4 seconds after its slot was free. One held past the 30 seconds Codex gives its hook ran as Codex gave the hook up, and counted from 0.1 seconds later until it ended.
+  - Claude Code runs its `SubagentStop` hook as a sub-agent finishes, in the background too, and none as one is stopped: a `task_notification` names that one, by the id the gate knows it by.
+- Checks on the final code, merged with 2.0 at 85ac5588, on Windows 11:
+  - `src-tauri`: `cargo fmt --check`, Clippy with warnings denied on all three crates, and the core's 1,323 tests built both ways, as 1.x has it and as the window does.
+  - `native`: `cargo fmt --check`, Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`, 1,613 tests, and 108 pictures of the 18 scenes that show reservations or calls beside the page, none with a part out of place.
+  - The page: `npm run check`, 294 unit tests and the 32 browser tests that show reservations or live calls, in Edge and WebKit.
+  - In real windows on a desktop nobody sees: `native-reply-smoke`, where a real Claude ran a command through the gate, and `native-window-smoke`.
+- Not exercised: Unreal's own build script held at the gate; a Codex chat inside WSL; a day of several chats with it, which only the next beta brings.
+- Mine to choose, and not confirmed by the user: the two minutes and the 20 seconds; `sed -i` counts as reading; MCP tool calls wait as before while a window is closed; Codex tells the gate neither how long a command may take nor whether its agent waits for it, so its commands wait as before; an Unreal build script and runs are sized as before; builds in loops and behind `timeout` wait for a slot like any other.
+
+## What an agent sends on the way, in the window of 2.0 — 2026-12-24
+
+What the user reported and what comes of it are in the entry below, for 1.x's page and the Viewer. The window of 2.0 follows the same rule, worked out again in `native/src/work/timeline/places.rs`, whose tests have the cases of `shown-places.test.ts`. It reads a chat whole before it shows any of it, so nothing waits for its work here.
+
+- What is sent stands in rows of its own among the work, which fade in, move and fold as the others do. Find reads the words around it, and the file viewer steps to nothing that a closed Work history holds. Each file and visual is kept by what it is, not by where it stands, so it comes along as its reader left it.
+- In a real window, on a desktop nobody sees, over WebView2: `native-web-smoke chat` has a new step, in which a press turns a visual green below its call. It stays green as the work goes on under it, as a comment places it and in the answer, so one page shows it all the way.
+- Pictures beside 1.x's page: two new scenes, `shown-running` and `shown-report`, and 131 others that show chats, work, files or texts, 597 in all, none with a part out of place.
+- Found by the new scenes, and there before: what follows a message to the user that ends in a list stood 5 px too high. A text keeps the margin of its last item now where nothing larger follows it.
+- Time, over a reply of 15,000 blocks that runs, beside other chats' builds (`work::measures`): with 40 comparisons in its work an event takes 0.62 ms instead of 0.34 to 0.36 until its rows are made, and the frame after it no longer than without them (3.3 and 3.6 ms, in the middle, as a call begins).
+- Checks on the final code: 1,613 native tests, 17 of them new; `cargo fmt --check`; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `native-web-smoke` for chats and files, `native-window-smoke`, and `native-reply-smoke` with a real Claude. Of the core, Clippy and its 1,287 tests as this window builds it, of which one waits 20 seconds for a real process, ran out of them beside two builds, and passed alone. Of the page as it is on this branch, `npm run check`, 1,772 unit tests, and 114 browser tests, two of which ran out of time as well and passed alone.
+- Not exercised: the installed app and a Mac.
+
+## What an agent sends on the way stands where it sent it — 2026-12-24
+
+The user wrote, with a picture of a reply of three hours that had two comparisons at its end, below the card of what it waited for: "I noticed some images showing at the bottom even thought the chat didn't finished yet, sometimes I even feel they send some of these by mistake because some of them are grouped at the end with no text there (but it's just a suspicion)".
+
+- Both are so. The user's saved chats hold 4,398 groups of files in 2,252 replies (read in place, copies of conflicts left out):
+  - Whatever an agent sent stood at the end of the reply until its answer placed it, below work that went on. One group in seven stood there while its agent wrote more. Of the 1,547 whose times are recorded, 118 did for over 10 minutes and 26 for over an hour, 7.4 hours at most. The two of the picture were sent 2 h 18 min and 2 h 43 min into a reply of 4 h 17 min, and no text ever placed them.
+  - The answer placed 4,315. Another 41 had their marker in a comment written on the way, which the app read nowhere, so they ended below the answer, away from their words. Codex drew 10 itself, for which its agent is told of no marker. The other 32 had none at all, and 27 of those are comparisons.
+  - For 19 of these 32 the agent opened a picture with its own viewer within three calls of sending them, as it did for 49 of those that an answer placed (1%): it compared them for itself. The guidance began "To compare images or 3D models side by side, call compare_files" and never said for whom.
+- Change: docs/CAPABILITIES.md, [What an agent sends on the way](CAPABILITIES.md#files-on-the-way). `src/lib/shown-places.ts` tells where each thing stands, and `src/lib/shown-hosts.ts` keeps it drawn once as it moves. The guidance and both tools' descriptions name the user first and say that only they see the files.
+- The reply of the picture, played again from its record on the page before and after: before, its end is that of the picture; now each comparison stands under the sentence that explains it, and the end shows the work. Seen in Edge, and in WebKit at the width of a phone.
+- Found on the way:
+  - A picture that had not come near the view yet stayed on "Loading image…" for good once a text had taken it from its first place. Svelte 5.57 runs no effect of what was mounted within an effect whose own place went in the same update. They are mounted outside of every effect.
+  - A phone shows a chat before its work arrived, and a 1.x window does so where it had left that to its file: what no text of the answer places comes with that work now, since it showed at the end first and went from there.
+  - A list for each comment, to divide those that place something, took 2 ms more of every event with 300 of them. `performance.spec.ts:537` noticed it, and only those that are divided have one now.
+- Cost of an event, as time of the page's thread, before and after at the same moment, three times, in development mode, for a reply of 1,522 calls and texts with 11 groups of files: 49.4 and 49.9 ms on average, and 43.5 and 44.6 for each word of a comment that places one.
+- The new words, tried on three moments of real chats at which an agent had compared pictures for itself, four times each with Opus: with the old ones it showed the user files in 4 of 12, with the new ones in 2 of 12, all of them placed in the answer. That is too few to prove anything.
+- Tests: `shown-places.test.ts` (the rule; the native window of 2.0 has the same cases), `tests/shown-places.spec.ts` in Edge and WebKit, of which 4 of the first 5 fail on the code before, and one test each in `viewer-light-chats.spec.ts` (the built Viewer on a real relay) and `light-desktop.spec.ts`, which fail without their part.
+- Real agents: Codex and Claude, each with its own CLI, showed a comparison when asked to, whose files name the call as its record does, by which a window finds where they were sent (`installed_codex_compares_two_files_side_by_side` and its twin for Claude, opt-in).
+- Checks: `npm run check`; 1,750 unit tests; all 858 browser tests in Edge and WebKit, of which five ran out of time beside other chats' builds and passed alone, and one is that above, and on the final code again the 157 of the views concerned; 422 tests of the core's providers, Clippy with warnings denied and `cargo fmt --check`.
+- Mine to choose, and not confirmed by the user: what no text places folds away with Work history once the reply ended; of several comments that mark one thing the last has it; where the answer shows nothing, the last comment that did stays in sight; images Codex drew stay with the answer.
+- Not exercised: the installed app, a real phone, and agents at long work with the new guidance.
+
+## A VPS that follows the betas — 2026-12-24
+
+The user asked why the Viewer and the VPS have no betas, and then: "I would like to start using the 2.0 on my mobile (viewer), the relay/server is used only by me anyways". Asked whether to publish the next beta with it, they answered "Not yet".
+
+- Change: the VPS's updater has a channel, Stable or Beta (`update.ts channel`; docs/DEPLOYMENT.md, The channel a server follows), and a way back to the latest stable release. On `2.0`, the release workflow builds and signs the server the VPS runs again, beside the Windows installers.
+- 2.0.1's tree on Linux, as the updater builds it (WSL, Node 24.20.0, no network but loopback): the build, and 1,736 unit tests.
+- Unit tests: 14 new ones in `vps-update.test.ts`. The updater was broken in eleven ways, one at a time, and a test noticed each.
+- 2.0's server for Linux (WSL, Rust 1.98, 5 min 28 s): 21 MB, links libc, libm and libgcc_s, needs GLIBC 2.39 at most (the VPS has 2.41) and answers `--server-check`. On GitHub, the workflow run by hand on `2.0` built it, signed it with the app's key and verified it in 7.4 minutes, publishing nothing (run 51660997609).
+- VPS: `scripts/vps/smoke.mjs` from 2.0's tree, with that server. All 33 of its checks pass, the two new ones among them: a beta is installed only once the updater follows them, stays when it no longer does, and gives way to the older stable release at `--back`. They ran as two halves at once, the second under other names and ports, in 17 and 21 minutes, both of which left production as it was. A first run showed that the check signs its releases with a key that 2.0 names twice, a second that the beta has to be staged before the build it is copied from is pruned; both are mended in the check itself.
+- Production: the updater installed from `2.0` (8d57f856), key and host settings unchanged, a channel there is not refused before anything changed. It found 2.0.1 as a beta at 20:23:50 UTC, had it built and tested after 2 min 18 s, and at the user's "Switch now" skipped the wait for the 6 replies then running. Its relay read a copy of the 2.8 GB in 31 s; every device was cut off for 39 s, from 20:29:08; chats were saved again a minute later. The public address serves 2.0.1's build, whose sign-in opens in WebKit at an iPhone's size without an error. The host stays on 1.5.11, since 2.0.1 has no server for Linux.
+- Not exercised: a signed-in phone on 2.0.1, a beta with its server on production, and going back on production.
+## Agents read the Time report themselves — 2026-12-24
+
+The user asked, in a worktree of 2.0: "Can you allow the agents read the time report themself?"
+
+- Change: Claude and Codex chats with tools, a dynamic workflow's orchestrator among them, have `time_report`, which answers what Copy report copies: of their own chat, of any other by its id or title, or of one reply, and with `find` the chats with a text in their title or folder with their time ([USAGE.md](USAGE.md#agents-read-the-report-themselves)). The app answers it from the saved chat, with no window too (`src-tauri/core/src/time_report.rs`). Work history says **Read the time report**, with the icon of the report's button.
+- Held to Copy report: `src/lib/time-report-cases.test.ts` records what the page answers for 177 different calls and 20 chats made at random, and the core answers the same, letter for letter. So it did for 4,000 more random chats (opt-in, `TIME_REPORT_CASES`), on the first run and again after the last change of the rules.
+- Real agents, with no window (`installed_claude_reads_where_its_time_went`, `installed_codex_reads_where_its_time_went`, new): asked "Where did the time of this chat go?", Claude Haiku and Codex (its default model at low effort) each found the tool in their CLI's tool search, read the report and named the right command, in 7 and 14 seconds. Asked besides, by hand: which chat took the longest (Haiku listed the chats with their time), another chat by its title, and the report of the very reply they were writing, which told a `sleep 4` of a few seconds before and 9.5 s and 12.9 s "so far".
+- In 2.0's own window with a real Haiku, on a desktop nobody sees: it read its report 9.6 s into its first reply, and the row opens on what it read.
+- Over a private copy of 62 of the user's chats (489 MB): the listing and three reports read, of this chat at work, of one reply, and of the largest chat there is (268 MB, 16 replies, 1,988 requests; 11.5 s in a build without optimization). They showed that a first line can run to hundreds of letters, so an agent gets 300 of each.
+- Checks on the final code, on Windows 11: the core's 1,287 tests, as 1.x and as 2.0's window build it; Clippy with warnings denied over `src-tauri`, and over `native` on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check` in both; 1,596 native tests; `npm run check` and 1,759 unit tests; 20 browser tests of live activity, started chats and the report's window; 60 pictures of the work rows beside 1.x's page, one call of the new kind among them, none with a part out of place; `native-reply-smoke` and `native-started-chats-smoke` with a real Claude.
+- Found on the way:
+  - Two checkouts that build the core into one `CARGO_TARGET_DIR` take each other's build for their own, since Cargo names its files by the path within the workspace: a run here tested another chat's core, without compiling anything. Each checkout builds into a folder of its own.
+  - `native-reply-smoke` failed once of two times where it starts the app again right after ending it ("The window never came" within 20 seconds, beside other chats' builds), and passed run again on the same build. Its cause was not looked for.
+  - A group's label with a part in red can wrap in 2.0's window with room to spare ("1 hook, 1 command, and 2 tools"): its room is measured as one text and it is drawn in parts. It was so before, and stays.
+- Not exercised: a chat on another computer or in WSL, an orchestrator, macOS and Linux, and 1.x's own window with a real agent.
+- Choices of mine, not confirmed: an agent reads the report of any chat, not only of those it started; a reply still running counts; nothing in the guidance tells an agent of the tool. It is on 2.0 alone, not on `development`.
+
 ## The sidebar of 2.0 stays where it is as chats come and go — 2026-12-24
 
 The user asked: "Similar to what happens on the chat itself, can you add virtual space or control the scroll so the left menu doesn't have layout shift or scroll shift everytime a chat/subchat is removed / added (basically when the content changes) (work on 2.0 branch)".

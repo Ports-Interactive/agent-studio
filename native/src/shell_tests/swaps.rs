@@ -6,10 +6,12 @@ use super::{go, open, workspace};
 use crate::{
     model::{HasModel, Place},
     panels::{self, Beside},
-    testing::{click, settle},
+    testing::{click, place, settle},
     web::tests::Browsing,
 };
-use gpui_kit::{Bounds, Global, Pixels, TestAppContext, VisualTestContext, Window};
+use gpui_kit::{
+    Bounds, Global, Modifiers, Pixels, TestAppContext, VisualTestContext, Window, point, px,
+};
 use serde_json::Value;
 use std::{
     cell::RefCell,
@@ -351,8 +353,13 @@ fn a_workflow_shows_as_it_stays(cx: &mut TestAppContext) {
     {
         tour.goes(place);
     }
-    for mode in ["mode-workflow", "mode-agent", "mode-workflow"] {
-        tour.does(mode, |cx| click(mode, cx));
+    for list in ["list/flows", "list/chats", "list/flows"] {
+        tour.does(list, |cx| {
+            // The pointer does not rest there, for what its button is called would show.
+            let at = place(list, cx).expect("it has a button").center();
+            cx.simulate_click(at, Modifiers::default());
+            cx.simulate_mouse_move(point(px(900.), px(400.)), None, Modifiers::default());
+        });
     }
     tour.ends();
 }

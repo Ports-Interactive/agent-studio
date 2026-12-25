@@ -479,6 +479,10 @@ async fn run_reply(
     let ledger = Arc::new(Mutex::new(crate::protocol::time_spent::Ledger::new(
         &request.run_id,
     )));
+    // An agent that asks where its time went hears of the reply it writes too (time_report.rs).
+    if let Some(record) = feed.recorded().filter(|_| timed) {
+        record.timed(ledger.clone());
+    }
     let time = ledger.clone();
     // Reservations of this computer follow the commands every chat runs (reservations.rs).
     let reservations = app
@@ -1558,6 +1562,10 @@ async fn take_turn(
             },
             // The answer to a call of the reservation tools, which may have waited for the computer.
             Some(answer) = async { match pc_rx { Some(rx) => rx.recv().await, None => std::future::pending().await } }, if !interrupting => {
+                // A call the gate held begins, or its agent reads why it did not.
+                for event in decoder.gate_answers(&answer) {
+                    if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } }
+                }
                 if stdin_open && process.stdin.write_all(format!("{answer}\n").as_bytes()).await.is_err() {
                     process.healthy = false;
                     break Err(send_failed.into());
@@ -1679,6 +1687,7 @@ async fn take_turn(
                                 continue;
                             }
                             if let Some(questions) = &mut questions { questions.observe_claude(&value); questions.elicitation.observe(&value, None); }
+                            if let Some(pc) = questions.as_ref().and_then(|q| q.pc.as_ref()) { pc.observe(&value); }
                             // Track the CLI's actual permission mode in the parked-process
                             // identity. The next reply still applies its explicit mode choice.
                             if value["type"] == "system" && value["parent_tool_use_id"].is_null()
@@ -1708,7 +1717,13 @@ async fn take_turn(
                                 }
                                 // Before a command: another chat may hold this computer for a measurement.
                                 if let Some(answer) = questions.as_ref().and_then(|q| q.pc.as_ref()).and_then(|pc| pc.gate(&value)) {
-                                    process.stdin.write_all(format!("{answer}\n").as_bytes()).await.map_err(|_| send_failed)?;
+                                    match answer {
+                                        Some(answer) => process.stdin.write_all(format!("{answer}\n").as_bytes()).await.map_err(|_| send_failed)?,
+                                        // The gate holds the call until there is room for its work.
+                                        None => for event in decoder.gate_holds(&value) {
+                                            if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } }
+                                        },
+                                    }
                                     continue;
                                 }
                                 // A compaction, automatic or /compact, asks for the guidance its summary replaced.
@@ -1840,10 +1855,15 @@ async fn take_turn(
                 }
                 // The CLI is idle, so the next message starts a turn at once. This reply ends
                 // here and hands over its process and the work it still waits for.
-                if let Some(q) = &questions {
+                if let Some(q) = &mut questions {
                     q.close();
                     q.elicitation.close();
                     q.steering.ready(false);
+                    if let Some(pc) = &mut q.pc {
+                        for answer in pc.let_go() {
+                            let _ = process.stdin.write_all(format!("{answer}\n").as_bytes()).await;
+                        }
+                    }
                 }
                 process.carried = Some(input_lifetime.carry());
                 if let Some(watch) = &process.background {
@@ -1878,10 +1898,19 @@ async fn take_turn(
             turn_ended = true;
         }
         if turn_ended {
-            if let Some(q) = &questions {
+            if let Some(q) = &mut questions {
                 q.close();
                 q.elicitation.close();
                 q.steering.ready(false);
+                // A sub-agent left at work in the background may have a call held.
+                if let Some(pc) = &mut q.pc {
+                    for answer in pc.let_go() {
+                        let _ = process
+                            .stdin
+                            .write_all(format!("{answer}\n").as_bytes())
+                            .await;
+                    }
+                }
             }
             if !steering.is_empty() || handed.is_some() {
                 // A late input can become Claude's next turn. Stop the owned process

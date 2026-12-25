@@ -1,5 +1,6 @@
-//! What stands over the composer's text and says something of it: what keeps the next message from
-//! going, a chat that was rewound, a Codex goal, the messages that wait and the images attached.
+//! What stands over the message box and over its text: what keeps the next message from going, a chat
+//! that was rewound, a Codex goal, the messages that wait, how the next one goes, its images, and
+//! under them what goes on or went wrong.
 use super::{
     commands,
     images::{Attached, Images, Small},
@@ -9,409 +10,230 @@ use super::{
 };
 use crate::{
     chat, comparisons, history,
-    look::HasLook,
-    model::{Provider, settings::QueuedMessage},
-    motion::{entering, fading},
-    ui::{
-        Button, Held, Hinted, Icon, Kind, TextStyles, Touchable, faded, icon, measured, ringed,
-        spinner,
-    },
+    kit::{Child, El, el, ib_of, icon},
+    model::settings::QueuedMessage,
     viewers, worktrees,
 };
-use gpui_kit::{
-    AnyElement, App, Bounds, Context, ElementId, IntoElement, ObjectFit, ParentElement, Pixels,
-    Role, SharedString, Styled, Window, canvas, div, prelude::*, px,
-};
+use gpui_kit::{Context, ObjectFit, SharedString, Styled as _, StyledImage as _, Window, img};
 
-/// `child` as it appears: a fade over `--duration`.
-fn arriving(
-    id: impl Into<ElementId>,
-    child: impl IntoElement,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let shown = entering(&id.into(), cx.look().duration, window, cx);
-    faded(child, shown).into_any_element()
-}
-
-/// A line over the composer (`.setup-hint`).
-struct Line {
-    id: &'static str,
-    mark: Icon,
-    words: String,
-    action: Option<Button>,
-    /// It only says how things are.
-    quiet: bool,
-}
-
-impl Line {
-    fn draw(self, window: &mut Window, cx: &mut App) -> AnyElement {
-        let look = cx.look();
-        let (border, ground) = match self.quiet {
-            true => (look.border_strong, look.surface_1),
-            false => (look.warning_border, look.warning_soft),
-        };
-        let line = div()
-            .id(self.id)
-            .role(Role::Status)
-            .aria_label(self.words.clone())
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(9.))
-            .w_full()
-            .mb(px(10.))
-            .px(px(12.))
-            .py(px(8.))
-            .border_1()
-            .border_color(border)
-            .rounded(look.radius_lg)
-            .bg(ground)
-            .text_color(look.text_secondary)
-            .text_size(look.text_sm)
-            .leading(look.leading_snug)
-            .child(self.mark)
-            .child(div().min_w(px(0.)).child(self.words));
-        // Its lines are as high as those of the text beside it.
-        let action = self.action.map(|action| {
-            let action = action.lines(look.leading_snug);
-            div().flex_none().ml_auto().child(action)
-        });
-        let line = line.children(action);
-        arriving(self.id, measured(self.id, line), window, cx)
-    }
+/// A line over the box: a mark, what it says, and what can be done about it.
+fn strip(key: &'static str, mark: &str, says: impl Into<SharedString>) -> El {
+    let says = says.into();
+    el("div.strip")
+        .key(key)
+        .role("status")
+        .says(says.clone())
+        .child(icon(mark, 15.))
+        .child(el("span").child(says))
 }
 
 impl Composer {
-    /// The lines over the composer's box.
-    pub(super) fn hints(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// The lines over the box.
+    pub(super) fn strips(&self) -> Vec<El> {
         let Some(standing) = &self.standing else {
             return Vec::new();
         };
-        let look = cx.look();
-        let mut lines = Vec::new();
+        let mut strips = Vec::new();
         if let Some(chat) = standing.chat.clone().filter(|_| standing.rewound) {
-            let undo = Button::new("undo-rewind", "Undo rewind")
-                .kind(Kind::Text)
+            let undo = el("button.quiet")
+                .key("undo-rewind")
                 .disabled(standing.running.is_some())
-                .on_click(move |_, _, cx| history::undo_rewind(&chat, cx));
-            let line = Line {
-                id: "rewound",
-                mark: icon("rewind", 15.).color(look.text_muted),
-                words: "Conversation rewound; files unchanged.".into(),
-                action: Some(undo),
-                quiet: true,
-            };
-            lines.push(line.draw(window, cx));
+                .child("Undo")
+                .press(move |_, _, cx| history::undo_rewind(&chat, cx));
+            let says = "Rewound. The files stay as they are.";
+            strips.push(strip("rewound", "undo-2", says).child(undo));
         }
         let Some(hint) = standing.hint.clone() else {
-            return lines;
+            return strips;
         };
-        let checks = hint == Hint::Checking;
-        let (mark, words, opens) = match hint {
-            Hint::Offline(name) => ("laptop", format!("{name} is offline."), None),
+        let (mark, says, opens): (_, SharedString, _) = match hint {
+            Hint::Offline(name) => ("laptop", format!("{name} is offline.").into(), None),
             Hint::NoEnvironment => {
-                let none = "This computer has no available execution environment.";
-                ("laptop", none.into(), None)
+                ("laptop", "Nothing on this computer can run a chat.".into(), None)
             }
             Hint::NoComputer => ("laptop", "Choose a computer.".into(), None),
             Hint::Disconnected => {
-                let gone = "Computer offline or relay disconnected.";
-                ("laptop", gone.into(), None)
+                ("laptop", "The computer is offline, or the relay is.".into(), None)
             }
-            Hint::Gone => {
-                let gone = "This connection is no longer available.";
-                ("plug", gone.into(), None)
-            }
-            Hint::Checking => {
-                let checking = "Checking this computer’s CLIs…";
-                ("refresh-cw", checking.into(), None)
-            }
+            Hint::Gone => ("plug", "This account is not there any more.".into(), None),
+            Hint::Checking => ("refresh-cw", "Looks for the agents of this computer…".into(), None),
             Hint::SetUp(provider, connection) => {
-                let words = format!("{} needs to be set up.", provider.name());
-                ("plug", words, Some(connection))
+                let says = format!("{} is not set up here.", provider.name());
+                ("plug", says.into(), Some(("Set up", connection)))
             }
             Hint::SignIn(name, connection) => {
-                ("plug", format!("Sign in to {name}."), Some(connection))
+                ("plug", format!("{name} is signed out.").into(), Some(("Sign in", connection)))
             }
             Hint::Unverified(provider, connection) => {
-                let name = Provider::name(provider);
-                let words = format!("We couldn't verify your {name} connection.");
-                ("plug", words, Some(connection))
+                let says = format!("{} does not answer.", provider.name());
+                ("plug", says.into(), Some(("Look at it", connection)))
             }
         };
-        let mark = icon(mark, 15.).color(look.warning).spins(checks);
-        let action = opens.map(|connection| {
-            Button::new("open-connections", "Open Connections")
-                .kind(Kind::Text)
-                .trailing(icon("arrow-right", 13.))
-                .on_click(move |_, _, cx| chat::open_connections(connection.clone(), cx))
+        let action = opens.map(|(name, connection)| {
+            el("button.quiet")
+                .key("open-connections")
+                .child(name)
+                .press(move |_, _, cx| chat::open_connections(connection.clone(), cx))
         });
-        let line = Line {
-            id: "setup-hint",
-            mark,
-            words,
-            action,
-            quiet: false,
-        };
-        lines.push(line.draw(window, cx));
-        lines
+        strips.push(strip("setup-hint", mark, says).class("is-held").children(action));
+        strips
     }
 
-    /// A Codex chat's goal, as Codex's own app shows it there (GoalBar.svelte).
-    pub(super) fn goal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let look = cx.look();
+    /// A Codex chat's goal, as Codex's own app shows it there.
+    pub(super) fn goal(&self, cx: &mut Context<Self>) -> Option<El> {
         let goal = self.goal.clone()?;
         let id = self.standing.as_ref()?.chat.clone()?;
         let idle = standing::can_send(&id, cx);
-        let state = match &*goal.status {
-            "active" => look.accent_text,
-            _ => look.text,
-        };
-        let act = |name: &'static str, action: &'static str| {
+        let act = |key: &'static str, name: &'static str, action: &'static str| {
             let id = id.clone();
-            let button = Button::new(name, name).kind(Kind::Text);
-            div()
-                .flex_none()
-                .child(button.on_click(move |_, _, cx| send::act_on_goal(&id, action, cx)))
+            el("button.quiet")
+                .key(key)
+                .says(key)
+                .child(name)
+                .press(move |_, _, cx| send::act_on_goal(&id, action, cx))
         };
-        let label = commands::goal_label(&goal.status);
-        let bar = div()
-            .id("goal")
-            .role(Role::Group)
-            .aria_label("Goal")
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(8.))
-            .min_w(px(0.))
-            .px(px(10.))
-            .py(px(6.))
-            .mb(px(6.))
-            .border_1()
-            .border_color(look.border)
-            .rounded(look.radius_md)
-            .bg(look.surface_1)
-            .text_color(look.text_muted)
-            .sized(look.text_sm, &look)
-            .child(icon("target", 14.).color(look.text_muted))
+        let resumes = idle && commands::goal_resumes(&goal);
+        let line = el("li")
+            .child(icon("target", 14.))
+            .child(el("small").child(commands::goal_label(&goal.status)))
             .child(
-                div()
-                    .flex_none()
-                    .weight(500.)
-                    .text_color(state)
-                    .child(label),
-            )
-            .child(
-                div()
-                    .id("goal-objective")
-                    .flex_1()
-                    .one_line()
-                    .hint(goal.objective.clone())
+                el("span")
+                    .title(goal.objective.clone())
                     .child(goal.objective.clone()),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .font_features(look.interface.with(&[("tnum", 1)]))
-                    .child(commands::goal_tokens(&goal)),
-            )
-            .children((idle && commands::goal_resumes(&goal)).then(|| act("Resume goal", "resume")))
-            .children(idle.then(|| act("Clear goal", "clear")));
-        Some(measured("goal", bar).into_any_element())
+            .child(el("small").child(commands::goal_tokens(&goal)))
+            .children(resumes.then(|| act("Resume goal", "Resume", "resume")))
+            .children(idle.then(|| act("Clear goal", "Clear", "clear")));
+        Some(el("ul.queue").key("goal").role("group").says("Goal").child(line))
     }
 
     /// The messages that wait for the chat's reply, the oldest first.
-    pub(super) fn waiting(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    pub(super) fn waiting(&self, cx: &mut Context<Self>) -> Option<El> {
         let standing = self.standing.as_ref()?;
         if standing.queue.is_empty() {
             return None;
         }
-        let running = standing.running.is_some();
-        let queue = standing.queue.clone().into_iter();
-        let rows = queue.map(|item| self.queued(item, running, window, cx));
-        let rows: Vec<AnyElement> = rows.collect();
-        let list = div()
-            .id("queued")
-            .role(Role::List)
-            .aria_label("Queued messages")
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap(px(4.))
-            .mb(px(10.))
-            .children(rows);
-        Some(measured("queued", list).into_any_element())
+        let rows: Vec<El> = standing
+            .queue
+            .clone()
+            .into_iter()
+            .map(|item| self.queued(item, cx))
+            .collect();
+        let list = el("ul.queue").key("queued").role("list").says("Messages that wait");
+        Some(list.children(rows))
     }
 
-    fn queued(
-        &self,
-        item: QueuedMessage,
-        running: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let look = cx.look();
-        let held = item.held == Some(true);
-        let says = match (held, running) {
+    fn queued(&self, item: QueuedMessage, cx: &mut Context<Self>) -> El {
+        let running = self.standing.as_ref().is_some_and(|it| it.running.is_some());
+        let says = match (item.held == Some(true), running) {
             (true, _) => "Not sent",
             (_, true) => "After this reply",
-            _ => "Queued",
+            _ => "Next",
         };
-        let (ground, ink) = match held {
-            true => (look.warning_soft, look.warning),
-            false => (look.accent_soft, look.accent_text),
-        };
-        let badge = div()
-            .flex_none()
-            .px(px(7.))
-            .rounded(look.radius_full)
-            .bg(ground)
-            .text_color(ink)
-            .text_size(look.text_2xs)
-            .weight(600.)
-            .line_height(look.text_px(18.))
-            .child(says);
-        let id = item.id.clone();
-        let element = ElementId::from(SharedString::from(format!("queued/{id}")));
-        let taking = self.taking.contains(&id);
-        let back = Held::new((element.clone(), "back"), None, !taking, window, cx);
-        let (ground, ink) = match back.hovered() {
-            true => (look.active, look.text),
-            false => (look.active.opacity(0.), look.text_muted),
-        };
-        let ground = fading(&back.id, "background", ground, window, cx);
-        let ink = fading(&back.id, "color", ink, window, cx);
-        let text = item.text.clone();
-        let (preview, spoken) = (queue::preview(&item), format!("{says}: {}", item.text));
-        let returns = div()
-            .id(back.id.clone())
-            .role(Role::Button)
-            .aria_label("Return queued message to the composer")
-            .touches(&back.touch)
-            .track_focus(&back.focus.clone().tab_stop(!taking))
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(look.control_px(24.))
-            .rounded(look.radius_sm)
-            .bg(ground)
-            .cursor_pointer()
-            .hint("Return to the composer")
-            .on_click(cx.listener(move |composer, _, window, cx| {
-                composer.take_back(vec![item.clone()], window, cx);
-            }))
-            .child(icon("x", 13.).color(ink));
-        let returns = ringed(returns, &back, look.radius_sm);
-        let returns = faded(returns, if taking { 0.45 } else { 1. });
-        let row = div()
-            .id(element.clone())
-            .role(Role::ListItem)
-            .aria_label(spoken)
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .min_w(px(0.))
-            .py(px(4.))
-            .pl(px(10.))
-            .pr(px(4.))
-            .border_1()
-            .border_color(look.border)
-            .rounded(look.radius_md)
-            .bg(look.hover)
-            .text_color(look.text_secondary)
-            .sized(look.text_sm, &look)
-            .child(badge)
-            .child(
-                div()
-                    .id((element.clone(), "text"))
-                    .flex_1()
-                    .one_line()
-                    .hint(text)
-                    .child(preview),
-            )
-            .child(returns);
-        arriving((element, "row"), row, window, cx)
+        let key = |part: &str| SharedString::from(format!("queued/{}{part}", item.id));
+        let taking = self.taking.contains(&item.id);
+        let steers = self.can_steer(&item).then(|| {
+            let item = item.clone();
+            el("button.quiet")
+                .key(key("/steer"))
+                .disabled(taking)
+                .child("Steer")
+                .press(self.presses(cx, move |composer, window, cx| {
+                    composer.steer_queued(item.clone(), window, cx);
+                }))
+        });
+        let back = item.clone();
+        let back = ib_of("x", 13., "Back into the box").key(key("/back")).disabled(taking).press(
+            self.presses(cx, move |composer, window, cx| {
+                composer.take_back(vec![back.clone()], window, cx);
+            }),
+        );
+        el("li")
+            .key(key(""))
+            .role("listitem")
+            .says(format!("{says}: {}", item.text))
+            .child(el("small").child(says))
+            .child(el("span").title(item.text.clone()).child(queue::preview(&item)))
+            .children(steers)
+            .child(back)
     }
 
-    /// The images attached, small, each opened large by a click and taken off by its cross.
-    pub(super) fn attached(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    /// How the next message goes, each a press away from going otherwise.
+    pub(super) fn chips(&self, cx: &mut Context<Self>) -> Option<El> {
+        let plans = self.standing.as_ref()?.settings.plans();
+        let plan = plans.then(|| {
+            el("button.chip")
+                .key("chip/plan")
+                .title("No longer plan first")
+                .says("Plan first")
+                .child(icon("list-checks", 13.))
+                .child("Plan first")
+                .child(el("span").child("×"))
+                .press(self.presses(cx, |composer, _, cx| composer.plan(false, cx)))
+        });
+        let changing = self.blocked(cx).filter(|waiting| waiting.is_changing(cx));
+        let changes = changing.map(|waiting| {
+            el("button.chip")
+                .key("chip/changes")
+                .title("Write a message instead")
+                .says("Changes the plan")
+                .child(icon("pencil", 13.))
+                .child("Changes the plan")
+                .child(el("span").child("×"))
+                .press(move |_, _, cx| waiting.stop_changing(cx))
+        });
+        let chips: Vec<El> = plan.into_iter().chain(changes).collect();
+        (!chips.is_empty()).then(|| el("div.chips").children(chips))
+    }
+
+    /// The images attached, each opened large by a press and taken out by its cross.
+    pub(super) fn thumbs(&self, cx: &mut Context<Self>) -> Option<El> {
         let images = self.content.images.clone();
         if images.is_empty() {
             return None;
         }
-        let images = images.into_iter().enumerate();
-        let tiles = images.map(|(at, image)| self.tile(at, image, window, cx));
-        let tiles: Vec<AnyElement> = tiles.collect();
-        let list = div()
-            .id("attached")
-            .role(Role::Group)
-            .aria_label("Attached images")
-            .flex()
-            .flex_none()
-            .flex_wrap()
-            .gap(px(8.))
-            .mb(px(10.))
-            .children(tiles);
-        Some(measured("attached", list).into_any_element())
+        let tiles: Vec<El> = images
+            .into_iter()
+            .enumerate()
+            .map(|(at, image)| self.thumb(at, image, cx))
+            .collect();
+        let list = el("div.thumbs").key("attached").role("group").says("Attached images");
+        Some(list.children(tiles))
     }
 
-    /// An image as large as its place, in its own shape, or nothing where this device lacks it.
-    fn picture(small: Small, cx: &App) -> Option<AnyElement> {
-        let look = cx.look();
-        match small {
-            Small::Reading => Some(div().into_any_element()),
-            Small::Missing => None,
-            Small::Ready(picture) => Some(
-                canvas(
-                    |_, _, _| {},
-                    move |bounds: Bounds<Pixels>, _, window, _| {
-                        let place = ObjectFit::Contain.get_bounds(bounds, picture.size(0));
-                        // Its place has round corners, which cut one that reaches them.
-                        let aside = place.origin - bounds.origin;
-                        let rounded = look.radius_sm - aside.x.max(aside.y);
-                        let corners = gpui_kit::Corners::all(rounded.max(px(0.)));
-                        // One that cannot be drawn leaves its place empty.
-                        let _ = window.paint_image(bounds, place, corners, picture, 0, false);
-                    },
-                )
-                .h(px(viewers::ATTACHED_HIGH))
-                .w_full()
-                .into_any_element(),
-            ),
-        }
-    }
-
-    fn tile(
-        &self,
-        at: usize,
-        image: Attached,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn thumb(&self, at: usize, image: Attached, cx: &mut Context<Self>) -> El {
         let store = Images::of(cx);
         let small = store.update(cx, |store, cx| store.small(&image, cx));
-        let element = ElementId::from(SharedString::from(format!("attached/{}", image.id)));
-        let (composer, id) = (cx.entity(), image.id.clone());
-        let opens = composer.clone();
-        let tile = viewers::attachment(
-            element.clone(),
-            image.name.clone(),
-            Self::picture(small, cx),
-            move |_, cx| opens.update(cx, |composer, cx| composer.open_large(at, cx)),
-        );
-        let tile = tile
-            .on_remove(move |_, cx| composer.update(cx, |composer, cx| composer.detach(&id, cx)));
-        arriving((element, "tile"), tile, window, cx)
+        let key = |part: &str| SharedString::from(format!("attached/{}{part}", image.id));
+        let picture: Option<Child> = match small {
+            Small::Ready(picture) => {
+                let picture = img(picture).size_full().object_fit(ObjectFit::Cover);
+                Some(Child::Any(gpui_kit::IntoElement::into_any_element(picture)))
+            }
+            Small::Reading => None,
+            Small::Missing => Some(icon("image", 16.).into()),
+        };
+        let opens = self.presses(cx, move |composer, _, cx| composer.open_large(at, cx));
+        let id = image.id.clone();
+        let removes = self.presses(cx, move |composer, _, cx| composer.detach(&id, cx));
+        el("span")
+            .key(key(""))
+            .child(
+                el("span.drawn")
+                    .key(key("/open"))
+                    .role("button")
+                    .title(image.name.clone())
+                    .says(format!("Open {}", image.name))
+                    .children(picture)
+                    .press(opens),
+            )
+            .child(
+                el("button")
+                    .key(key("/remove"))
+                    .says(format!("Take out {}", image.name))
+                    .child("×")
+                    .press(removes),
+            )
     }
 
     /// Opens an attached image large, once this computer holds it.
@@ -431,55 +253,40 @@ impl Composer {
     }
 
     /// The lines under the text: what the lists say, what goes on, and what went wrong.
-    pub(super) fn notices(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let look = cx.look();
-        let mut lines = Vec::new();
-        let role = |alert: bool| if alert { Role::Alert } else { Role::Status };
-        if let Some((words, alert)) = self.assist.read(cx).notice() {
-            let line = div()
-                .id("command-notice")
-                .role(role(alert))
-                .aria_label(words.clone())
-                .flex_none()
-                .mt(px(6.))
-                .text_color(look.text_muted)
-                .text_size(look.text_sm)
-                .leading(look.leading_normal)
-                .child(words);
-            lines.push(measured("command-notice", line).into_any_element());
-        }
-        let says = |id, words: SharedString, alert, window: &mut Window, cx: &mut App| {
-            let ink = if alert { look.warning } else { look.text_muted };
-            let line = div()
-                .id(id)
-                .role(role(alert))
-                .aria_label(words.clone())
-                .flex_none()
-                .mt(px(8.))
-                .text_color(ink)
-                .text_size(look.text_sm)
-                .leading(look.leading_normal)
-                .child(words);
-            arriving(id, measured(id, line), window, cx)
+    pub(super) fn notices(&self, _: &mut Window, cx: &mut Context<Self>) -> Vec<El> {
+        let says = |key: &'static str, words: SharedString, alert: bool| {
+            let line = match alert {
+                true => el("p.error").role("alert"),
+                false => el("p.d-note").role("status"),
+            };
+            line.key(key).says(words.clone()).child(words)
         };
-        if self.reading > 0 {
-            let reading = "Reading images…".into();
-            lines.push(says("reading-images", reading, false, window, cx));
+        let mut lines = Vec::new();
+        if let Some((words, alert)) = self.assist.read(cx).notice() {
+            lines.push(says("command-notice", words, alert));
         }
-        lines.extend(comparisons::notice(window, cx));
-        lines.extend(worktrees::notice(window, cx));
+        if self.reading > 0 {
+            lines.push(says("reading-images", "Reads the images…".into(), false));
+        }
+        if let Some((words, alert)) = comparisons::notice(cx) {
+            lines.push(says("comparison-notice", words, alert));
+        }
+        if let Some(preparing) = worktrees::preparing(cx) {
+            let line = says("start", preparing.status, false);
+            let stop = preparing.can_stop.then(|| {
+                el("button.quiet")
+                    .key("stop-start")
+                    .child("Cancel")
+                    .press(|_, _, cx| worktrees::give_up(cx))
+            });
+            lines.push(line.children(stop));
+        }
         if self.keeping {
-            let saving = "Saving images…".into();
-            lines.push(says("saving-images", saving, false, window, cx));
+            lines.push(says("saving-images", "Saves the images…".into(), false));
         }
         if let Some(trouble) = self.trouble.clone() {
-            lines.push(says("composer-trouble", trouble, true, window, cx));
+            lines.push(says("composer-trouble", trouble, true));
         }
         lines
-    }
-
-    /// A spinner in place of an icon, for what is on its way.
-    pub(super) fn busy(size: f32, cx: &App) -> AnyElement {
-        spinner(size, cx.look().text_muted, cx)
     }
 }

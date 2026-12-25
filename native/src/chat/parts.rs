@@ -4,7 +4,7 @@
 use super::Of;
 use crate::work::{
     self,
-    timeline::{self, Told},
+    timeline::{self, Places, Told},
 };
 use gpui_kit::{App, SharedString};
 
@@ -45,12 +45,15 @@ impl Part {
 pub struct Divided {
     pub answer: SharedString,
     pub parts: Vec<Part>,
+    /// Where what its agent sent the user on the way shows.
+    pub places: Places,
 }
 
 /// The reply `of` in its parts, or none once it has gone.
 pub fn divided(of: &Of, cx: &mut App) -> Option<Divided> {
-    let mut parts: Vec<Part> = work::timeline_of(of, cx, |timeline| {
-        timeline.parts.iter().map(Part::of).collect()
+    let (mut parts, places) = work::timeline_of(of, cx, |timeline| {
+        let parts = timeline.parts.iter().map(Part::of);
+        (parts.collect::<Vec<_>>(), timeline.places.clone())
     })?;
     let message = of.read(cx)?;
     // A reply that ended with nothing after its last message to the user ends with that message.
@@ -63,7 +66,11 @@ pub fn divided(of: &Of, cx: &mut App) -> Option<Divided> {
         parts.pop();
     }
     let answer = timeline::answer(message).into_owned().into();
-    Some(Divided { answer, parts })
+    Some(Divided {
+        answer,
+        parts,
+        places,
+    })
 }
 
 #[cfg(test)]

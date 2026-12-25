@@ -26,7 +26,7 @@ use gpui_kit::{
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
 };
@@ -116,11 +116,13 @@ pub struct El {
     /// Its press is the pointer's alone.
     points: bool,
     beneath: Vec<AnyElement>,
+    /// What it stands in is called by the text in it, so that assistive technology is told of that once.
+    hushed: bool,
+    /// The same goes for what is in it.
+    hushes: bool,
     elsewhere: Option<Elsewhere>,
     /// Whether it goes on above, and below, what is drawn of it here.
     goes_on: [bool; 2],
-    /// Whether the words in it are told by it, or by one around it.
-    tells: bool,
     /// What GPUI knows it by, the same from the first time that is asked: before it is placed for one no
     /// other lays out.
     known: std::cell::OnceCell<ElementId>,
@@ -135,43 +137,6 @@ fn sign_of(text: &str) -> Sign {
         classes: parts.map(Name::of).collect(),
         attributes: SmallVec::new(),
     }
-}
-
-thread_local! {
-    /// Whether an element around what is laid out now tells the words in it.
-    static TOLD: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Whether an element of this tag is a part of a line by itself.
-fn is_of_a_line(tag: Name) -> bool {
-    matches!(tag.text(), "b" | "code" | "em" | "i" | "small" | "span" | "strong" | "u")
-}
-
-/// Whether what has `role` holds others that are told by themselves, whatever it is called.
-fn holds_others(role: gpui_kit::accesskit::Role) -> bool {
-    use gpui_kit::accesskit::Role;
-    matches!(
-        role,
-        Role::Article
-            | Role::Complementary
-            | Role::Dialog
-            | Role::Form
-            | Role::Group
-            | Role::List
-            | Role::ListBox
-            | Role::ListItem
-            | Role::Log
-            | Role::Main
-            | Role::Menu
-            | Role::Navigation
-            | Role::RadioGroup
-            | Role::Region
-            | Role::Search
-            | Role::TabList
-            | Role::TabPanel
-            | Role::Tree
-            | Role::TreeItem
-    )
 }
 
 thread_local!(static SIGNS: RefCell<FxHashMap<&'static str, Rc<Sign>>> = RefCell::default());
@@ -246,9 +211,10 @@ impl El {
             tab: None,
             points: false,
             beneath: Vec::new(),
+            hushed: false,
+            hushes: false,
             elsewhere: None,
             goes_on: [false; 2],
-            tells: false,
             known: Default::default(),
         }
     }
@@ -502,6 +468,22 @@ impl El {
         self
     }
 
+    /// A number for what the rules see of it: its sign, how it is by itself, and those in it.
+    pub fn told(&self) -> u64 {
+        let mut hash = DefaultHasher::new();
+        self.sign.hash(&mut hash);
+        self.states.0.hash(&mut hash);
+        for own in &self.said {
+            own.value.hash(&mut hash);
+        }
+        for child in &self.children {
+            if let Child::El(el) = child {
+                el.told().hash(&mut hash);
+            }
+        }
+        hash.finish()
+    }
+
     /// Has the checks told where it lies, by `number` (`notes::taken`).
     pub fn note(mut self, number: u32) -> Self {
         self.note = Some(number);
@@ -592,12 +574,33 @@ impl El {
             let _ = By(self.interactivity()).track_focus(&focus);
         }
         self.focus = focus;
-        let says = self.says.clone().or(self.title.clone());
-        let named = says.is_some();
-        let says = says.or_else(|| {
-            let asked = presses && window.is_a11y_active();
-            asked.then(|| self.words(true).trim().to_owned().into())
+        let role = self.interactivity.as_ref().and_then(|own| own.a11y_role());
+        let listens = window.is_a11y_active();
+        // News and the like are called by the text they hold themselves, where they say nothing else.
+        let holds = || listens && self.says.is_none() && self.tells().is_some();
+        let called = presses || role.is_some_and(|role| is_called_by_its_text(role) || holds());
+        // It is called by the text in it, and a mark alone by what shows as the pointer rests on it.
+        let says = self.says.clone().or_else(|| {
+            let words = (called && listens).then(|| self.words(true));
+            let words = words.as_deref().map(str::trim).filter(|words| !words.is_empty());
+            words.map(|words| words.to_owned().into())
         });
+        let says = says.or(self.title.clone());
+        self.hushes = self.hushed || called || role.is_some_and(|_| self.says_all());
+        // Text that nothing around it is called by is told of by itself.
+        if listens && !self.hushes && role.is_none() && self.elsewhere.is_none()
+            && let Some(text) = self.tells()
+        {
+            self.hushes = true;
+            let _ = By(self.interactivity())
+                .role(gpui_kit::accesskit::Role::Label)
+                .aria_label(text);
+            self.says = None;
+            if self.title.is_none() {
+                return;
+            }
+        }
+        let says = says.filter(|_| role.is_some() || called);
         if let Some(own) = &mut self.interactivity {
             if presses && own.a11y_role().is_none() {
                 let _ = By(own).role(gpui_kit::accesskit::Role::Button);
@@ -612,6 +615,9 @@ impl El {
                 hear(own, touch, path, press);
             }
             if let Some(title) = self.title.take() {
+                if called && listens && says_other(own, &title) {
+                    let _ = By(own).aria_description(title.clone());
+                }
                 let _ = By(own).tooltip(move |window, cx| {
                     let hooks = *cx.global::<Hooks>();
                     (hooks.title)(title.clone(), window, cx)
@@ -620,51 +626,39 @@ impl El {
         } else if let Some(says) = self.says.take() {
             let _ = By(self.interactivity()).aria_label(says);
         }
-        self.tells = self.tell(presses, named, window);
     }
 
-    /// Has the words in it be told where nothing else tells them, as a page's are read as they stand. A
-    /// button is called by what is in it, and so is what has a name of its own. Answers whether all that is
-    /// in it is told by now.
-    fn tell(&mut self, presses: bool, named: bool, window: &Window) -> bool {
+    /// Whether what it says of itself is all there is in it, as of news.
+    fn says_all(&self) -> bool {
         use gpui_kit::accesskit::Role;
-        if !window.is_a11y_active() || TOLD.get() {
-            return TOLD.get();
-        }
         let role = self.interactivity.as_ref().and_then(|own| own.a11y_role());
-        let role = role.filter(|role| *role != Role::GenericContainer);
-        if presses || role.is_some_and(holds_others) {
-            return presses;
-        }
-        if named {
-            return role.is_some();
-        }
-        let Some(placed) = self.placed.clone() else {
-            return false;
+        self.says.is_some() && matches!(role, Some(Role::Alert | Role::Status | Role::Image))
+    }
+
+    /// The text of its own that it shows, with that of the elements within its lines.
+    fn tells(&self) -> Option<SharedString> {
+        const INLINE: [&str; 11] = [
+            "b", "i", "em", "strong", "code", "small", "span", "kbd", "time", "mark", "u",
+        ];
+        let writes = |child: &Child| matches!(child, Child::Text(text) if !text.trim().is_empty());
+        let within_lines = |child: &Child| match child {
+            Child::Text(_) => true,
+            Child::El(el) => {
+                let tag = el.sign.tag.is_some_and(|tag| INLINE.contains(&tag.text()));
+                tag && el.interactivity.is_none()
+            }
+            Child::Any(_) => false,
         };
-        let flows = |of: &Placed| of.computed().style.display == Some(gpui_kit::Display::Block);
-        let in_line = matches!(placed.computed().kind, Kind::Inline | Kind::InlineBox);
-        if in_line && self.interactivity.is_none() && around().is_some_and(|around| flows(&around)) {
-            // It is a part of a line, which tells it: it stays one however it is read.
-            return false;
+        let computed = self.placed.as_ref()?.computed();
+        let flows = computed.style.display == Some(gpui_kit::Display::Block);
+        let direct = self.children.iter().any(writes);
+        let lines = flows && self.children.iter().all(within_lines);
+        if !direct && !lines {
+            return None;
         }
-        // The words of a line are its own, whichever of them stand in elements.
-        let line = flows(&placed) && self.children.iter().any(|child| match child {
-            Child::El(el) => el.press.is_none() && el.sign.tag.is_some_and(is_of_a_line),
-            _ => false,
-        });
-        if role.is_none() && !line && self.words(false).trim().is_empty() {
-            return false;
-        }
-        let words = self.words(true).trim().to_owned();
-        if words.is_empty() {
-            return false;
-        }
-        if role.is_none() {
-            let _ = By(self.interactivity()).role(Role::Label);
-        }
-        let _ = By(self.interactivity()).aria_label(words);
-        true
+        let words = self.words(true);
+        let words = words.trim();
+        (!words.is_empty()).then(|| words.to_owned().into())
     }
 
     /// The text in it, with that of the elements in it or without.
@@ -723,6 +717,35 @@ impl std::fmt::Display for El {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}: {}", self.sign, self.words(true))
     }
+}
+
+/// Whether `own` is called otherwise than `title`.
+fn says_other(own: &Interactivity, title: &str) -> bool {
+    let mut node = gpui_kit::accesskit::Node::new(gpui_kit::accesskit::Role::Button);
+    own.write_a11y_info(&mut node);
+    node.label().is_some_and(|label| label != title)
+}
+
+/// Whether something of this role is called by the text in it, which is told of with it.
+fn is_called_by_its_text(role: gpui_kit::accesskit::Role) -> bool {
+    use gpui_kit::accesskit::Role;
+    matches!(
+        role,
+        Role::Button
+            | Role::CheckBox
+            | Role::Heading
+            | Role::Label
+            | Role::Link
+            | Role::ListBoxOption
+            | Role::MenuItem
+            | Role::MenuItemCheckBox
+            | Role::MenuItemRadio
+            | Role::RadioButton
+            | Role::Switch
+            | Role::Tab
+            | Role::Tooltip
+            | Role::TreeItem
+    )
 }
 
 impl Inside for El {
@@ -841,6 +864,8 @@ struct Sorting<'a> {
     around: &'a Computed,
     /// Whether its children stand below one another, or are items of a row or a grid.
     flows: bool,
+    /// It is told of with the text in them (`El::hushes`).
+    hushes: bool,
 }
 
 /// Whether a piece of a line shows anything by itself.
@@ -953,6 +978,7 @@ impl Sorting<'_> {
                 });
             }
             Child::El(mut el) => {
+                el.hushed |= self.hushes;
                 let placed = el.place(window, cx);
                 let computed = placed.computed();
                 if computed.kind == Kind::None {
@@ -1099,6 +1125,7 @@ impl Element for El {
     type PrepaintState = Spot;
 
     fn id(&self) -> Option<ElementId> {
+        // One with a key is known by that whether it answers the pointer or not, and so is what is in it.
         if self.interactivity.is_none() && self.key.is_none() {
             return None;
         }
@@ -1144,12 +1171,12 @@ impl Element for El {
             line: Vec::new(),
             around: &computed,
             flows: computed.style.display == Some(gpui_kit::Display::Block),
+            hushes: self.hushes,
         };
         let shown = self
             .drawing
             .as_ref()
             .map(|drawing| drawing.shown(&placed, window, cx));
-        let told = TOLD.replace(self.tells);
         within(&placed, kinds.clone(), || {
             if computed.kind != Kind::None {
                 let [above, below] = self.goes_on;
@@ -1176,7 +1203,6 @@ impl Element for El {
                 }
             }
         });
-        TOLD.set(told);
         let mut kids = sorting.kids;
         if kids.iter().any(|kid| kid.order != 0) {
             kids.sort_by_key(|kid| kid.order);

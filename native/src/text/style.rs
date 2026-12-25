@@ -23,6 +23,8 @@ pub struct Sheet {
     pub tracking: f32,
     /// Emphasis leans (`Tokens::leans`).
     pub leans: bool,
+    /// Headings are as large as the text, which they only stand out of.
+    pub flat: bool,
     pub chat: Face,
     pub code: Face,
 }
@@ -60,6 +62,7 @@ impl Sheet {
     pub fn new(look: &Tokens, size: Pixels) -> Rc<Self> {
         Rc::new(Self {
             leans: look.leans,
+            flat: false,
             scale: look.scale,
             size: size.as_f32(),
             weight: 400.,
@@ -71,6 +74,17 @@ impl Sheet {
             tracking: look.tracking_tight,
             chat: look.chat.clone(),
             code: look.code.clone(),
+        })
+    }
+
+    /// That of a card of the window, whose text is the interface's.
+    pub fn of_card(look: &Tokens) -> Rc<Self> {
+        let own = Self::new(look, look.text_base);
+        Rc::new(Self {
+            flat: true,
+            leading: look.leading_normal,
+            chat: look.interface.clone(),
+            ..(*own).clone()
         })
     }
 
@@ -111,6 +125,11 @@ impl Sheet {
         };
         match kind {
             LineKind::Paragraph | LineKind::Bare => around,
+            LineKind::Heading(_) if self.flat => Set {
+                weight: 600.,
+                ink: Ink::Strong,
+                ..around
+            },
             LineKind::Heading(1) => own(21.),
             LineKind::Heading(2) => own(18.),
             LineKind::Heading(3) => own(15.5),

@@ -84,7 +84,10 @@ pub fn segments(path: &str) -> Vec<Segment> {
     }
     if let Some(letter) = drive(path) {
         let root = format!("{}:\\", letter.to_ascii_uppercase());
-        return from(root, &mut path[2..].split(is_separator), '\\');
+        let mut segments = from(root, &mut path[2..].split(is_separator), '\\');
+        // A drive is called by its letter, though its path ends as that of a root does.
+        segments[0].name.truncate(2);
+        return segments;
     }
     if path.starts_with('/') {
         return from("/".into(), &mut path.split('/'), '/');
@@ -121,16 +124,12 @@ pub fn described(entries: &[Entry]) -> String {
     let named = |count: usize, one: &str, more: &str| {
         format!("{count} {}", if count == 1 { one } else { more })
     };
-    let mut parts = vec![named(entries.len(), "folder", "folders")];
-    let repositories = count(|entry| entry.repository);
-    if repositories > 0 {
-        parts.push(named(repositories, "repository", "repositories"));
-    }
     let hidden = count(|entry| entry.hidden);
+    let mut parts = vec![named(entries.len() - hidden, "folder", "folders")];
     if hidden > 0 {
         parts.push(format!("{hidden} hidden"));
     }
-    parts.join(" · ")
+    parts.join(", ")
 }
 
 #[cfg(test)]
@@ -152,7 +151,7 @@ mod tests {
         assert_eq!(
             split(r"C:\Users\dev\Projects"),
             pairs(&[
-                (r"C:\", r"C:\"),
+                ("C:", r"C:\"),
                 ("Users", r"C:\Users"),
                 ("dev", r"C:\Users\dev"),
                 ("Projects", r"C:\Users\dev\Projects"),
@@ -161,7 +160,7 @@ mod tests {
         assert_eq!(
             split("c:/mixed/slashes/"),
             pairs(&[
-                (r"C:\", r"C:\"),
+                ("C:", r"C:\"),
                 ("mixed", r"C:\mixed"),
                 ("slashes", r"C:\mixed\slashes"),
             ])
@@ -221,7 +220,7 @@ mod tests {
         assert_eq!(filtered(&entries, " STUD ", false), [2, 3]);
         assert!(filtered(&entries, "git", false).is_empty());
         assert_eq!(filtered(&entries, "git", true), [0]);
-        assert_eq!(described(&entries), "4 folders · 1 repository · 1 hidden");
+        assert_eq!(described(&entries), "3 folders, 1 hidden");
         assert_eq!(described(&entries[1..2]), "1 folder");
         assert_eq!(described(&[]), "0 folders");
     }

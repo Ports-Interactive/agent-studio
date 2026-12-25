@@ -176,23 +176,39 @@ const ANSWER = 'answer';
  * the app builds a silent window again. A message's blocks are only appended to, edited in their
  * place, or replaced by another array, which this indexes again.
  */
-type Places = { blocks: ContentBlock[]; keys: Map<string, number>; indexed: number };
+type Places = {
+  blocks: ContentBlock[];
+  keys: Map<string, number>;
+  indexed: number;
+  /** The comments the agent wrote on the way, and its calls that show the user something. */
+  comments: number[];
+  shows: number[];
+};
 const placesOf = new WeakMap<Message, Places>();
 
-/** Where the first block of `message` with `key` sits, or -1. */
-function placeOf(message: Message, key: string): number {
+/** The index of the blocks of `message`, with those that came since it was last read. */
+function indexOf(message: Message): Places {
   const blocks = message.blocks;
   let places = placesOf.get(message);
   if (!places || places.blocks !== blocks || places.indexed > blocks.length) {
-    places = { blocks, keys: new Map(), indexed: 0 };
+    places = { blocks, keys: new Map(), indexed: 0, comments: [], shows: [] };
     placesOf.set(message, places);
   }
   for (const length = blocks.length; places.indexed < length; places.indexed++) {
     const block = blocks[places.indexed];
     const found = block.type === 'markdown' ? ANSWER : blockKey(block);
     if (found !== undefined && !places.keys.has(found)) places.keys.set(found, places.indexed);
+    if (block.type !== 'activity') continue;
+    if (block.tool ? showsUser(block.tool) : block.progress)
+      (block.tool ? places.shows : places.comments).push(places.indexed);
   }
-  const index = places.keys.get(key);
+  return places;
+}
+
+/** Where the first block of `message` with `key` sits, or -1. */
+function placeOf(message: Message, key: string): number {
+  const blocks = message.blocks;
+  const index = indexOf(message).keys.get(key);
   if (index === undefined) return -1;
   const block = blocks[index];
   if ((block.type === 'markdown' ? ANSWER : blockKey(block)) === key) return index;
@@ -211,6 +227,32 @@ function blockOf(message: Message, key: string): ContentBlock | undefined {
 export function toolOf(message: Message, id: string): ToolActivity | undefined {
   const block = blockOf(message, `tool\n${id}`);
   return block?.type === 'activity' ? block.tool : undefined;
+}
+
+/** What a comment of the agent's says, by its id, found the same way. */
+export function commentOf(message: Message, id: string): string {
+  const block = blockOf(message, `progress\n${id}`);
+  return block?.type === 'activity' ? block.text : '';
+}
+
+const showing = /^(?:mcp__agent_studio__)?(?:send_files|compare_files|visualize)$/;
+/**
+ * Whether a call of the reply's own agent shows the user something in the reply: files, a visual,
+ * or an image Codex drew.
+ */
+export const showsUser = (tool: ToolActivity) =>
+  !tool.parentId && (showing.test(tool.name) || tool.operation === 'generateImage');
+
+/**
+ * Where the comments of a message sit among its blocks, and its calls that show the user
+ * something (`showsUser`), in their order and through the same index, so that a reply of thousands
+ * of calls reads none of the others.
+ */
+export function landmarksOf(message: Message): {
+  comments: readonly number[];
+  shows: readonly number[];
+} {
+  return indexOf(message);
 }
 
 export function mergeActivityBlocks(left: ContentBlock[], right: ContentBlock[]): ContentBlock[] {

@@ -83,11 +83,9 @@ impl Numbers {
         }
     }
 
-    pub fn files(&self) -> String {
-        match self.files {
-            0 => "0".into(),
-            files => format!("{files} · +{} −{}", self.added, self.removed),
-        }
+    /// How many files it changed, and how many lines it put in and took out of them.
+    pub fn files(&self) -> (usize, u64, u64) {
+        (self.files, self.added, self.removed)
     }
 }
 
@@ -197,7 +195,7 @@ mod tests {
         };
         let none = numbers(None, None);
         assert_eq!((none.tokens(), none.cost()), ("—".into(), "—".into()));
-        assert_eq!(none.files(), "0");
+        assert_eq!(none.files(), (0, 0, 0));
         let some = Numbers {
             files: 2,
             added: 14,
@@ -208,7 +206,7 @@ mod tests {
             (some.tokens(), some.cost()),
             ("1.5K".into(), "$0.42".into())
         );
-        assert_eq!(some.files(), "2 · +14 −3");
+        assert_eq!(some.files(), (2, 14, 3));
         assert_eq!(numbers(None, Some(0.004)).cost(), "<$0.01");
         assert_eq!(numbers(None, Some(0.)).cost(), "$0.00");
         assert_eq!(numbers(None, Some(12.)).cost(), "$12.00");

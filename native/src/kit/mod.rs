@@ -29,7 +29,7 @@ pub use dialog::{Dialog, Sure, cancel, dialog, go, open_dialog, shut_dialog, sur
 pub use drawings::{folder_icon, icon, print};
 pub use field::{area, field, typed, typed_area};
 pub use grip::{Grip, grip};
-pub use kept::{kept, kept_but_for, sliding};
+pub use kept::{kept, kept_but_for, slides, sliding};
 pub use marks::{
     Tone, css, danger, dot, figure, ib, meter, nums, opt, press_row, soft, switch, tabs, tone,
 };

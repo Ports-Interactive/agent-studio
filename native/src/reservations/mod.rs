@@ -8,16 +8,16 @@
 mod active;
 mod active_card;
 mod drawn;
-mod gauge;
 pub mod history;
 mod hold;
 mod hold_card;
+mod page;
+mod record;
 mod reply;
 mod signs;
 mod standing;
 #[cfg(test)]
 mod tests;
-mod window;
 pub mod words;
 
 use crate::{
@@ -34,8 +34,12 @@ use words::Job;
 pub use reply::{Live, LiveSign, live_label, pieces, takes_row};
 pub use reservations::Message;
 pub use standing::{Mark, MarkKind};
-/// Opens the window of who holds the computer and what waits for it, as `/reservations` does.
-pub use window::open;
+pub use page::Kept;
+
+/// Shows who holds the computer and what waits for it, as `/reservations` does.
+pub fn open(cx: &mut App) {
+    crate::frame::go_usage("computer", cx);
+}
 
 /// The name of whoever goes by `id`: a chat, a repository's merge train, or the workflow or screen
 /// whose command runs or waits here.
@@ -121,18 +125,4 @@ pub fn cards(
     cx: &App,
 ) -> Vec<AnyElement> {
     reply::cards(name, now, chat, cx)
-}
-
-/// The button at the sidebar's foot, in the color of what the computer is held for. It takes its
-/// place in the row as the buttons beside it do: at most 34 pixels wide, and less where that is short.
-pub fn button(cx: &mut App) -> Option<AnyElement> {
-    let now = cx.model().reservations.read(cx).now().clone();
-    let gauge = gauge::gauge_button("reservations-gauge", &now, cx);
-    Some(gauge.into_any_element())
-}
-
-/// The button as it is while the computer stands as `now` has it, for native/pictures.
-#[cfg(any(feature = "pictures", feature = "checks"))]
-pub fn gauge_of(id: impl Into<ElementId>, now: &reservations::Snapshot, cx: &App) -> AnyElement {
-    gauge::gauge_button(id, now, cx).into_any_element()
 }

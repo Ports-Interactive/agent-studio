@@ -142,7 +142,7 @@ impl Composer {
         };
         let mark = icon(mark, 15.).color(look.warning).spins(checks);
         let action = opens.map(|connection| {
-            Button::new("open-connections", "Open Connections")
+            Button::new("open-connections", "Open the accounts")
                 .kind(Kind::Text)
                 .trailing(icon("arrow-right", 13.))
                 .on_click(move |_, _, cx| chat::open_connections(connection.clone(), cx))

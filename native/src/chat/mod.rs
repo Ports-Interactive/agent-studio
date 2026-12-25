@@ -219,11 +219,9 @@ pub fn pick_account(cx: &mut App) {
     }
 }
 
-/// Opens Connections, at the account of `connection` where one is named.
+/// Opens the page of the accounts, at that of `connection` where one is named.
 pub fn open_connections(connection: Option<SharedString>, cx: &mut App) {
     let nav = cx.model().nav.clone();
-    nav.update(cx, |nav, cx| {
-        nav.highlighted = connection;
-        nav.go(Place::Connections, cx);
-    });
+    nav.update(cx, |nav, _| nav.highlighted = connection);
+    crate::frame::go_setting("accounts", cx);
 }

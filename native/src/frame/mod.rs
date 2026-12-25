@@ -2,10 +2,12 @@
 //! page on its sheet with the side panel beside it, and Customize at the end. This holds what is no
 //! part of the look (`look::Arranged`) and is no place (`Nav`): which list stands at the side, what
 //! each chat's side panel shows, and what lies over the page in a narrow window. `shell.rs` draws it.
+mod head;
 pub mod keys;
 mod tabs;
 mod window_keys;
 
+pub use head::page_head;
 pub use tabs::TopTabs;
 pub use window_keys::window_keys;
 
@@ -359,14 +361,21 @@ pub fn toggle_panel(window: &Window, cx: &mut App) {
 /// Goes to a page of Usage: `limits`, `costs`, `time` or `computer`.
 pub fn go_usage(page: &'static str, cx: &mut App) {
     let model = cx.model().clone();
-    model.frame.update(cx, |frame, _| frame.usage = page.into());
+    model.frame.update(cx, |frame, cx| {
+        frame.usage = page.into();
+        cx.notify();
+    });
     model.nav.update(cx, |nav, cx| nav.go(Place::Usage, cx));
 }
 
 /// Goes to a page of Settings by its name.
 pub fn go_setting(page: impl Into<SharedString>, cx: &mut App) {
     let model = cx.model().clone();
-    model.frame.update(cx, |frame, _| frame.setting = page.into());
+    let page = page.into();
+    model.frame.update(cx, |frame, cx| {
+        frame.setting = page;
+        cx.notify();
+    });
     model.nav.update(cx, |nav, cx| nav.go(Place::Settings, cx));
 }
 

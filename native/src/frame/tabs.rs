@@ -68,7 +68,6 @@ fn shows(place: &Place, cx: &mut App) -> Shows {
         Place::Now => plain("Now", "inbox"),
         Place::Usage => plain("Usage", "chart-column"),
         Place::Settings => plain("Settings", "settings"),
-        Place::Connections => plain("Accounts", "plug"),
     }
 }
 

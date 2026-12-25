@@ -54,7 +54,6 @@ impl Says {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     pub name: SharedString,
-    pub color: Tint,
     pub value: String,
 }
 
@@ -215,7 +214,6 @@ pub struct View {
     pub choices: Choices,
     pub measure: Measure,
     pub names: Names,
-    span: Span,
     pub tiles: Vec<Tile>,
     pub unit: Unit,
     pub time: Chart,
@@ -223,6 +221,8 @@ pub struct View {
     pub models: Vec<Row>,
     /// By the hours of the day and of the week, for more than a day.
     pub hours: Option<(Chart, Heat)>,
+    /// What each of those hours was made of (`Making::lines`).
+    lines: Vec<Vec<Vec<Line>>>,
     /// What the costs leave out.
     pub missing: String,
     /// Since when the hours worked are known, where some shown are older.
@@ -342,7 +342,7 @@ impl Making<'_> {
 
     fn time(&self, shown_name: &str, room: i64, now: Millis) -> (Unit, Chart) {
         let split = self.choices.parts().filter(|_| !self.choices.rate);
-        let parted = split.map(|split| (split, self.series(split, self.shown, 7)));
+        let parted = split.map(|split| (split, self.series(split, self.shown, usize::MAX)));
         let parted = parted.filter(|(_, series)| series.len() > 1);
         let (unit, cut) = buckets(self.shown, &self.period, room);
         let count = cut.len();
@@ -491,6 +491,31 @@ impl Making<'_> {
         (chart, heat)
     }
 
+    /// What each hour of the seven days was made of, then each hour of all of them; nothing of a rate,
+    /// nor once both an account and a model are chosen.
+    fn lines(&self) -> Vec<Vec<Vec<Line>>> {
+        let Some(split) = self.choices.parts().filter(|_| !self.choices.rate) else {
+            return Vec::new();
+        };
+        let mut hours: Vec<Vec<Vec<&Fact>>> = vec![vec![Vec::new(); 24]; 8];
+        for fact in self.shown {
+            let (hour, weekday) = clock::place_in_week(fact.at);
+            hours[weekday][hour].push(fact);
+            hours[7][hour].push(fact);
+        }
+        let made = |some: &Vec<&Fact>| -> Vec<Line> {
+            let series = self.series(split, some, 6);
+            let amounts = parts(some, self.limits, self.measure, split, &series);
+            let lines = series.into_iter().zip(amounts).map(|(series, amount)| Line {
+                name: series.name,
+                value: words::amount(Some(amount), self.measure),
+            });
+            lines.collect()
+        };
+        let days = hours.iter().map(|day| day.iter().map(made).collect());
+        days.collect()
+    }
+
     fn missing(&self) -> String {
         if self.measure != Measure::Cost {
             return String::new();
@@ -581,13 +606,16 @@ impl View {
         let model = choices.filter.model.iter().cloned().collect::<Vec<_>>();
         Self {
             measure,
-            span: period.span,
             tiles: making.tiles(),
             unit,
             time,
             accounts: making.accounts(),
             models: making.list(Split::Model, &model),
             hours: (choices.range != Range::Today).then(|| making.hours(&shown_name)),
+            lines: match choices.range {
+                Range::Today => Vec::new(),
+                _ => making.lines(),
+            },
             missing: making.missing(),
             since: by_hour.then(|| timed_since(facts, &shown)).flatten(),
             names,
@@ -639,39 +667,8 @@ impl View {
     }
 
     /// What an hour of the day was made of, on one day of the week or on all of them.
-    pub fn lines_at(&self, hour: usize, day: Option<usize>) -> Vec<Line> {
-        let Some(split) = self.choices.parts().filter(|_| !self.choices.rate) else {
-            return Vec::new();
-        };
-        let facts = self.facts();
-        let mut some = within(facts, self.span, &self.choices.filter);
-        some.retain(|fact| {
-            let (at, weekday) = clock::place_in_week(fact.at);
-            at == hour && day.is_none_or(|day| day == weekday)
-        });
-        let making = Making {
-            facts,
-            choices: &self.choices,
-            names: &self.names,
-            measure: self.measure,
-            period: Period {
-                span: self.span,
-                days: 1,
-                before: None,
-            },
-            limits: facts.limits.len(),
-            shown: &some,
-        };
-        let series = making.series(split, &some, 6);
-        let amounts = parts(&some, facts.limits.len(), self.measure, split, &series);
-        let lines = series
-            .into_iter()
-            .zip(amounts)
-            .map(|(series, amount)| Line {
-                name: series.name,
-                color: series.color,
-                value: words::amount(Some(amount), self.measure),
-            });
-        lines.collect()
+    pub fn lines_at(&self, hour: usize, day: Option<usize>) -> &[Line] {
+        let lines = self.lines.get(day.map_or(7, |day| day));
+        lines.and_then(|hours| hours.get(hour)).map_or(&[], Vec::as_slice)
     }
 }

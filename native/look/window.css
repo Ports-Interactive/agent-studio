@@ -12,3 +12,11 @@
 .as .toptabs .winkeys.real { margin-top: -7px; padding-right: 0; } .as .toptabs .winkeys.real button { padding-top: 7px; } .as .toptabs .winkeys.real button:last-child { width: 34.5px; padding-right: 7.5px; }
 .as[data-frame='full'] .toptabs .winkeys.real { margin-top: -3px; } .as[data-frame='full'] .toptabs .winkeys.real button { padding-top: 3px; }
 .as .print.glyph { background: var(--active); color: var(--text-secondary); }
+/* Sections of a page that are drawn apart, as far from one another as the column has its lines. */
+.as .sections { display: grid; align-content: start; gap: 9px; }
+/* The programs of one that uses this computer, and an hour that takes less than it normally does. */
+.as .programs > .under { min-height: 26px; padding-left: 24px; } .as .programs > button.under { color: var(--text-muted); }
+.as .heat i.under { background: color-mix(in srgb, var(--pace-steady) calc(var(--v) * 100%), var(--surface-2)); }
+/* As many computers as there are, where the page has its three. */
+.as .mx-row { grid-template-columns: minmax(0, 1fr) repeat(var(--n, 3), minmax(44px, 92px)); }
+.as .mx.warn { color: var(--warning); } .as .mx.warn .ic { opacity: 1; } .as .mx.off { opacity: 0.5; }

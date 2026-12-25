@@ -1,13 +1,10 @@
-//! BackgroundSettings.svelte: whether the app runs on as its window closes. Starting with the computer
-//! is 2.0's own.
+//! Whether the app runs on as its window closes, and whether it starts with the computer.
 use super::{
     own::own,
-    parts::{alert, checkbox_line, status},
+    parts::{alert, section},
 };
-use crate::ui::{card, checkbox};
-use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, SharedString, Window,
-};
+use crate::kit::switch;
+use gpui_kit::{App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window};
 
 pub(super) struct Background {
     behavior: super::own::Behavior,
@@ -33,40 +30,32 @@ impl Background {
 
 impl Render for Background {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let behavior = &self.behavior;
-        let place = if behavior.menu_bar {
-            "menu bar"
-        } else {
-            "system tray"
+        let behavior = self.behavior.clone();
+        let name = match behavior.menu_bar {
+            true => "Keep running in the menu bar",
+            false => "Keep running in the tray",
         };
-        let unavailable = behavior.unavailable.clone();
-        let keeps = checkbox(
-            "close-to-tray",
-            format!("Keep running in the {place} when the window closes"),
-            behavior.close_to_tray && unavailable.is_none(),
-        )
-        .disabled(unavailable.is_some())
-        .on_change(cx.processor(|card: &mut Self, enabled, _, cx| {
+        let usable = behavior.unavailable.is_none();
+        let keeps = cx.processor(|card: &mut Self, enabled, _, cx| {
             let result = own(cx).keep_running(enabled, cx);
             card.changed(result, cx);
-        }));
-        let computer = if cfg!(target_os = "macos") {
-            "Start when I sign in"
-        } else {
-            "Start with Windows"
+        });
+        let on = behavior.close_to_tray && usable;
+        let keeps = switch(name, behavior.unavailable.clone(), on, usable, keeps);
+        let name = match cfg!(target_os = "macos") {
+            true => "Start when I sign in",
+            false => "Start with Windows",
         };
         let starts = behavior.starts.map(|starts| {
-            checkbox("start-with-computer", computer, starts).on_change(cx.processor(
-                |card: &mut Self, enabled, _, cx| {
-                    let result = own(cx).start_with_computer(enabled, cx);
-                    card.changed(result, cx);
-                },
-            ))
+            let start = cx.processor(|card: &mut Self, enabled, _, cx| {
+                let result = own(cx).start_with_computer(enabled, cx);
+                card.changed(result, cx);
+            });
+            switch(name, None, starts, true, start).key("start-with-computer")
         });
-        card("app-window", "Background")
-            .child(checkbox_line(keeps))
-            .children(unavailable.map(|reason| status(reason, cx)))
-            .children(starts.map(checkbox_line))
-            .children(self.error.clone().map(|error| alert(error, cx)))
+        section("background")
+            .child(keeps.key("close-to-tray"))
+            .children(starts)
+            .children(self.error.clone().map(alert))
     }
 }

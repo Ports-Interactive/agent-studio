@@ -51,6 +51,7 @@ fn reply(day: i64, hour: i64) -> Record {
         end: Some(start + 3600.),
         waits: Vec::new(),
         timed: true,
+        times: None,
         weight: Some(1.),
         before: None,
         after: None,

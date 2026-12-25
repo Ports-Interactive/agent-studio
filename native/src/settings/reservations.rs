@@ -1,22 +1,16 @@
-//! ReservationSettings.svelte: how long a measurement waits for a moment when no other chat runs heavy
-//! work before it holds their new work (the core's reservations.rs, `Settings`).
-use super::parts::{alert, field, first, then};
+//! How long a measurement waits for a moment when no other chat runs heavy work before it holds their
+//! new work (the core's reservations.rs, `Settings`).
+use super::parts::{alert, first, section, then};
 use crate::{
-    look::HasLook,
+    kit::{Choice, opt, pick},
     model::HasModel,
-    ui::{Choice, card, picker},
 };
-use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, SharedString,
-    Styled, Window, px,
-};
+use gpui_kit::{App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::rc::Rc;
 
 /// The minutes offered.
 const MINUTES: [f64; 8] = [0., 1., 2., 3., 5., 10., 15., 30.];
-const LABEL: &str = "Hold other chats after";
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,13 +33,13 @@ fn name(minutes: f64) -> String {
 }
 
 /// The choices, with `now` among them where it was set some other way.
-fn choices(now: f64) -> Vec<Choice> {
+fn choices(now: f64) -> Vec<Choice<f64>> {
     let mut minutes = MINUTES.to_vec();
     if !minutes.contains(&now) {
         minutes.push(now);
         minutes.sort_by(f64::total_cmp);
     }
-    let choice = |minutes: f64| Choice::new(minutes.to_string(), name(minutes));
+    let choice = |minutes: f64| Choice::new(minutes, name(minutes));
     minutes.into_iter().map(choice).collect()
 }
 
@@ -71,10 +65,7 @@ impl Reservations {
         }
     }
 
-    fn choose(&mut self, minutes: &str, cx: &mut Context<Self>) {
-        let Ok(lull_minutes) = minutes.parse() else {
-            return;
-        };
+    fn choose(&mut self, lull_minutes: f64, cx: &mut Context<Self>) {
         self.busy = true;
         self.error = None;
         let settings = json!({ "settings": Settings { lull_minutes } });
@@ -87,21 +78,16 @@ impl Reservations {
 
 impl Render for Reservations {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let wide = cx.look().text_px(320.);
+        const LABEL: &str = "Hold other chats for a measurement after";
         let minutes = self.settings.map(|settings| {
+            let choose = cx.processor(|card: &mut Self, minutes, _, cx| card.choose(minutes, cx));
             let now = settings.lull_minutes;
-            let choose = cx.processor(|card: &mut Self, id: SharedString, _, cx| {
-                card.choose(&id, cx);
-            });
-            let minutes = picker("lull", LABEL, Rc::new(choices(now)), now.to_string())
-                .field()
-                .disabled(self.busy)
-                .on_change(move |id, window, cx| choose(id.clone(), window, cx));
-            field(LABEL, Some(wide), minutes, cx).mt(px(14.))
+            let picks = pick(LABEL, now, choices(now), choose).off(self.busy);
+            opt(LABEL, None, vec![picks.draw().key("lull").into()])
         });
-        card("gauge", "Reservations")
+        section("reservations")
             .children(minutes)
-            .children(self.error.clone().map(|error| alert(error, cx)))
+            .children(self.error.clone().map(alert))
     }
 }
 

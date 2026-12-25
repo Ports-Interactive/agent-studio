@@ -13,7 +13,6 @@ pub enum Place {
     Chat(SharedString),
     /// What runs and what needs the user, over all chats.
     Now,
-    Connections,
     Settings,
     /// The limits, the costs, the time and the computer.
     Usage,
@@ -38,7 +37,6 @@ impl Place {
             Self::NewChat => json!({"page": "start"}),
             Self::Chat(id) => json!({"page": "chat", "id": id.as_ref()}),
             Self::Now => json!({"page": "now"}),
-            Self::Connections => json!({"page": "accounts"}),
             Self::Settings => json!({"page": "settings"}),
             Self::Usage => json!({"page": "usage"}),
             Self::Workflow(id) => json!({"page": "workflow", "id": id.as_ref()}),
@@ -54,8 +52,8 @@ impl Place {
             "start" => Self::NewChat,
             "chat" => Self::Chat(text("id")?),
             "now" => Self::Now,
-            "accounts" => Self::Connections,
-            "settings" => Self::Settings,
+            // Until 2.0.1 the accounts were a page of their own.
+            "settings" | "accounts" => Self::Settings,
             "usage" => Self::Usage,
             "workflow" => Self::Workflow(text("id")?),
             "screen" => Self::Screen {
@@ -113,7 +111,7 @@ pub struct Nav {
     over: Vec<Over>,
     /// What the window tells the user atop its main part, until they put it away.
     notice: Option<SharedString>,
-    /// The connection Connections brings into view.
+    /// The connection Settings opens the accounts for.
     pub highlighted: Option<SharedString>,
     /// How often it went somewhere, and what the place it went to last still waits for.
     went: u64,

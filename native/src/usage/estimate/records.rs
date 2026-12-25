@@ -12,6 +12,7 @@ use crate::{
     usage::{
         claude_costs::{Costed, Ran, SYNTHETIC, own_costs},
         spend::reply_tokens,
+        time::kinds::{Family, Kind},
     },
 };
 use gpui_kit::SharedString;
@@ -46,10 +47,64 @@ pub struct Record {
     pub waits: Vec<(f64, f64)>,
     /// Its time was recorded, so those are all of them.
     pub timed: bool,
+    /// Where its time went, once it recorded any.
+    pub times: Option<Times>,
     /// What it cost by itself: a Claude or Gemini reply in USD, a Codex reply in credits.
     pub weight: Option<f64>,
     pub before: Option<Reading>,
     pub after: Option<Reading>,
+}
+
+/// Where the time of a reply went, in seconds: what its report tells in families, and how much of it
+/// waited for the user and for the computer.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Times {
+    pub model: f64,
+    pub work: f64,
+    pub hold: f64,
+    pub rest: f64,
+    pub user: f64,
+    pub computer: f64,
+}
+
+impl Times {
+    fn of(time: Option<&TimeSpent>, duration_ms: Option<f64>) -> Option<Self> {
+        let mut times = Self::default();
+        for (name, ms) in time.into_iter().flat_map(|time| &time.spent) {
+            let (kind, seconds) = (Kind::of(name), *ms as f64 / 1000.);
+            match kind.family() {
+                Family::Model => times.model += seconds,
+                Family::Work => times.work += seconds,
+                Family::Hold => times.hold += seconds,
+                Family::Overhead | Family::Unknown => times.rest += seconds,
+            }
+            match kind {
+                Kind::User => times.user += seconds,
+                Kind::Held | Kind::Slot | Kind::Turn => times.computer += seconds,
+                _ => {}
+            }
+        }
+        // What nothing explains, as of a reply from before its time was recorded.
+        let duration = duration_ms.filter(|ms| ms.is_finite()).unwrap_or(0.) / 1000.;
+        let left = duration - times.all();
+        if left >= 1. {
+            times.rest += left;
+        }
+        (times.all() > 0.).then_some(times)
+    }
+
+    pub fn all(&self) -> f64 {
+        self.model + self.work + self.hold + self.rest
+    }
+
+    pub fn add(&mut self, other: &Self) {
+        self.model += other.model;
+        self.work += other.work;
+        self.hold += other.hold;
+        self.rest += other.rest;
+        self.user += other.user;
+        self.computer += other.computer;
+    }
 }
 
 /// What an account's limits read at a moment.
@@ -394,6 +449,7 @@ fn record(
         end: (!running).then(ended),
         waits: waits(reply.time, start),
         timed: reply.time.is_some_and(|time| time.timeline.is_some()),
+        times: Times::of(reply.time, reply.duration_ms),
         weight,
         before,
         after,

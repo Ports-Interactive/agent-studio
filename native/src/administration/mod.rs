@@ -9,7 +9,7 @@ mod relay;
 mod tests;
 
 use crate::{
-    format,
+    format, kit,
     model::{HasModel, Place},
     settings::looks_again,
 };
@@ -231,7 +231,13 @@ impl Administration {
     }
 
     /// Opens the dialog at `step`, of the workspace `of` or of a new one.
-    fn begin(&mut self, step: Step, of: Option<&Workspace>, cx: &mut Context<Self>) {
+    fn begin(
+        &mut self,
+        step: Step,
+        of: Option<&Workspace>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.can_change() {
             return;
         }
@@ -246,8 +252,7 @@ impl Administration {
         self.step = Some(step);
         let of = cx.entity();
         let dialog = cx.new(|cx| dialogs::Dialogs::new(of, cx));
-        let nav = cx.model().nav.clone();
-        nav.update(cx, |nav, cx| nav.open(NAME, dialog, cx));
+        kit::open_dialog(NAME, dialog, window, cx);
         cx.notify();
     }
 
@@ -353,7 +358,7 @@ impl Administration {
             }
             None => {
                 self.leave(cx);
-                self.feedback = Some("Workspace updated.".into());
+                kit::tell("Saved.", cx);
             }
         }
         self.refresh(cx);

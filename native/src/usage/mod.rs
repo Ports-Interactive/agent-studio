@@ -7,7 +7,6 @@
 //! start. The cost report adds the same up (cost/), and a time report reads the one chat it is of
 //! (time/). What an account is read as is `Accounts`' (model/accounts.rs). `differential_tests` sets
 //! the rules beside 1.x's own code, on data made at random.
-mod account;
 mod bars;
 mod claude_costs;
 mod controls;
@@ -24,9 +23,9 @@ mod limits;
 mod meter;
 mod meter_bar;
 mod pace;
+mod page;
 mod panel;
 mod pool;
-mod pool_bars;
 mod pressed;
 mod readings;
 mod reply;
@@ -47,11 +46,10 @@ pub fn is_reported(cx: &mut App) -> bool {
     state::state(cx).read(cx).costs().is_some()
 }
 
-pub use account::{AccountUsage, account};
 pub use bars::{Columns, columns};
 pub use estimate::records;
+pub use page::{at, limit_cards, purses, read_all, stands, while_shown, wide_in};
 pub use panel::{details, panel};
-pub use pool_bars::{Overall, overall, together};
 pub use reply::{LimitShare, Spend, Total, spend};
 
 use crate::{
@@ -146,7 +144,7 @@ pub fn time_report(chat: &SharedString, message: Option<&SharedString>, cx: &mut
     time::window::open(chat, message, cx);
 }
 
-/// The cost report, as the window goes to it.
-pub fn cost_report(window: &mut Window, cx: &mut App) -> AnyView {
-    cost::page::CostPage::new(window, cx).into()
+/// The page Usage, as the window goes to it.
+pub fn page(window: &mut Window, cx: &mut App) -> AnyView {
+    page::page(window, cx)
 }

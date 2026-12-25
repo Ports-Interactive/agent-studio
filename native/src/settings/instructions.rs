@@ -1,19 +1,16 @@
-//! ClaudeInstructions.svelte and CodexInstructions.svelte: the text the workspace adds to every Claude
-//! or Codex chat, edited here and kept once it is saved (src/lib/claude-instructions.ts and
-//! codex-instructions.ts).
-use super::parts::{actions, alert, keep, paragraph, status, then_in};
+//! The text the workspace adds to every Claude or Codex chat, one field with a tab for each, kept once it
+//! is saved (src/lib/claude-instructions.ts and codex-instructions.ts).
+use super::parts::{alert, keep, section, then_in};
 use crate::{
     format,
-    look::HasLook,
+    kit::{El, el, go, soft, tabs, tell, typed_area},
     model::HasModel,
-    ui::{Button, Kind, card, text_area},
 };
 use agent_studio_core::sends::CLAUDE_INSTRUCTIONS as CLAUDE_DEFAULT;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, SharedString,
-    Styled, Window,
+    App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    MouseButton, Render, SharedString, Window,
     base::input::{InputEvent, TextareaState},
-    div, px,
 };
 use serde_json::Value;
 
@@ -70,30 +67,51 @@ impl Of {
         (!nothing).then(|| text.to_owned().into())
     }
 
-    /// How the text stands.
-    fn summary(self, text: &str, dirty: bool) -> String {
-        let kind = match () {
-            () if self == Self::Claude && text == CLAUDE_DEFAULT => "Default instructions".into(),
-            () if !text.trim().is_empty() => "Custom instructions".into(),
-            () => format!("Off: {} chats get no added instructions", self.agent()),
-        };
-        // As JavaScript counts a text's length.
-        let count = format::count(text.encode_utf16().count() as i64);
-        let unsaved = if dirty { " · Unsaved changes" } else { "" };
-        format!("{kind} · {count} characters{unsaved}")
-    }
-
-    /// What is said once `text` was saved.
-    fn saved(self, text: &str) -> &'static str {
-        match self {
-            Self::Claude => "Saved for the next Claude reply.",
-            Self::Codex if text.trim().is_empty() => CLEARED,
-            Self::Codex => "Saved for the next Codex reply.",
+    /// How long the text is, as JavaScript counts that.
+    fn count(text: &str) -> String {
+        match text.encode_utf16().count() {
+            1 => "1 character".into(),
+            count => format!("{} characters", format::count(count as i64)),
         }
     }
 }
 
-const CLEARED: &str = "Codex chats get no added instructions.";
+/// The instructions of both agents, one at a time.
+pub(super) struct Both {
+    now: Of,
+    claude: Entity<Instructions>,
+    codex: Entity<Instructions>,
+}
+
+impl Both {
+    pub(super) fn new(window: &mut Window, cx: &mut App) -> Entity<Self> {
+        let claude = Instructions::new(Of::Claude, window, cx);
+        let codex = Instructions::new(Of::Codex, window, cx);
+        cx.new(|_| Self {
+            now: Of::Claude,
+            claude,
+            codex,
+        })
+    }
+}
+
+impl Render for Both {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let list = [Of::Claude, Of::Codex].map(|of| (of, SharedString::from(of.agent()), None));
+        let choose = cx.processor(|own: &mut Self, now, _, cx| {
+            own.now = now;
+            cx.notify();
+        });
+        let shown = match self.now {
+            Of::Claude => self.claude.clone(),
+            Of::Codex => self.codex.clone(),
+        };
+        section("instructions")
+            .child(el("h4").child("Instructions for every chat"))
+            .child(tabs("Agent", &self.now, list.into(), choose))
+            .put(shown)
+    }
+}
 
 pub(super) struct Instructions {
     of: Of,
@@ -103,7 +121,6 @@ pub(super) struct Instructions {
     base: Option<SharedString>,
     busy: bool,
     error: Option<&'static str>,
-    said: Option<&'static str>,
 }
 
 impl Instructions {
@@ -112,15 +129,11 @@ impl Instructions {
         let base = of.kept(cx);
         let text = of.text(base.as_ref());
         cx.new(|cx| {
-            let nothing = format!("No instructions are added to {} chats.", of.agent());
             let field = cx.new(|cx| {
-                TextareaState::new(window, cx)
-                    .placeholder(nothing)
-                    .default_value(text)
+                TextareaState::new(window, cx).placeholder("None").default_value(text)
             });
-            cx.subscribe(&field, |card: &mut Self, _, event, cx| {
+            cx.subscribe(&field, |_: &mut Self, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
-                    card.said = None;
                     cx.notify();
                 }
             })
@@ -139,7 +152,6 @@ impl Instructions {
                 base,
                 busy: false,
                 error: None,
-                said: None,
             }
         })
     }
@@ -164,11 +176,10 @@ impl Instructions {
     fn store(
         &mut self,
         next: Option<SharedString>,
-        said: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        (self.error, self.said) = (None, None);
+        self.error = None;
         let kept = self.of.kept(cx);
         if kept != self.base {
             self.error = Some(CHANGED);
@@ -189,7 +200,7 @@ impl Instructions {
                 card.error = Some(UNSAVED);
                 return;
             }
-            card.said = Some(said);
+            tell("Saved for the next reply.", cx);
             card.show(next, window, cx);
         });
         cx.notify();
@@ -198,45 +209,46 @@ impl Instructions {
 
 impl Render for Instructions {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = cx.look();
         let agent = self.of.agent();
         let id = |part: &str| SharedString::from(format!("{part}-{}", agent.to_lowercase()));
         let (draft, dirty) = (self.draft(cx), self.is_dirty(cx));
-        let label = if self.busy {
-            "Saving…".into()
-        } else {
-            format!("Save {agent} instructions")
-        };
-        let save = Button::new(id("save"), label)
+        let own = cx.weak_entity();
+        let save = go(if self.busy { "Saves…" } else { "Save" })
+            .key(id("save"))
             .disabled(self.busy || !dirty)
-            .on_click(cx.listener(|card, _, window, cx| {
-                let draft = card.draft(cx);
-                let said = card.of.saved(&draft);
-                card.store(card.of.stored(&draft), said, window, cx);
-            }));
-        let (reset, nothing, said) = match self.of {
-            Of::Claude => (
-                "Reset to default",
-                self.base.is_none() && !dirty,
-                "Restored the default instructions.",
-            ),
-            Of::Codex => ("Clear", self.base.is_none() && draft.is_empty(), CLEARED),
+            .press(move |_, window, cx| {
+                let _ = own.update(cx, |card, cx| {
+                    let draft = card.draft(cx);
+                    card.store(card.of.stored(&draft), window, cx);
+                });
+            });
+        let (name, nothing) = match self.of {
+            Of::Claude => ("Back to the default", draft == CLAUDE_DEFAULT && self.base.is_none()),
+            Of::Codex => ("Clear", self.base.is_none() && draft.is_empty()),
         };
-        let reset = Button::new(id("reset"), reset)
-            .kind(Kind::Text)
-            .disabled(self.busy || nothing)
-            .on_click(cx.listener(move |card, _, window, cx| card.store(None, said, window, cx)));
-        let title = format!("{agent} chat instructions");
-        card("scroll-text", title.clone())
+        let own = cx.weak_entity();
+        let reset = (!nothing).then(|| {
+            soft(name).key(id("reset")).disabled(self.busy).press(move |_, window, cx| {
+                let _ = own.update(cx, |card, cx| card.store(None, window, cx));
+            })
+        });
+        let focuses = self.field.clone();
+        let label = format!("Instructions for {agent}");
+        let field: El = el("textarea.field")
+            .key(id("text"))
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                focuses.focus_handle(cx).focus(window, cx);
+            })
+            .child(typed_area(&self.field, label).rows(5).grows(gpui_kit::px(320.)).spelled());
+        section("text")
+            .child(field)
             .child(
-                div()
-                    .mt(px(12.))
-                    .child(text_area(id("text"), title, &self.field).rows(6).spelled()),
+                el("div.acts")
+                    .child(save)
+                    .children(reset)
+                    .child(el("small").child(Of::count(&draft))),
             )
-            .child(paragraph(self.of.summary(&draft, dirty), cx).text_size(look.text_sm))
-            .child(actions(12.).child(save).child(reset))
-            .children(self.error.map(|error| alert(error, cx)))
-            .children(self.said.map(|said| status(said, cx)))
+            .children(self.error.map(alert))
     }
 }
 
@@ -253,13 +265,7 @@ mod tests {
         assert_eq!(Of::Codex.stored(" a "), Some(" a ".into()));
         assert_eq!(Of::Claude.text(None), CLAUDE_DEFAULT);
         assert_eq!(Of::Claude.text(Some(&"".into())), "");
-        assert_eq!(
-            Of::Claude.summary("", false),
-            "Off: Claude chats get no added instructions · 0 characters"
-        );
-        assert_eq!(
-            Of::Codex.summary("Run it 🦀", true),
-            "Custom instructions · 9 characters · Unsaved changes"
-        );
+        assert_eq!(Of::count("Run it 🦀"), "9 characters");
+        assert_eq!(Of::count("a"), "1 character");
     }
 }

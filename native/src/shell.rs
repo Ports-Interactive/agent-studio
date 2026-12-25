@@ -15,6 +15,7 @@ use crate::{
         arranged::{Edge, SideKind},
     },
     model::HasModel,
+    now,
     sidebar::Sidebar,
     usage, window as app_window,
 };
@@ -43,6 +44,7 @@ impl Shell {
 
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         usage::start(cx);
+        now::feed(cx);
         let frame = cx.model().frame.clone();
         cx.observe(&frame, |_, _, cx| cx.notify()).detach();
         cx.observe_window_activation(window, |_, window, cx| {

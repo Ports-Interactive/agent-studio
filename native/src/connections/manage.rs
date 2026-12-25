@@ -1,15 +1,17 @@
-//! Manage account: its name, on this computer alone or wherever it is connected, its color, whose
-//! files each of its profiles here shares, and letting go of its connections.
+//! An account: its name, on this computer alone or wherever it is connected, its color, its limits, the
+//! computers it is signed in on, whose instructions, skills and servers each of its profiles here shares,
+//! and letting go of it.
 use super::{
-    add::{AddAccount, signed_out},
-    forms::{close_dialog, form, labelled, listed, open_dialog, text_row, text_state},
-    marks::{read, titled},
-    palette::palette,
-    standing::Standing,
+    add::signed_out,
+    forms::{listed, named, open_dialog, text_state, trouble},
+    letting_go,
+    sign_in::SignIn,
+    standing::{Standing, Status},
+    swatches::swatches,
 };
 use crate::{
     format,
-    look::HasLook,
+    kit::{self, Choice, El, dialog, el, go, icon, opt, pick, soft, switch},
     model::{
         HasModel, Provider, account_colors,
         fleet::{self, ALONE},
@@ -17,16 +19,19 @@ use crate::{
         settings::{Account, Connection},
         workspace::Told,
     },
-    ui::{
-        Button, Choice, Kind, TextStyles, checkbox, dialog, dialog_actions, dialog_error,
-        dialog_text, measured, picker,
-    },
+    settings, usage,
 };
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, IntoElement, ParentElement,
-    Render, Role, SharedString, Styled, Window, base::input::InputState, div, prelude::*, px,
+    App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window,
+    base::input::InputState,
 };
-use std::{collections::HashMap, rc::Rc};
+use std::collections::HashMap;
+
+const NAME: &str = "manage-account";
+
+fn close(cx: &mut App) {
+    kit::shut_dialog(NAME, cx);
+}
 
 pub struct ManageAccount {
     account: SharedString,
@@ -41,8 +46,6 @@ pub struct ManageAccount {
     /// Whose files each connection shares, as it is chosen and as it was when the dialog opened.
     sources: HashMap<SharedString, SharedString>,
     before: HashMap<SharedString, SharedString>,
-    /// The connection the user is asked about before it goes.
-    removing: Option<SharedString>,
     busy: bool,
     error: Option<SharedString>,
 }
@@ -96,25 +99,24 @@ impl ManageAccount {
                 // Another device let go of it.
                 let fleet = &workspace.read(cx).settings().fleet;
                 if *told == Told::Settings && fleet.account(&form.account).is_none() {
-                    close_dialog(cx);
+                    close(cx);
                 }
             })
             .detach();
             Self {
                 account,
                 view,
-                name: text_state(name, Self::save, window, cx),
+                name: text_state(name, "Name", Self::save, window, cx),
                 elsewhere,
                 everywhere,
                 color,
                 before: sources.clone(),
                 sources,
-                removing: None,
                 busy: false,
                 error: None,
             }
         });
-        open_dialog(dialog, cx);
+        open_dialog(NAME, dialog, window, cx);
     }
 
     fn typed(&self, cx: &App) -> String {
@@ -196,7 +198,7 @@ impl ManageAccount {
     }
 
     fn save(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if self.busy || self.removing.is_some() || self.typed(cx).is_empty() {
+        if self.busy || self.typed(cx).is_empty() {
             return;
         }
         self.error = None;
@@ -207,6 +209,11 @@ impl ManageAccount {
                 return cx.notify();
             }
         };
+        let named = self.account(cx).is_some_and(|account| account.name == changed.name);
+        let moved = changed.sources.iter().any(|(id, source)| self.before.get(id) != Some(source));
+        if named && !moved && changed.color.is_none() && changed.apart.is_none() {
+            return close(cx);
+        }
         let (separated, account) = (changed.separated.clone(), self.account.clone());
         let at = format::iso(format::now());
         let saved = cx.model().workspace.read(cx).keep_settings(move |raw| {
@@ -274,7 +281,7 @@ impl ManageAccount {
                 form.busy = false;
                 match saved {
                     Ok(()) => {
-                        close_dialog(cx);
+                        close(cx);
                         then(cx);
                     }
                     Err(error) => form.error = Some(error.into()),
@@ -286,219 +293,108 @@ impl ManageAccount {
         cx.notify();
     }
 
-    /// Lets go of a connection. Its chats and login files stay.
-    fn remove(&mut self, id: &SharedString, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
-        let (gone, id) = (id.clone(), id.clone());
-        let saved = cx.model().workspace.read(cx).keep_settings(move |raw| {
-            let connections = fleet::entries(fleet::registry(raw), "connections");
-            connections.retain(|connection| connection["id"] != *id);
-        });
-        self.finish(saved, cx, move |cx| {
-            let accounts = cx.model().accounts.clone();
-            accounts.update(cx, |accounts, cx| accounts.forget(&gone, cx));
-        });
-    }
-
-    /// Lets go of an account that is connected nowhere.
-    fn remove_label(&mut self, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
-        let id = self.account.clone();
-        let saved = cx.model().workspace.read(cx).keep_settings(move |raw| {
-            let accounts = fleet::entries(fleet::registry(raw), "accounts");
-            accounts.retain(|account| account["id"] != *id);
-        });
-        self.finish(saved, cx, |_| ());
-    }
-
-    /// One of its connections: what it is, whose files it shares, and letting it go.
-    fn connection(
-        &self,
-        standing: &Standing,
-        account: &Account,
-        connection: &Connection,
-        alone: bool,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let look = cx.look();
-        let kind = match connection.is_terminal_login() {
-            true => "Existing CLI login",
-            false => "Separate CLI profile",
-        };
-        let heading = div()
-            .sized(look.text_base, &look)
-            .weight(600.)
-            .letter_spacing(look.tracking_tight, &look)
-            .mb(px(6.))
-            .child(titled(kind, 3));
-        let shares =
-            (account.provider != Provider::Gemini).then(|| self.shares(standing, connection, cx));
-        let id = connection.id.clone();
-        let of = |name: &'static str| -> ElementId { (ElementId::from(id.clone()), name).into() };
-        let environment = &connection.environment_id;
-        let mine = standing.is_here(environment) || standing.takes_sign_ins(environment, false);
-        let leave = if !mine {
-            dialog_text(cx)
-                .child(read("Manage this connection on its computer."))
-                .into_any_element()
-        } else if self.removing.as_ref() == Some(&id) {
-            let removed = id.clone();
-            let remove = Button::new(of("remove"), "Remove connection")
-                .compact()
-                .disabled(self.busy)
-                .on_click(cx.listener(move |form, _, _, cx| form.remove(&removed, cx)));
-            let keep = Button::new(of("keep"), "Keep connection")
-                .kind(Kind::Text)
-                .disabled(self.busy)
-                .on_click(cx.listener(|form, _, _, cx| {
-                    form.removing = None;
-                    cx.notify();
-                }));
-            let asks = div()
-                .id(of("confirm"))
-                .role(Role::Group)
-                .aria_label("Confirm disconnection")
-                .mt(px(12.))
-                .px(px(14.))
-                .py(px(12.))
-                .border_1()
-                .border_color(look.danger_border)
-                .rounded(look.radius_lg)
-                .bg(look.danger_soft)
-                .child(dialog_text(cx).child(read(
-                    "Remove this connection? Chats and login files are kept.",
-                )))
-                .child(
-                    super::marks::actions()
-                        .mt(px(12.))
-                        .child(remove)
-                        .child(keep),
-                );
-            measured("manage-account/confirm", asks).into_any_element()
-        } else {
-            let name = match alone {
-                true => "Disconnect account".to_owned(),
-                false => format!("Disconnect {}", standing.place_name(environment)),
-            };
-            let asked = id.clone();
-            let button = Button::new(of("disconnect"), name)
-                .kind(Kind::Removes)
-                .disabled(self.busy)
-                .on_click(cx.listener(move |form, _, _, cx| {
-                    form.removing = Some(asked.clone());
-                    cx.notify();
-                }));
-            div().flex().mt(px(12.)).child(button).into_any_element()
-        };
-        let whole = div()
-            .id(of("managed"))
-            .role(Role::Group)
-            .aria_label(format!(
-                "Connection in {}",
-                standing.place_name(environment)
-            ))
-            .border_t_1()
-            .border_color(look.border)
-            .pt(px(16.))
-            .child(heading)
-            .children(shares)
-            .child(leave);
-        measured(format!("managed {id}"), whole).into_any_element()
-    }
-
-    /// Whose instructions, memories, skills and MCP servers a connection shares.
+    /// Whose instructions, memories, skills and MCP servers a connection shares, on the computer named
+    /// where there is more than one.
     fn shares(
         &self,
-        standing: &Standing,
         connection: &Connection,
-        cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let look = cx.look();
+        computer: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> Vec<El> {
+        let standing = Standing::of(cx);
         let chosen = self.sources.get(&connection.id).cloned();
         let chosen = chosen.unwrap_or_else(|| ALONE.into());
         let offered = standing.shareable(connection).into_iter();
-        let choices = offered.map(|(id, name)| Choice::new(id, name)).collect();
+        let choices: Vec<Choice<SharedString>> =
+            offered.map(|(id, name)| Choice::new(id, name)).collect();
+        let running = standing.running;
+        let own = standing
+            .status_of(&connection.id)
+            .filter(|_| standing.is_here(&connection.environment_id));
+        let says = own.and_then(|own| own.sharing.clone());
+        let asks = own.is_some_and(|own| own.sharing_permission);
+        let (allowing, refused) = (standing.clis.allowing, standing.clis.allow_error.clone());
         let id = connection.id.clone();
         let choose = cx.processor(move |form: &mut Self, source: SharedString, _, cx| {
             form.sources.insert(id.clone(), source);
             cx.notify();
         });
-        let picker = picker(
-            (ElementId::from(connection.id.clone()), "source"),
-            "Shared context source",
-            Rc::new(choices),
-            chosen.clone(),
-        )
-        .field()
-        .placeholder("Source unavailable")
-        .disabled(self.busy || standing.running)
-        .on_change(move |id, window, cx| choose(id.clone(), window, cx));
+        let label = match computer {
+            Some(computer) => format!("Instructions, skills and servers on {computer} from"),
+            None => "Instructions, skills and servers from".into(),
+        };
+        let picks = pick("Context", chosen.clone(), choices, choose)
+            .unknown("Its source is gone")
+            .off(self.busy || running)
+            .draw()
+            .key(SharedString::from(format!("source/{}", connection.id)));
         let splits = connection.is_terminal_login() && chosen == ALONE;
-        let splits = splits.then(|| {
-            dialog_text(cx).child(read(
-                "Saving creates a separate profile and opens its sign-in.",
-            ))
-        });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(7.))
-            .mt(px(12.))
-            .child(
-                div()
-                    .sized(look.text_sm, &look)
-                    .weight(600.)
-                    .text_color(look.text)
-                    .child("Shared context source"),
-            )
-            .child(picker)
-            .children(splits)
-    }
-
-    /// The computers the account could be connected on too.
-    fn connects(
-        &self,
-        standing: &Standing,
-        account: &Account,
-        cx: &Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        let computers = standing.connectable(account);
-        if computers.is_empty() {
-            return None;
-        }
-        let look = cx.look();
-        let provider = account.provider;
-        let own = standing.own_computer();
-        let here = standing
-            .here
-            .map(|here| here.id.clone())
-            .unwrap_or_default();
-        let buttons = computers.into_iter().map(|computer| {
-            let lacks = Some(&computer.id) == own && !standing.clis.has(&here, provider);
-            let id = (ElementId::from(computer.id.clone()), "connect");
-            let account = self.account.clone();
-            Button::new(id, format!("Connect on {}", computer.name))
-                .kind(Kind::Text)
-                .disabled(self.busy || lacks)
-                .on_click(move |_, window, cx| {
-                    let account = Some(account.clone());
-                    AddAccount::open(provider, &computer.id, account, window, cx);
+        let note = match splits {
+            true => Some("It gets a profile of its own and signs in again".into()),
+            false => says,
+        };
+        let allow = asks.then(|| {
+            soft(if allowing { "Waits for Windows…" } else { "Allow" })
+                .key("allow-sharing")
+                .disabled(allowing)
+                .press(|_, _, cx| {
+                    let clis = cx.model().clis.clone();
+                    clis.update(cx, |clis, cx| clis.allow_sharing(cx));
                 })
         });
-        let row = div()
-            .flex()
-            .flex_wrap()
-            .gap_x(px(16.))
-            .gap_y(px(4.))
-            .pt(px(16.))
-            .border_t_1()
-            .border_color(look.border)
-            .children(buttons);
-        Some(row)
+        let line = opt(label, note, vec![picks.into()]);
+        let allow = allow.map(|allow| el("div.acts").child(allow));
+        let refused = refused.filter(|_| asks).map(|error| trouble(&error));
+        [line].into_iter().chain(allow).chain(refused).collect()
+    }
+
+    /// The computers, each with whether the account is signed in there.
+    fn places(&self, account: &Account, cx: &mut Context<Self>) -> Vec<El> {
+        let standing = Standing::of(cx);
+        let connectable: Vec<SharedString> =
+            standing.connectable(account).into_iter().map(|own| own.id).collect();
+        let computers = standing.computers().into_iter();
+        let lines = computers.map(|computer| {
+            let glyph = match computer.wsl || standing.is_server(&computer) {
+                true => "server",
+                false => "laptop",
+            };
+            let own = standing.connections_on(&account.id, Some(&computer.id));
+            let first = own.first().copied();
+            let status = first.map(|own| standing.status(own));
+            let says = status.filter(|status| !matches!(status, Status::Connected));
+            let does = match first {
+                Some(own) if status == Some(Status::Connected) || !standing.signs_in(own, account.provider) => {
+                    let (id, named) = (own.id.clone(), computer.name.clone());
+                    let may = letting_go::may_let_go(&own.id, cx);
+                    let leaves = soft("Sign out")
+                        .class("small")
+                        .key(SharedString::from(format!("sign-out/{}", computer.id)))
+                        .disabled(self.busy || !may)
+                        .press(move |_, window, cx| letting_go::sign_out(&id, &named, window, cx));
+                    match may {
+                        true => leaves,
+                        false => leaves.title("Only on its own computer"),
+                    }
+                }
+                own => {
+                    let (provider, id) = (account.provider, account.id.clone());
+                    let view = computer.id.clone();
+                    let may = own.is_some() || connectable.contains(&computer.id);
+                    soft("Sign in")
+                        .class("small")
+                        .key(SharedString::from(format!("sign-in/{}", computer.id)))
+                        .disabled(self.busy || !may)
+                        .press(move |_, window, cx| {
+                            SignIn::open(provider, Some(id.clone()), &view, window, cx);
+                        })
+                }
+            };
+            let name = el("span.name").child(el("span").child(computer.name.clone()));
+            let name = name.children(says.map(|status| el("small").child(status.text())));
+            el("div.line").child(icon(glyph, 16.)).child(name).child(does)
+        });
+        lines.collect()
     }
 }
 
@@ -515,87 +411,92 @@ fn shown_color(account: &str, cx: &App) -> SharedString {
 }
 
 impl Render for ManageAccount {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let account = Standing::of(cx).fleet.account(&self.account).cloned();
+        let Some(account) = account else {
+            return dialog(NAME, "Account").on_close(|_, cx| close(cx)).draw(window, cx);
+        };
+        let limits = usage::limit_cards(&account.id, cx);
         let standing = Standing::of(cx);
-        let shell = dialog("manage-account", "Manage account")
-            .busy(self.busy)
-            .on_close(|_, cx| close_dialog(cx));
-        let Some(account) = standing.fleet.account(&self.account) else {
-            return shell;
-        };
-        let look = cx.look();
-        let computer = self.view.as_ref().map(|view| {
-            let computer = standing.computer(view);
-            computer.map_or("Unavailable computer".into(), |computer| computer.name)
-        });
-        let about = match computer {
-            Some(computer) => format!("{} · {computer}", account.provider.name()),
-            None => account.provider.name().to_owned(),
-        };
-        let named = text_row(
-            "edit-account-name",
-            "Account name",
-            "Edit account name",
-            &self.name,
-            false,
-            cx,
-        );
         let elsewhere = self.elsewhere.iter();
         let elsewhere = elsewhere.filter_map(|id| Some(standing.computer(id)?.name));
         let elsewhere = listed(&elsewhere.collect::<Vec<_>>());
-        let everywhere = (!elsewhere.is_empty()).then(|| {
+        let renamed = self.typed(cx) != account.name.as_ref();
+        let connections = standing.connections_on(&account.id, self.view.as_deref());
+        let connections: Vec<Connection> = connections.into_iter().cloned().collect();
+        let several = connections.len() > 1;
+        let on = |own: &Connection| {
+            let place = standing.fleet.environment(&own.environment_id)?;
+            Some(standing.computer(place.view_id())?.name)
+        };
+        let shared: Vec<(Connection, Option<SharedString>)> = connections
+            .iter()
+            .filter(|_| account.provider != Provider::Gemini)
+            .map(|own| (own.clone(), on(own).filter(|_| several)))
+            .collect();
+        let ids: Vec<SharedString> = connections.iter().map(|own| own.id.clone()).collect();
+        let removable = standing.connections_on(&account.id, None).iter().all(|own| {
+            letting_go::may_let_go(&own.id, cx)
+        });
+        let everywhere = (!elsewhere.is_empty() && renamed).then(|| {
             let change = cx.processor(|form: &mut Self, everywhere, _, cx| {
                 form.everywhere = everywhere;
                 cx.notify();
             });
             let name = format!("Also rename on {elsewhere}");
-            div().flex().child(
-                checkbox("rename-elsewhere", name, self.everywhere)
-                    .text(look.text_sm)
-                    .apart(px(7.))
-                    .disabled(self.busy)
-                    .on_change(change),
-            )
+            switch(name, None, self.everywhere, !self.busy, change).key("rename-elsewhere")
         });
         let choose = cx.processor(|form: &mut Self, color: &'static str, _, cx| {
             form.color = color.into();
             cx.notify();
         });
-        let colors = palette("account-color", self.color.clone(), self.busy, choose);
-        let connections = standing.connections_on(&account.id, self.view.as_deref());
-        let alone = connections.len() == 1;
-        let connections = connections
+        let colors = swatches(&self.color, self.busy, choose, cx);
+        let shares: Vec<El> = shared
             .iter()
-            .map(|own| self.connection(&standing, account, own, alone, cx));
-        let connections: Vec<_> = connections.collect();
-        let anywhere = standing.fleet.connections_of(&account.id).next().is_some();
-        let label = (!anywhere).then(|| {
-            let button = Button::new("remove-account-label", "Remove account label")
-                .kind(Kind::Removes)
-                .disabled(self.busy)
-                .on_click(cx.listener(|form, _, _, cx| form.remove_label(cx)));
-            // In the middle, as a button is that fills a row of the form.
-            div().flex().justify_center().mt(px(12.)).child(button)
+            .flat_map(|(own, computer)| self.shares(own, computer.clone(), cx))
+            .collect();
+        let places = self.places(&account, cx);
+        let takes = settings::takes_new_chats(&ids, cx);
+        let pool = (!ids.is_empty()).then(|| {
+            switch("New chats may start on it", None, takes, true, move |on, _, cx| {
+                settings::include(&ids, on, cx);
+            })
+            .key("takes-new-chats")
         });
-        let cancel = Button::new("manage-account/cancel", "Cancel")
-            .disabled(self.busy)
-            .on_click(|_, _, cx| close_dialog(cx));
-        let blocked = self.busy || self.typed(cx).is_empty() || self.removing.is_some();
-        let save = Button::new("manage-account/save", "Save account")
-            .kind(Kind::Primary)
-            .disabled(blocked)
-            .on_click(cx.listener(|form, _, window, cx| form.save(window, cx)));
-        let rows = form()
-            .child(dialog_text(cx).mt(px(-6.)).child(read(about)))
-            .child(named)
+        let removed = account.id.clone();
+        let remove = el("button.soft.danger")
+            .key("remove-account")
+            .disabled(self.busy || !removable)
+            .child("Remove")
+            .press(move |_, window, cx| letting_go::remove(&removed, close, window, cx));
+        let remove = match removable {
+            true => remove,
+            false => remove.title("Sign it out on its other computers first"),
+        };
+        let own = cx.weak_entity();
+        let done = go(if self.busy { "Saves…" } else { "Done" })
+            .key("manage-account/save")
+            .disabled(self.busy || self.typed(cx).is_empty())
+            .press(move |_, window, cx| {
+                let _ = own.update(cx, |form, cx| form.save(window, cx));
+            });
+        let head = (!limits.is_empty()).then(|| el("h4").child("Limits"));
+        dialog(NAME, account.name.clone())
+            .busy(self.busy)
+            .on_close(|_, cx| close(cx))
+            .child(named("Name", "edit-account-name", &self.name))
             .children(everywhere)
-            .child(labelled("Color", measured("palette", colors), cx))
-            .children(connections)
-            .children(self.connects(&standing, account, cx))
-            .children(label)
-            .child(dialog_actions(cx).child(cancel).child(save));
-        shell
-            .children(self.error.clone().map(|error| dialog_error(error, cx)))
-            .child(measured("manage-account/form", rows))
+            .child(el("div.f").child(el("span").child("Color")).child(colors))
+            .children(head)
+            .children(limits)
+            .child(el("h4").child("Signed in on"))
+            .children(places)
+            .children(shares)
+            .children(pool)
+            .children(self.error.as_ref().map(trouble))
+            .foot(remove)
+            .foot(el("span.gap"))
+            .foot(done)
+            .draw(window, cx)
     }
 }

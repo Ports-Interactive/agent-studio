@@ -6,11 +6,11 @@
 //! window goes by the next place already, so a press there would be that one's.
 use crate::{
     chat::ChatPage,
-    connections, frame,
+    frame,
     look::HasLook,
     model::{Chat, HasModel, Phase as Opened, Place, Reading},
     motion::entering,
-    screens, settings, sidebar,
+    now, screens, settings, sidebar,
     ui::{
         Button, TextStyles as _, bar_room, error_banner, faded, icon, layered, measured, notice,
         spinner,
@@ -150,10 +150,9 @@ impl Shown {
         }
         Some(match place {
             Place::NewChat | Place::Chat(_) | Place::Workflow(_) => return None,
-            Place::Connections => connections::page(window, cx),
-            // Its page is on its way (docs/REVAMP.md).
-            Place::Now | Place::Settings => settings::page(window, cx),
-            Place::Usage => usage::cost_report(window, cx),
+            Place::Now => now::page(window, cx),
+            Place::Settings => settings::page(window, cx),
+            Place::Usage => usage::page(window, cx),
             Place::Screen { environment, id } => {
                 screens::page(environment.clone(), id.clone(), window, cx)
             }
@@ -182,7 +181,6 @@ impl Shown {
                 .or_else(|| workspace.row(id).map(|row| row.title.clone()))
                 .unwrap_or_default(),
             Place::Now => "Now".into(),
-            Place::Connections => "Connections".into(),
             Place::Settings => "Settings".into(),
             Place::Usage => "Usage".into(),
             Place::Workflow(id) => workflows::name(id, cx),

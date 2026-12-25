@@ -1,26 +1,25 @@
-//! Manage computer: what this computer is called, and which computer its environments stand under.
+//! What this computer is called, and which computer its environments stand under; and how another one is
+//! added.
 use super::{
-    forms::{close_dialog, form, labelled, open_dialog, text_row, text_state},
+    forms::{named, open_dialog, text_state, trouble},
+    pair::PairDialog,
     standing::Standing,
 };
 use crate::{
-    look::HasLook,
-    model::{HasModel, fleet},
-    ui::{
-        Button, Choice, Kind, TextStyles, dialog, dialog_actions, dialog_error, disclosure,
-        measured, picker,
-    },
+    kit::{self, Choice, cancel, dialog, el, go, icon, opt, pick, soft},
+    model::{HasModel, Pairing, fleet},
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, SharedString,
-    Styled, Window, base::input::InputState, div, px,
+    App, AppContext as _, ClipboardItem, Context, Entity, IntoElement, Render, SharedString,
+    Window, base::input::InputState,
 };
-use std::rc::Rc;
+
+const NAME: &str = "computer";
+const ADD: &str = "add-computer";
 
 pub struct ComputerDialog {
     name: Entity<InputState>,
     group: SharedString,
-    open: bool,
     busy: bool,
     error: Option<SharedString>,
 }
@@ -28,20 +27,17 @@ pub struct ComputerDialog {
 impl ComputerDialog {
     pub fn open(window: &mut Window, cx: &mut App) {
         let standing = Standing::of(cx);
-        let own = standing
-            .own_computer()
-            .and_then(|id| standing.fleet.computer(id));
+        let own = standing.own_computer().and_then(|id| standing.fleet.computer(id));
         let Some((name, group)) = own.map(|own| (own.name.clone(), own.id.clone())) else {
             return;
         };
         let dialog = cx.new(|cx| Self {
-            name: text_state(name, Self::save, window, cx),
+            name: text_state(name, "Name", Self::save, window, cx),
             group,
-            open: false,
             busy: false,
             error: None,
         });
-        open_dialog(dialog, cx);
+        open_dialog(NAME, dialog, window, cx);
     }
 
     fn typed(&self, cx: &App) -> String {
@@ -65,7 +61,7 @@ impl ComputerDialog {
             let _ = form.update(cx, |form, cx| {
                 form.busy = false;
                 match saved {
-                    Ok(()) => close_dialog(cx),
+                    Ok(()) => kit::shut_dialog(NAME, cx),
                     Err(error) => form.error = Some(error.into()),
                 }
                 cx.notify();
@@ -74,80 +70,92 @@ impl ComputerDialog {
         .detach();
         cx.notify();
     }
-
-    fn groups(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let look = cx.look();
-        let standing = Standing::of(cx);
-        let computers = standing.fleet.computers.iter();
-        let choices = computers
-            .map(|computer| Choice::new(computer.id.clone(), computer.name.clone()))
-            .collect();
-        let choose = cx.processor(|form: &mut Self, id: SharedString, _, cx| {
-            form.group = id;
-            cx.notify();
-        });
-        let name = "Group this environment under";
-        let picker = picker("computer-group", name, Rc::new(choices), self.group.clone())
-            .field()
-            .disabled(self.busy)
-            .on_change(move |id, window, cx| choose(id.clone(), window, cx));
-        let row = labelled(name, picker, cx).mt(px(12.));
-        let toggle = cx.processor(|form: &mut Self, open, _, cx| {
-            form.open = open;
-            cx.notify();
-        });
-        let details = disclosure(
-            "group-environments",
-            "Advanced: group environments",
-            self.open,
-        )
-        .fits()
-        .heading(|heading, cx| {
-            let look = cx.look();
-            let color = match heading.hovered {
-                true => look.text,
-                false => look.text_muted,
-            };
-            div()
-                .flex()
-                .sized(look.text_sm, &look)
-                .weight(500.)
-                .text_color(color)
-                .child(heading.triangle(look.text_sm, color, &look))
-                .child("Advanced: group environments")
-        })
-        .content(move |_, _| row)
-        .on_change(toggle);
-        // The room under the heading is the page's, open or not.
-        let below = if self.open { 0. } else { 12. };
-        div()
-            .border_t_1()
-            .border_color(look.border)
-            .pt(px(14.))
-            .pb(px(below))
-            .child(details)
-    }
 }
 
 impl Render for ComputerDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let named = "Computer name";
-        let named = text_row("computer-name", named, named, &self.name, false, cx);
-        let cancel = Button::new("manage-computer/cancel", "Cancel")
-            .disabled(self.busy)
-            .on_click(|_, _, cx| close_dialog(cx));
-        let save = Button::new("manage-computer/save", "Save computer")
-            .kind(Kind::Primary)
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let close = |_: &mut Window, cx: &mut App| kit::shut_dialog(NAME, cx);
+        let standing = Standing::of(cx);
+        let computers = standing.fleet.computers.iter();
+        let choices: Vec<Choice<SharedString>> = computers
+            .map(|computer| Choice::new(computer.id.clone(), computer.name.clone()))
+            .collect();
+        let group = (choices.len() > 1).then(|| {
+            let choose = cx.processor(|form: &mut Self, id: SharedString, _, cx| {
+                form.group = id;
+                cx.notify();
+            });
+            let picks = pick("Under", self.group.clone(), choices, choose).off(self.busy);
+            opt("Stands under", None, vec![picks.draw().key("computer-group").into()])
+        });
+        let own = cx.weak_entity();
+        let save = go("Rename")
+            .key("computer/save")
             .disabled(self.busy || self.typed(cx).is_empty())
-            .on_click(cx.listener(|form, _, window, cx| form.save(window, cx)));
-        let rows = form()
-            .child(named)
-            .child(self.groups(cx))
-            .child(dialog_actions(cx).child(cancel).child(save));
-        dialog("manage-computer", "Manage computer")
+            .press(move |_, window, cx| {
+                let _ = own.update(cx, |form, cx| form.save(window, cx));
+            });
+        dialog(NAME, "Name of the computer")
+            .size("small")
             .busy(self.busy)
-            .on_close(|_, cx| close_dialog(cx))
-            .children(self.error.clone().map(|error| dialog_error(error, cx)))
-            .child(measured("manage-computer/form", rows))
+            .on_close(close)
+            .child(named("Name", "computer-name", &self.name))
+            .children(group)
+            .children(self.error.as_ref().map(trouble))
+            .foot(cancel("Cancel", close).disabled(self.busy))
+            .foot(save)
+            .draw(window, cx)
+    }
+}
+
+/// How another computer comes to stand beside this one.
+pub struct AddComputer;
+
+impl AddComputer {
+    pub fn open(window: &mut Window, cx: &mut App) {
+        let dialog = cx.new(|cx| {
+            let link = cx.model().link.clone();
+            cx.observe(&link, |_: &mut Self, _, cx| cx.notify()).detach();
+            Self
+        });
+        open_dialog(ADD, dialog, window, cx);
+    }
+}
+
+impl Render for AddComputer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let close = |_: &mut Window, cx: &mut App| kit::shut_dialog(ADD, cx);
+        let dialog = dialog(ADD, "Add a computer").size("small").on_close(close);
+        let link = cx.model().link.read(cx);
+        let Pairing::Paired(address) = link.pairing() else {
+            let sets_up = go("Set up sync").key("add-computer/pair").press(|_, window, cx| {
+                kit::shut_dialog(ADD, cx);
+                PairDialog::open(window, cx);
+            });
+            return dialog
+                .child(el("p").child("Your computers meet over a relay of your own. Set it up here first."))
+                .foot(cancel("Cancel", close))
+                .foot(sets_up)
+                .draw(window, cx);
+        };
+        let address = address.clone();
+        let copied = address.clone();
+        let copy = soft("Copy").key("add-computer/copy").press(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()));
+            kit::tell("Copied.", cx);
+        });
+        let does = "Install Agent Studio there and set up its sync with this address and the key of \
+                    your workspace. It appears here once it is up.";
+        dialog
+            .child(el("p").child(does))
+            .child(el("pre.d-text").child(address))
+            .child(el("div.acts").child(copy.child(icon("copy", 14.))))
+            .child(
+                el("p.does")
+                    .child(el("i.light.work"))
+                    .child(el("span").child("Waits for it…")),
+            )
+            .foot(go("Done").press(move |_, window, cx| close(window, cx)))
+            .draw(window, cx)
     }
 }

@@ -29,7 +29,7 @@ impl Composer {
             }
             "usage" => usage::expand(cx),
             "costs" => go(Place::Usage, cx),
-            "connections" => go(Place::Connections, cx),
+            "connections" => crate::frame::go_setting("accounts", cx),
             "settings" => go(Place::Settings, cx),
             "screens" => sidebar::show_screens(cx),
             "rewind" => {

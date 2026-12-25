@@ -1,8 +1,10 @@
 //! Parts that stay as they were drawn while nothing they show has changed (`ui::kept`), nor where they
 //! stand: what an element looks like goes by what it is in.
-use super::{Child, standing};
+use super::{Child, El, standing};
 use crate::ui;
-use gpui_kit::{AnyElement, App, ElementId, EntityId, Pixels, Window};
+use gpui_kit::{
+    AnyElement, App, Context, ElementId, EntityId, IntoElement as _, Pixels, Window,
+};
 use std::hash::Hash;
 
 /// What `draw` draws, the part `name`, `width` wide, drawn again as `of`, what it reads or how what is
@@ -47,4 +49,21 @@ pub fn sliding(
 ) -> Child {
     let of = (ui::made_of(of), standing(cx));
     Child::Any(ui::sliding(name, id, width, of, draw, window, cx))
+}
+
+/// As `sliding`, for a part of the view that is drawn now, which `draw` draws.
+pub fn slides<V: 'static>(
+    name: &'static str,
+    id: impl Into<ElementId>,
+    width: Pixels,
+    of: impl Hash,
+    draw: impl Fn(&mut V, &mut Window, &mut Context<V>) -> El + 'static,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> Child {
+    let view = cx.entity();
+    let draw = move |window: &mut Window, cx: &mut App| {
+        view.update(cx, |view, cx| draw(view, window, cx).into_any_element())
+    };
+    sliding(name, id, width, of, draw, window, cx)
 }

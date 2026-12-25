@@ -1,0 +1,506 @@
+//! Each account once, each computer as a column: where it is signed in, and a press to sign it in where it
+//! is not.
+use super::{
+    add::AddAccount,
+    computer_dialog::{AddComputer, ComputerDialog},
+    letting_go, manage, short_names,
+    sign_in::SignIn,
+    standing::{Standing, Status, own_sign_in_blocked},
+};
+use crate::{
+    composer,
+    kit::{self, Child, El, Press, danger, dot, el, icon, item, menu},
+    look::HasLook,
+    model::{
+        HasModel, Place, Provider, Start,
+        accounts::Accounts,
+        fleet,
+        settings::{Account, ComputerView},
+    },
+    ui::account_color,
+};
+use gpui_kit::{
+    App, AppContext as _, Context, IntoElement, Render, SharedString, Task, Window,
+};
+use std::time::Duration;
+
+/// How often WSL is asked what runs while the page shows.
+const WSL: Duration = Duration::from_secs(15);
+/// The agents, in the order the page has them.
+const AGENTS: [Provider; 3] = [Provider::Claude, Provider::Codex, Provider::Gemini];
+
+pub struct Matrix {
+    /// Why what was asked for on the page itself failed.
+    error: Option<SharedString>,
+    _polls: Task<()>,
+}
+
+fn shows(cx: &App) -> bool {
+    let model = cx.model();
+    *model.nav.read(cx).place() == Place::Settings && model.frame.read(cx).setting == "accounts"
+}
+
+/// What a cell of the matrix shows, and what a press of it does.
+struct Cell {
+    class: &'static str,
+    mark: Child,
+    says: String,
+    off: bool,
+}
+
+impl Matrix {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let model = cx.model().clone();
+        for changed in [model.accounts.entity_id(), model.clis.entity_id()] {
+            let _ = changed;
+        }
+        cx.observe(&model.accounts, |_, _, cx| cx.notify()).detach();
+        cx.observe(&model.clis, |_, _, cx| cx.notify()).detach();
+        cx.observe(&model.sign_ins, |_, _, cx| cx.notify()).detach();
+        cx.observe(&model.cli_updates, |_, _, cx| cx.notify()).detach();
+        cx.observe(&model.link, |_, _, cx| cx.notify()).detach();
+        cx.observe_in(&model.nav, window, |page, _, window, cx| page.follow(window, cx)).detach();
+        let polls = crate::usage::while_shown(shows, WSL, Self::look, window, cx);
+        cx.defer_in(window, |page, window, cx| page.follow(window, cx));
+        Self {
+            error: None,
+            _polls: polls,
+        }
+    }
+
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let clis = cx.model().clis.clone();
+        clis.update(cx, |clis, cx| drop(clis.find_distributions(cx)));
+    }
+
+    /// The page was opened for an account: its sign-in opens, or what can be done about it.
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let nav = cx.model().nav.clone();
+        if !shows(cx) || nav.read(cx).highlighted.is_none() {
+            return;
+        }
+        let Some(connection) = nav.update(cx, |nav, _| nav.highlighted.take()) else {
+            return;
+        };
+        let standing = Standing::of(cx);
+        let Some(own) = standing.fleet.connection(&connection) else {
+            return;
+        };
+        let Some(account) = standing.fleet.account(&own.account_id) else {
+            return;
+        };
+        let signs_in = standing.signs_in(own, account.provider)
+            && matches!(standing.status(own), Status::SignInNeeded | Status::Unsure);
+        let account = account.id.clone();
+        match signs_in {
+            true => SignIn::of(&connection, window, cx),
+            false => manage(&account, None, window, cx),
+        }
+    }
+
+    /// Looks at every computer's CLIs and accounts again.
+    fn refresh(cx: &mut App) {
+        let clis = cx.model().clis.clone();
+        let looked = clis.update(cx, |clis, cx| clis.refreshed(cx));
+        cx.spawn(async move |cx| {
+            looked.await;
+            cx.update(|cx| {
+                crate::usage::read_all(true, cx);
+                kit::tell("Looked at every computer again.", cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Lets go of a computer with nothing on it.
+    fn forget(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+        let id = id.clone();
+        let workspace = cx.model().workspace.read(cx);
+        let kept = workspace.keep_settings(move |raw| {
+            let computers = fleet::entries(fleet::registry(raw), "computers");
+            computers.retain(|known| known["id"] != *id);
+        });
+        cx.spawn(async move |page, cx| {
+            let kept = kept.await;
+            let _ = page.update(cx, |page, cx| {
+                page.error = kept.err().map(Into::into);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// What can be done with a computer, at its name.
+    fn computer_menu(page: &gpui_kit::WeakEntity<Self>, view: &ComputerView, cx: &App) -> Vec<Child> {
+        let standing = Standing::of(cx);
+        let own = standing.own_computer() == Some(&view.id);
+        let mut entries: Vec<Child> = Vec::new();
+        if own {
+            let renames = item("Rename").icon("pencil");
+            entries.push(renames.press(|window, cx| ComputerDialog::open(window, cx)).into());
+        }
+        let adds = !standing.addable(&view.id).is_empty();
+        let on = view.id.clone();
+        entries.push(
+            item("New account here")
+                .icon("plus")
+                .off(!adds)
+                .press(move |window, cx| AddAccount::open(Some(&on), window, cx))
+                .into(),
+        );
+        entries.push(
+            item("Look for its agents again")
+                .icon("refresh-cw")
+                .press(|_, cx| Self::refresh(cx))
+                .into(),
+        );
+        if view.environments.is_empty() {
+            let (page, id) = (page.clone(), view.id.clone());
+            entries.push(el("hr").into());
+            entries.push(
+                item("Forget it")
+                    .icon("trash")
+                    .danger()
+                    .press(move |_, cx| {
+                        let _ = page.update(cx, |page, cx| page.forget(&id, cx));
+                    })
+                    .into(),
+            );
+        }
+        entries
+    }
+
+    fn head(computers: &[ComputerView], cx: &Context<Self>) -> El {
+        let standing = Standing::of(cx);
+        let names = short_names(computers).into_iter();
+        let columns = computers.iter().zip(names).map(|(view, name)| {
+            let server = view.wsl || standing.is_server(view);
+            let (state, up) = standing.state(view);
+            let system = view.name.split(" · ").nth(1).map(ToOwned::to_owned);
+            let system = system.or_else(|| {
+                let place = view.environments.first()?;
+                Some(match place.platform.as_ref() {
+                    "windows" => "Windows".into(),
+                    "macos" => "macOS".into(),
+                    "linux" => "Linux".into(),
+                    "wsl" => "WSL".into(),
+                    other => other.to_owned(),
+                })
+            });
+            let quiet = ["This computer", "Online", "WSL running", ""].contains(&state);
+            let says = match (up && quiet, system) {
+                (true, Some(system)) => system,
+                (_, _) => state.trim_start_matches("WSL ").to_owned(),
+            };
+            let (page, own) = (cx.weak_entity(), view.clone());
+            el("button")
+                .key(SharedString::from(format!("computer/{}", view.id)))
+                .says(format!("{}, {state}", view.name))
+                .title(format!("{}, {state}", view.name))
+                .child(icon(if server { "server" } else { "laptop" }, 15.))
+                .child(el("b").child(name))
+                .child(el("small").child(first_large(&says)))
+                .press(move |press, window, cx| {
+                    let (page, own) = (page.clone(), own.clone());
+                    menu("computer", press).ends().label("Computer").open(
+                        move |_, cx| Self::computer_menu(&page, &own, cx),
+                        window,
+                        cx,
+                    );
+                })
+        });
+        let columns: Vec<El> = columns.collect();
+        el("div.mx-row.mx-head").child(el("span")).children(columns)
+    }
+
+    /// How many accounts of `agent` a computer has, or how it comes by its CLI.
+    fn on_computer(agent: Provider, view: &ComputerView, cx: &App) -> El {
+        let standing = Standing::of(cx);
+        let count = standing.accounts_on(&view.id, agent).len();
+        let here = view.environments.iter().find(|place| standing.is_here(&place.id));
+        let key = |what: &str| SharedString::from(format!("{what}/{}/{}", agent.id(), view.id));
+        if let Some(place) = here.filter(|_| view.wsl && agent != Provider::Gemini) {
+            let installing = standing.clis.is_installing(&place.id, agent);
+            let failed = standing.clis.install_error(&place.id, agent).cloned();
+            if installing {
+                let says = format!("Installs {} on {}…", agent.name(), view.name);
+                return el("span.mx").title(says).child(el("i.light.work"));
+            }
+            if standing.clis.lacks(&place.id, agent) {
+                let says = format!("Install {} on {}", agent.name(), view.name);
+                let hint = failed.map_or(says.clone(), |error| format!("{says}. {error}"));
+                let id = place.id.clone();
+                return el("button.mx")
+                    .key(key("install"))
+                    .says(says)
+                    .title(hint)
+                    .child(icon("download", 14.))
+                    .press(move |_, _, cx| super::install(agent, &id, cx));
+            }
+        }
+        // The CLI's own login, which becomes an account once the CLI is found.
+        if count == 0 && !view.wsl && here.is_some() {
+            let status = standing.own_login(agent);
+            let blocked = own_sign_in_blocked(status, agent);
+            let sign_ins = cx.model().sign_ins.read(cx);
+            let waits = sign_ins.waits(agent.id());
+            let ready = status.is_some_and(|status| status.auth == "ready");
+            let says = blocked.clone().unwrap_or_else(|| format!("Sign in to {}", agent.name()));
+            let mark: Child = match waits {
+                true => el("i.light.work").into(),
+                false => icon("plus", 14.).into(),
+            };
+            let on = view.id.clone();
+            if !ready {
+                return el("button.mx")
+                    .key(key("own-login"))
+                    .says(says.clone())
+                    .title(says)
+                    .disabled(blocked.is_some())
+                    .child(mark)
+                    .press(move |_, window, cx| SignIn::open(agent, None, &on, window, cx));
+            }
+        }
+        el("small").child(if count > 0 { count.to_string() } else { String::new() })
+    }
+
+    /// The agent's version on this computer.
+    fn version(agent: Provider, cx: &App) -> Option<SharedString> {
+        let here = cx.model().workspace.read(cx).installation()?.id.clone();
+        let updates = cx.model().cli_updates.read(cx).updates()?;
+        let mut statuses = updates.statuses.iter();
+        let own = statuses.find(|own| own.provider == agent && own.environment_id == here)?;
+        own.version.clone()
+    }
+
+    fn cell(account: &Account, view: &ComputerView, cx: &App) -> El {
+        let standing = Standing::of(cx);
+        let own = standing.connections_on(&account.id, Some(&view.id)).first().copied();
+        let named = |says: &str| format!("{} on {}: {says}", account.name, view.name);
+        let plus = || -> Child { icon("plus", 14.).into() };
+        let sign_ins = cx.model().sign_ins.read(cx);
+        let cell = match own {
+            None => {
+                let connectable = standing.connectable(account);
+                if !connectable.iter().any(|own| own.id == view.id) {
+                    return el("span.mx");
+                }
+                Cell {
+                    class: "",
+                    mark: plus(),
+                    says: format!("Sign {} in on {}", account.name, view.name),
+                    off: false,
+                }
+            }
+            Some(own) if sign_ins.waits(&own.id) => Cell {
+                class: "busy",
+                mark: el("i.light.work").into(),
+                says: named("finish signing in in your browser"),
+                off: false,
+            },
+            Some(own) => {
+                let status = standing.status(own);
+                let check = || -> Child { icon("check", 14.).into() };
+                let warns = || -> Child { icon("circle-alert", 14.).into() };
+                let (class, mark) = match status {
+                    Status::Connected => ("on", check()),
+                    Status::Checking => ("off", check()),
+                    Status::Offline => ("off", check()),
+                    Status::NoCli => ("off", icon("download", 14.).into()),
+                    _ => ("warn", warns()),
+                };
+                Cell {
+                    class,
+                    mark,
+                    says: match status {
+                        Status::Connected => format!("Signed in on {}", view.name),
+                        status => named(status.text()),
+                    },
+                    off: false,
+                }
+            }
+        };
+        let connection = own.map(|own| own.id.clone());
+        let status = own.map(|own| standing.status(own));
+        let signs = own.is_none_or(|own| standing.signs_in(own, account.provider));
+        let opens = match status {
+            None => true,
+            Some(Status::SignInNeeded | Status::Unsure | Status::CheckFailed) => signs,
+            Some(_) => own.is_some_and(|own| sign_ins.waits(&own.id)),
+        };
+        let (provider, id, view, name) =
+            (account.provider, account.id.clone(), view.clone(), account.name.clone());
+        let button = el("button.mx")
+            .key(SharedString::from(format!("cell/{id}/{}", view.id)))
+            .says(cell.says.clone())
+            .title(cell.says)
+            .disabled(cell.off)
+            .child(cell.mark);
+        let button = match cell.class {
+            "" => button,
+            class => button.class(class),
+        };
+        button.press(move |press, window, cx| match (&connection, opens) {
+            (Some(connection), false) => {
+                Self::signed_menu(press, &id, &name, connection, &view, provider, window, cx);
+            }
+            _ => SignIn::open(provider, Some(id.clone()), &view.id, window, cx),
+        })
+    }
+
+    /// What can be done where an account is signed in.
+    #[allow(clippy::too_many_arguments, reason = "all of what the menu names")]
+    fn signed_menu(
+        press: &Press,
+        account: &SharedString,
+        name: &SharedString,
+        connection: &SharedString,
+        view: &ComputerView,
+        provider: Provider,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (account, name, connection, view) =
+            (account.clone(), name.clone(), connection.clone(), view.clone());
+        menu("signed", press).label(name.clone()).open(
+            move |_, cx| {
+                let look = cx.look();
+                let settings = cx.model().workspace.read(cx).settings();
+                let color = account_color(settings.account_color(&account), &look);
+                let may = letting_go::may_let_go(&connection, cx);
+                let start = Start {
+                    provider: Some(provider),
+                    connection: Some(connection.clone()),
+                    ..Start::default()
+                };
+                let (managed, on) = (account.clone(), view.id.clone());
+                let (leaves, named) = (connection.clone(), view.name.clone());
+                let again = connection.clone();
+                let says = format!(" {name}, {}", view.name);
+                vec![
+                    el("div.menu-note").child(dot(color, None)).child(says).into(),
+                    item("New chat here")
+                        .icon("plus")
+                        .press(move |_, cx| composer::new_chat(start.clone(), cx))
+                        .into(),
+                    item("Manage")
+                        .icon("settings")
+                        .press(move |window, cx| {
+                            manage(&managed, Some(on.clone()), window, cx);
+                        })
+                        .into(),
+                    item("Sign in again")
+                        .icon("external-link")
+                        .off(!Self::signs_in(&connection, cx))
+                        .press(move |window, cx| SignIn::of(&again, window, cx))
+                        .into(),
+                    el("hr").into(),
+                    item("Sign out here")
+                        .icon("log-out")
+                        .danger()
+                        .off(!may)
+                        .press(move |window, cx| letting_go::sign_out(&leaves, &named, window, cx))
+                        .into(),
+                ]
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn signs_in(connection: &str, cx: &App) -> bool {
+        let standing = Standing::of(cx);
+        let own = standing.fleet.connection(connection);
+        own.zip(standing.fleet.account_of(connection))
+            .is_some_and(|(own, account)| standing.signs_in(own, account.provider))
+    }
+
+    fn account(account: &Account, computers: &[ComputerView], cx: &Context<Self>) -> El {
+        let look = cx.look();
+        let settings = cx.model().workspace.read(cx).settings();
+        let color = account_color(settings.account_color(&account.id), &look);
+        let out = settings.fleet.connections_of(&account.id).next().is_none();
+        let id = account.id.clone();
+        let name = el("button.mx-name")
+            .key(SharedString::from(format!("account/{id}")))
+            .child(dot(color, Some(10.)))
+            .child(el("span.name").child(el("span").child(account.name.clone())))
+            .press(move |_, window, cx| manage(&id, None, window, cx));
+        el("div.mx-row")
+            .class_if(out, "is-out")
+            .child(name)
+            .children(computers.iter().map(|view| Self::cell(account, view, cx)))
+    }
+
+    /// What went wrong as the computers were looked at.
+    fn troubles(&self, computers: &[ComputerView], cx: &App) -> Vec<SharedString> {
+        let standing = Standing::of(cx);
+        let mut troubles: Vec<SharedString> = self.error.iter().cloned().collect();
+        troubles.extend(standing.clis.trouble.clone());
+        for place in computers.iter().flat_map(|view| &view.environments) {
+            let known = standing.clis.inventory(&place.id);
+            if let Some(error) = known.and_then(|known| known.error.as_ref())
+                && standing.is_here(&place.id)
+            {
+                troubles.push(format!("{}: {error}", place.name).into());
+            }
+        }
+        for view in computers {
+            for agent in AGENTS {
+                let place = view.environments.iter().find(|place| standing.is_here(&place.id));
+                let failed = place.and_then(|place| standing.clis.install_error(&place.id, agent));
+                troubles.extend(failed.cloned());
+            }
+        }
+        troubles
+    }
+}
+
+fn first_large(text: &str) -> String {
+    let mut letters = text.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
+}
+
+impl Render for Matrix {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::ui::draws("settings/accounts");
+        let _: &Accounts = cx.model().accounts.read(cx);
+        let computers = Standing::of(cx).computers();
+        let section = el("div.sections").key("accounts");
+        if computers.is_empty() {
+            return section.child(el("p.none").child("Looks for the accounts of this computer…"));
+        }
+        let accounts = cx.model().workspace.read(cx).settings().fleet.accounts.clone();
+        let rows = AGENTS.into_iter().flat_map(|agent| {
+            let name = el("b")
+                .child(agent.name())
+                .children(Self::version(agent, cx).map(|version| el("small").child(version)));
+            let counts = computers.iter().map(|view| Self::on_computer(agent, view, cx));
+            let head = el("div.mx-row.mx-agent").child(name).children(counts);
+            let own = accounts.iter().filter(|account| account.provider == agent);
+            let own = own.map(|account| Self::account(account, &computers, cx));
+            [head].into_iter().chain(own).collect::<Vec<_>>()
+        });
+        let rows: Vec<El> = rows.collect();
+        let matrix = el("div.matrix")
+            .own("--n", computers.len())
+            .child(Self::head(&computers, cx))
+            .children(rows);
+        let adds = |key: &'static str, sign: &'static str, name: &'static str| {
+            crate::kit::el_of(sign).key(key).child(icon("plus", 14.)).child(name)
+        };
+        let troubles = self.troubles(&computers, cx).into_iter().map(danger);
+        section.child(matrix).children(troubles).child(
+            el("div.acts")
+                .child(
+                    adds("add-account", "button.go", "Account")
+                        .press(|_, window, cx| AddAccount::open(None, window, cx)),
+                )
+                .child(
+                    adds("add-computer", "button.soft", "Computer")
+                        .press(|_, window, cx| AddComputer::open(window, cx)),
+                ),
+        )
+    }
+}

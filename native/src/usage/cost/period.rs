@@ -5,7 +5,7 @@ use super::{
     clock::{self, HOUR},
     facts::{Fact, Facts, Tally},
 };
-use crate::format::Millis;
+use crate::format::{Millis, start_of_day};
 use gpui_kit::SharedString;
 use std::collections::{BTreeMap, HashMap};
 
@@ -48,6 +48,13 @@ impl Range {
             Self::Quarter => "the 12 weeks before",
             Self::All => "",
         }
+    }
+
+    /// When it begins, or none for one that goes back to the first reply.
+    pub fn since(self, now: Millis) -> Option<Millis> {
+        let days = self.days()?;
+        // A day of another length than the others is still the day before.
+        Some(start_of_day(start_of_day(now) - (days - 1) * 86_400_000 + 43_200_000))
     }
 
     fn days(self) -> Option<i64> {

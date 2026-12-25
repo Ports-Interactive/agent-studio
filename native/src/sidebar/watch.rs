@@ -15,6 +15,7 @@ use crate::{
         Event, HasModel, Model, ReplyTold, Row, Stamp, Status, Told, asks_the_user, limits, new_id,
         started::{self, Standing, Starters},
     },
+    settings::{Tells, tells_of},
     workflows,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
@@ -242,6 +243,13 @@ impl Watch {
         };
         let told: Vec<Notice> = notices
             .into_iter()
+            .filter(|notice| {
+                let what = match notice.kind {
+                    Kind::Attention => Tells::Asks,
+                    _ => Tells::Ends,
+                };
+                tells_of(what, cx)
+            })
             .filter(|notice| !server && self.is_news(notice, &compared, &monitored, &of_flows, cx))
             .collect();
         for notice in told {

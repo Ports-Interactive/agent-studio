@@ -26,7 +26,7 @@ mod value;
 pub use computed::{Computed, Face, Ink, Kind, Letters, Line, White};
 pub use css::Sheet;
 pub use draw::{Drawing, drawing};
-pub use el::{Child, El, el, el_of, svg};
+pub use el::{Child, El, el, el_of, stands_as, svg};
 pub use names::Name;
 pub use page::{Faces, Page, Placed, around, standing};
 pub use press::{Hooks, Press, stays_out_of_view};

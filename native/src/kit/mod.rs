@@ -24,7 +24,8 @@ mod words;
 
 pub use afloat::{Placing, afloat};
 pub use agent_studio_markup::{
-    Child, El, Hooks, Name, Placed, Press, around, el, el_of, notes, standing, svg,
+    Child, Computed, El, Hooks, Ink, Name, Placed, Press, around, el, el_of, notes, standing,
+    stands_as, svg,
 };
 pub use dialog::{Dialog, Sure, cancel, dialog, go, open_dialog, shut_dialog, sure};
 pub use drawings::{folder_icon, has_icon, icon, print};
